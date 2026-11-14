@@ -1,0 +1,65 @@
+//! The session intents the composer submits to the session worker.
+//!
+//! The client implements this over its worker mailbox; the composer never sees
+//! the transport. Every method only admits an intent: a returned version or
+//! `Ok(())` is never application or delivery proof. Outcomes come back through
+//! the published `SessionRow`, the worker's processing watermarks and, for
+//! edits, `take_applied_edits`.
+use octarium_api::SessionKey;
+use octarium_domain::session::DraftMode;
+
+use super::edits::EditAck;
+use crate::controller::{
+    AgentIntent, DecisionIntent, DiscoveryIntent, ImportAttachments, QueueIntent, RemoveAttachment,
+    SendIntent, SettingsSubmission, StopIntent,
+};
+
+pub trait SessionPort {
+    /// Admit one captured native edit. The version is admission only.
+    fn edit(
+        &self,
+        key: SessionKey,
+        slot: DraftMode,
+        binding: u64,
+        restoration: u64,
+        text: String,
+    ) -> Result<u64, String>;
+
+    /// Drain exact application proofs; the only way an edit may retire.
+    fn take_applied_edits(&self) -> Vec<EditAck>;
+
+    /// Report one correlated native adoption (Bound) for the exact source.
+    fn acknowledge_binding(
+        &self,
+        request: u64,
+        key: SessionKey,
+        binding: u64,
+        restoration: u64,
+    ) -> Result<(), String>;
+
+    /// Tell the worker native composition (IME) is pinned or released.
+    fn composing(&self, active: bool);
+
+    fn send(&self, request: u64, intent: SendIntent) -> Result<(), String>;
+
+    fn change_queue_item(&self, _request: u64, _intent: QueueIntent) -> Result<(), String> {
+        Err("Queue item actions are unavailable on this port".into())
+    }
+
+    fn stop_work(&self, request: u64, intent: StopIntent) -> Result<(), String>;
+
+    /// Default refusal keeps older/custom ports honest without fabricating import.
+    fn import_attachments(&self, _intent: ImportAttachments) -> Result<(), String> {
+        Err("Attachment import is unavailable on this session port".into())
+    }
+
+    fn remove_attachment(&self, intent: RemoveAttachment) -> Result<(), String>;
+
+    fn discover_commands(&self, request: u64, intent: DiscoveryIntent) -> Result<(), String>;
+
+    fn decide(&self, request: u64, intent: DecisionIntent) -> Result<(), String>;
+
+    fn new_agent_session(&self, request: u64, intent: AgentIntent) -> Result<(), String>;
+
+    fn session_settings(&self, intent: SettingsSubmission) -> Result<(), String>;
+}

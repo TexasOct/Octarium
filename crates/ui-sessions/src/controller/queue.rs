@@ -1,84 +1,112 @@
-//! Typed queue actions and restoration of genuinely returned client drafts.
-use octarium_api::commands::{PromptMode, QueuePayload};
-use octarium_domain::session::DraftMode;
+//! Stop and returned-work custody, owned with the session drafts.
+//!
+//! Keeps the original Stop → restoration → discover → claim/import → durable
+//! proof → ACK order inside the controller. Only the weak [`SessionHandle`]
+//! escapes; the caller supplies current composition and accepted facts.
+use std::{collections::HashMap, sync::Arc};
 
-use super::{CommandFeedback, SessionController, SessionId};
-use crate::host::{QueueAction, QueueTarget, SessionHost, SessionPanelPort, SessionResourceHandle};
+use octarium_api::{
+    BackendHandle, ServiceId, SessionKey, WorkspaceKey, commands::QueueRecoverySnapshot,
+    snapshots::SessionSnapshot,
+};
 
-impl<H: SessionHost + 'static> SessionController<H> {
-    /// Backend retains the original clear/abort operation and its receipts.
-    pub(crate) fn stop_queue_work(&mut self, id: &SessionId) -> Result<(), CommandFeedback> {
-        self.stop_work(id)
+use super::custody::{Custody, SessionHandle};
+
+pub(super) mod control;
+pub(super) mod items;
+pub(super) mod recovery;
+pub use control::{StopIntent, StopTarget, StopView};
+pub use items::{QueueCard, QueueIntent, QueueView};
+
+impl Custody {
+    fn poll_queue(
+        &mut self,
+        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+        pinned: bool,
+        stopping: bool,
+    ) -> bool {
+        self.retained_snapshots.extend(
+            snapshots
+                .iter()
+                .map(|(key, snapshot)| (key.clone(), snapshot.clone())),
+        );
+        let mut changed = self.items.tick();
+        changed |= self
+            .items
+            .restore(&mut self.composers, &self.retained_snapshots, pinned);
+        changed |= self.stops.tick();
+        changed |= self
+            .stops
+            .restore(&mut self.composers, &self.retained_snapshots, pinned);
+        for key in self.stops.observed() {
+            self.recoveries.discover_key(key);
+        }
+        changed
+            | self.recoveries.tick(
+                &mut self.composers,
+                &self.retained_snapshots,
+                pinned,
+                stopping,
+            )
     }
 
-    pub(crate) fn queue_action(
+    pub(super) fn queue_settled(&self) -> bool {
+        self.items.is_settled() && self.stops.is_settled() && self.recoveries.is_settled()
+    }
+}
+
+/// Queue operations on the one custody allocation.
+impl SessionHandle {
+    pub fn change_queue_item(
         &mut self,
-        id: &SessionId,
-        target: QueueTarget,
-        action: QueueAction,
-    ) -> Result<(), CommandFeedback> {
-        self.backend_queue_item(id, target, action)
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        intent: QueueIntent,
+    ) -> Result<(), String> {
+        self.with(|owner| owner.items.submit(backend, snapshot, intent))?
+    }
+    pub fn queue_view(&self, snapshot: &SessionSnapshot, service: Option<&ServiceId>) -> QueueView {
+        self.with(|owner| owner.items.view(snapshot, service))
+            .unwrap_or_else(|_| super::queue_view_from_snapshot(snapshot))
+    }
+    pub fn stop(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        intent: StopIntent,
+    ) -> Result<(), String> {
+        self.with(|owner| owner.stops.submit(backend, snapshot, intent))?
     }
 
-    pub(super) fn restore_returned_queue(
-        &mut self,
-        id: &SessionId,
-        returned: &octarium_api::QueuedText,
-    ) {
-        let payloads = [
-            (
-                PromptMode::Steer,
-                &returned.steering,
-                &returned.steering_images,
-            ),
-            (
-                PromptMode::FollowUp,
-                &returned.follow_up,
-                &returned.follow_up_images,
-            ),
-        ]
-        .into_iter()
-        .filter(|(_, texts, images)| !texts.is_empty() || !images.is_empty())
-        .map(|(mode, texts, images)| QueuePayload {
-            text: texts.join("\n\n"),
-            images: images.clone(),
-            mode,
-        });
-        self.restore_queue_payloads(id, payloads);
+    pub fn stop_view(&self, snapshot: &SessionSnapshot, service: Option<&ServiceId>) -> StopView {
+        self.with(|owner| owner.stops.view(snapshot, service))
+            .unwrap_or_default()
     }
 
-    fn restore_queue_payloads(
+    /// Called only after successful acquisition and atomic controller handoff.
+    /// Backend refusal remains an unavailable diagnostic, not fake recovery.
+    pub fn attach_recovery(&mut self, backend: &BackendHandle, workspace: &WorkspaceKey) {
+        let _ = self.with(|owner| owner.recoveries.attach(backend, workspace));
+    }
+
+    pub fn discover_recoveries(&mut self, snapshots: &[QueueRecoverySnapshot]) {
+        let _ = self.with(|owner| owner.recoveries.discover(snapshots));
+    }
+
+    pub fn recovery_status(&self, key: &SessionKey) -> String {
+        self.with(|owner| owner.recoveries.status(key))
+            .unwrap_or_default()
+    }
+
+    /// Keep the original Stop→restoration→claim/commit/ACK order in the owner.
+    /// The caller supplies only current composition and already-accepted facts.
+    pub fn poll_queue(
         &mut self,
-        id: &SessionId,
-        payloads: impl IntoIterator<Item = QueuePayload>,
-    ) {
-        let Some(owned) = self.sessions.get(id) else {
-            return;
-        };
-        owned.panel.prepare_queue_restoration();
-        owned.resource.update(|r| {
-            for p in payloads {
-                // Distinct returned owners retain duplicate text and images.
-                let slot = if !r.uses_queue_drafts() {
-                    DraftMode::Prompt
-                } else if p.mode == PromptMode::Steer {
-                    DraftMode::Steer
-                } else {
-                    DraftMode::FollowUp
-                };
-                let drafts = r.drafts_mut();
-                let current = drafts.draft(slot).to_owned();
-                let current_images = drafts.draft_images(slot).to_vec();
-                let text = match (current.is_empty(), p.text.is_empty()) {
-                    (true, _) => p.text,
-                    (_, true) => current.clone(),
-                    _ => format!("{current}\n\n{}", p.text),
-                };
-                let mut images = current_images.clone();
-                images.extend(p.images);
-                drafts.replace_if_matches(slot, &current, &current_images, text, images);
-            }
-        });
-        self.host.notify();
+        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+        pinned: bool,
+        stopping: bool,
+    ) -> bool {
+        self.with(|owner| owner.poll_queue(snapshots, pinned, stopping))
+            .unwrap_or(false)
     }
 }

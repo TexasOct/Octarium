@@ -2,253 +2,251 @@
 
 [Conversation features](../../docs/code-index/conversation/README.md) · [Code index](../../docs/code-index/README.md)
 
-Owns retained main-session views, client drafts and typed Backend operations.
-Read this page for composer behavior, observation adoption, original command
-receipts, close presentation, session Dock adapters or inspection dispatch.
-Backend owns execution, runtime startup/stop, history workers and release.
+The Sessions feature owner: one `SessionController` per workspace, running on
+the client feature worker. Backend owns execution, runtime startup/stop, history
+workers and release; this crate never does.
 
-Automatic Dock restoration uses `SessionsHandle::restore_retained` with an explicit
-logging scope; ordinary opens remain separate. The logging-only
-[restoration tracker](src/controller/restoration.rs) retains origin through Busy /
-backpressure retries and counts original correlated Backend-open receipts, never
-panel creation or history readiness. App seals membership after its session
-restore queue drains. The INFO summary covers attempted opens only; owner removal
-records unobserved outcomes as abandoned, not cancelled or successful. See
-[daily-output behavior and limits](../../.archive/unified-client-logging/daily-output.md).
+Entry points: [Cargo manifest](Cargo.toml), [controller](src/controller.rs)
+(worker-side owner), [composer](src/composer.rs) (UI-thread composer
+protocol) and [row](src/row.rs) (`SessionRow`, the immutable per-session read
+model the worker publishes and views read). Production dependencies are `octarium-api`, `octarium-domain`,
+`octarium-ui-subagents` (child reader, evidence and inspection records; the
+reverse edge is forbidden), `octarium-ui-message` (transcript rows in
+`SessionRow`), `octarium-ui-text` (shared bounded image admission/resident
+leases and native preview, with no reverse Sessions edge), `octarium-sync`
+(neutral lock recovery), `nsh-core` (`SharedString` in the editor protocol),
+`serde` and `serde_json` (protocol values and UTF-8 file framing). Attachment
+acquisition also uses `base64` for original image payload/clipboard encoding and
+`image` with default features off and only PNG support requested, used here to
+encode already-admitted oriented pixels;
+all decoding policy stays in ui-text. Unix-only `libc` supplies
+`O_NOFOLLOW`/`O_NONBLOCK` for race-safe regular-file imports. On macOS only, for
+the composer host and views: `nsh-base`, `nsh-platform-macos`, `octarium-i18n`
+and `octarium-ui-theme`.
 
-Entry points: [Cargo manifest](Cargo.toml) and
-[public facade](src/lib.rs). Consumers use
-`SessionsHandle`, its selected reads/operations and `SessionPanel`; the internal
-`SessionController` and mutable resource entity do not escape through the handle.
+`SessionRow.state` retains the observed `RuntimeState`. Views use the shared
+`octarium_ui_message::locale::runtime` mapping for localized labels and match
+the enum for state-dependent UI.
 
-## Retained client and typed authority
+## Composer protocol (UI thread)
 
-`SessionResource` is a retained GPUI client resource, not the Backend runtime
-resource. Its [client presentation](src/resource/client.rs)
-owns adopted `SessionSnapshot` buffers, cursor/editor versions, drafts,
-disclosures and an optional read-only saved preview. The transcript reader
-borrows that retained data. This is the current source seam; older comments and
-historical controller/reader evidence may describe predecessor runtime owners.
-
-| Concern | Current source and responsibility | Normative routing |
-| --- | --- | --- |
-| Public selected operations | [handle.rs](src/handle.rs), [handle/operations.rs](src/handle/operations.rs): one shared controller owner, mounting, weak callbacks, typed mutations, a first-prompt handoff that seeds the retained composer and the last observed settings for pre-session pickers | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
-| Borrowed reads and resource observation | [handle/read.rs](src/handle/read.rs): selected read lease, immutable `SessionObservation`, weak lifetime and compound checks | [Borrowed reader](../../.archive/gpui-widget-kit/ui-module-guidelines-retired.md#accepted-borrowed-transcript-reader) |
-| Retained controller orchestration | [controller.rs](src/controller.rs), [controller/opening.rs](src/controller/opening.rs), [controller/runtime.rs](src/controller/runtime.rs): session/panel registry, retained opening and bounded observation intake | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
-| Typed observation transport | [controller/typed_client.rs](src/controller/typed_client.rs): workspace/service identity, atomic bootstrap, cursor filtering, catalog query and resynchronization | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite) |
-| Original command handles | [controller/typed_client/commands.rs](src/controller/typed_client/commands.rs): retained requests and terminal outcomes across observation replacement | [First-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
-| Backend request/receipt adoption | [controller/authority.rs](src/controller/authority.rs): opening/lease correlation, command purposes, prompt payload custody, recovery claim/import/ACK with bounded retry deadlines, extension and child-control dispatch | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md), [extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
-| Client-local draft IO | [controller/drafts.rs](src/controller/drafts.rs): async hydration, immutable revision-fenced transactions, import proof gating, completion wakes and close durability | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
-| Exact close intent | [controller/authority/close.rs](src/controller/authority/close.rs), [controller/lifecycle.rs](src/controller/lifecycle.rs): preparation, decision, cancellation, commit and original close receipts | [Runtime owner](../../docs/spec/sessions/retained-runtime-owner-contract.md), [Dock closure](../../docs/spec/sessions/session-stream-controls-contract.md#dock-closure) |
-| Thin intent adapters | [controller/commands.rs](src/controller/commands.rs), [controller/queue.rs](src/controller/queue.rs), [controller/settings.rs](src/controller/settings.rs), [controller/projection.rs](src/controller/projection.rs): prompt/settings requests, exact queue targets, returned drafts and admission notices | [Queue items](../../docs/spec/sessions/queue-control-contract.md#typed-queue-item-ownership), [settings](../../docs/spec/sessions/session-settings-contract.md) |
-| Subagent inspection | [controller/inspection.rs](src/controller/inspection.rs): per-session/request read dispatch, result correlation and withdrawal | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
-| Retained presentation and adoption | [resource.rs](src/resource.rs), [resource/client.rs](src/resource/client.rs), [resource/observation.rs](src/resource/observation.rs): client state, snapshot fences, draft-local recovery import receipts and selected lease/opening/extension metadata | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
-| Draft-image validation | [draft_image.rs](src/draft_image.rs): byte/dimension limits, clipboard source expansion and decoded previews shared by the composer and pre-session drafts | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#pending-images) |
-
-For command bugs, follow handle → thin adapter → `authority.rs` →
-`typed_client/commands.rs`, then the [API](../api/README.md) and
-[Backend](../backend/README.md) owners. Extension dialog controls pass API
-`ExtensionAnswer::{Text, Confirm, Cancel}` unchanged through that chain; UI does
-not construct or decode native reply JSON. Backend owns method, lease, version
-and deadline validation; each agent adapter owns native encoding. The panel sink
-reports command admission, not terminal delivery confirmation.
-Persistent rename submits one `RenameSession` command; Backend owns startup
-continuation and its original outcome. Unattached unsaved title edits use
-`SetSessionTitle` without starting a runtime.
-For stale observations, start with
-`typed_client.rs` and `resource/client.rs`. Close sequencing has its own large
-implementation in `controller/authority/close.rs`.
-
-Late queue snapshots discover work; only a correlated claim result authorizes
-import. The typed client retains an independent recovery consumer across ordinary
-resynchronization and withdraws it on observation failure, close or workspace
-release. Adoption flushes the visible editor, appends exact text and every image
-occurrence, then records the transfer on the same `SessionResource` as its drafts
-before ACK. With shell-injected `SessionDraftPersistence`, hydration precedes
-editing and import, and a frozen payload/proof transaction must commit before
-ACK. Uncertain writes retry their immutable payload and revision; newer edits
-follow them. Rebuilding resources and the IO worker in the same local namespace
-hydrates proofs and does not reimport after a lost ACK. Close waits for draft
-settlement before commit and after the original terminal receipt; consumer
-withdrawal releases unimported/in-flight claims.
-Claims and ACKs retain original handles and use capped 100 ms–3.2 s retry backoff;
-`DrainResult::next_retry` exposes deadlines without requesting frames while idle.
-Without the injected port, a new draft owner has no durable import proof. Claim
-alone does not prevent sequential duplication across independent client
-namespaces, and the Backend's unimported in-memory ledger does not survive its
-own restart. Controlled IO and real-store lost-ACK/rebuild tests are in
-[controller/tests/drafts.rs](src/controller/tests/drafts.rs); store process-restart
-evidence is separate from whole-desktop or native acceptance.
-
-The typed controller remembers exact records only from its successful scoped
-catalog request. Retained opens of those records use
-`SessionOpenSource::Discovered(expected_summary)` (with or without cached initial
-state); changed summaries are refused, not inferred from a pathless ID. Backend
-revalidates the staged candidate before a singleton durable claim. The controller
-captures the original source before presentation title normalization and preserves
-it across admission retries; adopted snapshots cannot rewrite opening intent.
-Pending newer catalog generations, failure, workspace release and a new Backend
-binding remove eligibility for new selections. Explicit saved captures and Pathless fresh openings retain their
-separate authority. Desktop seed discovery currently has a separate owner and
-no unowned global-history row-click route; this does not claim GUI coverage.
-See [the actual-controller opaque-candidate regression](src/controller/tests/discovered_opening.rs).
-
-## Panel and composer branches
-
-| Concern | Current source and responsibility | Normative routing |
-| --- | --- | --- |
-| Docked view and subscriptions | [panel.rs](src/panel.rs): retained state and subscriptions; [panel/dock.rs](src/panel/dock.rs): activation, title/menu and rename; [panel/view.rs](src/panel/view.rs): frame composition; [panel/notices.rs](src/panel/notices.rs): expiring feedback | [Stream controls](../../docs/spec/sessions/session-stream-controls-contract.md), [UI modules](../../docs/spec/ui/ui-module-guidelines.md) |
-| Main transcript host adapter | [panel/transcript.rs](src/panel/transcript.rs), [panel/view_state.rs](src/panel/view_state.rs): shared-message events, frame scheduling, disclosure/scroll probes and exact Copy | [Borrowed reader](../../.archive/gpui-widget-kit/ui-module-guidelines-retired.md#accepted-borrowed-transcript-reader), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
-| Composer and draft binding | [panel/composer.rs](src/panel/composer.rs), [panel/composer/view.rs](src/panel/composer/view.rs), [panel/draft_binding.rs](src/panel/draft_binding.rs): draft submission and exact editor synchronization, then the (removed 2026-11-09) `octarium-ui-composer` region, attachment rail, round actions, trigger chrome and model/thinking `Picker`; the NSH composer supersedes this surface | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
-| Image input | [panel/attachments.rs](src/panel/attachments.rs), [panel/image_viewer.rs](src/panel/image_viewer.rs): import jobs, previews and re-export of the shared viewer; resource retains draft payloads | [Pending images](../../docs/spec/sessions/session-composer-transitions-contract.md#pending-images) |
-| Completion and local commands | [panel/completion.rs](src/panel/completion.rs), [panel/native_commands.rs](src/panel/native_commands.rs): original `DiscoverSessionCommands` admission, draft insertion and native actions | [Pi GUI boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer contract](../../docs/spec/sessions/session-composer-transitions-contract.md) |
-| Extension widgets | [panel/extensions.rs](src/panel/extensions.rs), [panel/extension_binding.rs](src/panel/extension_binding.rs): retained answers and request-scoped cleanup | [Typed extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
-| Model/thinking popup | [panel/settings.rs](src/panel/settings.rs): eligibility and admission; [panel/settings/picker.rs](src/panel/settings/picker.rs): retained picker construction; [model.rs](src/panel/settings/model.rs), [thinking.rs](src/panel/settings/thinking.rs), [context_usage.rs](src/panel/settings/context_usage.rs): trigger values and context ring | [Session settings](../../docs/spec/sessions/session-settings-contract.md), [component foundations](../../.archive/gpui-widget-kit/component-foundations-contract.md) |
-| Inline settings viewport | [panel/settings/toolbar.rs](src/panel/settings/toolbar.rs): retained horizontal overflow, visible-control indices and keyboard focus reveal without changing trigger chrome | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
-| Session-only additional settings | [panel/settings/options.rs](src/panel/settings/options.rs), [confirmation.rs](src/panel/settings/confirmation.rs): grouped selects/booleans, explicit session scope, Cancel-first decision and original lease/revision revalidation | [Session settings](../../docs/spec/sessions/session-settings-contract.md#session-discovered-settings-authority) |
-| Permission decisions | [panel/permissions.rs](src/panel/permissions.rs): exact advertised decisions, separate from extension dialogs; no editor-Enter approval | [ACP input design](../../docs/plans/11-02-acp-composer-readiness/design.md) |
-| Read-only plan | [panel/plan.rs](src/panel/plan.rs): bounded, localized shelf for adapter-reported steps; turn completion never auto-checks unfinished steps | [Neutral plan](../domain/src/session/plan.rs) |
-| Queue/status presentation | [panel/queue.rs](src/panel/queue.rs), [panel/activity.rs](src/panel/activity.rs): queue cards and session status; exact actions return through controller sinks | [Queue control](../../docs/spec/sessions/queue-control-contract.md), [Dock status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
-| Generic host registration | [host.rs](src/host.rs): session PanelKey, codec and retained panel registration | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
-
-The agent picker precedes the model and thinking controls. It displays immutable
-session ownership, not the mutable project default. Another agent invokes the
-host's atomic `CreateSessionWithProjectAgent` sink; no preliminary preference
-write runs. Its original successful result permits new-session publication, never
-source rebinding or draft consumption. The actual source Dock group is revalidated
-after asynchronous Backend session admission. See
-[agent selection](src/panel/settings/agent.rs) and the
-[settings contract](../../docs/spec/sessions/session-settings-contract.md#project-agent-selection-and-immutable-session-ownership).
-
-Agent, Connect/Model, Thinking, additional options and Retry share one toolbar
-row. Live session availability flags supersede static `model_switch` /
-`thinking_levels` capability evidence; cached selected values do not manufacture
-unsupported controls. Disconnected session-only discovery shows Agent and Connect,
-not model/thinking placeholders. Supported controls remain mounted while pending,
-with their existing mutation guards. A bounded feature-local horizontal viewport
-reveals focused triggers when the available lane cannot fit them, keeping context,
-Stop and Send independent and reachable. It does not create a supplemental row or
-change the original Agent/context appearance.
-
-The model and thinking triggers use the shared retained
-`octarium_component::picker::Picker`: grouped, searchable models and a compact
-non-searchable level list. The picker owns the popup, search and list entities,
-preserves its query on locale/catalog refresh and restores trigger focus on close.
-Its popup width clamps to the viewport and scales with the interface; a short
-level list fits its rows instead of reserving the full catalog height. Thinking
-choices stay single-line; advertised descriptions appear only on hover, without
-reserving a supporting-text row. Empty descriptions do not create tooltips.
-[Search-field tests](src/panel/tests/settings/search_field.rs) cover adoption and
-retained-query geometry; the other settings tests keep original commit/focus rules.
-
-Slash discovery submits one `DiscoverSessionCommands` command, which may start or
-join the session runtime. Its original handle spans attachment and catalog discovery;
-the UI never follows an attachment result with a second query. Completion rechecks
-service/session/generation and the retained editor target before adoption. Failed
-or uncertain outcomes do not replay the command.
-
-Live command metadata updates completion without another editor change. Explicit
-application/Agent collision choices retain target custody through draft, queue
-and recovery; editing invalidates it. Argument hints are bounded display-only
-metadata. Capability-aware delivery is shared by draft binding, Send and submit
-through the unchanged local wrapper over `octarium_api::session_delivery`; the
-isolated NSH adapter uses the same pure resolver. Backend independently revalidates. Idle input behind a host-owned FollowUp queue
-stays FollowUp. A paused queue exposes exact-head Continue, with the existing item
-operation and independent Stop; it neither sends nor clears the visible draft.
-
-Session-discovered primary selectors retain advertised labels, descriptions and
-groups. Additional options require an inline session-only decision with Cancel
-focused by default. Apply retains the captured fence; Escape, stale authority,
-deactivation and closing cancel without a setter. This shelf and permission
-cards are distinct retained owners. The typed client retains cancellable pending
-permission registration after a validated bootstrap without blocking observation
-or granting early authority. Closure, workspace release, terminal observation
-failure and client Drop withdraw pending interest as well as granted guards;
-ordinary resync retains it. Tests live in
-[settings confirmation](src/panel/tests/settings/confirmation.rs) and
-[permissions](src/panel/tests/permissions.rs).
-
-The context control consumes only neutral occupancy and usage snapshots. An
-observed capacity is used only for the same effective model; changing models
-cannot reuse the old window. Latest/cumulative input/cache/output/reasoning counts
-and context capacity use the same integer-safe lowercase `k`/`m` formatter for Pi
-and Codex (for example `1.2k`, `2m`). Internal counters remain exact integers, and
-overlapping categories are never summed.
-Without a factual matching capacity, the original information glyph can still
-expose actually reported totals or session occupancy. With no observed usage—or
-only a retired, unreported observation—no new context control is manufactured. Session-only ACP occupancy never
-invents model attribution, a model ring or unreported zero consumption. Effective
-configuration changes retire its occupancy until a fresh observation. [Painted observation tests](src/panel/tests/settings/observations.rs)
-cover that fallback, model isolation and the bounded read-only plan shelf.
-
-Attachment import reads/validation/conversion use a process-wide FIFO admission
-pool with two worker slots (`panel/attachments/import.rs`). Each `ImportJob` owns
-its cancellable waiter: removal, obsolete retained previews and panel release
-cancel queued work and signal running work at stage boundaries. A synchronous
-codec keeps its permit until it returns; it is not forcibly interrupted. Slot
-transfers and selection-order commits retain the composer contract. Import slots
-are separate from Message's display-decoder budget; queued clipboard bytes and
-already accepted draft payloads are not a global byte-bounded cache. Coverage:
-`panel/attachments/import/tests.rs` and `panel/attachments/tests.rs`.
-
-An inactive panel keeps its projection warm for a grace period
-(`COLD_RECLAIM_AFTER`, 30 s), then releases everything it can rebuild from the
-retained snapshot: projected rows, prepared payloads, reading documents, detail
-scroll handles and list measurements. The shared snapshot, drafts, disclosure
-state and runtime survive. Reactivation syncs once and returns to the captured
-reading offset, or to the tail when the reader was following it. While cold, the
-host skips projection work so the reclaim is not undone by the next render.
-Coverage: `panel/tests/transcript/cold.rs`.
-
-Session feedback banners stay local to the retained `SessionPanel` and disappear
-after five seconds. Every new notice, including a repeated message, restarts the
-deadline; an explicit clear or panel drop cancels it. Expiry also runs for inactive
-tabs and changes only presentation, never draft payloads, command receipts or
-runtime state. Virtual-clock coverage lives in [notice tests](src/panel/tests/notices.rs).
-
-Shared projection, body rendering and scrolling continue in [ui-message](../ui-message/README.md).
-Child views and workspace subagent selection continue in [ui-subagents](../ui-subagents/README.md).
-The facade aliases `octarium_ui_message::transcript_input`; panel imports alias the
-message crate as `stream`, rather than declaring a second local stream tree.
-
-## Tests and scoped verification
-
-| Scope | Read/run entry points |
+| Module | Responsibility |
 | --- | --- |
-| Controller behavior and authority adoption | [controller/tests.rs](src/controller/tests.rs), especially [typed_client.rs](src/controller/tests/typed_client.rs); child modules cover opening, settings, close, queues, inspection and runtime scenarios |
-| Private typed-client and read fences | [controller/typed_client/tests.rs](src/controller/typed_client/tests.rs), [handle/read/tests.rs](src/handle/read/tests.rs), [resource/observation/tests.rs](src/resource/observation/tests.rs) |
-| Painted main-session behavior | [panel/tests.rs](src/panel/tests.rs): composer, extensions, images, locale, reading/row/scroll geometry, transcript and lifecycle branches |
-| Typed owning presentation and queue UI | [panel/tests/typed_read.rs](src/panel/tests/typed_read.rs), [client_presentation.rs](src/panel/tests/typed_read/client_presentation.rs), [typed_queue.rs](src/panel/tests/typed_read/typed_queue.rs) |
-| Queued compact intent | [queue item tests](src/panel/tests/queue_items.rs): ordinary queue-row presentation and removal; automatic RPC dispatch occurs only after the retained resource is idle |
-| Public normal-library composition | [tests/retained_sessions.rs](tests/retained_sessions.rs), with [boundary](tests/retained_sessions/boundary.rs), [open](tests/retained_sessions/open.rs) and [owner fixture](tests/retained_sessions/owner.rs) children |
-| Host codec | [host/tests.rs](src/host/tests.rs) |
+| [composer/protocol.rs](src/composer/protocol.rs) | `EditorRequest`/`EditorEvent`/`EventKind`, completion key/policy and UTF-16 `Selection`: the plain-data contract with the retained platform editor |
+| [composer/binding.rs](src/composer/binding.rs) | One in-flight native transaction; only a correlated observed snapshot yields `Effects::adopted`, the sole Bound proof. Marked (IME) and quarantined mounts never adopt |
+| [composer/edits.rs](src/composer/edits.rs) | `LocalEdit` FIFO and `EditAck`: head-only submission, coalescing of unsent same-source edits, retirement only on an exact ACK once the observed row caught up, Adopted proofs only after every edit reached the worker |
+| [composer/completion.rs](src/composer/completion.rs) | Agent slash completion: UTF-16 query bounds, menu generations, advertised rows only, explicit Accept, insertion awaiting correlated adoption |
+| [composer/state.rs](src/composer/state.rs) | `Composer<M>`: the retained composer half split from the client `ViewState` — binding, edit FIFO, Adopted proofs, completion, composition pin, pending submissions — and the per-frame steps `submit_pending` → (app adopts model, `observe_watermarks`) → `retire_applied`. Reads the app model through `ComposerModel` on the same signal; page/selection/navigation stay with the app |
+| [composer/view.rs](src/composer/view.rs), [composer/view/](src/composer/view/) | macOS only: Modern presentation — `panel` keeps one retained native editor inside the reading-width, token-styled composer; its transparent toolbar contains advertised Model/Thinking controls (Thinking uses the brain icon), running-only `stop_action` and `send_action`, with the existing composition/adoption gates. The Agent selector and the app's jump-to-latest control use separate left/right content-sized floating chips above the surface: it sits outside the input, hangs over the end of the stream by one control height plus the surface's top inset, so rows scroll beneath it while the stream's final inset keeps the last row above it, and the input starts directly where the stream's viewport ends; Connect and Cancel-first permission cards remain in a separately bounded shelf; original queue/recovery receipts have a transparent, independently bounded status viewport. Attachment occurrences and slash completion keep their source keys, source fences and keyboard policy. The bilingual hint truthfully states Enter inserts a newline and Send requires an explicit click. Local presentation copy reads the existing locale signal; backend labels and receipts remain verbatim. All take `Composer<M>`; `AgentActions` remains the app's half of the agent selector, and `panel` also takes the app's `reading_action` element for that row. Native image/UTF-8 text-file acquisition and pending previews use the attachment worker; no context-usage indicator or queue-item actions are fabricated without backend capabilities |
+| [composer/macos.rs](src/composer/macos.rs) | macOS only: the retained NSTextView host (`NAME`, `register`) speaking `composer::protocol`; correlated readback, IME marked text, quarantine on failed readback, completion key claims |
+| [composer/port.rs](src/composer/port.rs) | `SessionPort`: the admission-only intents the composer submits (edit, EditAck drain, Bound, composing, send, stop, attachment import/removal, discovery, permission decision, new agent session, settings). `controller::mailbox::SessionMailbox` implements it |
 
-Use the [root README](../../README.md) check shapes, scoped to this package:
+These are presentation-side state beside the native input, not worker state.
+The client keeps only the app half: page, selection, the published model,
+created-session navigation and the frame poll that calls the composer's steps.
+`SessionHandle::apply_edit` takes an `EditAck` and returns the same proof only
+after the controller applied the edit.
+
+A split workspace retains one `Composer` per conversation pane. The client uses
+`Composer::with_sequencer` with one shared `ComposerSequencer` for send, stop,
+settings and permission submissions, so scalar worker watermarks cannot settle
+a different pane's command. Rejected admission still reserves its ID and
+sequence exhaustion never wraps. The connection poll drains applied edits once,
+then calls `retire_applied_edits` on each retained composer; only its exact
+session/slot/binding/restoration/version proof may retire a local edit. The
+single-composer `new` and `retire_applied` entrances remain available.
+`Composer::retention_pending()` is a read-only custody predicate for a window
+host registry: composition, edit/application/Bound ledgers, completion insertion,
+worker watermarks and unadopted binding handoff all prevent disposal; hidden or
+missing model rows do not cancel them. A stable adopted binding is not pending.
+An ordinary same-source/connection/epoch proposal that loses a witnessed native
+text/selection race is retried without a user-facing failure: the old owner's
+correlated Changed snapshot must match the rejection and differ from the captured
+predecessor. This grants no adoption or Bound proof and does not settle local
+edits. Unproven/cross-source refusals, lost one-shot actions and readback quarantine
+remain visible; persistence and delivery errors keep their existing reporting.
+
+## Modern native presentation boundary
+
+The retained plain-text host uses the shared 13.95pt font and a construction-only
+22.32pt minimum/maximum paragraph line height in both default and typing style.
+The native scroll view has 15pt horizontal and 7.5pt vertical text insets with
+zero line-fragment padding; the same retained wrapper supplies the remaining
+6pt top inset. The original TextKit wrapped extent (including trailing empty
+lines) now drives auto-growth/shrink up to the shared 240pt ceiling and the
+measured pane budget. Height-only callbacks have no adoption or edit authority.
+Font-family updates keep the original marked/quarantined deferral and do not
+reset paragraph state. The retained input subclass only adds native paste
+routing and frame measurements; proposal/readback and IME custody remain intact.
+`panel` receives app-owned font and optional focus callbacks together in
+`ComposerOptions`. They are the existing presentation handles: focus registration
+still targets the exact retained native editor, without remounting it or creating
+a second focus owner.
+
+Attachment acquisition is one paperclip icon. Native text paste falls through
+to NSTextView; files and image gestures freeze the adopted proposal and native
+snapshot before entering the existing asynchronous import. TIFF/BMP conversion
+uses the bounded worker decoder, not the native UI thread. Import failures use
+the existing global ComposerFeedback toast, once per failed occurrence; failed
+custody remains removable. The 64pt tiles sit above the text in one horizontal
+scroll row, with tooltip/AX metadata, preview and separate compact removal.
+
+The compact authoritative queue stack uses ordinal, single-line summary, image
+count and icon controls; native commands keep their original receipt fences.
+One to three bars use natural height; more scroll within the smaller of three
+bars or 18% of pane height. The queue shelf and retained native draft input hide
+only their scroll indicators; overflow, wheel/trackpad scrolling and keyboard
+access remain native (the transcript scrollbar is unchanged).
+Unknown/refused facts remain inspectable on status
+icons and notifications; acknowledged actions add no permanent success prose.
+Ambiguous legacy import proofs remain a persistent warning with exact localized
+AX/tooltip text and one toast per status transition. Diagnostic icons are
+read-only keyboard stops; focus exposes the full text because NSH tooltips are
+pointer-only. Inspection never imports, ACKs or retries the retained operation.
+Permission controls keep a separate bounded shelf. Their measured heights,
+attachment tray and hint are subtracted before computing the textarea cap.
+These local budgets preserve a minimum native line and do not establish fit at
+arbitrarily tiny heights. Headless geometry, custody, offscreen TextKit and
+isolated pasteboard probes are not native IME, physical Cmd-V, AX or screenshots.
+
+## One owner, one handle
+
+`SessionController` has no renderer host generic. It owns, for one workspace:
+
+| Module | Responsibility |
+| --- | --- |
+| [workspace.rs](src/controller/workspace.rs), [workspace/client.rs](src/controller/workspace/client.rs) | The one bootstrap/subscribe pair, cursor filtering and resync; validated immutable `WorkspaceObservation`; permission-consumer acquisition. Withdrawal revokes observation and registration, never original requests |
+| [permissions.rs](src/controller/permissions.rs) | Exact advertised permission decisions and their original observers; settled unknown/accepted tombstones move intact between withdrawn and current controllers, never reissued on reconnect |
+| [custody.rs](src/controller/custody.rs) | The single `Custody` allocation for drafts, queue, actions and inspections, its atomic `inherit_custody` handoff, and the weak `SessionHandle` |
+| [drafts.rs](src/controller/drafts.rs), [drafts/](src/controller/drafts/) | All three draft slots, ordered attachment occurrences, binding/restoration/append provenance, pending IO and immutable transactions, recovery-import proofs, original Open/Send handles |
+| [queue.rs](src/controller/queue.rs), [queue/](src/controller/queue/) | Stop originals, successful-clear restoration, recovery consumer and claim/ACK observers, with the source snapshots restoration needs |
+| [actions.rs](src/controller/actions.rs), [actions/](src/controller/actions/) | Original `SessionSettings`, atomic `CreateSessionWithProjectAgent` and command `Discoveries`, with handles, created-session receipts, catalogs and watermarks |
+| [inspections.rs](src/controller/inspections.rs) | Original child Inspect/Refresh requests: exact scope/generation/target revalidation, the original handle, unknown-outcome tombstones, correlated reply adoption and the retained `ui-subagents` `Reader` per request |
+| [mailbox.rs](src/controller/mailbox.rs) | The UI↔worker crossing. `SessionMailbox` (UI) implements `SessionPort` plus focus, inspection and created-session receipts and only queues. `SessionInbox` (worker) applies the latest edit per draft slot with bounded EditAck storage, dispatches intents against the connection's request fence, the published model's request and the current snapshots (composition gates, refusal text, stale intents never retargeted), records `Watermarks` and projects every row's session views. The worker supplies Backend, observing controller, snapshots and registry project lookup; App-level errors return as `Outcome::error` |
+
+Views and the connection worker receive only a `SessionHandle`. Cloning or
+dropping it neither retains custody nor creates a subscription, consumer or
+request ledger; dropping every controller revokes it. `SessionHandle::withdraw`
+revokes the recovery consumer, discovery adoption and inspection adoption only.
+Accepted Stop, claim/ACK, settings, agent and inspection observers keep running
+and keep their receipts.
+
+## Ordering that must not change
+
+- Stop → clear/restoration → discover → claim/import → durable proof → ACK.
+  Payload and import proof commit in the same transaction. Only real success ACKs.
+- `inherit_custody` validates every previous owner first: observation withdrawn,
+  custody withdrawn, at most one source, factory xor source. It then moves the
+  whole allocation and the permission records; no step after that can fail. It
+  never merges draft maps, reloads another store, recreates handles or replays
+  commands.
+- Recovery is admitted only after fallible workspace acquisition and the atomic
+  handoff (`attach_recovery`). Refusal is a diagnostic, not fake recovery.
+- Native Proposal/readback/IME/FIFO/EditAck/Bound stay UI-owned. An EditAck still
+  follows the actual mutation.
+- An inspection dispatch receipt is not history. Only this request's own
+  correlated reply completes it; an inherited reading is marked as carried. A
+  refresh moves the reader to the new request and the old original keeps only
+  its receipt, so a late old reply cannot overwrite the current reading.
+
+## Not mounted
+
+Saved-tab reopening after daemon replacement is mounted through the scoped
+Sessions mailbox: missing snapshots can admit an original Open once per service
+identity. Stale or not-yet-published attempts release their queue marker so the
+next reconciliation can retry admission; admitted outcomes are not replayed.
+
+History paging, rename, extension replies, input-mode policy and
+child steering are not mounted here. Dock close and logical restore have their
+current owners in the NSH window modules. The former legacy implementations
+were deleted with their host generic. The
+[behavior ledger](../../.archive/nsh-client-ui-boundary/README.md#行为账本删除了什么以后落到哪里)
+records each one, its archived source and target owner. Implement them on this
+controller when the UI mounts them; do not restore the host generic or
+`SessionResource`.
+
+Legacy GPUI reference sources have been removed; previous implementations remain
+in Git history. This does not close the unmounted behavior gaps above.
+
+## Tests
 
 ```sh
-cargo check -p octarium-ui-sessions --all-targets --locked --offline
-cargo test -p octarium-ui-sessions --all-targets --locked --offline -- --test-threads=1
-cargo test -p octarium-ui-sessions --test retained_sessions --features test-support --locked --offline -- --test-threads=1
+cargo nextest run -p octarium-ui-sessions --lib
 ```
 
-The `test-support` feature forwards message probes for dependent feature tests;
-it is not a runtime service. Source-owned presentation fixtures live in
-[resource/fixture.rs](src/resource/fixture.rs) under test
-configuration; they are not production observation reducers.
+Unit tests cover composer drafts, the local edit FIFO and ACK retirement,
+Stop/recovery, inspection reply adoption and withdrawal, and the
+subscription/permission lifecycle. They do not establish real Backend, persistence or native outcomes.
 
-Legacy controller tests are not kept as ignored leftovers: once their authority
-moved to Backend, each test was either matched to a backend-owned equivalent and
-removed, or removed as a UI-only projection with no remaining owner. Coverage
-for that behavior lives in the backend suites; adding a UI-side assertion back
-means writing a live test against the current chain, not re-enabling an ignored
-one. [Quality](../../docs/spec/engineering/quality-guidelines.md) and
-[test organization](../../docs/spec/engineering/testing-guidelines.md) define
-evidence scope.
-The [legacy continuation contract](../../docs/spec/sessions/legacy-session-continuation-contract.md)
-is historical; use the current typed contracts linked above. The
-[extraction archive](../../.archive/session-ui-split/implementation.md) retains
-earlier names and failed receipts. [Current status](../../docs/plans/current-status.md)
-records task-level backend acceptance without converting those receipts into new
-passes or closing native acceptance. GPUI changes require the
-[Kit skill](../../.agents/skills/gpui-kit/SKILL.md); layout/interaction changes also
-require the [design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL.md).
+## Composer attachment acquisition and delivery
+
+The toolbar mounts native multi-file selection and an explicit Paste attachment
+control (clipboard files first, otherwise an image), without replacing the retained
+NSTextView or intercepting its text/IME paste. Each source is fenced to the exact
+session/slot/binding/restoration before worker admission. Removed pending job IDs
+cannot reappear; only the automatically settled visible queue slot moves jobs to
+Prompt. Existing image multiplicity, original encoded bytes and receipt ownership
+are unchanged. The tray shows pending/error status, image thumbnails, independent
+Preview/Remove, and a modal with actual image/text content. Images open the shared
+`ui-text::image::mount_viewer` directly (no thumbnail or second modal inside), with
+Fit/100%, zoom controls, pointer-anchored wheel zoom, drag/arrow pan and Escape.
+Closing returns focus to the exact attachment trigger; acquisition/removal fences
+and original payload ownership do not change.
+
+Two process-bounded import readers accept regular, nonsymlink files only, with
+4 MiB per source, 8 MiB per draft lane and 16 pending/loaded items. Unix opens use
+O_NOFOLLOW/O_NONBLOCK and recheck the descriptor; reads stop at limit+1 and UTF-8
+is strict. PNG/JPEG/GIF/WebP bytes are sniffed and bounded-decoder validated off
+thread. Ordinary files are **UTF-8 text only**, not binary/PDF uploads; the picker
+label states this and unsupported imports remain visibly failed until removed.
+
+Text files retain independent `PromptFile` payloads in the same revision-fenced
+SessionDraft document. Only Send freezes them into an ordered JSON array of
+`{name,text}` appended to the wire prompt, leaving the caption untouched locally.
+The final framed text+images is checked by the existing input policy, and the
+normal PromptWithImages command delivers actual contents, never local paths or
+image-disguised bytes. Accepted receipts remove only submitted occurrence IDs;
+new equal files and later captions survive, while refused/unknown originals keep
+custody. Returned backend queue payloads contain this already-framed text and
+retain normal recovery/proof semantics, not reconstructed file objects.
+
+Scoped tests cover acquisition bounds, duplicates, saved reload, source fences,
+import order/cancellation/settlement, final framing budgets and original delivery
+receipts. Native picker/clipboard/modal, IME, focus, responsiveness and live
+provider acceptance remain independent gates; these source tests do not close them.
+
+## Authoritative queued cards and controls
+
+`row::SessionRow.queue` projects `SessionSnapshot.queue`, including immutable
+waiting/unknown-flight cards, exact `QueueItemId`, source text and image count.
+`composer/view/queue.rs` mounts Edit/Delete/Priority/Continue queue controls;
+`controller/queue/items.rs` retains one original typed `ChangeQueueItem` handle.
+The mailbox fences connection, composition and unapplied editor edits; controller
+admission checks full lease/opening, capabilities, observed mutable inventory and
+paused exact-head Resume. Terminal operations refresh observation and wait for a
+newer authoritative snapshot; there is no optimistic local queue or replay.
+
+Edit removes only the selected queue occurrence and appends returned text/images
+to the visible draft without replacing its existing caption, files, image IDs or
+pending attachment jobs. Returned framed text files stay exact encoded text, not
+reconstructed file objects. Failure/Stop recovery keeps source modes until idle.
+Priority means next steering boundary (or follow-up lane front), never Abort.
+Continue queue explicitly resumes a paused head under confirmed settings. Normal
+idle Send retains `Prompt`/`PromptDelivery::Now`; during a supported turn the same
+explicit action is labelled Add message to queue. Arbitrary selected-item
+interrupt-and-send is **not supported** and is not emulated using the unsent draft.
+
+Direct item/Stop receipt imports and late claimed batches can share an operation
+and full lease but contain independent occurrences. They now use separate
+`receipt_imported` and `claimed_imported` proofs in the existing SessionDraft
+CAS document. Only a confirmed claim-origin proof permits late ACK. Old
+`imported`-only records have ambiguous origin: matching new transfers stay
+retained with a diagnostic, without another import or ACK. Custom persistence
+ports that cannot commit the complete document fail closed. A late key denotes
+one immutable backend batch, not an unbounded sequence of payload updates.
+
+Scoped controls cover projection, exact commands/receipts, stale/foreign/denied
+and Unknown cases, no replay, Edit/Stop receipt orders, multi-send attachment
+custody, direct-tail + late-flight real-store reload, failed persistence/no ACK,
+and mounted NSH Core queue buttons. These are not native IME/accessibility,
+visual, provider or cross-process acceptance.

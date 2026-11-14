@@ -1,0 +1,762 @@
+//! The crossing between the UI thread and the worker that owns the session
+//! controllers.
+//!
+//! [`SessionMailbox`] is the UI half: it implements [`SessionPort`] and only
+//! queues. [`SessionInbox`] is the worker half: each frame it applies the
+//! latest edit per draft slot, dispatches admitted intents against the current
+//! observation and projects every row's session views. Only nonblocking
+//! channels, atomics and short locks cross; no lock spans I/O or draft
+//! publication, and a stale intent is never retargeted into a new connection.
+//!
+//! The worker supplies what only it knows — the connection's request fence,
+//! the published model's request, the observed Backend, the observing
+//! controller, the snapshot cache and the registry project of a workspace —
+//! and publishes the inbox's [`Watermarks`] with its model. App-level errors
+//! come back as [`Outcome::error`]; session feedback stays on the session.
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender, TryRecvError},
+    },
+};
+
+use octarium_api::{
+    BackendHandle, ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot,
+};
+use octarium_domain::{session::DraftMode, workspace::ProjectId};
+use octarium_sync::PoisonExt;
+use octarium_ui_subagents::view_model::InspectionIntent;
+
+use super::{
+    AgentIntent, CreatedSession, DecisionIntent, DiscoveryIntent, ImportAttachments, QueueIntent,
+    RemoveAttachment, SendIntent, SessionController, SessionHandle, SettingsSubmission, StopIntent,
+};
+use crate::{
+    composer::{edits::EditAck, port::SessionPort},
+    row::SessionRow,
+};
+
+/// Commands dispatched per frame, and the channel's capacity.
+const COMMANDS: usize = 16;
+/// Success acknowledgments the UI may leave undrained before edits wait.
+const ACKS: usize = 64;
+
+#[cfg(test)]
+mod tests;
+
+struct Edit {
+    key: SessionKey,
+    slot: DraftMode,
+    binding: u64,
+    restoration: u64,
+    text: String,
+    version: u64,
+}
+
+impl Edit {
+    fn same_slot(&self, other: &Self) -> bool {
+        self.key == other.key && self.slot == other.slot && self.binding == other.binding
+    }
+}
+
+enum Command {
+    Focus(u64, SessionKey),
+    Restore(u64, ServiceId, SessionKey),
+    NewAgentSession(u64, Box<AgentIntent>),
+    SessionSettings(u64, Box<SettingsSubmission>),
+    RemoveAttachment(RemoveAttachment),
+    ImportAttachments(ImportAttachments),
+    Send(u64, SendIntent),
+    Decide(u64, DecisionIntent),
+    StopWork(u64, StopIntent),
+    ChangeQueueItem(u64, QueueIntent),
+    DiscoverCommands(u64, DiscoveryIntent),
+    Bound(u64, SessionKey, u64, u64),
+    InspectChild(u64, InspectionIntent),
+}
+
+/// Processing watermarks of the composer's admitted submissions, published
+/// with the worker's model. A watermark says the worker processed a click,
+/// including a refusal after navigation or EOF; it is never a delivery,
+/// approval or creation receipt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Watermarks {
+    pub send: u64,
+    pub permission: u64,
+    pub stop: u64,
+    pub queue: u64,
+    pub agent: u64,
+    pub settings: u64,
+}
+
+/// One mailbox pair. The mailbox stays on the UI thread; the inbox moves to
+/// the worker.
+pub fn channel() -> (SessionMailbox, SessionInbox) {
+    let edits = Arc::new(Mutex::new(Vec::new()));
+    let applied = Arc::new(Mutex::new(Vec::new()));
+    let created = Arc::new(Mutex::new(Vec::new()));
+    let composing = Arc::new(AtomicBool::new(false));
+    let (commands, received) = mpsc::sync_channel(COMMANDS);
+    let restore_queued = Arc::new(Mutex::new(HashMap::new()));
+    (
+        SessionMailbox {
+            closed: AtomicBool::new(false),
+            edits: edits.clone(),
+            applied: applied.clone(),
+            sequence: AtomicU64::new(0),
+            created: created.clone(),
+            composing: composing.clone(),
+            commands,
+            restore_queued: restore_queued.clone(),
+        },
+        SessionInbox {
+            edits,
+            applied,
+            retained: Vec::new(),
+            created,
+            composing,
+            commands: received,
+            watermarks: Watermarks::default(),
+            restored: HashMap::new(),
+            restore_queued,
+        },
+    )
+}
+
+/// The UI half. Every method only queues; outcomes return through the
+/// published model, EditAcks and created-session receipts.
+pub struct SessionMailbox {
+    closed: AtomicBool,
+    edits: Arc<Mutex<Vec<Edit>>>,
+    applied: Arc<Mutex<Vec<EditAck>>>,
+    sequence: AtomicU64,
+    created: Arc<Mutex<Vec<CreatedSession>>>,
+    composing: Arc<AtomicBool>,
+    commands: SyncSender<Command>,
+    restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
+}
+
+impl SessionMailbox {
+    /// The worker is stopping: later edits are refused so the editor keeps
+    /// its text. Already queued intents are still processed.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+
+    /// Hydrate and focus a selected session.
+    pub fn focus(&self, request: u64, key: SessionKey) -> Result<(), String> {
+        self.commands
+            .try_send(Command::Focus(request, key))
+            .map_err(|_| "Session worker is busy; select again".into())
+    }
+
+    /// Re-admit a saved logical tab after workspace/service replacement.
+    /// The original Open receipt stays with the composer, never with the UI.
+    pub fn restore(&self, request: u64, service: ServiceId, key: SessionKey) -> Result<(), String> {
+        let mut queued = self
+            .restore_queued
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if queued.get(&key) == Some(&(request, service.clone())) {
+            return Ok(());
+        }
+        self.commands
+            .try_send(Command::Restore(request, service.clone(), key.clone()))
+            .map_err(|_| "Session worker is busy; restoration deferred".to_owned())?;
+        queued.insert(key, (request, service));
+        Ok(())
+    }
+
+    /// One exact child Inspect/Refresh; its original is retained by the
+    /// controller's inspection custody.
+    pub fn inspect_child(&self, request: u64, intent: InspectionIntent) -> Result<(), String> {
+        self.commands
+            .try_send(Command::InspectChild(request, intent))
+            .map_err(|_| "Inspection mailbox is full or closed; no request queued.".into())
+    }
+
+    /// Created-session receipts, independent of model publication.
+    pub fn take_created(&self) -> Vec<CreatedSession> {
+        self.created
+            .try_lock()
+            .map(|mut results| std::mem::take(&mut *results))
+            .unwrap_or_default()
+    }
+}
+
+impl SessionPort for SessionMailbox {
+    fn edit(
+        &self,
+        key: SessionKey,
+        slot: DraftMode,
+        binding: u64,
+        restoration: u64,
+        text: String,
+    ) -> Result<u64, String> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err("Draft worker has stopped; keep the editor text before closing".into());
+        }
+        let mut edits = self
+            .edits
+            .try_lock()
+            .map_err(|_| "Draft mailbox is busy; the editor will retry this edit")?;
+        let version = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
+        let edit = Edit {
+            key,
+            slot,
+            binding,
+            restoration,
+            text,
+            version,
+        };
+        if let Some(previous) = edits.iter_mut().find(|previous| previous.same_slot(&edit)) {
+            *previous = edit;
+        } else {
+            edits.push(edit);
+        }
+        Ok(version)
+    }
+
+    fn take_applied_edits(&self) -> Vec<EditAck> {
+        self.applied
+            .try_lock()
+            .map(|mut acks| std::mem::take(&mut *acks))
+            .unwrap_or_default()
+    }
+
+    fn acknowledge_binding(
+        &self,
+        request: u64,
+        key: SessionKey,
+        binding: u64,
+        restoration: u64,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::Bound(request, key, binding, restoration))
+            .map_err(|_| "Native binding acknowledgment is pending; the worker will retry".into())
+    }
+
+    fn composing(&self, active: bool) {
+        self.composing.store(active, Ordering::Release);
+    }
+
+    fn send(&self, request: u64, intent: SendIntent) -> Result<(), String> {
+        self.commands
+            .try_send(Command::Send(request, intent))
+            .map_err(|_| "Delivery was not queued; review the draft and try again".into())
+    }
+
+    fn change_queue_item(&self, request: u64, intent: QueueIntent) -> Result<(), String> {
+        self.commands
+            .try_send(Command::ChangeQueueItem(request, intent))
+            .map_err(|_| "Queue action was not admitted; try again".into())
+    }
+
+    fn stop_work(&self, request: u64, intent: StopIntent) -> Result<(), String> {
+        self.commands
+            .try_send(Command::StopWork(request, intent))
+            .map_err(|_| "Stop was not queued; no runtime command was submitted.".into())
+    }
+
+    fn import_attachments(&self, intent: ImportAttachments) -> Result<(), String> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err("Attachment worker has stopped".into());
+        }
+        self.commands
+            .try_send(Command::ImportAttachments(intent))
+            .map_err(|_| "Attachment import was not queued; try again".into())
+    }
+
+    fn remove_attachment(&self, intent: RemoveAttachment) -> Result<(), String> {
+        self.commands
+            .try_send(Command::RemoveAttachment(intent))
+            .map_err(|_| "Attachment removal was not queued; try again".into())
+    }
+
+    fn discover_commands(&self, request: u64, intent: DiscoveryIntent) -> Result<(), String> {
+        self.commands
+            .try_send(Command::DiscoverCommands(request, intent))
+            .map_err(|_| "Command discovery mailbox is full or closed".to_owned())
+    }
+
+    fn decide(&self, request: u64, intent: DecisionIntent) -> Result<(), String> {
+        self.commands
+            .try_send(Command::Decide(request, intent))
+            .map_err(|_| {
+                "Permission response admission is busy or closed. No decision was submitted.".into()
+            })
+    }
+
+    fn new_agent_session(&self, request: u64, intent: AgentIntent) -> Result<(), String> {
+        self.commands
+            .try_send(Command::NewAgentSession(request, Box::new(intent)))
+            .map_err(|_| "New agent session was not queued; try again".into())
+    }
+
+    fn session_settings(&self, intent: SettingsSubmission) -> Result<(), String> {
+        self.commands
+            .try_send(Command::SessionSettings(
+                intent.target.connection,
+                Box::new(intent),
+            ))
+            .map_err(|_| "Settings were not queued; try again".into())
+    }
+}
+
+/// What the worker supplies for one dispatch pass.
+pub struct Admission<'a> {
+    /// The connection's current request fence.
+    pub request: u64,
+    /// The request of the model the worker last published.
+    pub published: u64,
+    /// The observed workspace's Backend; absent while no observation is held.
+    pub backend: Option<&'a BackendHandle>,
+    /// The observing controller, which answers permission decisions.
+    pub owner: Option<&'a mut SessionController>,
+    pub snapshots: &'a HashMap<SessionKey, Arc<SessionSnapshot>>,
+    /// The registry project a workspace belongs to.
+    pub project: &'a dyn Fn(&WorkspaceKey) -> Option<ProjectId>,
+}
+
+/// The scope rows are projected under.
+pub struct Projection<'a> {
+    /// The published model's request.
+    pub request: u64,
+    pub service: Option<&'a ServiceId>,
+    /// The observing controller, which owns permission views.
+    pub owner: Option<&'a SessionController>,
+    pub snapshots: &'a HashMap<SessionKey, Arc<SessionSnapshot>>,
+    pub project: &'a dyn Fn(&WorkspaceKey) -> Option<ProjectId>,
+}
+
+/// One pass's effect on the App model.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub changed: bool,
+    /// The last App-level error of the pass, if any.
+    pub error: Option<String>,
+}
+
+impl Outcome {
+    fn fail(&mut self, error: String) {
+        self.error = Some(error);
+    }
+}
+
+/// The worker half.
+pub struct SessionInbox {
+    edits: Arc<Mutex<Vec<Edit>>>,
+    applied: Arc<Mutex<Vec<EditAck>>>,
+    retained: Vec<Edit>,
+    created: Arc<Mutex<Vec<CreatedSession>>>,
+    composing: Arc<AtomicBool>,
+    commands: Receiver<Command>,
+    watermarks: Watermarks,
+    // One automatic attempt per session per full service identity, including
+    // failures. Normal explicit Focus remains the user's retry path.
+    restored: HashMap<SessionKey, ServiceId>,
+    restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
+}
+
+impl SessionInbox {
+    /// The native editor holds a composition.
+    pub fn composing(&self) -> bool {
+        self.composing.load(Ordering::Acquire)
+    }
+
+    /// Composition or an unapplied edit pins the selected draft.
+    pub fn pinned(&self) -> bool {
+        self.composing() || !self.retained.is_empty()
+    }
+
+    /// No edit is waiting to be applied.
+    pub fn settled(&self) -> bool {
+        self.retained.is_empty()
+    }
+
+    pub fn watermarks(&self) -> Watermarks {
+        self.watermarks
+    }
+
+    /// Apply the latest edit per draft slot. One latest value per slot, not
+    /// one queued copy per keystroke while connection I/O is blocked; the
+    /// mailbox lock never spans I/O or draft publication.
+    pub fn apply_edits(&mut self, session: &mut SessionHandle) -> Outcome {
+        let incoming = std::mem::take(&mut *self.edits.lock_or_recover());
+        let mut outcome = Outcome {
+            changed: !incoming.is_empty(),
+            error: None,
+        };
+        for edit in incoming {
+            if let Some(previous) = self
+                .retained
+                .iter_mut()
+                .find(|previous| previous.same_slot(&edit))
+            {
+                *previous = edit;
+            } else {
+                self.retained.push(edit);
+            }
+        }
+        for edit in std::mem::take(&mut self.retained) {
+            // Reserve bounded success-ACK storage before applying. If the UI
+            // has not drained it yet, keep the original edit rather than apply
+            // without an observable retirement path. No I/O spans this lock.
+            let mut acks = self.applied.lock_or_recover();
+            if acks.len() >= ACKS {
+                self.retained.push(edit);
+                continue;
+            }
+            let ack = EditAck {
+                key: edit.key.clone(),
+                slot: edit.slot,
+                binding: edit.binding,
+                restoration: edit.restoration,
+                version: edit.version,
+            };
+            match session.apply_edit(ack, edit.text.clone()) {
+                Ok(ack) => {
+                    acks.push(ack);
+                    outcome.changed = true;
+                }
+                Err(error) => {
+                    outcome.fail(error);
+                    self.retained.push(edit);
+                }
+            }
+        }
+        outcome
+    }
+
+    /// Dispatch up to one frame's admitted intents against the current
+    /// observation.
+    pub fn dispatch(
+        &mut self,
+        session: &mut SessionHandle,
+        mut admission: Admission<'_>,
+    ) -> Outcome {
+        let mut outcome = Outcome::default();
+        for _ in 0..COMMANDS {
+            let command = match self.commands.try_recv() {
+                Ok(command) => command,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            };
+            outcome.changed = true;
+            self.observe(session, &command);
+            // Local draft custody survives observation replacement/disconnection.
+            // Never retarget a captured removal through the current selection.
+            if let Command::ImportAttachments(intent) = command {
+                if self.composing() {
+                    outcome.fail("Attachment import is unavailable during composition".into());
+                } else {
+                    self.apply_into(session, &mut outcome);
+                    let key = intent.key.clone();
+                    if let Err(error) = session.import_attachments(
+                        intent,
+                        admission.snapshots.get(&key).map(AsRef::as_ref),
+                        admission.backend.map(|backend| backend.identity()).as_ref(),
+                    ) {
+                        session.feedback(&key, error.clone());
+                        outcome.fail(error);
+                    }
+                }
+                continue;
+            }
+            if let Command::RemoveAttachment(intent) = command {
+                if self.composing() {
+                    outcome.fail("Attachment removal is unavailable during composition".into());
+                } else {
+                    self.apply_into(session, &mut outcome);
+                    if let Err(error) = session.remove_attachment(intent) {
+                        outcome.fail(error);
+                    }
+                }
+                continue;
+            }
+            // A queue marker is not an admission receipt. Release it even if
+            // the observation is temporarily unavailable, so reconciliation
+            // can retry the same request/service after publication catches up.
+            if let Command::Restore(request, service, key) = &command {
+                let mut queued = self.restore_queued.lock_or_recover();
+                if queued.get(key) == Some(&(*request, service.clone())) {
+                    queued.remove(key);
+                }
+            }
+            let request = match &command {
+                Command::SessionSettings(request, _)
+                | Command::NewAgentSession(request, _)
+                | Command::Focus(request, _)
+                | Command::Restore(request, _, _)
+                | Command::Send(request, _)
+                | Command::Decide(request, _)
+                | Command::StopWork(request, _)
+                | Command::ChangeQueueItem(request, _)
+                | Command::InspectChild(request, _)
+                | Command::DiscoverCommands(request, _)
+                | Command::Bound(request, _, _, _) => *request,
+                Command::RemoveAttachment(_) | Command::ImportAttachments(_) => {
+                    unreachable!("handled local mutation")
+                }
+            };
+            let Some(backend) = admission
+                .backend
+                .filter(|_| request == admission.request && request == admission.published)
+            else {
+                match command {
+                    Command::Send(_, intent) => session.feedback(&intent.key, "Delivery was not submitted because the connection changed. Review the current draft before sending.".into()),
+                    Command::ChangeQueueItem(_, _) => outcome.fail("Queue action was not submitted because the connection changed.".into()),
+                    Command::StopWork(_, _) => outcome.fail("Stop was not submitted because the connection changed.".into()),
+                    Command::Decide(_, _) => outcome.fail("Permission response was not submitted because the connection changed. Review the latest request.".into()),
+                    _ => {}
+                }
+                continue; // A stale UI intent is never retargeted into a new connection.
+            };
+            self.apply_into(session, &mut outcome);
+            let snapshots = admission.snapshots;
+            match command {
+                Command::Bound(_, key, binding, restoration) => {
+                    session.acknowledge_binding(&key, binding, restoration)
+                }
+                Command::Focus(_, key) if snapshots.contains_key(&key) => {
+                    if let Err(error) = session.focus(backend, &key) {
+                        outcome.fail(error);
+                    }
+                }
+                Command::Focus(..) => {}
+                Command::Restore(_, service, key) => {
+                    if backend.identity() != service
+                        || self.restored.get(&key) == Some(&service)
+                        || snapshots.contains_key(&key)
+                        || (admission.project)(&key.workspace).is_none()
+                    {
+                        continue;
+                    }
+                    self.restored.insert(key.clone(), service);
+                    if let Err(error) = session.focus(backend, &key) {
+                        outcome.fail(error);
+                    }
+                }
+                Command::SessionSettings(_, intent) => {
+                    if self.composing() {
+                        outcome.fail("Settings are unavailable during composition".into());
+                        continue;
+                    }
+                    let result = snapshots
+                        .get(&intent.target.session)
+                        .zip((admission.project)(&intent.target.session.workspace))
+                        .ok_or_else(|| {
+                            "Settings source session or project is no longer observed".to_owned()
+                        })
+                        .and_then(|(snapshot, project)| {
+                            session.submit_settings(backend, snapshot, request, &project, *intent)
+                        });
+                    if let Err(error) = result {
+                        outcome.fail(error);
+                    }
+                }
+                Command::NewAgentSession(_, intent) => {
+                    if self.composing() {
+                        outcome.fail("New session is unavailable during composition".into());
+                        continue;
+                    }
+                    let result = snapshots
+                        .get(&intent.target.session)
+                        .zip((admission.project)(&intent.target.session.workspace))
+                        .ok_or_else(|| "Source session or project is no longer observed".to_owned())
+                        .and_then(|(snapshot, project)| {
+                            session.submit_agent(backend, snapshot, request, &project, *intent)
+                        });
+                    if let Err(error) = result {
+                        outcome.fail(error);
+                    }
+                }
+                Command::Send(_, intent) => {
+                    if self.composing() {
+                        session.feedback(
+                            &intent.key,
+                            "Delivery was not submitted during native composition".into(),
+                        );
+                        continue;
+                    }
+                    let key = intent.key.clone();
+                    session.acknowledge_submission(&key, intent.submission);
+                    let result = snapshots
+                        .get(&key)
+                        .ok_or_else(|| "Session is no longer observed".into())
+                        .and_then(|snapshot| session.send(backend, snapshot, intent));
+                    if let Err(error) = result {
+                        session.feedback(&key, error);
+                    }
+                }
+                Command::ChangeQueueItem(_, intent) => {
+                    if self.composing() || !self.retained.is_empty() {
+                        outcome.fail(
+                            "Queue action was not submitted during native composition.".into(),
+                        );
+                        continue;
+                    }
+                    let result = snapshots
+                        .get(&intent.target.lease.session)
+                        .ok_or_else(|| "Queue session is no longer observed".into())
+                        .and_then(|snapshot| session.change_queue_item(backend, snapshot, intent));
+                    if let Err(error) = result {
+                        outcome.fail(error);
+                    }
+                }
+                Command::StopWork(_, intent) => {
+                    if self.composing() {
+                        outcome.fail("Stop was not submitted during native composition.".into());
+                        continue;
+                    }
+                    let result = snapshots
+                        .get(&intent.target.lease.session)
+                        .ok_or_else(|| "Stop session is no longer observed".into())
+                        .and_then(|snapshot| session.stop(backend, snapshot, intent));
+                    if let Err(error) = result {
+                        outcome.fail(error);
+                    }
+                }
+                Command::InspectChild(_, intent) => {
+                    let feedback = intent.clone();
+                    let key = intent.scope.lease.session.clone();
+                    let result = snapshots
+                        .get(&key)
+                        .ok_or_else(|| "Inspection session is no longer observed".to_owned())
+                        .and_then(|snapshot| {
+                            session.inspect_child(backend, request, snapshot, intent)
+                        });
+                    if let Err(error) = result {
+                        session.inspection_feedback(feedback, error);
+                    }
+                }
+                Command::DiscoverCommands(_, intent) => {
+                    let result = snapshots
+                        .get(&intent.target.session)
+                        .ok_or_else(|| "Discovery session is no longer observed".into())
+                        .and_then(|snapshot| {
+                            session.submit_discovery(backend, snapshot, request, intent)
+                        });
+                    if let Err(error) = result {
+                        outcome.fail(error);
+                    }
+                }
+                Command::Decide(_, intent) => {
+                    let result = snapshots
+                        .get(&intent.target.session)
+                        .ok_or_else(|| "Permission session is no longer observed".into())
+                        .and_then(|_| {
+                            admission
+                                .owner
+                                .as_deref_mut()
+                                .ok_or_else(|| "Permission observation is unavailable".to_owned())?
+                                .decide_permission(intent)
+                        });
+                    if let Err(error) = result {
+                        outcome.fail(error);
+                    }
+                }
+                Command::RemoveAttachment(_) | Command::ImportAttachments(_) => {
+                    unreachable!("handled local mutation")
+                }
+            }
+        }
+        outcome
+    }
+
+    /// Hand created-session receipts to the UI mailbox.
+    pub fn deliver_created(&mut self, session: &mut SessionHandle) -> bool {
+        let changed = session.poll_agent_results();
+        self.created
+            .lock_or_recover()
+            .extend(session.take_created());
+        changed
+    }
+
+    /// Project every observed row's session views.
+    pub fn project(
+        &self,
+        session: &SessionHandle,
+        rows: &mut [SessionRow],
+        projection: Projection<'_>,
+    ) {
+        let Projection {
+            request,
+            service,
+            owner,
+            snapshots,
+            project,
+        } = projection;
+        for row in rows {
+            let Some(snapshot) = snapshots.get(&row.key) else {
+                row.composer.sendable = false;
+                row.queue.target = None;
+                for card in &mut row.queue.cards {
+                    card.mutable = false;
+                    card.resume = false;
+                    card.priority = false;
+                }
+                continue;
+            };
+            let project_id = project(&snapshot.key.workspace);
+            row.subagents.inspection = session.inspection_view(request, service, snapshot);
+            row.composer = session.composer_view(snapshot, service);
+            row.queue = session.queue_view(snapshot, service);
+            row.session_settings =
+                session.settings_view(snapshot, service, request, project_id.as_ref());
+            row.agent = session.agent_view(snapshot, service, request, project_id.as_ref());
+            row.completion = session.completion_view(snapshot, service, request);
+            if service.is_some() {
+                row.stop = session.stop_view(snapshot, service);
+            } else {
+                row.stop.enabled = false;
+            }
+            row.recovery_status = session.recovery_status(&row.key);
+            if service.is_some() {
+                row.permissions = owner
+                    .map(|owner| owner.permission_view(&row.key))
+                    .unwrap_or_default();
+            }
+        }
+    }
+
+    /// Record a received click's processing watermark before dispatch, so a
+    /// refusal after navigation or EOF still releases its admission latch.
+    fn observe(&mut self, session: &mut SessionHandle, command: &Command) {
+        match command {
+            Command::SessionSettings(_, intent) => {
+                self.watermarks.settings = self.watermarks.settings.max(intent.submission);
+            }
+            Command::NewAgentSession(_, intent) => {
+                self.watermarks.agent = self.watermarks.agent.max(intent.submission);
+            }
+            Command::Send(_, intent) => {
+                self.watermarks.send = self.watermarks.send.max(intent.submission);
+                session.acknowledge_submission(&intent.key, intent.submission);
+            }
+            Command::ChangeQueueItem(_, intent) => {
+                self.watermarks.queue = self.watermarks.queue.max(intent.submission);
+            }
+            Command::StopWork(_, intent) => {
+                self.watermarks.stop = self.watermarks.stop.max(intent.submission);
+            }
+            Command::DiscoverCommands(_, intent) => {
+                session.acknowledge_discovery(&intent.target.session, intent.submission);
+            }
+            Command::Decide(_, intent) => {
+                // Click processing only, never approval success.
+                self.watermarks.permission = self.watermarks.permission.max(intent.submission);
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_into(&mut self, session: &mut SessionHandle, outcome: &mut Outcome) {
+        let applied = self.apply_edits(session);
+        outcome.changed |= applied.changed;
+        if let Some(error) = applied.error {
+            outcome.fail(error);
+        }
+    }
+}

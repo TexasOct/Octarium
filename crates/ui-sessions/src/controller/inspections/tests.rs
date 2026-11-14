@@ -1,0 +1,150 @@
+use octarium_api::{BackendId, WorkspaceKey};
+use octarium_domain::{SessionId, workspace::WorkspaceId};
+use serde_json::json;
+
+use super::*;
+
+/// A parent session snapshot with a live runtime and opening, under a service
+/// with a nonzero epoch, so an inspection scope can be captured.
+fn fixture() -> (ServiceId, SessionSnapshot) {
+    let service = ServiceId {
+        backend: BackendId::parse("inspection-test").unwrap(),
+        epoch: 3,
+    };
+    let key = SessionKey {
+        workspace: WorkspaceKey {
+            backend: service.backend.clone(),
+            workspace: WorkspaceId::new(),
+        },
+        session: SessionId::new("parent"),
+    };
+    (
+        service,
+        crate::controller::drafts::composer::test_snapshot(&key),
+    )
+}
+
+#[test]
+fn inherited_baseline_is_not_received_current_and_retired_reply_cannot_rebuild_reading() {
+    let (service, mut snapshot) = fixture();
+    let observed = &mut snapshot.conversation.subagent_observation;
+    observed.connected = true;
+    observed.snapshot = Some(serde_json::from_value(json!({
+        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "coverage":{"complete":true,"modes":[],"limitations":[]},
+        "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
+            "kind":"agent","label":"child","state":"running","children":[]}],
+        "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}
+    })).unwrap());
+    let reply = serde_json::from_value(json!({
+        "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+        "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
+        "fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+        "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[]}
+    })).unwrap();
+    let inspection = Arc::new(ObservationInspection {
+        reply,
+        history: None,
+        source: "original source".into(),
+    });
+    let scope = InspectionScope::capture(3, &service, &snapshot).unwrap();
+    let request = ObservationInspectRequest {
+        request_id: inspection.reply.request_id.clone(),
+        target: inspection.reply.target.clone(),
+        limit: 200,
+    };
+    let mut reader = Reader::default();
+    reader.adopt(&inspection);
+    reader.mark_refreshing();
+    let mut owner = Inspections::default();
+    owner.originals.push(Original {
+        scope,
+        generation: 1,
+        request,
+        handle: None,
+        terminal: true,
+        blocked: false,
+        adoptable: true,
+        status: "awaiting current".into(),
+        adopted: Some(inspection.clone()),
+        evidence: None,
+        reader,
+        received_current: false,
+        reading_retired: false,
+        observed_revision: None,
+    });
+    let mut snapshots = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
+    owner.reconcile(3, Some(&service), &snapshots);
+    assert!(
+        !owner.originals[0].received_current,
+        "baseline is not this request's reply"
+    );
+    assert!(owner.originals[0].reader.reading().unwrap().last_good);
+    snapshot.revision += 1;
+    snapshot
+        .conversation
+        .subagent_observation
+        .inspections
+        .push_back(inspection.as_ref().clone());
+    snapshots.insert(snapshot.key.clone(), Arc::new(snapshot.clone()));
+    assert!(owner.reconcile(3, Some(&service), &snapshots));
+    assert!(owner.originals[0].received_current);
+    assert!(!owner.originals[0].reader.reading().unwrap().last_good);
+    owner.originals[0].reading_retired = true;
+    owner.originals[0].reader = Reader::default();
+    owner.originals[0].received_current = false;
+    snapshot.revision += 1;
+    snapshots.insert(snapshot.key.clone(), Arc::new(snapshot));
+    owner.reconcile(3, Some(&service), &snapshots);
+    assert!(owner.originals[0].reader.reading().is_none());
+    assert!(!owner.originals[0].received_current);
+}
+
+#[test]
+fn withdrawal_revokes_adoption_but_keeps_unsettled_originals() {
+    let (service, snapshot) = fixture();
+    let scope = InspectionScope::capture(3, &service, &snapshot).unwrap();
+    let mut owner = Inspections::default();
+    owner.originals.push(Original {
+        scope: scope.clone(),
+        generation: 1,
+        request: ObservationInspectRequest {
+            request_id: "request".into(),
+            target: serde_json::from_value(json!({
+                "ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run",
+                "nodeId":"node","epoch":"epoch"
+            }))
+            .unwrap(),
+            limit: 200,
+        },
+        handle: None,
+        terminal: false,
+        blocked: false,
+        adoptable: true,
+        status: "awaiting".into(),
+        adopted: None,
+        evidence: None,
+        reader: Reader::default(),
+        received_current: false,
+        reading_retired: false,
+        observed_revision: None,
+    });
+    owner.errors.insert(
+        snapshot.key.clone(),
+        (
+            InspectionIntent {
+                scope,
+                target: owner.originals[0].request.target.clone(),
+                generation: 1,
+            },
+            "refused".into(),
+        ),
+    );
+    owner.withdraw();
+    assert!(owner.errors.is_empty());
+    assert!(!owner.originals[0].adoptable);
+    // The original is still not terminal: withdrawal is not settlement.
+    assert!(!owner.is_settled());
+    assert_eq!(owner.originals.len(), 1);
+}

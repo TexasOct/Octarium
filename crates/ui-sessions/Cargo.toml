@@ -4,17 +4,29 @@ edition.workspace = true
 name              = "octarium-ui-sessions"
 version.workspace = true
 
-[features]
-default = []
-# Renders performance counters for retained-view tests; no production effect.
-test-support = []
-
 [dependencies]
-octarium-api.workspace        = true
-octarium-domain.workspace     = true
-octarium-i18n.workspace       = true
-octarium-logging.workspace    = true
-octarium-ui-message.workspace = true
+base64.workspace                = true
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+nsh-core.workspace              = true
+octarium-api.workspace          = true
+octarium-domain.workspace       = true
+octarium-sync.workspace         = true
+octarium-ui-message.workspace   = true
+octarium-ui-subagents.workspace = true
+octarium-ui-text.workspace      = true
+serde.workspace                 = true
+serde_json.workspace            = true
+
+# Race-safe regular-file attachment opens use these flags only on Unix.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+# The macOS composer host (`composer::macos`) and views (`composer::view`) only.
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-base.workspace           = true
+nsh-platform-macos.workspace = true
+octarium-i18n.workspace      = true
+octarium-ui-theme.workspace  = true
 
 [dev-dependencies]
 anyhow.workspace                  = true
@@ -26,5 +38,4 @@ octarium-service.workspace        = true
 octarium-sessions.workspace       = true
 octarium-store.workspace          = true
 octarium-test-support.workspace   = true
-serde_json.workspace              = true
 tempfile.workspace                = true

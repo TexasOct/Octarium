@@ -1,0 +1,222 @@
+use octarium_api::{ServiceId, identity::RuntimeLease, queries::SessionCommand};
+
+use super::*;
+use crate::composer::{
+    binding::tests::{adopted, event},
+    edits::{coordinate_native_event, propose_insertion},
+    protocol::EventKind,
+};
+
+fn menu() -> (Binding, Completion, Scope, CompletionView) {
+    let (binding, proposal, snapshot) = adopted("😀 /he");
+    let session = proposal.source.key.clone().unwrap();
+    let target = DiscoveryTarget {
+        service: ServiceId {
+            backend: session.workspace.backend.clone(),
+            epoch: 1,
+        },
+        session,
+        incarnation: 1,
+        generation: Some(2),
+    };
+    let scope = Scope {
+        request: proposal.authority_request,
+        source: proposal.source,
+        snapshot,
+        adopted: true,
+        target: Some(target.clone()),
+    };
+    let view = CompletionView {
+        target: Some(target.clone()),
+        inventory: Some(Arc::new(CommandInventory {
+            lease: RuntimeLease {
+                service: target.service,
+                session: target.session,
+                generation: 2,
+            },
+            incarnation: 1,
+            version: Some(3),
+            commands: ["help", "hello", "/invalid", "has whitespace", "other"]
+                .into_iter()
+                .map(SessionCommand::from)
+                .collect(),
+        })),
+        enabled: true,
+        state: DiscoveryState::Ready,
+        ..Default::default()
+    };
+    let mut completion = Completion::default();
+    assert!(!completion.sync(Some(scope.clone()), &view));
+    assert_eq!(
+        completion
+            .rows()
+            .iter()
+            .map(Intent::label)
+            .collect::<Vec<_>>(),
+        ["help", "hello"]
+    );
+    (binding, completion, scope, view)
+}
+
+#[test]
+fn unicode_completion_requires_current_policy_and_exactly_one_correlated_insertion() {
+    let (mut binding, mut completion, scope, view) = menu();
+    let first = completion.rows()[0].clone();
+    let stale = completion.policy(&binding).unwrap();
+    completion.key(&CompletionEvent {
+        key: CompletionKey::Down,
+        policy: stale.clone(),
+    });
+    assert!(completion.accept(&first).is_none());
+    assert!(
+        completion
+            .key(&CompletionEvent {
+                key: CompletionKey::Accept,
+                policy: stale
+            })
+            .is_none()
+    );
+    assert!(
+        completion
+            .reveal_policy(&binding, &scope, &view.inventory, &first)
+            .is_none()
+    );
+    let current = completion.policy(&binding).unwrap();
+    let selected = completion.rows()[1].clone();
+    assert!(
+        completion
+            .reveal_policy(&binding, &scope, &view.inventory, &selected)
+            .is_some()
+    );
+    let accepted = completion
+        .key(&CompletionEvent {
+            key: CompletionKey::Accept,
+            policy: current,
+        })
+        .unwrap();
+    assert_eq!(accepted.text, "😀 /hello ");
+    assert_eq!(
+        accepted.selection,
+        Selection {
+            anchor: 10,
+            head: 10
+        }
+    );
+    assert!(completion.accept(&selected).is_none());
+
+    let mut edits = Vec::new();
+    let mut acks = Vec::new();
+    let pending = binding.proposal().unwrap();
+    assert_eq!(
+        propose_insertion(&mut binding, &accepted, &[], &[pending]).unwrap(),
+        None
+    );
+    let request = propose_insertion(&mut binding, &accepted, &[], &[])
+        .unwrap()
+        .unwrap();
+    completion.insertion.as_mut().unwrap().proposal = Some(request);
+    let proposal = binding.proposal().unwrap();
+    let adopted = event(&proposal);
+    assert!(
+        coordinate_native_event(
+            &mut binding,
+            &adopted,
+            &mut completion,
+            &mut edits,
+            &mut acks
+        )
+        .adopted
+        .is_some()
+    );
+    assert!(completion.insertion.as_ref().unwrap().confirmed);
+    assert_eq!(completion.insertion.as_ref().unwrap().version, request);
+    assert_eq!((edits.len(), acks.len()), (1, 1));
+    assert!(
+        coordinate_native_event(
+            &mut binding,
+            &adopted,
+            &mut completion,
+            &mut edits,
+            &mut acks
+        )
+        .adopted
+        .is_none()
+    );
+    assert_eq!(
+        (edits.len(), acks.len()),
+        (1, 1),
+        "duplicate native adoption is not a second edit"
+    );
+}
+
+#[test]
+fn blocked_or_replaced_source_catalog_and_native_snapshot_revoke_old_menu_callbacks() {
+    for changed in 0..7 {
+        let (mut binding, mut completion, mut scope, mut view) = menu();
+        let old = completion.policy(&binding).unwrap();
+        let old_row = completion.rows()[0].clone();
+        match changed {
+            0 => completion.set_blocked(true),
+            1 => {
+                scope.source.restoration += 1;
+                completion.sync(Some(scope.clone()), &view);
+            }
+            2 => {
+                scope.snapshot.selection = Selection { anchor: 0, head: 0 };
+                completion.sync(Some(scope.clone()), &view);
+            }
+            3 => {
+                Arc::make_mut(view.inventory.as_mut().unwrap()).version = Some(4);
+                completion.sync(Some(scope.clone()), &view);
+            }
+            4 => {
+                scope.target.as_mut().unwrap().service.epoch += 1;
+                view.target = scope.target.clone();
+                completion.sync(Some(scope.clone()), &view);
+            }
+            5 => {
+                scope.adopted = false;
+                completion.sync(Some(scope.clone()), &view);
+            }
+            _ => {
+                let mut marked = event(&binding.proposal().unwrap());
+                marked.kind = EventKind::Changed;
+                marked.marked = true;
+                binding.receive(&marked);
+            }
+        }
+        assert!(
+            completion
+                .reveal_policy(&binding, &scope, &view.inventory, &old_row)
+                .is_none()
+        );
+        // The production coordinator admits keys only under the binding's exact
+        // current policy. In particular a request-only native replacement and
+        // marked-text transition may leave the logical menu rows unchanged.
+        if completion.policy(&binding).as_ref() == Some(&old) {
+            panic!("stale policy survived replacement {changed}");
+        }
+    }
+}
+
+#[test]
+fn utf16_query_bounds_reject_surrogates_selection_and_unselected_token_suffix() {
+    let snapshot = EditorSnapshot {
+        text: "😀 /he tail".into(),
+        selection: Selection { anchor: 6, head: 6 },
+        editable: true,
+    };
+    let query = query::Query::capture(&snapshot).unwrap();
+    let (text, caret) = query.insert(&snapshot, "help").unwrap();
+    assert_eq!(text, "😀 /help  tail");
+    assert_eq!(caret, 9);
+    for (anchor, head) in [(1, 1), (3, 6), (5, 5), (30, 30)] {
+        let mut invalid = snapshot.clone();
+        invalid.selection = Selection { anchor, head };
+        assert!(query::Query::capture(&invalid).is_none());
+        assert!(query.insert(&invalid, "help").is_none());
+    }
+    let mut readonly = snapshot;
+    readonly.editable = false;
+    assert!(query::Query::capture(&readonly).is_none());
+}

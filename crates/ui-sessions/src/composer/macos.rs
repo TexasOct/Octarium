@@ -1,0 +1,700 @@
+//! The macOS composer host: one retained AppKit editor behind NSH 0.5's public
+//! native component seam, speaking [`super::protocol`].
+//! A single serialized Proposal prop is atomic; callbacks carry that same owner.
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use nsh_platform_macos::{
+    ComponentContext, Components, NativeComponent,
+    objc2::{
+        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+        rc::Retained,
+        runtime::{AnyObject, ProtocolObject, Sel},
+        sel,
+    },
+    objc2_app_kit::{
+        NSAutoresizingMaskOptions, NSColor, NSFont, NSFontAttributeName,
+        NSForegroundColorAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+        NSPasteboard, NSScrollView, NSTextDelegate, NSTextInputClient, NSTextView,
+        NSTextViewDelegate, NSValidatedUserInterfaceItem, NSView,
+    },
+    objc2_foundation::{
+        NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
+        NSString,
+    },
+};
+
+use super::{
+    binding::Proposal,
+    protocol::{
+        AttachmentPaste, CompletionEvent, CompletionKey, CompletionPolicy, EditorEvent,
+        EditorMeasure, EditorSnapshot, EventKind, PasteFailure, Selection,
+    },
+};
+
+/// The native component name views mount the composer host under.
+pub const NAME: &str = "octarium/session-composer";
+
+struct State {
+    view: Retained<NSTextView>,
+    context: ComponentContext,
+    adopted: RefCell<Option<Proposal>>,
+    confirmed: RefCell<Option<EditorSnapshot>>,
+    quarantine: RefCell<Option<String>>,
+    pending: RefCell<Option<Proposal>>,
+    pending_family: RefCell<Option<Option<String>>>,
+    completion: RefCell<Option<CompletionPolicy>>,
+    applying: Cell<bool>,
+    marked: Cell<bool>,
+    measured: Cell<Option<EditorMeasure>>,
+    measuring: Cell<bool>,
+}
+
+/// Shared by the retained host and the offscreen AppKit layout probe.
+pub(super) fn measure_native(view: &NSTextView) -> Option<EditorMeasure> {
+    let width = view.frame().size.width as f32;
+    if width <= 0.0 {
+        return None;
+    }
+    // SAFETY: the retained main-thread NSTextView owns both TextKit objects.
+    let (Some(container), Some(layout)) = (unsafe { view.textContainer() }, unsafe {
+        view.layoutManager()
+    }) else {
+        return None;
+    };
+    layout.ensureLayoutForTextContainer(&container);
+    let used = layout.usedRectForTextContainer(&container);
+    let extra = layout.extraLineFragmentRect();
+    let height = (used.origin.y + used.size.height)
+        .max(extra.origin.y + extra.size.height)
+        .max(f64::from(
+            octarium_ui_theme::design::typography::COMPOSER.line_height,
+        ))
+        + view.textContainerInset().height * 2.0;
+    Some(EditorMeasure {
+        width,
+        height: height.ceil() as f32,
+    })
+}
+
+/// One synchronous snapshot of an explicit native paste. This reads a supplied
+/// pasteboard, so isolated offscreen probes need not touch the system clipboard.
+pub(super) fn capture_paste(
+    clipboard: &NSPasteboard,
+    proposal: Proposal,
+    snapshot: EditorSnapshot,
+) -> Option<AttachmentPaste> {
+    let has_files = clipboard
+        .types()
+        .is_some_and(|types| types.containsObject(&NSString::from_str("public.file-url")));
+    let image_types = [
+        "public.png",
+        "public.jpeg",
+        "com.compuserve.gif",
+        "org.webmproject.webp",
+        "public.tiff",
+        "com.microsoft.bmp",
+    ];
+    let image_type = clipboard.types().and_then(|types| {
+        image_types
+            .into_iter()
+            .find(|kind| types.containsObject(&NSString::from_str(kind)))
+    });
+    if !has_files && image_type.is_none() {
+        return None;
+    }
+    let mut event = AttachmentPaste {
+        proposal,
+        snapshot,
+        files: vec![],
+        image: None,
+        failure: None,
+    };
+    if has_files {
+        if let Some(items) = clipboard.pasteboardItems() {
+            // Same batch admission bound as the existing import owner.
+            // Refuse the whole gesture rather than silently taking a prefix.
+            if items.len() > 16 {
+                event.failure = Some(PasteFailure::TooLarge);
+            } else {
+                event.files = items
+                    .iter()
+                    .filter_map(|item| item.stringForType(&NSString::from_str("public.file-url")))
+                    .map(|url| url.to_string())
+                    .collect();
+            }
+        }
+        if event.files.is_empty() && event.failure.is_none() {
+            event.failure = Some(PasteFailure::Unsupported);
+        }
+    } else if let Some(kind) = image_type {
+        // Snapshot the gesture's bytes now; never reread a later clipboard.
+        // Bounded validation/decode and persistence stay with the worker.
+        if let Some(data) = clipboard.dataForType(&NSString::from_str(kind)) {
+            if data.len() > 4 * 1024 * 1024 {
+                event.failure = Some(PasteFailure::TooLarge);
+            } else {
+                use base64::Engine as _;
+                let mime = match kind {
+                    "public.jpeg" => "jpeg",
+                    "com.compuserve.gif" => "gif",
+                    "org.webmproject.webp" => "webp",
+                    "public.tiff" => "tiff",
+                    "com.microsoft.bmp" => "bmp",
+                    _ => "png",
+                };
+                event.image = Some(format!(
+                    "data:image/{mime};base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(data.to_vec())
+                ));
+            }
+        } else {
+            event.failure = Some(PasteFailure::Unsupported);
+        }
+    }
+    Some(event)
+}
+
+impl State {
+    /// Public AppKit command delegate: fall through unless this exact menu owns it.
+    fn completion_command(&self, selector: Sel) -> bool {
+        let key = if selector == sel!(moveUp:) {
+            CompletionKey::Up
+        } else if selector == sel!(moveDown:) {
+            CompletionKey::Down
+        } else if selector == sel!(insertNewline:) {
+            CompletionKey::Accept
+        } else if selector == sel!(cancelOperation:) {
+            CompletionKey::Dismiss
+        } else {
+            return false;
+        };
+        if self.applying.get()
+            || self.view.hasMarkedText()
+            || self.pending.borrow().is_some()
+            || self.quarantine.borrow().is_some()
+        {
+            return false;
+        }
+        let Some(policy) = self.completion.borrow().clone() else {
+            return false;
+        };
+        let valid = self.adopted.borrow().as_ref().is_some_and(|proposal| {
+            proposal.request.request_id == policy.request && proposal.source == policy.source
+        }) && self.snapshot() == policy.snapshot
+            && policy.snapshot.editable;
+        if !valid {
+            return false;
+        }
+        let Ok(data) = serde_json::to_value(CompletionEvent { key, policy }) else {
+            return false;
+        };
+        // One in-flight key per policy. A fresh mounted claim re-enables commands.
+        self.completion.borrow_mut().take();
+        self.context.emit("completion", data);
+        true
+    }
+
+    fn attachment_paste(&self) -> bool {
+        let clipboard = NSPasteboard::generalPasteboard();
+        if self.applying.get()
+            || self.view.hasMarkedText()
+            || !self.view.isEditable()
+            || self.quarantine.borrow().is_some()
+            || self.pending.borrow().is_some()
+        {
+            // Do not route attachment gestures into marked/disabled native text.
+            return clipboard.types().is_some_and(|types| {
+                [
+                    "public.file-url",
+                    "public.png",
+                    "public.jpeg",
+                    "com.compuserve.gif",
+                    "org.webmproject.webp",
+                    "public.tiff",
+                    "com.microsoft.bmp",
+                ]
+                .into_iter()
+                .any(|kind| types.containsObject(&NSString::from_str(kind)))
+            });
+        }
+        let Some(proposal) = self.adopted.borrow().clone() else {
+            return false;
+        };
+        let Some(event) = capture_paste(&clipboard, proposal, self.snapshot()) else {
+            return false;
+        };
+        if let Ok(data) = serde_json::to_value(event) {
+            self.context.emit("attachmentPaste", data);
+        }
+        true
+    }
+
+    fn snapshot(&self) -> EditorSnapshot {
+        let selection = self.view.selectedRange();
+        EditorSnapshot {
+            text: self.view.string().to_string(),
+            selection: Selection {
+                anchor: selection.location,
+                head: selection.location + selection.length,
+            },
+            editable: self.view.isEditable(),
+        }
+    }
+
+    fn emit(&self, kind: EventKind, proposal: &Proposal, marked: bool) {
+        let event = EditorEvent {
+            kind,
+            request_id: Some(proposal.request.request_id),
+            source: Some(proposal.source.clone()),
+            authority_request: Some(proposal.authority_request),
+            current: self.snapshot(),
+            marked,
+        };
+        if let Ok(data) = serde_json::to_value(event) {
+            self.context.emit("editor", data);
+        }
+    }
+
+    /// Read the same TextKit layout that draws the editor: real glyph wrapping,
+    /// paragraph style, font, text-container width and trailing empty line. This
+    /// is read-only even during IME; no proposal/selection setters are involved.
+    fn measure(&self) -> Option<EditorMeasure> {
+        measure_native(&self.view)
+    }
+
+    fn publish_measure(&self) {
+        if self.measuring.replace(true) {
+            return;
+        }
+        let measured = self.measure().filter(|measure| measure.valid());
+        self.measuring.set(false);
+        let Some(measure) = measured else {
+            return;
+        };
+        if self.measured.replace(Some(measure)) != Some(measure)
+            && let Ok(data) = serde_json::to_value(measure)
+        {
+            self.context.emit("measure", data);
+        }
+    }
+
+    fn changed(&self) {
+        self.publish_measure();
+        if self.applying.get() || self.quarantine.borrow().is_some() {
+            return;
+        }
+        let marked = self.view.hasMarkedText();
+        let was_marked = self.marked.replace(marked);
+        if let Some(proposal) = self.adopted.borrow().as_ref() {
+            *self.confirmed.borrow_mut() = Some(self.snapshot());
+            self.emit(EventKind::Changed, proposal, marked);
+        }
+        if was_marked && !marked {
+            let family = self.pending_family.borrow_mut().take();
+            if let Some(family) = family {
+                self.set_font_family(family);
+            }
+            let pending = self.pending.borrow_mut().take();
+            // A deferred request predates the committed IME bytes. Return it to
+            // the coordinator after the old-source edit, never overwrite those
+            // bytes before their original worker acknowledges them.
+            if let Some(proposal) = pending {
+                self.emit(EventKind::Rejected, &proposal, false);
+            }
+        }
+    }
+
+    /// Optional native-only handoff; absent/unsupported family uses system.
+    /// The font owner must explicitly pass a resolved family, not infer NSH inheritance.
+    fn set_font_family(&self, family: Option<String>) {
+        if self.quarantine.borrow().is_some() {
+            return;
+        }
+        if self.view.hasMarkedText() {
+            *self.pending_family.borrow_mut() = Some(family);
+            return;
+        }
+        let system = NSFont::systemFontOfSize(f64::from(
+            octarium_ui_theme::design::typography::COMPOSER.size,
+        ));
+        let font = family
+            .as_ref()
+            .and_then(|family| {
+                let descriptor = system
+                    .fontDescriptor()
+                    .fontDescriptorWithFamily(&NSString::from_str(family));
+                NSFont::fontWithDescriptor_size(
+                    &descriptor,
+                    f64::from(octarium_ui_theme::design::typography::COMPOSER.size),
+                )
+            })
+            .unwrap_or(system);
+        self.view.setFont(Some(&font));
+        self.refresh_typing_attributes();
+        self.publish_measure();
+    }
+
+    fn refresh_typing_attributes(&self) {
+        if self.view.hasMarkedText() || self.quarantine.borrow().is_some() {
+            return;
+        }
+        let Some(font) = self.view.font() else { return };
+        let color = self.view.textColor().unwrap_or_else(NSColor::textColor);
+        let paragraph = self
+            .view
+            .defaultParagraphStyle()
+            .unwrap_or_else(|| NSMutableParagraphStyle::new().into_super());
+        let values: [&AnyObject; 3] = [&font, &color, &paragraph];
+        let attributes = NSDictionary::from_slices(
+            &[
+                unsafe { NSFontAttributeName },
+                unsafe { NSForegroundColorAttributeName },
+                unsafe { NSParagraphStyleAttributeName },
+            ],
+            &values,
+        );
+        unsafe { self.view.setTypingAttributes(&attributes) };
+    }
+
+    fn apply(&self, proposal: Proposal) {
+        if self.quarantine.borrow().is_some() {
+            return;
+        }
+        if self.adopted.borrow().as_ref() == Some(&proposal) {
+            return;
+        }
+        if self.view.hasMarkedText() {
+            // The IME may have marked text before its selection notification.
+            // Publish that real native observation before deferring the request.
+            self.changed();
+            *self.pending.borrow_mut() = Some(proposal);
+            return;
+        }
+        let current = self.snapshot();
+        let predecessor_matches = match (self.adopted.borrow().as_ref(), &proposal.predecessor) {
+            (None, None) => true,
+            (Some(previous), Some((id, snapshot))) => {
+                previous.request.request_id == *id && &current == snapshot
+            }
+            _ => false,
+        };
+        if !predecessor_matches {
+            // Publish and retain the actual old-owner observation before the
+            // recoverable rejection, including selection-only races.
+            self.changed();
+            self.emit(EventKind::Rejected, &proposal, false);
+            return;
+        }
+        self.applying.set(true);
+        if self.view.string().to_string() != proposal.request.text {
+            self.view
+                .setString(&NSString::from_str(&proposal.request.text));
+        }
+        self.view.setEditable(proposal.request.editable);
+        self.refresh_typing_attributes();
+        // SAFETY: NSTextView implements AppKit's setAccessibilityLabel:; the
+        // generated accessibility protocol is not enabled by the pinned adapter.
+        let label = NSString::from_str(proposal.request.accessibility_label.as_ref());
+        unsafe {
+            let _: () = msg_send![&*self.view, setAccessibilityLabel: &*label];
+        }
+        self.view.setSelectable(true);
+        if let Some(selection) = proposal.request.selection {
+            let len = self.view.string().length();
+            if selection.anchor <= len && selection.head <= len {
+                let start = selection.anchor.min(selection.head);
+                self.view.setSelectedRange(NSRange::new(
+                    start,
+                    selection.anchor.max(selection.head) - start,
+                ));
+            }
+        }
+        // Keep callbacks suppressed through readback and any quarantine.
+        // Read back the actual native state, never acknowledge a reactive write.
+        let snapshot = self.snapshot();
+        let exact = snapshot.text == proposal.request.text
+            && snapshot.editable == proposal.request.editable
+            && proposal
+                .request
+                .selection
+                .is_none_or(|selection| selection == snapshot.selection);
+        if exact {
+            *self.adopted.borrow_mut() = Some(proposal.clone());
+            *self.confirmed.borrow_mut() = Some(snapshot);
+            self.emit(EventKind::Adopted, &proposal, false);
+        } else {
+            // Terminal mount failure differs from a pre-setter stale request.
+            // Do not expose candidate bytes as a Changed event or predecessor.
+            *self.quarantine.borrow_mut() =
+                Some("Native composer readback failed; input disabled for this mount".into());
+            self.view.setEditable(false);
+            self.pending.borrow_mut().take();
+            self.pending_family.borrow_mut().take();
+            let event = EditorEvent {
+                kind: EventKind::Quarantined,
+                request_id: Some(proposal.request.request_id),
+                source: Some(proposal.source.clone()),
+                authority_request: Some(proposal.authority_request),
+                current: self.confirmed.borrow().clone().unwrap_or_default(),
+                marked: false,
+            };
+            if let Ok(data) = serde_json::to_value(event) {
+                self.context.emit("editor", data);
+            }
+        }
+        self.applying.set(false);
+        self.publish_measure();
+    }
+}
+
+define_class!(
+    #[unsafe(super(NSTextView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = RefCell<Option<std::rc::Weak<State>>>]
+    #[name = "OctariumSessionComposerText"]
+    struct ComposerText;
+    unsafe impl NSObjectProtocol for ComposerText {}
+    impl ComposerText {
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            unsafe { let _: () = msg_send![super(self), setFrameSize: size]; }
+            if let Some(state) = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade) {
+                state.publish_measure();
+            }
+        }
+        #[unsafe(method(paste:))]
+        fn paste(&self, sender: Option<&AnyObject>) {
+            if !self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade).is_some_and(|state| state.attachment_paste()) {
+                unsafe { let _: () = msg_send![super(self), paste: sender]; }
+            }
+        }
+        #[unsafe(method(pasteAsPlainText:))]
+        fn paste_plain(&self, sender: Option<&AnyObject>) {
+            if !self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade).is_some_and(|state| state.attachment_paste()) {
+                unsafe { let _: () = msg_send![super(self), pasteAsPlainText: sender]; }
+            }
+        }
+        #[unsafe(method(validateUserInterfaceItem:))]
+        fn validate(&self, item: &ProtocolObject<dyn NSValidatedUserInterfaceItem>) -> nsh_platform_macos::objc2::runtime::Bool {
+            if item.action() == Some(sel!(paste:)) && self.isEditable() && !self.hasMarkedText()
+                && NSPasteboard::generalPasteboard().types().is_some_and(|types| ["public.file-url", "public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp", "public.tiff", "com.microsoft.bmp"].into_iter().any(|kind| types.containsObject(&NSString::from_str(kind)))) { return nsh_platform_macos::objc2::runtime::Bool::YES; }
+            unsafe { msg_send![super(self), validateUserInterfaceItem: item] }
+        }
+    }
+);
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Rc<State>]
+    #[name = "OctariumSessionComposerDelegate"]
+    struct Delegate;
+    unsafe impl NSObjectProtocol for Delegate {}
+    unsafe impl NSTextDelegate for Delegate {
+        #[unsafe(method(textDidChange:))]
+        fn text_changed(&self, _notification: &NSNotification) { self.ivars().changed(); }
+    }
+    unsafe impl NSTextViewDelegate for Delegate {
+        #[unsafe(method(textView:doCommandBySelector:))]
+        unsafe fn completion_command(&self, _view: &NSTextView, selector: Sel) -> bool {
+            self.ivars().completion_command(selector)
+        }
+        // Also refuse native edits at admission, even if the failing setter
+        // was editability itself. Candidate bytes never enter draft custody.
+        #[unsafe(method(textView:shouldChangeTextInRange:replacementString:))]
+        fn should_change(&self, _view: &NSTextView, _range: NSRange, _replacement: Option<&NSString>) -> bool {
+            self.ivars().quarantine.borrow().is_none()
+        }
+
+        #[unsafe(method(textViewDidChangeSelection:))]
+        fn selection_changed(&self, _notification: &NSNotification) { self.ivars().changed(); }
+    }
+);
+
+// NSH 0.5 has no NativeComponent resize hook. The retained scroll view reports
+// its actual post-frame document width; no timer or editor replacement is needed.
+define_class!(
+    #[unsafe(super(NSScrollView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = RefCell<Option<Rc<State>>>]
+    #[name = "OctariumSessionComposerScroll"]
+    struct ComposerScroll;
+    unsafe impl NSObjectProtocol for ComposerScroll {}
+    impl ComposerScroll {
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            unsafe { let _: () = msg_send![super(self), setFrameSize: size]; }
+            if let Some(state) = self.ivars().borrow().as_ref() {
+                state.publish_measure();
+            }
+        }
+    }
+);
+
+struct Host {
+    scroller: Retained<ComposerScroll>,
+    state: Rc<State>,
+    _delegate: Retained<Delegate>,
+    reported_focus: bool,
+}
+
+/// Construction-only style; never called as part of adoption or composition.
+pub(super) fn configure_text_view(view: &NSTextView) {
+    view.setEditable(false);
+    view.setRichText(false);
+    view.setImportsGraphics(false);
+    view.setDrawsBackground(false);
+    view.setTextColor(Some(&NSColor::textColor()));
+    view.setInsertionPointColor(Some(&NSColor::textColor()));
+    view.setFont(Some(&NSFont::systemFontOfSize(f64::from(
+        octarium_ui_theme::design::typography::COMPOSER.size,
+    ))));
+    let paragraph = NSMutableParagraphStyle::new();
+    let line_height = f64::from(octarium_ui_theme::design::typography::COMPOSER.line_height);
+    paragraph.setMinimumLineHeight(line_height);
+    paragraph.setMaximumLineHeight(line_height);
+    view.setDefaultParagraphStyle(Some(&paragraph));
+    let value: &AnyObject = &paragraph;
+    // SAFETY: AppKit's paragraph-style key and NSParagraphStyle value are
+    // the exact attributed-text types. Plain setString retains these
+    // defaults; no proposal or marked-text path rewrites attributes.
+    let attributes =
+        NSDictionary::from_slices(&[unsafe { NSParagraphStyleAttributeName }], &[value]);
+    unsafe { view.setTypingAttributes(&attributes) };
+    view.setTextContainerInset(NSSize::new(
+        f64::from(octarium_ui_theme::design::dimension::COMPOSER_INSET_X),
+        f64::from(octarium_ui_theme::design::dimension::COMPOSER_INSET_BOTTOM),
+    ));
+    view.setVerticallyResizable(true);
+    view.setHorizontallyResizable(false);
+    view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    view.setMinSize(NSSize::new(0.0, 0.0));
+    view.setMaxSize(NSSize::new(f64::MAX, f64::MAX));
+    // Undo across source replacement must never resurrect another draft.
+    view.setAllowsUndo(false);
+    // SAFETY: the main-thread text view owns its text container.
+    if let Some(container) = unsafe { view.textContainer() } {
+        container.setWidthTracksTextView(true);
+        container.setLineFragmentPadding(0.0);
+        container.setContainerSize(NSSize::new(400.0, f64::MAX));
+    }
+}
+
+impl Host {
+    fn new(context: ComponentContext, mtm: MainThreadMarker) -> Self {
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 96.0));
+        let scroller = ComposerScroll::alloc(mtm).set_ivars(RefCell::new(None));
+        let scroller: Retained<ComposerScroll> =
+            unsafe { msg_send![super(scroller), initWithFrame: frame] };
+        let view = ComposerText::alloc(mtm).set_ivars(RefCell::new(None));
+        let view: Retained<ComposerText> = unsafe { msg_send![super(view), initWithFrame: frame] };
+        configure_text_view(&view);
+        // The draft keeps native wheel/trackpad/caret scrolling without a bar.
+        scroller.setHasVerticalScroller(false);
+        scroller.setHasHorizontalScroller(false);
+        scroller.setAutohidesScrollers(true);
+        scroller.setDrawsBackground(false);
+        scroller.setDocumentView(Some(&view));
+        let state = Rc::new(State {
+            view: Retained::from(&*view as &NSTextView),
+            context,
+            adopted: RefCell::new(None),
+            confirmed: RefCell::new(None),
+            quarantine: RefCell::new(None),
+            pending: RefCell::new(None),
+            pending_family: RefCell::new(None),
+            completion: RefCell::new(None),
+            applying: Cell::new(false),
+            marked: Cell::new(false),
+            measured: Cell::new(None),
+            measuring: Cell::new(false),
+        });
+        *view.ivars().borrow_mut() = Some(Rc::downgrade(&state));
+        *scroller.ivars().borrow_mut() = Some(state.clone());
+        let delegate = Delegate::alloc(mtm).set_ivars(state.clone());
+        let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
+        state
+            .view
+            .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        Self {
+            scroller,
+            state,
+            _delegate: delegate,
+            reported_focus: false,
+        }
+    }
+}
+
+impl NativeComponent for Host {
+    fn view(&self) -> Retained<NSView> {
+        Retained::from(&*self.scroller as &NSView)
+    }
+    fn command(&mut self, name: &str, _args: &serde_json::Value) {
+        if !matches!(name, "restoreFocus" | "observeFocus") {
+            return;
+        }
+        let focused = self.state.view.window().is_some_and(|window| {
+            if name == "restoreFocus" {
+                window.makeFirstResponder(Some(&self.state.view));
+            }
+            window.firstResponder().is_some_and(|responder| {
+                std::ptr::eq(
+                    &*responder,
+                    &*self.state.view as &nsh_platform_macos::objc2_app_kit::NSResponder,
+                )
+            })
+        });
+        if focused && (!self.reported_focus || name == "restoreFocus") {
+            self.state.context.emit("focused", serde_json::Value::Null);
+        }
+        self.reported_focus = focused;
+    }
+    fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
+        if name == "textColor"
+            && let Some(rgb) = value.and_then(|value| value.as_u64())
+        {
+            let color = NSColor::colorWithSRGBRed_green_blue_alpha(
+                ((rgb >> 16) & 255) as f64 / 255.0,
+                ((rgb >> 8) & 255) as f64 / 255.0,
+                (rgb & 255) as f64 / 255.0,
+                1.0,
+            );
+            self.state.view.setTextColor(Some(&color));
+            self.state.view.setInsertionPointColor(Some(&color));
+            self.state.refresh_typing_attributes();
+        }
+        if name == "completion" {
+            *self.state.completion.borrow_mut() = value
+                .cloned()
+                .and_then(|value| serde_json::from_value::<CompletionPolicy>(value).ok());
+        }
+        if name == "fontFamily" {
+            self.state
+                .set_font_family(value.and_then(|value| value.as_str()).map(str::to_owned));
+        }
+        if name == "proposal"
+            && let Some(proposal) = value
+                .cloned()
+                .and_then(|value| serde_json::from_value::<Proposal>(value).ok())
+        {
+            self.state.apply(proposal);
+        }
+    }
+}
+
+/// Register the retained composer host. The app calls this once from its
+/// native component registration.
+pub fn register(components: &Components) {
+    components.register(
+        NAME,
+        Rc::new(|context| {
+            Box::new(Host::new(
+                context,
+                MainThreadMarker::new().expect("native component on main thread"),
+            ))
+        }),
+    );
+}

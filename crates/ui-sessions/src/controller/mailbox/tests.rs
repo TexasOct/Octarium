@@ -1,0 +1,789 @@
+//! Ports of the pre-extraction worker regressions. Exercise the real channel,
+//! admission and row projection, rather than rebuilding the retired App worker.
+use std::{path::Path, sync::atomic::Ordering};
+
+use octarium_api::snapshots::{
+    SessionCommandInventory, SettingAction, SettingChoice, SettingControl,
+};
+
+use super::*;
+use crate::controller::{
+    DraftFactory, drafts::composer::test_snapshot, workspace::client::tests::CommandBackend,
+};
+
+struct Fixture {
+    backend: Arc<CommandBackend>,
+    owner: SessionController,
+    handle: SessionHandle,
+    mailbox: SessionMailbox,
+    inbox: SessionInbox,
+    snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
+    rows: Vec<SessionRow>,
+    project: ProjectId,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let backend = CommandBackend::new(8);
+        let observed: BackendHandle = backend.clone();
+        let mut owner =
+            SessionController::observe_workspace(observed, backend.workspace.clone(), None)
+                .unwrap();
+        let mut factory = Some(DraftFactory::new(|_| {
+            panic!("stale picker/discovery intents must not open or edit draft storage")
+        }));
+        let handle = owner.inherit_custody(&mut [], &mut factory).unwrap();
+        let snapshot = Arc::new(test_snapshot(&backend.session("source")));
+        let rows = vec![SessionRow::from_snapshot(&snapshot, Arc::new(Vec::new()))];
+        let snapshots = HashMap::from([(snapshot.key.clone(), snapshot)]);
+        let (mailbox, inbox) = channel();
+        Self {
+            backend,
+            owner,
+            handle,
+            mailbox,
+            inbox,
+            snapshots,
+            rows,
+            project: ProjectId::from_persisted_path(Path::new("/workspace")).unwrap(),
+        }
+    }
+
+    fn project(&mut self, connected: bool) {
+        let project = self.project.clone();
+        self.inbox.project(
+            &self.handle,
+            &mut self.rows,
+            Projection {
+                request: 1,
+                service: connected.then_some(&self.backend.service),
+                owner: Some(&self.owner),
+                snapshots: &self.snapshots,
+                project: &|_| Some(project.clone()),
+            },
+        );
+    }
+
+    fn dispatch_stale(&mut self) {
+        let backend: BackendHandle = self.backend.clone();
+        let project = self.project.clone();
+        let outcome = self.inbox.dispatch(
+            &mut self.handle,
+            Admission {
+                request: 1,
+                published: 1,
+                backend: Some(&backend),
+                owner: Some(&mut self.owner),
+                snapshots: &self.snapshots,
+                project: &|_| Some(project.clone()),
+            },
+        );
+        assert!(outcome.changed, "the stale command was actually dequeued");
+        assert!(outcome.error.is_none());
+        assert_eq!(self.backend.admitted.load(Ordering::SeqCst), 0);
+        assert!(self.backend.try_next().is_none());
+        assert!(self.inbox.settled());
+        assert!(self.mailbox.take_applied_edits().is_empty());
+        assert!(self.mailbox.take_created().is_empty());
+    }
+}
+
+#[test]
+fn saved_tab_restores_without_a_snapshot_once_per_service() {
+    use octarium_api::{BackendError, RequestHandle, SessionDraft, SessionDraftPersistence};
+    struct Memory(ServiceId);
+    impl Memory {
+        fn ready(&self, draft: SessionDraft) -> Result<RequestHandle<SessionDraft>, BackendError> {
+            let (queue, receiver) = octarium_api::requests::RequestQueue::bounded(
+                self.0.clone(),
+                std::num::NonZeroUsize::new(1).unwrap(),
+            );
+            let handle = queue.submit(draft)?;
+            let admitted = receiver.try_recv().unwrap();
+            assert!(admitted.completion.begin_execution()?);
+            admitted.completion.complete(Ok(admitted.payload))?;
+            Ok(handle)
+        }
+    }
+    impl SessionDraftPersistence for Memory {
+        fn load(&self, _: SessionKey) -> Result<RequestHandle<SessionDraft>, BackendError> {
+            self.ready(SessionDraft::default())
+        }
+        fn commit(
+            &self,
+            _: SessionKey,
+            revision: u64,
+            drafts: octarium_domain::ConversationDrafts,
+            imported: Vec<octarium_api::QueueRecoveryKey>,
+        ) -> Result<RequestHandle<SessionDraft>, BackendError> {
+            self.ready(SessionDraft::new(revision + 1, drafts, imported))
+        }
+    }
+    let mut f = Fixture::new();
+    let store = Arc::new(Memory(f.backend.service.clone()));
+    let mut factory = Some(DraftFactory::new(move |_| Ok(store.clone())));
+    let mut owner =
+        SessionController::observe_workspace(f.backend.clone(), f.backend.workspace.clone(), None)
+            .unwrap();
+    let mut handle = owner.inherit_custody(&mut [], &mut factory).unwrap();
+    f.snapshots.clear();
+    let key = f.backend.session("saved");
+    let backend: BackendHandle = f.backend.clone();
+    // Publication lag consumes the queue entry, not restoration authority.
+    f.mailbox
+        .restore(1, f.backend.service.clone(), key.clone())
+        .unwrap();
+    f.inbox.dispatch(
+        &mut handle,
+        Admission {
+            request: 1,
+            published: 0,
+            backend: Some(&backend),
+            owner: Some(&mut owner),
+            snapshots: &f.snapshots,
+            project: &|_| None,
+        },
+    );
+    assert!(f.backend.try_next().is_none());
+    // Repeated reconciliation while rows are absent submits one original.
+    f.mailbox
+        .restore(1, f.backend.service.clone(), key.clone())
+        .unwrap();
+    f.mailbox
+        .restore(1, f.backend.service.clone(), key.clone())
+        .unwrap();
+    let project = f.project.clone();
+    let outcome = f.inbox.dispatch(
+        &mut handle,
+        Admission {
+            request: 1,
+            published: 1,
+            backend: Some(&backend),
+            owner: Some(&mut owner),
+            snapshots: &f.snapshots,
+            project: &|_| Some(project.clone()),
+        },
+    );
+    assert!(outcome.error.is_none(), "{:?}", outcome.error);
+    let admitted = f
+        .backend
+        .try_next()
+        .expect("restore admits Open without a row");
+    assert!(
+        matches!(&admitted.payload, octarium_api::Command::OpenSession { session } if session == &key)
+    );
+    admitted
+        .completion
+        .complete(Ok(octarium_api::CommandResult::SessionOpened(key.clone())))
+        .unwrap();
+    owner.poll_draft_receipts();
+    // A new UI request in the same service must not replay the original.
+    f.mailbox
+        .restore(2, f.backend.service.clone(), key)
+        .unwrap();
+    f.inbox.dispatch(
+        &mut handle,
+        Admission {
+            request: 2,
+            published: 2,
+            backend: Some(&backend),
+            owner: Some(&mut owner),
+            snapshots: &f.snapshots,
+            project: &|_| Some(project.clone()),
+        },
+    );
+    assert!(f.backend.try_next().is_none());
+}
+
+#[test]
+fn stale_saved_tab_restore_cannot_open_in_a_replacement_workspace() {
+    let mut f = Fixture::new();
+    f.snapshots.clear();
+    f.mailbox
+        .restore(2, f.backend.service.clone(), f.backend.session("saved"))
+        .unwrap();
+    f.dispatch_stale();
+}
+
+#[test]
+fn stale_discovery_releases_its_watermark_and_projects_the_live_catalog_without_edits() {
+    let mut fixture = Fixture::new();
+    fixture.project(true);
+    let before = fixture.rows[0].composer.clone();
+    let target = fixture.rows[0].completion.target.clone().unwrap();
+    assert!(fixture.rows[0].completion.inventory.is_none());
+    fixture
+        .mailbox
+        .discover_commands(
+            2,
+            DiscoveryIntent {
+                target,
+                submission: 7,
+            },
+        )
+        .unwrap();
+    fixture.dispatch_stale();
+    fixture.project(true);
+    assert_eq!(fixture.rows[0].completion.submission, 7);
+    assert!(fixture.rows[0].composer == before);
+
+    let key = fixture.rows[0].key.clone();
+    let snapshot = Arc::make_mut(fixture.snapshots.get_mut(&key).unwrap());
+    snapshot.commands = Some(SessionCommandInventory::new(4, Vec::new()));
+    fixture.project(true);
+    let catalog = fixture.rows[0].completion.inventory.as_ref().unwrap();
+    assert_eq!(catalog.version, Some(4));
+    assert!(
+        catalog.commands.is_empty(),
+        "known empty is not undiscovered"
+    );
+    assert!(fixture.rows[0].composer == before);
+    fixture.project(false);
+    assert!(fixture.rows[0].completion.target.is_none());
+    assert!(fixture.rows[0].completion.inventory.is_none());
+}
+
+#[test]
+fn stale_agent_click_releases_its_watermark_without_rewriting_advertisement_or_drafts() {
+    let mut fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    let choice = SettingChoice::new(
+        "opaque-agent-choice",
+        "Advertised agent",
+        SettingAction::NewAgentSession {
+            project: fixture.project.clone(),
+            agent: "backend-agent-id".into(),
+        },
+    );
+    let advertised = SettingControl::new("Current agent", true, vec![choice.clone()]);
+    Arc::make_mut(fixture.snapshots.get_mut(&key).unwrap())
+        .settings
+        .controls
+        .agent = Some(advertised.clone());
+    fixture.project(true);
+    assert_eq!(fixture.rows[0].agent.control, Some(advertised.clone()));
+    let before = fixture.rows[0].composer.clone();
+    fixture
+        .mailbox
+        .new_agent_session(
+            2,
+            AgentIntent {
+                target: fixture.rows[0].agent.target.clone().unwrap(),
+                choice,
+                submission: 7,
+            },
+        )
+        .unwrap();
+    fixture.dispatch_stale();
+    fixture.project(true);
+    assert_eq!(fixture.inbox.watermarks().agent, 7);
+    assert_eq!(fixture.rows[0].agent.control, Some(advertised));
+    assert!(fixture.rows[0].composer == before);
+    fixture.project(false);
+    assert!(!fixture.rows[0].agent.enabled);
+    assert!(fixture.rows[0].agent.target.is_none());
+}
+
+#[test]
+fn attachment_mailbox_persists_then_delivers_real_contents() {
+    use octarium_api::{Command as BackendCommand, CommandResult, SessionDraft};
+    use octarium_domain::ConversationDrafts;
+    let mut f = Fixture::new();
+    let key = f.rows[0].key.clone();
+    let backend: BackendHandle = f.backend.clone();
+    let directory = tempfile::tempdir().unwrap();
+    let store = octarium_store::persistence::SessionDraftStore::new(
+        directory.path().join("drafts"),
+        octarium_store::persistence::DraftScope::new(
+            key.workspace.backend.clone(),
+            key.workspace.workspace.clone(),
+        ),
+    );
+    let port = store.start().unwrap();
+    f.handle
+        .with(|owner| {
+            owner
+                .composers
+                .insert_loaded_test_draft(key.clone(), port, SessionDraft::default())
+        })
+        .unwrap();
+    f.handle.reconcile(
+        f.snapshots.get(&key).unwrap(),
+        Some(&f.backend.service),
+        false,
+    );
+    f.handle.focus(&backend, &key).unwrap();
+    let open = f.backend.try_next().unwrap();
+    open.completion
+        .complete(Ok(CommandResult::SessionOpened(key.clone())))
+        .unwrap();
+    f.owner.poll_draft_receipts();
+    let path = directory.path().join("actual.txt");
+    std::fs::write(&path, "original file bytes 中文\n").unwrap();
+    let current = f
+        .handle
+        .composer_view(f.snapshots.get(&key).unwrap(), Some(&f.backend.service));
+    f.mailbox
+        .import_attachments(ImportAttachments {
+            key: key.clone(),
+            slot: current.slot,
+            binding: current.binding,
+            restoration: current.restoration,
+            sources: vec![super::super::AttachmentSource::Path(path.clone()); 2],
+        })
+        .unwrap();
+    let outcome = f.inbox.dispatch(
+        &mut f.handle,
+        Admission {
+            request: 1,
+            published: 1,
+            backend: Some(&backend),
+            owner: Some(&mut f.owner),
+            snapshots: &f.snapshots,
+            project: &|_| None,
+        },
+    );
+    assert!(outcome.error.is_none(), "{:?}", outcome.error);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let view = loop {
+        f.owner.poll_draft_receipts();
+        let view = f
+            .handle
+            .composer_view(f.snapshots.get(&key).unwrap(), Some(&f.backend.service));
+        if view.sendable {
+            break view;
+        }
+        assert!(std::time::Instant::now() < deadline, "{:?}", view.status);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+    assert!(view.text.is_empty());
+    assert_eq!(view.files.len(), 2);
+    assert_eq!(view.attachments.len(), 2);
+    assert_ne!(
+        view.attachments[0].occurrence,
+        view.attachments[1].occurrence
+    );
+    f.mailbox
+        .send(
+            1,
+            SendIntent {
+                submission: 1,
+                key: key.clone(),
+                service: f.backend.service.clone(),
+                generation: Some(1),
+                incarnation: Some(1),
+                slot: view.slot,
+                mode: view.mode.unwrap(),
+                text: view.text,
+                images: view.images,
+                files: view.files,
+                occurrences: view
+                    .attachments
+                    .iter()
+                    .map(|item| item.occurrence)
+                    .collect(),
+                binding: view.binding,
+                restoration: view.restoration,
+                durable_revision: view.durable_revision.unwrap(),
+            },
+        )
+        .unwrap();
+    f.inbox.dispatch(
+        &mut f.handle,
+        Admission {
+            request: 1,
+            published: 1,
+            backend: Some(&backend),
+            owner: Some(&mut f.owner),
+            snapshots: &f.snapshots,
+            project: &|_| None,
+        },
+    );
+    let send = f
+        .backend
+        .try_next()
+        .expect("actual Backend prompt, not mock attachment control");
+    let BackendCommand::PromptWithImages {
+        session,
+        text,
+        images,
+        ..
+    } = &send.payload
+    else {
+        panic!("actual content delivery")
+    };
+    assert_eq!(session, &key);
+    assert!(images.is_empty());
+    let encoded = text.split_once("Attached UTF-8 files (JSON):\n").unwrap().1;
+    let files: serde_json::Value = serde_json::from_str(encoded).unwrap();
+    assert_eq!(files[0]["text"], "original file bytes 中文\n");
+    assert_eq!(files[1], files[0]);
+    assert!(
+        !text.contains(directory.path().to_str().unwrap()),
+        "local path must not be delivered"
+    );
+    let request = send.completion.id().clone();
+    send.completion
+        .complete(Ok(CommandResult::Delivered(
+            octarium_api::commands::DeliveryReceipt {
+                request,
+                lease: octarium_api::identity::RuntimeLease {
+                    service: f.backend.service.clone(),
+                    session: key.clone(),
+                    generation: 1,
+                },
+                prompt_version: None,
+            },
+        )))
+        .unwrap();
+    f.owner.poll_draft_receipts();
+    let accepted = f
+        .handle
+        .composer_view(f.snapshots.get(&key).unwrap(), Some(&f.backend.service));
+    assert!(accepted.files.is_empty());
+    assert!(accepted.attachments.is_empty());
+    assert_eq!(accepted.text, ConversationDrafts::default().prompt);
+    assert!(f.backend.try_next().is_none(), "original is never replayed");
+}
+
+#[test]
+fn queue_mailbox_projects_backend_cards_dispatches_all_actions_and_fences_stale_ime() {
+    use octarium_api::{
+        Command as BackendCommand, CommandResult,
+        commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt},
+        identity::{QueueItemId, RuntimeLease},
+        snapshots::{InputCapabilities, QueueItemSnapshot},
+    };
+    for action in [
+        QueueItemAction::Edit,
+        QueueItemAction::Delete,
+        QueueItemAction::Priority,
+        QueueItemAction::Resume,
+    ] {
+        let mut f = Fixture::new();
+        let key = f.rows[0].key.clone();
+        let lease = RuntimeLease {
+            service: f.backend.service.clone(),
+            session: key.clone(),
+            generation: 1,
+        };
+        let item = QueueItemId::new(lease.clone(), std::num::NonZeroU64::new(7).unwrap());
+        let snapshot = Arc::make_mut(f.snapshots.get_mut(&key).unwrap());
+        snapshot.input_capabilities =
+            Some(InputCapabilities::new(false, true, false).with_queue_resume(true));
+        snapshot.queue = vec![QueueItemSnapshot {
+            item: item.clone(),
+            mode: PromptMode::FollowUp,
+            text: "same\n ".into(),
+            image_count: 2,
+            mutable: true,
+        }];
+        snapshot.queue_state = Some(octarium_domain::session::queue::QueueState::new(Some(
+            octarium_domain::session::queue::QueuePauseReason::Stopped,
+        )));
+        snapshot.settings.confirmed_lease = Some(lease.clone());
+        f.project(true);
+        assert_eq!(f.rows[0].queue.cards[0].text, "same\n ");
+        let target = f.rows[0].queue.target.clone().unwrap();
+        let intent = |submission| QueueIntent {
+            submission,
+            target: target.clone(),
+            item: item.clone(),
+            action,
+        };
+        let backend: BackendHandle = f.backend.clone();
+        // A stale request is acknowledged only as a processed click, never admitted.
+        f.mailbox.change_queue_item(2, intent(1)).unwrap();
+        let outcome = f.inbox.dispatch(
+            &mut f.handle,
+            Admission {
+                request: 1,
+                published: 1,
+                backend: Some(&backend),
+                owner: Some(&mut f.owner),
+                snapshots: &f.snapshots,
+                project: &|_| None,
+            },
+        );
+        assert!(outcome.error.is_some());
+        assert_eq!(f.inbox.watermarks().queue, 1);
+        assert!(f.backend.try_next().is_none());
+        f.mailbox.composing(true);
+        f.mailbox.change_queue_item(1, intent(2)).unwrap();
+        assert!(
+            f.inbox
+                .dispatch(
+                    &mut f.handle,
+                    Admission {
+                        request: 1,
+                        published: 1,
+                        backend: Some(&backend),
+                        owner: Some(&mut f.owner),
+                        snapshots: &f.snapshots,
+                        project: &|_| None
+                    }
+                )
+                .error
+                .is_some()
+        );
+        assert!(f.backend.try_next().is_none());
+        f.mailbox.composing(false);
+        f.mailbox.change_queue_item(1, intent(3)).unwrap();
+        assert!(
+            f.inbox
+                .dispatch(
+                    &mut f.handle,
+                    Admission {
+                        request: 1,
+                        published: 1,
+                        backend: Some(&backend),
+                        owner: Some(&mut f.owner),
+                        snapshots: &f.snapshots,
+                        project: &|_| None
+                    }
+                )
+                .error
+                .is_none()
+        );
+        assert_eq!(f.inbox.watermarks().queue, 3);
+        let request = f.backend.try_next().unwrap();
+        assert!(
+            matches!(&request.payload, BackendCommand::ChangeQueueItem { lease: actual, item: selected, action: a } if actual == &lease && selected == &item && *a == action)
+        );
+        request
+            .completion
+            .complete(Ok(CommandResult::QueueItemChanged(QueueItemReceipt {
+                request: request.completion.id().clone(),
+                operation: request.completion.id().clone(),
+                lease,
+                item,
+                action,
+                disposition: QueueItemDisposition::Applied,
+                recovery: vec![],
+                error: None,
+            })))
+            .unwrap();
+        f.handle.poll_queue(&f.snapshots, false, false);
+        let snapshot = Arc::make_mut(f.snapshots.get_mut(&key).unwrap());
+        snapshot.revision += 1;
+        snapshot.queue.clear();
+        f.project(true);
+        assert!(
+            f.rows[0].queue.cards.is_empty(),
+            "cards must come from fresh authoritative snapshot, not local ledger"
+        );
+        assert!(f.backend.try_next().is_none());
+    }
+}
+
+#[test]
+fn multiple_sends_enqueue_exact_files_images_caption_and_keep_new_unsent_occurrences() {
+    use octarium_api::{
+        Command as BackendCommand, CommandResult,
+        commands::{DeliveryReceipt, PromptMode},
+        identity::RuntimeLease,
+        snapshots::InputCapabilities,
+    };
+    use octarium_domain::{
+        ConversationDrafts, RuntimeState,
+        session::{PromptFile, PromptImage},
+    };
+    let mut f = Fixture::new();
+    let key = f.rows[0].key.clone();
+    let backend: BackendHandle = f.backend.clone();
+    let directory = tempfile::tempdir().unwrap();
+    let store = octarium_store::persistence::SessionDraftStore::new(
+        directory.path(),
+        octarium_store::persistence::DraftScope::new(
+            key.workspace.backend.clone(),
+            key.workspace.workspace.clone(),
+        ),
+    );
+    let file = PromptFile {
+        name: "same.txt".into(),
+        text: " exact file 中文\n".into(),
+    };
+    let image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "original encoded image".into(),
+        display_name: Some("same.png".into()),
+    };
+    let drafts = ConversationDrafts {
+        prompt: "hidden unsent".into(),
+        prompt_files: vec![file.clone()],
+        follow_up: "  caption\n".into(),
+        follow_up_files: vec![file.clone(); 2],
+        follow_up_images: vec![image.clone(); 2],
+        ..Default::default()
+    };
+    let saved = store.commit(&key, 0, drafts, vec![]).unwrap();
+    f.handle
+        .with(|o| {
+            o.composers
+                .insert_loaded_test_draft(key.clone(), store.clone().start().unwrap(), saved)
+        })
+        .unwrap();
+    let snapshot = Arc::make_mut(f.snapshots.get_mut(&key).unwrap());
+    snapshot.runtime = RuntimeState::Running;
+    snapshot.input_capabilities = Some(InputCapabilities::new(false, true, false));
+    f.handle.reconcile(
+        f.snapshots.get(&key).unwrap(),
+        Some(&f.backend.service),
+        false,
+    );
+    f.handle.focus(&backend, &key).unwrap();
+    f.backend
+        .try_next()
+        .unwrap()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(key.clone())))
+        .unwrap();
+    f.owner.poll_draft_receipts();
+    let wait = |f: &mut Fixture| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            f.owner.poll_draft_receipts();
+            let v = f
+                .handle
+                .composer_view(f.snapshots.get(&key).unwrap(), Some(&f.backend.service));
+            if v.durable_revision.is_some() {
+                break v;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    for (submission, caption, count) in [(1, "  caption\n", 2), (2, "second exact\n", 1)] {
+        let view = wait(&mut f);
+        assert_eq!(view.mode, Some(PromptMode::FollowUp));
+        assert!(view.sendable, "{:?}", view.status);
+        assert_eq!(view.text, caption);
+        let binding = view.binding;
+        f.mailbox
+            .send(
+                1,
+                SendIntent {
+                    submission,
+                    key: key.clone(),
+                    service: f.backend.service.clone(),
+                    generation: Some(1),
+                    incarnation: Some(1),
+                    slot: view.slot,
+                    mode: view.mode.unwrap(),
+                    text: view.text,
+                    images: view.images,
+                    files: view.files,
+                    occurrences: view.attachments.iter().map(|a| a.occurrence).collect(),
+                    binding,
+                    restoration: view.restoration,
+                    durable_revision: view.durable_revision.unwrap(),
+                },
+            )
+            .unwrap();
+        assert!(
+            f.inbox
+                .dispatch(
+                    &mut f.handle,
+                    Admission {
+                        request: 1,
+                        published: 1,
+                        backend: Some(&backend),
+                        owner: Some(&mut f.owner),
+                        snapshots: &f.snapshots,
+                        project: &|_| None
+                    }
+                )
+                .error
+                .is_none()
+        );
+        let send = f.backend.try_next().unwrap();
+        let BackendCommand::PromptWithImages {
+            text, images, mode, ..
+        } = &send.payload
+        else {
+            panic!("actual prompt")
+        };
+        assert_eq!(*mode, PromptMode::FollowUp);
+        assert!(text.starts_with(caption));
+        assert_eq!(
+            images,
+            &vec![image.clone(); if submission == 1 { 2 } else { 0 }]
+        );
+        let files: serde_json::Value =
+            serde_json::from_str(text.split_once("Attached UTF-8 files (JSON):\n").unwrap().1)
+                .unwrap();
+        assert_eq!(files.as_array().unwrap().len(), count);
+        assert_eq!(files[0]["text"], file.text.as_ref());
+        // A new equal file and newer caption arrive after frozen Send.
+        let view = f
+            .handle
+            .composer_view(f.snapshots.get(&key).unwrap(), Some(&f.backend.service));
+        if submission == 1 {
+            // User caption edits remain independent while original delivery is pending.
+            f.handle
+                .apply_edit(
+                    EditAck {
+                        key: key.clone(),
+                        slot: view.slot,
+                        binding,
+                        restoration: view.restoration,
+                        version: 1,
+                    },
+                    "second exact\n".into(),
+                )
+                .unwrap();
+            let source = super::super::AttachmentSource::Path(directory.path().join("same.txt"));
+            std::fs::write(directory.path().join("same.txt"), file.text.as_ref()).unwrap();
+            f.handle
+                .import_attachments(
+                    ImportAttachments {
+                        key: key.clone(),
+                        slot: view.slot,
+                        binding,
+                        restoration: view.restoration,
+                        sources: vec![source],
+                    },
+                    f.snapshots.get(&key).map(AsRef::as_ref),
+                    Some(&f.backend.service),
+                )
+                .unwrap();
+        }
+        send.completion
+            .complete(Ok(CommandResult::Delivered(DeliveryReceipt {
+                request: send.completion.id().clone(),
+                lease: RuntimeLease {
+                    service: f.backend.service.clone(),
+                    session: key.clone(),
+                    generation: 1,
+                },
+                prompt_version: None,
+            })))
+            .unwrap();
+        f.owner.poll_draft_receipts();
+        assert!(f.backend.try_next().is_none());
+        if submission == 1 {
+            // There is one new text-file occurrence, but no new image was fabricated.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                f.owner.poll_draft_receipts();
+                let v = f
+                    .handle
+                    .composer_view(f.snapshots.get(&key).unwrap(), Some(&f.backend.service));
+                if v.sendable {
+                    assert_eq!(v.files.len(), 1);
+                    assert!(v.images.is_empty());
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+    let final_view = wait(&mut f);
+    assert!(
+        final_view.text.is_empty() && final_view.images.is_empty() && final_view.files.is_empty()
+    );
+    let saved = store.load(&key).unwrap();
+    assert_eq!(saved.drafts().prompt, "hidden unsent");
+    assert_eq!(saved.drafts().prompt_files, vec![file]);
+}

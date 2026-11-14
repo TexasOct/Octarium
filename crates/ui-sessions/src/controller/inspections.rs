@@ -1,0 +1,461 @@
+//! Original child inspection requests, owned with the other session custody.
+//!
+//! Dispatch is not history: only exact request/target matches in the original
+//! session snapshot are evidence. This module keeps each original request, its
+//! handle, its unknown-outcome tombstone and its retained child `Reader`; the
+//! scope/intent/view records, the reader projection and the bounded evidence
+//! belong to `octarium_ui_subagents`. Views reach it through [`SessionHandle`].
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use octarium_api::{
+    BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
+    SessionKey, snapshots::SessionSnapshot,
+};
+use octarium_domain::{
+    session::subagents::{
+        SubagentInspectionRequest, SubagentInspectionTarget,
+        observation::{ObservationInspectRequest, ObservationInspection, ObservationTarget},
+    },
+    settings::locale::SupportedLocale,
+};
+use octarium_ui_subagents::{
+    evidence::{self, ChildEvidence},
+    reading::Reader,
+    stream::coherent_inspection,
+    subagents::model::inventory_rows,
+    view_model::{InspectionIntent, InspectionScope, InspectionView},
+};
+
+use super::custody::SessionHandle;
+
+struct Original {
+    scope: InspectionScope,
+    generation: u64,
+    request: ObservationInspectRequest,
+    handle: Option<RequestHandle<CommandResult>>,
+    terminal: bool,
+    blocked: bool,
+    adoptable: bool,
+    status: String,
+    adopted: Option<Arc<ObservationInspection>>,
+    evidence: Option<Arc<ChildEvidence>>,
+    reader: Reader,
+    /// This exact request received its own matching correlated evidence.
+    received_current: bool,
+    /// The reading projection and its coherent baseline were handed to a newer
+    /// request; this original keeps only its receipt/unknown custody.
+    reading_retired: bool,
+    /// Snapshot revision already searched for a correlated reply.
+    observed_revision: Option<u64>,
+}
+
+#[derive(Default)]
+pub(super) struct Inspections {
+    originals: Vec<Original>,
+    generation: u64,
+    errors: HashMap<SessionKey, (InspectionIntent, String)>,
+}
+
+impl Inspections {
+    /// Retained child readings carry projected strings; a locale switch
+    /// reprojects them in place so the panel translates with the rest of the UI.
+    pub(super) fn set_locale(&mut self, locale: SupportedLocale) -> bool {
+        let mut changed = false;
+        for original in &mut self.originals {
+            changed |= original.reader.set_locale(locale);
+        }
+        changed
+    }
+
+    fn feedback(&mut self, intent: InspectionIntent, error: String) {
+        self.errors
+            .insert(intent.scope.lease.session.clone(), (intent, error));
+    }
+
+    /// Revoke adoption only. Original handles and unknown outcomes stay.
+    pub(super) fn withdraw(&mut self) {
+        self.errors.clear();
+        for original in &mut self.originals {
+            original.adoptable = false;
+        }
+    }
+
+    pub(super) fn is_settled(&self) -> bool {
+        self.originals.iter().all(|original| original.terminal)
+    }
+
+    fn latest(&self, session: &SessionKey) -> Option<&Original> {
+        self.originals
+            .iter()
+            .rev()
+            .find(|original| &original.scope.lease.session == session)
+    }
+
+    fn view(
+        &self,
+        connection: u64,
+        service: Option<&ServiceId>,
+        snapshot: &SessionSnapshot,
+    ) -> InspectionView {
+        let scope =
+            service.and_then(|service| InspectionScope::capture(connection, service, snapshot));
+        let latest = self.latest(&snapshot.key);
+        let current =
+            latest.filter(|original| original.adoptable && Some(&original.scope) == scope.as_ref());
+        // An unresolved original retains custody across opening/runtime replacement.
+        // Awaiting-evidence admission uses the request's own received fact, never the
+        // coherent baseline (an inherited baseline is not this request's evidence).
+        let blocked = self.originals.iter().any(|original| {
+            original.scope.lease.session == snapshot.key
+                && (!original.terminal
+                    || original.blocked
+                    || (original.adoptable
+                        && !original.received_current
+                        && original.handle.is_some()))
+        });
+        InspectionView {
+            enabled: scope.is_some()
+                && snapshot.conversation.subagent_observation.connected
+                && !blocked,
+            scope: scope.clone(),
+            generation: latest.map_or(0, |original| original.generation),
+            target: current.map(|original| original.request.target.clone()),
+            status: current
+                .map(|original| original.status.clone())
+                .unwrap_or_else(|| {
+                    if blocked {
+                        "An original inspection still owns admission; no replay.".into()
+                    } else {
+                        String::new()
+                    }
+                }),
+            error: self
+                .errors
+                .get(&snapshot.key)
+                .filter(|(intent, _)| {
+                    Some(&intent.scope) == scope.as_ref()
+                        && intent.generation == latest.map_or(0, |original| original.generation)
+                })
+                .map(|(intent, error)| (intent.target.clone(), error.clone())),
+            evidence: current.and_then(|original| original.evidence.clone()),
+            reading: current.and_then(|original| original.reader.reading()),
+        }
+    }
+
+    fn submit(
+        &mut self,
+        backend: &BackendHandle,
+        connection: u64,
+        snapshot: &SessionSnapshot,
+        intent: InspectionIntent,
+    ) -> Result<(), String> {
+        let view = self.view(connection, Some(&backend.identity()), snapshot);
+        if !view.enabled
+            || view.scope.as_ref() != Some(&intent.scope)
+            || view.generation != intent.generation
+            || !contains(snapshot, &intent.target)
+        {
+            return Err("Inspection not submitted: source changed or an original request still owns admission.".into());
+        }
+        // Keep unresolved handles and unknown outcomes; never evict their custody.
+        if self.originals.len() >= 256 {
+            return Err("Inspection observer capacity reached; no request submitted.".into());
+        }
+        self.errors.remove(&snapshot.key);
+        let generation = self
+            .generation
+            .checked_add(1)
+            .ok_or("Inspection generation exhausted")?;
+        let SubagentInspectionRequest::Observation(request) = backend
+            .new_subagent_inspection_for(
+                &snapshot.key,
+                SubagentInspectionTarget::Observation(intent.target.clone()),
+                200,
+            )
+            .map_err(|error| error.to_string())?;
+        if request.target != intent.target {
+            return Err("Inspection factory returned a foreign target; no dispatch.".into());
+        }
+        // The reading state owner is separate from request-handle custody. For the
+        // same scope and exact target, the retained replay, presentation, grouping
+        // and coherent baseline move to this request. The previous original keeps
+        // its own adopted coherent baseline (its evidence fact is not rolled back),
+        // its command observer, handle and bounded receipt; it is marked
+        // reading-retired so it never re-projects or rebuilds a hidden reading, and
+        // it never shares the mutable reader, so a late reply of the old request
+        // cannot overwrite the current reading.
+        let (previous_evidence, previous_adopted, reader) =
+            match self.originals.iter_mut().rev().find(|original| {
+                original.scope == intent.scope && original.request.target == intent.target
+            }) {
+                Some(original) => {
+                    let mut reader = std::mem::take(&mut original.reader);
+                    reader.mark_refreshing();
+                    original.reading_retired = true;
+                    (original.evidence.clone(), original.adopted.clone(), reader)
+                }
+                None => (None, None, Reader::default()),
+            };
+        let result = backend.command(Command::InspectSubagentObservation {
+            lease: intent.scope.lease.clone(),
+            request: request.clone(),
+        });
+        let (handle, terminal, blocked, status) = match result {
+            Ok(handle) => (
+                Some(handle),
+                false,
+                false,
+                "Awaiting original dispatch receipt and correlated child evidence…".into(),
+            ),
+            Err(error) => (
+                None,
+                true,
+                !preadmission_refusal(error.code),
+                format!(
+                    "Inspection admission: {error}. {}",
+                    if preadmission_refusal(error.code) {
+                        "Explicit refresh is available."
+                    } else {
+                        "Outcome unknown; no replay."
+                    }
+                ),
+            ),
+        };
+        self.generation = generation;
+        self.originals.push(Original {
+            scope: intent.scope,
+            generation,
+            request,
+            handle,
+            terminal,
+            blocked,
+            adoptable: true,
+            status,
+            adopted: previous_adopted,
+            evidence: previous_evidence,
+            reader,
+            received_current: false,
+            reading_retired: false,
+            observed_revision: None,
+        });
+        Ok(())
+    }
+
+    fn reconcile(
+        &mut self,
+        connection: u64,
+        service: Option<&ServiceId>,
+        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+    ) -> bool {
+        let mut changed = false;
+        for original in &mut self.originals {
+            let Some(snapshot) = snapshots.get(&original.scope.lease.session) else {
+                continue;
+            };
+            let valid = service
+                .and_then(|service| InspectionScope::capture(connection, service, snapshot))
+                .as_ref()
+                == Some(&original.scope)
+                && contains(snapshot, &original.request.target);
+            if original.adoptable && !valid {
+                original.adoptable = false;
+                changed = true;
+            }
+            if !original.adoptable {
+                continue;
+            }
+            // A snapshot carries one revision for all of its observations, so an
+            // unchanged revision cannot hold a newly correlated reply. This keeps
+            // idle ticks free of reply lookup, adoption and history replay.
+            if original.observed_revision == Some(snapshot.revision) {
+                continue;
+            }
+            original.observed_revision = Some(snapshot.revision);
+            let Some(reply) = snapshot
+                .conversation
+                .subagent_observation
+                .inspections
+                .iter()
+                .rev()
+                .find(|inspection| original.request.matches(&inspection.reply))
+            else {
+                continue;
+            };
+            // A retired request owns no reading state: its receipt/unknown custody
+            // still settles in `tick`, but it never re-projects evidence, adopts a
+            // reading, or rebuilds a hidden reader from a late reply.
+            if original.reading_retired {
+                continue;
+            }
+            // Only this request's own matching reply completes its awaiting state;
+            // an inherited coherent baseline is not its evidence.
+            original.received_current = true;
+            // Raw correlated source and adopted canonical batch stay separate: the
+            // shared coherence owner keeps the last receipt-proven batch while the
+            // producer's commit IDs catch up with its uncommitted live tail.
+            let adopted = coherent_inspection(original.adopted.as_deref(), reply);
+            // Compare the complete Backend-owned inspection (typed reply, raw
+            // source, canonical batch and its diagnostics) instead of a producer
+            // surrogate: hydration, watch errors and field diagnostics can all
+            // change without a producer revision bump. This runs only once per new
+            // snapshot revision, never on an idle tick.
+            if original.adopted.as_deref() == Some(&adopted) {
+                changed |= original.reader.settle();
+                continue;
+            }
+            original.adopted = Some(Arc::new(adopted.clone()));
+            original.evidence = Some(Arc::new(evidence::project(&adopted)));
+            original.status = "Correlated evidence adopted; the child conversation reading is projected by the retained reader.".into();
+            changed = true;
+            changed |= original.reader.adopt(&adopted);
+        }
+        changed
+    }
+
+    fn tick(&mut self) -> bool {
+        let mut changed = false;
+        for original in &mut self.originals {
+            if original.terminal {
+                continue;
+            }
+            let Some(handle) = &original.handle else {
+                continue;
+            };
+            let result = match handle.try_poll() {
+                Ok(RequestPoll::Pending) => continue,
+                Err(error) if error.code == ErrorCode::Busy => continue,
+                Err(error) => {
+                    let status =
+                        format!("Original inspection receipt unavailable: {error}. No replay.");
+                    changed |= original.status != status;
+                    original.status = status;
+                    original.blocked = true;
+                    continue;
+                }
+                Ok(RequestPoll::Ready(result)) => result,
+            };
+            changed = true;
+            original.terminal = true;
+            let correlated =
+                handle.id().service == original.scope.lease.service && handle.id().sequence != 0;
+            match result {
+                Ok(CommandResult::ObservationInspectionDispatched { lease, request })
+                    if correlated
+                        && lease == original.scope.lease
+                        && request == original.request =>
+                {
+                    original.blocked = false;
+                    if !original.received_current {
+                        original.status = "Dispatched; awaiting this request's correlated child evidence. Receipt is not history.".into();
+                    }
+                }
+                Err(error) if correlated && terminal_refusal(error.code) => {
+                    original.blocked = false;
+                    original.handle = None;
+                    original.status =
+                        format!("Inspection refused: {error}. Explicit refresh is available.");
+                }
+                _ => {
+                    original.blocked = true;
+                    original.status =
+                        "Original inspection outcome unknown or malformed. No replay.".into();
+                }
+            }
+        }
+        changed
+    }
+}
+
+/// Inspection operations on the one custody allocation.
+impl SessionHandle {
+    fn with_inspections<R>(
+        &self,
+        operation: impl FnOnce(&mut Inspections) -> R,
+    ) -> Result<R, String> {
+        self.with(|owner| operation(&mut owner.inspections))
+    }
+
+    /// Reproject every retained child reading after a locale switch.
+    pub fn set_reading_locale(&mut self, locale: SupportedLocale) -> bool {
+        self.with_inspections(|owner| owner.set_locale(locale))
+            .unwrap_or(false)
+    }
+
+    /// Admit one explicit Inspect/Refresh after revalidating its exact scope,
+    /// generation and target against the current snapshot. Never a replay.
+    pub fn inspect_child(
+        &mut self,
+        backend: &BackendHandle,
+        connection: u64,
+        snapshot: &SessionSnapshot,
+        intent: InspectionIntent,
+    ) -> Result<(), String> {
+        self.with_inspections(|owner| owner.submit(backend, connection, snapshot, intent))?
+    }
+
+    /// Keep a refusal for the exact intent so the view can show it in place.
+    pub fn inspection_feedback(&mut self, intent: InspectionIntent, error: String) {
+        let _ = self.with_inspections(|owner| owner.feedback(intent, error));
+    }
+
+    pub fn inspection_view(
+        &self,
+        connection: u64,
+        service: Option<&ServiceId>,
+        snapshot: &SessionSnapshot,
+    ) -> InspectionView {
+        self.with_inspections(|owner| owner.view(connection, service, snapshot))
+            .unwrap_or_default()
+    }
+
+    /// Poll original receipts, then adopt correlated replies from accepted
+    /// snapshots. Withdrawn originals still settle their receipts.
+    pub fn poll_inspections(
+        &mut self,
+        connection: u64,
+        service: Option<&ServiceId>,
+        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+    ) -> bool {
+        self.with_inspections(|owner| {
+            let ticked = owner.tick();
+            ticked | owner.reconcile(connection, service, snapshots)
+        })
+        .unwrap_or(false)
+    }
+}
+
+fn preadmission_refusal(code: ErrorCode) -> bool {
+    code == ErrorCode::Busy || terminal_refusal(code)
+}
+
+// Busy after admission belongs to the original operation, not proof of no effect.
+fn terminal_refusal(code: ErrorCode) -> bool {
+    matches!(
+        code,
+        ErrorCode::Rejected
+            | ErrorCode::Backpressure
+            | ErrorCode::NotFound
+            | ErrorCode::StaleGeneration
+            | ErrorCode::Unsupported
+    )
+}
+
+fn contains(snapshot: &SessionSnapshot, target: &ObservationTarget) -> bool {
+    let observed = &snapshot.conversation.subagent_observation;
+    observed.snapshot.as_ref().is_some_and(|source| {
+        source.epoch == target.epoch
+            && source.owner_session_uuid == target.identity.owner_session_uuid
+    }) && inventory_rows(
+        snapshot.conversation.subagents.as_ref(),
+        observed.snapshot.as_ref(),
+        &HashSet::new(),
+    )
+    .iter()
+    .any(|row| row.observation.as_ref() == Some(target))
+}
+
+#[cfg(test)]
+mod tests;

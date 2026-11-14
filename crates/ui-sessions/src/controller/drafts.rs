@@ -1,327 +1,157 @@
-//! Client-local draft IO. Disk admission/polling is nonblocking; execution
-//! authority never owns this port. Only committed import receipts permit ACK.
-use std::{
-    collections::{HashMap, VecDeque},
-    sync::Arc,
-    time::{Duration, Instant},
-};
+//! Session draft custody: retained native-input drafts, local IO, Open and
+//! Send originals, plus the existing-attachment occurrence model.
+//!
+//! The state machine lives in [`super::custody::Custody`]; renderer adapters
+//! reach it only through the weak [`SessionHandle`].
+use std::sync::Arc;
 
 use octarium_api::{
-    BackendError, ErrorCode, QueueRecoveryKey, RequestHandle, SessionDraft,
-    SessionDraftPersistence, SessionKey, requests::RequestPoll,
+    BackendError, BackendHandle, ErrorCode, QueueRecoveryKey, ServiceId, SessionDraftPersistence,
+    SessionKey, commands::QueuePayload, snapshots::SessionSnapshot,
 };
 
-use super::{SessionController, SessionId};
-use crate::host::{SessionHost, SessionPanelPort, SessionResourceHandle};
+use super::custody::SessionHandle;
+use crate::composer::edits::EditAck;
 
-pub(super) struct DraftPersistence {
-    port: Arc<dyn SessionDraftPersistence>,
-    wake: Option<octarium_api::Wake>,
-    sessions: HashMap<SessionId, DraftState>,
+mod attachment_draft;
+pub(super) mod composer;
+pub use attachment_draft::{
+    AttachmentContent, AttachmentSource, AttachmentView, ImportAttachments, RemoveAttachment,
+};
+pub use composer::{ComposerView, SendIntent};
+
+type PersistenceFactory =
+    dyn Fn(&SessionKey) -> Result<Arc<dyn SessionDraftPersistence>, BackendError> + Send;
+
+/// Captured storage policy, unopened until the first real controller owns it.
+/// Sending the factory to the worker does not create a resource or observation.
+pub struct DraftFactory {
+    pub(super) open: Box<PersistenceFactory>,
 }
-
-struct DraftState {
-    key: SessionKey,
-    incarnation: u64,
-    document: Option<SessionDraft>,
-    pending: Option<Pending>,
-    // Exact replacement survives an uncertain commit receipt. Newer edits may
-    // follow it, but must never replace its old-revision retry.
-    transaction: Option<SessionDraft>,
-    staged: VecDeque<SessionDraft>,
-    retry: Option<Instant>,
-    failures: u32,
-    error: Option<BackendError>,
-    conflicted: bool,
-}
-
-struct Pending {
-    handle: RequestHandle<SessionDraft>,
-    expected: Option<SessionDraft>,
-    notified: bool,
-    check_at: Instant,
-}
-
-impl DraftPersistence {
-    pub(super) fn new(
-        port: Arc<dyn SessionDraftPersistence>,
-        wake: Option<octarium_api::Wake>,
+impl DraftFactory {
+    pub fn new(
+        open: impl Fn(&SessionKey) -> Result<Arc<dyn SessionDraftPersistence>, BackendError>
+        + Send
+        + 'static,
     ) -> Self {
         Self {
-            port,
-            wake,
-            sessions: HashMap::new(),
+            open: Box::new(open),
         }
     }
 }
 
-impl<H: SessionHost + 'static> SessionController<H> {
-    pub(super) fn begin_draft_loading(&mut self, id: &SessionId, incarnation: u64) {
-        let Ok(key) = self.backend_key(id) else {
-            return;
-        };
-        if let Some(persistence) = &mut self.draft_persistence {
-            persistence.sessions.insert(
-                id.clone(),
-                DraftState {
-                    key,
-                    incarnation,
-                    document: None,
-                    pending: None,
-                    transaction: None,
-                    staged: VecDeque::new(),
-                    retry: None,
-                    failures: 0,
-                    error: None,
-                    conflicted: false,
-                },
-            );
-        }
+/// Draft operations. Each one borrows only the composer custody.
+impl SessionHandle {
+    fn with_composers<R>(
+        &self,
+        operation: impl FnOnce(&mut composer::Composers) -> R,
+    ) -> Result<R, String> {
+        self.with(|owner| operation(&mut owner.composers))
     }
 
-    pub(super) fn draft_import_is_durable(&self, key: &QueueRecoveryKey) -> bool {
-        self.draft_persistence.as_ref().is_none_or(|persistence| {
-            persistence
-                .sessions
-                .get(&key.lease.session.session)
-                .is_some_and(|state| {
-                    state.key == key.lease.session
-                        && state
-                            .document
-                            .as_ref()
-                            .is_some_and(|document| document.imported().contains(key))
-                })
-        })
+    pub fn observe(&mut self, key: &SessionKey) -> Result<(), BackendError> {
+        self.with_composers(|owner| owner.observe(key))
+            .map_err(|detail| BackendError::new(ErrorCode::Busy, detail))?
     }
 
-    /// Freeze the payload and proof in the same transaction before allowing
-    /// subsequent editor changes. An earlier write may still be in flight.
-    pub(super) fn stage_draft_import(&mut self, id: &SessionId) {
-        let Some(persistence) = &mut self.draft_persistence else {
-            return;
-        };
-        let Some(state) = persistence.sessions.get_mut(id) else {
-            return;
-        };
-        let Some(owned) = self
-            .sessions
-            .get(id)
-            .filter(|owned| owned.open_token == state.incarnation)
-        else {
-            return;
-        };
-        let snapshot = owned.resource.read(|resource| {
-            SessionDraft::new(
-                0,
-                resource.drafts().clone(),
-                resource.draft_imports().to_vec(),
+    /// Apply one captured native edit and return its exact proof. Only this
+    /// returned `EditAck` lets the composer retire the edit; admission alone
+    /// never does. A refusal keeps the edit with its caller for retry.
+    pub fn apply_edit(&mut self, ack: EditAck, text: String) -> Result<EditAck, String> {
+        self.with_composers(|owner| {
+            owner.edit(
+                &ack.key,
+                ack.slot,
+                ack.binding,
+                ack.restoration,
+                text,
+                ack.version,
             )
-        });
-        state.staged.push_back(snapshot);
+        })??;
+        Ok(ack)
     }
 
-    /// Poll original handles, then capture all silent editor/resource changes.
-    /// Accepted commits remain owned by the IO worker if this controller drops.
-    pub(super) fn drive_draft_persistence(&mut self, now: Instant) -> bool {
-        let Some(persistence) = &mut self.draft_persistence else {
-            return false;
-        };
-        let mut changed = false;
-        let mut notices = Vec::new();
-        for (id, state) in &mut persistence.sessions {
-            let Some(owned) = self
-                .sessions
-                .get(id)
-                .filter(|owned| owned.open_token == state.incarnation)
-            else {
-                continue;
-            };
-            if let Some(pending) = &mut state.pending {
-                pending.check_at = now + Duration::from_millis(100);
-                if !pending.notified
-                    && let Some(wake) = &persistence.wake
-                {
-                    pending.notified = pending.handle.notify_when_complete(wake.clone()).is_ok();
-                }
-                let outcome = match pending.handle.try_poll() {
-                    Ok(RequestPoll::Pending) => None,
-                    Ok(RequestPoll::Ready(result)) => Some(result),
-                    Err(error) if error.code == ErrorCode::Busy => None,
-                    Err(error) => Some(Err(error)),
-                };
-                if let Some(mut outcome) = outcome {
-                    let pending = state.pending.take().unwrap();
-                    if let (Ok(actual), Some(expected)) = (&outcome, &pending.expected)
-                        && (actual.revision() < expected.revision()
-                            || actual.drafts() != expected.drafts()
-                            || !expected
-                                .imported()
-                                .iter()
-                                .all(|receipt| actual.imported().contains(receipt)))
-                    {
-                        outcome = Err(BackendError::new(
-                            ErrorCode::InvalidInput,
-                            "invalid local draft commit receipt",
-                        ));
-                    }
-                    match outcome {
-                        Ok(document) => {
-                            if state.document.is_none() {
-                                owned.resource.update(|resource| {
-                                    resource.hydrate_drafts(&document);
-                                });
-                                self.host.notify();
-                            } else {
-                                owned.resource.update(|resource| {
-                                    if resource.reconcile_draft_imports(document.imported()) {}
-                                });
-                                self.host.notify();
-                            }
-                            state.document = Some(document);
-                            state.transaction = None;
-                            state.failures = 0;
-                            state.retry = None;
-                            state.error = None;
-                        }
-                        Err(error) => {
-                            state.fail(error.clone(), now);
-                            notices.push((id.clone(), error));
-                        }
-                    }
-                    changed = true;
-                }
-            }
-            if state.pending.is_some()
-                || state.conflicted
-                || state.retry.is_some_and(|retry| retry > now)
-            {
-                continue;
-            }
-            let admission = if let Some(document) = &state.document {
-                owned.panel.prepare_queue_restoration();
-                if state.transaction.is_none() {
-                    let desired = state.staged.pop_front().unwrap_or_else(|| {
-                        owned.resource.read(|resource| {
-                            SessionDraft::new(
-                                0,
-                                resource.drafts().clone(),
-                                resource.draft_imports().to_vec(),
-                            )
-                        })
-                    });
-                    let mut imported = document.imported().to_vec();
-                    for receipt in desired.imported() {
-                        if !imported.contains(receipt) {
-                            imported.push(receipt.clone());
-                        }
-                    }
-                    if desired.drafts() == document.drafts() && imported == document.imported() {
-                        continue;
-                    }
-                    state.transaction = Some(SessionDraft::new(
-                        document.revision(),
-                        desired.drafts().clone(),
-                        imported,
-                    ));
-                }
-                let desired = state.transaction.as_ref().unwrap();
-                persistence
-                    .port
-                    .commit(
-                        state.key.clone(),
-                        desired.revision(),
-                        desired.drafts().clone(),
-                        desired.imported().to_vec(),
-                    )
-                    .map(|handle| Pending {
-                        handle,
-                        expected: Some(desired.clone()),
-                        notified: false,
-                        check_at: now + Duration::from_millis(100),
-                    })
-            } else {
-                persistence
-                    .port
-                    .load(state.key.clone())
-                    .map(|handle| Pending {
-                        handle,
-                        expected: None,
-                        notified: false,
-                        check_at: now + Duration::from_millis(100),
-                    })
-            };
-            match admission {
-                Ok(mut pending) => {
-                    if let Some(wake) = &persistence.wake {
-                        pending.notified =
-                            pending.handle.notify_when_complete(wake.clone()).is_ok();
-                    }
-                    state.pending = Some(pending);
-                }
-                Err(error) => {
-                    state.fail(error.clone(), now);
-                    notices.push((id.clone(), error));
-                }
-            }
-        }
-        for (id, error) in notices {
-            self.diagnostic(&id, error.to_string());
-        }
-        changed
+    pub fn fence_context(
+        &mut self,
+        snapshot: &SessionSnapshot,
+        service: Option<&ServiceId>,
+    ) -> bool {
+        self.with_composers(|owner| owner.fence_context(snapshot, service))
+            .unwrap_or(false)
     }
 
-    pub(super) fn forget_draft_state(&mut self, id: &SessionId) {
-        if let Some(persistence) = &mut self.draft_persistence {
-            persistence.sessions.remove(id);
-        }
+    pub fn acknowledge_binding(&mut self, key: &SessionKey, binding: u64, restoration: u64) {
+        let _ = self.with_composers(|owner| owner.acknowledge_binding(key, binding, restoration));
     }
 
-    pub(super) fn draft_retry(&self) -> Option<Instant> {
-        self.draft_persistence.as_ref().and_then(|persistence| {
-            persistence
-                .sessions
-                .values()
-                .flat_map(|state| {
-                    state
-                        .retry
-                        .into_iter()
-                        .chain(state.pending.as_ref().map(|pending| pending.check_at))
-                })
-                .min()
-        })
+    pub fn reconcile(
+        &mut self,
+        snapshot: &SessionSnapshot,
+        service: Option<&ServiceId>,
+        pinned: bool,
+    ) -> bool {
+        self.with_composers(|owner| owner.reconcile(snapshot, service, pinned))
+            .unwrap_or(false)
     }
 
-    pub(super) fn drafts_settled(&self, id: &SessionId) -> bool {
-        self.draft_persistence.as_ref().is_none_or(|persistence| {
-            persistence.sessions.get(id).is_some_and(|state| {
-                state.pending.is_none()
-                    && state.transaction.is_none()
-                    && state.staged.is_empty()
-                    && !state.conflicted
-                    && state.document.as_ref().is_some_and(|document| {
-                        self.sessions.get(id).is_some_and(|owned| {
-                            owned.open_token == state.incarnation
-                                && owned.resource.read(|resource| {
-                                    resource.drafts_ready()
-                                        && resource.drafts() == document.drafts()
-                                        && resource.draft_imports() == document.imported()
-                                })
-                        })
-                    })
-            })
-        })
+    pub fn import_recovery(
+        &mut self,
+        key: &QueueRecoveryKey,
+        payloads: &[QueuePayload],
+        snapshot: &SessionSnapshot,
+        late: bool,
+    ) -> bool {
+        self.with_composers(|owner| owner.import_recovery(key, payloads, snapshot, late))
+            .unwrap_or(false)
     }
-}
 
-impl DraftState {
-    fn fail(&mut self, error: BackendError, now: Instant) {
-        self.conflicted |= matches!(
-            error.code,
-            ErrorCode::StaleRevision | ErrorCode::InvalidInput
-        );
-        self.failures = self.failures.saturating_add(1);
-        self.retry = (!self.conflicted)
-            .then_some(now + std::time::Duration::from_millis(100 << self.failures.min(5)));
-        self.error = Some(error);
+    pub fn recovery_durable(&self, key: &QueueRecoveryKey) -> bool {
+        self.with_composers(|owner| owner.recovery_durable(key))
+            .unwrap_or(false)
+    }
+
+    pub fn focus(&mut self, backend: &BackendHandle, key: &SessionKey) -> Result<(), String> {
+        self.with_composers(|owner| owner.focus(backend, key))?
+    }
+
+    pub fn composer_view(
+        &self,
+        snapshot: &SessionSnapshot,
+        service: Option<&ServiceId>,
+    ) -> ComposerView {
+        // The default is explicitly loading, noneditable and nonsendable, not
+        // fabricated resource or native adoption authority.
+        self.with_composers(|owner| owner.view(snapshot, service))
+            .unwrap_or_default()
+    }
+
+    pub fn import_attachments(
+        &mut self,
+        intent: ImportAttachments,
+        snapshot: Option<&SessionSnapshot>,
+        service: Option<&ServiceId>,
+    ) -> Result<(), String> {
+        self.with_composers(|owner| owner.import_attachments(intent, snapshot, service))?
+    }
+
+    pub fn remove_attachment(&mut self, intent: RemoveAttachment) -> Result<(), String> {
+        self.with_composers(|owner| owner.remove_attachment(intent))?
+    }
+
+    pub fn send(
+        &mut self,
+        backend: &BackendHandle,
+        snapshot: &SessionSnapshot,
+        intent: SendIntent,
+    ) -> Result<(), String> {
+        self.with_composers(|owner| owner.send(backend, snapshot, intent))?
+    }
+
+    pub fn acknowledge_submission(&mut self, key: &SessionKey, submission: u64) {
+        let _ = self.with_composers(|owner| owner.acknowledge_submission(key, submission));
+    }
+
+    pub fn feedback(&mut self, key: &SessionKey, message: String) {
+        let _ = self.with_composers(|owner| owner.feedback(key, message));
     }
 }
