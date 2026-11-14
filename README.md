@@ -128,6 +128,20 @@ the root config explicitly, since config lookup starts at the analyzed path:
 
 ## 打包和发布
 
+`cargo rel` / `cargo build --release` are optimized local/QA builds with limited
+function/line debug information (`debug = 1`), no symbol stripping, and packed
+split debug information. On macOS, keep each executable together with its
+matching `target/release/<binary>.dSYM` for `sample`, Instruments, LLDB or `atos`;
+check both UUIDs with `xcrun dwarfdump --uuid`. Optimizations remain enabled, so
+inlining/elimination can still obscure individual frames and locals are omitted.
+Preserve the executable/dSYM pair before another build and record its source/build
+identity for comparisons. Existing running processes do not acquire new symbols
+or code from a rebuild; restart explicitly when ready, not during measurement.
+`cargo ship` and packaging use the size-focused `dist` profile, which explicitly
+keeps debug information disabled and strips symbols; this does not change logging
+verbosity or the shipped artifact policy.
+
+
 The current UI supports macOS only. Build internal macOS arm64 `.app`/`.dmg` with
 `python3 packaging/distribute.py` on that native target. Historical Linux packaging
 support does not establish a supported NSH Linux executable. Packages contain

@@ -103,17 +103,22 @@ debug = "line-tables-only"
 [profile.test.package."*"]
 debug = false
 
-# 日常 release：薄 LTO + 并行 codegen，编译快，体积略大。
+# 日常 release：薄 LTO + 并行 codegen，保留性能采样所需的函数/行号信息。
+# packed 在 macOS 生成配套 dSYM；不保留局部变量/类型的完整调试信息。
 # 只用于本地/QA 验证；正式发行用下面的 dist。
 [profile.release]
-codegen-units = 16
-lto           = "thin"
-opt-level     = "s"
-strip         = "symbols"
+codegen-units   = 16
+debug           = 1
+lto             = "thin"
+opt-level       = "s"
+split-debuginfo = "packed"
+strip           = "none"
 
 # 发行构建：以小体积为目标（fat LTO + 单 codegen unit，编译较慢）。
-# `cargo ship` 或 packaging/distribute.py 使用这个 profile。
+# 显式覆盖 release 的调试/符号设置；cargo ship 和打包脚本沿用无符号策略。
 [profile.dist]
 codegen-units = 1
+debug         = false
 inherits      = "release"
 lto           = "fat"
+strip         = "symbols"
