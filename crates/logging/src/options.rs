@@ -4,6 +4,30 @@ use serde::{Deserialize, Serialize, de::value::StrDeserializer};
 
 use crate::event::{Level, valid_identifier};
 
+const KIB: u64 = 1024;
+const MIB: u64 = 1024 * KIB;
+const GIB: u64 = 1024 * MIB;
+const TIB: u64 = 1024 * GIB;
+const SECONDS_PER_DAY: u64 = 86_400;
+/// Room for `retained run` to hold a segment plus its previous copy.
+const RUN_SEGMENT_FACTOR: u64 = 2;
+const DAILY_RUN_BYTES: u64 = 40 * MIB;
+const DAILY_ROOT_BYTES: u64 = 200 * MIB;
+const DAILY_MAX_AGE_DAYS: u64 = 7;
+const DEVELOPMENT_RUN_BYTES: u64 = 100 * MIB;
+const DEVELOPMENT_ROOT_BYTES: u64 = 300 * MIB;
+const DEVELOPMENT_MAX_AGE_DAYS: u64 = 3;
+const SEGMENT_BYTES: u64 = 10 * MIB;
+const MIN_SEGMENT_BYTES: u64 = 16 * KIB;
+const MAX_SEGMENT_BYTES: u64 = GIB;
+const MAX_RUN_BYTES: u64 = 16 * GIB;
+const MAX_ROOT_BYTES: u64 = TIB;
+const MIN_COMMIT_CHARS: usize = 7;
+const MAX_COMMIT_CHARS: usize = 64;
+const MAX_FILTER_BYTES: usize = 2048;
+const MAX_DIRECTIVES: usize = 32;
+const MAX_PROFILE_NAME_BYTES: usize = 16;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Profile {
@@ -37,11 +61,11 @@ impl Retention {
         root_bytes: u64,
         max_age: Duration,
     ) -> Result<Self, OptionsError> {
-        if !(16 * 1024..=1024 * 1024 * 1024).contains(&segment_bytes)
-            || run_bytes < segment_bytes.saturating_mul(2)
-            || run_bytes > 16 * 1024 * 1024 * 1024
+        if !(MIN_SEGMENT_BYTES..=MAX_SEGMENT_BYTES).contains(&segment_bytes)
+            || run_bytes < segment_bytes.saturating_mul(RUN_SEGMENT_FACTOR)
+            || run_bytes > MAX_RUN_BYTES
             || root_bytes < run_bytes
-            || root_bytes > 1024 * 1024 * 1024 * 1024
+            || root_bytes > MAX_ROOT_BYTES
         {
             return Err(OptionsError::InvalidRetention);
         }
@@ -55,14 +79,18 @@ impl Retention {
 
     pub fn for_profile(profile: Profile) -> Self {
         let (run_bytes, root_bytes, days) = match profile {
-            Profile::Daily => (40 * 1024 * 1024, 200 * 1024 * 1024, 7),
-            Profile::Development => (100 * 1024 * 1024, 300 * 1024 * 1024, 3),
+            Profile::Daily => (DAILY_RUN_BYTES, DAILY_ROOT_BYTES, DAILY_MAX_AGE_DAYS),
+            Profile::Development => (
+                DEVELOPMENT_RUN_BYTES,
+                DEVELOPMENT_ROOT_BYTES,
+                DEVELOPMENT_MAX_AGE_DAYS,
+            ),
         };
         Self {
             run_bytes,
-            segment_bytes: 10 * 1024 * 1024,
+            segment_bytes: SEGMENT_BYTES,
             root_bytes,
-            max_age: Duration::from_secs(days * 86400),
+            max_age: Duration::from_secs(days * SECONDS_PER_DAY),
         }
     }
 }
@@ -119,7 +147,9 @@ impl BuildInfo {
     }
 
     pub fn with_source(mut self, commit: &str, dirty: bool) -> Result<Self, OptionsError> {
-        if !(7..=64).contains(&commit.len()) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !(MIN_COMMIT_CHARS..=MAX_COMMIT_CHARS).contains(&commit.len())
+            || !commit.bytes().all(|b| b.is_ascii_hexdigit())
+        {
             return Err(OptionsError::InvalidBuildInfo);
         }
         self.commit = Some(commit.into());
@@ -158,12 +188,12 @@ pub(crate) struct Filter(Vec<(String, Option<Level>)>);
 
 impl Filter {
     pub(crate) fn parse(input: &str) -> Result<Self, OptionsError> {
-        if input.len() > 2048 || input.is_empty() {
+        if input.len() > MAX_FILTER_BYTES || input.is_empty() {
             return Err(OptionsError::InvalidFilter);
         }
         let mut directives = Vec::new();
         for item in input.split(',') {
-            if directives.len() == 32 {
+            if directives.len() == MAX_DIRECTIVES {
                 return Err(OptionsError::InvalidFilter);
             }
             let (target, level) = item.split_once('=').unwrap_or(("", item));
@@ -303,14 +333,13 @@ impl LoggingOptions {
     pub(crate) fn from_lookup(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let mut options = Self::default();
         if let Some(value) = get("OCTARIUM_LOG_PROFILE") {
-            if let Some(profile) =
-                value
-                    .to_str()
-                    .filter(|value| value.len() <= 16)
-                    .and_then(|value| {
-                        Profile::deserialize(StrDeserializer::<serde::de::value::Error>::new(value))
-                            .ok()
-                    })
+            if let Some(profile) = value
+                .to_str()
+                .filter(|value| value.len() <= MAX_PROFILE_NAME_BYTES)
+                .and_then(|value| {
+                    Profile::deserialize(StrDeserializer::<serde::de::value::Error>::new(value))
+                        .ok()
+                })
             {
                 options.profile = profile;
             } else {
@@ -318,7 +347,9 @@ impl LoggingOptions {
             }
         }
         if let Some(value) = get("OCTARIUM_LOG") {
-            if let Some(value) = value.to_str().filter(|value| value.len() <= 2048)
+            if let Some(value) = value
+                .to_str()
+                .filter(|value| value.len() <= MAX_FILTER_BYTES)
                 && let Ok(filter) = Filter::parse(value)
             {
                 options.filter = Some(filter);
