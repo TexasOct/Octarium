@@ -1,5 +1,6 @@
 //! Authenticated, connection-owned recovery consumer incarnations.
 use octarium_api::{BackendError, ErrorCode, QueueRecoveryOwner, WorkspaceKey};
+use octarium_sync::PoisonExt;
 use octarium_wire::{
     WireBackendError, WireErrorCode, WireRecoveryGrant, WireRecoveryReleased, WireWorkspaceKey,
 };
@@ -13,10 +14,7 @@ impl DaemonState {
         workspace: &WorkspaceKey,
     ) -> Result<WireRecoveryGrant, WireBackendError> {
         self.handle(origin, workspace)?;
-        let mut grants = self
-            .recovery_grants
-            .lock()
-            .expect("recovery mutex poisoned");
+        let mut grants = self.recovery_grants.lock_or_recover();
         if grants
             .values()
             .filter(|entry| entry.origin == origin)
@@ -50,8 +48,7 @@ impl DaemonState {
         grant: Option<u64>,
     ) -> Result<QueueRecoveryOwner, BackendError> {
         self.recovery_grants
-            .lock()
-            .expect("recovery mutex poisoned")
+            .lock_or_recover()
             .get(&grant.unwrap_or(0))
             .filter(|entry| entry.origin == origin && &entry.workspace == workspace)
             .map(|entry| entry.owner.clone())
@@ -68,10 +65,7 @@ impl DaemonState {
         origin: u64,
         grant: u64,
     ) -> Result<WireRecoveryReleased, WireBackendError> {
-        let mut grants = self
-            .recovery_grants
-            .lock()
-            .expect("recovery mutex poisoned");
+        let mut grants = self.recovery_grants.lock_or_recover();
         if let Some(entry) = grants.get(&grant) {
             if entry.origin != origin {
                 return Err(WireBackendError::new(
@@ -87,10 +81,7 @@ impl DaemonState {
     }
 
     pub(super) fn release_recovery_origin(&self, origin: u64) {
-        let mut grants = self
-            .recovery_grants
-            .lock()
-            .expect("recovery mutex poisoned");
+        let mut grants = self.recovery_grants.lock_or_recover();
         grants.retain(|_, entry| {
             if entry.origin == origin {
                 entry.owner.revoke();

@@ -10,6 +10,7 @@ use std::{
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_git::{GitCancellation, GitController, GitOptions};
+use octarium_sync::PoisonExt;
 use octarium_wire::*;
 
 const MAX_JOBS: usize = 256;
@@ -52,7 +53,7 @@ impl GitService {
         service: ServiceId,
         root: PathBuf,
     ) -> Result<u64, WireBackendError> {
-        let mut state = self.state.lock().expect("Git state mutex poisoned");
+        let mut state = self.state.lock_or_recover();
         if state.stopping {
             return Err(WireBackendError::new(
                 WireErrorCode::Stopping,
@@ -123,7 +124,7 @@ impl GitService {
         Ok(id)
     }
     pub fn cancel(&self, origin: u64, id: u64) -> Result<bool, WireBackendError> {
-        let state = self.state.lock().expect("Git state mutex poisoned");
+        let state = self.state.lock_or_recover();
         let Some(job) = state.jobs.get(&id) else {
             return Ok(false);
         };
@@ -137,14 +138,14 @@ impl GitService {
         Ok(true)
     }
     pub fn begin_shutdown(&self) {
-        let mut state = self.state.lock().expect("Git state mutex poisoned");
+        let mut state = self.state.lock_or_recover();
         state.stopping = true;
         for job in state.jobs.values() {
             job.cancel.cancel();
         }
     }
     pub fn retire(&self, workspace: &WorkspaceKey) {
-        let mut state = self.state.lock().expect("Git state mutex poisoned");
+        let mut state = self.state.lock_or_recover();
         state.controllers.remove(workspace);
         for job in state
             .jobs
@@ -165,7 +166,7 @@ impl GitService {
         self.retire(workspace);
         loop {
             let running = {
-                let mut state = self.state.lock().expect("Git state mutex poisoned");
+                let mut state = self.state.lock_or_recover();
                 state
                     .jobs
                     .retain(|_, job| &job.workspace != workspace || job.started);
@@ -187,8 +188,7 @@ impl GitService {
         // Already running operations own their completion and deadline. Only
         // unstarted reservations disappear when their allocating lane closes.
         self.state
-            .lock()
-            .expect("Git state mutex poisoned")
+            .lock_or_recover()
             .jobs
             .retain(|_, job| job.origin != origin || job.started);
     }
@@ -200,7 +200,7 @@ impl GitService {
         operation: WireGitOperation,
     ) -> Result<WireGitResult, WireBackendError> {
         let (workspace, root, controller, cancel) = {
-            let mut state = self.state.lock().expect("Git state mutex poisoned");
+            let mut state = self.state.lock_or_recover();
             let job = state.jobs.get_mut(&id).ok_or_else(|| {
                 WireBackendError::new(
                     WireErrorCode::NotFound,
@@ -238,7 +238,7 @@ impl GitService {
         // is released or the daemon retires/recomposes that workspace.
         let handle = daemon.handle(origin, &workspace)?;
         {
-            let state = self.state.lock().expect("Git state mutex poisoned");
+            let state = self.state.lock_or_recover();
             let binding = state
                 .controllers
                 .get(&workspace)
@@ -327,12 +327,7 @@ struct Completion<'a> {
 }
 impl Drop for Completion<'_> {
     fn drop(&mut self) {
-        self.service
-            .state
-            .lock()
-            .expect("Git state mutex poisoned")
-            .jobs
-            .remove(&self.id);
+        self.service.state.lock_or_recover().jobs.remove(&self.id);
     }
 }
 

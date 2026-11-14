@@ -615,6 +615,7 @@ fn request_outcome(state: &DaemonState, origin: u64, request: &OperationRequest)
         payload.sequence,
     );
     let retained = match state.ledger().outcome(origin, &probe) {
+        Some(Retained::TransientCompleted) => WireRetainedOutcome::TransientCompleted,
         Some(Retained::Pending(phase)) => WireRetainedOutcome::Pending {
             phase: phase.into(),
         },

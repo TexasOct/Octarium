@@ -2,6 +2,7 @@
 //! then the original registry compare-and-write. Never replays a mutation.
 use octarium_api::{Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll};
 use octarium_store::workspaces::CapturedRegistryRemoval;
+use octarium_sync::PoisonExt;
 use octarium_wire::{WireRegistryRemoval, WireRegistryRemovalReceipt};
 
 use super::*;
@@ -15,7 +16,7 @@ impl DaemonState {
         command: &Command,
         admit: impl FnOnce() -> Result<T, octarium_api::BackendError>,
     ) -> Result<(T, u64), octarium_api::BackendError> {
-        let mut slots = self.workspaces.lock().expect("workspace mutex poisoned");
+        let mut slots = self.workspaces.lock_or_recover();
         let slot = slots.get_mut(workspace).ok_or_else(|| {
             octarium_api::BackendError::new(
                 octarium_api::ErrorCode::NotOpen,
@@ -53,7 +54,7 @@ impl DaemonState {
         command: &Command,
         result: &CommandResult,
     ) {
-        let mut slots = self.workspaces.lock().expect("workspace mutex poisoned");
+        let mut slots = self.workspaces.lock_or_recover();
         let Some(slot) = slots.get_mut(workspace) else {
             return;
         };
@@ -147,7 +148,7 @@ impl DaemonState {
                 "another registry removal is in progress",
             )
         })?;
-        let registry = self.owner.lock().expect("owner mutex poisoned").registry();
+        let registry = self.owner.lock_or_recover().registry();
         if registry
             .capture_release_authority()
             .map_err(|e| WireBackendError::from(&e))?
@@ -160,8 +161,7 @@ impl DaemonState {
         }
         if self
             .tickets
-            .lock()
-            .expect("ticket mutex poisoned")
+            .lock_or_recover()
             .values()
             .any(|ticket| ids.contains(&ticket.workspace.workspace))
         {
@@ -171,7 +171,7 @@ impl DaemonState {
             ));
         }
         let retained = {
-            let slots = self.workspaces.lock().expect("workspace mutex poisoned");
+            let slots = self.workspaces.lock_or_recover();
             ids.iter()
                 .zip(&proofs)
                 .map(|(id, proof)| {
@@ -244,17 +244,16 @@ impl DaemonState {
                 return Err(expired());
             }
             self.owner
-                .lock()
-                .expect("owner mutex poisoned")
+                .lock_or_recover()
                 .begin_workspace_retirement(token, deadline)
                 .map_err(|e| WireBackendError::from(&e))?;
+            self.outputs.retire(key);
             self.git.retire(key);
             self.pty.retire(key);
             loop {
                 let poll = self
                     .owner
-                    .lock()
-                    .expect("owner mutex poisoned")
+                    .lock_or_recover()
                     .poll_workspace_retirement(token)
                     .map_err(|e| WireBackendError::from(&e))?;
                 match poll {
@@ -268,10 +267,7 @@ impl DaemonState {
             }
             self.git.drain_workspace(key, deadline)?;
             self.pty.drain_workspace(key, deadline)?;
-            self.workspaces
-                .lock()
-                .expect("workspace mutex poisoned")
-                .remove(key);
+            self.workspaces.lock_or_recover().remove(key);
         }
         let receipt = registry
             .remove_captured_after_client_handoff(CapturedRegistryRemoval {

@@ -27,6 +27,9 @@ pub(super) struct Watch {
     // Display metadata is a bounded latest-value mailbox, not a lossy work
     // event. A full activity queue must not permanently lose a rename/clear.
     name: Mutex<Option<Option<String>>>,
+    // Physical settlement must survive a saturated activity queue. Otherwise
+    // replaced foreground runs remain live forever and cannot be pruned.
+    lifecycle: Mutex<Option<TerminalAgentObservation>>,
 }
 
 /// An admitted run keeps its ingress and latest worker-projected state across view changes.
@@ -63,6 +66,30 @@ impl TerminalAgentReporter {
     }
 
     pub fn observe(&self, observation: TerminalAgentObservation) {
+        if matches!(
+            observation,
+            TerminalAgentObservation::Started
+                | TerminalAgentObservation::Stopping
+                | TerminalAgentObservation::Exited { .. }
+                | TerminalAgentObservation::StartFailed
+        ) {
+            let mut pending = self
+                .watch
+                .lifecycle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if !matches!(
+                *pending,
+                Some(
+                    TerminalAgentObservation::Exited { .. } | TerminalAgentObservation::StartFailed
+                )
+            ) && !(matches!(*pending, Some(TerminalAgentObservation::Stopping))
+                && matches!(observation, TerminalAgentObservation::Started))
+            {
+                *pending = Some(observation);
+            }
+            return;
+        }
         if let TerminalAgentObservation::SessionName { name } = observation {
             *self.watch.name.lock().unwrap_or_else(|e| e.into_inner()) = Some(clean_name(name));
             return;
@@ -105,6 +132,7 @@ impl LocalBackend {
             ))),
             overflow: AtomicBool::new(false),
             name: Mutex::new(None),
+            lifecycle: Mutex::new(None),
         });
         self.inner
             .terminal_ingress
@@ -158,8 +186,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 changed |= run.reduce(TerminalAgentObservation::Lost);
             }
             changed |= run.drain_name();
+            let lifecycle = run
+                .watch
+                .lifecycle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            if let Some(observation) = lifecycle {
+                changed |= run.reduce(observation);
+            }
         }
         if changed {
+            // Reporters can outlive backend history (PTY replay retains one).
+            // Publish final settlement before evicting a run from that history.
+            for run in self.state.terminal_agents.values_mut() {
+                run.state.revision += 1;
+                *run.watch.snapshot.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Arc::new(run.state.clone());
+            }
             // Retain every live run, and a bounded tail of settled runs.
             while self.state.terminal_agents.len() > 128 {
                 let oldest = self
@@ -175,13 +219,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let snapshots = self
                 .state
                 .terminal_agents
-                .values_mut()
+                .values()
                 .map(|run| {
-                    run.state.revision += 1;
-                    let snapshot = Arc::new(run.state.clone());
-                    *run.watch.snapshot.lock().unwrap_or_else(|e| e.into_inner()) =
-                        snapshot.clone();
-                    snapshot
+                    run.watch
+                        .snapshot
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone()
                 })
                 .collect::<Vec<_>>();
             let _ = self.inner.hub.publish(|state| {
@@ -241,7 +285,11 @@ impl Run {
             O::SessionName { name } => {
                 self.state.session_name = clean_name(name);
             }
-            O::Started => self.state.lifecycle = TerminalAgentLifecycle::Alive,
+            O::Started => {
+                if self.state.lifecycle != TerminalAgentLifecycle::Stopping {
+                    self.state.lifecycle = TerminalAgentLifecycle::Alive;
+                }
+            }
             O::StartFailed => {
                 self.state.lifecycle = TerminalAgentLifecycle::StartFailed;
                 self.state.work = TerminalAgentWork::Unknown;
@@ -316,9 +364,12 @@ impl Run {
                     .unwrap_or(TerminalAgentWork::Working);
             }
             O::WaitingForInput { request } | O::WaitingForPermission { request }
-                if request.len() > 256 =>
+                if request.is_empty()
+                    || request.len() > 256
+                    || (self.waits.len() >= 128 && !self.waits.contains_key(&request)) =>
             {
                 self.lost = true;
+                self.waits.clear();
                 self.state.work = TerminalAgentWork::Unknown;
                 self.state.coverage = TerminalAgentCoverage::Partial;
             }
@@ -425,6 +476,7 @@ mod tests {
             snapshot: Mutex::new(Arc::new(state.clone())),
             overflow: AtomicBool::new(false),
             name: Mutex::new(None),
+            lifecycle: Mutex::new(None),
         });
         Run {
             watch,
@@ -517,7 +569,14 @@ mod tests {
             );
             worker.pump();
             assert_eq!(reporter.snapshot().session_name.as_deref(), expected);
+            // Physical exit must survive a full activity queue, including an
+            // earlier Stopping and a later stale lifecycle observation.
+            for _ in 0..512 {
+                reporter.observe(TerminalAgentObservation::Working);
+            }
+            reporter.observe(TerminalAgentObservation::Stopping);
             reporter.observe(TerminalAgentObservation::Exited { code: Some(7) });
+            reporter.observe(TerminalAgentObservation::Stopping);
             worker.pump();
             assert_eq!(
                 reporter.snapshot().lifecycle,
@@ -526,6 +585,38 @@ mod tests {
             assert_eq!(reporter.snapshot().exit_code, Some(7));
         }
         assert!(reporter.watch.name.lock().unwrap().is_none());
+
+        // Dynamic foreground replacement can fill history while the oldest PTY
+        // still retains its reporter. Settlement must reach it even if evicted.
+        let oldest = backend
+            .terminal_agent_admission()
+            .admit(WorkspaceTerminalId::new(), TerminalAgentKind::Codex)
+            .unwrap();
+        oldest.observe(TerminalAgentObservation::Started);
+        worker.pump();
+        for _ in 0..129 {
+            let newer = backend
+                .terminal_agent_admission()
+                .admit(WorkspaceTerminalId::new(), TerminalAgentKind::Codex)
+                .unwrap();
+            newer.observe(TerminalAgentObservation::Started);
+        }
+        worker.pump();
+        oldest.observe(TerminalAgentObservation::Exited { code: None });
+        worker.pump();
+        assert_eq!(oldest.snapshot().lifecycle, TerminalAgentLifecycle::Exited);
+        assert!(!worker.state.terminal_agents.contains_key(&oldest.run));
+    }
+
+    #[test]
+    fn late_started_cannot_reopen_a_stopping_or_settled_run() {
+        let mut run = run();
+        run.reduce(TerminalAgentObservation::Stopping);
+        assert!(!run.reduce(TerminalAgentObservation::Started));
+        assert_eq!(run.state.lifecycle, TerminalAgentLifecycle::Stopping);
+        run.reduce(TerminalAgentObservation::Exited { code: None });
+        assert!(!run.reduce(TerminalAgentObservation::Started));
+        assert_eq!(run.state.lifecycle, TerminalAgentLifecycle::Exited);
     }
 
     #[test]
@@ -626,6 +717,40 @@ mod tests {
         });
         assert_eq!(run.state.work, TerminalAgentWork::Ready);
         assert_eq!(run.state.coverage, TerminalAgentCoverage::Partial);
+    }
+
+    #[test]
+    fn incremental_waits_are_bounded_and_require_native_resynchronization_after_overflow() {
+        let mut run = run();
+        for request in 0..128 {
+            run.reduce(TerminalAgentObservation::WaitingForInput {
+                request: request.to_string(),
+            });
+        }
+        assert_eq!(run.waits.len(), 128);
+        run.reduce(TerminalAgentObservation::WaitingForPermission {
+            request: "0".into(),
+        });
+        assert_eq!(
+            run.waits.len(),
+            128,
+            "an existing request can change kind at capacity"
+        );
+        run.reduce(TerminalAgentObservation::WaitingForInput {
+            request: "overflow".into(),
+        });
+        assert!(run.waits.is_empty());
+        assert_eq!(run.state.work, TerminalAgentWork::Unknown);
+        assert_eq!(run.state.coverage, TerminalAgentCoverage::Partial);
+        run.reduce(TerminalAgentObservation::Working);
+        assert_eq!(run.state.work, TerminalAgentWork::Unknown);
+        run.reduce(TerminalAgentObservation::Idle);
+        assert_eq!(run.state.work, TerminalAgentWork::Ready);
+        run.reduce(TerminalAgentObservation::WaitingForInput {
+            request: String::new(),
+        });
+        assert!(run.waits.is_empty());
+        assert_eq!(run.state.work, TerminalAgentWork::Unknown);
     }
 
     #[test]

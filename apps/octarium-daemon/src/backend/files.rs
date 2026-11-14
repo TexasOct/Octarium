@@ -13,6 +13,7 @@ use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::files::{
     FileOperationError, MAX_IMAGE_BYTES, StructureWatch, WorkspaceError, WorkspaceService,
 };
+use octarium_sync::PoisonExt;
 use octarium_wire::*;
 
 use super::state::DaemonState;
@@ -53,11 +54,7 @@ struct ImageReservation {
 }
 impl Drop for ImageReservation {
     fn drop(&mut self) {
-        self.state
-            .lock()
-            .expect("file resources poisoned")
-            .loading_images
-            .remove(&self.id);
+        self.state.lock_or_recover().loading_images.remove(&self.id);
     }
 }
 #[derive(Default)]
@@ -66,7 +63,7 @@ pub struct FileService {
 }
 impl FileService {
     pub fn register_origin(&self, origin: u64) {
-        let mut state = self.state.lock().expect("file resources poisoned");
+        let mut state = self.state.lock_or_recover();
         if !state.stopping {
             state.origins.entry(origin).or_default();
         }
@@ -79,7 +76,7 @@ impl FileService {
                 loop {
                     std::thread::sleep(Duration::from_secs(1));
                     let Some(shared) = weak.upgrade() else { break };
-                    let mut state = shared.lock().expect("file resources poisoned");
+                    let mut state = shared.lock_or_recover();
                     if state.stopping {
                         break;
                     }
@@ -89,7 +86,7 @@ impl FileService {
             .expect("file resource cleanup worker");
     }
     pub fn acquire_scope(&self, origin: u64, workspace: &WorkspaceKey) {
-        let mut state = self.state.lock().expect("file resources poisoned");
+        let mut state = self.state.lock_or_recover();
         if state
             .origins
             .get(&origin)
@@ -105,20 +102,10 @@ impl FileService {
         }
     }
     pub fn release_origin(&self, origin: u64) {
-        self.state
-            .lock()
-            .expect("file resources poisoned")
-            .origins
-            .remove(&origin);
+        self.state.lock_or_recover().origins.remove(&origin);
     }
     pub fn release_scope(&self, origin: u64, workspace: &WorkspaceKey) {
-        if let Some(owner) = self
-            .state
-            .lock()
-            .expect("file resources poisoned")
-            .origins
-            .get_mut(&origin)
-        {
+        if let Some(owner) = self.state.lock_or_recover().origins.get_mut(&origin) {
             owner.scopes.remove(workspace);
             owner
                 .images
@@ -129,7 +116,7 @@ impl FileService {
         }
     }
     pub fn retire(&self, workspace: &WorkspaceKey) {
-        let mut state = self.state.lock().expect("file resources poisoned");
+        let mut state = self.state.lock_or_recover();
         for owner in state.origins.values_mut() {
             owner.scopes.remove(workspace);
             owner
@@ -141,7 +128,7 @@ impl FileService {
         }
     }
     pub fn shutdown(&self) {
-        let mut state = self.state.lock().expect("file resources poisoned");
+        let mut state = self.state.lock_or_recover();
         state.stopping = true;
         state.origins.clear();
     }
@@ -151,7 +138,7 @@ impl FileService {
         workspace: &WorkspaceKey,
         generation: u64,
     ) -> Result<ImageReservation, WireFileFailure> {
-        let mut state = self.state.lock().expect("file resources poisoned");
+        let mut state = self.state.lock_or_recover();
         expire(&mut state);
         let retained: usize = state
             .origins
@@ -194,8 +181,7 @@ impl FileService {
         use WireFileValue as Value;
         let generation = self
             .state
-            .lock()
-            .expect("file resources poisoned")
+            .lock_or_recover()
             .origins
             .get(&origin)
             .and_then(|o| o.scopes.get(workspace))
@@ -280,7 +266,7 @@ impl FileService {
                     .load_image(&workspace.workspace, &file_id(path)?)
                     .map_err(file_failure)?;
                 let bytes = image.bytes();
-                let mut state = self.state.lock().expect("file resources poisoned");
+                let mut state = self.state.lock_or_recover();
                 let id = reservation.id;
                 state.loading_images.remove(&id);
                 let owner = owner_at(&mut state, origin, workspace, generation)?;
@@ -303,7 +289,7 @@ impl FileService {
                 Ok(value)
             }
             Op::ImageRead { image, offset } => {
-                let mut state = self.state.lock().expect("file resources poisoned");
+                let mut state = self.state.lock_or_recover();
                 expire(&mut state);
                 let image_data = state
                     .origins
@@ -326,7 +312,7 @@ impl FileService {
                 })
             }
             Op::ImageClose { image } => {
-                let mut state = self.state.lock().expect("file resources poisoned");
+                let mut state = self.state.lock_or_recover();
                 let owner = state
                     .origins
                     .get_mut(&origin)
@@ -343,7 +329,7 @@ impl FileService {
             }
             Op::WatchOpen => {
                 let service = service()?;
-                let mut state = self.state.lock().expect("file resources poisoned");
+                let mut state = self.state.lock_or_recover();
                 expire(&mut state);
                 if state
                     .origins
@@ -380,7 +366,7 @@ impl FileService {
                     .into_iter()
                     .map(directory)
                     .collect::<Result<Vec<_>, _>>()?;
-                let mut state = self.state.lock().expect("file resources poisoned");
+                let mut state = self.state.lock_or_recover();
                 expire(&mut state);
                 let resource = state
                     .origins
@@ -413,7 +399,7 @@ impl FileService {
                 Ok(Value::Changes { changes })
             }
             Op::WatchClose { watch } => {
-                let mut state = self.state.lock().expect("file resources poisoned");
+                let mut state = self.state.lock_or_recover();
                 let owner = state
                     .origins
                     .get_mut(&origin)

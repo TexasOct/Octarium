@@ -27,7 +27,7 @@ use ipc::{connection, security};
 use octarium_bootstrap::LocalPaths;
 use octarium_host::StartupConfig;
 use octarium_protocol::{Epoch, Limits, PROTOCOL_VERSION, ServerIdentity};
-use octarium_transport::{UnixAcceptor, accept_with};
+use octarium_transport::{Transport, UnixAcceptor, accept_first_frame};
 
 fn main() -> Result<()> {
     // Native agent hooks run the daemon executable, never a UI entrypoint.
@@ -84,7 +84,7 @@ fn main() -> Result<()> {
         epoch: state.info().epoch,
     };
     while !STOP.load(Ordering::Relaxed) {
-        let Some(lane) = acceptor.try_accept().context("accepting a client")? else {
+        let Some(mut lane) = acceptor.try_accept().context("accepting a client")? else {
             thread::sleep(Duration::from_millis(20));
             continue;
         };
@@ -98,8 +98,21 @@ fn main() -> Result<()> {
         let expected_token = expected_token.clone();
         thread::spawn(move || {
             let _slot = ConnectionSlot;
-            let (session, lane) = match accept_with(
+            let first = match lane.receive_timeout(Duration::from_secs(5)) {
+                Ok(frame) => frame,
+                _ => return,
+            };
+            if octarium_protocol::FrameHeader::decode(&first)
+                .is_ok_and(|header| header.kind == octarium_protocol::FrameKind::OutputBind)
+            {
+                if let Err(error) = ipc::pty_output::serve(lane, &first, &expected_token, state) {
+                    eprintln!("PTY output connection ended: {error:#}");
+                }
+                return;
+            }
+            let (session, lane) = match accept_first_frame(
                 lane,
+                &first,
                 identity,
                 Limits::default(),
                 octarium_protocol::WireSchemaRange::new(
@@ -137,7 +150,9 @@ fn main() -> Result<()> {
 /// Set when the process is asked to terminate.
 static STOP: AtomicBool = AtomicBool::new(false);
 /// Concurrent lanes this daemon accepts before refusing new peers.
-const MAX_CONNECTIONS: usize = 64;
+// Output leases have their own 128-stream bound. Leave another 128 lane
+// slots for business/control connections and bounded in-flight handshakes.
+const MAX_CONNECTIONS: usize = 256;
 static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
 /// Releases one connection slot when its serving thread ends.

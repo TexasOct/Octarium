@@ -22,6 +22,7 @@ octarium-pi.workspace              = true
 octarium-protocol.workspace        = true
 octarium-service.workspace         = true
 octarium-store.workspace           = true
+octarium-sync.workspace            = true
 octarium-terminal-agents.workspace = true
 octarium-transport.workspace       = true
 octarium-wire.workspace            = true
@@ -32,4 +33,5 @@ vte.workspace                      = true
 
 [dev-dependencies]
 alacritty_terminal.workspace = true
+octarium-test-support.workspace = true
 tempfile.workspace           = true

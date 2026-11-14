@@ -2,4 +2,5 @@
 pub(crate) mod connection;
 pub(crate) mod dispatch;
 pub(crate) mod ledger;
+pub(crate) mod pty_output;
 pub(crate) mod security;

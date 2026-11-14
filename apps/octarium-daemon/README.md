@@ -17,7 +17,7 @@ state; a disconnected observer does not stop accepted execution.
 | [src/backend/state/recovery.rs](src/backend/state/recovery.rs) | Connection/workspace recovery grants, exact claim/ACK custody and release/EOF revocation |
 | [src/backend/state/removal.rs](src/backend/state/removal.rs) | Captured registry authority, release proof, resource drain and fenced removal |
 | [src/backend/git.rs](src/backend/git.rs) | Daemon-owned Git controllers, origin-scoped jobs and cancellation |
-| [src/backend/pty.rs](src/backend/pty.rs) | Physical PTYs, bounded output replay, process cleanup and managed terminal-agent custody |
+| [src/backend/pty.rs](src/backend/pty.rs), [foreground](src/backend/pty/foreground.rs) | Physical PTYs, bounded output replay, process cleanup, managed native adapters and ordinary-shell foreground agent identity |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Authentication, framing, request ledger, subscriptions and typed operation dispatch |
 
 A production module is declared beside its namesake file. Agent adapter crates
@@ -76,6 +76,17 @@ production composition entrypoints.
   window. Reads at that edge include a synthetic `replay_prelude`, independent of
   byte cursors, so fresh/reset client parsers retain native mouse/input modes
   even after startup sequences are evicted. It is not a screen/scrollback snapshot.
+- Ordinary shell PTYs sample their own session's foreground process group every
+  750 ms, independent of client reads or panel visibility. A recognized Claude,
+  Codex, OpenCode or Pi executable/known JS entry admits a fresh terminal-agent
+  run; a confirmed foreground departure settles it without inventing an exit
+  code. PID/start-time/product changes fence replacements. Incomplete, foreign
+  or ambiguous process samples are not evidence of exit. This read-only observer
+  does not install hooks, parse screen text or discover native session metadata.
+  Process-only runs retain Unknown work/turn and Disconnected native coverage;
+  managed launches continue to use their configured native adapters. Binary
+  OutputMetadata carries changed snapshots, including after OutputEnd; diagnostic
+  `pty.read` also carries the latest snapshot.
 - Git operations use daemon-validated workspace roots, captured controller
   identity and one-shot cancellation. Mutation receipts and refresh failures
   remain separate; failed observation is not a reason to repeat a mutation.
@@ -94,6 +105,26 @@ makes this daemon a replaceable generation: a task host keeps PTYs and agent
 children alive, and the client reacquires leases after the epoch changes. This
 README describes the current M1 behavior, not that target.
 
+## Unix binary output
+
+`pty.output.attach` checks the original origin/workspace/service/terminal and
+issues a 32-byte, ten-second one-redemption grant. A second Unix connection on
+the same listener authenticates OutputBind without creating another origin.
+OutputData is raw binary; credit is cumulative parsed progress, capped at
+256 KiB per observer. Replay remains 1 MiB with explicit gap/reset. OutputEnd
+finishes bytes, not the metadata subscription.
+
+Authority → result ledger → output registry is the admission lock order; no
+network I/O occurs under it. Transient attach tombstones contain no secret and
+are non-evictable until origin EOF (shared 4096-entry ceiling). Repeated IDs and
+nonmonotonic attach/request sequences cannot issue another grant. Failed
+reservation commits neither sequence nor tombstone. Live revoked pumps retain
+resource slots through actual teardown: 128 grants/streams globally, 96 per
+origin, at most 32 MiB outstanding credit (not total RSS).
+Scope release/retire/removal, origin EOF and shutdown revoke grants and wake
+pumps; dropping an observer does not kill the PTY. Windows Named Pipe and remote
+QUIC output integration are future work, not validated Unix support.
+
 ## Default owned paths
 
 [`octarium-paths`](../../crates/paths/README.md) supplies `$HOME/.octarium` for
@@ -111,59 +142,33 @@ not an automatic import of a currently running daemon's state.
 
 ## Tests and checks
 
-Daemon-internal unit tests remain here. Cross-boundary process and client UI
-controls live in the independent
-[`octarium-client-daemon-tests`](../../crates/client-daemon-tests/README.md)
-package, so neither application depends on the other for tests. Its fixtures use
-temporary stores, sockets and roots, with cleanup guards that kill and reap only
-the child they own. `OCTARIUM_DAEMON_FIXTURE_AGENT=1` selects deterministic test
-behavior, never a live provider.
+Daemon-internal unit tests remain here. The independent
+`octarium-client-daemon-tests` package has been retired. Its former handshake,
+lifecycle, roundtrip, workspace, events, files, Git, PTY, client startup/UI,
+management and installed-provider controls are historical coverage, not current
+test targets. Focused Unix binary-output child-process tests are now registered in the client
+IPC output module; they do not establish replacement coverage of the whole suite.
 
-| Test | Coverage |
-| --- | --- |
-| [handshake](../../crates/client-daemon-tests/tests/handshake.rs), [lifecycle](../../crates/client-daemon-tests/tests/lifecycle.rs) | Readiness, authentication, store lock, epoch and shutdown |
-| [roundtrip](../../crates/client-daemon-tests/tests/roundtrip.rs), [workspace_client](../../crates/client-daemon-tests/tests/workspace_client.rs) | Registry, exact workspace acquisition, business DTOs, replay and observation ownership |
-| [backend_events](../../crates/client-daemon-tests/tests/backend_events.rs) | Fixture execution, snapshots/events, permission, cancellation, subagent correlation and payload bounds |
-| [files](../../crates/client-daemon-tests/tests/files.rs), [file service units](src/backend/files/tests.rs) | Conflict/recreate, containment, large image chunks, watch limits and race-safe cleanup |
-| [git](../../crates/client-daemon-tests/tests/git.rs) | Disposable repository, captured commit targets, mutation/refresh separation and cancellation |
-| [pty](../../crates/client-daemon-tests/tests/pty.rs), [managed PTY](../../crates/client-daemon-tests/tests/pty/managed.rs) | Shell/agent processes, resize, reconnect, replay gaps and physical cleanup |
-| [client_startup](../../crates/client-daemon-tests/tests/client_startup.rs), [client_ui](../../crates/client-daemon-tests/tests/client_ui.rs) | Actual remote startup, independent persistence, file/image surfaces, discovery, capture and writer retirement |
-| [management](../../crates/client-daemon-tests/tests/management.rs) (ignored, isolated) | Real concurrent managed start, stale socket recovery, UI-independent lifetime, crash diagnostics, exact workspace reconnection and persisted start budget |
-| [installed_pi](../../crates/client-daemon-tests/tests/installed_pi.rs) (ignored, opt-in) | Real installed Pi/default model, advertised settings action, repeated sends, graceful daemon restart and saved-history recovery |
+Current scoped checks:
 
 ```sh
 cargo ck -p octarium-daemon
-cargo ckt -p octarium-daemon
-cargo nextest run -p octarium-daemon
-python3 scripts/test_client_daemon.py
-python3 scripts/test_client_daemon.py --features ui-tests
+cargo ckt -p octarium-daemon    # when changing tests
+cargo nextest run -p octarium-daemon --lib
 ```
 
-The shared package's optional `ui-tests` feature enables `client_startup`,
-`client_ui` and the client-parser PTY replay control. Normal daemon builds and
-headless client controls do not depend on GPUI. For isolated local management
-tests (no provider credentials or live agents):
+Follow [file service units](src/backend/files/tests.rs) and this package's other
+owner-local tests for internal behavior. `OCTARIUM_DAEMON_FIXTURE_AGENT=1` selects
+deterministic fixture behavior, never a live provider.
 
-```sh
-python3 scripts/test_client_daemon.py --test management --run-ignored only
-```
-
-The runner builds the independent companions and passes Cargo-reported artifact
-paths to the tests, including with custom target directories. The tests retain
-pipe-backed ownership of all children for cleanup. They do not claim logout/reboot
-persistence. Ignored installed-provider tests must be requested explicitly and
-are excluded from offline validation.
-
-With operator approval, compatible installed Pi/Node and native credentials:
-
-```sh
-python3 scripts/test_client_daemon.py --test installed_pi --run-ignored only
-```
-
-This live test isolates Octarium-owned state in a temporary directory while
-preserving native agent authentication. It sends three small real prompts and
-stops only its own daemon. It certifies the IPC/backend flow, not pointer/keyboard
-interaction in a native GPUI window.
+The remaining `scripts/test_client_daemon.py -- <command>` mode only builds
+companions and supplies their Cargo-reported paths to the chosen command; see
+the [root validation entry](../../README.md#验证). Bare invocation, `--features
+ui-tests` and the old `--test management` / `--test installed_pi` selections
+still select the missing package and must not be advertised as current checks.
+Restoring process, managed-lifetime or live-provider coverage requires a new
+registered suite and its own evidence. Live-provider execution also requires
+explicit operator approval; none is implied by documentation cleanup.
 
 See [project docs](../../docs/README.md), the
 [code index](../../docs/code-index/README.md) and the

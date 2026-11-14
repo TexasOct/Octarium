@@ -22,6 +22,7 @@ use octarium_protocol::{
     ChunkTarget, CodecError, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
     RequestId, decode_payload, deserialize, encode, encode_payload, serialize, split,
 };
+use octarium_sync::PoisonExt;
 use octarium_transport::{Session, Transport, TransportError, UnixTransport};
 use octarium_wire::{
     MIN_WIRE_SCHEMA_VERSION, OPERATION_COMMAND, OPERATION_QUERY, OPERATION_REQUEST_CANCEL,
@@ -490,7 +491,7 @@ fn subscribe(
         );
     }
     {
-        let subscriptions = subscriptions.lock().expect("subscription mutex poisoned");
+        let subscriptions = subscriptions.lock_or_recover();
         if subscriptions.len() >= MAX_SUBSCRIPTIONS {
             return writer.send_failed(
                 id,
@@ -578,13 +579,10 @@ fn subscribe(
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
-    subscriptions
-        .lock()
-        .expect("subscription mutex poisoned")
-        .insert(
-            payload.subscription,
-            SubscriptionHandle { stop: stop.clone() },
-        );
+    subscriptions.lock_or_recover().insert(
+        payload.subscription,
+        SubscriptionHandle { stop: stop.clone() },
+    );
     let poller_writer = writer.clone();
     let poller_limits = *limits;
     let resources = payload.resources.clone();
@@ -620,8 +618,7 @@ fn unsubscribe(request: OperationRequest, writer: &Writer, subscriptions: &Subsc
         return writer.send_failed(id, schema_mismatch(payload.schema));
     }
     let removed = subscriptions
-        .lock()
-        .expect("subscription mutex poisoned")
+        .lock_or_recover()
         .remove(&payload.subscription)
         .map(|handle| handle.stop.store(true, Ordering::Release))
         .is_some();
@@ -814,6 +811,11 @@ fn event_requested(
                 WireSubscriptionResource::Session(key) => key == &session.key,
                 _ => false,
             }),
+        WireSubscriptionEventBody::SessionRemoved { session } => resources.iter().any(|resource| match resource {
+            WireSubscriptionResource::Workspace(workspace) => workspace == &session.workspace,
+            WireSubscriptionResource::Session(key) => key == session,
+            _ => false,
+        }),
         WireSubscriptionEventBody::SessionReleased { lease } => resources
             .iter()
             .any(|resource| match resource {
@@ -884,6 +886,11 @@ fn backend_event_requested(resources: &[WireSubscriptionResource], event: &Backe
             }
             _ => false,
         }),
+        BackendEvent::SessionRemoved(session) => resources.iter().any(|resource| match resource {
+            WireSubscriptionResource::Workspace(workspace) => workspace == &WireWorkspaceKey::from(&session.workspace),
+            WireSubscriptionResource::Session(key) => key == &WireSessionKey::from(session),
+            _ => false,
+        }),
         BackendEvent::SessionReleased(lease) => resources.iter().any(|resource| match resource {
             WireSubscriptionResource::Workspace(workspace) => {
                 workspace == &WireWorkspaceKey::from(&lease.session.workspace)
@@ -920,6 +927,9 @@ fn wire_event(event: BackendEvent) -> Result<WireSubscriptionEventBody, WireBack
             session: Box::new(octarium_wire::WireSessionSnapshot::try_from(
                 snapshot.as_ref(),
             )?),
+        },
+        BackendEvent::SessionRemoved(session) => WireSubscriptionEventBody::SessionRemoved {
+            session: WireSessionKey::from(&session),
         },
         BackendEvent::SessionReleased(lease) => WireSubscriptionEventBody::SessionReleased {
             lease: octarium_wire::WireRuntimeLease::from(&lease),
@@ -965,10 +975,32 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
         ));
         return;
     }
+    if request.name.as_str() == octarium_wire::OPERATION_PTY_OUTPUT_ATTACH {
+        let outcome =
+            match serde_json::from_value::<octarium_wire::WirePtyOutputAttach>(request.arguments) {
+                Ok(payload) => match state.attach_pty_output(origin, &id, payload) {
+                    Ok(grant) => Outcome::completed(
+                        serde_json::to_value(grant).expect("output grant serializes"),
+                    ),
+                    Err(error) => dispatch::failed(error),
+                },
+                Err(_) => dispatch::failed(WireBackendError::invalid("invalid PTY output attach")),
+            };
+        // The original response is the only serialization of this secret.
+        writer.send_result(OperationResult::new(id, outcome));
+        return;
+    }
     match state
         .ledger()
         .begin(origin, &id, work_kind(request.name.as_str()))
     {
+        Admission::TransientCompleted => writer.send_failed(
+            id,
+            WireBackendError::new(
+                WireErrorCode::ResultNotRetained,
+                "transient result is not retained",
+            ),
+        ),
         Admission::Completed(outcome) => {
             writer.send_result(replay(id, outcome));
         }

@@ -38,13 +38,16 @@ impl Host {
         )
         .map_err(|error| anyhow::anyhow!("{error}"))?;
         let api = octarium_service::capabilities::desktop();
-        let capabilities = WireCapabilities::served(
+        let mut capabilities = WireCapabilities::served(
             WireBackendId {
                 value: owner.backend_id().as_str().to_owned(),
             },
             epoch.0,
             &api,
         );
+        capabilities
+            .features
+            .push(octarium_wire::FEATURE_PTY_BINARY_OUTPUT.to_owned());
         let served = capabilities.api_capabilities();
         let info = BackendInfo {
             backend_id: owner.backend_id().as_str().to_owned(),

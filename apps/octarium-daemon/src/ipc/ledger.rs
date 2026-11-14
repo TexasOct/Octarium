@@ -13,6 +13,7 @@ use std::{
 
 use octarium_api::requests::RequestPhase;
 use octarium_protocol::RequestId;
+use octarium_sync::PoisonExt;
 
 /// Operations retained per daemon epoch. Older completed outcomes are evicted
 /// first; a full ledger refuses new work instead of dropping a live operation.
@@ -34,6 +35,7 @@ pub enum WorkKind {
 pub enum Retained {
     Pending(RequestPhase),
     Completed(serde_json::Value, WorkKind),
+    TransientCompleted,
 }
 
 /// What the caller learns when it presents a request id.
@@ -46,9 +48,11 @@ pub enum Admission {
     Completed(serde_json::Value),
     /// The ledger cannot retain another operation.
     Full,
+    TransientCompleted,
 }
 
 enum Entry {
+    TransientCompleted,
     Pending {
         waiters: Vec<mpsc::Sender<serde_json::Value>>,
         kind: WorkKind,
@@ -90,9 +94,10 @@ impl Ledger {
 
     /// Admit one request id. Mutating operations must only run on `Fresh`.
     pub fn begin(&self, origin: u64, id: &RequestId, kind: WorkKind) -> Admission {
-        let mut inner = self.inner.lock().expect("ledger mutex poisoned");
+        let mut inner = self.inner.lock_or_recover();
         let key = (origin, id.clone());
         match inner.entries.get_mut(&key) {
+            Some(Entry::TransientCompleted) => return Admission::TransientCompleted,
             Some(Entry::Completed { value, .. }) => return Admission::Completed(value.clone()),
             Some(Entry::Pending { waiters, .. }) => {
                 if waiters.len() >= MAX_ATTACHED_WAITERS {
@@ -120,10 +125,42 @@ impl Ledger {
         Admission::Fresh
     }
 
+    /// Authority -> ledger -> grant registry is the lock order. Failure to
+    /// reserve a grant commits neither the id tombstone nor the attach sequence.
+    /// Successful ids are never evicted while their origin lives. ALL repeats,
+    /// including repeats with different arguments/operation, are refused rather
+    /// than replayed; no secret or argument fingerprint needs retaining.
+    pub fn transient<T>(
+        &self,
+        origin: u64,
+        id: &RequestId,
+        issue: impl FnOnce() -> Result<T, octarium_wire::WireBackendError>,
+    ) -> Result<T, octarium_wire::WireBackendError> {
+        use octarium_wire::{WireBackendError, WireErrorCode};
+        let mut inner = self.inner.lock_or_recover();
+        let key = (origin, id.clone());
+        if inner.entries.contains_key(&key) {
+            return Err(WireBackendError::new(
+                WireErrorCode::ResultNotRetained,
+                "output attach id cannot be reused, including with changed arguments",
+            ));
+        }
+        if inner.entries.len() >= LEDGER_CAPACITY && !inner.evict_completed() {
+            return Err(WireBackendError::new(
+                WireErrorCode::QueueFull,
+                "request ledger full",
+            ));
+        }
+        let result = issue()?;
+        inner.entries.insert(key, Entry::TransientCompleted);
+        Ok(result)
+    }
+
     /// Read the retained state without admitting another execution.
     pub fn outcome(&self, origin: u64, id: &RequestId) -> Option<Retained> {
-        let inner = self.inner.lock().expect("ledger mutex poisoned");
+        let inner = self.inner.lock_or_recover();
         match inner.entries.get(&(origin, id.clone()))? {
+            Entry::TransientCompleted => Some(Retained::TransientCompleted),
             Entry::Pending { phase, .. } => Some(Retained::Pending(*phase)),
             Entry::Completed { value, kind, .. } => Some(Retained::Completed(value.clone(), *kind)),
         }
@@ -139,7 +176,7 @@ impl Ledger {
         workspace: octarium_api::WorkspaceKey,
         internal: octarium_api::RequestId,
     ) {
-        let mut inner = self.inner.lock().expect("ledger mutex poisoned");
+        let mut inner = self.inner.lock_or_recover();
         if let Some(Entry::Pending { api, .. }) = inner.entries.get_mut(&(origin, id.clone())) {
             *api = Some(ApiRequest {
                 external,
@@ -155,10 +192,11 @@ impl Ledger {
         external: &octarium_api::RequestId,
         workspace: &octarium_api::WorkspaceKey,
     ) -> Option<octarium_api::RequestId> {
-        let inner = self.inner.lock().expect("ledger mutex poisoned");
+        let inner = self.inner.lock_or_recover();
         inner.entries.iter().find_map(|((owner, _), entry)| {
             let api = match entry {
                 Entry::Pending { api, .. } | Entry::Completed { api, .. } => api.as_ref()?,
+                Entry::TransientCompleted => return None,
             };
             (*owner == origin && &api.external == external && &api.workspace == workspace)
                 .then(|| api.internal.clone())
@@ -171,10 +209,11 @@ impl Ledger {
         internal: &octarium_api::RequestId,
         workspace: &octarium_api::WorkspaceKey,
     ) -> Option<octarium_api::RequestId> {
-        let inner = self.inner.lock().expect("ledger mutex poisoned");
+        let inner = self.inner.lock_or_recover();
         inner.entries.iter().find_map(|((owner, _), entry)| {
             let api = match entry {
                 Entry::Pending { api, .. } | Entry::Completed { api, .. } => api.as_ref()?,
+                Entry::TransientCompleted => return None,
             };
             (*owner == origin && &api.internal == internal && &api.workspace == workspace)
                 .then(|| api.external.clone())
@@ -188,21 +227,22 @@ impl Ledger {
     /// from that origin's executor must not recreate a retained entry.
     pub fn finish(&self, origin: u64, id: &RequestId, outcome: serde_json::Value) {
         let waiters = {
-            let mut inner = self.inner.lock().expect("ledger mutex poisoned");
+            let mut inner = self.inner.lock_or_recover();
             let key = (origin, id.clone());
             let waiters = match inner.entries.get_mut(&key) {
                 Some(Entry::Pending { waiters, .. }) => std::mem::take(waiters),
                 Some(Entry::Completed { .. }) => Vec::new(),
+                Some(Entry::TransientCompleted) => return,
                 None => return,
             };
             let kind = match inner.entries.get(&key) {
                 Some(Entry::Pending { kind, .. }) => *kind,
                 Some(Entry::Completed { kind, .. }) => *kind,
-                None => return,
+                None | Some(Entry::TransientCompleted) => return,
             };
             let api = match inner.entries.get(&key) {
                 Some(Entry::Pending { api, .. } | Entry::Completed { api, .. }) => api.clone(),
-                None => return,
+                None | Some(Entry::TransientCompleted) => return,
             };
             inner.entries.insert(
                 key,
@@ -221,7 +261,7 @@ impl Ledger {
 
     /// Release a request id whose operation never ran.
     pub fn abandon(&self, origin: u64, id: &RequestId) {
-        let mut inner = self.inner.lock().expect("ledger mutex poisoned");
+        let mut inner = self.inner.lock_or_recover();
         let key = (origin, id.clone());
         inner.entries.remove(&key);
         inner.order.retain(|entry| entry != &key);
@@ -233,7 +273,7 @@ impl Ledger {
     /// duplicate can be replayed after the connection goes away. Dropping the
     /// pending waiters wakes any duplicate that was still attached.
     pub fn release_origin(&self, origin: u64) {
-        let mut inner = self.inner.lock().expect("ledger mutex poisoned");
+        let mut inner = self.inner.lock_or_recover();
         inner.entries.retain(|(owner, _), _| *owner != origin);
         inner.order.retain(|(owner, _)| *owner != origin);
     }
@@ -270,6 +310,38 @@ mod tests {
 
     fn id(sequence: u64) -> RequestId {
         RequestId::new("backend", Epoch(7), sequence)
+    }
+
+    #[test]
+    fn transient_reservation_is_atomic_nonsecret_and_never_capacity_evicted() {
+        use octarium_wire::{WireBackendError, WireErrorCode};
+        let ledger = Ledger::new();
+        let fail = ledger.transient::<()>(7, &id(1), || {
+            Err(WireBackendError::new(WireErrorCode::QueueFull, "quota"))
+        });
+        assert!(fail.is_err());
+        assert!(ledger.outcome(7, &id(1)).is_none());
+        for seq in 1..=LEDGER_CAPACITY as u64 {
+            ledger.transient(7, &id(seq), || Ok(())).unwrap();
+        }
+        assert!(matches!(
+            ledger.begin(7, &id(1), WorkKind::Command),
+            Admission::TransientCompleted
+        ));
+        assert!(matches!(
+            ledger.outcome(7, &id(1)),
+            Some(Retained::TransientCompleted)
+        ));
+        let repeat = ledger.transient(7, &id(1), || -> Result<(), WireBackendError> {
+            panic!("duplicate executed")
+        });
+        assert_eq!(repeat.unwrap_err().code, WireErrorCode::ResultNotRetained);
+        assert!(matches!(
+            ledger.begin(7, &id(5000), WorkKind::Query),
+            Admission::Full
+        ));
+        ledger.release_origin(7);
+        ledger.transient(8, &id(1), || Ok(())).unwrap();
     }
 
     #[test]

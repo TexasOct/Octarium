@@ -6,7 +6,7 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -17,16 +17,20 @@ use std::{
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_wire::*;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+#[cfg(test)]
+mod fixture;
+mod foreground;
 mod replay;
+#[cfg(test)]
+mod tracking;
 mod wait;
 use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use octarium_sync::PoisonExt;
 
 pub(crate) struct AgentLaunch {
-    pub request: WirePtyAgent,
+    pub request: Option<WirePtyAgent>,
     pub admission: octarium_service::TerminalAgentAdmission,
 }
-const MAX_TERMINALS: usize = 64;
-const MAX_WORKSPACE_TERMINALS: usize = 16;
 const OUTPUT_BYTES: usize = 1 << 20;
 const READ_BYTES: usize = 64 << 10;
 const WRITE_BYTES: usize = 16 << 10;
@@ -53,6 +57,7 @@ struct Terminal {
     wake: wait::Wake,
     closing: AtomicBool,
     output: Mutex<Output>,
+    observers: Mutex<Vec<Weak<octarium_transport::OutputSignal>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
     agent: Mutex<Option<octarium_service::TerminalAgentReporter>>,
 }
@@ -74,14 +79,14 @@ impl PtyService {
         root: PathBuf,
         size: WirePtySize,
         identity: Option<String>,
-        agent: Option<AgentLaunch>,
+        agent: AgentLaunch,
     ) -> Result<u64, WireBackendError> {
         validate_size(size)?;
         if let Some(identity) = &identity {
             octarium_domain::workspace::WorkspaceTerminalId::parse(identity)
                 .map_err(|error| WireBackendError::invalid(error.to_string()))?;
         }
-        let launch = agent.as_ref().map(|agent| agent.request.clone());
+        let launch = agent.request.clone();
         if launch.as_ref().is_some_and(|agent| {
             identity
                 .as_ref()
@@ -91,13 +96,9 @@ impl PtyService {
                 "terminal identity disagrees with agent admission",
             ));
         }
-        let mut state = self.state.lock().expect("PTY state poisoned");
+        let mut state = self.state.lock_or_recover();
         state.terminals.retain(|_, terminal| {
-            let finished = terminal
-                .output
-                .lock()
-                .expect("PTY output poisoned")
-                .finished;
+            let finished = terminal.output.lock_or_recover().finished;
             !finished.is_some_and(|at| at.elapsed() >= EXIT_RETENTION)
         });
         if state.stopping {
@@ -110,12 +111,7 @@ impl PtyService {
             && let Some((id, terminal)) = state.terminals.iter().find(|(_, terminal)| {
                 terminal.workspace == workspace
                     && terminal.identity.as_ref() == Some(identity)
-                    && terminal
-                        .output
-                        .lock()
-                        .expect("PTY output poisoned")
-                        .finished
-                        .is_none()
+                    && terminal.output.lock_or_recover().finished.is_none()
             })
         {
             if terminal.service != service {
@@ -138,16 +134,6 @@ impl PtyService {
             }
             return Ok(*id);
         }
-        if state.terminals.len() >= MAX_TERMINALS
-            || state
-                .terminals
-                .values()
-                .filter(|t| t.workspace == workspace)
-                .count()
-                >= MAX_WORKSPACE_TERMINALS
-        {
-            return Err(failure(WireErrorCode::Busy, "daemon PTY capacity reached"));
-        }
         let id = state
             .next
             .checked_add(1)
@@ -162,6 +148,7 @@ impl PtyService {
             launch,
             input,
             wake,
+            observers: Mutex::new(Vec::new()),
             closing: AtomicBool::new(false),
             output: Mutex::new(Output {
                 first: 0,
@@ -180,13 +167,20 @@ impl PtyService {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     run(&owned, root, size, receive, readiness, agent)
                 }));
-                if let Some(reporter) = owned.agent.lock().expect("PTY agent poisoned").as_ref() {
+                if let Some(reporter) = owned.agent.lock_or_recover().as_ref() {
                     match &result {
-                        Ok(Ok(code)) => reporter.observe(Observation::Exited { code: Some(*code) }),
+                        Ok(Ok(code)) => reporter.observe(Observation::Exited {
+                            code: owned.launch.as_ref().map(|_| *code),
+                        }),
+                        _ if owned.launch.is_none() => {
+                            // A discovered foreground process was already alive;
+                            // worker failure is not evidence that it failed to start.
+                            reporter.observe(Observation::Exited { code: None });
+                        }
                         _ => reporter.observe(Observation::StartFailed),
                     }
                 }
-                let mut output = owned.output.lock().expect("PTY output poisoned");
+                let mut output = owned.output.lock_or_recover();
                 match result {
                     Ok(Ok(code)) => output.status = WirePtyStatus::Exited { code },
                     Ok(Err(error)) => {
@@ -201,9 +195,11 @@ impl PtyService {
                     }
                 }
                 output.finished = Some(Instant::now());
+                drop(output);
+                owned.output_changed();
             })
             .map_err(io_failure)?;
-        *terminal.worker.lock().expect("PTY worker poisoned") = Some(worker);
+        *terminal.worker.lock_or_recover() = Some(worker);
         state.terminals.insert(id, terminal);
         Ok(id)
     }
@@ -213,7 +209,7 @@ impl PtyService {
         service: &ServiceId,
         id: u64,
     ) -> Result<Arc<Terminal>, WireBackendError> {
-        let state = self.state.lock().expect("PTY state poisoned");
+        let state = self.state.lock_or_recover();
         let terminal = state
             .terminals
             .get(&id)
@@ -233,7 +229,7 @@ impl PtyService {
         id: u64,
     ) -> Result<WirePtyMapping, WireBackendError> {
         let terminal = self.get(workspace, service, id)?;
-        let output = terminal.output.lock().expect("PTY output poisoned");
+        let output = terminal.output.lock_or_recover();
         Ok(WirePtyMapping {
             schema: WIRE_SCHEMA_VERSION,
             workspace: WireWorkspaceKey::from(workspace),
@@ -249,8 +245,31 @@ impl PtyService {
         id: u64,
         cursor: u64,
     ) -> Result<WirePtyOutput, WireBackendError> {
+        self.read_limit(workspace, service, id, cursor, READ_BYTES)
+    }
+    pub(crate) fn watch(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        signal: &Arc<octarium_transport::OutputSignal>,
+    ) -> Result<(), WireBackendError> {
         let terminal = self.get(workspace, service, id)?;
-        let output = terminal.output.lock().expect("PTY output poisoned");
+        let mut observers = terminal.observers.lock_or_recover();
+        observers.retain(|s| s.strong_count() > 0);
+        observers.push(Arc::downgrade(signal));
+        Ok(())
+    }
+    pub(crate) fn read_limit(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        cursor: u64,
+        limit: usize,
+    ) -> Result<WirePtyOutput, WireBackendError> {
+        let terminal = self.get(workspace, service, id)?;
+        let output = terminal.output.lock_or_recover();
         let end = output.first + output.bytes.len() as u64;
         if cursor > end {
             return Err(WireBackendError::invalid(
@@ -263,7 +282,7 @@ impl PtyService {
             .bytes
             .iter()
             .skip((start - output.first) as usize)
-            .take(READ_BYTES)
+            .take(limit.min(READ_BYTES))
             .copied()
             .collect();
         Ok(WirePtyOutput {
@@ -280,8 +299,7 @@ impl PtyService {
             status: output.status.clone(),
             agent: terminal
                 .agent
-                .lock()
-                .expect("PTY agent poisoned")
+                .lock_or_recover()
                 .as_ref()
                 .map(|r| WireTerminalAgentSnapshot::from_api(&r.snapshot()))
                 .transpose()?,
@@ -320,12 +338,7 @@ impl PtyService {
     ) -> Result<(), WireBackendError> {
         let terminal = self.get(workspace, service, id)?;
         if terminal.closing.load(Ordering::Acquire)
-            || terminal
-                .output
-                .lock()
-                .expect("PTY output poisoned")
-                .finished
-                .is_some()
+            || terminal.output.lock_or_recover().finished.is_some()
         {
             return Err(failure(WireErrorCode::Stopping, "PTY is closed"));
         }
@@ -353,7 +366,7 @@ impl PtyService {
         Ok(())
     }
     pub fn retire(&self, workspace: &WorkspaceKey) {
-        let state = self.state.lock().expect("PTY state poisoned");
+        let state = self.state.lock_or_recover();
         for terminal in state
             .terminals
             .values()
@@ -372,8 +385,7 @@ impl PtyService {
         self.retire(workspace);
         let terminals: Vec<_> = self
             .state
-            .lock()
-            .expect("PTY state poisoned")
+            .lock_or_recover()
             .terminals
             .values()
             .filter(|terminal| &terminal.workspace == workspace)
@@ -381,7 +393,7 @@ impl PtyService {
             .collect();
         for terminal in terminals {
             loop {
-                let mut worker = terminal.worker.lock().expect("PTY worker poisoned");
+                let mut worker = terminal.worker.lock_or_recover();
                 if worker.as_ref().is_none_or(JoinHandle::is_finished) {
                     if let Some(worker) = worker.take() {
                         worker
@@ -401,14 +413,13 @@ impl PtyService {
             }
         }
         self.state
-            .lock()
-            .expect("PTY state poisoned")
+            .lock_or_recover()
             .terminals
             .retain(|_, terminal| &terminal.workspace != workspace);
         Ok(())
     }
     pub fn begin_shutdown(&self) {
-        let mut state = self.state.lock().expect("PTY state poisoned");
+        let mut state = self.state.lock_or_recover();
         state.stopping = true;
         for terminal in state.terminals.values() {
             terminal.close();
@@ -418,15 +429,14 @@ impl PtyService {
         self.begin_shutdown();
         let terminals: Vec<_> = self
             .state
-            .lock()
-            .expect("PTY state poisoned")
+            .lock_or_recover()
             .terminals
             .values()
             .cloned()
             .collect();
         for terminal in terminals {
             loop {
-                let mut worker = terminal.worker.lock().expect("PTY worker poisoned");
+                let mut worker = terminal.worker.lock_or_recover();
                 if worker.as_ref().is_none_or(JoinHandle::is_finished) {
                     if let Some(worker) = worker.take() {
                         worker
@@ -454,6 +464,16 @@ impl Drop for PtyService {
     }
 }
 impl Terminal {
+    fn output_changed(&self) {
+        self.observers.lock_or_recover().retain(|observer| {
+            if let Some(signal) = observer.upgrade() {
+                signal.notify();
+                true
+            } else {
+                false
+            }
+        });
+    }
     fn matches_launch(&self, requested: Option<&WirePtyAgent>) -> bool {
         match (self.launch.as_ref(), requested) {
             (None, None) => true,
@@ -465,7 +485,7 @@ impl Terminal {
                 // Once selection is observed, even an exact original intent must
                 // not reattach to a different (or explicitly cleared) session.
                 if let Some(locator) = &requested.restore
-                    && let Some(reporter) = self.agent.lock().expect("PTY agent poisoned").as_ref()
+                    && let Some(reporter) = self.agent.lock_or_recover().as_ref()
                 {
                     let snapshot = reporter.snapshot();
                     if snapshot.resume_observed {
@@ -480,14 +500,14 @@ impl Terminal {
     }
     fn close(&self) {
         if !self.closing.swap(true, Ordering::AcqRel)
-            && let Some(reporter) = self.agent.lock().expect("PTY agent poisoned").as_ref()
+            && let Some(reporter) = self.agent.lock_or_recover().as_ref()
         {
             reporter.observe(Observation::Stopping);
         }
         let _ = self.wake.notify();
     }
     fn append(&self, bytes: &[u8]) {
-        let mut output = self.output.lock().expect("PTY output poisoned");
+        let mut output = self.output.lock_or_recover();
         output.bytes.extend(bytes);
         if output.bytes.len() > OUTPUT_BYTES {
             let remove = output.bytes.len() - OUTPUT_BYTES;
@@ -498,6 +518,8 @@ impl Terminal {
             bytes.drain(..remove);
             output.first += remove as u64;
         }
+        drop(output);
+        self.output_changed();
     }
 }
 fn validate_size(size: WirePtySize) -> Result<(), WireBackendError> {
@@ -568,21 +590,21 @@ fn run(
     size: WirePtySize,
     receive: mpsc::Receiver<Input>,
     mut readiness: wait::Wait,
-    agent: Option<AgentLaunch>,
+    agent: AgentLaunch,
 ) -> anyhow::Result<u32> {
     if terminal.closing.load(Ordering::Acquire) {
         return Ok(0);
     }
     // Keep native configuration alive until AFTER Child's kill/wait guard has
     // finished, on normal exit, I/O failure and unwinding alike.
-    let mut prepared = if let Some(launch) = agent {
-        let id = octarium_domain::workspace::WorkspaceTerminalId::parse(&launch.request.terminal)
+    let mut prepared = if let Some(request) = agent.request {
+        let id = octarium_domain::workspace::WorkspaceTerminalId::parse(&request.terminal)
             .map_err(anyhow::Error::msg)?;
-        let kind = launch.request.kind.into();
-        let reporter = launch.admission.admit(id, kind)?;
-        *terminal.agent.lock().expect("PTY agent poisoned") = Some(reporter);
+        let kind = request.kind.into();
+        let reporter = agent.admission.admit(id, kind)?;
+        *terminal.agent.lock_or_recover() = Some(reporter);
         let helper = std::env::current_exe()?;
-        let prepared = match launch.request.restore {
+        let prepared = match request.restore {
             Some(locator) => octarium_terminal_agents::PreparedAgent::restore_cancellable(
                 &octarium_api::terminal_agents::TerminalAgentRestore::new(kind)
                     .with_locator(Some(locator)),
@@ -599,6 +621,18 @@ fn run(
         }
         .map_err(anyhow::Error::msg)?;
         Some(prepared)
+    } else {
+        None
+    };
+    let mut foreground_observer = if prepared.is_none() {
+        let id = terminal
+            .identity
+            .as_deref()
+            .map(octarium_domain::workspace::WorkspaceTerminalId::parse)
+            .transpose()
+            .map_err(anyhow::Error::msg)?
+            .unwrap_or_default();
+        Some(foreground::Observer::new(agent.admission, id))
     } else {
         None
     };
@@ -644,8 +678,9 @@ fn run(
         .ok_or_else(|| anyhow::anyhow!("PTY child has no process identity"))?;
     child.process = Some(process);
     drop(pair.slave);
-    terminal.output.lock().expect("PTY output poisoned").status = WirePtyStatus::Running;
-    if let Some(reporter) = terminal.agent.lock().expect("PTY agent poisoned").as_ref() {
+    terminal.output.lock_or_recover().status = WirePtyStatus::Running;
+    terminal.output_changed();
+    if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
         reporter.observe(Observation::Started);
         if prepared.as_ref().is_some_and(|p| !p.supported()) {
             reporter.observe(Observation::Unsupported);
@@ -662,7 +697,7 @@ fn run(
         if !observer_failed && let Some(prepared) = &mut prepared {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.drain())) {
                 Ok(events) => {
-                    let reporter = terminal.agent.lock().expect("PTY agent poisoned").clone();
+                    let reporter = terminal.agent.lock_or_recover().clone();
                     if let Some(reporter) = reporter {
                         for event in events {
                             if matches!(event, Observation::StartFailed) {
@@ -675,15 +710,18 @@ fn run(
                 Err(_) => {
                     observer_failed = true;
                     terminal.close();
-                    if let Some(reporter) =
-                        terminal.agent.lock().expect("PTY agent poisoned").as_ref()
-                    {
+                    if let Some(reporter) = terminal.agent.lock_or_recover().as_ref() {
                         reporter.observe(Observation::StartFailed);
                     }
                 }
             }
         }
         child.foreground = pair.master.process_group_leader();
+        if !terminal.closing.load(Ordering::Acquire)
+            && let Some(observer) = &mut foreground_observer
+        {
+            observer.poll(terminal, process, child.foreground);
+        }
         if terminal.closing.load(Ordering::Acquire) && stopping.is_none() {
             stopping = Some(Instant::now());
             pending.clear();
@@ -714,6 +752,7 @@ fn run(
                 }
             }
         }
+        let mut drained = false;
         for _ in 0..16 {
             if eof {
                 break;
@@ -726,7 +765,10 @@ fn run(
                 }
                 Ok(n) => terminal.append(&bytes[..n]),
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    drained = true;
+                    break;
+                }
                 Err(e) if e.raw_os_error() == Some(libc::EIO) => {
                     eof = true;
                     break;
@@ -755,7 +797,7 @@ fn run(
             exited = Some((status.exit_code(), Instant::now()));
         }
         if let Some((code, at)) = exited
-            && (eof || at.elapsed() >= Duration::from_millis(100))
+            && (eof || (drained && at.elapsed() >= Duration::from_millis(100)))
         {
             return Ok(code);
         }
@@ -885,6 +927,7 @@ mod tests {
             launch: None,
             input,
             wake,
+            observers: Mutex::new(Vec::new()),
             closing: AtomicBool::new(false),
             output: Mutex::new(Output {
                 first: 0,

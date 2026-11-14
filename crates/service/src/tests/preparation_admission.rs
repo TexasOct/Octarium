@@ -210,6 +210,89 @@ fn contended_close_commit_expires_without_stopping_and_late_unlock_cannot_revive
 }
 
 #[test]
+fn repeated_expired_close_commits_cancel_original_preparations_without_growth_or_stop() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "close-expiry-cleanup");
+    h.drain_runtime();
+    let lease = h.worker.state.runtime.lease(&key.session);
+    let epoch = h.worker.state.opening.open_epochs[&key.session];
+    for _ in 0..4 {
+        assert!(h.worker.state.session_closes.is_empty());
+        let prepare = h
+            .backend
+            .command(Command::PrepareSessionClose {
+                session: key.clone(),
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
+            prepare.try_poll().unwrap()
+        else {
+            panic!("original close token")
+        };
+        let held = hold_poll(&mut h);
+        let commit = h
+            .backend
+            .command(Command::CommitSessionClose {
+                token: token.clone(),
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(matches!(commit.try_poll().unwrap(), RequestPoll::Pending));
+        h.worker
+            .inner
+            .advance_preparation_admission(Instant::now() + PREPARATION_ADMISSION_BUDGET);
+        let RequestPoll::Ready(Err(error)) = commit.try_poll().unwrap() else {
+            panic!("original commit must expire before execution")
+        };
+        assert_eq!(error.code, ErrorCode::DeadlineExceeded);
+        assert_eq!(error.detail, "preparation admission deadline exceeded");
+        assert!(
+            error.resource.is_none(),
+            "client definite-refusal provenance"
+        );
+        assert_eq!(h.worker.state.session_closes.len(), 1);
+        assert!(h.worker.state.session_closes.contains_key(&token.sequence));
+        drop(held);
+        h.worker.inner.pump();
+        assert!(
+            matches!(commit.try_poll().unwrap(), RequestPoll::Ready(Err(e))
+            if e.code == ErrorCode::DeadlineExceeded)
+        );
+        // The client cleanup state sends this exact original token, never a
+        // second commit or a token looked up through replacement authority.
+        let cancel = h
+            .backend
+            .command(Command::CancelSessionClose {
+                token: token.clone(),
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(matches!(
+            cancel.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(CommandResult::Applied { revision: 0 }))
+        ));
+        assert!(
+            h.worker.state.session_closes.is_empty(),
+            "no preparation-count growth"
+        );
+        assert!(h.worker.state.sessions.contains_key(&key.session));
+        assert_eq!(h.worker.state.runtime.lease(&key.session), lease);
+        assert_eq!(h.worker.state.opening.open_epochs[&key.session], epoch);
+        assert!(
+            h.worker
+                .state
+                .runtime
+                .test_runtime()
+                .lock()
+                .unwrap()
+                .stop_calls
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn real_held_poll_keeps_original_queued_and_cancel_wins_without_effects() {
     for workspace in [false, true] {
         let mut h = harness();

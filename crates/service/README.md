@@ -34,6 +34,12 @@ Nothing here knows about GPUI, the desktop, PTYs, Git or the composition in
 | [native_commands](src/native_commands.rs) | Agent compaction intent on the exact lease, with original completion and deadline custody; native encoding stays in the adapter | [Manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction) |
 | [terminal_agents](src/terminal_agents.rs) | Bounded observation ingress; only the worker reduces and publishes the resulting observations, and the PTY remains the physical owner | [Archived terminal agent plan](../../.archive/11-02-terminal-agent-adaptation/README.md) |
 
+Terminal-agent activity ingress is bounded and lossy on overflow; names and
+physical lifecycle use independent coalescing mailboxes. Started/Stopping/settled
+observations survive a saturated activity queue, and a settled run never reopens
+from stale evidence. Only the backend worker publishes these snapshots; it does
+not probe PTYs or infer readiness from process presence.
+
 ## Rules
 
 `octarium-service` must not depend on `octarium-backend`, `octarium-ui-*` or the apps.
