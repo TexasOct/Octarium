@@ -79,6 +79,7 @@ name = "octarium-api"
 version = "0.1.0"
 dependencies = [
  "octarium-domain",
+ "octarium-sync",
  "serde",
 ]
 
@@ -99,6 +100,10 @@ dependencies = [
  "serde_json",
  "sha2",
 ]
+
+[[package]]
+name = "octarium-sync"
+version = "0.1.0"
 
 [[package]]
 name = "proc-macro2"
