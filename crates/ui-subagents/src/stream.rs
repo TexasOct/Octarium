@@ -438,6 +438,311 @@ pub fn active_history_ids(
     adopted
 }
 
+/// What a produced child reading actually contains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildReadingKind {
+    /// Verified canonical ancestry, plus the producer's live tail when present.
+    Canonical,
+    /// No canonical history was supplied; only the capture's typed live tail.
+    LiveOnly,
+}
+
+/// Why the canonical child conversation cannot be read from an inspection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChildReadingGap {
+    /// A plugin reply carried a preview only: no canonical history and no typed
+    /// live stream. Its preview text is status metadata, never a conversation.
+    Uncaptured,
+    /// A capture reply supplied neither canonical history nor a typed live stream.
+    HistoryAbsent,
+    /// The hydrated history has no usable active ancestry (duplicate IDs, cycle).
+    AncestryRejected(String),
+}
+
+/// One replay of a child's canonical ancestry plus its producer live tail.
+///
+/// History effects are discarded: the child conversation is read-only evidence.
+/// `canonical` and `live` stay separate identities, so a token-only live update
+/// never replays history while a replaced source changes the replay identity and
+/// is never adopted as the same reading.
+#[derive(Default)]
+pub struct ChildConversation {
+    state: octarium_domain::session::projection::ConversationState,
+    /// Ancestry activities before any live execution is applied.
+    canonical_activities:
+        std::collections::BTreeMap<String, octarium_domain::session::activity::ActivityItem>,
+    canonical: String,
+    live: String,
+    tail: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>,
+    ancestry: usize,
+    kind: Option<ChildReadingKind>,
+    gap: Option<ChildReadingGap>,
+    /// Evidence presence/class last decided; a changed class re-decides the
+    /// availability label without replaying an unchanged canonical history.
+    evidence: Evidence,
+    replayed: bool,
+}
+
+/// Presence and class of the evidence an inspection supplied. A typed stream can
+/// appear or disappear with an identical projection digest, so this identity is
+/// part of the availability decision and not of the canonical content digest.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Evidence {
+    history: bool,
+    stream: bool,
+    captured: bool,
+}
+
+impl Evidence {
+    fn of(inspection: &ObservationInspection) -> Self {
+        Self {
+            history: inspection.history.is_some(),
+            stream: inspection.reply.stream.is_some(),
+            captured: inspection.reply.evidence_producer() == InspectProducer::Capture,
+        }
+    }
+}
+
+impl ChildConversation {
+    /// Refresh the retained reading. Replays only committed ancestry, and only
+    /// when that identity changes. A plugin reply becomes a conversation only
+    /// through the canonical history the history owner already verified; its
+    /// preview, live frames and final output never do. A rejected ancestry is
+    /// reported instead of narrating a bounded prefix as the whole child.
+    /// Returns whether the canonical replay was replaced.
+    pub fn update(&mut self, inspection: &ObservationInspection) -> bool {
+        let cache = ChildEvidenceCache::derive(Some(inspection));
+        // The replay identity covers the typed Backend batch whenever one exists,
+        // including a batch hydrated after the producer reply was assembled (the
+        // reply's inline history may be absent).
+        let canonical = if !cache.canonical_key.is_empty() {
+            cache.canonical_key.clone()
+        } else if let Some(batch) = inspection.history.as_ref() {
+            evidence_key(&(batch, &cache.task_entry_id))
+        } else {
+            cache.messages_key.clone()
+        };
+        self.live = if cache.history_key.is_empty() {
+            cache.messages_key
+        } else {
+            cache.history_key
+        };
+        let evidence = Evidence::of(inspection);
+        let replaced = self.canonical != canonical || !self.replayed;
+        let labels = replaced || self.evidence != evidence;
+        self.canonical = canonical;
+        self.evidence = evidence;
+        if replaced {
+            self.replayed = true;
+            self.state = octarium_domain::session::projection::ConversationState::default();
+            self.ancestry = 0;
+            self.kind = None;
+            self.gap = None;
+            // `live_projections` already refuses plugin live frames, so the only
+            // plugin evidence admitted below is the verified canonical batch.
+            if let Some(batch) = inspection.history.as_ref() {
+                match batch.child_ancestry() {
+                    Ok(selected) => {
+                        self.ancestry = selected.entries.len();
+                        self.kind = Some(ChildReadingKind::Canonical);
+                        let _ = self
+                            .state
+                            .apply_history_batch(selected, octarium_domain::HistoryApplyMode::Full);
+                    }
+                    Err(error) => self.gap = Some(ChildReadingGap::AncestryRejected(error)),
+                }
+            }
+            self.canonical_activities = self.state.activities.clone();
+        }
+        if labels && inspection.history.is_none() {
+            // Availability without canonical history: classify the absent/empty
+            // stream and the producer preview independently of the projection.
+            self.kind = None;
+            self.gap = None;
+            if evidence.stream && evidence.captured {
+                self.kind = Some(ChildReadingKind::LiveOnly);
+            } else if !evidence.captured {
+                self.gap = Some(ChildReadingGap::Uncaptured);
+            } else {
+                self.gap = Some(ChildReadingGap::HistoryAbsent);
+            }
+        }
+        // Only live execution is re-applied here; the ancestry replay is reused.
+        self.state.activities.clone_from(&self.canonical_activities);
+        self.tail = if self.gap.is_none() {
+            tail_projections(&mut self.state, inspection)
+        } else {
+            Vec::new()
+        };
+        labels
+    }
+
+    pub fn state(&self) -> &octarium_domain::session::projection::ConversationState {
+        &self.state
+    }
+
+    /// Identity of the replayed canonical ancestry (history plus task entry).
+    pub fn canonical(&self) -> &str {
+        &self.canonical
+    }
+
+    /// Identity of the canonical rows plus producer live projections.
+    pub fn live(&self) -> &str {
+        &self.live
+    }
+
+    /// Producer projections that belong after the canonical rows, in order.
+    pub fn tail(
+        &self,
+    ) -> &[octarium_domain::session::subagents::observation::ObservationStreamMessage] {
+        &self.tail
+    }
+
+    /// Active ancestry entries replayed in source order; zero when unavailable.
+    pub fn ancestry(&self) -> usize {
+        self.ancestry
+    }
+
+    /// What the produced reading contains; `None` when nothing is readable.
+    pub fn kind(&self) -> Option<ChildReadingKind> {
+        self.kind
+    }
+
+    /// `None` when the canonical reading was produced.
+    pub fn gap(&self) -> Option<&ChildReadingGap> {
+        self.gap.as_ref()
+    }
+}
+
+/// Keep the producer's live tail that the replayed canonical rows do not already
+/// represent. Live tool output may still settle a history-owned invocation, so
+/// only adapter-normalized execution is applied, never a fabricated message.
+fn tail_projections(
+    state: &mut octarium_domain::session::projection::ConversationState,
+    inspection: &ObservationInspection,
+) -> Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage> {
+    use octarium_domain::TimelineItem;
+    let committed: std::collections::HashSet<String> = state
+        .history_entries
+        .iter()
+        .filter_map(|entry| entry.id.clone())
+        .collect();
+    let represented: std::collections::HashSet<String> = state
+        .timeline
+        .iter()
+        .filter_map(|item| match item {
+            TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
+                message.source_entry_id.clone()
+            }
+            TimelineItem::Compaction(item) => item
+                .summary
+                .as_ref()
+                .and_then(|message| message.source_entry_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut tail = Vec::new();
+    for projection in live_projections(inspection) {
+        let Some(evidence) = &projection.normalized else {
+            continue;
+        };
+        let recorded = projection
+            .canonical_id
+            .as_deref()
+            .filter(|id| committed.contains(*id));
+        if let Some(id) = recorded
+            && !represented.contains(id)
+        {
+            // A hidden or context-only committed entry must not reappear through
+            // the observer's compatibility projection.
+            continue;
+        }
+        if recorded.is_none() {
+            apply_execution(state, evidence);
+            if !evidence.append_message {
+                continue;
+            }
+        }
+        tail.push(projection);
+    }
+    tail
+}
+
+/// Admit one exact tool ID/name from the replayed history so a live update can
+/// settle it. History may own the invocation while only its output is live.
+fn apply_execution(
+    conversation: &mut octarium_domain::session::projection::ConversationState,
+    evidence: &octarium_domain::session::subagents::ChildMessageEvidence,
+) {
+    use octarium_domain::session::{event::SessionEvent, message::ContentBlock};
+    for event in &evidence.execution {
+        if let SessionEvent::ToolUpdate {
+            tool_call_id: id,
+            tool_name: expected,
+            ..
+        }
+        | SessionEvent::ToolEnd {
+            tool_call_id: id,
+            tool_name: expected,
+            ..
+        }
+        | SessionEvent::ToolPresentationUpdated {
+            tool_call_id: id,
+            tool_name: expected,
+            ..
+        }
+        | SessionEvent::ToolOutputUpdated {
+            tool_call_id: id,
+            tool_name: expected,
+            ..
+        } = event
+            && !conversation.activities.contains_key(id)
+        {
+            let mut calls = conversation
+                .timeline
+                .iter()
+                .filter_map(|item| match item {
+                    octarium_domain::TimelineItem::Message(message)
+                    | octarium_domain::TimelineItem::HistoryMessage(message) => Some(message),
+                    _ => None,
+                })
+                .flat_map(|message| {
+                    message.blocks.iter().filter_map(move |block| match block {
+                        ContentBlock::ToolCall {
+                            id: actual,
+                            name,
+                            arguments,
+                            ..
+                        } if actual == id => Some((
+                            name.clone(),
+                            arguments.clone(),
+                            message.tool_presentations.get(id).cloned(),
+                        )),
+                        _ => None,
+                    })
+                });
+            let call = calls
+                .next()
+                .filter(|(name, _, _)| name == expected && calls.next().is_none());
+            if let Some((name, args, presentation)) = call {
+                conversation.apply(SessionEvent::ToolStart {
+                    tool_call_id: id.clone(),
+                    tool_name: name.clone(),
+                    args,
+                });
+                if let Some(presentation) = presentation {
+                    conversation.apply(SessionEvent::ToolPresentationUpdated {
+                        tool_call_id: id.clone(),
+                        tool_name: name,
+                        presentation,
+                    });
+                }
+            }
+        }
+        conversation.apply(event.clone());
+    }
+}
+
 // ---- StreamEvidence / render_stream / TaskEvidence (removed with the GPUI renderer, 2026-11-09)
 // ---- struct StreamEvidence<'a> {
 //     messages: &'a [InspectionMessage],

@@ -136,10 +136,6 @@ pub fn inventory_rows(
     inventory_rows_with_tree(inventory, observed, collapsed, false)
 }
 
-pub fn independent(snapshot: Option<&ObservationSnapshot>) -> bool {
-    snapshot.is_some_and(|s| s.inventory_mode.as_deref() == Some("independent-companion"))
-}
-
 pub fn inventory_rows_with_tree(
     inventory: Option<&SubagentSnapshot>,
     observed: Option<&ObservationSnapshot>,
@@ -388,60 +384,6 @@ pub fn adapt_inspection(inspection: &ObservationInspection) -> SubagentInspectio
                     .saturating_add(u64::from(reply.truncated.transcript)),
                 final_output: reply.truncated.final_output,
             }),
-        },
-    }
-}
-
-pub fn saved_inspection(
-    detail: &octarium_domain::session::subagents::observation::ObservationSavedDetail,
-    target: ObservationTarget,
-) -> ObservationInspection {
-    use octarium_domain::session::subagents::observation::{
-        ObservationField, ObservationFields, ObservationInspectReply, ObservationTruncated,
-    };
-    ObservationInspection {
-        history: None,
-        source: detail.source.clone(),
-        reply: ObservationInspectReply {
-            stream: None,
-            history: None,
-            // Saved details are Octarium's own retained evidence, not plugin previews.
-            producer: Some(InspectProducer::Capture),
-            execution_error: None,
-            kind: "octarium.subagents.saved-detail".into(),
-            version: 1,
-            request_id: "saved-detail".into(),
-            target,
-            revision: 0,
-            node_kind: None,
-            label: None,
-            status: None,
-            host_step: None,
-            task: detail.task.clone(),
-            messages: vec![],
-            transcript: None,
-            final_output: detail.final_output.clone(),
-            fields: ObservationFields {
-                task: if detail.task.is_some() {
-                    ObservationField::Available
-                } else {
-                    ObservationField::Unattributed
-                },
-                transcript: ObservationField::Unsupported,
-                output: if detail.final_output.is_some() {
-                    ObservationField::Available
-                } else {
-                    ObservationField::Absent
-                },
-            },
-            field_errors: None,
-            truncated: ObservationTruncated {
-                task: detail.task_truncated,
-                messages: 0,
-                transcript: false,
-                final_output: detail.output_truncated,
-            },
-            error: None,
         },
     }
 }

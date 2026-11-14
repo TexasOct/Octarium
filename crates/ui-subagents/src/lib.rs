@@ -1,28 +1,22 @@
-//! Renderer-neutral subagent presentation model.
+//! The Subagents feature: observed child inventory, bounded evidence, the
+//! canonical child conversation reading and their NSH views.
 //!
-//! Compiled surface: [`subagents::model`] (ordered/folded row projection, task
-//! cards, detail tabs, inspection mapping) and [`stream`]'s neutral half (child
-//! message projection, coherence and content-loss checks, evidence keys). The
-//! retained surfaces (browser, panels, controls, host, tree), the stream renderer
-//! and their GPUI tests are kept as reference source but are not compiled.
+//! - [`subagents::model`]: ordered/folded inventory rows, task cards, detail tabs and inspection
+//!   mapping.
+//! - [`stream`]: child message projection, coherence, content-loss checks, evidence keys and the
+//!   canonical child ancestry replay with its live tail.
+//! - [`reading`]: the retained child reader over the shared `octarium_ui_message` presentation and
+//!   row DTO.
+//! - [`evidence`]: bounded producer evidence for one adopted inspection.
+//! - [`view_model`]: immutable records the pane reads and the intents it emits.
+//! - [`view`]: the NSH pane, details and child reading.
+//!
+//! This crate does not depend on `ui-sessions`: it emits exact
+//! [`view_model::InspectionIntent`]s and the request owner admits them.
+//! Older GPUI reference sources have been removed; Git history retains them.
+pub mod evidence;
+pub mod reading;
 pub mod stream;
 pub mod subagents;
-
-// Removed with the GPUI renderer (2026-11-09). Re-enabling needs `gpui-kit`,
-// The reference source for these modules now lives under the crate's
-// `reference/` directory (same relative paths), so it never compiles and is not
-// mistaken for an orphaned module by tooling.
-// `octarium-i18n`, `octarium-pi`, `octarium-service`, `octarium-sessions`,
-// `octarium-test-support`, `octarium-ui-{framework,message,sessions,text,theme}`
-// and `serde_json` back in Cargo.toml, plus `autotests` re-enabled.
-//
-// mod browser;
-// mod controls;
-// mod empty;
-// pub mod host;
-// mod panel;
-//
-// pub use browser::{ConversationSource, SubagentsBrowser};
-// pub use panel::{SubagentDockPanel, WorkspaceBrowserPanel};
-// pub use stream::render_subagent_stream;
-// pub use subagents::{AgentSummary, OpenAgentSink, SubagentsSurface, agent_summary};
+pub mod view;
+pub mod view_model;
