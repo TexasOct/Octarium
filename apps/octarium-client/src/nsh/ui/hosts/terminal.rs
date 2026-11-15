@@ -175,6 +175,10 @@ pub(crate) fn retained(
                     },
                 );
             });
+            let focus_state = state.clone();
+            set_interval(Duration::from_millis(16), move || {
+                focus_state.try_terminal_focus(request, visible.get_untracked());
+            });
             let focus = element_ref();
             let active = state.clone();
             focus.on_focus_in(move || {

@@ -174,6 +174,10 @@ impl Layout {
         self.inspector_overlay_open
             .set(self.inspector_overlay.get_untracked());
     }
+    pub(crate) fn focus_overlay_open(&self) -> bool {
+        (self.compact.get() && self.navigation_overlay_open.get())
+            || (self.inspector_overlay.get() && self.inspector_overlay_open.get())
+    }
     pub(crate) fn close_auxiliary(&self, state: &ViewState) {
         if !state.navigation_blocked() {
             if self.inspector_overlay.get_untracked() {

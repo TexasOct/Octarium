@@ -50,6 +50,15 @@ pub(super) struct Observer {
     terminal: WorkspaceTerminalId,
     current: Option<Target>,
     next: Instant,
+    native: Vec<Native>,
+    active_native: Option<u32>,
+}
+
+struct Native {
+    observer: octarium_terminal_agents::ObservedShellAgent,
+    reporter: Option<octarium_service::TerminalAgentReporter>,
+    pending: Vec<Observation>,
+    overflow: bool,
 }
 
 impl Observer {
@@ -59,14 +68,104 @@ impl Observer {
             terminal,
             current: None,
             next: Instant::now(),
+            native: Vec::new(),
+            active_native: None,
         }
     }
 
-    pub(super) fn poll(&mut self, terminal: &Terminal, shell: u32, group: Option<i32>) {
+    pub(super) fn poll(
+        &mut self,
+        terminal: &Terminal,
+        shell: u32,
+        group: Option<i32>,
+        integration: Option<&octarium_terminal_agents::ShellIntegration>,
+    ) {
+        // A stopped/background job retains its own generation and continues
+        // draining native events. Resuming must not replay an old codec into a
+        // newly admitted generation or stall hooks on a full socket backlog.
+        self.native.retain_mut(|native| {
+            if native.reporter.is_none()
+                && let Ok(reporter) = self
+                    .admission
+                    .admit(self.terminal.clone(), native.observer.kind())
+            {
+                reporter.observe(Observation::Started);
+                native.reporter = Some(reporter);
+            }
+            for event in native.observer.drain() {
+                if native.pending.len() < 64 {
+                    native.pending.push(event);
+                } else {
+                    native.overflow = true;
+                }
+            }
+            if let Some(reporter) = &native.reporter {
+                for event in native.pending.drain(..) {
+                    reporter.observe(if matches!(event, Observation::StartFailed) {
+                        Observation::Lost
+                    } else {
+                        event
+                    });
+                }
+                if std::mem::take(&mut native.overflow) {
+                    reporter.observe(Observation::Lost);
+                }
+            }
+            let alive = native.observer.is_alive(shell);
+            if !alive && let Some(reporter) = &native.reporter {
+                reporter.observe(Observation::Exited { code: None });
+            }
+            alive
+        });
+        if self.native.len() < 8
+            && let Some(observer) =
+                integration.and_then(|integration| integration.accept(shell, group))
+        {
+            self.native.push(Native {
+                observer,
+                reporter: None,
+                pending: Vec::new(),
+                overflow: false,
+            });
+        }
+        let mut foreground = self
+            .native
+            .iter()
+            .enumerate()
+            .filter(|(_, native)| native.observer.is_foreground(shell, group));
+        let selected = foreground.next().map(|(index, _)| index);
+        let selected = selected.filter(|_| foreground.next().is_none());
+        let identity = selected.map(|index| self.native[index].observer.process_id());
+        if self.active_native != identity {
+            if let Some(old) = terminal.agent.lock_or_recover().take()
+                && self.active_native.is_none()
+            {
+                old.observe(Observation::Exited { code: None });
+            }
+            self.active_native = identity;
+            self.current = None;
+            self.next = Instant::now();
+        }
+        if let Some(index) = selected {
+            *terminal.agent.lock_or_recover() = self.native[index].reporter.clone();
+            return;
+        }
         if Instant::now() < self.next {
             return;
         }
         self.next = Instant::now() + INTERVAL;
+        // Uncertain inventory cannot authenticate the old selection in a
+        // different foreground group. Never display its name/work on that job.
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|target| Some(target.group) != group)
+        {
+            if let Some(old) = terminal.agent.lock_or_recover().take() {
+                old.observe(Observation::Exited { code: None });
+            }
+            self.current = None;
+        }
         let Sample::Known(target) = sample(shell, group) else {
             return;
         };
@@ -85,6 +184,16 @@ impl Observer {
                 // Work/turn remain Unknown and coverage Disconnected. A foreground
                 // process cannot prove readiness, approval, completion or success.
                 *slot = Some(reporter);
+            }
+        }
+    }
+}
+
+impl Drop for Observer {
+    fn drop(&mut self) {
+        for native in &self.native {
+            if let Some(reporter) = &native.reporter {
+                reporter.observe(Observation::Exited { code: None });
             }
         }
     }

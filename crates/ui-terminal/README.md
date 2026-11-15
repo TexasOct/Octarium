@@ -221,6 +221,20 @@ The controller admits only one launch/attach in its lifetime: after failure/end,
 a new observation needs a new controller. Do not recreate it on every render.
 `TerminalLeaf::with_font` accepts the resolved Terminal font reactively.
 
+The NSH client's explicit Terminal toolbar/add action creates, launches and
+requests native input focus in one step. Explicit selection/move of an Idle
+terminal also launches it; passive restore/reconciliation remains inert. Focus
+intent is workspace/authority/selected-active-pane scoped, cancelled by later
+navigation, IME or modal/settings overlays, and consumed only after the native
+responder acknowledges it. It never restarts a Running/ended controller.
+
+`input_protocol` preserves application-cursor mode and xterm modifier parameters
+for arrows, editing keys and F1–F12. The `window_reentry` `navigation` scenario
+restores native focus then sends actual `NSWindow.sendEvent` keyboard events for
+Tab, Shift+Tab, arrows, modified keys and application-cursor mode through to the
+in-memory PTY. Like the other never-shown-window fixtures, it is not proof of
+real OS window switching or every shell/TUI completion policy.
+
 This crate has no i18n dependency; ownership of its manifest remains with the
 integrator. Supply a reactive copy closure that resolves the following **typed**
 `octarium_i18n::message::MessageId` values through the client's current locale.

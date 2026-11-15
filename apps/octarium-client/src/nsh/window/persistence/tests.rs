@@ -171,10 +171,103 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
         })
     });
     let generation = launched.controller.generation();
+    // Exercise a native hook injected at invocation time into this ordinary
+    // shell, not a managed-agent launch or a process-name-only observation.
+    let executable = root.join("fixture-claude");
+    let settings_path = root.join("native-settings");
+    std::fs::write(&executable, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.1.89; exit; fi\n[ \"$1\" = --settings ] || exit 90\nprintf '%s' \"$2\" > native-settings\nwhile read -r line; do :; done\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let send = |sequence, bytes| {
+        let id = octarium_ui_terminal::controller::OperationId {
+            mount: 1,
+            generation,
+            epoch: 1,
+            sequence,
+        };
+        let applied = launched
+            .controller
+            .write(id, bytes)
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(applied.id, id);
+        applied.result.unwrap();
+    };
+    send(
+        1,
+        format!("OCTARIUM_CLAUDE_BIN='{}' claude\n", executable.display()).into_bytes(),
+    );
+    wait(&|| settings_path.is_file());
+    let settings = std::fs::read_to_string(settings_path).unwrap();
+    let settings: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
+    let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    use std::io::Write;
+    let mut hook = std::process::Command::new("/bin/sh")
+        .args(["-c", command])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    hook.stdin.take().unwrap().write_all(br#"{"hook_event_name":"SessionStart","source":"startup","session_id":"fixture-session","session_title":"Fixture Claude"}"#).unwrap();
+    assert!(hook.wait().unwrap().success());
+    use octarium_api::terminal_agents::{
+        TerminalAgentCoverage, TerminalAgentKind, TerminalAgentLifecycle,
+    };
+    wait(&|| {
+        launched.controller.latest().is_some_and(|view| {
+            view.agent.as_ref().is_some_and(|agent| {
+                agent.kind == TerminalAgentKind::ClaudeCode
+                    && agent.session_name.as_deref() == Some("Fixture Claude")
+                    && agent.coverage == TerminalAgentCoverage::Partial
+                    && agent.lifecycle == TerminalAgentLifecycle::Alive
+            })
+        })
+    });
+    send(2, vec![3]);
+    wait(&|| {
+        launched.controller.latest().is_some_and(|view| {
+            view.agent
+                .as_ref()
+                .is_none_or(|agent| agent.lifecycle == TerminalAgentLifecycle::Exited)
+        })
+    });
+    assert_eq!(
+        launched.controller.generation(),
+        generation,
+        "dynamic agent exit preserves the shell PTY"
+    );
     pane.open_terminal_binding(a.request);
     pane.open_terminal_binding(created);
     assert_eq!(launched.controller.generation(), generation);
     assert_eq!(a.controller.generation(), 0);
+    // Selecting a restored Idle tab is also an explicit one-step launch.
+    pane.select(PaneItem::Terminal(a.request));
+    wait(&|| {
+        a.controller.latest().is_some_and(|view| {
+            view.state == octarium_ui_terminal::controller::TerminalState::Running
+        })
+    });
+    let a_generation = a.controller.generation();
+    pane.select(PaneItem::Terminal(a.request));
+    assert_eq!(
+        a.controller.generation(),
+        a_generation,
+        "selecting Running never restarts"
+    );
+    assert_eq!(
+        b.controller.generation(),
+        0,
+        "unselected restored terminal stays inert"
+    );
+    a.controller.close(1000, a_generation).unwrap();
+    wait(&|| {
+        a.controller.latest().is_some_and(|view| {
+            view.state == octarium_ui_terminal::controller::TerminalState::Closed
+        })
+    });
     launched.controller.close(999, generation).unwrap();
     wait(&|| {
         launched.controller.latest().is_some_and(|view| {

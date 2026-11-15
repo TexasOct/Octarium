@@ -61,8 +61,8 @@ impl Modifiers {
 }
 
 /// Encode a key owned by the terminal, or return `None` for application commands
-/// and ordinary text. Function keys intentionally retain the original fixed
-/// sequences even with modifiers; only cursor keys use the modifier parameter.
+/// and ordinary text. Cursor, editing and function keys retain xterm modifier
+/// parameters; Alt prefixes single-byte terminal keys with Escape.
 pub fn encode_key(
     mode: TermMode,
     key: Key<'_>,
@@ -97,32 +97,56 @@ pub fn encode_key(
             .into_bytes(),
         );
     }
+    let tilde = match key {
+        Key::Insert => Some(2),
+        Key::Delete => Some(3),
+        Key::PageUp => Some(5),
+        Key::PageDown => Some(6),
+        Key::Function(5) => Some(15),
+        Key::Function(6) => Some(17),
+        Key::Function(7) => Some(18),
+        Key::Function(8) => Some(19),
+        Key::Function(9) => Some(20),
+        Key::Function(10) => Some(21),
+        Key::Function(11) => Some(23),
+        Key::Function(12) => Some(24),
+        _ => None,
+    };
+    if let Some(code) = tilde {
+        return Some(
+            if modifier > 1 {
+                format!("\x1b[{code};{modifier}~")
+            } else {
+                format!("\x1b[{code}~")
+            }
+            .into_bytes(),
+        );
+    }
+    if let Key::Function(function @ 1..=4) = key {
+        let suffix = char::from(b'P' + function - 1);
+        return Some(
+            if modifier > 1 {
+                format!("\x1b[1;{modifier}{suffix}")
+            } else {
+                format!("\x1bO{suffix}")
+            }
+            .into_bytes(),
+        );
+    }
     let special = match key {
         Key::Enter => Some("\r"),
         Key::Backspace => Some("\x7f"),
         Key::Escape => Some("\x1b"),
         Key::Tab if modifiers.shift => Some("\x1b[Z"),
         Key::Tab => Some("\t"),
-        Key::Delete => Some("\x1b[3~"),
-        Key::Insert => Some("\x1b[2~"),
-        Key::PageUp => Some("\x1b[5~"),
-        Key::PageDown => Some("\x1b[6~"),
-        Key::Function(1) => Some("\x1bOP"),
-        Key::Function(2) => Some("\x1bOQ"),
-        Key::Function(3) => Some("\x1bOR"),
-        Key::Function(4) => Some("\x1bOS"),
-        Key::Function(5) => Some("\x1b[15~"),
-        Key::Function(6) => Some("\x1b[17~"),
-        Key::Function(7) => Some("\x1b[18~"),
-        Key::Function(8) => Some("\x1b[19~"),
-        Key::Function(9) => Some("\x1b[20~"),
-        Key::Function(10) => Some("\x1b[21~"),
-        Key::Function(11) => Some("\x1b[23~"),
-        Key::Function(12) => Some("\x1b[24~"),
         _ => None,
     };
     if let Some(special) = special {
-        return Some(special.as_bytes().to_vec());
+        return Some(if modifiers.alt && !special.starts_with('\x1b') {
+            format!("\x1b{special}").into_bytes()
+        } else {
+            special.as_bytes().to_vec()
+        });
     }
     if modifiers.control {
         let Key::Text(text) = key else {

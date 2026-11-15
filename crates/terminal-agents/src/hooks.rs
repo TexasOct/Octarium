@@ -1,6 +1,6 @@
 use std::{
     io::{Read, Write},
-    os::unix::net::{UnixListener, UnixStream},
+    os::unix::net::UnixStream,
     path::Path,
     time::Duration,
 };
@@ -89,17 +89,15 @@ impl From<ObservedTurn> for octarium_api::terminal_agents::TerminalAgentTurn {
 }
 
 pub(crate) struct Receiver {
-    listener: UnixListener,
+    inbox: crate::inbox::Inbox,
     token: String,
     codec: Codec,
 }
 
 impl Receiver {
     pub fn bind(path: &Path, token: String, kind: TerminalAgentKind) -> Result<Self, String> {
-        let listener = UnixListener::bind(path).map_err(|e| e.to_string())?;
-        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         Ok(Self {
-            listener,
+            inbox: crate::inbox::Inbox::bind(path, FRAME_LIMIT as usize)?,
             token,
             codec: Codec::new(kind),
         })
@@ -115,26 +113,11 @@ impl Receiver {
     }
     pub fn drain(&mut self) -> Vec<TerminalAgentObservation> {
         let mut result = Vec::new();
-        for _ in 0..16 {
-            let (stream, _) = match self.listener.accept() {
-                Ok(connection) => connection,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(_) => {
-                    result.push(TerminalAgentObservation::Lost);
-                    break;
-                }
-            };
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(25)));
-            let mut bytes = Vec::new();
-            if stream
-                .take(FRAME_LIMIT + 1)
-                .read_to_end(&mut bytes)
-                .is_err()
-                || bytes.len() > FRAME_LIMIT as usize
-            {
+        for frame in self.inbox.drain(16) {
+            let Ok((_, bytes)) = frame else {
                 result.push(TerminalAgentObservation::Lost);
                 continue;
-            }
+            };
             match serde_json::from_slice::<Frame>(&bytes) {
                 Ok(frame) if frame.token == self.token => result.extend(self.codec.decode(frame)),
                 _ => result.push(TerminalAgentObservation::Lost),
@@ -388,10 +371,24 @@ mod tests {
         let mut receiver =
             Receiver::bind(&path, "secret".into(), TerminalAgentKind::ClaudeCode).unwrap();
         let mut stream = UnixStream::connect(&path).unwrap();
+        stream
+            .set_write_timeout(Some(std::time::Duration::from_secs(1)))
+            .unwrap();
         let writer = std::thread::spawn(move || {
             let _ = stream.write_all(&vec![b'x'; 8193]);
         });
-        let result = receiver.drain();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let result = loop {
+            let result = receiver.drain();
+            if !result.is_empty() {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "oversized frame did not settle"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
         writer.join().unwrap();
         assert_eq!(result, vec![TerminalAgentObservation::Lost]);
     }

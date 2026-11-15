@@ -17,6 +17,8 @@ src/
 ├── adapter/{claude_code,codex,opencode,pi}.rs
 ├── adapter/codex/name{.rs,/read_only.rs} # Private native title lookup
 ├── hooks.rs
+├── inbox.rs                   # Nonblocking, bounded Unix frame ingress
+├── shell.rs                   # Invocation-scoped ordinary-shell integration
 ├── codec.rs
 ├── names.rs                   # Bounded, read-only native display metadata
 └── restore.rs                 # Workspace-bound opaque resume locators/preflight
@@ -99,6 +101,34 @@ normal application close refreshes only managed leaves again before PTY shutdown
 This is not a synchronous disk acknowledgement before launching a new process.
 Legacy plain-terminal leaves still restore fresh shells, without retroactively
 guessing an agent or native target.
+
+## Ordinary-shell dynamic loading
+
+The daemon prepares `ShellIntegration` for each ordinary PTY. Private wrappers
+for `pi`, `claude`, `codex` and `opencode` resolve the executable at invocation
+time, using that shell's current cwd, environment and PATH (including relative
+entries). Zsh uses a private startup overlay; Bash imports forwarding functions
+then execs a real login shell. User startup/configuration files are never edited.
+Other shells use a best-effort PATH prefix which startup scripts can replace.
+
+Bare interactive invocations and known continue/resume forms load the same
+native adapters as managed tabs. Unknown flags, machine modes, subcommands,
+explicit configuration overrides and unsupported versions pass through without
+injection. Absolute executable calls, overriding aliases/functions, `sudo` and
+replacement PATHs can bypass loading; the read-only foreground observer remains
+the fallback. These cases never claim native readiness or session names.
+
+Each accepted foreground invocation gets a private authenticated endpoint,
+codec and service generation, retained by the daemon while its authenticated
+PID/start identity survives. Background jobs continue draining their own
+observations without replaying them into a new generation when resumed. If a
+launcher forks and exits, unwitnessed descendants fall back to process-only
+identity; numeric process-group existence cannot inherit the old endpoint. There are at most eight
+native jobs per shell, sixteen pending hook connections per job, an 8192-byte
+hook limit and an absolute 250 ms incomplete-frame deadline; ingress never
+blocks the PTY worker. Capacity/setup/version failures leave the CLI usable with
+process-only coverage. Native session metadata does not convert the ordinary
+shell leaf into a durable managed-agent restore record.
 
 ## Startup budget
 

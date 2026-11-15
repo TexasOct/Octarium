@@ -78,7 +78,13 @@ impl Pane {
         match &item {
             PaneItem::Session(key) => self.state.select_session(key.clone()),
             PaneItem::File(file) => self.state.select_file(file.clone()),
-            PaneItem::Terminal(_) => self.open(item),
+            PaneItem::Terminal(request) => {
+                if let Some(next) = self.plan_navigation(item.clone()) {
+                    self.publish_navigation(next);
+                    self.launch_idle_terminal(*request);
+                    self.state.request_terminal_focus(*request);
+                }
+            }
         }
     }
     #[cfg(test)]
@@ -127,8 +133,9 @@ impl Pane {
             return;
         };
         self.publish_navigation(next);
-        // Only explicit New submits Launch. Restore, reveal and native mounts
-        // continue to observe the retained controller without starting a process.
+        self.state.request_terminal_focus(binding.request);
+        // Only explicit New/Idle-tab selection submits Launch. Restoration and
+        // native mounts continue observing without starting a process.
         if let Err(error) =
             binding
                 .controller
@@ -137,15 +144,48 @@ impl Pane {
             self.state.model.update(|m| m.error = Some(error));
         }
     }
+    fn launch_idle_terminal(&self, request: u64) {
+        use octarium_ui_terminal::{controller::TerminalState, view::TerminalTabState};
+        if let Some(binding) = self
+            .state
+            .connection
+            .as_ref()
+            .and_then(|c| c.retained_terminal(request))
+        {
+            if binding
+                .controller
+                .latest()
+                .is_some_and(|view| view.state == TerminalState::Idle)
+                && let Err(error) =
+                    binding
+                        .controller
+                        .launch(binding.request, binding.scope, binding.opener)
+            {
+                self.state.model.update(|m| m.error = Some(error));
+            }
+        } else if let Some(projection) = self
+            .state
+            .terminal_projection
+            .with_untracked(|p| p.get(&request).cloned())
+            && projection.state.get_untracked() == TerminalTabState::NotStarted
+            && projection.actions.can_launch.get_untracked()
+        {
+            (projection.actions.launch)();
+        }
+    }
     fn terminal_creation_ready(&self, connection: &crate::nsh::runtime::Connection) -> bool {
         let model = self.state.model.get_untracked();
-        matches!(model.status, crate::nsh::model::Status::Observing)
+        self.state
+            .topology
+            .with_untracked(|tree| tree.contains(self.state.leaf_id()))
+            && matches!(model.status, crate::nsh::model::Status::Observing)
             && connection.terminal().is_some_and(|binding| {
                 model.selected.as_ref() == Some(binding.scope.workspace())
                     && model.request == binding.authority_request
             })
     }
-    fn open(&self, item: PaneItem) {
+    /// Reconcile retained placement without launching or requesting focus.
+    pub(crate) fn open(&self, item: PaneItem) {
         if let Some(next) = self.plan_navigation(item) {
             self.publish_navigation(next);
         }

@@ -14,6 +14,68 @@ fn run(test: impl FnOnce(ViewState, octarium_api::SessionKey, octarium_api::Sess
 }
 
 #[test]
+fn explicit_terminal_focus_waits_for_registration_then_runs_once() {
+    run(|state, _, selected| {
+        let workspace = selected.workspace;
+        let item = PaneItem::Terminal(42);
+        state.placements.update(|p| {
+            let d = p
+                .destinations
+                .entry((workspace.clone(), state.leaf_id()))
+                .or_default();
+            d.items.push(item.clone());
+            d.selected = Some(item.clone());
+        });
+        state.session_surface.set(false);
+        state.request_terminal_focus(42);
+        state.try_terminal_focus(41, true);
+        assert!(state.terminal_focus_request.get_untracked().is_some());
+        state.try_terminal_focus(42, true);
+        assert!(state.terminal_focus_request.get_untracked().is_some());
+        let calls = Rc::new(Cell::new(0));
+        let count = calls.clone();
+        let observed = state.clone();
+        let w = workspace.clone();
+        let i = item.clone();
+        state.register_content_focus(
+            workspace,
+            item,
+            FocusTarget::Terminal,
+            Rc::new(move || {
+                count.set(count.get() + 1);
+                observed.observe_content_focus(&w, &i, FocusTarget::Terminal);
+            }),
+        );
+        state.try_terminal_focus(42, true);
+        assert!(state.terminal_focus_request.get_untracked().is_none());
+        state.try_terminal_focus(42, true);
+        assert_eq!(calls.get(), 1);
+        state.request_terminal_focus(42);
+        state.terminal_focus_blocked.set(true);
+        state.try_terminal_focus(42, true);
+        assert!(state.terminal_focus_request.get_untracked().is_none());
+        state.request_terminal_focus(42);
+        assert!(state.terminal_focus_request.get_untracked().is_none());
+        state.terminal_focus_blocked.set(false);
+        state.request_terminal_focus(42);
+        state.active().activate();
+        assert!(
+            state.terminal_focus_request.get_untracked().is_none(),
+            "subsequent navigation cancels intent"
+        );
+        state.request_terminal_focus(42);
+        state.model.update(|m| m.request += 1);
+        state.try_terminal_focus(42, true);
+        assert!(state.terminal_focus_request.get_untracked().is_none());
+        assert_eq!(calls.get(), 1);
+        state.request_terminal_focus(42);
+        state.try_terminal_focus(42, false);
+        assert!(state.terminal_focus_request.get_untracked().is_none());
+        assert_eq!(calls.get(), 1);
+    });
+}
+
+#[test]
 fn replaced_registration_survives_old_owner_cleanup() {
     run(|state, _, selected| {
         let first = state.clone();

@@ -13,8 +13,8 @@ fn terminal_control_keys_are_not_application_actions() {
         (Key::Backspace, none, b"\x7f"),
         (Key::Tab, shift, b"\x1b[Z"),
         (Key::Left, control, b"\x1b[1;5D"),
-        (Key::Function(1), control, b"\x1bOP"),
-        (Key::Function(12), shift, b"\x1b[24~"),
+        (Key::Function(1), control, b"\x1b[1;5P"),
+        (Key::Function(12), shift, b"\x1b[24;2~"),
         (
             Key::Text("c"),
             Modifiers::new(false, true, true, false),

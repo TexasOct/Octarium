@@ -16,13 +16,16 @@ use tempfile::TempDir;
 mod adapter;
 mod codec;
 mod hooks;
+mod inbox;
 mod names;
 #[cfg(test)]
 mod node_tests;
 mod restore;
+mod shell;
 
 pub use adapter::TerminalAgentResume;
 pub use hooks::run_hook_helper;
+pub use shell::{ObservedShellAgent, ShellIntegration, run_shell_helper};
 
 /// Cold CLI launchers can need several seconds before answering `--version`.
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -312,19 +315,30 @@ fn probe_version(
     directory: &Path,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<String, String> {
+    probe_version_with_group(executable, directory, cancelled, true)
+}
+
+fn probe_version_with_group(
+    executable: &Path,
+    directory: &Path,
+    cancelled: &dyn Fn() -> bool,
+    own_group: bool,
+) -> Result<String, String> {
     use std::os::unix::process::CommandExt as _;
     check_cancelled(cancelled)?;
     let path = directory.join("version");
     let output = fs::File::create(&path).map_err(|e| e.to_string())?;
-    let mut child = Command::new(executable)
+    let mut command = Command::new(executable);
+    command
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(output)
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    wait_for_version_probe_cancellable(&mut child, VERSION_PROBE_TIMEOUT, cancelled, true)?;
+        .stderr(Stdio::null());
+    if own_group {
+        command.process_group(0);
+    }
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    wait_for_version_probe_cancellable(&mut child, VERSION_PROBE_TIMEOUT, cancelled, own_group)?;
     let mut version = String::new();
     fs::File::open(path)
         .map_err(|e| e.to_string())?

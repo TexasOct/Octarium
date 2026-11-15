@@ -209,6 +209,7 @@ struct Fixture {
     texts: HashMap<NodeId, String>,
     stroke: Option<Value>,
     geometry_confirmed: bool,
+    frame_notice: Option<Value>,
     id: Option<NodeId>,
     controller: TerminalController,
     lane: Arc<Lane>,
@@ -256,6 +257,7 @@ impl Fixture {
             texts: HashMap::new(),
             stroke: None,
             geometry_confirmed: false,
+            frame_notice: None,
             id: None,
             controller,
             lane,
@@ -286,6 +288,9 @@ impl Fixture {
                                 self.stroke = value.clone();
                             }
                             self.host.set_prop(&name, value.as_ref());
+                            if name.as_ref() == "frame" {
+                                self.frame_notice = value;
+                            }
                         }
                     }
                     _ => {}
@@ -378,13 +383,20 @@ impl Fixture {
         );
     }
     fn left_key(&self, flags: NSEventModifierFlags) {
-        let character = NSString::from_str("\u{f702}");
+        self.key(123, "\u{f702}", flags, false);
+    }
+    fn key(&self, code: u16, text: &str, flags: NSEventModifierFlags, through_window: bool) {
+        let character = NSString::from_str(text);
         let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
             NSEventType::KeyDown, NSPoint::new(0., 0.), flags, 1.,
             self.grid.window().map_or(0, |w| w.windowNumber()), None,
-            &character, &character, false, 123).unwrap();
-        unsafe {
-            let _: () = msg_send![&*self.grid, keyDown: &*event];
+            &character, &character, false, code).unwrap();
+        if through_window {
+            self.grid.window().unwrap().sendEvent(&event);
+        } else {
+            unsafe {
+                let _: () = msg_send![&*self.grid, keyDown: &*event];
+            }
         }
     }
     fn mouse(&self, kind: NSEventType, x: f64, y: f64, flags: NSEventModifierFlags) {
@@ -843,6 +855,63 @@ fn queue_pressure(mtm: MainThreadMarker, burst: usize, ordinary_limit: usize) {
     );
 }
 
+fn navigation(mtm: MainThreadMarker) {
+    let mut f = Fixture::new();
+    let windows = Windows::new(&f.grid, mtm);
+    f.ready();
+    f.host.command("restoreFocus", &Value::Null);
+    assert!(
+        windows
+            .terminal
+            .firstResponder()
+            .is_some_and(|responder| std::ptr::eq(
+                responder.as_ref() as *const nsh_platform_macos::objc2_app_kit::NSResponder,
+                f.grid.as_ref() as *const NSView
+                    as *const nsh_platform_macos::objc2_app_kit::NSResponder
+            ))
+    );
+    let none = NSEventModifierFlags::empty();
+    let cases: &[(u16, &str, NSEventModifierFlags, &[u8])] = &[
+        (48, "\t", none, b"\t"),
+        (48, "\t", NSEventModifierFlags::Shift, b"\x1b[Z"),
+        (126, "\u{f700}", none, b"\x1b[A"),
+        (125, "\u{f701}", none, b"\x1b[B"),
+        (124, "\u{f703}", none, b"\x1b[C"),
+        (123, "\u{f702}", NSEventModifierFlags::Control, b"\x1b[1;5D"),
+        (117, "\u{f728}", NSEventModifierFlags::Shift, b"\x1b[3;2~"),
+        (122, "\u{f704}", NSEventModifierFlags::Control, b"\x1b[1;5P"),
+    ];
+    for (index, &(code, text, flags, expected)) in cases.iter().enumerate() {
+        f.key(code, text, flags, true);
+        f.until(|f| f.lane.writes.lock().unwrap().len() == index + 1);
+        assert_eq!(f.lane.writes.lock().unwrap()[index], expected);
+    }
+    f.lane.output.lock().unwrap().extend_from_slice(b"\x1b[?1h");
+    f.until(|f| {
+        f.controller.latest().is_some_and(|v| {
+            v.frame.as_ref().is_some_and(|frame| {
+                frame
+                    .mode()
+                    .contains(alacritty_terminal::term::TermMode::APP_CURSOR)
+            })
+        })
+    });
+    let sequence = f.controller.latest().unwrap().sequence;
+    f.until(|f| {
+        f.frame_notice.as_ref().is_some_and(|notice| {
+            notice["sequence"]
+                .as_u64()
+                .is_some_and(|value| value >= sequence)
+        })
+    });
+    f.key(126, "\u{f700}", none, true);
+    f.until(|f| f.lane.writes.lock().unwrap().len() == cases.len() + 1);
+    assert_eq!(f.lane.writes.lock().unwrap().last().unwrap(), b"\x1bOA");
+    println!(
+        "navigation: restoreFocus -> NSWindow.sendEvent -> native responder -> PTY; Tab/backtab/arrows/modifiers/application cursor OK"
+    );
+}
+
 pub fn run() {
     let mtm = MainThreadMarker::new().expect("harness=false process main thread");
     // The workspace handoff command forwards this libtest argument to every
@@ -859,6 +928,7 @@ pub fn run() {
     match scenario.as_deref() {
         None => {
             baseline(mtm);
+            navigation(mtm);
             release_reserve(mtm, false, true);
             release_reserve(mtm, true, true);
         }
@@ -868,6 +938,7 @@ pub fn run() {
             queue_pressure(mtm, 256, 63);
         }
         Some("baseline") => baseline(mtm),
+        Some("navigation") => navigation(mtm),
         Some("release-reserve") => release_reserve(mtm, false, false),
         Some("release-reserve-failure") => release_reserve(mtm, true, false),
         Some(other) => panic!("unknown fixture scenario: {other}"),

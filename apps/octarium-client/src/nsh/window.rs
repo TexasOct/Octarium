@@ -115,6 +115,9 @@ pub(crate) struct ViewState {
     /// Retained focus-return targets; populated once by each flat pane card.
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,
     pub(crate) content_focus: focus::Registry,
+    pub(crate) terminal_focus_blocked: Signal<bool>,
+    pub(crate) terminal_focus_request:
+        Signal<Option<(octarium_api::WorkspaceKey, u64, u64, std::time::Instant)>>,
     pub(crate) focused_content: Signal<
         Option<(
             octarium_api::WorkspaceKey,

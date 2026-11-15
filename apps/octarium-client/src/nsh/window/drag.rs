@@ -477,6 +477,11 @@ impl ViewState {
             self.placements.set(placements);
             self.topology.set(topology);
         });
+        if matches!(item, PaneItem::Terminal(_)) {
+            // An explicit move/split reveals the destination just like a tab
+            // activation. It is not a passive layout restoration.
+            Pane::new(&destination).select(item.clone());
+        }
         Some(next)
     }
 }

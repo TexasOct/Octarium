@@ -83,9 +83,14 @@ production composition entrypoints.
   run; a confirmed foreground departure settles it without inventing an exit
   code. PID/start-time/product changes fence replacements. Incomplete, foreign
   or ambiguous process samples are not evidence of exit. This read-only observer
-  does not install hooks, parse screen text or discover native session metadata.
-  Process-only runs retain Unknown work/turn and Disconnected native coverage;
-  managed launches continue to use their configured native adapters. Binary
+  does not parse screen text or invent native session metadata. Ordinary PTYs
+  also prepare private invocation wrappers through `terminal-agents::ShellIntegration`:
+  supported interactive commands dynamically load native adapters into that
+  same shell, with per-job endpoints/generations and bounded nonblocking ingress.
+  Stopped/background jobs retain their observer until physical settlement.
+  Bypassed, unsupported or explicitly configured commands retain process-only
+  Unknown work/turn and Disconnected coverage. See the
+  [dynamic-loading boundary](../../crates/terminal-agents/README.md#ordinary-shell-dynamic-loading). Binary
   OutputMetadata carries changed snapshots, including after OutputEnd; diagnostic
   `pty.read` also carries the latest snapshot.
 - Git operations use daemon-validated workspace roots, captured controller

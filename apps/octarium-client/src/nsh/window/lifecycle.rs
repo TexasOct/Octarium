@@ -117,6 +117,8 @@ impl ViewState {
             close_decisions: signal(Vec::new()),
             leaf_focus: signal(std::collections::HashMap::new()),
             content_focus: Default::default(),
+            terminal_focus_blocked: signal(false),
+            terminal_focus_request: signal(None),
             focused_content: signal(None),
             layout_checkpoint: Default::default(),
             leaf_owner,

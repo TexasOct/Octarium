@@ -624,6 +624,13 @@ fn run(
     } else {
         None
     };
+    let integration = if prepared.is_none() {
+        std::env::current_exe()
+            .ok()
+            .and_then(|helper| octarium_terminal_agents::ShellIntegration::prepare(&helper).ok())
+    } else {
+        None
+    };
     let mut foreground_observer = if prepared.is_none() {
         let id = terminal
             .identity
@@ -661,8 +668,21 @@ fn run(
         }
         command
     } else {
-        let mut command = CommandBuilder::new(shell);
-        command.arg("-l");
+        let mut command = CommandBuilder::new(&shell);
+        match integration
+            .as_ref()
+            .and_then(|i| i.configure(std::path::Path::new(&shell)).ok())
+        {
+            Some((arguments, environment)) => {
+                command.args(arguments);
+                for (name, value) in environment {
+                    command.env(name, value);
+                }
+            }
+            None => {
+                command.arg("-l");
+            }
+        }
         command
     };
     command.cwd(root);
@@ -720,7 +740,7 @@ fn run(
         if !terminal.closing.load(Ordering::Acquire)
             && let Some(observer) = &mut foreground_observer
         {
-            observer.poll(terminal, process, child.foreground);
+            observer.poll(terminal, process, child.foreground, integration.as_ref());
         }
         if terminal.closing.load(Ordering::Acquire) && stopping.is_none() {
             stopping = Some(Instant::now());

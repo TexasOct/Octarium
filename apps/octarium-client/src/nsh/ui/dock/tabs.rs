@@ -165,6 +165,8 @@ pub(crate) fn tabs(
     });
     let create = state.clone();
     let create_pane = pane.clone();
+    let direct_terminal = pane.clone();
+    let direct_state = state.clone();
     let options_state = state.clone();
     let options = pane.clone();
 
@@ -292,6 +294,14 @@ pub(crate) fn tabs(
                     )),
             ),
         )
+        .child(
+            style::icon_action("terminal")
+                .accessibility_label(move || Some(tr(copy, MessageId::ShellOpenTerminal).into()))
+                .disabled(move || {
+                    direct_state.navigation_blocked() || model.with(|m| m.selected.is_none())
+                })
+                .on_press(move || direct_terminal.open_terminal()),
+        )
         .child(menu::panel_menu(
             "plus",
             move || tr(copy, MessageId::ShellAddTab),
@@ -395,8 +405,11 @@ fn options_menu(
                             && terminal_projection
                                 .with_untracked(|current| current.contains_key(&request))
                         {
-                            pane.select(PaneItem::Terminal(request));
-                            action();
+                            if let Some(next) = pane.plan_navigation(PaneItem::Terminal(request)) {
+                                pane.publish_navigation(next);
+                                origin.request_terminal_focus(request);
+                                action();
+                            }
                         }
                     })
                     .into_element(),

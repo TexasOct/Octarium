@@ -801,7 +801,7 @@ impl ViewState {
                     });
                     if !placed {
                         let active = self.topology.with_untracked(|tree| tree.active);
-                        Pane::new(&owner).select(PaneItem::Terminal(request));
+                        Pane::new(&owner).open(PaneItem::Terminal(request));
                         self.topology.update(|tree| tree.active = active);
                     }
                 }

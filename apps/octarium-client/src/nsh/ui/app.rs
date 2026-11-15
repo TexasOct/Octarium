@@ -119,6 +119,22 @@ pub fn App() -> impl IntoElement {
         copy.with(|i18n| i18n.borrow_mut().tr(id, &args))
     }));
     let settings_open = settings.is_open();
+    let focus_state = state.clone();
+    let focus_layout = layout.clone();
+    effect(move || {
+        let blocked = settings_open.get()
+            || focus_layout.focus_overlay_open()
+            || focus_state
+                .closes
+                .with(|q| q.unavailable || !q.requests.is_empty())
+            || focus_state
+                .terminal_projection
+                .with(|p| p.values().any(|p| p.actions.confirmation_open.get()));
+        focus_state.terminal_focus_blocked.set(blocked);
+        if blocked {
+            focus_state.terminal_focus_request.set(None);
+        }
+    });
     let close_state = state.clone();
     effect(move || {
         if !settings_open.get()

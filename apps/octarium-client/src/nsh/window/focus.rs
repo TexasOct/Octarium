@@ -16,6 +16,70 @@ mod tests;
 pub(crate) type Restore = Rc<dyn Fn()>;
 pub(crate) type Registry = Rc<RefCell<Vec<(WorkspaceKey, PaneItem, FocusTarget, Restore)>>>;
 impl ViewState {
+    /// An explicit terminal command may hand focus to its native host once.
+    /// Mount/restore/visibility changes alone never create this intent.
+    pub(crate) fn request_terminal_focus(&self, request: u64) {
+        if self.terminal_focus_blocked.get_untracked() {
+            return;
+        }
+        if let Some(workspace) = self.model.with_untracked(|m| m.selected.clone()) {
+            // A previous acknowledgement is not proof the new dispatch reached
+            // a live native responder (it may have unmounted meanwhile).
+            self.focused_content.set(None);
+            self.terminal_focus_request.set(Some((
+                workspace,
+                request,
+                self.model.with_untracked(|m| m.request),
+                std::time::Instant::now(),
+            )));
+        }
+    }
+
+    pub(crate) fn try_terminal_focus(&self, request: u64, visible: bool) {
+        let Some((workspace, target, authority, at)) = self.terminal_focus_request.get_untracked()
+        else {
+            return;
+        };
+        if target != request {
+            return;
+        }
+        let current = self
+            .model
+            .with_untracked(|m| m.selected.as_ref() == Some(&workspace) && m.request == authority);
+        if !current
+            || !visible
+            || self.terminal_focus_blocked.get_untracked()
+            || self.navigation_blocked()
+            || self
+                .closes
+                .with_untracked(|q| q.unavailable || !q.requests.is_empty())
+            || at.elapsed() > std::time::Duration::from_secs(3)
+        {
+            self.terminal_focus_request.set(None);
+            return;
+        }
+        let leaf = self.placements.with_untracked(|p| {
+            p.destinations.iter().find_map(|((w, leaf), d)| {
+                (w == &workspace && d.selected == Some(PaneItem::Terminal(request)))
+                    .then_some(*leaf)
+            })
+        });
+        if let Some(leaf) = leaf.filter(|leaf| {
+            self.topology
+                .with_untracked(|tree| tree.contains(*leaf) && tree.active == *leaf)
+        }) {
+            let focus = LayoutFocus {
+                leaf: leaf.0 as u32,
+                target: FocusTarget::Terminal,
+            };
+            if self.restore_content_focus(&workspace, &focus) {
+                self.terminal_focus_request.set(None);
+            }
+        } else {
+            self.terminal_focus_request.set(None);
+        }
+    }
+
     pub(crate) fn register_content_focus(
         &self,
         workspace: WorkspaceKey,

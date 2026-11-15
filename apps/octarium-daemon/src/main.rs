@@ -33,7 +33,7 @@ use octarium_transport::{Transport, TransportError, UnixAcceptor, accept_first_f
 
 fn main() -> Result<()> {
     // Native agent hooks run the daemon executable, never a UI entrypoint.
-    if octarium_terminal_agents::run_hook_helper() {
+    if octarium_terminal_agents::run_hook_helper() || octarium_terminal_agents::run_shell_helper() {
         return Ok(());
     }
     let path = listen_path()?;
