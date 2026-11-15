@@ -879,10 +879,9 @@ fn queue_pressure(mtm: MainThreadMarker, burst: usize, ordinary_limit: usize) {
         .texts
         .values()
         .any(|text| text == "Terminal input queue is full. Input was not sent.");
-    assert_eq!(
-        retained_error,
-        refusals > 0,
-        "current presentation retains admission error text even after successful new input"
+    assert!(
+        !retained_error,
+        "recovered admission must clear the old queue-full notice without replay"
     );
     println!(
         "queue-pressure: ordinary_limit={ordinary_limit}, burst={burst}, same_cell_native_motions={motions}, queue_full_render_evaluations={refusals}, key_during_wait_reached={reached}, key_after_drain_reached=true, old_error_text_after_drain={retained_error}"

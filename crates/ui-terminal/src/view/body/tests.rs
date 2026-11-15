@@ -559,6 +559,71 @@ fn running_leaf() -> (TerminalLeaf, Arc<CloseGate>) {
     (leaf, gate)
 }
 #[test]
+fn alternate_scroll_batches_encoded_arrows_in_one_original_write() {
+    use alacritty_terminal::term::TermMode;
+
+    use super::super::protocol::{Command, Event};
+    use crate::input_protocol::{self, Key, Modifiers};
+
+    let (leaf, gate) = running_leaf();
+    *gate.output.lock().unwrap() = b"\x1b[?1049h\x1b[?1007h\x1b[?1h".to_vec();
+    let host = host::Host::start(leaf.controller.clone()).unwrap();
+    let _cleanup = host.stop_guard();
+    let expected_mode = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL | TermMode::APP_CURSOR;
+    let mut frame = None;
+    wait_for(|| {
+        if let Some(update) = host.poll() {
+            assert!(update.failure.is_none());
+            if let Some(notice) = update.frame {
+                frame = super::super::mailbox::resolve(notice);
+            }
+        }
+        frame
+            .as_ref()
+            .is_some_and(|f| TermMode::from_bits_retain(f.mode).contains(expected_mode))
+    });
+    let frame = frame.unwrap();
+    for (sequence, delta, key) in [(1, 20.0, Key::Up), (2, -20.0, Key::Down)] {
+        host.submit(Event {
+            mount: frame.mount,
+            generation: frame.generation,
+            sequence,
+            stroke_revision: 0,
+            command: Command::Wheel {
+                column: 0,
+                row: 0,
+                dx: 0.0,
+                dy: delta,
+                shift: false,
+                alt: false,
+                control: false,
+            },
+        })
+        .unwrap();
+        let expected = input_protocol::encode_key(
+            TermMode::from_bits_retain(frame.mode),
+            key,
+            Modifiers::new(false, false, false, false),
+            None,
+        )
+        .unwrap()
+        .repeat(20);
+        wait_for(|| {
+            gate.writes
+                .lock()
+                .unwrap()
+                .iter()
+                .map(Vec::len)
+                .sum::<usize>()
+                >= expected.len()
+        });
+        assert_eq!(*gate.writes.lock().unwrap(), vec![expected]);
+        gate.writes.lock().unwrap().clear();
+    }
+    leaf.controller.dispose();
+}
+
+#[test]
 fn large_input_is_chunked_in_order_and_only_real_write_errors_pause_input() {
     use alacritty_terminal::term::TermMode;
 
@@ -1042,7 +1107,33 @@ fn deliver_close_update(
         close_receipt: receipt,
         failure: None,
         can_resume: false,
+        admission_ready: true,
     });
+}
+
+#[test]
+fn recovered_admission_clears_rejection_but_never_acknowledges_io_failure() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    {
+        let (owner, observed) = create_root(|| Observation::new(None, true, None, None));
+        observed.failure.set(Some(
+            "Terminal input queue is full. Input was not sent.".into(),
+        ));
+        deliver_close_update(&observed, None, None);
+        assert_eq!(observed.failure.get(), None);
+        observed
+            .failure
+            .set(Some("original write outcome is unknown".into()));
+        observed.failure_id.set(Some(7));
+        deliver_close_update(&observed, None, None);
+        assert_eq!(
+            observed.failure.get().as_deref(),
+            Some("original write outcome is unknown")
+        );
+        assert_eq!(observed.failure_id.get(), Some(7));
+        owner.dispose();
+    }
 }
 
 fn deliver_controller_close(observed: &Observation, controller: &TerminalController) {

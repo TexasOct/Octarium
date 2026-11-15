@@ -10,7 +10,7 @@ use std::{
     cell::Cell,
     rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender, TrySendError},
     },
@@ -95,6 +95,9 @@ struct Meta {
     custody_ready: bool,
     /// Commands waiting for the serial worker (not the operation in flight).
     queued: usize,
+    /// Only the still-queued tail may absorb compatible wheel deltas. The
+    /// worker withdraws it under this lock before executing the original IO.
+    wheel_tail: Option<(Weak<Mutex<Event>>, u32)>,
     source: (u64, u64),
     stroke: Option<protocol::StrokeReset>,
     native_stroke_ack: u64,
@@ -142,11 +145,13 @@ pub(super) struct Update {
     pub(super) close_receipt: Option<TerminalReceipt>,
     pub(super) failure: Option<(u64, String)>,
     pub(super) can_resume: bool,
+    /// Ordinary admission has recovered; does not acknowledge an IO failure.
+    pub(super) admission_ready: bool,
 }
 
 struct Admitted {
     epoch: u64,
-    event: Event,
+    event: Arc<Mutex<Event>>,
 }
 
 /// Retained observation for one native mount. Dropping it releases this view
@@ -282,26 +287,32 @@ impl Host {
                             if stop.load(Ordering::Acquire) {
                                 break;
                             }
-                            if matches!(&admitted.event.command, Command::Dispose) {
-                                // This view only withdraws its own mount; it never
-                                // retires the App-owned controller.
+                            let (event, cancelled) = {
+                                let mut meta = admission_meta.lock_or_recover();
+                                meta.queued -= 1;
+                                if meta.wheel_tail.as_ref().is_some_and(|(tail, _)| {
+                                    tail.ptr_eq(&Arc::downgrade(&admitted.event))
+                                }) {
+                                    meta.wheel_tail = None;
+                                }
+                                let event = admitted.event.lock_or_recover().clone();
+                                admission.refresh_remote();
+                                meta.settle_stroke(&mut admission);
+                                let cancelled = admitted.epoch <= meta.cancel_through
+                                    || event.stroke_revision != meta.stroke_revision();
+                                (event, cancelled)
+                            };
+                            if matches!(&event.command, Command::Dispose) {
+                                // Detach the view only, never the retained PTY.
                                 stop.store(true, Ordering::Release);
                                 break;
                             }
-                            let cancelled = {
-                                let mut meta = admission_meta.lock_or_recover();
-                                meta.queued -= 1;
-                                admission.refresh_remote();
-                                meta.settle_stroke(&mut admission);
-                                admitted.epoch <= meta.cancel_through
-                                    || admitted.event.stroke_revision != meta.stroke_revision()
-                            };
                             if cancelled {
-                                if matches!(admitted.event.command, Command::Resize { .. }) {
+                                if matches!(event.command, Command::Resize { .. }) {
                                     admission_meta
                                         .lock_or_recover()
                                         .geometry_result(
-                                            &admitted.event,
+                                            &event,
                                             GeometryState::NotAdmitted,
                                         );
                                 }
@@ -312,14 +323,13 @@ impl Host {
                             );
                             let id = OperationId {
                                 mount,
-                                generation: admitted.event.generation,
+                                generation: event.generation,
                                 epoch: admitted.epoch,
-                                sequence: admitted.event.sequence,
+                                sequence: event.sequence,
                             };
                             // Exactly one source operation in flight. No metadata or
                             // output lock is held while waiting on its original IO.
-                            let resize = matches!(admitted.event.command, Command::Resize { .. });
-                            let event = admitted.event;
+                            let resize = matches!(event.command, Command::Resize { .. });
                             let result =
                                 apply(&controller, &mut admission, event.clone(), mode, id);
                             if resize {
@@ -477,6 +487,8 @@ impl Host {
         if !event.validate() {
             return Err("Malformed terminal command was not sent".into());
         }
+        // Keep output -> metadata lock ordering, including failure publication.
+        let mode = self.output.lock_or_recover().mode;
         let mut meta = self.meta.lock_or_recover();
         let resize = matches!(event.command, Command::Resize { .. });
         if event.stroke_revision != meta.stroke_revision() {
@@ -506,6 +518,14 @@ impl Host {
                 "Terminal input is paused by failure {token}. Resume is required."
             ));
         }
+        if let Some((tail, tail_mode)) = &meta.wheel_tail
+            && *tail_mode == mode
+            && let Some(tail) = tail.upgrade()
+            && merge_wheel(&mut tail.lock_or_recover(), &event)
+        {
+            self.sequence.set(event.sequence);
+            return Ok(());
+        }
         let Some(next) = meta.next_epoch.checked_add(1) else {
             return Err("Terminal admission epochs are exhausted".into());
         };
@@ -524,9 +544,15 @@ impl Host {
         }
         let sequence = event.sequence;
         let source = event.clone();
-        match self.sender.try_send(Admitted { epoch: next, event }) {
+        let event = Arc::new(Mutex::new(event));
+        match self.sender.try_send(Admitted {
+            epoch: next,
+            event: event.clone(),
+        }) {
             Ok(()) => {
                 meta.queued += 1;
+                meta.wheel_tail = matches!(source.command, Command::Wheel { .. })
+                    .then(|| (Arc::downgrade(&event), mode));
                 if resize {
                     meta.geometry_set(&source, GeometryState::InFlight);
                 }
@@ -583,18 +609,28 @@ impl Host {
         if let Some(failure) = &output.failure {
             output.observed = failure.id;
         }
-        let (stroke, can_resume) = self.meta.try_lock().ok().map_or((None, false), |meta| {
-            let can_resume = output.failure.as_ref().is_some_and(|failure| {
-                output.observed == failure.id
-                    && meta.paused == Some(failure.token)
-                    && meta.stroke.as_ref().is_some_and(|reset| {
-                        reset.worker_ready
-                            && reset.revision == meta.native_stroke_ack
-                            && reset.remote == protocol::RemoteStroke::Released
-                    })
-            });
-            (meta.stroke.clone(), can_resume)
-        });
+        let (stroke, can_resume, admission_ready) =
+            self.meta
+                .try_lock()
+                .ok()
+                .map_or((None, false, false), |meta| {
+                    let can_resume = output.failure.as_ref().is_some_and(|failure| {
+                        output.observed == failure.id
+                            && meta.paused == Some(failure.token)
+                            && meta.stroke.as_ref().is_some_and(|reset| {
+                                reset.worker_ready
+                                    && reset.revision == meta.native_stroke_ack
+                                    && reset.remote == protocol::RemoteStroke::Released
+                            })
+                    });
+                    (
+                        meta.stroke.clone(),
+                        can_resume,
+                        meta.custody_ready
+                            && meta.paused.is_none()
+                            && meta.queued < COMMAND_QUEUE - 1,
+                    )
+                });
         let mut failure = output
             .failure
             .as_ref()
@@ -618,6 +654,7 @@ impl Host {
             close_receipt: output.close_receipt.take(),
             failure,
             can_resume,
+            admission_ready,
         })
     }
 
@@ -771,6 +808,53 @@ impl Drop for Host {
         // Owner cleanup gates display synchronously. A late Rc drop from a
         // retired native callback must not hide a newly mounted observation.
         self.stopped.store(true, Ordering::Release);
+    }
+}
+
+/// Combine only adjacent wheel turns with identical routing facts. Bound the
+/// total to one normal wheel turn; reversals and input/mode boundaries stay FIFO.
+/// Never touch an operation the worker has already taken (original IO custody).
+fn merge_wheel(tail: &mut Event, next: &Event) -> bool {
+    if (tail.mount, tail.generation, tail.stroke_revision)
+        != (next.mount, next.generation, next.stroke_revision)
+    {
+        return false;
+    }
+    match (&mut tail.command, &next.command) {
+        (
+            Command::Wheel {
+                column,
+                row,
+                dx,
+                dy,
+                shift,
+                alt,
+                control,
+            },
+            Command::Wheel {
+                column: nc,
+                row: nr,
+                dx: nx,
+                dy: ny,
+                shift: ns,
+                alt: na,
+                control: nt,
+            },
+        ) if (*column, *row, *shift, *alt, *control) == (*nc, *nr, *ns, *na, *nt) => {
+            let compatible = |a: f64, b: f64| {
+                (a == 0.0 || b == 0.0 || a.signum() == b.signum())
+                    && a.abs() <= f64::from(WHEEL_STEPS)
+                    && b.abs() <= f64::from(WHEEL_STEPS)
+                    && (a + b).abs() <= f64::from(WHEEL_STEPS)
+            };
+            if !compatible(*dx, *nx) || !compatible(*dy, *ny) {
+                return false;
+            }
+            *dx += nx;
+            *dy += ny;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -1004,15 +1088,17 @@ fn wheel(
     }
     if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
         // Alternate scroll reuses the terminal's own key encoding, never a guess.
-        let up = steps[1] > 0;
-        let key = if up { Key::Up } else { Key::Down };
-        for _ in 0..steps[1].abs().min(WHEEL_STEPS) {
-            let Some(bytes) = input_protocol::encode_key(mode, key, modifiers, None) else {
-                return Err("Alternate scroll cannot be encoded for this terminal".into());
-            };
-            write(controller, id, bytes)?;
+        let count = steps[1].unsigned_abs().min(WHEEL_STEPS as u32) as usize;
+        if count == 0 {
+            return Ok(());
         }
-        return Ok(());
+        let key = if steps[1] > 0 { Key::Up } else { Key::Down };
+        let Some(bytes) = input_protocol::encode_key(mode, key, modifiers, None) else {
+            return Err("Alternate scroll cannot be encoded for this terminal".into());
+        };
+        // One bounded payload and original receipt, not a synchronous transport
+        // round-trip for every arrow in a high-resolution wheel turn.
+        return write(controller, id, bytes.repeat(count));
     }
     controller
         .scroll(id, steps[1])

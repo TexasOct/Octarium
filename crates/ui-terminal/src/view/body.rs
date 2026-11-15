@@ -523,6 +523,12 @@ impl Observation {
         }
         batch(|| {
             self.can_resume.set(update.can_resume);
+            // Pre-admission rejection sent no bytes. Once the bounded queue
+            // can accept again its old notice is obsolete; exact IO failures
+            // remain pinned until the user acknowledges their failure token.
+            if update.admission_ready && self.failure_id.get().is_none() {
+                self.failure.set(None);
+            }
             self.settle_decision(update.status.as_ref(), update.close_receipt.as_ref());
             if let Some(next) = update.stroke {
                 self.stroke.set(Some(next));
@@ -673,6 +679,7 @@ pub fn terminal_body(
                 )
             })
     });
+    let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
     let shell_composing = leaf.composing;
     let composition_observation = observed.clone();
     let owner = observed.owner;
@@ -681,6 +688,9 @@ pub fn terminal_body(
             let alive = observed.alive.clone();
             let controller = leaf.controller.clone();
             let grid = native(COMPONENT)
+                .prop("occluded", move || {
+                    serde_json::json!(occlusion.is_some_and(|o| o.blocked()))
+                })
                 .element_ref(&native_ref)
                 .prop("theme", move || {
                     let theme = super::presentation::Theme::new(nsh_core::element::dark());
@@ -825,19 +835,63 @@ pub fn terminal_body(
                         })),
                 ),
         );
-    let diagnostics = view()
-        .flex_col()
-        .flex_none()
-        .gap(px(space::XS))
-        .px(px(space::MD))
+    let notify = use_context::<super::TerminalFeedback>();
+    let last = std::cell::RefCell::new(Vec::new());
+    effect({
+        let copy = copy.clone();
+        move || {
+            use octarium_ui_theme::design::FeedbackLevel;
+            let mut messages = Vec::new();
+            if !(external_input_recovery && failure_id.get().is_some())
+                && let Some(error) = failure.get()
+            {
+                messages.push((copy(TerminalPageText::Error(error)), FeedbackLevel::Error));
+            }
+            if let Some(detail) = inline_detail.get() {
+                messages.push((
+                    copy(TerminalPageText::Error(detail)),
+                    FeedbackLevel::Warning,
+                ));
+            }
+            if let Some(reason) = status.get().and_then(|s| s.input_wait) {
+                use crate::controller::PointerClaimError;
+                messages.push((
+                    copy(match reason {
+                        PointerClaimError::OwnedByOtherMount => {
+                            TerminalPageText::WaitingForInputOwner
+                        }
+                        PointerClaimError::PendingOperation => {
+                            TerminalPageText::WaitingForInputOperation
+                        }
+                        PointerClaimError::GenerationChanged => TerminalPageText::StartingDetail,
+                    }),
+                    FeedbackLevel::Info,
+                ));
+            }
+            let mut unique = Vec::new();
+            messages.retain(|message| {
+                if unique.contains(&message.0) {
+                    false
+                } else {
+                    unique.push(message.0.clone());
+                    true
+                }
+            });
+            if let Some(notify) = &notify {
+                for (message, level) in &messages {
+                    if !message.is_empty() && !last.borrow().contains(&(message.clone(), *level)) {
+                        (notify.0)(message.clone(), *level);
+                    }
+                }
+            }
+            *last.borrow_mut() = messages;
+        }
+    });
+    // Standalone embedders without a host recovery toast retain the explicit
+    // Resume action. The production host supplies that action in its toast.
+    let recovery_action = view()
         .style_when(
-            move || {
-                (external_input_recovery || failure_id.get().is_none())
-                    && (failure.get().is_none()
-                        || (external_input_recovery && failure_id.get().is_some()))
-                    && inline_detail.get().is_none()
-                    && status.get().is_none_or(|s| s.input_wait.is_none())
-            },
+            move || external_input_recovery || failure_id.get().is_none(),
             |s| s.hidden(),
         )
         .child(
@@ -876,68 +930,7 @@ pub fn terminal_body(
                             move || copy(TerminalPageText::Resume)
                         })),
                 ),
-        )
-        .child(
-            text({
-                let copy = copy.clone();
-                move || {
-                    failure
-                        .get()
-                        .map_or_else(String::new, |error| copy(TerminalPageText::Error(error)))
-                }
-            })
-            .modern_secondary()
-            .text_color(style::color(ColorRole::Danger))
-            .style_when(
-                move || {
-                    failure.get().is_none()
-                        || (external_input_recovery && failure_id.get().is_some())
-                },
-                |s| s.hidden(),
-            ),
-        )
-        .child(
-            text({
-                let copy = copy.clone();
-                move || {
-                    inline_detail
-                        .get()
-                        .map_or_else(String::new, |error| copy(TerminalPageText::Error(error)))
-                }
-            })
-            .modern_secondary()
-            .text_color(style::color(ColorRole::Danger))
-            .style_when(move || inline_detail.get().is_none(), |s| s.hidden()),
         );
-    let diagnostics = diagnostics.child(
-        text({
-            let copy = copy.clone();
-            move || {
-                status
-                    .get()
-                    .and_then(|s| s.input_wait)
-                    .map_or_else(String::new, |reason| {
-                        use crate::controller::PointerClaimError;
-                        copy(match reason {
-                            PointerClaimError::OwnedByOtherMount => {
-                                TerminalPageText::WaitingForInputOwner
-                            }
-                            PointerClaimError::PendingOperation => {
-                                TerminalPageText::WaitingForInputOperation
-                            }
-                            PointerClaimError::GenerationChanged => {
-                                TerminalPageText::StartingDetail
-                            }
-                        })
-                    })
-            }
-        })
-        .modern_secondary()
-        .style_when(
-            move || status.get().is_none_or(|s| s.input_wait.is_none()),
-            |s| s.hidden(),
-        ),
-    );
     let notice_text = computed({
         let copy = copy.clone();
         move || {
@@ -978,7 +971,7 @@ pub fn terminal_body(
         // An independent body radius would introduce a second top seam.
         .rounded_none()
         .when(!external_confirmation, |s| s.child(confirm))
-        .child(diagnostics)
+        .child(recovery_action)
         .child(
             view()
                 .flex_1()

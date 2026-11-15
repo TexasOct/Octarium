@@ -24,7 +24,7 @@ reset/prelude rules, input encoding, frame capture or the grid protocol.
 | --- | --- |
 | [pty.rs](src/pty.rs) | The one PTY I/O seam: `Pty` (mapped cursor, nonblocking output/wake/parsed credit, split control; legacy read for fixtures) and `PtyOpen` (open a named terminal, attach an id), with `PtyRead`/`PtyStatus` in this crate's terms |
 | [controller.rs](src/controller.rs), [controller/](src/controller/) | `TerminalController`: a parser observer plus an ordered blocking-control worker for event-driven PTYs; explicit launch/attach/close with receipts retained verbatim and fenced by generation; bounded command queue; `TerminalView` publication. `runtime` is the observer (parser, gap reset and fresh prelude, bounded parse turns, replies drained outside the emulator lock, sync deadline/EOF flush, resize adopted only after the remote succeeds, close attempted once); `operation` carries applied-input completions; `pointer` holds remote pointer custody; `wait` is the coalesced wake |
-| [view.rs](src/view.rs), [view/](src/view/) | macOS: the retained terminal leaf (`TerminalLeaf`), header-free body/actions/tab state (`TerminalPageCopy`, `TerminalPageText`), official terminal-agent marks (`agent_icon`), the observation host between controller and grid, the bounded grid protocol and the retained AppKit grid (`register`, `COMPONENT`). Mounting only observes; only explicit Start/Attach/confirmed Close act |
+| [view.rs](src/view.rs), [view/](src/view/) | macOS: the retained terminal leaf (`TerminalLeaf`), header-free body/actions/tab state (`TerminalPageCopy`, `TerminalPageText`), official terminal-agent marks (`agent_icon`), the observation host between controller and grid, the bounded grid protocol and the retained AppKit grid (`register`, `COMPONENT`). Mounting only observes; explicit open/validated restore admits launch once, confirmed Close acts |
 | [input_protocol](src/input_protocol.rs) | Toolkit-neutral key, paste and mouse encoding driven by Alacritty modes |
 | [frame.rs](src/frame.rs) | Owned visible-grid capture from the emulator, consumed after the lock is released |
 | [palette.rs](src/palette.rs) | Emulator default colors and color-request replies |
@@ -197,11 +197,20 @@ FIFO position. It cannot bypass an outstanding IO receipt. Real IO failure still
 cancels queued input and requires the exact native stroke-reset ACK **and** real
 remote `Released` proof before Resume; no release is synthesized or replayed.
 
+Only adjacent, still-queued wheel events with the same mode, native source,
+stroke revision, cell and modifiers may coalesce. Each axis keeps its direction
+and remains bounded to 20 steps per turn; text and other input remain FIFO
+barriers. A dequeued or in-flight event cannot absorb new input. Alternate-screen
+scroll encodes a bounded arrow batch into one write/receipt instead of waiting
+for a transport round-trip per arrow. Pre-admission queue rejection clears once
+admission becomes available again; real IO failures retain their failure token
+and still require explicit Resume. No rejected input is retried.
+
 ```sh
 cargo test -p octarium-ui-terminal --test window_reentry --locked --offline
 # Small RED/GREEN input-only loop, without NSApplication/NSWindow:
 cargo test -p octarium-ui-terminal --test window_reentry --locked --offline -- release-reserve
-# Explicit characterization of ordinary saturation and retained error text:
+# Explicit characterization of ordinary saturation and recovered error text:
 cargo test -p octarium-ui-terminal --test window_reentry --locked --offline -- queue-pressure
 ```
 
@@ -230,16 +239,20 @@ API below. The client owns one
 view. Build `TerminalScope::new(workspace_key, canonical_root, workspace_terminal_id)`
 from an acquired workspace and inject its memory-only `PtyOpener` from
 `apps/octarium-client/src/ipc/pty/terminal.rs`. Register `view::register` with the
-native components before mounting. `attach: Some(daemon_terminal_id)` exposes a
-real explicit Attach action; `None` exposes Start for the named terminal. No fake
-terminal IDs, implicit mount-time launch, restart, reconnect loop or close retry.
+native components before mounting. The client owns direct launch/attach admission;
+`terminal_body` observes the retained controller and no longer exposes a secondary
+Start/Attach action. No fake terminal IDs, implicit mount-time launch, restart,
+reconnect loop or close retry.
 The controller admits only one launch/attach in its lifetime: after failure/end,
 a new observation needs a new controller. Do not recreate it on every render.
 `TerminalLeaf::with_font` accepts the resolved Terminal font reactively.
 
-The NSH client's explicit Terminal toolbar/add action creates, launches and
-requests native input focus in one step. Explicit selection/move of an Idle
-terminal also launches it; passive restore/reconciliation remains inert. Focus
+The NSH client's + menu creates, launches and requests native input focus in one
+step; there is no separate terminal toolbar button. Explicit selection/move of an
+Idle terminal also launches it. Validated dock restoration publishes the exact
+logical terminal owners, then admits each original launch/attach once. Repeated
+restore/reconciliation retains pending, failed or uncertain custody without
+creating a replacement or replaying the operation. Focus
 intent is workspace/authority/selected-active-pane scoped, cancelled by later
 navigation, IME or modal/settings overlays, and consumed only after the native
 responder acknowledges it. It never restarts a Running/ended controller.
@@ -369,7 +382,8 @@ Do not keep a disposed memo in a new tab.
 
 The coarse tab state is not an action guard: `Closing` is exact even when close
 began during launch or after exit; `CloseFailed` maps to `Failed`, never `Exited`
-or `Closed`. Body retains the detailed `TerminalPageText` status. The new
+or `Closed`. Detailed `TerminalPageText` feedback goes through `TerminalFeedback`
+to the toast host, without reserving a body status band. The new
 `Closing` variant is the supervisor-approved minimal §3.4 contract correction;
 R5 must update its exhaustive match/spec, not label it as Running or Starting.
 

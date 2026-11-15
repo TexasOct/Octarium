@@ -29,6 +29,10 @@ pub use body::{
 };
 pub use brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText};
+/// Host-owned notification delivery for lifecycle and non-actionable failures.
+#[derive(Clone)]
+pub struct TerminalFeedback(pub Rc<dyn Fn(String, octarium_ui_theme::design::FeedbackLevel)>);
+
 const COMPOSITION_EVENT: &str = "terminal-composition";
 pub const COMPONENT: &str = "octarium/terminal-grid";
 pub const FRAME_PROP: &str = "frame";

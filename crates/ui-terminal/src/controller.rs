@@ -34,6 +34,8 @@ mod operation;
 mod pointer;
 pub use pointer::{PointerClaimError, PointerEffect, PointerLease, RemotePointer};
 mod runtime;
+#[cfg(test)]
+mod tests;
 mod wait;
 
 use octarium_sync::PoisonExt;
@@ -325,6 +327,25 @@ impl TerminalController {
         })
     }
 
+    /// Admit a logical open/restore once, even before the worker publishes its
+    /// first view. An existing entry (including an uncertain receipt) is retained,
+    /// never retried or replaced.
+    pub fn launch_once(
+        &self,
+        request: u64,
+        scope: TerminalScope,
+        opener: PtyOpener,
+    ) -> Result<(), String> {
+        self.send_entry(
+            Command::Launch {
+                request,
+                scope,
+                opener,
+            },
+            true,
+        )
+    }
+
     /// Refresh the observation of an existing daemon terminal without spawning.
     pub fn attach(
         &self,
@@ -517,12 +538,19 @@ impl TerminalController {
     }
 
     fn send(&self, command: Command) -> Result<(), String> {
+        self.send_entry(command, false)
+    }
+
+    fn send_entry(&self, command: Command, retain_entry: bool) -> Result<(), String> {
         let mut admission = self.inner.admission.lock_or_recover();
         if admission.stopped {
             return Err("Terminal observation is closed".into());
         }
         let entry = matches!(command, Command::Launch { .. } | Command::Attach { .. });
         if entry && admission.entry_used {
+            if retain_entry {
+                return Ok(());
+            }
             // Single-use: the original launch/attach receipt is never overwritten.
             return Err("Terminal controller is single-use; a new controller is required".into());
         }
