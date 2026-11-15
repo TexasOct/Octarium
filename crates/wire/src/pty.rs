@@ -7,6 +7,8 @@ use crate::WireWorkspaceKey;
 
 pub const OPERATION_PTY_OPEN: &str = "pty.open";
 pub const OPERATION_PTY_MAPPING: &str = "pty.mapping";
+/// Resolve a saved logical identity without launch authority.
+pub const OPERATION_PTY_LOOKUP: &str = "pty.lookup";
 pub const OPERATION_PTY_READ: &str = "pty.read";
 pub const OPERATION_PTY_WRITE: &str = "pty.write";
 pub const OPERATION_PTY_RESIZE: &str = "pty.resize";
@@ -62,6 +64,16 @@ pub struct WirePtyOpen {
     pub terminal: Option<String>,
     #[serde(default)]
     pub agent: Option<WirePtyAgent>,
+}
+
+/// Attach-only recovery: a missing live process is NotFound, never a fresh run.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyLookup {
+    pub schema: u32,
+    pub workspace: WireWorkspaceKey,
+    pub terminal: String,
+    pub agent: Option<WirePtyAgentKind>,
 }
 
 /// A daemon-known adapter choice, never peer-supplied executable or flags.

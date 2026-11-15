@@ -81,11 +81,16 @@ impl PtyOpener {
         kind: octarium_api::terminal_agents::TerminalAgentKind,
         restore: Option<&octarium_api::terminal_agents::TerminalAgentRestore>,
     ) -> Result<RemotePty, BackendError> {
-        if restore.is_some_and(|saved| saved.kind() != Some(kind) || saved.locator().is_none()) {
+        if restore.is_some_and(|saved| saved.kind() != Some(kind)) {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "terminal restore requires an exact supported native locator",
             ));
+        }
+        if restore.is_some_and(|saved| saved.locator().is_none()) {
+            // Restoring without a native locator grants attach authority only.
+            // An absent live process remains unavailable; never invoke Fresh.
+            return self.lookup_terminal(terminal, Some(kind.into()));
         }
         RemotePty::open_with(
             self.client.clone(),
@@ -99,6 +104,35 @@ impl PtyOpener {
                 kind: kind.into(),
                 restore: restore.and_then(|s| s.locator().map(str::to_owned)),
             }),
+        )
+    }
+    fn lookup_terminal(
+        &self,
+        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
+        agent: Option<WirePtyAgentKind>,
+    ) -> Result<RemotePty, BackendError> {
+        self.scope
+            .check()
+            .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
+        let mapping: WirePtyMapping = self
+            .client
+            .call(
+                OPERATION_PTY_LOOKUP,
+                serde_json::to_value(WirePtyLookup {
+                    schema: WIRE_SCHEMA_VERSION,
+                    workspace: WireWorkspaceKey::from(&self.workspace),
+                    terminal: terminal.as_str().to_owned(),
+                    agent,
+                })
+                .map_err(encode)?,
+            )
+            .map_err(remote_failed)?;
+        RemotePty::from_mapping(
+            self.client.clone(),
+            self.workspace.clone(),
+            self.service.clone(),
+            self.scope.clone(),
+            mapping,
         )
     }
 }

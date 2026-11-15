@@ -581,6 +581,21 @@ impl ViewState {
             self.topology.set(tree);
             self.restore_leaf_selections(workspace);
         });
+        // Restore is an explicit logical open, not a native mount. Admit only
+        // after the complete validated layout has been published. The controller
+        // retains original launch/attach custody across hydration/reconciliation.
+        for tab in seen {
+            if let PaneItem::Terminal(request) = tab
+                && let Some(binding) = self
+                    .connection
+                    .as_ref()
+                    .and_then(|c| c.retained_terminal(request))
+            {
+                binding
+                    .controller
+                    .launch_once(binding.request, binding.scope, binding.opener)?;
+            }
+        }
         Ok(())
     }
 
@@ -629,7 +644,7 @@ impl ViewState {
     }
 
     /// Reconcile logical tabs. Missing saved sessions are re-admitted through
-    /// retained Open receipts; mounts and terminal restoration never launch.
+    /// retained Open receipts; native mounts and reconciliation never launch.
     pub(crate) fn reconcile_dock_tabs(&self) {
         if self.navigation_blocked() || !self.closes.with_untracked(|q| q.requests.is_empty()) {
             return;

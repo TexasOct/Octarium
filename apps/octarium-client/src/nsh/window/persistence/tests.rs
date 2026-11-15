@@ -155,9 +155,20 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     assert!(state.restore_dock(&workspace, &duplicate).is_err());
     assert_eq!(connection.terminal_bindings().unwrap().len(), count);
     assert_eq!(state.dock_snapshot(&workspace), saved);
-    // Restore remains inert; only the explicit New action launches in one step.
-    assert_eq!(a.controller.generation(), 0);
-    assert_eq!(b.controller.generation(), 0);
+    // Validated restoration directly opens every exact logical terminal once.
+    wait(&|| {
+        [a.clone(), b.clone()].iter().all(|binding| {
+            binding.controller.latest().is_some_and(|v| {
+                v.state == octarium_ui_terminal::controller::TerminalState::Running
+            })
+        })
+    });
+    let restored_generations = [a.controller.generation(), b.controller.generation()];
+    state.restore_dock(&workspace, &saved).unwrap();
+    assert_eq!(
+        [a.controller.generation(), b.controller.generation()],
+        restored_generations
+    );
     pane.open_terminal();
     let Some(PaneItem::Terminal(created)) = pane.selected().get() else {
         panic!("new terminal selected");
@@ -242,8 +253,8 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     pane.open_terminal_binding(a.request);
     pane.open_terminal_binding(created);
     assert_eq!(launched.controller.generation(), generation);
-    assert_eq!(a.controller.generation(), 0);
-    // Selecting a restored Idle tab is also an explicit one-step launch.
+    assert_eq!(a.controller.generation(), restored_generations[0]);
+    // Selecting a restored tab retains its original launch.
     pane.select(PaneItem::Terminal(a.request));
     wait(&|| {
         a.controller.latest().is_some_and(|view| {
@@ -259,8 +270,8 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     );
     assert_eq!(
         b.controller.generation(),
-        0,
-        "unselected restored terminal stays inert"
+        restored_generations[1],
+        "unselected restored terminal retains its original launch"
     );
     a.controller.close(1000, a_generation).unwrap();
     wait(&|| {

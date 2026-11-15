@@ -222,6 +222,65 @@ impl PtyService {
         }
         Ok(terminal.clone())
     }
+    /// Resolve a live logical identity without invoking adapter preparation or
+    /// allocating a process. Missing native metadata must never imply Fresh.
+    pub fn lookup(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        identity: &str,
+        agent: Option<WirePtyAgentKind>,
+    ) -> Result<WirePtyMapping, WireBackendError> {
+        octarium_domain::workspace::WorkspaceTerminalId::parse(identity)
+            .map_err(|error| WireBackendError::invalid(error.to_string()))?;
+        let state = self.state.lock_or_recover();
+        if state.stopping {
+            return Err(failure(
+                WireErrorCode::Stopping,
+                "daemon PTY service is stopping",
+            ));
+        }
+        let (id, terminal) = state
+            .terminals
+            .iter()
+            .find(|(_, terminal)| {
+                terminal.workspace == *workspace
+                    && terminal.identity.as_deref() == Some(identity)
+                    && terminal.output.lock_or_recover().finished.is_none()
+            })
+            .ok_or_else(|| {
+                failure(
+                    WireErrorCode::NotFound,
+                    "saved terminal process is no longer running",
+                )
+            })?;
+        if terminal.service != *service {
+            return Err(failure(
+                WireErrorCode::StaleService,
+                "terminal identity belongs to another service",
+            ));
+        }
+        if terminal.closing.load(Ordering::Acquire) {
+            return Err(failure(
+                WireErrorCode::Stopping,
+                "terminal identity is still being closed",
+            ));
+        }
+        if terminal.launch.as_ref().map(|launch| launch.kind) != agent {
+            return Err(failure(
+                WireErrorCode::Rejected,
+                "terminal identity belongs to another launch intent",
+            ));
+        }
+        let output = terminal.output.lock_or_recover();
+        Ok(WirePtyMapping {
+            schema: WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(workspace),
+            terminal: *id,
+            first: output.first,
+            next: output.first + output.bytes.len() as u64,
+        })
+    }
     pub fn mapping(
         &self,
         workspace: &WorkspaceKey,
@@ -836,6 +895,20 @@ pub fn answer(
     request: &octarium_protocol::OperationRequest,
 ) -> octarium_protocol::Outcome {
     let result = (|| -> Result<serde_json::Value, WireBackendError> {
+        if request.name.as_str() == OPERATION_PTY_LOOKUP {
+            let body: WirePtyLookup =
+                serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
+            schema(body.schema)?;
+            let workspace = body.workspace.to_api()?;
+            let service = state.handle(origin, &workspace)?.identity();
+            return serde_json::to_value(state.pty.lookup(
+                &workspace,
+                &service,
+                &body.terminal,
+                body.agent,
+            )?)
+            .map_err(io_failure);
+        }
         if request.name.as_str() == OPERATION_PTY_OPEN {
             let body: WirePtyOpen =
                 serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
@@ -959,6 +1032,107 @@ mod tests {
             worker: Mutex::new(None),
             agent: Mutex::new(None),
         }
+    }
+
+    #[test]
+    fn saved_identity_lookup_never_spawns_and_fences_product_service_and_exit() {
+        let backend = octarium_api::BackendId::parse("lookup").unwrap();
+        let service = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
+        let workspace = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        };
+        let identity = octarium_domain::workspace::WorkspaceTerminalId::new();
+        let pty = PtyService::default();
+        for _ in 0..3 {
+            assert_eq!(
+                pty.lookup(
+                    &workspace,
+                    &service,
+                    identity.as_str(),
+                    Some(WirePtyAgentKind::Pi)
+                )
+                .unwrap_err()
+                .code,
+                WireErrorCode::NotFound
+            );
+        }
+        assert_eq!(pty.state.lock().unwrap().next, 0);
+        assert!(pty.state.lock().unwrap().terminals.is_empty());
+        let mut live = terminal(workspace.clone(), service.clone());
+        live.identity = Some(identity.as_str().into());
+        live.launch = Some(WirePtyAgent {
+            terminal: identity.as_str().into(),
+            kind: WirePtyAgentKind::Pi,
+            restore: Some("original-exact-session".into()),
+        });
+        let live = Arc::new(live);
+        pty.state.lock().unwrap().terminals.insert(7, live.clone());
+        assert_eq!(
+            pty.lookup(
+                &workspace,
+                &service,
+                identity.as_str(),
+                Some(WirePtyAgentKind::Pi)
+            )
+            .unwrap()
+            .terminal,
+            7
+        );
+        assert_eq!(
+            pty.lookup(
+                &workspace,
+                &service,
+                identity.as_str(),
+                Some(WirePtyAgentKind::Codex)
+            )
+            .unwrap_err()
+            .code,
+            WireErrorCode::Rejected
+        );
+        assert_eq!(
+            pty.lookup(&workspace, &service, identity.as_str(), None)
+                .unwrap_err()
+                .code,
+            WireErrorCode::Rejected
+        );
+        let other = octarium_api::identity::allocate_service_id_or_panic(backend);
+        assert_eq!(
+            pty.lookup(
+                &workspace,
+                &other,
+                identity.as_str(),
+                Some(WirePtyAgentKind::Pi)
+            )
+            .unwrap_err()
+            .code,
+            WireErrorCode::StaleService
+        );
+        live.closing.store(true, Ordering::Release);
+        assert_eq!(
+            pty.lookup(
+                &workspace,
+                &service,
+                identity.as_str(),
+                Some(WirePtyAgentKind::Pi)
+            )
+            .unwrap_err()
+            .code,
+            WireErrorCode::Stopping
+        );
+        live.output.lock().unwrap().finished = Some(Instant::now());
+        assert_eq!(
+            pty.lookup(
+                &workspace,
+                &service,
+                identity.as_str(),
+                Some(WirePtyAgentKind::Pi)
+            )
+            .unwrap_err()
+            .code,
+            WireErrorCode::NotFound
+        );
+        assert_eq!(pty.state.lock().unwrap().next, 0, "lookup never allocates");
     }
 
     #[test]

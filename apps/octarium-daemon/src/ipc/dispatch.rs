@@ -54,6 +54,7 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
         | octarium_wire::OPERATION_GIT_CANCEL => git::answer(state, origin, request),
         octarium_wire::OPERATION_PTY_OPEN
         | octarium_wire::OPERATION_PTY_MAPPING
+        | octarium_wire::OPERATION_PTY_LOOKUP
         | octarium_wire::OPERATION_PTY_READ
         | octarium_wire::OPERATION_PTY_WRITE
         | octarium_wire::OPERATION_PTY_RESIZE

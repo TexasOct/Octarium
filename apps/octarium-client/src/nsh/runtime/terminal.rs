@@ -75,23 +75,40 @@ impl Connection {
         self.allocate_terminal(None, Some((kind, restore)))
     }
 
+    // A saved identity may never replace an uncertain/failed admitted owner.
+    // Reusability governs explicit workspace preparation, not identity custody.
+    fn retained_terminal_identity(
+        &self,
+        id: &octarium_domain::workspace::WorkspaceTerminalId,
+    ) -> Result<Option<TerminalBinding>, String> {
+        let current = self.terminal().ok_or("Terminal workspace is unavailable")?;
+        if current.authority_request != self.request.load(Ordering::Acquire) {
+            return Err("Terminal workspace acquisition changed".into());
+        }
+        let registry = self
+            .terminals
+            .try_lock()
+            .map_err(|_| "Terminal registry is busy")?;
+        let retained = registry.bindings.values().find(|binding| {
+            binding.scope.workspace() == current.scope.workspace() && binding.scope.terminal() == id
+        });
+        if let Some(binding) = retained
+            && (binding.authority_request != current.authority_request
+                || binding.scope.root() != current.scope.root()
+                || binding.control_service != current.control_service
+                || binding.retired.load(Ordering::Acquire)
+                || binding.owner.invalidation().is_some())
+        {
+            return Err("Saved terminal identity belongs to an unavailable retained owner".into());
+        }
+        Ok(retained.cloned())
+    }
+
     pub(crate) fn ensure_terminal(
         &self,
         id: octarium_domain::workspace::WorkspaceTerminalId,
     ) -> Result<TerminalBinding, String> {
-        if let Some(binding) = self.terminal().and_then(|current| {
-            self.terminals
-                .try_lock()
-                .ok()?
-                .bindings
-                .values()
-                .find(|b| {
-                    current.authority_request == self.request.load(Ordering::Acquire)
-                        && b.scope.terminal() == &id
-                        && b.reusable(&current.owner, &current.control_service)
-                })
-                .cloned()
-        }) {
+        if let Some(binding) = self.retained_terminal_identity(&id)? {
             if binding.agent_intent.is_some() {
                 return Err("Saved shell identity belongs to a managed terminal".into());
             }
@@ -108,19 +125,7 @@ impl Connection {
         let kind = restore
             .kind()
             .ok_or("Saved terminal agent is unsupported; retained without launching")?;
-        if let Some(binding) = self.terminal().and_then(|current| {
-            self.terminals
-                .try_lock()
-                .ok()?
-                .bindings
-                .values()
-                .find(|b| {
-                    current.authority_request == self.request.load(Ordering::Acquire)
-                        && b.scope.terminal() == &id
-                        && b.reusable(&current.owner, &current.control_service)
-                })
-                .cloned()
-        }) {
+        if let Some(binding) = self.retained_terminal_identity(&id)? {
             let intent = binding.agent_intent.as_ref().map(|intent| {
                 match binding
                     .controller

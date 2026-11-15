@@ -2,11 +2,12 @@
 use super::*;
 
 mod closed;
-use std::{path::PathBuf, time::Instant};
+use std::{os::unix::fs::PermissionsExt, path::PathBuf, time::Instant};
 
 use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_protocol::ClientIdentity;
 
+use super::super::PtySize;
 use crate::{LocalDaemon, RemoteWorkspace};
 
 struct DaemonGuard(Option<LocalDaemon>);
@@ -34,6 +35,10 @@ impl Fixture {
         std::fs::create_dir(&root).unwrap();
         let root = root.canonicalize().unwrap();
         let socket = directory.path().join("d.sock");
+        // Explicit override: these tests must never discover an installed agent.
+        let fake_pi = directory.path().join("fake-pi");
+        std::fs::write(&fake_pi, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 0.84.4; exit; fi\nprintf 'run\\n' >> \"$0.runs\"\nprintf '__FAKE_READY__\\n'\nn=0\nwhile IFS= read -r line; do n=$((n+1)); printf '__REPLY_%s__\\n' \"$n\"; done\n").unwrap();
+        std::fs::set_permissions(&fake_pi, std::fs::Permissions::from_mode(0o700)).unwrap();
         let daemon = LocalDaemon::start_with_environment(
             PathBuf::from(program),
             &socket,
@@ -44,6 +49,7 @@ impl Fixture {
             &[
                 ("SHELL", "/bin/sh"),
                 ("HOME", directory.path().to_str().unwrap()),
+                ("OCTARIUM_PI_BIN", fake_pi.to_str().unwrap()),
             ],
         )
         .unwrap();
@@ -94,6 +100,142 @@ fn wait(mut predicate: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "binary output deadline");
         thread::sleep(Duration::from_millis(2));
     }
+}
+
+fn pull_until(remote: &super::super::RemotePty, marker: &[u8]) {
+    let mut bytes = Vec::new();
+    wait(|| {
+        if let Some(event) = remote.try_pull().unwrap() {
+            bytes.extend_from_slice(&event.bytes);
+            remote.output.as_ref().unwrap().parsed(event.next).unwrap();
+        }
+        bytes.windows(marker.len()).any(|part| part == marker)
+    });
+}
+
+#[test]
+fn unix_new_client_restores_logical_shell_without_replacing_process() {
+    let fixture = Fixture::new();
+    let logical = WorkspaceTerminalId::new();
+    let remote = fixture
+        .workspace
+        .pty_opener()
+        .open_terminal(
+            PtySize {
+                rows: 24,
+                columns: 80,
+                pixel_width: 640,
+                pixel_height: 480,
+            },
+            &logical,
+        )
+        .unwrap();
+    let id = remote.id();
+    remote.write(b"stty -echo; OCTARIUM_RESTART_PROOF=preserved_shell_state; printf '__OLD_%s__' READY\n").unwrap();
+    pull_until(&remote, b"__OLD_READY__");
+    let key = remote.target.workspace.to_api().unwrap();
+    remote.client.disconnect("restart fixture: old UI exited");
+    drop(remote);
+    let next = RemoteWorkspace::open_key(
+        fixture._directory.path().join("d.sock"),
+        key,
+        ClientIdentity {
+            name: "new-ui".into(),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    let restored = next
+        .pty_opener()
+        .open_terminal(
+            PtySize {
+                rows: 30,
+                columns: 100,
+                pixel_width: 800,
+                pixel_height: 600,
+            },
+            &logical,
+        )
+        .unwrap();
+    assert_eq!(
+        restored.id(),
+        id,
+        "logical restore must retain the daemon PTY"
+    );
+    restored
+        .write(b"printf '%s' \"$OCTARIUM_RESTART_PROOF\"\n")
+        .unwrap();
+    pull_until(&restored, b"preserved_shell_state");
+    restored.close().unwrap();
+}
+
+#[test]
+fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss() {
+    use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentRestore};
+    let fixture = Fixture::new();
+    let logical = WorkspaceTerminalId::new();
+    let kind = TerminalAgentKind::Pi;
+    let saved = TerminalAgentRestore::new(kind);
+    let size = PtySize {
+        rows: 24,
+        columns: 80,
+        pixel_width: 640,
+        pixel_height: 480,
+    };
+    let opener = fixture.workspace.pty_opener();
+    assert_eq!(
+        opener
+            .open_agent(size, &logical, kind, Some(&saved))
+            .err()
+            .unwrap()
+            .code,
+        octarium_api::ErrorCode::NotFound
+    );
+    let runs = fixture._directory.path().join("fake-pi.runs");
+    assert!(
+        !runs.exists(),
+        "a missing saved locator grants no launch authority"
+    );
+    let remote = opener.open_agent(size, &logical, kind, None).unwrap();
+    pull_until(&remote, b"__FAKE_READY__");
+    remote.write(b"first\n").unwrap();
+    pull_until(&remote, b"__REPLY_1__");
+    let id = remote.id();
+    let key = remote.target.workspace.to_api().unwrap();
+    remote
+        .client
+        .disconnect("restart fixture: managed UI exited");
+    drop(remote);
+    let next = RemoteWorkspace::open_key(
+        fixture._directory.path().join("d.sock"),
+        key,
+        ClientIdentity {
+            name: "new-managed-ui".into(),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    let restored = next
+        .pty_opener()
+        .open_agent(size, &logical, kind, Some(&saved))
+        .unwrap();
+    assert_eq!(restored.id(), id);
+    restored.write(b"second\n").unwrap();
+    pull_until(&restored, b"__REPLY_2__");
+    assert_eq!(
+        std::fs::read_to_string(runs).unwrap(),
+        "run\n",
+        "reattach must not rerun native preparation or spawn"
+    );
+    restored.close().unwrap();
+    assert_eq!(
+        next.pty_opener()
+            .open_agent(size, &WorkspaceTerminalId::new(), kind, Some(&saved))
+            .err()
+            .unwrap()
+            .code,
+        octarium_api::ErrorCode::NotFound
+    );
 }
 
 #[test]
