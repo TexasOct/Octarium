@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_message::{
     rows::{RowId, TranscriptRow},
-    view::{Disclosures, RowStyle, message_row},
+    view::{Disclosures, Reading, RowStyle},
 };
 use octarium_ui_theme::style::{ModernStyled, space};
 
@@ -28,6 +28,7 @@ pub(super) fn child_conversation(
             .map(|reading| reading.rows.as_ref().clone())
             .unwrap_or_default()
     });
+    let prepared = Reading::new(rows);
     // Keep only disclosures owned by the current reading tree (rows and their
     // group children), so a replaced child or a retired row never survives as
     // unbounded state.
@@ -45,7 +46,7 @@ pub(super) fn child_conversation(
         .child(each(
             move || rows.get(),
             |row| row.id,
-            move |row, _| message_row(row, disclosures, rows, RowStyle::Child, copy),
+            move |row, _| prepared.message_row(row, disclosures, RowStyle::Child, copy),
         ))
 }
 

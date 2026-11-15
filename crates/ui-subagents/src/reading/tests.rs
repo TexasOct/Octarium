@@ -92,7 +92,12 @@ fn canonical_active_ancestry_plus_live_tail_do_not_text_deduplicate() {
             tail: 1
         }
     ));
-    assert_eq!(reading.rows.len(), 3);
+    assert_eq!(
+        reading.rows.len(),
+        3,
+        "all prose remains outside work groups"
+    );
+    assert!(reading.rows.iter().all(|row| row.children.is_empty()));
     let contents: Vec<_> = reading
         .rows
         .iter()
@@ -266,6 +271,7 @@ fn changed_live_content_reprojects_and_then_becomes_quiescent() {
     let after = reader.reading().unwrap();
     assert!(!Arc::ptr_eq(&before.rows, &after.rows));
     assert_eq!(reader.row_projections, 2);
+    assert_eq!(after.rows.len(), 3);
     assert!(after.rows[0].same_record(&before.rows[0]));
     assert!(after.rows[1].same_record(&before.rows[1]));
     assert!(!after.rows[2].same_record(&before.rows[2]));
@@ -278,6 +284,7 @@ fn changed_live_content_reprojects_and_then_becomes_quiescent() {
         after
             .rows
             .iter()
+            .flat_map(|row| std::iter::once(row).chain(row.children.iter()))
             .flat_map(|row| &row.sections)
             .any(|section| { section.text.as_ref() == "updated tail" })
     );
@@ -304,6 +311,7 @@ fn changed_canonical_content_reprojects_without_a_new_child_or_stream_revision()
         after
             .rows
             .iter()
+            .flat_map(|row| std::iter::once(row).chain(row.children.iter()))
             .flat_map(|row| &row.sections)
             .any(|section| { section.text.as_ref() == "updated canonical history" })
     );

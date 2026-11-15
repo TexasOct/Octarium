@@ -335,37 +335,41 @@ impl Panel {
                 ),
             )
             .child(
-                scroll().flex_1().min_h(px(0.0)).min_w(px(0.0)).child(
-                    view()
-                        .flex_col()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .child(
-                            view()
-                                .flex_col()
-                                .min_w(px(0.0))
-                                .px(px(dimension::AGENT_LIST_INSET_X))
-                                .child(each(
-                                    move || self.rows.get(),
-                                    |row| (row.identity.clone(), row.generation),
-                                    move |row, _| self.row(row, composing, copy),
-                                ))
-                                .child(details.body(composing, copy)),
-                        )
-                        .child(when(
-                            move || {
-                                self.rows.get().is_empty()
-                                    && availability(self.source.get().as_ref()).is_empty()
-                            },
-                            move || {
-                                dynamic(move || {
-                                    let (title, detail) = empty_copy.get();
-                                    style::empty_state("bot", &title, &detail)
-                                })
-                            },
-                        ))
-                        .child(self.observation_notes(composing, copy)),
-                ),
+                octarium_ui_theme::style::quiet_scroll()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .min_w(px(0.0))
+                    .child(
+                        view()
+                            .flex_col()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .child(
+                                view()
+                                    .flex_col()
+                                    .min_w(px(0.0))
+                                    .px(px(dimension::AGENT_LIST_INSET_X))
+                                    .child(each(
+                                        move || self.rows.get(),
+                                        |row| (row.identity.clone(), row.generation),
+                                        move |row, _| self.row(row, composing, copy),
+                                    ))
+                                    .child(details.body(composing, copy)),
+                            )
+                            .child(when(
+                                move || {
+                                    self.rows.get().is_empty()
+                                        && availability(self.source.get().as_ref()).is_empty()
+                                },
+                                move || {
+                                    dynamic(move || {
+                                        let (title, detail) = empty_copy.get();
+                                        style::empty_state("bot", &title, &detail)
+                                    })
+                                },
+                            ))
+                            .child(self.observation_notes(composing, copy)),
+                    ),
             )
     }
 

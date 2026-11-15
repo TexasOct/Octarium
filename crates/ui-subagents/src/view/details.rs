@@ -194,7 +194,45 @@ impl Details {
             }
             current.source.view.inspection.reading.clone()
         });
-        let status = computed(move || self.status(copy));
+        let notify = use_context::<super::SubagentsFeedback>();
+        let last = std::cell::RefCell::new(None);
+        effect(move || {
+            let next = (
+                self.current.get().map(|current| current.selected),
+                self.status(copy),
+            );
+            if last.borrow().as_ref() != Some(&next) {
+                if !next.1.is_empty()
+                    && let Some(notify) = &notify
+                {
+                    let level =
+                        self.current.get().map_or(
+                            octarium_ui_theme::design::FeedbackLevel::Info,
+                            |current| {
+                                use octarium_ui_theme::design::FeedbackLevel as L;
+                                let inspection = &current.source.view.inspection;
+                                if self.local_error.get().is_some_and(
+                                    |(identity, generation, _)| {
+                                        identity == current.selected
+                                            && generation == inspection.generation
+                                    },
+                                ) || inspection.error.as_ref().is_some_and(|(target, _)| {
+                                    current.selected.target.as_ref() == Some(target)
+                                }) {
+                                    L::Error
+                                } else if !inspection_available(&current.source, &current.selected)
+                                {
+                                    L::Warning
+                                } else {
+                                    L::Info
+                                }
+                            },
+                        );
+                    (notify.0)(next.1.clone(), level);
+                }
+                *last.borrow_mut() = Some(next);
+            }
+        });
         let steps = computed(move || {
             self.current
                 .get()
@@ -293,55 +331,53 @@ impl Details {
                 },
             ))
             .child(
-                text(move || status.get())
-                    .text_color(style::color(ColorRole::Muted))
-                    .style_when(move || status.get().is_empty(), |style| style.hidden()),
-            )
-            .child(
-                scroll().horizontal().min_w(px(0.0)).child(
-                    view()
-                        .flex_row()
-                        .child(segment(
-                            copy,
-                            composing,
-                            self.tab,
-                            Tab::Details,
-                            MessageId::SessionStructuredDetails,
-                            "info",
-                        ))
-                        .child(segment(
-                            copy,
-                            composing,
-                            self.tab,
-                            Tab::Task,
-                            MessageId::SubagentsTask,
-                            "file-text",
-                        ))
-                        .child(segment(
-                            copy,
-                            composing,
-                            self.tab,
-                            Tab::Transcript,
-                            MessageId::SubagentsTranscript,
-                            "message-square",
-                        ))
-                        .child(segment(
-                            copy,
-                            composing,
-                            self.tab,
-                            Tab::Output,
-                            MessageId::SubagentsOutput,
-                            "file-text",
-                        ))
-                        .child(segment(
-                            copy,
-                            composing,
-                            self.tab,
-                            Tab::Raw,
-                            MessageId::SubagentsRaw,
-                            "code",
-                        )),
-                ),
+                octarium_ui_theme::style::quiet_scroll()
+                    .horizontal()
+                    .min_w(px(0.0))
+                    .child(
+                        view()
+                            .flex_row()
+                            .child(segment(
+                                copy,
+                                composing,
+                                self.tab,
+                                Tab::Details,
+                                MessageId::SessionStructuredDetails,
+                                "info",
+                            ))
+                            .child(segment(
+                                copy,
+                                composing,
+                                self.tab,
+                                Tab::Task,
+                                MessageId::SubagentsTask,
+                                "file-text",
+                            ))
+                            .child(segment(
+                                copy,
+                                composing,
+                                self.tab,
+                                Tab::Transcript,
+                                MessageId::SubagentsTranscript,
+                                "message-square",
+                            ))
+                            .child(segment(
+                                copy,
+                                composing,
+                                self.tab,
+                                Tab::Output,
+                                MessageId::SubagentsOutput,
+                                "file-text",
+                            ))
+                            .child(segment(
+                                copy,
+                                composing,
+                                self.tab,
+                                Tab::Raw,
+                                MessageId::SubagentsRaw,
+                                "code",
+                            )),
+                    ),
             )
             // The canonical renderer stays mounted through tabs, selection and refresh.
             .child(
