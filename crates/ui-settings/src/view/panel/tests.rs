@@ -9,6 +9,7 @@ use octarium_store::persistence::{ClientPreferenceStore, ClientPreferences};
 use super::*;
 
 thread_local! {
+    static TOASTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static SAVED: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     static WORKER: RefCell<Option<Result<Preferences, String>>> = const { RefCell::new(None) };
     static PANEL: RefCell<Option<SettingsPanel>> = const { RefCell::new(None) };
@@ -87,6 +88,12 @@ fn Sibling() -> impl IntoElement {
 
 #[component]
 fn Fixture() -> impl IntoElement {
+    TOASTS.with(|slot| slot.borrow_mut().clear());
+    provide_context(super::super::SettingsFeedback(std::rc::Rc::new(
+        |message, _level| {
+            TOASTS.with(|slot| slot.borrow_mut().push(message));
+        },
+    )));
     let panel = SettingsPanel::new(WORKER.with(|slot| slot.borrow_mut().take().unwrap()));
     PANEL.with(|slot| *slot.borrow_mut() = Some(panel.clone()));
     let destination = if SPLIT.with(|split| *split.borrow()) {
@@ -306,10 +313,11 @@ fn mounted_early_system_late_hydration_original_save_and_reopen_preserve_sibling
     ui.press("Settings");
     ui.press("System");
     assert!(ui.has("System ✓"));
-    assert!(ui.has("Loading Appearance preferences"));
+    assert!(!ui.has("Loading Appearance preferences"));
     release.send(()).unwrap();
     ui.poll_until(|view| view.loaded && !view.appearance.unsaved);
-    assert!(ui.has("Appearance preferences persisted."));
+    assert!(!ui.has("Appearance preferences persisted."));
+    TOASTS.with(|slot| assert!(slot.borrow().is_empty(), "hydration and success stay quiet"));
     let mut expected = before;
     expected.appearance = AppearancePreference::System;
     assert_eq!(store.load_document().unwrap(), expected);
@@ -331,7 +339,14 @@ fn unified_save_retries_original_submission_without_early_success() {
     std::fs::write(&path, b"corrupt fixture").unwrap();
     ui.press("Light");
     ui.poll_until(|view| view.appearance.unsaved && view.appearance.error.is_some());
-    assert!(ui.has("Appearance preferences:"));
+    assert!(!ui.has("Appearance preferences:"));
+    TOASTS.with(|slot| {
+        assert!(
+            slot.borrow()
+                .iter()
+                .any(|text| text.contains("Appearance preferences:"))
+        )
+    });
     assert!(
         !ui.labels
             .values()
@@ -427,7 +442,14 @@ fn refused_bootstrap_retains_explicit_choice_without_saving_defaults() {
     ui.press("Dark");
     let view = ui.engine(|panel| panel.feedback.get());
     assert!(!view.loaded && view.appearance.unsaved);
-    assert!(ui.has("backend identity refused"));
+    assert!(!ui.has("backend identity refused"));
+    TOASTS.with(|slot| {
+        assert!(
+            slot.borrow()
+                .iter()
+                .any(|text| text.contains("backend identity refused"))
+        )
+    });
     assert!(ui.has("Dark ✓"));
     ui.engine(|panel| panel.apply(Update::Loaded(SettingsPreferences::default())));
     assert!(ui.engine(|panel| panel.feedback.get().surface.is_some()));
@@ -744,7 +766,15 @@ fn copy_callback_is_reactive_without_remounting_inputs() {
         chinese
     });
     ui.press("Settings");
+    let feedback_count = TOASTS.with(|slot| slot.borrow().len());
     ui.engine(move |_| chinese.set(true));
+    TOASTS.with(|slot| {
+        assert_eq!(
+            slot.borrow().len(),
+            feedback_count,
+            "locale changes must not replay retained failures"
+        )
+    });
     assert!(ui.has("设置"));
     assert_eq!(ui.target("统一字体"), input);
     assert_eq!(ui.target("查找设置分类"), search);

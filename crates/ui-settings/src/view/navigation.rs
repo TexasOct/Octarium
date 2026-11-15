@@ -115,33 +115,36 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                 ),
         )
         .child(
-            scroll().flex_1().min_h(px(0.0)).child(
-                view()
-                    .flex_col()
-                    .px(px(dimension::SETTINGS_NAV_INSET_X))
-                    .py(px(dimension::SETTINGS_NAV_INSET_Y))
-                    .child(group(panel.clone(), &Page::INTERFACE, T::SettingsInterface))
-                    .child(group(
-                        panel.clone(),
-                        &Page::PREFERENCES,
-                        T::SettingsPreferences,
-                    ))
-                    .child(
-                        text(move || copy.text(T::SettingsSearchEmpty))
-                            .modern_type(typography::SETTINGS_NOTE)
-                            .text_color(style::color(ColorRole::Muted))
-                            .p(px(space::LG))
-                            .style_when(
-                                move || {
-                                    Page::INTERFACE
-                                        .into_iter()
-                                        .chain(Page::PREFERENCES)
-                                        .any(|page| matches(copy, page, &search.get()))
-                                },
-                                |s| s.hidden(),
-                            ),
-                    ),
-            ),
+            octarium_ui_theme::style::quiet_scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(
+                    view()
+                        .flex_col()
+                        .px(px(dimension::SETTINGS_NAV_INSET_X))
+                        .py(px(dimension::SETTINGS_NAV_INSET_Y))
+                        .child(group(panel.clone(), &Page::INTERFACE, T::SettingsInterface))
+                        .child(group(
+                            panel.clone(),
+                            &Page::PREFERENCES,
+                            T::SettingsPreferences,
+                        ))
+                        .child(
+                            text(move || copy.text(T::SettingsSearchEmpty))
+                                .modern_type(typography::SETTINGS_NOTE)
+                                .text_color(style::color(ColorRole::Muted))
+                                .p(px(space::LG))
+                                .style_when(
+                                    move || {
+                                        Page::INTERFACE
+                                            .into_iter()
+                                            .chain(Page::PREFERENCES)
+                                            .any(|page| matches(copy, page, &search.get()))
+                                    },
+                                    |s| s.hidden(),
+                                ),
+                        ),
+                ),
         )
         .child(
             view()
@@ -218,7 +221,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
     let reset = panel.clone();
     let save = panel.clone();
     let blocked = panel.interaction_blocked();
-    scroll()
+    octarium_ui_theme::style::quiet_scroll()
         .flex_1()
         .min_h(px(0.0))
         .min_w(px(0.0))
@@ -243,11 +246,6 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     s.px(px(dimension::SETTINGS_INSET_COMPACT_X))
                         .py(px(dimension::SETTINGS_INSET_COMPACT_Y))
                 })
-                .child(
-                    text(move || feedback.get().surface.unwrap_or_default())
-                        .modern_type(typography::SETTINGS_NOTE)
-                        .text_color(style::color(ColorRole::Danger)),
-                )
                 .child(
                     view()
                         .flex_col()

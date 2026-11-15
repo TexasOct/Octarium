@@ -23,8 +23,8 @@ page layout.
 | --- | --- | --- |
 | [state.rs](src/state.rs) | Preference snapshot/intents, pending explicit overrides, late adoption, closing refusal and save feedback | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [selection.rs](src/selection.rs) | `Selection`: one custody per persisted category (submission, admitted revision, durable watermark, outstanding Flush), so one category's write never clears another's | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| [preferences.rs](src/preferences.rs) | `Preferences`: the worker. `start(open)` runs the injected store opener on its thread, publishes validated hydration once, then schedules each category on the one coordinator and routes receipts by category; bounded Flush receipts; best-effort finalization on Drop | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| [view.rs](src/view.rs), [view/](src/view/) | The Settings NSH page: `panel::SettingsPanel` (destination, trigger, appearance, category status, unified Save, read-only live projections) and the preset, fonts, locale and syntax-theme sections | [Modern preview](../../docs/previews/modern.html) |
+| [preferences.rs](src/preferences.rs) | `Preferences`: the worker. `start(open)` runs the injected store opener on its thread, publishes validated hydration once, then schedules each category on the one coordinator and routes receipts by category; bounded Flush receipts; Drop requests retirement and `PreferenceShutdown::wait` supplies a receipt-backed executable-exit barrier with one two-second deadline | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [view.rs](src/view.rs), [view/](src/view/) | The Settings NSH page: `panel::SettingsPanel` (destination, trigger, appearance, toast feedback, unified Save, read-only live projections) and the preset, fonts, locale and syntax-theme sections | [Modern preview](../../docs/previews/modern.html) |
 
 ## Rules that must not change
 

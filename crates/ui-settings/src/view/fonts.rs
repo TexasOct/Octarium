@@ -9,7 +9,7 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, 
 
 use super::{
     copy::{Copy, MessageId as T},
-    panel::{self, SettingsPanel},
+    panel::SettingsPanel,
 };
 
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
@@ -31,7 +31,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 .modern_secondary()
                 .mt(px(space::LG)),
         )
-        .child(panel::footer(panel, |f| f.fonts.clone(), T::SettingsFonts))
 }
 
 fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
@@ -263,16 +262,6 @@ fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
                         })
                         .child(text(move || copy.text(T::SessionCancel))),
                 ),
-        )
-        .child(
-            text(move || {
-                if inventory.with(|v| v.as_ref().map_or(true, Vec::is_empty)) {
-                    copy.text(T::SettingsFontCatalogUnavailable)
-                } else {
-                    String::new()
-                }
-            })
-            .modern_secondary(),
         )
         .child(
             text(move || copy.text(T::SettingsFontSample))

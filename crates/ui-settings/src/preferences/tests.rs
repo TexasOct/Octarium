@@ -331,8 +331,8 @@ fn actual_worker_drop_captures_one_deadline_before_blocked_bootstrap_finishes() 
         Ok(store)
     })
     .unwrap();
-    let deadline = worker.deadline.clone();
-    let stop = worker.stop.clone();
+    let deadline = worker.shutdown.deadline.clone();
+    let stop = worker.shutdown.stop.clone();
     let before = Instant::now();
     drop(worker);
     let captured = deadline.lock().unwrap().unwrap();
@@ -345,6 +345,35 @@ fn actual_worker_drop_captures_one_deadline_before_blocked_bootstrap_finishes() 
         Some(captured),
         "bootstrap/retirement must not renew Drop's absolute deadline"
     );
+}
+
+#[test]
+fn shutdown_wait_preserves_admitted_patch_before_coalescing_and_reports_bootstrap_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir.path().join("client-state-v4.json"));
+    let original = store.clone();
+    let worker = Preferences::start(move || Ok(original)).unwrap();
+    assert!(matches!(next(&worker), Update::Loaded(_)));
+    let preferences = SettingsPreferences {
+        appearance: AppearancePreference::Light,
+        ..SettingsPreferences::default()
+    };
+    worker.save(Category::Appearance, 1, &preferences).unwrap();
+    let shutdown = worker.shutdown_handle();
+    drop(worker); // No 300 ms debounce or sleep before executable exit.
+    shutdown.wait().unwrap();
+    assert_eq!(
+        store.load_document().unwrap().appearance,
+        AppearancePreference::Light
+    );
+    let deadline = *shutdown.deadline.lock().unwrap();
+    shutdown.wait().unwrap();
+    assert_eq!(*shutdown.deadline.lock().unwrap(), deadline);
+
+    let worker = Preferences::start(|| Err("bootstrap identity refused".into())).unwrap();
+    let shutdown = worker.shutdown_handle();
+    drop(worker);
+    assert_eq!(shutdown.wait(), Err("bootstrap identity refused".into()));
 }
 
 #[test]
@@ -448,6 +477,97 @@ fn old_failed_submission_flush_success_cannot_clear_new_unadmitted_choice() {
     assert_eq!(
         selection.feedback(Category::Appearance).error,
         admission_error
+    );
+}
+
+#[test]
+fn shutdown_completion_survives_expiry_and_missing_receipt_does_not_renew_deadline() {
+    let deadline = Instant::now() - Duration::from_millis(1);
+    let shutdown = PreferenceShutdown {
+        stop: Arc::new(AtomicBool::new(false)),
+        deadline: Arc::new(Mutex::new(Some(deadline))),
+        completion: Arc::new((Mutex::new(Some(Ok(()))), Condvar::new())),
+    };
+    assert_eq!(shutdown.wait(), Ok(()));
+    *shutdown.completion.0.lock().unwrap() = Some(Err("original write failed".into()));
+    assert_eq!(shutdown.wait(), Err("original write failed".into()));
+    *shutdown.completion.0.lock().unwrap() = None;
+    assert_eq!(
+        shutdown.wait(),
+        Err("Client preference shutdown timed out".into())
+    );
+    assert_eq!(*shutdown.deadline.lock().unwrap(), Some(deadline));
+}
+
+#[test]
+fn shutdown_persists_terminal_topology_before_debounce_without_a_ui_save_receipt() {
+    use octarium_api::WorkspaceKey;
+    use octarium_domain::workspace::{
+        ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspacePanelPayload,
+        WorkspaceTerminalId,
+    };
+    use octarium_store::workspaces::{
+        dock::{WorkspaceSnapshot, encode_panel_snapshot},
+        layout::{DesktopLayout, LayoutNode},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let backend = BackendId::parse("settings-fixture").unwrap();
+    let project = ProjectMetadata {
+        id: ProjectId::from_persisted_path(&dir.path().join("daemon-only")).unwrap(),
+        display_name: "Project".into(),
+        description: None,
+    };
+    let workspace = WorkspaceDefinition {
+        id: WorkspaceId::new(),
+        project_id: project.id.clone(),
+        name: "Workspace".into(),
+        session_ids: vec![],
+    };
+    let rows = RegistrySnapshot {
+        projects: vec![project.clone()],
+        workspaces: vec![workspace.clone()],
+    };
+    let store = ClientPreferenceStore::remote(
+        dir.path().join("client-state-v4.json"),
+        backend.clone(),
+        None,
+        move || Ok(rows.clone()),
+    )
+    .unwrap();
+    let mut snapshot = WorkspaceSnapshot::for_workspace(workspace.id.clone(), project.id.as_path());
+    snapshot.desktop_layout = Some(DesktopLayout {
+        version: DesktopLayout::VERSION,
+        root: LayoutNode::Leaf {
+            id: 1,
+            tabs: vec![encode_panel_snapshot(&WorkspacePanelPayload::Terminal(
+                WorkspaceTerminalId::new(),
+            ))],
+            selected: Some(0),
+        },
+        active_leaf: 1,
+        focus: None,
+        closed_session_tab_ids: vec![],
+    });
+    let original = store.clone();
+    let worker = Preferences::start(move || Ok(original)).unwrap();
+    assert!(matches!(next(&worker), Update::Loaded(_)));
+    let shutdown = worker.shutdown_handle();
+    worker
+        .local_state()
+        .save_workspace(
+            WorkspaceKey {
+                backend,
+                workspace: workspace.id.clone(),
+            },
+            snapshot.clone(),
+            vec![],
+        )
+        .unwrap();
+    drop(worker);
+    shutdown.wait().unwrap();
+    assert_eq!(
+        store.load_document().unwrap().backends[0].snapshots[&workspace.id],
+        snapshot
     );
 }
 

@@ -6,7 +6,7 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, 
 
 use super::{
     copy::{Copy, MessageId as T},
-    panel::{self, SettingsPanel},
+    panel::SettingsPanel,
 };
 
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
@@ -25,11 +25,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         )
         .child(options)
         .child(preview_pane(feedback, copy))
-        .child(panel::footer(
-            panel,
-            |feedback| feedback.preset.clone(),
-            T::SettingsThemeColors,
-        ))
 }
 
 fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {

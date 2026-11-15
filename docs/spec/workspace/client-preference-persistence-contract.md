@@ -251,3 +251,23 @@ Merge and validate a cloned metadata candidate, adopting it only on success.
 Keep `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`
 for both writer orders and `navigator_native_foreign_session_merge_keeps_local_metadata_unchanged`
 for rejected foreign ownership without partial local adoption.
+
+## 9. NSH executable-exit persistence barrier
+
+The current NSH preference worker owns the same coordinator for settings,
+navigation and workspace topology. Window teardown requests retirement without
+blocking the native callback. The executable retains `PreferenceShutdown` and
+waits after the native event loop returns, before logging/process exit. Accepted
+commands drain and the original writer finalizes against the first absolute
+two-second deadline; repeated waits never renew it or retry a failed write.
+Receipt-backed success and original failures remain stable even when a later
+wait occurs after the deadline. Pending completion at expiry is a timeout, not
+evidence that the layout was saved.
+
+This barrier protects admitted terminal identities/layout from being abandoned
+during the normal debounce interval. It does not make rejected captures durable,
+add a native pre-close admission barrier, recover unsaved state after a crash,
+or terminate retained daemon PTYs. Headless regressions submit a terminal layout
+and drop the worker immediately, then wait and reload the document; real-daemon
+client tests independently prove logical-ID reconnection without replacing the
+shell or managed process.

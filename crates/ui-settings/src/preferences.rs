@@ -9,7 +9,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
     },
@@ -197,12 +197,67 @@ impl LocalStateHandle {
     }
 }
 
+type PreferenceCompletion = Arc<(Mutex<Option<Result<(), String>>>, Condvar)>;
+
+/// Retained by the executable until its native event loop returns. Dropping a
+/// window requests retirement; only `wait` proves its admitted writes completed.
+#[derive(Clone)]
+pub struct PreferenceShutdown {
+    stop: Arc<AtomicBool>,
+    deadline: Arc<Mutex<Option<Instant>>>,
+    completion: PreferenceCompletion,
+}
+
+impl PreferenceShutdown {
+    fn begin(&self) -> Instant {
+        let deadline = *self
+            .deadline
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
+        self.stop.store(true, Ordering::Release);
+        deadline
+    }
+
+    /// Called after UI teardown, never from the native input callback. Repeated
+    /// waits share the first absolute deadline and never retry a failed write.
+    pub fn wait(&self) -> Result<(), String> {
+        let deadline = self.begin();
+        let (completion, wake) = &*self.completion;
+        let mut result = completion.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if let Some(result) = &*result {
+                return result.clone();
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("Client preference shutdown timed out".into());
+            }
+            result = wake
+                .wait_timeout(result, remaining)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+    }
+}
+
+struct Completion {
+    shutdown: PreferenceShutdown,
+    result: Result<(), String>,
+}
+impl Drop for Completion {
+    fn drop(&mut self) {
+        let (result, wake) = &*self.shutdown.completion;
+        *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(self.result.clone());
+        wake.notify_all();
+    }
+}
+
 pub struct Preferences {
     local: LocalStateHandle,
     commands: SyncSender<Command>,
     latest: Arc<Mutex<VecDeque<Update>>>,
-    stop: Arc<AtomicBool>,
-    deadline: Arc<Mutex<Option<Instant>>>,
+    shutdown: PreferenceShutdown,
 }
 
 impl Preferences {
@@ -224,9 +279,19 @@ impl Preferences {
         let stopped = stop.clone();
         let deadline = Arc::new(Mutex::new(None));
         let closing_deadline = deadline.clone();
+        let shutdown = PreferenceShutdown {
+            stop,
+            deadline,
+            completion: Arc::new((Mutex::new(None), Condvar::new())),
+        };
+        let worker_shutdown = shutdown.clone();
         thread::Builder::new()
             .name("octarium-native-preferences".into())
             .spawn(move || {
+                let mut completion = Completion {
+                    shutdown: worker_shutdown,
+                    result: Err("Client preference worker stopped without a persistence receipt".into()),
+                };
                 let publish = |update: Update| {
                     let mut updates = output.lock().unwrap_or_else(|p| p.into_inner());
                     // Keep category feedback independent without an unbounded UI mailbox.
@@ -283,6 +348,7 @@ impl Preferences {
                     Err(error) => {
                         local_output.lock().unwrap_or_else(|p| p.into_inner()).error =
                             Some(error.clone());
+                        completion.result = Err(error.clone());
                         publish(Update::Error(error));
                         return;
                     }
@@ -290,6 +356,7 @@ impl Preferences {
                 let backend = match store.backend_id() {
                     Ok(backend) => backend,
                     Err(error) => {
+                        completion.result = Err(error.to_string());
                         publish(Update::Error(error.to_string()));
                         return;
                     }
@@ -299,6 +366,7 @@ impl Preferences {
                     Err(error) => {
                         local_output.lock().unwrap_or_else(|p| p.into_inner()).error =
                             Some(error.to_string());
+                        completion.result = Err(error.to_string());
                         publish(Update::Error(error.to_string()));
                         return;
                     }
@@ -514,15 +582,20 @@ impl Preferences {
                         }
                     }
                 }
-                // Window Drop is BEST EFFORT, not an NSH pre-close barrier. Capture
-                // once; late cleanup may collect the worker but never renews time.
+                // Window Drop requests retirement without blocking UI cleanup.
+                // The executable retains a completion handle through process exit.
                 let deadline = closing_deadline
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .unwrap_or_else(|| Instant::now() + Duration::from_secs(2));
                 let mut finalization = writer.begin_finalization(deadline);
                 while !finalization.retirement_complete() {
-                    let _ = finalization.poll();
+                    completion.result = match finalization.poll() {
+                        Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::Persisted { .. }) => Ok(()),
+                        Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::Failed { error }) => Err(error),
+                        Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::TimedOut) => Err("Client preference shutdown timed out".into()),
+                        None => completion.result.clone(),
+                    };
                     thread::sleep(Duration::from_millis(4));
                 }
             })
@@ -531,9 +604,11 @@ impl Preferences {
             local,
             commands,
             latest,
-            stop,
-            deadline,
+            shutdown,
         })
+    }
+    pub fn shutdown_handle(&self) -> PreferenceShutdown {
+        self.shutdown.clone()
     }
     pub fn local_state(&self) -> LocalStateHandle {
         self.local.clone()
@@ -605,9 +680,7 @@ impl Preferences {
 
 impl Drop for Preferences {
     fn drop(&mut self) {
-        *self.deadline.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some(Instant::now() + Duration::from_secs(2));
-        self.stop.store(true, Ordering::Release);
+        self.shutdown.begin();
     }
 }
 

@@ -130,6 +130,92 @@ impl SettingsPanel {
             syntax: signal(SyntaxResourceState::default()),
             worker,
         };
+        let feedback = panel.feedback;
+        let copy = panel.copy;
+        super::observe_feedback(move || {
+            let all = feedback.get();
+            let key = (
+                all.surface.clone(),
+                [
+                    all.appearance.error.clone(),
+                    all.preset.error.clone(),
+                    all.fonts.error.clone(),
+                    all.locale.error.clone(),
+                    all.syntax_light.error.clone(),
+                    all.syntax_dark.error.clone(),
+                ],
+            );
+            let mut messages = all.surface.clone().into_iter().collect::<Vec<_>>();
+            for (category, title) in [
+                (&all.appearance, T::SettingsAppearance),
+                (&all.preset, T::SettingsThemeColors),
+                (&all.fonts, T::SettingsFonts),
+                (&all.locale, T::LocaleAccessibility),
+                (&all.syntax_light, T::SyntaxLightTheme),
+                (&all.syntax_dark, T::SyntaxDarkTheme),
+            ] {
+                if let Some(reason) = &category.error {
+                    messages.push(untracked(|| {
+                        copy.format(
+                            T::SettingsPreferencesFailed,
+                            &[("title", copy.text(title)), ("reason", reason.clone())],
+                        )
+                    }));
+                }
+            }
+            (
+                key,
+                messages
+                    .into_iter()
+                    .map(|text| (text, octarium_ui_theme::design::FeedbackLevel::Error))
+                    .collect(),
+            )
+        });
+        let syntax = panel.syntax;
+        let catalog = panel.catalog;
+        let error = panel.syntax_resource_error;
+        super::observe_feedback(move || {
+            let state = syntax.get();
+            let key = (
+                state.clone(),
+                catalog.get().map(|c| c.diagnostics),
+                error.get(),
+            );
+            use octarium_ui_theme::design::FeedbackLevel;
+            let mut messages = vec![(untracked(|| state.local_line(copy)), state.local_level())];
+            messages.extend(
+                untracked(|| state.external_line(copy)).map(|text| (text, state.external_level())),
+            );
+            messages.extend(
+                catalog
+                    .get()
+                    .into_iter()
+                    .flat_map(|catalog| catalog.diagnostics)
+                    .map(|text| (text, FeedbackLevel::Warning)),
+            );
+            messages.extend(error.get().map(|text| (text, FeedbackLevel::Error)));
+            (key, messages)
+        });
+        let fonts = panel.font_catalog;
+        super::observe_feedback(move || {
+            let value = fonts.get();
+            let messages = match value.clone() {
+                Err(error) if !error.is_empty() => {
+                    vec![untracked(|| copy.text(T::SettingsFontCatalogUnavailable))]
+                }
+                Ok(names) if names.is_empty() => {
+                    vec![untracked(|| copy.text(T::SettingsFontCatalogUnavailable))]
+                }
+                _ => Vec::new(),
+            };
+            (
+                value,
+                messages
+                    .into_iter()
+                    .map(|text| (text, octarium_ui_theme::design::FeedbackLevel::Warning))
+                    .collect(),
+            )
+        });
         let poll = panel.clone();
         set_interval(Duration::from_millis(50), move || {
             if let Some(update) = poll.worker.as_ref().and_then(|worker| worker.take()) {
@@ -424,11 +510,6 @@ impl SettingsPanel {
                     .child(self.option(AppearancePreference::Dark, T::AppearanceDark))
                     .child(self.option(AppearancePreference::System, T::AppearanceSystem)),
             )
-            .child(footer(
-                self.clone(),
-                |f| f.appearance.clone(),
-                T::SettingsAppearance,
-            ))
     }
     fn option(&self, value: AppearancePreference, label: T) -> impl IntoElement {
         let feedback = self.feedback;
@@ -468,57 +549,6 @@ impl SettingsPanel {
             )
     }
 }
-/// One category's status sentence. Every consumer states the same five outcomes:
-/// failure, surface-unavailable, still loading, pending write, persisted.
-pub(super) fn status_text(
-    copy: Copy,
-    feedback: &Feedback,
-    category: &CategoryFeedback,
-    title: T,
-) -> String {
-    let mut args = vec![("title", copy.text(title))];
-    let id = if let Some(error) = &category.error {
-        args.push(("reason", error.clone()));
-        T::SettingsPreferencesFailed
-    } else if !feedback.loaded {
-        if feedback.surface.is_some() {
-            T::SettingsPreferencesUnavailable
-        } else {
-            T::SettingsPreferencesLoading
-        }
-    } else if category.unsaved {
-        T::SettingsPreferencesPending
-    } else {
-        T::SettingsPreferencesPersisted
-    };
-    copy.format(id, &args)
-}
-
-/// One category's own status and Retry. The status sentence and the retry target
-/// name the category, so a preset failure is never reported as an appearance one.
-pub(super) fn footer(
-    panel: SettingsPanel,
-    select: fn(&Feedback) -> CategoryFeedback,
-    title: T,
-) -> impl IntoElement {
-    let feedback = panel.feedback;
-    let copy = panel.copy;
-    view().flex_col().mt(px(space::LG)).child(
-        text(move || {
-            let all = feedback.get();
-            status_text(copy, &all, &select(&all), title)
-        })
-        .modern_secondary()
-        .text_color(move || {
-            style::color(if select(&feedback.get()).error.is_some() {
-                ColorRole::Danger
-            } else {
-                ColorRole::Muted
-            })
-        }),
-    )
-}
-
 fn fixed(role: ColorRole, dark: bool) -> AdaptiveColor {
     let pair = octarium_ui_theme::design::color(role);
     let value = if dark { pair.dark } else { pair.light };

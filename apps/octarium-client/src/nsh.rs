@@ -38,6 +38,35 @@ pub(crate) fn profile() -> octarium_daemon_manager::LocalProfile {
 }
 
 #[cfg(target_os = "macos")]
+static PREFERENCE_SHUTDOWN: std::sync::Mutex<
+    Vec<octarium_ui_settings::preferences::PreferenceShutdown>,
+> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(target_os = "macos")]
+pub(crate) fn retain_preference_shutdown(
+    shutdown: octarium_ui_settings::preferences::PreferenceShutdown,
+) {
+    PREFERENCE_SHUTDOWN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(shutdown);
+}
+
+#[cfg(target_os = "macos")]
+fn finish_preferences() {
+    let pending = std::mem::take(
+        &mut *PREFERENCE_SHUTDOWN
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()),
+    );
+    for shutdown in pending {
+        if let Err(error) = shutdown.wait() {
+            eprintln!("{error}");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn run() -> std::process::ExitCode {
     use std::process::Termination;
 
@@ -92,6 +121,7 @@ pub fn run() -> std::process::ExitCode {
         },
     )
     .report();
+    finish_preferences();
     crate::logging::finish(logging, started.elapsed(), code)
 }
 

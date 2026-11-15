@@ -7,7 +7,7 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
     copy::MessageId as T,
-    panel::{self, Feedback, SettingsPanel},
+    panel::{Feedback, SettingsPanel},
 };
 
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
@@ -31,11 +31,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 .modern_secondary()
                 .mt(px(space::LG)),
         )
-        .child(panel::footer(
-            panel,
-            |feedback| feedback.locale.clone(),
-            T::LocaleAccessibility,
-        ))
 }
 
 fn option(panel: SettingsPanel, value: LocalePreference) -> impl IntoElement {

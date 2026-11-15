@@ -11,7 +11,7 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
     copy::{Copy, MessageId as T},
-    panel::{self, Feedback, SettingsPanel},
+    panel::{Feedback, SettingsPanel},
 };
 
 /// One accepted theme, mirrored from the resource owner's catalog entry.
@@ -396,8 +396,27 @@ impl SyntaxResourceState {
         }
     }
 
+    pub(super) fn local_level(&self) -> octarium_ui_theme::design::FeedbackLevel {
+        use octarium_ui_theme::design::FeedbackLevel as L;
+        match &self.local {
+            LocalOperation::NotStarted { .. } | LocalOperation::Rejected { .. } => L::Error,
+            LocalOperation::Unavailable { .. } | LocalOperation::Unconfirmed { .. } => L::Warning,
+            LocalOperation::Admitted { owner, .. } if self.owner != Some(*owner) => L::Warning,
+            LocalOperation::Completed { diagnostics, .. } if !diagnostics.is_empty() => L::Warning,
+            _ => L::Info,
+        }
+    }
+    pub(super) fn external_level(&self) -> octarium_ui_theme::design::FeedbackLevel {
+        use octarium_ui_theme::design::FeedbackLevel as L;
+        match self.external.as_ref().map(|operation| &operation.state) {
+            Some(SyntaxOperationState::Rejected { .. }) => L::Error,
+            Some(SyntaxOperationState::Unconfirmed) => L::Warning,
+            _ => L::Info,
+        }
+    }
+
     /// This view's own line: its admission, its terminal state, or "unconfirmed".
-    fn local_line(&self, copy: Copy) -> String {
+    pub(super) fn local_line(&self, copy: Copy) -> String {
         let mut args = Vec::new();
         let id = match &self.local {
             LocalOperation::Idle => return String::new(),
@@ -487,7 +506,7 @@ impl SyntaxResourceState {
     /// The owner's current foreign operation, reported separately from this view's
     /// own result. Its own request (or a stale duplicate of it) is never repeated
     /// here.
-    fn external_line(&self, copy: Copy) -> Option<String> {
+    pub(super) fn external_line(&self, copy: Copy) -> Option<String> {
         let operation = self.external.as_ref()?;
         if self.local_request() == Some((operation.owner, operation.kind, operation.request)) {
             return None;
@@ -534,17 +553,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 .mb(px(dimension::SETTINGS_PARAGRAPH_GAP)),
         )
         .child(row(panel.clone(), false))
-        .child(panel::footer(
-            panel.clone(),
-            |feedback| feedback.syntax_light.clone(),
-            T::SyntaxLightTheme,
-        ))
         .child(row(panel.clone(), true))
-        .child(panel::footer(
-            panel.clone(),
-            |feedback| feedback.syntax_dark.clone(),
-            T::SyntaxDarkTheme,
-        ))
         .child(resources(panel, catalog, actions))
 }
 
@@ -688,8 +697,6 @@ fn resources(
     catalog: Signal<Option<SyntaxCatalogView>>,
     actions: Signal<Option<SyntaxActions>>,
 ) -> impl IntoElement {
-    let state = panel.syntax;
-    let error = panel.syntax_resource_error;
     let copy = panel.copy;
     view()
         .flex_col()
@@ -708,46 +715,6 @@ fn resources(
             })
             .modern_secondary()
             .text_color(style::color(ColorRole::Muted)),
-        )
-        .child(
-            text(move || {
-                catalog.get().map_or_else(String::new, |view| {
-                    view.diagnostics
-                        .first()
-                        .map(|first| {
-                            copy.format(
-                                T::SettingsResourceDiagnostics,
-                                &[("reason", first.clone())],
-                            )
-                        })
-                        .unwrap_or_default()
-                })
-            })
-            .modern_secondary()
-            .text_color(style::color(ColorRole::Danger)),
-        )
-        .child(
-            text(move || state.get().local_line(copy))
-                .modern_secondary()
-                .text_color(move || {
-                    style::color(match state.get().local {
-                        LocalOperation::Rejected { .. }
-                        | LocalOperation::NotStarted { .. }
-                        | LocalOperation::Unavailable { .. }
-                        | LocalOperation::Unconfirmed { .. } => ColorRole::Danger,
-                        _ => ColorRole::Muted,
-                    })
-                }),
-        )
-        .child(
-            text(move || state.get().external_line(copy).unwrap_or_default())
-                .modern_secondary()
-                .text_color(style::color(ColorRole::Muted)),
-        )
-        .child(
-            text(move || error.get().unwrap_or_default())
-                .modern_secondary()
-                .text_color(style::color(ColorRole::Danger)),
         )
         .child(when(
             move || actions.get().is_some(),
