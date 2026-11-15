@@ -13,11 +13,18 @@ use octarium_ui_settings::preferences::Preferences;
 use super::*;
 
 thread_local! {
+    static TOASTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static INPUT: RefCell<Option<(SyntaxService, ClientPreferenceStore)>> = const { RefCell::new(None) };
 }
 
 #[component]
 fn Fixture() -> impl IntoElement {
+    TOASTS.with(|slot| slot.borrow_mut().clear());
+    provide_context(octarium_ui_settings::view::SettingsFeedback(Rc::new(
+        |message, _level| {
+            TOASTS.with(|slot| slot.borrow_mut().push(message));
+        },
+    )));
     let (service, store) = INPUT.with(|slot| slot.borrow_mut().take().unwrap());
     let preferences = Preferences::start(move || Ok(store)).unwrap();
     let panel = SettingsPanel::new(Ok(preferences));
@@ -233,10 +240,11 @@ fn mounted_theme_selection_persists_and_native_import_reload_preserve_preview_so
         ui.labels
             .values()
             .any(|label| label == "Fixture Theme · Light highlight theme")
-            && ui
-                .texts
-                .values()
-                .any(|text| text.text.contains("Import resources completed (request"))
+            && TOASTS.with(|slot| {
+                slot.borrow()
+                    .iter()
+                    .any(|text| text.contains("Import resources completed (request"))
+            })
     });
     let accepted = catalog(&service);
     assert_eq!(accepted.generation(), initial_catalog.generation());
@@ -247,12 +255,20 @@ fn mounted_theme_selection_persists_and_native_import_reload_preserve_preview_so
     )
     .unwrap();
     ui.press("Reload");
-    ui.until(|ui| {
-        ui.texts
-            .values()
-            .any(|text| text.text.contains("Reload completed (request"))
-            && !catalog(&service).status().diagnostics.is_empty()
+    ui.until(|_| {
+        TOASTS.with(|slot| {
+            slot.borrow()
+                .iter()
+                .any(|text| text.contains("Reload completed (request"))
+        }) && !catalog(&service).status().diagnostics.is_empty()
     });
+    assert!(
+        !ui.texts.values().any(
+            |text| text.text.contains("Import resources completed (request")
+                || text.text.contains("Reload completed (request")
+        ),
+        "resource receipts must not occupy the settings layout"
+    );
     let failed = catalog(&service);
     assert_eq!(
         failed.status().theme_revision,

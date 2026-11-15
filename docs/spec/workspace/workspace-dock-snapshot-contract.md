@@ -429,20 +429,32 @@ that allows renderer texture sorting to change their order. Same-window native
 pixel equivalence and synthetic timing are separate evidence from interactive
 frame rate.
 
-Agent tabs in NSH show the session owner's product mark; managed terminal tabs
-show the terminal glyph followed by the product mark. Terminal agent titles show
-only the native session name, without a textual product prefix; unnamed sessions
-use the localized terminal title. Preserve authored brand fills. Native tabs have no permanent idle dot: activity appears before the mark
-only while working, briefly after successful completion, or for an unread result.
+Terminal tabs in NSH keep a dedicated terminal glyph before the optional agent
+product mark, regardless of whether the agent was started from a profile or
+inside an ordinary shell. Native session tabs keep their separate status slot
+and product-mark decoration.
+Terminal agent titles show only the native session name, without a textual product
+prefix; unnamed agents use the product name. Before the first observation, a
+managed profile supplies the same product name and mark while status still comes
+from the actual terminal lifecycle, not an inferred agent work state. Observed
+metadata takes precedence over profile intent. An ordinary shell without current
+agent metadata returns to the localized terminal title and terminal glyph.
+Preserve authored brand fills. Native session tabs have no permanent idle dot:
+activity appears before the mark only while active, briefly after successful
+completion, or for an unread result. Terminal tabs indicate activity on the
+terminal glyph itself; an unread result is a steady lower-right corner marker.
 Keep tab spacing in the shared theme: the status/terminal-to-product gap and the
 product-to-title gap share one compact content spacing token. Reserve the full activity halo inside its status slot
 so it never overlaps the product mark or the tab inset. The sibling close target
 has its own trailing inset inside the tab surface; keep the header height and
 single-line title unchanged.
 
-Managed terminals pulse their terminal glyph instead of the product mark.
-Starting/working/stopping use the theme accent with a reduced-motion-aware pulse;
-terminal input/permission waits remain static warning.
+Terminal glyphs use a reduced-motion-aware accent pulse for observed
+starting/working/stopping activity and brief completion feedback. Waiting for
+input or permission uses a static warning-colored glyph. The agent product mark
+remains static and retains its authored colors. Visible tab text contains only
+the title, never lifecycle, work, coverage or last-turn status. Keep those localized details in the accessible label, not
+as a secondary text label or hover tooltip.
 
 A successful completion briefly pulses the accent while an independent, steady
 success marker remains until the user reads that tab. Failures retain a steady
@@ -491,8 +503,13 @@ installed Dock group's closability constraints, which require a draggable group.
 
 Snapshots retain Terminal identities and layout. When a daemon PTY survives a
 client restart, ordinary leaves reattach the live shell. Saved managed leaves
-reattach only to the same product and currently observed exact native locator;
-the original launch intent alone cannot override a different observed selection.
+with an exact native locator reattach only to the same product and currently
+observed locator; the original launch intent alone cannot override a different
+observed selection. A saved managed leaf without a locator uses attach-only
+`pty.lookup` by workspace, service, logical terminal ID and product. This lookup
+never prepares an adapter or starts a process; a miss preserves the unavailable
+leaf. This allows a still-running process to reconnect before its native locator
+has been observed without authorizing a fresh session.
 A closing PTY refuses attachment until physical cleanup finishes. Retained exited
 output stays readable but does not block a replacement with the same Dock identity.
 When no live PTY remains, ordinary/legacy terminal leaves start fresh shells and

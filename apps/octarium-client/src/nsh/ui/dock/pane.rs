@@ -134,12 +134,12 @@ impl Pane {
         };
         self.publish_navigation(next);
         self.state.request_terminal_focus(binding.request);
-        // Only explicit New/Idle-tab selection submits Launch. Restoration and
-        // native mounts continue observing without starting a process.
+        // Logical opens share one-shot admission with restored tabs. Native
+        // mounts remain observation-only.
         if let Err(error) =
             binding
                 .controller
-                .launch(binding.request, binding.scope, binding.opener)
+                .launch_once(binding.request, binding.scope, binding.opener)
         {
             self.state.model.update(|m| m.error = Some(error));
         }
@@ -159,7 +159,7 @@ impl Pane {
                 && let Err(error) =
                     binding
                         .controller
-                        .launch(binding.request, binding.scope, binding.opener)
+                        .launch_once(binding.request, binding.scope, binding.opener)
             {
                 self.state.model.update(|m| m.error = Some(error));
             }

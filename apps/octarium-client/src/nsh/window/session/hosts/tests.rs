@@ -23,11 +23,70 @@ use octarium_ui_sessions::{
 use crate::nsh::{ui::hosts::session::retained, window::session::hosts::*};
 
 #[derive(Default)]
-pub(super) struct Mailbox {
+pub(crate) struct Mailbox {
     edits: RefCell<Vec<(EditAck, String)>>,
     acks: RefCell<Vec<EditAck>>,
     drains: Cell<usize>,
     bindings: Cell<usize>,
+    /// Sendability the synthetic unacknowledged publication overrode, restored
+    /// by the next exact-ACK settle so the frame stays representable.
+    pending_sendable: Cell<Option<bool>>,
+}
+impl Mailbox {
+    /// The same per-frame submit -> model publication -> exact ACK ordering as
+    /// the window poller, with only the worker transport replaced by this port.
+    pub(crate) fn settle_editor(&self, state: &ViewState) {
+        nsh_core::element::batch(|| {
+            state.submit_session_hosts();
+            let Some((ack, text)) = self.edits.borrow().last().cloned() else {
+                return;
+            };
+            let mut next = state.model.get_untracked();
+            let row = next
+                .sessions
+                .iter_mut()
+                .find(|row| row.key == ack.key)
+                .unwrap();
+            row.composer.text = text;
+            row.composer.edit_version = ack.version;
+            if let Some(sendable) = self.pending_sendable.take() {
+                next.sessions
+                    .iter_mut()
+                    .find(|row| row.key == ack.key)
+                    .unwrap()
+                    .composer
+                    .sendable = sendable;
+            }
+            next.files_composing = state.navigation_blocked();
+            state.publish_accepted_model(next);
+            self.acks.borrow_mut().push(ack);
+            state.drain_session_acknowledgements();
+        });
+    }
+
+    /// Publish the row exactly as the mailbox does after admitting an edit but
+    /// before its exact receipt arrives: the draft and its version are visible,
+    /// the row is still unready, and no acknowledgment has been retired yet.
+    pub(crate) fn publish_pending_editor(&self, state: &ViewState) {
+        nsh_core::element::batch(|| {
+            state.submit_session_hosts();
+            let Some((ack, text)) = self.edits.borrow().last().cloned() else {
+                return;
+            };
+            let mut next = state.model.get_untracked();
+            let row = next
+                .sessions
+                .iter_mut()
+                .find(|row| row.key == ack.key)
+                .unwrap();
+            row.composer.text = text;
+            self.pending_sendable.set(Some(row.composer.sendable));
+            row.composer.sendable = false;
+            row.composer.edit_version = ack.version;
+            next.files_composing = state.navigation_blocked();
+            state.publish_accepted_model(next);
+        });
+    }
 }
 impl SessionPort for Mailbox {
     fn edit(

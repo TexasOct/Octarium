@@ -23,7 +23,7 @@ pub(crate) fn panel_menu(
             open.set(false);
         }
     });
-    nsh_base::menu()
+    octarium_ui_theme::occlusion::menu()
         .open(move || Some(open.get()))
         .on_open_change(move |event: &nsh_base::MenuEvent| {
             if let nsh_base::MenuEvent::OpenChange(next, _) = event {

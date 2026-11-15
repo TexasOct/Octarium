@@ -1,4 +1,5 @@
 //! The workspace has one rounded clip; internal panes and the inspector share it.
+mod composer_updates;
 use nsh_core::{Points, element::Root};
 use octarium_ui_theme::style::shape;
 

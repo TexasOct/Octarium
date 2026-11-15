@@ -35,6 +35,7 @@ pub(crate) fn retained(
         placement::{ResourceIdentity, ResourcePlacementId},
         projection as tiles,
     };
+    let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
     let notifications = use_context::<crate::nsh::ui::notifications::Notifications>()
         .expect("retained terminals require the window toast host");
     if octarium_ui_terminal::memory::enabled() {
@@ -163,7 +164,7 @@ pub(crate) fn retained(
                 .with_composing(pin)
                 .with_external_confirmation()
                 .with_external_input_recovery()
-                .with_visibility(move || visible.get())
+                .with_visibility(move || visible.get() && !occlusion.is_some_and(|o| o.blocked()))
                 .with_font(move || TerminalFont {
                     family: Some(family.get()),
                     size: None,
@@ -186,7 +187,10 @@ pub(crate) fn retained(
             });
             let focus_state = state.clone();
             set_interval(Duration::from_millis(16), move || {
-                focus_state.try_terminal_focus(request, visible.get_untracked());
+                focus_state.try_terminal_focus(
+                    request,
+                    visible.get_untracked() && !occlusion.is_some_and(|o| o.blocked()),
+                );
             });
             let focus = element_ref();
             let active = state.clone();

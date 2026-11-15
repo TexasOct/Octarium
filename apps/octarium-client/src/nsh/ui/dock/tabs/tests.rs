@@ -6,6 +6,7 @@ use super::*;
 
 mod activity;
 mod geometry;
+mod metadata;
 
 fn key(name: &str) -> SessionKey {
     SessionKey {
@@ -132,10 +133,24 @@ fn terminal_agent_titles_show_session_names_without_textual_product_prefixes() {
                     workspace,
                     kind,
                 );
-                for name in [Some("分析当前的 daemon 的占用"), Some("Pi project"), None] {
+                let product = match kind {
+                    TerminalAgentKind::Pi => "Pi",
+                    TerminalAgentKind::Codex => "Codex",
+                    TerminalAgentKind::ClaudeCode => "Claude Code",
+                    TerminalAgentKind::OpenCode => "OpenCode",
+                };
+                for name in [
+                    Some("分析当前的 daemon 的占用"),
+                    Some("Pi project"),
+                    Some("  "),
+                    None,
+                ] {
                     agent.session_name = name.map(str::to_owned);
                     let (title, status) = agent_label(copy.read_only(), &agent);
-                    assert_eq!(title, name.unwrap_or_default());
+                    let expected = name
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or(product);
+                    assert_eq!(title, expected);
                     let row = TabRow {
                         item: PaneItem::Terminal(1),
                         identity: None,
@@ -146,9 +161,6 @@ fn terminal_agent_titles_show_session_names_without_textual_product_prefixes() {
                         indicator: Indicator::default(),
                         dirty: false,
                     };
-                    let expected = name
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| tr(copy.read_only(), MessageId::TerminalTitle));
                     assert_eq!(tab_title(copy.read_only(), &row), expected);
                     assert!(
                         tab_label(copy.read_only(), &row).starts_with(&format!("{expected} · "))

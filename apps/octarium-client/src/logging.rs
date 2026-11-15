@@ -119,7 +119,42 @@ static CLIENT_WORKER_FAILED: EventSpec = EventSpec::new(
 )
 .with_advisory_limit();
 
+static UI_FEEDBACK: EventSpec = EventSpec::new(
+    TARGET,
+    Level::Info,
+    "client.ui.feedback",
+    "UI feedback published",
+    &[
+        FieldSpec::new("outcome", FieldKind::Label(&["toast", "queued"])),
+        FieldSpec::new("severity", FieldKind::Label(&["error", "warning", "info"])),
+    ],
+);
+
+static UI_WARNING: EventSpec = EventSpec::new(
+    TARGET,
+    Level::Warn,
+    "client.ui.warning",
+    "UI warning published",
+    &[
+        FieldSpec::new("outcome", FieldKind::Label(&["toast", "queued"])),
+        FieldSpec::new("severity", FieldKind::Label(&["error", "warning", "info"])),
+    ],
+);
+static UI_ERROR: EventSpec = EventSpec::new(
+    TARGET,
+    Level::Error,
+    "client.ui.error",
+    "UI error published",
+    &[
+        FieldSpec::new("outcome", FieldKind::Label(&["toast", "queued"])),
+        FieldSpec::new("severity", FieldKind::Label(&["error", "warning", "info"])),
+    ],
+);
+
 static INVENTORY: &[&EventSpec] = &[
+    &UI_FEEDBACK,
+    &UI_WARNING,
+    &UI_ERROR,
     &CLIENT_STARTED,
     &CLIENT_RUN_COMPLETED,
     &CLIENT_CONNECTED,
@@ -208,6 +243,21 @@ fn completed(duration: Duration, success: bool) {
     });
 }
 
+/// Record delivery metadata only. Authored text can contain user data and must
+/// never enter durable logs, including when a burst waits for the next toast slot.
+pub(crate) fn ui_feedback(level: octarium_ui_theme::design::FeedbackLevel, queued: bool) {
+    use octarium_ui_theme::design::FeedbackLevel;
+    let event = match level {
+        FeedbackLevel::Info => &UI_FEEDBACK,
+        FeedbackLevel::Warning => &UI_WARNING,
+        FeedbackLevel::Error => &UI_ERROR,
+    };
+    emit(event, |fields| {
+        fields.label("outcome", if queued { "queued" } else { "toast" });
+        fields.label("severity", level.label());
+    });
+}
+
 pub(crate) fn connected() {
     emit(&CLIENT_CONNECTED, |_| {});
 }
@@ -265,6 +315,9 @@ mod tests {
         connect_failed(FailureKind::Unavailable);
         worker_ready();
         worker_failed("connect");
+        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Info, false);
+        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Warning, true);
+        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Error, false);
         completed(Duration::from_millis(1), false);
         assert_eq!(logger.health().invalid_fields(), 0);
     }

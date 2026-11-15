@@ -71,6 +71,7 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
         move || top.get().into_iter().collect::<Vec<_>>(),
         |d| *d,
         move |decision, _| {
+            octarium_ui_theme::occlusion::modal();
             let decision = decision.get_untracked();
             let guard = state.clone();
             let blocked = computed(move || guard.navigation_blocked());

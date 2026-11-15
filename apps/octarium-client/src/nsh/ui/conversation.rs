@@ -3,15 +3,18 @@
 //! The retained native composer is mounted once below the reading column;
 //! model and layout updates change its proposal, not its native identity.
 
+mod state;
+
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_message::{
-    rows::{TranscriptRow, find_row},
-    view::{Disclosures, RowStyle, message_row},
+    rows::TranscriptRow,
+    view::{Disclosures, Reading, RowStyle},
 };
 use octarium_ui_sessions::composer::view::panel;
 use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
 
+use self::state::{retire_disclosures, set_follow};
 use crate::nsh::{
     ui::shell::layout::Layout,
     window::{ViewState, session::hosts::SessionHost},
@@ -37,6 +40,7 @@ pub(crate) fn conversation_transition(
 pub(crate) fn conversation(
     state: ViewState,
     layout: Layout,
+    reading_visible: Memo<bool>,
     host: Option<crate::nsh::window::session::hosts::SessionHost>,
     ui_font_family: Memo<Option<String>>,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
@@ -74,16 +78,7 @@ pub(crate) fn conversation(
                 known.insert(session.key.clone(), namespace);
             });
         }
-        disclosures.update(|states| {
-            states.retain(|id, _| {
-                // Only this observed source's rows (or its replaced incarnation)
-                // may retire state. Inactive sessions/workspaces remain untouched.
-                if previous.is_some_and(|old| old != namespace && id.namespace() == old) {
-                    return false;
-                }
-                id.namespace() != namespace || find_row(&session.transcript, *id).is_some()
-            })
-        });
+        retire_disclosures(disclosures, &session.transcript, namespace, previous);
     });
     let source = computed(move || {
         session.get().map(|row| {
@@ -95,6 +90,7 @@ pub(crate) fn conversation(
             (row.key, row.incarnation, namespace)
         })
     });
+    let admitted = state::admitted_source(source, reading_visible);
     let follow_intents = signal(std::collections::HashMap::new());
     // One ref for the live reading scroll: a replacement source re-attaches it,
     // so the composer's footer can drive the scroll the transcript owns.
@@ -158,9 +154,7 @@ pub(crate) fn conversation(
             let Some(source) = jump_source.get_untracked() else {
                 return;
             };
-            jump_intents.update(|states| {
-                states.insert(source, true);
-            });
+            set_follow(jump_intents, source, true);
             jump_ref.scroll_to_end(false);
         })
         .child(
@@ -275,7 +269,7 @@ pub(crate) fn conversation(
         ))
         .child(each(
             move || {
-                source
+                admitted
                     .get()
                     .filter(|_| !opening.get())
                     .into_iter()
@@ -379,6 +373,7 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
         inset,
         copy,
     } = context;
+    let reading = Reading::new(rows);
     let last_offset = signal(Point::<Points>::default());
     let follow_source = captured.clone();
     // New sources follow initially; returning to a paused source never silently
@@ -396,7 +391,7 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
     let protocol_controls_scroll = memory_probe.is_some();
     #[cfg(not(feature = "scroll-memory"))]
     let protocol_controls_scroll = false;
-    scroll()
+    octarium_ui_theme::style::quiet_scroll()
         .focusable(true)
         .element_ref(&transcript_ref)
         .on_scroll(move |event: &nsh_core::element::ScrollEvent| {
@@ -414,9 +409,7 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
             if last_offset.get_untracked() != event.offset {
                 let remaining =
                     event.content_size.height.0 - event.size.height.0 - event.offset.y.0;
-                intents.update(|states| {
-                    states.insert(scroll_source.clone(), remaining <= space::LG);
-                });
+                set_follow(intents, scroll_source.clone(), remaining <= space::LG);
                 last_offset.set(event.offset);
             }
         })
@@ -485,7 +478,7 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
                             move |row, _| {
                                 #[cfg(feature = "scroll-memory")]
                                 crate::nsh::scroll_memory::mount_row_probe();
-                                message_row(row, disclosures, rows, RowStyle::Session, copy)
+                                reading.message_row(row, disclosures, RowStyle::Session, copy)
                             },
                         )),
                 ),

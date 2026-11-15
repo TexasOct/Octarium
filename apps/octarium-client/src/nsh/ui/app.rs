@@ -25,6 +25,7 @@ pub fn App() -> impl IntoElement {
     // NSH's generated development host mounts the same component without the
     // executable's Root::tokens call. Keep both entry paths on the shared theme.
     nsh_core::element::set_tokens(style::tokens());
+    let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
     let state = ViewState::new();
     provide_context(style::CompositionVisualPolicy(state.composition_blocked()));
     let pane = Pane::new(&state);
@@ -32,10 +33,25 @@ pub fn App() -> impl IntoElement {
     let notifications = crate::nsh::ui::notifications::Notifications::new();
     provide_context(notifications);
     provide_context(octarium_ui_sessions::composer::view::ComposerFeedback(
-        Rc::new(move |message| notifications.publish(message)),
+        Rc::new(move |message, level| notifications.publish_at(message, level)),
     ));
     provide_context(octarium_ui_files::view::FilesFeedback(Rc::new(
-        move |message| notifications.publish(message),
+        move |message, level| notifications.publish_at(message, level),
+    )));
+    provide_context(octarium_ui_settings::view::SettingsFeedback(Rc::new(
+        move |message, level| {
+            notifications.publish_at(octarium_i18n::message::UiText::verbatim(message), level)
+        },
+    )));
+    provide_context(octarium_ui_subagents::view::SubagentsFeedback(Rc::new(
+        move |message, level| {
+            notifications.publish_at(octarium_i18n::message::UiText::verbatim(message), level)
+        },
+    )));
+    provide_context(octarium_ui_terminal::view::TerminalFeedback(Rc::new(
+        move |message, level| {
+            notifications.publish_at(octarium_i18n::message::UiText::verbatim(message), level)
+        },
     )));
     let errors = state.model;
     notifications.observe_error(move || errors.with(|m| m.error.clone()));
@@ -71,6 +87,7 @@ pub fn App() -> impl IntoElement {
         crate::preferences::client_directory(),
     ));
     if let Ok(preferences) = &preferences {
+        crate::nsh::retain_preference_shutdown(preferences.shutdown_handle());
         state.install_local_topology(preferences.local_state());
     } else {
         let tabs = state.clone();
@@ -119,10 +136,13 @@ pub fn App() -> impl IntoElement {
         copy.with(|i18n| i18n.borrow_mut().tr(id, &args))
     }));
     let settings_open = settings.is_open();
+    let settings_lease = octarium_ui_theme::occlusion::Lease::new();
+    effect(move || settings_lease.set(settings_open.get()));
     let focus_state = state.clone();
     let focus_layout = layout.clone();
     effect(move || {
-        let blocked = settings_open.get()
+        let blocked = occlusion.blocked()
+            || settings_open.get()
             || focus_layout.focus_overlay_open()
             || focus_state
                 .closes
@@ -166,7 +186,6 @@ pub fn App() -> impl IntoElement {
     let native_ui_family = settings.resolved_ui_font_family();
     let file_family = settings.font_family(FontTarget::File);
     let terminal_family = settings.font_family(FontTarget::Terminal);
-    let model = state.model;
     let gap = layout.gap;
     view()
         .flex_1()
@@ -260,20 +279,7 @@ pub fn App() -> impl IntoElement {
                         )
                         .child(workspace_landing(panel_state.clone(), settings_open, copy))
                         .child(
-                            view()
-                                .relative()
-                                .flex_row()
-                                .style_when(
-                                    move || {
-                                        settings_open.get() || model.with(|m| m.selected.is_none())
-                                    },
-                                    |s| s.hidden(),
-                                )
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .min_h(px(0.0))
-                                .px(move || px(gap.get()))
-                                .py(move || px(gap.get()))
+                            workspace_area(&panel_state, &panel_layout, settings_open)
                                 .child(
                                     workspace_frame(compact)
                                         .child({
@@ -288,21 +294,10 @@ pub fn App() -> impl IntoElement {
                                             )
                                         })
                                         .child(
-                                            inspector::inspector(
+                                            workspace_inspector(
                                                 panel_state.clone(),
                                                 panel_layout.clone(),
                                                 copy,
-                                            )
-                                            .style_when(
-                                                move || {
-                                                    model.with(|m| {
-                                                        matches!(
-                                                    m.status,
-                                                    crate::nsh::model::Status::OpeningWorkspace
-                                                )
-                                                    })
-                                                },
-                                                |s| s.hidden(),
                                             )
                                             .child(files(
                                                 panel_state.clone(),
@@ -375,6 +370,36 @@ fn workspace_landing(
                         .child(text(move || tr(MessageId::NavigatorAddProject))),
                 ),
         )
+}
+
+/// Equality-filter the shell visibility facts before they reach native ancestor
+/// styles. A draft edit publishes the model, not a new workspace appearance.
+fn workspace_area(state: &ViewState, layout: &Layout, settings_open: Signal<bool>) -> View {
+    let model = state.model;
+    let no_workspace = computed(move || model.with(|m| m.selected.is_none()));
+    let gap = layout.gap;
+    view()
+        .relative()
+        .flex_row()
+        .style_when(move || settings_open.get() || no_workspace.get(), |s| s.hidden())
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .px(move || px(gap.get()))
+        .py(move || px(gap.get()))
+}
+
+fn workspace_inspector(
+    state: ViewState,
+    layout: Layout,
+    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+) -> View {
+    let model = state.model;
+    let opening = computed(move || model.with(|m| {
+        matches!(m.status, crate::nsh::model::Status::OpeningWorkspace)
+    }));
+    inspector::inspector(state, layout, copy)
+        .style_when(move || opening.get(), |s| s.hidden())
 }
 
 /// One border and unchanged outer radius for the tiles and docked inspector.
@@ -453,6 +478,19 @@ fn workspace_tiles(
                         .map(|(_, rect)| *rect)
                 })
             });
+            let reading_state = host_state.clone();
+            let reading_host = host.clone();
+            let reading_visible = computed(move || {
+                let Some(leaf) = reading_state.host_leaf(&reading_host.id) else {
+                    return false;
+                };
+                let owner = reading_state.for_leaf(leaf.0);
+                rect.get().is_some()
+                    && owner.session_surface.get()
+                    && owner
+                        .selected_host()
+                        .is_some_and(|h| h.id == reading_host.id)
+            });
             let visibility_state = host_state.clone();
             let visibility_host = host.clone();
             let visible = computed(move || {
@@ -490,6 +528,7 @@ fn workspace_tiles(
                 .child(conversation(
                     host_state.clone(),
                     layout,
+                    reading_visible,
                     Some(host),
                     ui_family,
                     copy,
@@ -544,7 +583,14 @@ fn pane_card(
                 .flex_1()
                 .min_h(px(0.0))
                 .style_when(move || selected.selected_host().is_some(), |s| s.hidden())
-                .child(conversation(state, layout, None, ui_family, copy))
+                .child(conversation(
+                    state,
+                    layout,
+                    computed(|| false),
+                    None,
+                    ui_family,
+                    copy,
+                ))
         })
 }
 

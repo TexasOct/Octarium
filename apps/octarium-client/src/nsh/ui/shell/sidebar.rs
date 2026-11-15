@@ -149,7 +149,7 @@ pub(crate) fn navigation(
             },
         ))
         .child(
-            scroll()
+            octarium_ui_theme::style::quiet_scroll()
                 .flex_1()
                 .min_h(px(0.0))
                 .px(px(dimension::PROJECT_LIST_INSET_X))

@@ -1,6 +1,6 @@
 //! One window Toast service. Transient messages expire; terminal input recovery
 //! remains actionable until settled. Close Unknown/Failed stays in its Dialog.
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Duration};
 
 use nsh_base::{
     Anchor, SwipeDirection, ToastManager, ToastMotion, ToastOptions, ToastStackState, toast,
@@ -12,7 +12,10 @@ use nsh_core::{
 };
 use octarium_i18n::{I18n, message::UiText};
 use octarium_ui_terminal::view::{TerminalInputFailure, TerminalInputRecovery};
-use octarium_ui_theme::style::{self, ModernStyled, space};
+use octarium_ui_theme::{
+    design::FeedbackLevel,
+    style::{self, ModernStyled, space},
+};
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +43,7 @@ impl PartialEq for ToastAction {
 
 #[derive(Clone, PartialEq)]
 struct ToastContent {
+    level: FeedbackLevel,
     message: UiText,
     detail: Option<UiText>,
     action: Option<ToastAction>,
@@ -49,12 +53,14 @@ struct ToastContent {
 pub(crate) struct Notifications {
     manager: Stored<ToastManager<ToastId, ToastContent>>,
     revision: Signal<u64>,
+    pending: Stored<RefCell<VecDeque<(UiText, FeedbackLevel)>>>,
 }
 impl Notifications {
     pub(crate) fn new() -> Self {
         Self {
             manager: stored(ToastManager::new(ToastMotion::sonner())),
             revision: signal(0),
+            pending: stored(RefCell::new(VecDeque::new())),
         }
     }
     /// Model publications unrelated to errors must not repeat a persistent toast.
@@ -68,34 +74,66 @@ impl Notifications {
             }
             *last.borrow_mut() = current.clone();
             if let Some(message) = current {
-                self.publish(UiText::Verbatim(message));
+                self.publish_at(UiText::Verbatim(message), FeedbackLevel::Error);
             }
         });
     }
-    /// A bounded live queue; a burst coalesces while three messages are mounted.
-    /// Never call this as the authority for a persistent operation result.
+    /// At most three transient messages mount at once; bursts wait FIFO instead
+    /// of losing their only visible diagnostic. Custody remains with the owner.
     /// Messages stay authored text so the host renders them in the current locale.
+    #[cfg(test)]
     pub(crate) fn publish(self, message: UiText) {
+        self.publish_at(message, FeedbackLevel::Info);
+    }
+    pub(crate) fn publish_at(self, message: UiText, level: FeedbackLevel) {
         if message.is_empty() {
             return;
         }
+        crate::logging::ui_feedback(
+            level,
+            self.manager.with(|m| {
+                m.iter()
+                    .filter(|(id, _, _)| matches!(id, ToastId::Message(_)))
+                    .count()
+                    >= 3
+            }),
+        );
+        self.pending
+            .with(|pending| pending.borrow_mut().push_back((message, level)));
+        self.flush_pending();
+    }
+    fn flush_pending(self) -> bool {
+        let mut changed = false;
         self.manager.with(|manager| {
-            if manager.len() >= 3 {
-                return;
+            while manager
+                .iter()
+                .filter(|(id, _, _)| matches!(id, ToastId::Message(_)))
+                .count()
+                < 3
+            {
+                let Some((message, level)) = self
+                    .pending
+                    .with(|pending| pending.borrow_mut().pop_front())
+                else {
+                    break;
+                };
+                changed = true;
+                let id = self.revision.get_untracked().wrapping_add(1);
+                manager.push(
+                    ToastId::Message(id),
+                    ToastContent {
+                        level,
+                        message,
+                        detail: None,
+                        action: None,
+                    },
+                    ToastOptions::timeout(Some(Duration::from_secs(5))),
+                    nsh_core::time::now(),
+                );
+                self.revision.set(id);
             }
-            let id = self.revision.get_untracked().wrapping_add(1);
-            manager.push(
-                ToastId::Message(id),
-                ToastContent {
-                    message,
-                    detail: None,
-                    action: None,
-                },
-                ToastOptions::timeout(Some(Duration::from_secs(5))),
-                nsh_core::time::now(),
-            );
-            self.revision.set(id);
         });
+        changed
     }
     /// Deduplicate by binding + exact failure, never by its human-readable text.
     /// Recovery is not timed out, swipe-dismissed or refused by the transient cap.
@@ -128,6 +166,7 @@ impl Notifications {
                 });
             }
             if let Some(failure) = failure {
+                crate::logging::ui_feedback(FeedbackLevel::Error, false);
                 let id = failure.id;
                 let can_resume = recovery.can_resume;
                 let current = recovery.failure;
@@ -139,6 +178,7 @@ impl Notifications {
                             failure: id,
                         },
                         ToastContent {
+                            level: FeedbackLevel::Error,
                             message: UiText::message(MessageId::TerminalInputPaused),
                             detail: Some(UiText::Verbatim(failure.message)),
                             action: Some(ToastAction {
@@ -197,10 +237,12 @@ impl Notifications {
             sync();
         });
         set_interval(Duration::from_millis(50), move || {
-            if manager.with(|m| {
+            let changed = manager.with(|m| {
                 m.advance(nsh_core::time::now(), state.is_expanded())
                     .changed
-            }) {
+            });
+            let delivered = self.flush_pending();
+            if changed || delivered {
                 sync();
             }
         });
@@ -227,7 +269,11 @@ impl Notifications {
                                 .transition_status(move || item.get().2)
                                 .accessibility_label(move || {
                                     let content = item.get().1;
-                                    let mut label = render(&content.message);
+                                    let mut label = format!(
+                                        "{}: {}",
+                                        content.level.label(),
+                                        render(&content.message)
+                                    );
                                     if let Some(detail) = content.detail {
                                         label.push('\n');
                                         label.push_str(&render(&detail));
@@ -253,7 +299,31 @@ impl Notifications {
                                 .p(px(space::MD))
                                 .flex_col()
                                 .gap(px(space::SM))
-                                .child(text(move || render(&item.get().1.message)))
+                                .border_color(move || style::color(item.get().1.level.color()))
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .items_start()
+                                        .gap(px(space::SM))
+                                        .child(dynamic(move || {
+                                            let level = item.get().1.level;
+                                            style::icon(level.icon())
+                                                .test_id(match level {
+                                                    FeedbackLevel::Error => "toast-level-error",
+                                                    FeedbackLevel::Warning => "toast-level-warning",
+                                                    FeedbackLevel::Info => "toast-level-info",
+                                                })
+                                                .w(px(18.0))
+                                                .h(px(18.0))
+                                                .flex_none()
+                                                .text_color(style::color(level.color()))
+                                        }))
+                                        .child(
+                                            text(move || render(&item.get().1.message))
+                                                .flex_1()
+                                                .min_w(px(0.0)),
+                                        ),
+                                )
                                 .child(dynamic(move || match item.get().1.detail {
                                     Some(detail) => {
                                         text(render(&detail)).modern_secondary().into_element()

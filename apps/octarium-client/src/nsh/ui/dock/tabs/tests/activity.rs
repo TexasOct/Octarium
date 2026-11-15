@@ -329,6 +329,18 @@ fn MarksFixture() -> impl IntoElement {
                 ..Default::default()
             },
         )))
+        .child(
+            view()
+                .label("terminal idle")
+                .child(make(true, Indicator::default())),
+        )
+        .child(view().label("terminal waiting").child(make(
+            true,
+            Indicator {
+                waiting: true,
+                ..Default::default()
+            },
+        )))
         .child(view().label("terminal unread").child(make(
             true,
             Indicator {
@@ -457,6 +469,84 @@ fn native_idle_has_no_dot_and_both_surfaces_preserve_authored_brand_fills() {
     assert!(animated("native active") > 0);
     assert_eq!(animated("native unread"), 0, "unread success stays solid");
     assert_eq!(animated("terminal unread"), 0, "unread error stays solid");
+}
+
+#[test]
+fn terminal_hints_stay_on_the_terminal_glyph() {
+    let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 400.0);
+    for label in [
+        "terminal idle",
+        "terminal waiting",
+        "terminal active",
+        "terminal unread",
+        "terminal completed",
+    ] {
+        let root = app.labels[label];
+        let within = |id: nsh_core::NodeId| {
+            let mut node = id;
+            while let Some(parent) = app.parents.get(&node) {
+                if *parent == root {
+                    return true;
+                }
+                node = *parent;
+            }
+            false
+        };
+        let mut icons: Vec<_> = app
+            .images
+            .iter()
+            .filter(|id| within(**id))
+            .map(|id| (*id, app.core.measure(*id).unwrap()))
+            .collect();
+        icons.sort_by(|a, b| a.1.page.x.0.total_cmp(&b.1.page.x.0));
+        assert_eq!(icons.len(), 2, "{label}: terminal glyph followed by brand");
+        let terminal = icons[0].0;
+        let brand = icons[1].0;
+        let active = matches!(label, "terminal active" | "terminal completed");
+        assert_eq!(
+            app.styles
+                .get(&terminal)
+                .is_some_and(|s| s.animation.is_some()),
+            active,
+            "{label}: activity pulses the terminal glyph itself"
+        );
+        assert!(
+            app.styles.get(&brand).is_none_or(|s| s.animation.is_none()),
+            "brand stays static"
+        );
+        let dots: Vec<_> = app
+            .styles
+            .iter()
+            .filter(|(id, _)| within(**id))
+            .filter(|(id, _)| {
+                app.core.measure(**id).is_some_and(|bounds| {
+                    bounds.frame.size.width.0 == dimension::TAB_STATUS_DOT
+                        && bounds.frame.size.height.0 == dimension::TAB_STATUS_DOT
+                })
+            })
+            .collect();
+        if matches!(label, "terminal unread" | "terminal completed") {
+            assert_eq!(dots.len(), 1, "{label}: one unread corner marker");
+            let (dot, style) = dots[0];
+            assert!(style.animation.is_none(), "unread result remains steady");
+            let dot = app.core.measure(*dot).unwrap();
+            let glyph = icons[0].1;
+            assert!(
+                (dot.page.x.0 + dot.frame.size.width.0 - glyph.page.x.0 - glyph.frame.size.width.0)
+                    .abs()
+                    <= 0.5
+            );
+            assert!(
+                (dot.page.y.0 + dot.frame.size.height.0
+                    - glyph.page.y.0
+                    - glyph.frame.size.height.0)
+                    .abs()
+                    <= 0.5
+            );
+        } else {
+            assert!(dots.is_empty(), "{label}: no idle/activity status dot");
+        }
+    }
 }
 
 #[test]

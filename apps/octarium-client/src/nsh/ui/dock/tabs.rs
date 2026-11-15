@@ -99,7 +99,7 @@ pub(crate) fn tabs(
                 items
                     .iter()
                     .map(|item| {
-                        let (identity, title, status) = match item {
+                        let (identity, title, status, agent) = match item {
                             PaneItem::Session(key) => {
                                 let row = model.sessions.iter().find(|row| &row.key == key);
                                 (
@@ -114,6 +114,7 @@ pub(crate) fn tabs(
                                         tr(copy, octarium_ui_message::locale::runtime(&row.state))
                                     })
                                     .unwrap_or_default(),
+                                    model.session_tabs.get(key).and_then(|facts| facts.agent),
                                 )
                             }
                             PaneItem::File(file) => (
@@ -124,27 +125,18 @@ pub(crate) fn tabs(
                                     .to_string_lossy()
                                     .into_owned(),
                                 String::new(),
+                                None,
                             ),
                             PaneItem::Terminal(request) => {
-                                let (title, status) = terminal_projection.with(|p| p.get(request).map(|p| {
-                                    if let Some(agent) = p.agent.get() {
-                                        agent_label(copy, &agent)
-                                    } else {
-                                        (String::new(), tr(copy, terminal_state(p.state.get())))
-                                    }
-                                })).unwrap_or_else(|| (String::new(), tr(copy, MessageId::TerminalNotStarted)));
-                                (None, title, status)
+                                let (title, status, agent) = terminal_projection
+                                    .with(|p| terminal_label(copy, p.get(request)));
+                                (None, title, status, agent)
                             },
                         };
                         let label = file_label.get().filter(|_| {
                             matches!(item, PaneItem::File(_))
                                 && matches!(item, PaneItem::File(file) if model.active_file.as_ref() == Some(file))
                         });
-                        let agent = match item {
-                            PaneItem::Session(key) => model.session_tabs.get(key).and_then(|facts| facts.agent),
-                            PaneItem::Terminal(id) => terminal_projection.with(|p| p.get(id).and_then(|p| p.agent.get().map(|a| a.kind).or(p.agent_kind))),
-                            PaneItem::File(_) => None,
-                        };
                         let indicator = model.selected.as_ref().map_or(Indicator::default(), |workspace| {
                             activity.with(|ledger| ledger.indicator(&(workspace.clone(), item.clone())))
                         });
@@ -165,8 +157,6 @@ pub(crate) fn tabs(
     });
     let create = state.clone();
     let create_pane = pane.clone();
-    let direct_terminal = pane.clone();
-    let direct_state = state.clone();
     let options_state = state.clone();
     let options = pane.clone();
 
@@ -180,127 +170,127 @@ pub(crate) fn tabs(
         .px(px(dimension::TAB_INSET_Y))
         .gap(px(dimension::TABS_GAP))
         .child(
-            scroll().horizontal().flex_1().min_w(px(0.0)).child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(dimension::TABS_GAP))
-                    .child(each(
-                        move || rows.get(),
-                        |row| row.item.clone(),
-                        move |row, _| {
-                            let guard = state.clone();
-                            let disabled = computed(move || {
-                                guard.navigation_blocked()
-                                    || row.with(|row| {
-                                        !model.with(|model| row.scope.present(model))
-                                            || row.identity.as_ref().is_some_and(|identity| {
-                                                !model.with(|model| identity.present(model))
+            octarium_ui_theme::style::quiet_scroll()
+                .horizontal()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(dimension::TABS_GAP))
+                        .child(each(
+                            move || rows.get(),
+                            |row| row.item.clone(),
+                            move |row, _| {
+                                let guard = state.clone();
+                                let disabled = computed(move || {
+                                    guard.navigation_blocked()
+                                        || row.with(|row| {
+                                            !model.with(|model| row.scope.present(model))
+                                                || row.identity.as_ref().is_some_and(|identity| {
+                                                    !model.with(|model| identity.present(model))
+                                                })
+                                        })
+                                });
+                                let select = pane.clone();
+                                let close = pane.clone();
+                                let closable = true;
+                                let tab_ref = element_ref();
+                                state.dock_drag.register_tab(
+                                    state.leaf_id(),
+                                    row.get_untracked().item,
+                                    tab_ref,
+                                );
+                                effect(move || {
+                                    if selected.get().as_ref() == Some(&row.get().item) {
+                                        tab_ref.reveal(
+                                            nsh_core::RevealOptions::default().animated(false),
+                                        );
+                                    }
+                                });
+                                // Sibling buttons: close is never nested inside the tab target.
+                                view()
+                                    .element_ref(&tab_ref)
+                                    .flex_row()
+                                    .items_center()
+                                    .flex_shrink_0()
+                                    .max_w(px(dimension::TAB_MAX))
+                                    .pr(px(dimension::TAB_CLOSE_INSET))
+                                    .rounded(px(shape::TAB))
+                                    .style_when(
+                                        move || selected.get().as_ref() == Some(&row.get().item),
+                                        |s| s.bg(style::color(ColorRole::Raised)),
+                                    )
+                                    .child(crate::nsh::window::drag::tab(
+                                        state.clone(),
+                                        move || row.get_untracked().item,
+                                        style::tab()
+                                            .flex_shrink(1.0)
+                                            .selected(move || {
+                                                selected.get().as_ref() == Some(&row.get().item)
                                             })
-                                    })
-                            });
-                            let select = pane.clone();
-                            let close = pane.clone();
-                            let closable = true;
-                            let tab_ref = element_ref();
-                            state.dock_drag.register_tab(
-                                state.leaf_id(),
-                                row.get_untracked().item,
-                                tab_ref,
-                            );
-                            effect(move || {
-                                if selected.get().as_ref() == Some(&row.get().item) {
-                                    tab_ref
-                                        .reveal(nsh_core::RevealOptions::default().animated(false));
-                                }
-                            });
-                            // Sibling buttons: close is never nested inside the tab target.
-                            view()
-                                .element_ref(&tab_ref)
-                                .flex_row()
-                                .items_center()
-                                .flex_shrink_0()
-                                .max_w(px(dimension::TAB_MAX))
-                                .pr(px(dimension::TAB_CLOSE_INSET))
-                                .rounded(px(shape::TAB))
-                                .style_when(
-                                    move || selected.get().as_ref() == Some(&row.get().item),
-                                    |s| s.bg(style::color(ColorRole::Raised)),
-                                )
-                                .child(crate::nsh::window::drag::tab(
-                                    state.clone(),
-                                    move || row.get_untracked().item,
-                                    style::tab()
-                                        .flex_shrink(1.0)
-                                        .selected(move || {
-                                            selected.get().as_ref() == Some(&row.get().item)
-                                        })
-                                        .disabled(move || disabled.get())
-                                        .accessibility_label(move || {
-                                            Some(tab_label(copy, &row.get()).into())
-                                        })
-                                        .on_press(move || {
-                                            if !disabled.get_untracked() {
-                                                select.select(row.get_untracked().item);
-                                            }
-                                        })
-                                        .child(marks::leading(row))
-                                        .child(when(
-                                            move || row.get().dirty,
-                                            || {
-                                                view()
-                                                    .flex_none()
-                                                    .w(px(dimension::TAB_STATUS_DOT))
-                                                    .h(px(dimension::TAB_STATUS_DOT))
-                                                    .rounded_full()
-                                                    .bg(style::color(ColorRole::Quiet))
-                                                    .accessibility_elements_hidden(true)
-                                            },
-                                        ))
-                                        .child(
-                                            text(move || tab_title(copy, &row.get()))
-                                                .modern_type(typography::TAB)
-                                                .min_w(px(0.0))
-                                                .flex_shrink(1.0)
-                                                .truncate(),
-                                        ),
-                                ))
-                                .child(when(
-                                    move || closable,
-                                    move || {
-                                        let close = close.clone();
-                                        style::tab_close()
                                             .disabled(move || disabled.get())
                                             .accessibility_label(move || {
-                                                let row = row.get();
-                                                Some(
-                                                    copy.with(|i18n| {
-                                                        i18n.borrow_mut().tr(
-                                                            MessageId::WorkspaceCloseTabNamed,
-                                                            &[("title", UiValue::Text(row.title))],
-                                                        )
-                                                    })
-                                                    .into(),
-                                                )
+                                                Some(tab_label(copy, &row.get()).into())
                                             })
                                             .on_press(move || {
                                                 if !disabled.get_untracked() {
-                                                    close.close(&row.get_untracked().item);
+                                                    select.select(row.get_untracked().item);
                                                 }
                                             })
-                                    },
-                                ))
-                        },
-                    )),
-            ),
-        )
-        .child(
-            style::icon_action("terminal")
-                .accessibility_label(move || Some(tr(copy, MessageId::ShellOpenTerminal).into()))
-                .disabled(move || {
-                    direct_state.navigation_blocked() || model.with(|m| m.selected.is_none())
-                })
-                .on_press(move || direct_terminal.open_terminal()),
+                                            .child(marks::leading(row))
+                                            .child(when(
+                                                move || row.get().dirty,
+                                                || {
+                                                    view()
+                                                        .flex_none()
+                                                        .w(px(dimension::TAB_STATUS_DOT))
+                                                        .h(px(dimension::TAB_STATUS_DOT))
+                                                        .rounded_full()
+                                                        .bg(style::color(ColorRole::Quiet))
+                                                        .accessibility_elements_hidden(true)
+                                                },
+                                            ))
+                                            .child(
+                                                text(move || tab_title(copy, &row.get()))
+                                                    .modern_type(typography::TAB)
+                                                    .min_w(px(0.0))
+                                                    .flex_shrink(1.0)
+                                                    .truncate(),
+                                            ),
+                                    ))
+                                    .child(when(
+                                        move || closable,
+                                        move || {
+                                            let close = close.clone();
+                                            style::tab_close()
+                                                .disabled(move || disabled.get())
+                                                .accessibility_label(move || {
+                                                    let row = row.get();
+                                                    Some(
+                                                        copy.with(|i18n| {
+                                                            i18n.borrow_mut().tr(
+                                                                MessageId::WorkspaceCloseTabNamed,
+                                                                &[(
+                                                                    "title",
+                                                                    UiValue::Text(row.title),
+                                                                )],
+                                                            )
+                                                        })
+                                                        .into(),
+                                                    )
+                                                })
+                                                .on_press(move || {
+                                                    if !disabled.get_untracked() {
+                                                        close.close(&row.get_untracked().item);
+                                                    }
+                                                })
+                                        },
+                                    ))
+                            },
+                        )),
+                ),
         )
         .child(menu::panel_menu(
             "plus",
@@ -332,9 +322,6 @@ fn options_menu(
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> Vec<AnyElement> {
     let model = options_state.model;
-    let selected = options.selected();
-    let terminal_projection = options_state.terminal_projection;
-    let composition_blocked = options_state.composition_blocked();
     let close = options.clone();
     let close_scope = model.with_untracked(MenuScope::capture);
     let current = options.selected().get_untracked();
@@ -366,51 +353,6 @@ fn options_menu(
                     .disabled(!capture.can_drop(target, edge))
                     .on_select(move || {
                         origin.drop_tab_at(&captured, target, edge);
-                    })
-                    .into_element(),
-            );
-        }
-    }
-    if let Some(PaneItem::Terminal(id)) = selected.get_untracked()
-        && let Some(projection) = terminal_projection.with_untracked(|p| p.get(&id).cloned())
-    {
-        for (icon, caption, enabled, action) in [
-            (
-                "square-terminal",
-                MessageId::TerminalStartAction,
-                projection.actions.can_launch.get(),
-                projection.actions.launch.clone(),
-            ),
-            (
-                "import",
-                MessageId::TerminalAttachAction,
-                projection.actions.can_attach.get(),
-                projection.actions.attach.clone(),
-            ),
-        ] {
-            let scope = model.with_untracked(MenuScope::capture);
-            let request = projection.request;
-            let pane = options.clone();
-            let origin = options_state.clone();
-            menu.push(
-                menu::action(icon, tr(copy, caption))
-                    .disabled(!enabled)
-                    .on_select(move || {
-                        if !composition_blocked.get_untracked()
-                            && origin
-                                .topology
-                                .with_untracked(|t| t.contains(origin.leaf_id()))
-                            && !origin.leaf_close_locked()
-                            && model.with_untracked(|model| scope.present(model))
-                            && terminal_projection
-                                .with_untracked(|current| current.contains_key(&request))
-                        {
-                            if let Some(next) = pane.plan_navigation(PaneItem::Terminal(request)) {
-                                pane.publish_navigation(next);
-                                origin.request_terminal_focus(request);
-                                action();
-                            }
-                        }
                     })
                     .into_element(),
             );
@@ -494,6 +436,43 @@ fn tab_edges() -> [(Edge, MessageId); 4] {
     ]
 }
 
+fn agent_product_name(kind: octarium_api::terminal_agents::TerminalAgentKind) -> &'static str {
+    use octarium_api::terminal_agents::TerminalAgentKind as K;
+    match kind {
+        K::ClaudeCode => "Claude Code",
+        K::Codex => "Codex",
+        K::OpenCode => "OpenCode",
+        K::Pi => "Pi",
+    }
+}
+
+// Both entry points resolve title and brand together. Intent supplies identity,
+// never evidence of an agent's work state before its first observation.
+fn terminal_label(
+    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+    projection: Option<&crate::nsh::ui::hosts::terminal::Projection>,
+) -> (
+    String,
+    String,
+    Option<octarium_api::terminal_agents::TerminalAgentKind>,
+) {
+    if let Some(agent) = projection.and_then(|p| p.agent.get()) {
+        let (title, status) = agent_label(copy, &agent);
+        return (title, status, Some(agent.kind));
+    }
+    let kind = projection.and_then(|p| p.agent_kind);
+    (
+        kind.map(agent_product_name).unwrap_or_default().into(),
+        tr(
+            copy,
+            projection.map_or(MessageId::TerminalNotStarted, |p| {
+                terminal_state(p.state.get())
+            }),
+        ),
+        kind,
+    )
+}
+
 fn agent_label(
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     agent: &octarium_api::terminal_agents::TerminalAgentSnapshot,
@@ -501,7 +480,11 @@ fn agent_label(
     use octarium_api::terminal_agents::{
         TerminalAgentCoverage as C, TerminalAgentLifecycle as L, TerminalAgentWork as W,
     };
-    let title = agent.session_name.clone().unwrap_or_default();
+    let title = agent
+        .session_name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| agent_product_name(agent.kind).into());
     let work = match agent.lifecycle {
         L::Starting => MessageId::TerminalAgentStarting,
         L::Stopping => MessageId::TerminalAgentStopping,

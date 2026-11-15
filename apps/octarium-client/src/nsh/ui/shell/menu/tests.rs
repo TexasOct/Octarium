@@ -21,6 +21,9 @@ pub(crate) struct MenuHarness {
     pub(crate) vertical_scrolls: HashSet<NodeId>,
     pub(crate) focused: Option<NodeId>,
     keys: Keymap,
+    pub(crate) components: HashMap<NodeId, String>,
+    pub(crate) component_props: HashMap<NodeId, HashMap<String, serde_json::Value>>,
+    pub(crate) updates: Vec<(NodeId, &'static str)>,
 }
 
 impl MenuHarness {
@@ -47,6 +50,9 @@ impl MenuHarness {
             vertical_scrolls: Default::default(),
             focused: None,
             keys: Default::default(),
+            components: Default::default(),
+            component_props: Default::default(),
+            updates: Default::default(),
         };
         app.settle();
         app
@@ -77,7 +83,34 @@ impl MenuHarness {
                 continue;
             };
             for item in batch.items {
+                if let Some(id) = item.view() {
+                    let kind = match &item {
+                        MountItem::ViewProps { .. } => "props",
+                        MountItem::ViewStyle { .. } => "style",
+                        MountItem::Frame { .. } => "frame",
+                        MountItem::Text { .. } => "text",
+                        MountItem::Canvas { .. } => "canvas",
+                        MountItem::AccessibilityLabel { .. } => "label",
+                        MountItem::Create { .. } => "create",
+                        MountItem::Delete { .. } => "delete",
+                        _ => "other",
+                    };
+                    self.updates.push((id, kind));
+                }
                 match item {
+                    MountItem::Component { id, name } => {
+                        self.components.insert(id, name.to_string());
+                    }
+                    MountItem::ComponentProps { id, props } => {
+                        let current = self.component_props.entry(id).or_default();
+                        for (name, value) in props {
+                            if let Some(value) = value {
+                                current.insert(name.to_string(), value);
+                            } else {
+                                current.remove(name.as_ref());
+                            }
+                        }
+                    }
                     MountItem::ViewProps { id, props } => {
                         self.labels.retain(|_, node| *node != id);
                         if let Some(label) = &props.accessibility.label {

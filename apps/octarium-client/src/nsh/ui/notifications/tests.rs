@@ -22,11 +22,19 @@ fn copy() -> ReadSignal<Rc<RefCell<octarium_i18n::I18n>>> {
 #[component]
 fn Fixture() -> impl IntoElement {
     let notifications = Notifications::new();
-    notifications.publish(UiText::verbatim("First notification"));
-    notifications.publish(UiText::verbatim("Second notification"));
-    notifications.publish(UiText::verbatim("Third notification"));
+    notifications.publish_at(UiText::verbatim("First notification"), FeedbackLevel::Error);
+    notifications.publish_at(
+        UiText::verbatim("Second notification"),
+        FeedbackLevel::Warning,
+    );
+    notifications.publish_at(UiText::verbatim("Third notification"), FeedbackLevel::Info);
     notifications.publish(UiText::verbatim("Bounded fourth"));
     assert_eq!(notifications.manager.with(|m| m.len()), 3);
+    assert_eq!(
+        notifications.pending.with(|p| p.borrow().len()),
+        1,
+        "burst feedback waits instead of being lost"
+    );
     view().child(notifications.host(copy()))
 }
 thread_local! {
@@ -60,6 +68,40 @@ fn ErrorTransitions() -> impl IntoElement {
     });
     view()
 }
+#[test]
+fn bursts_wait_fifo_and_receive_a_full_timeout_when_a_slot_opens() {
+    use nsh_core::element::reactive::{Runtime, create_root};
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, notifications) = create_root(|| {
+        let notifications = Notifications::new();
+        for i in 0..5 {
+            notifications.publish(UiText::verbatim(format!("notice {i}")));
+        }
+        notifications
+    });
+    assert_eq!(notifications.manager.with(|m| m.len()), 3);
+    assert_eq!(notifications.pending.with(|p| p.borrow().len()), 2);
+    let future = nsh_core::time::now() + Duration::from_secs(60);
+    notifications.manager.with(|m| {
+        m.advance(future, false);
+        m.advance(future + Duration::from_secs(60), false);
+        m.advance(future + Duration::from_secs(120), false);
+    });
+    assert!(notifications.flush_pending());
+    assert!(notifications.pending.with(|p| p.borrow().is_empty()));
+    notifications.manager.with(|m| {
+        let messages = m
+            .iter()
+            .map(|(_, t, _)| t.message.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(messages.len(), 2);
+        assert!(messages.contains(&UiText::verbatim("notice 3")));
+        assert!(messages.contains(&UiText::verbatim("notice 4")));
+    });
+    owner.dispose();
+}
+
 #[test]
 fn unchanged_errors_do_not_repeat_but_cleared_errors_can_recur() {
     ERRORS_REARMED.set(false);
@@ -131,6 +173,7 @@ fn terminal_recovery_is_keyed_persistent_actionable_and_withdrawn_on_settlement(
             4,
             "recovery cannot be dropped by the transient cap"
         );
+        assert_eq!(m.get(&first_id).unwrap().level, FeedbackLevel::Error);
         m.get(&first_id).unwrap().action.clone().unwrap()
     });
     (action.invoke)();
@@ -267,8 +310,16 @@ fn mounted_notifications_use_one_host_and_three_semantic_toasts() {
     core.mount_root(&Root::new::<Fixture>(|| ()));
     let mut alerts = HashMap::<NodeId, String>::new();
     let mut hosts = HashSet::new();
+    let mut levels = HashSet::new();
     for item in core.commit().unwrap().items {
         if let MountItem::ViewProps { id, props } = item {
+            if let Some(level) = props
+                .test_id
+                .as_deref()
+                .filter(|id| id.starts_with("toast-level-"))
+            {
+                levels.insert(level.to_owned());
+            }
             if props.test_id.as_deref() == Some("global-toast-host") {
                 hosts.insert(id);
             }
@@ -286,7 +337,17 @@ fn mounted_notifications_use_one_host_and_three_semantic_toasts() {
     }
     assert_eq!(hosts.len(), 1);
     assert_eq!(alerts.len(), 3);
-    assert!(alerts.values().any(|s| s == "First notification"));
+    assert!(alerts.values().any(|s| s == "error: First notification"));
+    assert!(alerts.values().any(|s| s == "warning: Second notification"));
+    assert!(alerts.values().any(|s| s == "info: Third notification"));
+    assert_eq!(
+        levels,
+        HashSet::from([
+            "toast-level-error".into(),
+            "toast-level-warning".into(),
+            "toast-level-info".into()
+        ])
+    );
     assert!(!alerts.values().any(|s| s == "Bounded fourth"));
 }
 
@@ -365,11 +426,14 @@ fn mount_and_collect() -> Vec<String> {
 #[test]
 fn mounted_toasts_render_the_authored_message_in_english() {
     WANTED.set(octarium_domain::settings::locale::SupportedLocale::EnUs);
-    assert_eq!(mount_and_collect(), vec!["Jump to latest".to_string()]);
+    assert_eq!(
+        mount_and_collect(),
+        vec!["info: Jump to latest".to_string()]
+    );
 }
 
 #[test]
 fn mounted_toasts_render_the_authored_message_in_chinese() {
     WANTED.set(octarium_domain::settings::locale::SupportedLocale::ZhCn);
-    assert_eq!(mount_and_collect(), vec!["跳到最新".to_string()]);
+    assert_eq!(mount_and_collect(), vec!["info: 跳到最新".to_string()]);
 }
