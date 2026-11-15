@@ -4,7 +4,7 @@ use std::ptr::NonNull;
 use block2::RcBlock;
 use nsh_platform_macos::{
     objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject},
-    objc2_app_kit::{NSEvent, NSEventMask, NSTextView, NSView},
+    objc2_app_kit::{NSEvent, NSEventMask, NSView},
 };
 
 /// Owned by exactly one mounted native subtree, removed before detaching it.
@@ -54,9 +54,10 @@ pub(super) fn route(host: &NSView, event: &NSEvent) -> bool {
     let Some(responder) = window.firstResponder() else {
         return false;
     };
-    // This workaround is for the retained TextKit editor, not terminal views
-    // or NSH/GPUI controls, whose navigation keeps its existing dispatch.
-    let Some(view) = responder.downcast_ref::<NSTextView>() else {
+    // Both TextKit editors and the terminal's NSTextInputClient Grid own
+    // navigation. Scope by the mounted native subtree, not NSTextView class:
+    // otherwise GPUIView consumes terminal arrows before Grid.keyDown runs.
+    let Some(view) = responder.downcast_ref::<NSView>() else {
         return false;
     };
     if !view.isDescendantOf(host) {

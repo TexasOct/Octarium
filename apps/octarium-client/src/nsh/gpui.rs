@@ -6,6 +6,8 @@ use std::{process::ExitCode, rc::Rc, time::Instant};
 use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
 
 mod native;
+#[cfg(test)]
+mod placement_tests;
 
 fn components() -> Components {
     let components = Components::default();
@@ -91,5 +93,7 @@ pub(super) fn run() -> ExitCode {
             ..Default::default()
         },
     );
+    native::lifecycle::report();
+    super::finish_preferences();
     crate::logging::finish(logging, started.elapsed(), code)
 }

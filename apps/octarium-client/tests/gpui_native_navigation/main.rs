@@ -8,8 +8,12 @@ mod keyboard;
 mod fixture;
 
 #[cfg(target_os = "macos")]
+mod terminal;
+
+#[cfg(target_os = "macos")]
 fn main() {
     fixture::run();
+    terminal::run();
 }
 
 #[cfg(not(target_os = "macos"))]
