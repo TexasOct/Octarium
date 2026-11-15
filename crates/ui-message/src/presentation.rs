@@ -91,6 +91,7 @@ pub enum InformationKind {
     Terminal,
     Notice(crate::domain::session::message::ExtensionNotificationLevel),
     SupervisorNotice(crate::domain::session::message::SupervisorNotice),
+    MessageNotice(crate::domain::session::message::MessageNotice),
     /// A failure record with its typed origin. The origin, not the message
     /// text, decides whether the row can offer a retry.
     Diagnostic(crate::domain::DiagnosticOrigin),
@@ -114,6 +115,7 @@ impl InformationKind {
                 self,
                 Self::Thinking
                     | Self::SupervisorNotice(_)
+                    | Self::MessageNotice(_)
                     | Self::Compaction
                     | Self::Hook { .. }
                     | Self::ExecutionCode
@@ -417,6 +419,7 @@ fn message_content(message: &NormalizedMessage) -> impl std::fmt::Debug + Partia
                 message.state,
                 message.annotation,
                 &message.supervisor_notice,
+                &message.notice,
             ),
             &message.visibility,
             &message.blocks,
@@ -814,28 +817,64 @@ impl Presentation {
             if message.visibility == MessageVisibility::Hidden {
                 return vec![];
             }
-            if let Some(notice) = &message.supervisor_notice {
+            let notice = message
+                .supervisor_notice
+                .as_ref()
+                .map(|notice| {
+                    (
+                        InformationKind::SupervisorNotice(notice.clone()),
+                        Some(notice.request_body.as_str()),
+                    )
+                })
+                .or_else(|| {
+                    message
+                        .notice
+                        .as_ref()
+                        .map(|notice| (InformationKind::MessageNotice(notice.clone()), None))
+                });
+            if let Some((kind, request_body)) = notice {
                 let mut body = Self::info(
-                    InformationKind::SupervisorNotice(notice.clone()),
+                    kind,
                     None,
-                    tool_summary::bounded(&notice.request_body),
-                    vec![Content::text(notice.request_body.clone())],
+                    request_body.map(tool_summary::bounded).unwrap_or_default(),
+                    request_body
+                        .map(|text| vec![Content::text(text.to_owned())])
+                        .unwrap_or_else(|| Content::blocks(&message.blocks, false)),
                     SectionKind::Detail,
                     true,
                 );
                 if let DisplayBody::Information(info) = &mut body {
-                    // Original delivered content, including reply guidance, is a
-                    // separate exact Copy source, never Markdown or an action.
-                    info.sections.push(DetailSection {
-                        kind: SectionKind::Detail,
-                        sources: vec![],
-                        contents: Content::blocks(&message.blocks, false),
-                    });
+                    // Delivered content and detail JSON remain exact Copy
+                    // sources. Embedded command hints never become actions.
+                    if request_body.is_some() {
+                        info.sections.push(DetailSection {
+                            kind: SectionKind::Detail,
+                            sources: vec![],
+                            contents: Content::blocks(&message.blocks, false),
+                        });
+                    }
                     if let Some(details) = &message.details {
                         info.sections.push(DetailSection {
                             kind: SectionKind::Detail,
                             sources: vec![],
                             contents: vec![Content::text(details.to_string())],
+                        });
+                    }
+                    let source = if message.coverage.owns_payload() {
+                        vec![Content::json(&message.raw)]
+                    } else {
+                        message
+                            .coverage
+                            .additional()
+                            .iter()
+                            .map(Content::json)
+                            .collect()
+                    };
+                    if !source.is_empty() {
+                        info.sections.push(DetailSection {
+                            kind: SectionKind::Source,
+                            sources: vec![],
+                            contents: source,
                         });
                     }
                 }
@@ -1806,7 +1845,7 @@ impl Presentation {
             let notice = stream
                 .message
                 .as_ref()
-                .filter(|message| message.supervisor_notice.is_some());
+                .filter(|message| message.supervisor_notice.is_some() || message.notice.is_some());
             if notice.is_some()
                 || matches!(role, MessageRole::ToolResult | MessageRole::BashExecution)
             {

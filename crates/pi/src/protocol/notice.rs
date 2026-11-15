@@ -2,6 +2,15 @@
 use octarium_domain::session::message::{MessageRole, SupervisorNotice, SupervisorNoticeReason};
 use serde_json::Value;
 
+mod subagent;
+
+pub(super) fn message_notice(
+    role: &MessageRole,
+    raw: &Value,
+) -> Option<octarium_domain::session::message::MessageNotice> {
+    subagent::decode(role, raw)
+}
+
 pub(super) fn supervisor_notice(role: &MessageRole, raw: &Value) -> Option<SupervisorNotice> {
     const TYPE: &str = "subagent_supervisor_request";
     if !matches!(role, MessageRole::Custom(kind) if kind == TYPE)
@@ -12,14 +21,8 @@ pub(super) fn supervisor_notice(role: &MessageRole, raw: &Value) -> Option<Super
     }
     // The native producer delivers textual content, never an invented tool or
     // image payload. Unknown content shapes stay in the generic source path.
-    match raw.get("content")? {
-        Value::String(_) => {}
-        Value::Array(blocks)
-            if blocks.iter().all(|block| {
-                block.get("type").and_then(Value::as_str) == Some("text")
-                    && block.get("text").and_then(Value::as_str).is_some()
-            }) => {}
-        _ => return None,
+    if !textual_content(raw) {
+        return None;
     }
     let details = raw.get("details")?.as_object()?;
     let string = |key| details.get(key)?.as_str();
@@ -52,6 +55,17 @@ pub(super) fn supervisor_notice(role: &MessageRole, raw: &Value) -> Option<Super
         agent: string("agent")?.to_owned(),
         request_body: request_body.to_owned(),
     })
+}
+
+fn textual_content(raw: &Value) -> bool {
+    match raw.get("content") {
+        Some(Value::String(_)) => true,
+        Some(Value::Array(blocks)) => blocks.iter().all(|block| {
+            block.get("type").and_then(Value::as_str) == Some("text")
+                && block.get("text").and_then(Value::as_str).is_some()
+        }),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

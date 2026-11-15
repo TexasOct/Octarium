@@ -335,6 +335,22 @@ sources with scoped Copy actions, including Child readings; raw source/key
 revalidation rejects stale Copy. No reply/execute button is fabricated. Generic
 Custom/System, user text/XML and assistant Markdown retain their existing policy.
 The native producer fixture runs through Pi saved/live decoding, domain replay,
-Presentation, ActivityGroups, rows and mounted 320/760 light/dark Session/Child
+owned wire JSON transport, Presentation, ActivityGroups, rows and mounted
+320/760 light/dark Session/Child
 controls in `view/tests/compact_items/supervisor_notice.rs`. These headless checks
 cover semantic Press/focus, not OS keyboard routing, native AX or clipboard receipt.
+
+Optional agent-neutral `MessageNotice` metadata uses the same collapsed
+disclosure without producer-specific variants or components. Adapters supply
+semantic kinds and text/duration/reported-outcome facts; UI localizes these and
+bounds the closed preview to three facts plus a remainder count. Ordinary text
+needs no notice schema and retains its existing prose/custom policy. Unknown or
+malformed native payloads stay on that generic path. Notices have no activity
+state, operation count or command buttons. Original message and complete details
+JSON remain separate literal Copy sources with the same stale-source checks.
+Adapter-declared residual envelope/block metadata remains inspectable and
+copyable as Raw record, including streaming previews; UI never decodes it for
+semantics. Producer-independent rendering tests live in
+`view/tests/compact_items/message_notice.rs`; native saved/live, localization and
+mounted 320/760 light/dark Session/Child controls live in
+`view/tests/compact_items/subagent_notice.rs`.

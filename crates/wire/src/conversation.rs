@@ -44,6 +44,9 @@ macro_rules! unit_enum_conversions {
     };
 }
 
+mod notice;
+pub use notice::*;
+
 /// An image attached to a prompt, steer or follow-up draft.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WirePromptImage {
@@ -790,6 +793,11 @@ pub struct WireNormalizedMessage {
     pub stop_reason: Option<String>,
     pub error_message: Option<String>,
     pub custom_type: Option<String>,
+    /// Optional display evidence; source content remains available without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<WireMessageNotice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor_notice: Option<WireSupervisorNotice>,
     pub details: Option<Value>,
     pub raw: Value,
     pub command: Option<String>,
@@ -853,6 +861,8 @@ impl From<&domain_message::NormalizedMessage> for WireNormalizedMessage {
             stop_reason: value.stop_reason.clone(),
             error_message: value.error_message.clone(),
             custom_type: value.custom_type.clone(),
+            notice: value.notice.as_ref().map(Into::into),
+            supervisor_notice: value.supervisor_notice.as_ref().map(Into::into),
             details: value.details.clone(),
             raw: value.raw.clone(),
             command: value.command.clone(),
@@ -914,6 +924,8 @@ impl From<WireNormalizedMessage> for domain_message::NormalizedMessage {
         message.stop_reason = value.stop_reason;
         message.error_message = value.error_message;
         message.custom_type = value.custom_type;
+        message.notice = value.notice.map(Into::into);
+        message.supervisor_notice = value.supervisor_notice.map(Into::into);
         message.details = value.details;
         message.command = value.command;
         message.coverage = value.coverage.into();

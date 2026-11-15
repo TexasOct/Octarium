@@ -1,4 +1,6 @@
 //! Actual mounted computed text/layout, disclosure ownership and raw Copy.
+mod message_notice;
+mod subagent_notice;
 mod supervisor_notice;
 use std::collections::HashSet;
 

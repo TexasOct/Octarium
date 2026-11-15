@@ -158,6 +158,7 @@ impl ActivityGroups {
                 | super::presentation::InformationKind::HookRetention { .. }
                 | super::presentation::InformationKind::Notice(_)
                 | super::presentation::InformationKind::SupervisorNotice(_)
+                | super::presentation::InformationKind::MessageNotice(_)
                 | super::presentation::InformationKind::Diagnostic(_)
                 | super::presentation::InformationKind::MessageError
                 | super::presentation::InformationKind::Message(

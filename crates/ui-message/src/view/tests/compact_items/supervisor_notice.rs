@@ -1,4 +1,4 @@
-//! Producer-native saved/live custom notices, through the real adapter and row owners.
+//! Native saved/live notices through adapter, owned wire JSON and row owners.
 use super::*;
 use crate::{
     domain::ConversationPhase,
@@ -14,7 +14,7 @@ fn fixture() -> serde_json::Value {
 fn project(raw: serde_json::Value, live: bool) -> Vec<TranscriptRow> {
     project_locale(raw, live, Default::default())
 }
-fn project_locale(
+pub(super) fn project_locale(
     raw: serde_json::Value,
     live: bool,
     locale: crate::domain::settings::locale::SupportedLocale,
@@ -36,12 +36,26 @@ fn project_locale(
             crate::domain::HistoryApplyMode::Full,
         );
     }
-    let timeline = &state.timeline;
+    let timeline: Vec<crate::domain::TimelineItem> =
+        serde_json::from_value::<Vec<octarium_wire::WireTimelineItem>>(
+            serde_json::to_value(
+                state
+                    .timeline
+                    .iter()
+                    .map(octarium_wire::WireTimelineItem::from)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .into_iter()
+        .map(Into::into)
+        .collect();
     let mut p = Presentation::default();
     let activities = std::collections::BTreeMap::new();
     p.update_read(
         TranscriptRead::new(
-            timeline,
+            &timeline,
             None,
             false,
             &ConversationPhase::Settled,
@@ -296,7 +310,7 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
         copies.sort_by(|a, b| m.origin(*a).1.total_cmp(&m.origin(*b).1));
         assert_eq!(
             copies.len(),
-            3,
+            4,
             "each explicitly labelled source gets one Copy, including Child"
         );
         for (copy, expected) in [
@@ -319,7 +333,12 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
             fixture()["details"],
             "all original detail fields survive serialization"
         );
-        let retained = HashSet::from([header, body, raw, copies[0], copies[1], copies[2]]);
+        press(&mut core, &mut m, copies[3]);
+        let source: serde_json::Value = serde_json::from_str(&clipboard.text().unwrap()).unwrap();
+        assert_eq!(source["details"], fixture()["details"]);
+        let retained = HashSet::from([
+            header, body, raw, copies[0], copies[1], copies[2], copies[3],
+        ]);
         m.retired.clear();
         press(&mut core, &mut m, header);
         press(&mut core, &mut m, header);
@@ -337,6 +356,16 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
     }
 }
 
+pub(super) fn wire_stream(
+    stream: &crate::domain::session::projection::StreamingMessage,
+) -> crate::domain::session::projection::StreamingMessage {
+    serde_json::from_value::<octarium_wire::WireStreamingMessage>(
+        serde_json::to_value(octarium_wire::WireStreamingMessage::from(stream)).unwrap(),
+    )
+    .unwrap()
+    .into()
+}
+
 #[test]
 fn supervisor_notice_live_start_is_typed_before_commit_and_never_pollutes_operations() {
     let mut raw = fixture();
@@ -349,6 +378,7 @@ fn supervisor_notice_live_start_is_typed_before_commit_and_never_pollutes_operat
     };
     let mut state = crate::domain::ConversationState::default();
     state.apply(*event);
+    state.streaming = Some(wire_stream(state.streaming.as_ref().unwrap()));
     assert!(state.activities.is_empty());
     let metadata = state.streaming.as_ref().unwrap().message.as_ref().unwrap();
     assert_eq!(metadata.observation_sequence, Some(1));

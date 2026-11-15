@@ -368,6 +368,7 @@ fn native_row(
                 info.kind,
                 InformationKind::Notice(_)
                     | InformationKind::SupervisorNotice(_)
+                    | InformationKind::MessageNotice(_)
                     | InformationKind::Diagnostic(_)
                     | InformationKind::MessageError
                     | InformationKind::Compaction
@@ -378,7 +379,9 @@ fn native_row(
             native.activity_visual = match info.kind {
                 InformationKind::Tool | InformationKind::Terminal => ActivityVisual::Tool,
                 InformationKind::Thinking => ActivityVisual::Thinking,
-                InformationKind::SupervisorNotice(_) => ActivityVisual::Notice,
+                InformationKind::SupervisorNotice(_) | InformationKind::MessageNotice(_) => {
+                    ActivityVisual::Notice
+                }
                 InformationKind::ExecutionCode | InformationKind::CodePreview => {
                     ActivityVisual::Code
                 }
@@ -419,6 +422,9 @@ fn native_row(
                     ));
                 }
             }
+            if let InformationKind::MessageNotice(notice) = &info.kind {
+                native.summary = locale::notice_summary(notice, locale);
+            }
             native.status = match &info.kind {
                 InformationKind::Hook { state, live } => {
                     locale.text(locale::hook_state(*state, *live))
@@ -452,7 +458,14 @@ fn native_row(
                 .sections
                 .iter()
                 .enumerate()
-                .filter(|(_, section)| section.kind != SectionKind::Source)
+                .filter(|(_, section)| {
+                    section.kind != SectionKind::Source
+                        || matches!(
+                            info.kind,
+                            InformationKind::SupervisorNotice(_)
+                                | InformationKind::MessageNotice(_)
+                        )
+                })
                 .collect::<Vec<_>>();
             if native.disclosure
                 && info.state.is_some_and(|state| {
@@ -494,11 +507,23 @@ fn native_row(
                     if matches!(info.kind, InformationKind::SupervisorNotice(_)) {
                         section.kind = ReadingKind::Plain;
                         section.formatted = None;
-                        section.label = locale.text(match section_index {
-                            0 => MessageId::SessionSupervisorRequestBody,
-                            1 => MessageId::SessionSupervisorOriginalMessage,
-                            _ => MessageId::SessionSupervisorDetails,
-                        });
+                        if section.label.is_empty() {
+                            section.label = locale.text(match section_index {
+                                0 => MessageId::SessionSupervisorRequestBody,
+                                1 => MessageId::SessionSupervisorOriginalMessage,
+                                _ => MessageId::SessionSupervisorDetails,
+                            });
+                        }
+                    } else if matches!(info.kind, InformationKind::MessageNotice(_)) {
+                        section.kind = ReadingKind::Plain;
+                        section.formatted = None;
+                        if section.label.is_empty() {
+                            section.label = locale.text(if section_index == 0 {
+                                MessageId::SessionSupervisorOriginalMessage
+                            } else {
+                                MessageId::SessionSupervisorDetails
+                            });
+                        }
                     } else if !native.disclosure {
                         section.label.clear();
                     }

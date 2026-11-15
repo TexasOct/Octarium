@@ -50,6 +50,44 @@ pub enum SupervisorNoticeReason {
     Progress,
 }
 
+/// Optional, adapter-supplied information for a quiet transcript disclosure.
+/// Independent of producer schemas: plain messages need no notice metadata.
+/// These are delivered facts, never live execution state or control authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageNotice {
+    pub kind: MessageNoticeKind,
+    pub summary: Vec<MessageNoticeFact>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageNoticeKind {
+    Info,
+    Attention,
+    LongRunning,
+    Result,
+    DeliveryFailed,
+    DeliveryPartial,
+    DeliveryRecovered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessageNoticeFact {
+    Text(String),
+    Duration(std::time::Duration),
+    Outcome {
+        subject: String,
+        outcome: MessageNoticeOutcome,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageNoticeOutcome {
+    Completed,
+    Failed,
+    Paused,
+    Stopped,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtensionRequest {
     pub id: String,
@@ -262,6 +300,7 @@ pub struct MessageData {
     pub stop_reason: Option<String>,
     pub error_message: Option<String>,
     pub supervisor_notice: Option<SupervisorNotice>,
+    pub notice: Option<MessageNotice>,
     pub custom_type: Option<String>,
     pub details: Option<Value>,
     pub raw: Value,
@@ -319,6 +358,7 @@ impl NormalizedMessage {
             stop_reason: None,
             error_message: None,
             supervisor_notice: None,
+            notice: None,
             custom_type: None,
             details: None,
             raw,

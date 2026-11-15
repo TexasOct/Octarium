@@ -5520,6 +5520,7 @@ dependencies = [
  "octarium-pi",
  "octarium-ui-text",
  "octarium-ui-theme",
+ "octarium-wire",
  "serde_json",
 ]
 

@@ -155,6 +155,18 @@ pub fn information(info: &crate::presentation::InformationModel, locale: &Sessio
                 R::Progress => MessageId::SessionSupervisorProgress,
             })
         }
+        K::MessageNotice(notice) => {
+            use octarium_domain::session::message::MessageNoticeKind as K;
+            locale.text(match notice.kind {
+                K::Info => MessageId::SessionNotificationInfo,
+                K::Attention => MessageId::SessionNoticeAttention,
+                K::LongRunning => MessageId::SessionNoticeLongRunning,
+                K::Result => MessageId::SessionNoticeResult,
+                K::DeliveryFailed => MessageId::SessionNoticeDeliveryFailed,
+                K::DeliveryPartial => MessageId::SessionNoticeDeliveryPartial,
+                K::DeliveryRecovered => MessageId::SessionNoticeDeliveryRecovered,
+            })
+        }
         K::Diagnostic(_) => locale.text(MessageId::SessionDiagnostic),
         K::MessageError => locale.text(MessageId::SessionMessageError),
         K::Marker(_) => info.label.clone().unwrap_or_default(),
@@ -164,6 +176,45 @@ pub fn information(info: &crate::presentation::InformationModel, locale: &Sessio
             .map(|id| locale.text(id))
             .unwrap_or_else(|| message_role.label().to_owned()),
     }
+}
+
+/// Format only neutral adapter-supplied display facts. Neither producer prose
+/// nor raw detail JSON determines available controls or execution state.
+pub(super) fn notice_summary(
+    notice: &octarium_domain::session::message::MessageNotice,
+    locale: &SessionLocale,
+) -> String {
+    use octarium_domain::session::message::{MessageNoticeFact as F, MessageNoticeOutcome as O};
+    let mut facts = notice
+        .summary
+        .iter()
+        .take(3)
+        .map(|fact| match fact {
+            F::Text(text) => crate::tool_summary::bounded(text),
+            F::Duration(elapsed) => crate::work_time::duration_text(*elapsed),
+            F::Outcome { subject, outcome } => format!(
+                "{} · {}",
+                crate::tool_summary::bounded(subject),
+                locale.text(match outcome {
+                    O::Completed => MessageId::SessionNoticeOutcomeCompleted,
+                    O::Failed => MessageId::SessionNoticeOutcomeFailed,
+                    O::Paused => MessageId::SessionNoticeOutcomePaused,
+                    O::Stopped => MessageId::SessionNoticeOutcomeStopped,
+                })
+            ),
+        })
+        .filter(|fact| !fact.is_empty())
+        .collect::<Vec<_>>();
+    if notice.summary.len() > 3 {
+        facts.push(locale.tr(
+            MessageId::SessionNoticeMore,
+            &[(
+                "count",
+                UiValue::Unsigned((notice.summary.len() - 3) as u64),
+            )],
+        ));
+    }
+    facts.join(" · ")
 }
 
 pub fn extension_method(method: &ExtensionMethod) -> MessageId {

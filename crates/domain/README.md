@@ -205,3 +205,10 @@ explicit file occurrence consumption and automatic queue-slot settlement.
 reason, optional reply-requested fact, agent and exact body. This is not a tool,
 live pending state, success/failure outcome or capability to answer. Original
 message blocks/details/raw remain source-owned and unchanged.
+
+`MessageData::notice` is optional agent-neutral display metadata: a semantic
+notice kind and ordered text/duration/reported-outcome facts. It does not carry
+producer-specific control, steering or workflow schemas. Plain messages need no
+notice metadata. Reported outcomes are not the notice's execution state, current
+observations or control capabilities. Stream previews retain the same facts and
+original details as history; adapters own native schema validation.

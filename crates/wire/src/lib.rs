@@ -96,15 +96,15 @@ pub use subagents::*;
 
 /// Lowest payload schema this build can decode.
 ///
-/// Schema 11 carries the producer-reported message creation instant. Older
-/// peers would silently drop it, so the window starts here.
-pub const MIN_WIRE_SCHEMA_VERSION: u32 = 11;
+/// Schema 12 retains adapter-validated informational message facts. Older
+/// peers drop them; keep the paired client/daemon upgrade explicit.
+pub const MIN_WIRE_SCHEMA_VERSION: u32 = 12;
 
 /// Highest payload schema this build can decode.
 ///
-/// Version 11 adds [`WireNormalizedMessage::reported_at_ms`]; version 10 added
-/// output attach capabilities and non-retained outcomes.
-pub const WIRE_SCHEMA_VERSION: u32 = 11;
+/// Version 12 adds optional notice display metadata; version 11 added
+/// [`WireNormalizedMessage::reported_at_ms`].
+pub const WIRE_SCHEMA_VERSION: u32 = 12;
 
 /// Whether this build accepts `schema` as a payload schema.
 pub const fn schema_is_supported(schema: u32) -> bool {

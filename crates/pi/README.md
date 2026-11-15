@@ -225,10 +225,19 @@ unsupported, never fresh Pi launches. Generic Backend retains conflict claims,
 canonical aliases/inodes and cleanup. The explicit-stop outcome can suppress
 `Exited`; it is not proof that queue responses have physically drained.
 
-`protocol/notice.rs` recognizes only the exact native custom role/type
-`subagent_supervisor_request` with validated producer details. It supplies neutral
-supervisor notice facts without ToolResult, execution identity, reply authority
-or live pending/outcome inference. Unknown/malformed custom records and downgraded
-user/XML text remain unchanged. The native fixture and provenance are under
-`tests/fixtures/supervisor-request*`; the installed producer is 0.88.1 for this
-fixture, not a runtime version gate.
+`protocol/notice.rs` recognizes the exact native custom role/type
+`subagent_supervisor_request` with validated producer details.
+`protocol/notice/subagent.rs` also validates `subagent_control_notice`,
+`subagent-notify`, `subagent_steering_notice` and
+`subagent-incremental-child-notify`. Their private producer DTOs are translated
+to the neutral `MessageNotice` kind and summary facts; no producer taxonomy
+leaks into the renderer. These supply no ToolResult, execution identity, reply
+authority or live child-state inference.
+Mixed result notifications retain per-run outcomes, not their prose heading's
+blanket “completed” claim. Existing detached-activity adaptation is independent.
+Unknown/malformed custom records and downgraded user/XML text remain unchanged;
+original content/details/raw and `display: false` visibility are preserved.
+The native fixture and provenance are under `tests/fixtures/supervisor-request*`;
+`tests/fixtures/subagent-notices.json` contains explicitly source-derived
+synthetic controls for pi-subagents 0.88.1, not captured sessions or a runtime
+version gate.

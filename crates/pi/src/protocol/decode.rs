@@ -84,6 +84,7 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
             );
     }
     message.supervisor_notice = super::notice::supervisor_notice(&message.role, &message.raw);
+    message.notice = super::notice::message_notice(&message.role, &message.raw);
     message.coverage = coverage;
     message.detached_custom = detached_custom;
     message.visibility = visibility;
@@ -110,9 +111,9 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
         message.detached_tool = adapt_tool_result(&message.raw, message.tool_call_id.as_deref());
     }
     crate::tools::annotate(&mut message);
-    // Generic Pi annotation defaults to success; a validated informational
-    // supervisor request proves no lifecycle outcome, even when replayed.
-    if message.supervisor_notice.is_some() {
+    // Generic Pi annotation defaults to success. A delivered notification is
+    // not an executed operation, including one reporting a child's outcome.
+    if message.supervisor_notice.is_some() || message.notice.is_some() {
         message.state = None;
     }
     message

@@ -16,7 +16,14 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 | [src/subagents.rs](src/subagents.rs) | Owned subagent observations, inspections and requests |
 | [src/payload.rs](src/payload.rs) | Openings, settings, queue receipts, history previews and release authority |
 ## Rules
-- Current schema/min is 10/10: upgrade client and daemon together.
+- Current schema/min is 12/12: upgrade client and daemon together.
+- Schema 12 retains optional agent-neutral message notice facts and existing
+  supervisor request display facts across saved and streaming transcript payloads.
+  These owned DTOs grant no live state or reply/control authority; original
+  blocks, details and raw source remain unchanged. Missing metadata keeps the
+  generic message path. Older peers are refused rather than silently losing the
+  adapted rendering; unknown notice enum tags are not guessed.
+- Schema 11 adds producer-reported message creation instants.
 - [pty](src/pty.rs) owns `pty.output.attach`, the redacted one-time grant and bounded
   output metadata. `pty.binary_output.v1` advertises the served feature. Production
   output bytes use protocol OutputData; `pty.read` remains diagnostic only.

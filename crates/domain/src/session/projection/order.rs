@@ -33,10 +33,14 @@ impl ConversationState {
         metadata.tool_name = message.tool_name.clone();
         metadata.is_error = message.is_error;
         metadata.supervisor_notice = message.supervisor_notice.clone();
-        metadata.details = message
-            .details
-            .clone()
-            .filter(|_| message.supervisor_notice.is_some());
+        metadata.notice = message.notice.clone();
+        if message.supervisor_notice.is_some() || message.notice.is_some() {
+            metadata.details = message.details.clone();
+            metadata.coverage = message.coverage.clone();
+            if message.coverage.owns_payload() {
+                metadata.raw = message.raw.clone();
+            }
+        }
         metadata
     }
 
