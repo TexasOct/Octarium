@@ -32,7 +32,13 @@ fn projection_counts_only_estimates_and_includes_children() {
     let rows = octarium_ui_message::transcripts::Transcripts::default()
         .project(&fixture.service, &fixture.snapshot);
     let counts = projected_counts(&rows);
-    assert_eq!(counts.rows, 4);
+    let groups = rows.iter().filter(|row| row.group).collect::<Vec<_>>();
+    assert_eq!(
+        rows.len() - groups.len() + groups.iter().map(|row| row.children.len()).sum::<usize>(),
+        4,
+        "group headers are additional to the four source messages"
+    );
+    assert_eq!(counts.rows, 4 + groups.len());
     assert!(counts.sections >= 4);
     assert!(counts.text_bytes_estimate >= fixture.stats.source_text_bytes);
 

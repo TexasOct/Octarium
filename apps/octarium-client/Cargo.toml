@@ -89,5 +89,7 @@ harness = false
 required-features = ["nsh-gpui"]
 
 [dev-dependencies]
+# Provider-free interaction probe: real engine queue/commit, no native runner.
+nsh-engine = { version = "=0.5.1", default-features = false }
 octarium-store     = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

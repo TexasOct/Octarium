@@ -7,7 +7,11 @@ mod metrics;
 
 pub(crate) use host::Host;
 #[cfg(test)]
+mod interaction;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod windowing;
 
 use std::{
     cell::RefCell,

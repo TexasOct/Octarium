@@ -89,6 +89,6 @@ fn diagnostic_context_exclusively_controls_scroll_without_affecting_normal_follo
     assert!(source.contains("let protocol_controls_scroll = false;"));
     assert!(source.contains("if !protocol_controls_scroll"));
     let observe = source.find("probe.observe_scroll(event);").unwrap();
-    let follow_update = source[observe..].find("intents.update(").unwrap();
+    let follow_update = source[observe..].find("set_follow(intents,").unwrap();
     assert!(source[observe..observe + follow_update].contains("return;"));
 }

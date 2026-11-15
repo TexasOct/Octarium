@@ -12,8 +12,14 @@ sequence. The original analysis was read-only. The subsequent P0 implementation
 adds a provider-free synthetic reader diagnostic, compiled by default but only
 activated by `--scroll-memory`; normal application startup is unchanged.
 
+- [Cold reading admission, native placement and independent P0 observation](cold-reading-surfaces.md)
+- [Long-run response degradation: current CPU hotspots, scaling and transport amplification](long-run-latency.md)
+- [Main-memory modification plan: accounting, demand, disposal, windowing and budgets](main-memory-plan.md)
+- [Reading update amplification fix and fresh live-memory snapshot](reading-updates.md)
 - [Terminal memory first tranche, capacity limits and isolated measurement gates](terminal-memory.md)
 - [Terminal input queue pressure, capacity experiment and repair priorities](terminal-queue-pressure.md)
+- [Terminal renderer alternatives and menu hit-testing research](research/terminal-renderer-alternatives.md)
+- [Terminal protocol research: Paseo relay and bounded input lanes](research/terminal-protocol-paseo.md)
 - [Shared-resource inventory and first four adaptations](shared-resources.md)
 - [I18n resource ownership, tree dispatch and migration scope](i18n-assessment.md)
 - [Three-lane implementation, independent reviews and integration results](integration.md)
