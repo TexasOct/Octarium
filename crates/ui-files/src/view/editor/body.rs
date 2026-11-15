@@ -68,6 +68,7 @@ pub fn editor_body(
     };
     refresh();
     set_interval(Duration::from_millis(16), refresh);
+    super::super::observe_error(move || snapshot.with(|view| view.error.clone()));
     let empty_copy = computed(move || {
         copy.with(|i18n| {
             let mut i18n = i18n.borrow_mut();
@@ -84,15 +85,6 @@ pub fn editor_body(
         .min_h(px(0.0))
         .h_full()
         .style_when(move || !visible.get(), |style| style.hidden())
-        .child(
-            text(move || snapshot.with(|view| view.error.clone().unwrap_or_default()))
-                .style_when(
-                    move || snapshot.with(|view| view.error.is_none()),
-                    |style| style.hidden(),
-                )
-                .modern_secondary()
-                .text_color(style::color(ColorRole::Danger)),
-        )
         .child(when(
             move || snapshot.with(|view| view.documents.is_empty()),
             move || {

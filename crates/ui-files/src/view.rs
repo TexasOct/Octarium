@@ -17,7 +17,30 @@ pub mod git;
 /// The refusal keeps its authored text, so the host renders it in the locale
 /// current at display time rather than the one that was active at refusal.
 #[derive(Clone)]
-pub struct FilesFeedback(pub std::rc::Rc<dyn Fn(octarium_i18n::message::UiText)>);
+pub struct FilesFeedback(
+    pub  std::rc::Rc<
+        dyn Fn(octarium_i18n::message::UiText, octarium_ui_theme::design::FeedbackLevel),
+    >,
+);
+
+/// Route retained failures through the host without mounting a notice row.
+fn observe_error(read: impl Fn() -> Option<String> + 'static) {
+    use nsh_core::prelude::*;
+    let notify = use_context::<FilesFeedback>();
+    let last = std::cell::RefCell::new(None);
+    effect(move || {
+        let next = read().filter(|error| !error.is_empty());
+        if *last.borrow() != next {
+            if let (Some(notify), Some(error)) = (&notify, &next) {
+                (notify.0)(
+                    octarium_i18n::message::UiText::verbatim(error),
+                    octarium_ui_theme::design::FeedbackLevel::Error,
+                );
+            }
+            *last.borrow_mut() = next;
+        }
+    });
+}
 
 /// What the Files panes read from the App's published model. Pane geometry
 /// and surface belong to the App's inspector card: these bodies only fill it.

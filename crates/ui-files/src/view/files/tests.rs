@@ -10,6 +10,7 @@ use crate::{
     git::reader::GitView,
 };
 
+mod invalidation;
 mod open;
 
 /// The App's published model, reduced to what the Files panes read.
@@ -93,7 +94,7 @@ fn model() -> Model {
 }
 #[component]
 fn Fixture() -> impl IntoElement {
-    provide_context(super::super::FilesFeedback(Rc::new(|message| {
+    provide_context(super::super::FilesFeedback(Rc::new(|message, _level| {
         FEEDBACK.with(|messages| messages.borrow_mut().push(message));
     })));
     let model = signal(model());

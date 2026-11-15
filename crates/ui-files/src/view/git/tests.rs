@@ -97,10 +97,14 @@ thread_local! {
     static MODEL: RefCell<Option<Signal<Model>>> = const { RefCell::new(None) };
     static COPY: RefCell<Option<Signal<Rc<RefCell<I18n>>>>> = const { RefCell::new(None) };
     static STEP: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static FEEDBACK: RefCell<Vec<octarium_i18n::message::UiText>> = const { RefCell::new(Vec::new()) };
     static INTENTS: RefCell<Vec<GitIntent>> = const { RefCell::new(Vec::new()) };
 }
 #[component]
 fn Fixture() -> impl IntoElement {
+    provide_context(super::super::FilesFeedback(Rc::new(|message, _level| {
+        FEEDBACK.with(|slot| slot.borrow_mut().push(message));
+    })));
     let model = signal(model());
     MODEL.with(|slot| *slot.borrow_mut() = Some(model));
     let copy = signal_with(
@@ -144,6 +148,7 @@ struct Mounted {
 impl Mounted {
     fn new() -> Self {
         INTENTS.with(|slot| slot.borrow_mut().clear());
+        FEEDBACK.with(|slot| slot.borrow_mut().clear());
         let mut core = Core::new(
             ApproxTextEngine,
             nsh_core::Size::new(Points(800.0), Points(700.0)),
@@ -266,7 +271,7 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
             })
         })
     });
-    assert!(ui.has("Reading Git status"));
+    assert!(!ui.has("Reading Git status"));
     ui.press(refresh);
     INTENTS.with(|slot| assert_eq!(slot.borrow().len(), 1));
     ui.update(|| {
@@ -277,7 +282,13 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
             })
         })
     });
-    assert!(ui.has("Status is out of date"));
+    assert!(!ui.has("Status is out of date"));
+    FEEDBACK.with(|slot| {
+        assert!(
+            slot.borrow()
+                .contains(&octarium_i18n::message::UiText::verbatim("refresh failed"))
+        )
+    });
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
@@ -290,7 +301,7 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
             })
         })
     });
-    assert!(ui.has("No Git changes"));
+    assert!(!ui.has("No Git changes"));
     assert!(!ui.has("Staged (1)"));
     ui.update(|| {
         COPY.with(|slot| {

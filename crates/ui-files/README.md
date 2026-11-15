@@ -113,6 +113,15 @@ shell, HTML, CSS). Symlink/loading/error/unsupported-name precedence is preserve
 unknown names use the original fallback. No Git ignored/modified coloring is
 inferred from filenames, and no full generated icon-theme loader is restored.
 
+Tree content is retained behind an equality boundary containing the full
+`FilesScope` and tree. Composition-only and unrelated app publications compare
+borrowed content without cloning or flattening rows again; real tree/source
+changes publish a new owned snapshot. Flattening copies only each row's own
+fields, not its descendants. Composition, selection and action admission remain
+live reads of the current model, so retaining content cannot authorize a stale
+row or refresh action. Equal-content comparisons still traverse the tree; this
+is not a revision/pointer shortcut or a claim of zero-cost model publication.
+
 Refresh is one pane-level ellipsis menu with only the workspace root action,
 not per-directory entries or a row action column. Tab focuses the trigger;
 Return/Space/Down opens the menu, and Return refreshes the whole expanded tree.

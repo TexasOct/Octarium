@@ -3,38 +3,6 @@ use status::{Group, Row};
 
 use super::*;
 
-pub(super) fn state<M: FilesModel>(model: &M, copy: GitCopy) -> String {
-    let git = model.git();
-    let id = if git.scope.is_none() {
-        MessageId::ShellSelectWorkspacePrompt
-    } else if git.loading {
-        MessageId::GitLoading
-    } else if git.error.is_some() {
-        if git.snapshot.is_some() {
-            MessageId::GitStale
-        } else if git.error.as_deref().is_some_and(|error| {
-            error.starts_with("NotFound: no supported Git worktree at workspace root: ")
-        }) {
-            // The reader erases typed errors. Discovery failure can also mean
-            // an unsupported Git version; do not claim a definite non-repository.
-            MessageId::GitDiscoveryFailed
-        } else {
-            MessageId::GitUnavailable
-        }
-    } else if git
-        .snapshot
-        .as_ref()
-        .is_some_and(|s| s.value.status.is_clean())
-    {
-        MessageId::GitClean
-    } else if git.snapshot.is_none() {
-        MessageId::GitUnavailable
-    } else {
-        return String::new();
-    };
-    tr(copy, id)
-}
-
 pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {
     view()
         .flex_col()

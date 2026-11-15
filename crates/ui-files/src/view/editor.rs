@@ -8,7 +8,7 @@ mod tests;
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 use nsh_base::editor::editor;
-use nsh_core::{element::scroll, prelude::*};
+use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_syntax::service::{CatalogRead, CatalogSnapshot, SyntaxService};
 
@@ -262,6 +262,12 @@ fn retained_document_surface(
         });
     }
     let error = signal(None::<UiText>);
+    super::observe_error(move || {
+        error
+            .get()
+            .map(|error| copy.with(|i18n| i18n.borrow_mut().render(&error)))
+            .or_else(|| row.get().error)
+    });
     let preview_open = signal(false);
     let preview_kind = signal(PreviewKind::Plain);
     let preview_available =
@@ -539,21 +545,6 @@ fn retained_document_surface(
                 icon,
             )
         }))
-        .child(
-            text(move || {
-                error
-                    .get()
-                    .map(|error| copy.with(|i18n| i18n.borrow_mut().render(&error)))
-                    .or_else(|| row.get().error)
-                    .unwrap_or_default()
-            })
-            .style_when(
-                move || modern && error.get().is_none() && row.get().error.is_none(),
-                |style| style.hidden(),
-            )
-            .modern_secondary()
-            .text_color(style::color(ColorRole::Danger)),
-        )
         .child(when(
             move || row.get().conflict,
             move || {
@@ -630,7 +621,7 @@ fn retained_document_surface(
             },
         ))
         .child(
-            scroll()
+            octarium_ui_theme::style::quiet_scroll()
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))

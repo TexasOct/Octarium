@@ -57,18 +57,23 @@ fn contents<M: FilesModel>(
         if let Err(error) = result {
             feedback.with(|feedback| {
                 if let Some(feedback) = feedback {
-                    (feedback.0)(error);
+                    (feedback.0)(error, octarium_ui_theme::design::FeedbackLevel::Warning);
                 }
             });
         }
     };
     let refresh_submit = submit.clone();
+    // Composition and selection admission stay live below. Only immutable tree
+    // content crosses this equality boundary, so an unrelated model publication
+    // cannot flatten rows or clone the refresh menu's descendants again.
+    let tree = tree_source(model);
     view()
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
         .child(view().flex_row().justify_end().child(refresh_menu(
             model,
+            tree,
             refresh_submit,
             refused,
             copy,
@@ -111,43 +116,107 @@ fn contents<M: FilesModel>(
             )
             .modern_secondary(),
         )
-        .child(scroll().flex_1().min_h(px(0.0)).min_w(px(0.0)).child(each(
-            move || model.with(projection_rows),
-            |(scope, item, _, _)| (scope.clone(), item.key.clone()),
-            move |row, _| {
-                view().child(tree_row(
-                    row,
-                    model,
-                    submit.clone(),
-                    open.clone(),
-                    refused,
-                    copy,
-                ))
-            },
-        )))
+        .child(
+            octarium_ui_theme::style::quiet_scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .min_w(px(0.0))
+                .child(each(
+                    move || {
+                        tree.with(|tree| {
+                            tree.as_ref()
+                                .map(|(scope, root)| project_tree(scope, root))
+                                .unwrap_or_default()
+                        })
+                    },
+                    |(scope, item, _, _)| (scope.clone(), item.key.clone()),
+                    move |row, _| {
+                        view().child(tree_row(
+                            row,
+                            model,
+                            submit.clone(),
+                            open.clone(),
+                            refused,
+                            copy,
+                        ))
+                    },
+                )),
+        )
 }
 
-fn projection_rows<M: FilesModel>(model: &M) -> Vec<(FilesScope, TreeProjectionItem, usize, bool)> {
+type TreeSource = (FilesScope, Rc<TreeProjectionItem>);
+
+fn tree_source<M: FilesModel>(model: Signal<M>) -> Memo<Option<TreeSource>> {
+    let previous = std::cell::RefCell::new(None::<TreeSource>);
+    computed(move || {
+        model.with(|model| {
+            let files = model.files();
+            let source = files
+                .scope
+                .as_ref()
+                .filter(|scope| {
+                    model.request() == scope.request && model.selected() == Some(&scope.workspace)
+                })
+                .zip(files.tree.as_ref());
+            let mut previous = previous.borrow_mut();
+            match source {
+                Some((scope, tree)) => {
+                    // Compare borrowed content before taking an owned snapshot.
+                    // FilesView owns its tree, so no pointer/revision heuristic
+                    // may stand in for the exact source and content equality.
+                    if !previous.as_ref().is_some_and(|(old_scope, old_tree)| {
+                        old_scope == scope && old_tree.as_ref() == tree
+                    }) {
+                        *previous = Some((scope.clone(), Rc::new(tree.clone())));
+                    }
+                }
+                None => *previous = None,
+            }
+            previous.clone()
+        })
+    })
+}
+
+#[cfg(test)]
+thread_local! { static ROW_PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+#[cfg(test)]
+fn projection_rows<M: FilesModel>(model: &M) -> Vec<TreeRow> {
     let Some(scope) = model.files().scope.as_ref().filter(|scope| {
         model.request() == scope.request && model.selected() == Some(&scope.workspace)
     }) else {
         return Vec::new();
     };
+    model
+        .files()
+        .tree
+        .as_ref()
+        .map(|root| project_tree(scope, root))
+        .unwrap_or_default()
+}
+
+fn shallow_item(item: &TreeProjectionItem) -> TreeProjectionItem {
+    TreeProjectionItem {
+        key: item.key.clone(),
+        path: item.path.clone(),
+        name: item.name.clone(),
+        kind: item.kind.clone(),
+        is_symlink: item.is_symlink,
+        expanded: item.expanded,
+        children: Vec::new(),
+    }
+}
+
+fn project_tree(scope: &FilesScope, root: &TreeProjectionItem) -> Vec<TreeRow> {
+    #[cfg(test)]
+    ROW_PROJECTIONS.set(ROW_PROJECTIONS.get() + 1);
     fn append(
         out: &mut Vec<(FilesScope, TreeProjectionItem, usize, bool)>,
         scope: &FilesScope,
         item: &TreeProjectionItem,
         depth: usize,
     ) {
-        out.push((
-            scope.clone(),
-            TreeProjectionItem {
-                children: Vec::new(),
-                ..item.clone()
-            },
-            depth,
-            false,
-        ));
+        out.push((scope.clone(), shallow_item(item), depth, false));
         if item.expanded {
             for child in &item.children {
                 append(out, scope, child, depth + 1);
@@ -155,11 +224,9 @@ fn projection_rows<M: FilesModel>(model: &M) -> Vec<(FilesScope, TreeProjectionI
         }
     }
     let mut rows = Vec::new();
-    if let Some(tree) = &model.files().tree {
-        // The root is an observation/refresh identity, not a visible row.
-        for child in &tree.children {
-            append(&mut rows, scope, child, 0);
-        }
+    // The root is an observation/refresh identity, not a visible row.
+    for child in &root.children {
+        append(&mut rows, scope, child, 0);
     }
     rows
 }
@@ -368,11 +435,12 @@ fn tree_row<M: FilesModel>(
 /// admission: closing/collapsing/replacing a scope cannot retarget a stale menu.
 fn refresh_menu<M: FilesModel>(
     model: Signal<M>,
+    tree: Memo<Option<TreeSource>>,
     submit: Submit,
     refused: impl Fn(Result<(), UiText>) + Copy + 'static,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
-    nsh_base::menu()
+    octarium_ui_theme::occlusion::menu()
         .popup_style(|style| {
             style
                 .modern_overlay_card()
@@ -395,16 +463,12 @@ fn refresh_menu<M: FilesModel>(
         )
         .child(each(
             move || {
-                model
-                    .with(|model| {
-                        let scope = model.files().scope.as_ref()?;
-                        let root = model.files().tree.as_ref()?;
-                        (model.request() == scope.request
-                            && model.selected() == Some(&scope.workspace))
-                        .then(|| (scope.clone(), root.clone(), 0, false))
-                    })
-                    .into_iter()
-                    .collect::<Vec<_>>()
+                tree.with(|tree| {
+                    tree.as_ref()
+                        .map(|(scope, root)| (scope.clone(), shallow_item(root), 0, false))
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                })
             },
             |(scope, item, _, _)| (scope.clone(), item.key.clone()),
             move |row, _| {

@@ -81,7 +81,15 @@ fn localized_diff_outcomes_and_unavailable_states_are_not_empty() {
             })
         })
     });
-    assert!(ui.has("Check the folder and installed Git version"));
+    assert!(!ui.has("Check the folder and installed Git version"));
+    FEEDBACK.with(|slot| {
+        assert!(
+            slot.borrow()
+                .contains(&octarium_i18n::message::UiText::verbatim(
+                    "NotFound: no supported Git worktree at workspace root: unknown option"
+                ))
+        )
+    });
     assert!(!ui.has("This folder is not a Git worktree"));
     ui.update(|| {
         let copy = COPY.with(|slot| slot.borrow().unwrap().read_only());
