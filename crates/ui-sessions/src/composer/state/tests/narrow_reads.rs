@@ -510,6 +510,71 @@ fn narrow_action_gates_track_live_row_flags_and_processing_watermarks() {
 }
 
 #[test]
+fn ordinary_edit_presentation_keeps_all_source_and_command_fences() {
+    checked_run(|| {
+        let c = composer();
+        adopt(&c);
+        let proposal = c.editor_proposal().unwrap();
+        let mut changed = EditorEvent {
+            kind: super::super::super::protocol::EventKind::Changed,
+            request_id: Some(proposal.request.request_id),
+            source: Some(proposal.source),
+            authority_request: Some(proposal.authority_request),
+            current: super::super::super::protocol::EditorSnapshot {
+                text: "local edit".into(),
+                selection: Default::default(),
+                editable: true,
+            },
+            marked: false,
+        };
+        c.editor_event(&changed);
+        assert!(c.ordinary_edit_sync());
+        assert!(c.send_disabled());
+        assert!(c.attachment_remove_disabled());
+        assert!(c.permission_source().is_none());
+
+        // These remain real unavailability, never the edit-sync appearance.
+        c.composing.set(true);
+        assert!(!c.ordinary_edit_sync());
+        c.composing.set(false);
+        c.other_composition.set(true);
+        assert!(!c.ordinary_edit_sync());
+        c.other_composition.set(false);
+        c.awaiting_submission.set(Some((key(), 1)));
+        assert!(!c.ordinary_edit_sync());
+        c.awaiting_submission.set(None);
+        c.binding_acks
+            .update(|acks| acks.push(c.editor_proposal().unwrap()));
+        assert!(!c.ordinary_edit_sync());
+        c.binding_acks.update(Vec::clear);
+
+        for fence in 0..7 {
+            let before = c.model.get();
+            c.model.update(|m| match fence {
+                0 => m.connected = false,
+                1 => m.request += 1,
+                2 => m.workspace.workspace = WorkspaceId::parse("foreign").unwrap(),
+                3 => m.rows[0].composer.binding += 1,
+                4 => m.rows[0].composer.restoration += 1,
+                5 => m.rows[0].generation = Some(2),
+                _ => m.rows[0].incarnation = Some(2),
+            });
+            assert!(!c.ordinary_edit_sync(), "stale presentation fence {fence}");
+            c.model.set(before);
+            assert!(c.ordinary_edit_sync());
+        }
+        c.selected.set(None);
+        assert!(!c.ordinary_edit_sync());
+        c.selected.set(Some(key()));
+        assert!(c.ordinary_edit_sync());
+        // A marked callback remains composition, not an ordinary local edit.
+        changed.marked = true;
+        c.editor_event(&changed);
+        assert!(!c.ordinary_edit_sync());
+    });
+}
+
+#[test]
 fn attachment_occurrence_check_borrows_but_still_rejects_stale_removal() {
     checked_run(|| {
         let c = composer();

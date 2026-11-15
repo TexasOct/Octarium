@@ -33,6 +33,22 @@ fn ack(key: &SessionKey, binding: u64, version: u64) -> EditAck {
 }
 
 #[test]
+fn ordinary_edit_appearance_excludes_other_sources_and_pinned_completion() {
+    let key = key();
+    let owner = source(&key, 1);
+    let mut edits = vec![LocalEdit::capture(owner.clone(), "a".into()).unwrap()];
+    assert!(ordinary_edits_pending(&edits, &owner));
+    edits[0].version = 7;
+    assert!(ordinary_edits_pending(&edits, &owner));
+    edits[0].pinned_completion = true;
+    assert!(!ordinary_edits_pending(&edits, &owner));
+    edits[0].pinned_completion = false;
+    edits.push(LocalEdit::capture(source(&key, 2), "b".into()).unwrap());
+    assert!(!ordinary_edits_pending(&edits, &owner));
+    assert!(!ordinary_edits_pending(&[], &owner));
+}
+
+#[test]
 fn unsent_edits_from_one_source_coalesce_but_sent_ones_stay_ordered() {
     let key = key();
     let mut edits = Vec::new();

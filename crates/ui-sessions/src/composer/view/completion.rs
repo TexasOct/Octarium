@@ -17,6 +17,16 @@ pub(super) fn panel<M: ComposerModel>(
     let rows = state.clone();
     let status_state = state.clone();
     let status = computed(move || status_state.completion_status());
+    let current = state.current();
+    super::observe_feedback(move || {
+        (
+            current.get().map(|row| row.key),
+            vec![(
+                octarium_i18n::message::UiText::verbatim(status.get()),
+                octarium_ui_theme::design::FeedbackLevel::Info,
+            )],
+        )
+    });
     let visible = state.clone();
     let selection_state = state.clone();
     let selection = computed(move || selection_state.completion_selected_intent());
@@ -28,10 +38,7 @@ pub(super) fn panel<M: ComposerModel>(
         .flex_none()
         .min_w_0()
         .w_full()
-        .style_when(
-            move || visible.completion_rows().is_empty() && visible.completion_status().is_empty(),
-            |s| s.hidden(),
-        )
+        .style_when(move || visible.completion_rows().is_empty(), |s| s.hidden())
         .mb(px(dimension::COMPLETION_BOTTOM))
         .child(preview(selection))
         .child(
@@ -43,7 +50,7 @@ pub(super) fn panel<M: ComposerModel>(
                 .border_color(style::color(ColorRole::Border))
                 .rounded(px(style::shape::COMPLETION))
                 .child(
-                    scroll()
+                    octarium_ui_theme::style::quiet_scroll()
                         .element_ref(&viewport)
                         .w_full()
                         .max_h(move || px(menu_height(available_height.get())))
@@ -55,14 +62,6 @@ pub(super) fn panel<M: ComposerModel>(
                                 .w_full()
                                 .min_w_0()
                                 .p(px(space::XS))
-                                .child(
-                                    text(move || status.get())
-                                        .modern_type(typography::SECONDARY)
-                                        .text_left()
-                                        .w_full()
-                                        .style_when(move || status.get().is_empty(), |s| s.hidden())
-                                        .text_color(style::color(ColorRole::Muted)),
-                                )
                                 .child(each(
                                     move || {
                                         rows.completion_rows()

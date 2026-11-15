@@ -37,7 +37,7 @@ the enum for state-dependent UI.
 | [composer/edits.rs](src/composer/edits.rs) | `LocalEdit` FIFO and `EditAck`: head-only submission, coalescing of unsent same-source edits, retirement only on an exact ACK once the observed row caught up, Adopted proofs only after every edit reached the worker |
 | [composer/completion.rs](src/composer/completion.rs) | Agent slash completion: UTF-16 query bounds, menu generations, advertised rows only, explicit Accept, insertion awaiting correlated adoption. Unchanged scope/catalog publications reuse filtered rows; keyboard selection changes keep mounted row owners while actions read the current menu claim |
 | [composer/state.rs](src/composer/state.rs) | `Composer<M>`: the retained composer half split from the client `ViewState` — binding, edit FIFO, Adopted proofs, completion, composition pin, pending submissions — and the per-frame steps `submit_pending` → (app adopts model, `observe_watermarks`) → `retire_applied`. Reads app-owned facts through `ComposerModel`, directly or from a narrow retained-host projection; page/selection/navigation stay with the app |
-| [composer/view.rs](src/composer/view.rs), [composer/view/](src/composer/view/) | macOS only: Modern presentation — `panel` keeps one retained native editor inside the reading-width, token-styled composer; its transparent toolbar contains advertised Model/Thinking controls (Thinking uses the brain icon), running-only `stop_action` and `send_action`, with the existing composition/adoption gates. The Agent selector and the app's jump-to-latest control use separate left/right content-sized floating chips above the surface: it sits outside the input, hangs over the end of the stream by one control height plus the surface's top inset, so rows scroll beneath it while the stream's final inset keeps the last row above it, and the input starts directly where the stream's viewport ends; Connect and Cancel-first permission cards remain in a separately bounded shelf; original queue/recovery receipts have a transparent, independently bounded status viewport. Attachment occurrences and slash completion keep their source keys, source fences and keyboard policy. Slash suggestions use a left-aligned selected-command preview above 32-point command/inline-description rows, a window-budgeted viewport capped at 320 points, and minimal selected-row reveal instead of jumping visible rows to the top; complete labels remain accessible even when visual text is truncated. The bilingual hint truthfully states Enter inserts a newline and Send requires an explicit click. Local presentation copy reads the existing locale signal; backend labels and receipts remain verbatim. All take `Composer<M>`; `AgentActions` remains the app's half of the agent selector, and `panel` also takes the app's `reading_action` element for that row. Native image/UTF-8 text-file acquisition and pending previews use the attachment worker; no context-usage indicator or queue-item actions are fabricated without backend capabilities |
+| [composer/view.rs](src/composer/view.rs), [composer/view/](src/composer/view/) | macOS only: Modern presentation — `panel` keeps one retained native editor inside the reading-width, token-styled composer; its transparent toolbar contains advertised Model/Thinking controls (Thinking uses the brain icon), running-only `stop_action` and `send_action`, with the existing composition/adoption gates. The Agent selector and the app's jump-to-latest control use separate left/right content-sized floating chips above the surface: it sits outside the input, hangs over the end of the stream by one control height plus the surface's top inset, so rows scroll beneath it while the stream's final inset keeps the last row above it, and the input starts directly where the stream's viewport ends; Connect and Cancel-first permission cards remain in a separately bounded shelf; queue cards have a transparent, independently bounded viewport; queue/recovery feedback goes to toast without a status-only layout slot. Attachment occurrences and slash completion keep their source keys, source fences and keyboard policy. Slash suggestions use a left-aligned selected-command preview above 32-point command/inline-description rows, a window-budgeted viewport capped at 320 points, and minimal selected-row reveal instead of jumping visible rows to the top; complete labels remain accessible even when visual text is truncated. The bilingual hint truthfully states Enter inserts a newline and Send requires an explicit click. Local presentation copy reads the existing locale signal; backend labels and receipts remain verbatim. All take `Composer<M>`; `AgentActions` remains the app's half of the agent selector, and `panel` also takes the app's `reading_action` element for that row. Native image/UTF-8 text-file acquisition and pending previews use the attachment worker; no context-usage indicator or queue-item actions are fabricated without backend capabilities |
 | [composer/macos.rs](src/composer/macos.rs) | macOS only: the retained NSTextView host (`NAME`, `register`) speaking `composer::protocol`; correlated readback, IME marked text, quarantine on failed readback, completion key claims |
 | [composer/port.rs](src/composer/port.rs) | `SessionPort`: the admission-only intents the composer submits (edit, EditAck drain, Bound, composing, send, stop, attachment import/removal, discovery, permission decision, new agent session, settings). `controller::mailbox::SessionMailbox` implements it |
 
@@ -72,6 +72,18 @@ correlated Changed snapshot must match the rejection and differ from the capture
 predecessor. This grants no adoption or Bound proof and does not settle local
 edits. Unproven/cross-source refusals, lost one-shot actions and readback quarantine
 remain visible; persistence and delivery errors keep their existing reporting.
+
+## Composer presentation invalidation
+
+Send/Stop admission and the Send label are equality-filtered derived values;
+the attachment action has its own busy/admission value. Marked input short-circuits
+Send before subscribing to native snapshots, local edits or binding receipts.
+Candidate/caret updates still run the exact editor protocol, but do not republish
+unchanged control properties. Handoff checks borrow the retained ledgers rather
+than cloning their text and pending edits. Actions continue to revalidate live
+authority; these presentation values never replace proposal/adoption or ACK proof.
+The mounted invalidation regression counts production property callbacks and
+checks disable/recovery, exact edit ACK, labels, Stop and selection withdrawal.
 
 ## Modern native presentation boundary
 
@@ -111,13 +123,21 @@ count and icon controls; native commands keep their original receipt fences.
 One to three bars use natural height; more scroll within the smaller of three
 bars or 18% of pane height. The queue shelf and retained native draft input hide
 only their scroll indicators; overflow, wheel/trackpad scrolling and keyboard
-access remain native (the transcript scrollbar is unchanged).
-Unknown/refused facts remain inspectable on status
-icons and notifications; acknowledged actions add no permanent success prose.
-Ambiguous legacy import proofs remain a persistent warning with exact localized
-AX/tooltip text and one toast per status transition. Diagnostic icons are
-read-only keyboard stops; focus exposes the full text because NSH tooltips are
-pointer-only. Inspection never imports, ACKs or retries the retained operation.
+access remain native. The transcript also hides scrollbar indicators while
+retaining its scroll owner and navigation behavior.
+Queue/recovery diagnostics, settings/agent feedback and completion errors publish
+through `ComposerFeedback`, deduplicated by source identity and message transition.
+They never create warning icons, text rows or status-only viewport height.
+Control enabled/loading flags are admission state, not diagnostic evidence:
+normal temporary disablement and catalog loading never synthesize an unavailable
+toast. Only explicit producer status/errors publish settings or agent feedback.
+Normal draft/save/send progress stays silent: queue submission awaiting its
+receipt and a successfully applied queue operation do not publish toasts.
+Delivery uncertainty, refusal, malformed receipts and paused work still notify;
+this policy never changes producer state or receipt custody.
+Acknowledged actions add no permanent success prose. Feedback never imports,
+ACKs or retries the retained operation; queue cards and permission decisions
+retain their original custody and action gates.
 Permission controls keep a separate bounded shelf. Their measured heights,
 attachment tray and hint are subtracted before computing the textarea cap.
 These local budgets preserve a minimum native line and do not establish fit at

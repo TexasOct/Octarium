@@ -27,6 +27,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
         ui_font_family,
         focus,
     } = options;
+    let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
     let native_ref = element_ref();
     if let Some(focus) = &focus {
         (focus.register)(native_ref);
@@ -56,12 +57,46 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let events = state.clone();
     let status = state.clone();
     let send_gate = state.clone();
+    let send_disabled = computed(move || send_gate.send_disabled());
+    let send_skin = state.clone();
+    let send_unavailable = computed(move || {
+        let withdrawn = !send_skin
+            .current()
+            .with(|row| row.as_ref().is_some_and(|row| row.composer.sendable))
+            || send_disabled.get();
+        // The ordinary typing handoff between a keystroke and its exact ACK is
+        // not a capability change; keep the ready skin while it settles.
+        withdrawn && !send_skin.ordinary_edit_transient()
+    });
     let send = state.clone();
     let send_label = state.clone();
+    let send_label = computed(move || {
+        if send_label.current().with(|current| {
+            current.as_ref().is_some_and(|row| {
+                matches!(
+                    row.composer.mode,
+                    Some(
+                        octarium_api::commands::PromptMode::Steer
+                            | octarium_api::commands::PromptMode::FollowUp
+                    )
+                )
+            })
+        }) {
+            MessageId::SessionQueueAdd
+        } else {
+            MessageId::SessionSendAccessibility
+        }
+    });
     let paste_notify = use_context::<super::ComposerFeedback>();
     let delivery_hint = state.clone();
     let stop_gate = state.clone();
+    let stop_disabled = computed(move || stop_gate.stop_disabled());
     let stop_visible = state.clone();
+    let stop_visible = computed(move || {
+        stop_visible
+            .current()
+            .with(|current| current.as_ref().is_some_and(|row| row.stop.visible))
+    });
     let queue = state.clone();
     let stop = state;
     if let Some(notify) = use_context::<super::ComposerFeedback>() {
@@ -78,7 +113,22 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 if let Some((_, message)) = &next
                     && !message.is_empty()
                 {
-                    (notify.0)(message.clone());
+                    use octarium_i18n::message::{MessageId, UiText};
+                    use octarium_ui_theme::design::FeedbackLevel;
+                    let level = match message {
+                        UiText::Message {
+                            id:
+                                MessageId::ComposerDeliveryUnknown
+                                | MessageId::ComposerReceiptUnreadable
+                                | MessageId::ComposerDraftReceiptUnreadable
+                                | MessageId::ComposerReceiptUnexpected
+                                | MessageId::ComposerOpeningUnexpected
+                                | MessageId::ComposerForeignRequest,
+                            ..
+                        } => FeedbackLevel::Warning,
+                        _ => FeedbackLevel::Error,
+                    };
+                    (notify.0)(message.clone(), level);
                 }
                 *previous.borrow_mut() = next;
             }
@@ -121,6 +171,9 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .pt(px(dimension::COMPOSER_NATIVE_TOP))
                 .child(
                     native(macos::NAME)
+                        .prop("occluded", move || {
+                            serde_json::json!(occlusion.is_some_and(|o| o.blocked()))
+                        })
                         .element_ref(&native_ref)
                         .test_id("session-composer")
                         .prop("proposal", move || {
@@ -196,46 +249,23 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .child(view().flex_1().min_w(px(0.0)))
                 .child(
                     style::stop_action()
-                        .style_when(
-                            move || {
-                                stop_visible
-                                    .current()
-                                    .get()
-                                    .is_none_or(|row| !row.stop.visible)
-                            },
-                            |s| s.hidden(),
-                        )
+                        .style_when(move || !stop_visible.get(), |s| s.hidden())
                         .accessibility_label(move || {
                             Some(super::tr(copy, MessageId::SessionStopAccessibility, &[]).into())
                         })
-                        .disabled(move || stop_gate.stop_disabled())
+                        .disabled(move || stop_disabled.get())
                         .on_press(move || stop.stop_active_work()),
                 )
                 .child(
-                    style::send_action()
+                    style::send_action_with_availability(send_unavailable)
                         .accessibility_label(move || {
-                            Some(
-                                super::tr(
-                                    copy,
-                                    if send_label.current().get().is_some_and(|row| {
-                                        matches!(
-                                            row.composer.mode,
-                                            Some(
-                                                octarium_api::commands::PromptMode::Steer
-                                                    | octarium_api::commands::PromptMode::FollowUp
-                                            )
-                                        )
-                                    }) {
-                                        MessageId::SessionQueueAdd
-                                    } else {
-                                        MessageId::SessionSendAccessibility
-                                    },
-                                    &[],
-                                )
-                                .into(),
-                            )
+                            Some(super::tr(copy, send_label.get(), &[]).into())
                         })
-                        .disabled(move || send_gate.send_disabled())
+                        .disabled(move || {
+                            #[cfg(test)]
+                            super::probes::send();
+                            send_disabled.get()
+                        })
                         .on_press(move || send.send()),
                 ),
         );

@@ -45,6 +45,24 @@ fn status_icon(status: &UiText) -> Option<&'static str> {
         _ => None,
     }
 }
+fn level(notice: &UiText) -> octarium_ui_theme::design::FeedbackLevel {
+    use octarium_ui_theme::design::FeedbackLevel;
+    match notice {
+        UiText::Message {
+            id: MessageId::SessionQueueRefused,
+            ..
+        } => FeedbackLevel::Error,
+        UiText::Message {
+            id:
+                MessageId::SessionQueueUnknown
+                | MessageId::SessionQueueMalformed
+                | MessageId::SessionQueueLegacyProof
+                | MessageId::SessionQueuePaused,
+            ..
+        } => FeedbackLevel::Warning,
+        _ => FeedbackLevel::Info,
+    }
+}
 fn diagnostics(row: &crate::row::SessionRow) -> Vec<(u8, &'static str, UiText)> {
     let mut result = Vec::new();
     if let Some(icon) = status_icon(&row.queue.status) {
@@ -92,27 +110,37 @@ pub(super) fn status<M: ComposerModel>(
             .unwrap_or_default()
     });
     let notify = use_context::<super::ComposerFeedback>();
-    let last = std::cell::RefCell::new(None);
+    let last: std::cell::RefCell<Option<(octarium_api::SessionKey, Vec<UiText>)>> =
+        std::cell::RefCell::new(None);
     effect(move || {
-        let next = current.get().map(|row| (row.key, row.queue.status));
-        if *last.borrow() != next {
-            if let Some((_, status)) = &next
-                && matches!(
-                    status,
-                    UiText::Message {
-                        id: MessageId::SessionQueueUnknown
-                            | MessageId::SessionQueueMalformed
-                            | MessageId::SessionQueueRefused
-                            | MessageId::SessionQueueLegacyProof,
-                        ..
-                    }
-                )
-                && let Some(notify) = &notify
-            {
-                (notify.0)(status.clone());
-            }
-            *last.borrow_mut() = next;
+        let next = current.get().map(|row| {
+            let notices = diagnostics(&row)
+                .into_iter()
+                // Pending/applied receipts are ordinary delivery progress, not
+                // feedback: they keep their docked icon but never interrupt.
+                .filter(|(_, icon, _)| *icon != "loader-circle")
+                .map(|(_, _, notice)| notice)
+                .collect::<Vec<_>>();
+            (row.key, notices)
+        });
+        if *last.borrow() == next {
+            return;
         }
+        if let (Some((key, notices)), Some(notify)) = (&next, &notify) {
+            for notice in notices {
+                if notice.is_empty() {
+                    continue;
+                }
+                let known = last
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(previous, old)| previous == key && old.contains(notice));
+                if !known {
+                    (notify.0)(notice.clone(), level(notice));
+                }
+            }
+        }
+        *last.borrow_mut() = next;
     });
     let render = state;
     let inspecting = signal(None::<u8>);

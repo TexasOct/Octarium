@@ -18,7 +18,7 @@ use super::{
     edits::{
         EditAck, LocalEdit, admit_binding_acks, confirm_local_edits, coordinate_native_event,
         coordination_pending, handoff_pending, pending_text, propose_insertion, propose_ordinary,
-        send_gate, submit_first_edit,
+        submit_first_edit,
     },
     port::SessionPort,
     protocol::{CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure, EditorRequest},
@@ -518,6 +518,50 @@ impl<M: ComposerModel> Composer<M> {
         if self.composing.get() || self.other_composition.get() || self.handoff_pending() {
             return None;
         }
+        self.adopted_source()
+    }
+
+    /// A presentation-only distinction: local ordinary edits still block every
+    /// command until exact ACK/model settlement, but are not an unavailable
+    /// source. Never use this predicate as command authority.
+    pub fn ordinary_edit_sync(&self) -> bool {
+        if self.composing.get()
+            || self.other_composition.get()
+            || self.awaiting_submission.with(Option::is_some)
+            || self
+                .completion
+                .with(|completion| completion.insertion.is_some())
+            || !self.binding_acks.with(Vec::is_empty)
+        {
+            return false;
+        }
+        self.adopted_source().is_some_and(|proposal| {
+            proposal.request.editable
+                && self
+                    .edits
+                    .with(|edits| super::edits::ordinary_edits_pending(edits, &proposal.source))
+        })
+    }
+
+    /// Presentation-only: the user's own ordinary edits are the only reason the
+    /// published row still looks unready. A keystroke that has not received its
+    /// exact ACK yet never withdraws a visible capability, so the actions keep
+    /// their ready skin; the command gates (`send_disabled`,
+    /// `attachment_remove_disabled`) still wait for the exact ACK. Never use
+    /// this predicate as command authority.
+    pub fn ordinary_edit_transient(&self) -> bool {
+        self.ordinary_edit_sync()
+            && self.current.with(|current| {
+                current.as_ref().is_some_and(|row| {
+                    // Editability and removable-custody come from worker
+                    // authority, not from local dirtiness; a revocation must
+                    // dim immediately even mid-typing.
+                    row.composer.editable && row.composer.removable
+                })
+            })
+    }
+
+    fn adopted_source(&self) -> Option<Proposal> {
         let proposal = self.editor_proposal()?;
         let valid = self.current.with(|current| {
             let Some(current) = current.as_ref() else {
@@ -815,13 +859,16 @@ impl<M: ComposerModel> Composer<M> {
     }
 
     fn handoff_pending(&self) -> bool {
-        handoff_pending(
-            &self.binding.get(),
-            self.desired_source().as_ref(),
-            &self.completion.get(),
-            &self.edits.get(),
-            &self.binding_acks.get(),
-        )
+        let desired = self.desired_source();
+        self.binding.with(|binding| {
+            self.completion.with(|completion| {
+                self.edits.with(|edits| {
+                    self.binding_acks.with(|acks| {
+                        handoff_pending(binding, desired.as_ref(), completion, edits, acks)
+                    })
+                })
+            })
+        })
     }
 
     pub fn queue_disabled(
@@ -990,13 +1037,14 @@ impl<M: ComposerModel> Composer<M> {
     }
 
     pub fn send_disabled(&self) -> bool {
-        send_gate(
-            self.handoff_pending(),
-            self.composing.get(),
-            self.awaiting_submission.get().is_some(),
-            self.current
-                .with(|current| current.as_ref().is_some_and(|row| row.composer.sendable)),
-        )
+        // A marked editor cannot send. Do not subscribe this control to native
+        // snapshots, edit receipts or row publications until composition ends.
+        self.composing.get()
+            || self.awaiting_submission.with(Option::is_some)
+            || !self
+                .current
+                .with(|current| current.as_ref().is_some_and(|row| row.composer.sendable))
+            || self.handoff_pending()
     }
 
     pub fn send(&self) {

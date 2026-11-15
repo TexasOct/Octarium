@@ -60,10 +60,33 @@ impl ComposerModel for Model {
 struct Port(
     RefCell<Vec<QueueIntent>>,
     RefCell<Vec<crate::controller::ImportAttachments>>,
+    RefCell<Option<Vec<(EditAck, String)>>>,
 );
 impl SessionPort for Port {
-    fn edit(&self, _: SessionKey, _: DraftMode, _: u64, _: u64, _: String) -> Result<u64, String> {
-        panic!("queue controls never replace native draft text")
+    fn edit(
+        &self,
+        key: SessionKey,
+        slot: DraftMode,
+        binding: u64,
+        restoration: u64,
+        text: String,
+    ) -> Result<u64, String> {
+        let mut edits = self.2.borrow_mut();
+        let edits = edits
+            .as_mut()
+            .expect("queue controls never replace native draft text");
+        let version = edits.len() as u64 + 1;
+        edits.push((
+            EditAck {
+                key,
+                slot,
+                binding,
+                restoration,
+                version,
+            },
+            text,
+        ));
+        Ok(version)
     }
     fn take_applied_edits(&self) -> Vec<EditAck> {
         vec![]
@@ -105,11 +128,14 @@ impl SessionPort for Port {
         panic!("not used")
     }
 }
+mod invalidation;
+
 type FixtureState = (Composer<Model>, Signal<Model>, Rc<Port>);
 thread_local! {
     static FIXTURE: RefCell<Option<FixtureState>> = const { RefCell::new(None) };
     static ACTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SELECTED: std::cell::Cell<Option<Signal<Option<SessionKey>>>> = const { std::cell::Cell::new(None) };
     static TOASTS: RefCell<Vec<UiText>> = const { RefCell::new(Vec::new()) };
     static STACK_COUNT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
@@ -194,9 +220,11 @@ fn Fixture() -> impl IntoElement {
     }
     let model = signal_with(Model { service, row }, SignalEquals::Never);
     let port = Rc::new(Port::default());
+    let selected = signal(Some(key));
+    SELECTED.set(Some(selected));
     let composer = Composer::new(
         model,
-        signal(Some(key)),
+        selected,
         signal(false),
         Some(port.clone()),
         Rc::new(|| {}),
@@ -208,9 +236,9 @@ fn Fixture() -> impl IntoElement {
     )
     .read_only();
     FIXTURE.set(Some((composer.clone(), model, port)));
-    provide_context(super::super::ComposerFeedback(Rc::new(|message| {
-        TOASTS.with(|toasts| toasts.borrow_mut().push(message))
-    })));
+    provide_context(super::super::ComposerFeedback(Rc::new(
+        |message, _level| TOASTS.with(|toasts| toasts.borrow_mut().push(message)),
+    )));
     let root = view().label("engine action").on_press(|| {
         if let Some(action) = ACTION.take() {
             action();
@@ -253,6 +281,84 @@ fn action(
     core.component_event(host, EventKind::Press, &EventPayload::None);
     core.commit();
 }
+#[test]
+fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_notify() {
+    use octarium_api::snapshots::{SettingAction, SettingConnection, SettingControl};
+    PANEL.set(true);
+    TOASTS.with(|toasts| toasts.borrow_mut().clear());
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(390.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<Fixture>(|| ()));
+    let mut mount = StackMount::default();
+    mount.collect(&mut core);
+    PANEL.set(false);
+    let (_, model, _) = FIXTURE.take().unwrap();
+    TOASTS.with(|toasts| toasts.borrow_mut().clear());
+    for _ in 0..2 {
+        for enabled in [true, false, true] {
+            action(&mut core, mount.host, move || {
+                model.update(|m| {
+                    m.row.session_settings.model =
+                        Some(SettingControl::new("model", enabled, vec![]));
+                    m.row.session_settings.thinking =
+                        Some(SettingControl::new("thinking", enabled, vec![]));
+                    m.row.session_settings.connect = Some(SettingConnection::new(
+                        SettingAction::EnsureRuntime {
+                            session: m.row.key.clone(),
+                        },
+                        enabled,
+                        false,
+                        None,
+                    ));
+                    m.row.agent.control = Some(SettingControl::new("agent", enabled, vec![]));
+                })
+            });
+            mount.collect(&mut core);
+        }
+    }
+    assert!(
+        TOASTS.with(|toasts| toasts.borrow().is_empty()),
+        "disabled admission is normal state, not an unavailable warning"
+    );
+    action(&mut core, mount.host, move || {
+        model.update(|m| {
+            m.row.session_settings.model.as_mut().unwrap().error =
+                Some("explicit model error".into());
+        })
+    });
+    mount.collect(&mut core);
+    assert!(TOASTS.with(|toasts| {
+        toasts
+            .borrow()
+            .contains(&UiText::verbatim("explicit model error"))
+    }));
+    action(&mut core, mount.host, move || {
+        model.update(|m| {
+            m.row.session_settings.model.as_mut().unwrap().error = None;
+            m.row.session_settings.thinking.as_mut().unwrap().loading = true;
+            m.row.session_settings.connect.as_mut().unwrap().error =
+                Some("explicit connection error".into());
+        })
+    });
+    mount.collect(&mut core);
+    assert!(TOASTS.with(|toasts| {
+        toasts
+            .borrow()
+            .contains(&UiText::verbatim("explicit connection error"))
+    }));
+    action(&mut core, mount.host, move || {
+        model.update(|m| {
+            m.row.session_settings.status = "authored receipt".into();
+        })
+    });
+    mount.collect(&mut core);
+    assert!(TOASTS.with(|toasts| {
+        toasts
+            .borrow()
+            .contains(&UiText::verbatim("authored receipt"))
+    }));
+}
+
 #[test]
 fn mounted_queue_buttons_use_exact_occurrence_and_never_abort_or_replace_native_draft() {
     let mut core = Core::new(ApproxTextEngine, Size::new(Points(390.0), Points(600.0)));
@@ -566,7 +672,77 @@ fn compact_queue_stack_counts_caps_and_reorders_stable_items_without_visible_act
 }
 
 #[test]
-fn legacy_proof_without_other_status_has_persistent_keyboard_ax_diagnostic_and_one_toast() {
+fn normal_queue_receipt_progress_is_silent_but_delivery_problems_still_notify() {
+    TOASTS.with(|toasts| toasts.borrow_mut().clear());
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(390.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<Fixture>(|| ()));
+    let mut mount = StackMount::default();
+    mount.collect(&mut core);
+    let (_, model, port) = FIXTURE.take().unwrap();
+    action(&mut core, mount.host, move || {
+        model.update(|m| {
+            m.row.queue.paused = false;
+            m.row.queue.status = UiText::verbatim("");
+        })
+    });
+    mount.collect(&mut core);
+    TOASTS.with(|toasts| toasts.borrow_mut().clear());
+    for _ in 0..2 {
+        for id in [
+            MessageId::SessionQueuePending,
+            MessageId::SessionQueueApplied,
+        ] {
+            action(&mut core, mount.host, move || {
+                model.update(|m| {
+                    m.row.queue.status = UiText::message(id);
+                })
+            });
+            mount.collect(&mut core);
+        }
+    }
+    assert!(
+        TOASTS.with(|toasts| toasts.borrow().is_empty()),
+        "normal submission and receipt progress must not interrupt the user"
+    );
+    for id in [
+        MessageId::SessionQueueUnknown,
+        MessageId::SessionQueueMalformed,
+        MessageId::SessionQueueRefused,
+        MessageId::SessionQueueLegacyProof,
+    ] {
+        action(&mut core, mount.host, move || {
+            model.update(|m| {
+                m.row.queue.status = UiText::message(id);
+            })
+        });
+        mount.collect(&mut core);
+    }
+    assert_eq!(
+        TOASTS.with(|toasts| toasts.borrow().clone()),
+        vec![
+            UiText::message(MessageId::SessionQueueUnknown),
+            UiText::message(MessageId::SessionQueueMalformed),
+            UiText::message(MessageId::SessionQueueRefused),
+            UiText::message(MessageId::SessionQueueLegacyProof),
+        ]
+    );
+    action(&mut core, mount.host, move || {
+        assert_eq!(
+            model.with(|m| m.row.queue.cards.len()),
+            1,
+            "silencing feedback must not remove queued content"
+        );
+    });
+    mount.collect(&mut core);
+    assert!(
+        port.0.borrow().is_empty(),
+        "notification policy never changes delivery custody"
+    );
+}
+
+#[test]
+fn queue_diagnostics_only_publish_toast_without_a_layout_slot_or_mutation() {
     TOASTS.with(|toasts| toasts.borrow_mut().clear());
     let mut core = Core::new(ApproxTextEngine, Size::new(Points(390.0), Points(600.0)));
     core.set_components(nsh_base::registry());
@@ -580,45 +756,19 @@ fn legacy_proof_without_other_status_has_persistent_keyboard_ax_diagnostic_and_o
             m.row.queue.cards.clear();
             m.row.queue.paused = false;
             m.row.queue.status = UiText::message(MessageId::SessionQueueLegacyProof);
-            assert!(m.row.recovery_status.is_empty());
-            assert!(m.row.stop.status.is_empty());
-            assert!(m.row.permission_timeout.is_none());
         })
     })));
     core.component_event(mount.host, EventKind::Press, &EventPayload::None);
-    let expected = "An older import record has ambiguous ownership. Returned work is retained; no additional import or acknowledgment.";
-    let mut diagnostic = None;
-    for item in core.commit().unwrap().items {
-        if let MountItem::ViewProps { id, props } = item
-            && props.accessibility.label.as_deref() == Some(expected)
-        {
-            assert!(
-                props.focus_stop(false),
-                "read-only status is keyboard inspectable"
-            );
-            diagnostic = Some(id);
-        }
-    }
-    let diagnostic = diagnostic
-        .expect("LegacyProof remains visible even with no cards/paused/Stop/recovery status");
+    mount.collect(&mut core);
     assert_eq!(
         TOASTS.with(|toasts| toasts.borrow().clone()),
         vec![UiText::message(MessageId::SessionQueueLegacyProof)]
     );
-    assert!(core.component_event(diagnostic, EventKind::Focus, &EventPayload::None));
-    let mut readout = None;
-    for item in core.commit().unwrap().items {
-        if let MountItem::ViewProps { id, props } = item
-            && props.test_id.as_deref() == Some("session-queue-diagnostic-text")
-        {
-            readout = Some(id);
-        }
-    }
-    let readout =
-        readout.expect("focus mounts a visible full diagnostic, not just the pointer tooltip");
-    assert!(
-        core.measure(readout)
-            .is_some_and(|bounds| bounds.frame.size.height.0 > 0.0)
+    let viewport = mount.viewport.expect("queue keeps its retained viewport");
+    assert_eq!(
+        core.measure(viewport).unwrap().frame.size.height.0,
+        0.0,
+        "a diagnostic without queue cards reserves no space"
     );
     for width in [320.0, 900.0, 390.0] {
         ACTION.set(Some(Box::new(move || {
@@ -627,19 +777,53 @@ fn legacy_proof_without_other_status_has_persistent_keyboard_ax_diagnostic_and_o
         core.component_event(mount.host, EventKind::Press, &EventPayload::None);
         core.set_viewport(Size::new(Points(width), Points(300.0)));
         mount.collect(&mut core);
-        assert!(
-            core.measure(diagnostic)
-                .is_some_and(|bounds| bounds.frame.size.width.0 > 0.0)
-        );
+        assert_eq!(core.measure(viewport).unwrap().frame.size.height.0, 0.0);
     }
     assert_eq!(
         TOASTS.with(|toasts| toasts.borrow().len()),
         1,
-        "model publications, keyboard inspection and resize do not replay toast"
+        "unrelated publications and resize must not replay feedback"
+    );
+    ACTION.set(Some(Box::new(move || {
+        model.update(|m| {
+            m.row.recovery_status = "recovery receipt".into();
+            m.row.stop.status = "stop receipt".into();
+            m.row.permission_timeout = Some("permission timed out".into());
+        })
+    })));
+    core.component_event(mount.host, EventKind::Press, &EventPayload::None);
+    mount.collect(&mut core);
+    assert_eq!(
+        TOASTS.with(|toasts| toasts.borrow().clone()),
+        vec![
+            UiText::message(MessageId::SessionQueueLegacyProof),
+            UiText::verbatim("recovery receipt"),
+            UiText::verbatim("stop receipt"),
+            UiText::verbatim("permission timed out"),
+        ],
+        "new facts publish without replaying an unchanged warning"
+    );
+    assert_eq!(core.measure(viewport).unwrap().frame.size.height.0, 0.0);
+    ACTION.set(Some(Box::new(move || {
+        model.update(|m| m.row.queue.status = UiText::verbatim(""))
+    })));
+    core.component_event(mount.host, EventKind::Press, &EventPayload::None);
+    mount.collect(&mut core);
+    ACTION.set(Some(Box::new(move || {
+        model.update(|m| {
+            m.row.queue.status = UiText::message(MessageId::SessionQueueLegacyProof);
+        })
+    })));
+    core.component_event(mount.host, EventKind::Press, &EventPayload::None);
+    mount.collect(&mut core);
+    assert_eq!(
+        TOASTS.with(|toasts| toasts.borrow().len()),
+        5,
+        "clearing feedback rearms a later occurrence"
     );
     assert!(
         port.0.borrow().is_empty(),
-        "inspecting a recovery block never emits a queue mutation"
+        "feedback never emits a queue mutation"
     );
 }
 

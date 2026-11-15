@@ -15,6 +15,8 @@ mod completion;
 mod controls;
 mod panel;
 mod permissions;
+#[cfg(test)]
+mod probes;
 mod queue;
 mod selectors;
 
@@ -22,7 +24,50 @@ pub use panel::panel;
 
 /// Window-owned transient feedback sink; session state keeps the original result.
 #[derive(Clone)]
-pub struct ComposerFeedback(pub Rc<dyn Fn(octarium_i18n::message::UiText)>);
+pub struct ComposerFeedback(
+    pub Rc<dyn Fn(octarium_i18n::message::UiText, octarium_ui_theme::design::FeedbackLevel)>,
+);
+
+/// Observe authored feedback without reserving any space in the composer.
+fn observe_feedback<K: PartialEq + 'static>(
+    read: impl Fn() -> (
+        K,
+        Vec<(
+            octarium_i18n::message::UiText,
+            octarium_ui_theme::design::FeedbackLevel,
+        )>,
+    ) + 'static,
+) {
+    use nsh_core::prelude::*;
+    let notify = use_context::<ComposerFeedback>();
+    let last = std::cell::RefCell::new(None);
+    effect(move || {
+        let next = read();
+        if last.borrow().as_ref() == Some(&next) {
+            return;
+        }
+        if let Some(notify) = &notify {
+            for (message, level) in &next.1 {
+                if !message.is_empty()
+                    && !last.borrow().as_ref().is_some_and(
+                        |previous: &(
+                            K,
+                            Vec<(
+                                octarium_i18n::message::UiText,
+                                octarium_ui_theme::design::FeedbackLevel,
+                            )>,
+                        )| {
+                            previous.0 == next.0 && previous.1.contains(&(message.clone(), *level))
+                        },
+                    )
+                {
+                    (notify.0)(message.clone(), *level);
+                }
+            }
+        }
+        *last.borrow_mut() = Some(next);
+    });
+}
 
 /// Optional window-owned focus capability for this exact retained composer.
 #[derive(Clone)]

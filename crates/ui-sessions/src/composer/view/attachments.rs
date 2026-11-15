@@ -92,7 +92,7 @@ pub(super) fn tray<M: ComposerModel>(state: Composer<M>, copy: Translations) -> 
         move || {
             let state = state.clone();
             let notify = notify.clone();
-            scroll().horizontal().flex_none().w_full().min_w(px(0.0))
+            octarium_ui_theme::style::quiet_scroll().horizontal().flex_none().w_full().min_w(px(0.0))
             .h(px(dimension::COMPOSER_ATTACHMENT_TILE + space::SM * 2.0))
             .child(view().flex_row().items_center().gap(px(space::XS)).p(px(space::SM))
                 .child(each(move || rows.get(), capture_key, move |capture, _| {
@@ -207,6 +207,7 @@ fn preview(
         AttachmentContent::Failed(_) => style::icon("triangle-alert").into_element(),
     };
     let cancel = close.clone();
+    octarium_ui_theme::occlusion::modal();
     nsh_base::dialog()
         .close_on_escape(true)
         .label(attachment.name.clone())
@@ -229,7 +230,12 @@ fn preview(
                             tr(copy, MessageId::ComposerAttachmentClosePreview, &[])
                         })),
                 )
-                .child(scroll().flex_1().min_h(px(0.0)).child(content)),
+                .child(
+                    octarium_ui_theme::style::quiet_scroll()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(content),
+                ),
         )
         .into_element()
 }
@@ -237,10 +243,19 @@ fn preview(
 pub(super) fn add<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
     let busy = signal(false);
     let gate = state.clone();
+    let disabled = computed(move || busy.get() || gate.attachment_remove_disabled());
+    let skin = state.clone();
+    let unavailable = computed(move || {
+        busy.get() || (skin.attachment_remove_disabled() && !skin.ordinary_edit_transient())
+    });
     let notify = use_context::<super::ComposerFeedback>();
-    style::icon_action("paperclip")
+    style::icon_action_with_availability("paperclip", unavailable)
         .accessibility_label(move || Some(tr(copy, MessageId::ComposerAttachmentAdd, &[]).into()))
-        .disabled(move || busy.get() || gate.attachment_remove_disabled())
+        .disabled(move || {
+            #[cfg(test)]
+            super::probes::attachment();
+            disabled.get()
+        })
         .on_press(move || {
             let Some(source) = state.permission_source() else {
                 return;
@@ -294,7 +309,7 @@ fn feedback<M: ComposerModel>(
     error: octarium_i18n::message::UiText,
 ) {
     if let Some(notify) = notify {
-        (notify.0)(error);
+        (notify.0)(error, octarium_ui_theme::design::FeedbackLevel::Error);
     } else {
         // A standalone feature host without the App notification context still
         // reports the failure through its original error owner, never drops it.

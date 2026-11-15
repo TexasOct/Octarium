@@ -117,11 +117,38 @@ impl Binding {
         }) {
             return Ok(());
         }
+        // Changed already witnessed ordinary same-owner typing. After its exact
+        // worker ACK, do not send those same bytes back through a fresh native
+        // adoption/Bound round trip. Keep the immutable transaction untouched.
+        // A source/authority/epoch/property change or explicit selection still
+        // requires a new proposal and real correlated adoption.
+        if let Some((adopted, snapshot)) = &self.adopted
+            && self.proposal.as_ref() == Some(adopted)
+            && proposal.request.selection.is_none()
+            && proposal.request.completion_precondition.is_none()
+            && proposal.request.text == snapshot.text
+            && proposal.request.editable == snapshot.editable
+        {
+            let mut witnessed = adopted.clone();
+            witnessed.request.text = snapshot.text.clone();
+            witnessed.request.selection = None;
+            witnessed.request.completion_precondition = None;
+            let mut candidate = proposal.clone();
+            candidate.request.request_id = adopted.request.request_id;
+            candidate.predecessor = adopted.predecessor.clone();
+            if candidate == witnessed {
+                return Ok(());
+            }
+        }
         if self.proposal.as_ref().is_some_and(|current| {
             let mut candidate = proposal.clone();
             candidate.request.request_id = current.request.request_id;
             candidate.predecessor = current.predecessor.clone();
             candidate == *current
+                && self.adopted.as_ref().is_some_and(|(_, snapshot)| {
+                    snapshot.text == candidate.request.text
+                        && snapshot.editable == candidate.request.editable
+                })
         }) {
             return Ok(());
         }
