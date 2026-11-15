@@ -41,9 +41,46 @@ pub enum RowStyle {
     Child,
 }
 
+/// Reading-local derived state shared by every keyed row. Create once outside
+/// the row `each`: reply ownership is projected once, not searched per action.
+#[derive(Clone, Copy)]
+pub struct Reading {
+    current: Memo<Vec<TranscriptRow>>,
+    replies: Memo<HashMap<RowId, reply::Reply>>,
+}
+
+impl Reading {
+    pub fn new(current: Memo<Vec<TranscriptRow>>) -> Self {
+        Self {
+            current,
+            replies: computed(move || current.with(|rows| reply::project(rows))),
+        }
+    }
+
+    pub fn message_row(
+        self,
+        row: ReadSignal<TranscriptRow>,
+        disclosures: Disclosures,
+        style_kind: RowStyle,
+        copy: ViewCopy,
+    ) -> AnyElement {
+        row_in_context(
+            row,
+            disclosures,
+            self.current,
+            self.replies,
+            style_kind,
+            copy,
+            computed(|| false),
+        )
+    }
+}
+
 /// NSH each keeps this owner while the source row's content signal changes.
 /// `current` is the live row tree the row belongs to; actions revalidate
-/// against it before acting.
+/// against it before acting. For a list, create one [`Reading`] outside `each`
+/// and call [`Reading::message_row`]; this single-row convenience creates its
+/// own reply projection and does not share derived work across calls.
 pub fn message_row(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
@@ -51,14 +88,7 @@ pub fn message_row(
     style_kind: RowStyle,
     copy: ViewCopy,
 ) -> AnyElement {
-    row_in_context(
-        row,
-        disclosures,
-        current,
-        style_kind,
-        copy,
-        computed(|| false),
-    )
+    Reading::new(current).message_row(row, disclosures, style_kind, copy)
 }
 
 /// Group ancestry is independent of the session/auxiliary reading style. Keep
@@ -67,6 +97,7 @@ fn row_in_context(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
     current: Memo<Vec<TranscriptRow>>,
+    replies: Memo<HashMap<RowId, reply::Reply>>,
     style_kind: RowStyle,
     copy: ViewCopy,
     grouped: Memo<bool>,
@@ -75,7 +106,17 @@ fn row_in_context(
         move || row.with(|row| row.presentation == RowPresentation::User),
         move || user_message(row, current, style_kind, copy),
     )
-    .otherwise(move || standard_message(row, disclosures, current, style_kind, copy, grouped))
+    .otherwise(move || {
+        standard_message(
+            row,
+            disclosures,
+            current,
+            replies,
+            style_kind,
+            copy,
+            grouped,
+        )
+    })
     .into_element()
 }
 
@@ -83,6 +124,7 @@ fn standard_message(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
     current: Memo<Vec<TranscriptRow>>,
+    replies: Memo<HashMap<RowId, reply::Reply>>,
     style_kind: RowStyle,
     copy: ViewCopy,
     grouped: Memo<bool>,
@@ -150,17 +192,20 @@ fn standard_message(
                     },
                 )
                 .child(section_body(
-                    section, current, style_kind, copy, false, compact,
+                    section, row, current, style_kind, copy, false, compact,
                 ))
         },
     );
-    let children = each(
-        move || row.with(|row| row.children.clone()),
-        |child| child.id,
-        move |child, _| {
-            row_in_context(child, disclosures, current, style_kind, copy, child_grouped)
-        },
-    );
+    // A cold, collapsed group must not construct every descendant just to hide
+    // it. Once visited, keep those owners across collapse (selection, local
+    // scroll and independent child disclosure are not reconstructible here).
+    let visited = std::cell::Cell::new(false);
+    let mount_children = computed(move || {
+        if !row.with(|row| row.group) || open.get() {
+            visited.set(true);
+        }
+        visited.get()
+    });
     view()
         .flex_col()
         .min_w(px(0.0))
@@ -197,6 +242,7 @@ fn standard_message(
                 .child(reply::copy_action(
                     row,
                     current,
+                    replies,
                     copy,
                     true,
                     style_kind == RowStyle::Session,
@@ -275,12 +321,32 @@ fn standard_message(
                                     .pb(px(space::SM))
                             },
                         )
-                        .child(children),
+                        .child(when(
+                            move || mount_children.get(),
+                            move || {
+                                each(
+                                    move || row.with(|row| row.children.clone()),
+                                    |child| child.id,
+                                    move |child, _| {
+                                        row_in_context(
+                                            child,
+                                            disclosures,
+                                            current,
+                                            replies,
+                                            style_kind,
+                                            copy,
+                                            child_grouped,
+                                        )
+                                    },
+                                )
+                            },
+                        )),
                 ),
         )
         .child(reply::copy_action(
             row,
             current,
+            replies,
             copy,
             false,
             style_kind == RowStyle::Session,
@@ -413,6 +479,7 @@ fn user_copy_sources(row: &TranscriptRow) -> Vec<(crate::rows::SectionKey, std::
 
 fn section_body(
     section: ReadSignal<Section>,
+    row: ReadSignal<TranscriptRow>,
     current: Memo<Vec<TranscriptRow>>,
     style_kind: RowStyle,
     copy: ViewCopy,
@@ -479,14 +546,8 @@ fn section_body(
             move || {
                 if user
                     || (style_kind == RowStyle::Child
-                        && !current.with(|rows| {
-                            crate::rows::find_row(rows, key.0)
-                                .is_some_and(|row| row.activity_visual == ActivityVisual::Notice)
-                        }))
-                    || current.with(|rows| {
-                        crate::rows::find_row(rows, key.0)
-                            .is_some_and(|row| row.presentation == RowPresentation::Assistant)
-                    })
+                        && !row.with(|row| row.activity_visual == ActivityVisual::Notice))
+                    || row.with(|row| row.presentation == RowPresentation::Assistant)
                 {
                     return Vec::new();
                 }
@@ -510,11 +571,11 @@ fn section_body(
                     .accessibility_label(move || {
                         Some(
                             copy.with(|i18n| {
-                                let notice = current.with(|rows| {
-                                    crate::rows::find_row(rows, key.0).is_some_and(|row| {
-                                        row.activity_visual == ActivityVisual::Notice
-                                    })
-                                });
+                                // Presentation follows the already-keyed owning
+                                // item, not a whole-transcript search per section.
+                                // Activation below still validates live source.
+                                let notice =
+                                    row.with(|row| row.activity_visual == ActivityVisual::Notice);
                                 if notice {
                                     i18n.borrow_mut().tr(
                                         MessageId::SessionSupervisorCopySection,

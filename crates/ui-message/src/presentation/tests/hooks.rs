@@ -89,7 +89,7 @@ fn hook_state_updates_preserve_disclosure_identity_and_do_not_break_tool_pairing
 }
 
 #[test]
-fn pre_tool_hook_is_auxiliary_not_a_tool_or_action_group() {
+fn pre_tool_hook_is_grouped_auxiliary_without_an_operation_counter() {
     let activities = BTreeMap::new();
     for state in [
         HookState::Running,
@@ -108,11 +108,13 @@ fn pre_tool_hook_is_auxiliary_not_a_tool_or_action_group() {
         assert!(presentation.tool_rows.is_empty());
         let mut groups = crate::groups::ActivityGroups::default();
         groups.rebuild(&presentation.rows, |_| false);
-        assert!(
-            groups.headers.is_empty(),
-            "hook must not create an operation counter"
+        assert_eq!(groups.headers.len(), 1);
+        let group = groups.headers.values().next().unwrap();
+        assert_eq!(
+            group.operations_label(&crate::locale::SessionLocale::new(Default::default())),
+            "0 operations"
         );
-        assert_eq!(groups.rows[0].key, presentation.rows[0].key);
+        assert_eq!(group.children[0].key, presentation.rows[0].key);
     }
 }
 

@@ -55,6 +55,7 @@ fn shared_reading_kind_preserves_language_raw_copy_and_source_keys_across_locale
     let mut code = Content::text(raw.to_string());
     code.read_output(true, Some("src/main.rs"));
     let source = SourceRef {
+        user: false,
         key: SourceKey(7),
         timeline_index: Some(0),
         epoch: None,
@@ -407,10 +408,65 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
         {
             let mut groups = ActivityGroups::default();
             groups.rebuild(&[original], |_| false);
-            assert!(
-                groups.headers.is_empty(),
-                "{kind:?} has no synthetic operation count/fold"
+            assert_eq!(groups.headers.len(), 1, "{kind:?} joins the work group");
+            assert_eq!(
+                groups
+                    .headers
+                    .values()
+                    .next()
+                    .unwrap()
+                    .operations_label(&SessionLocale::new(SupportedLocale::EnUs)),
+                "0 operations"
             );
         }
+    }
+}
+
+#[test]
+fn prose_boundary_keeps_earlier_work_failure_and_running_state() {
+    for state in [ActivityState::Failed, ActivityState::Running] {
+        let operation = DisplayRow {
+            sent_at: None,
+            key: DisplayKey(90),
+            sources: Vec::new(),
+            body: DisplayBody::Information(InformationModel {
+                kind: InformationKind::Thinking,
+                label: None,
+                summary: Default::default(),
+                sections: Vec::new(),
+                expandable: false,
+                error: state == ActivityState::Failed,
+                state: Some(state),
+                timing: None,
+                execution_duration: None,
+            }),
+        };
+        let prose = DisplayRow {
+            sent_at: None,
+            key: DisplayKey(91),
+            sources: Vec::new(),
+            body: DisplayBody::Prose {
+                role: MessageRole::Assistant,
+                blocks: vec![crate::presentation::ProseBlock {
+                    literal_json: false,
+                    text: Some("unknown commentary".into()),
+                    image: None,
+                    markdown_context: None,
+                }],
+            },
+        };
+        let mut groups = ActivityGroups::default();
+        groups.rebuild(&[operation, prose], |_| false);
+        let rows = project(
+            900,
+            &groups,
+            &SessionLocale::new(SupportedLocale::EnUs),
+            None,
+        );
+        assert_eq!(rows.len(), 2);
+        assert!(!rows[1].group);
+        assert_eq!(rows[0].activity_state, Some(state));
+        assert_eq!(rows[0].error, state == ActivityState::Failed);
+        assert_eq!(rows[0].status, "1 operation");
     }
 }

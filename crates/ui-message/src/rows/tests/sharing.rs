@@ -38,6 +38,7 @@ pub(super) fn tool(key: u64) -> DisplayRow {
         key: DisplayKey(key),
         sent_at: None,
         sources: vec![SourceRef {
+            user: false,
             key: SourceKey(key),
             timeline_index: Some(key as usize),
             epoch: None,

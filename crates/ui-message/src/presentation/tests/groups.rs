@@ -168,15 +168,10 @@ fn active_group_labels_keep_original_semantic_fallbacks() {
 }
 
 #[test]
-fn genuine_hidden_records_and_visible_prose_still_separate_action_chains() {
+fn genuine_hidden_records_and_user_messages_still_separate_action_chains() {
     for boundary in [
         thinking(""),
         thinking("  "),
-        TimelineItem::Message(NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text("visible commentary".into())],
-            json!({}),
-        )),
         TimelineItem::Message(NormalizedMessage::new(
             MessageRole::User,
             vec![ContentBlock::Text("next input".into())],
@@ -187,5 +182,87 @@ fn genuine_hidden_records_and_visible_prose_still_separate_action_chains() {
         let mut groups = ActivityGroups::default();
         groups.rebuild(&rows, |_| false);
         assert_eq!(groups.headers.len(), 2, "genuine boundary must remain");
+    }
+}
+
+#[test]
+fn all_user_sources_veto_grouping_even_when_payload_is_work_shaped() {
+    use crate::domain::session::message::PayloadCoverage;
+    for coverage in [
+        PayloadCoverage::source_envelope(),
+        PayloadCoverage::normalized(vec![json!({"opaque":"annotation"})]),
+    ] {
+        let mut user = NormalizedMessage::new(
+            MessageRole::User,
+            vec![
+                ContentBlock::Text("body".into()),
+                ContentBlock::Thinking("not agent work".into()),
+                ContentBlock::ToolCall {
+                    id: "user-tool".into(),
+                    name: "read".into(),
+                    arguments: json!({}),
+                    argument_buffer: String::new(),
+                },
+                ContentBlock::Unknown(json!({"arbitrary":true})),
+            ],
+            json!({"original":"user source"}),
+        );
+        user.coverage = coverage;
+        let rows = canonical(&[
+            thinking("before"),
+            TimelineItem::Message(user),
+            thinking("after"),
+        ]);
+        let user_rows = rows
+            .iter()
+            .filter(|row| row.sources.iter().any(|source| source.user))
+            .count();
+        assert!(user_rows > 0);
+        let mut groups = ActivityGroups::default();
+        groups.rebuild(&rows, |_| false);
+        assert_eq!(groups.headers.len(), 2);
+        assert!(groups.headers.values().all(|group| {
+            group
+                .children
+                .iter()
+                .all(|child| child.sources.iter().all(|source| !source.user))
+        }));
+        assert_eq!(
+            groups.hidden.len(),
+            2,
+            "only the two work children are grouped"
+        );
+    }
+}
+
+#[test]
+fn assistant_empty_body_fallback_and_all_prose_remain_standalone() {
+    for blocks in [vec![], vec![ContentBlock::Text("commentary".into())]] {
+        let rows = canonical(&[
+            thinking("before"),
+            TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::Assistant,
+                blocks,
+                json!({}),
+            )),
+            thinking("after"),
+        ]);
+        let mut groups = ActivityGroups::default();
+        groups.rebuild(&rows, |_| false);
+        assert!(
+            groups
+                .headers
+                .values()
+                .all(|group| group.children.iter().all(|child| !matches!(
+                    &child.body,
+                    DisplayBody::Prose { .. }
+                        | DisplayBody::Information(crate::presentation::InformationModel {
+                            kind: InformationKind::Message(
+                                MessageRole::Assistant | MessageRole::User
+                            ),
+                            ..
+                        })
+                )))
+        );
     }
 }

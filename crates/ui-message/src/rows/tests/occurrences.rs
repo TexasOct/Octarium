@@ -7,6 +7,7 @@ fn prose(key: u64, text: &str) -> DisplayRow {
         key: DisplayKey(key),
         sent_at: None,
         sources: vec![SourceRef {
+            user: false,
             key: SourceKey(key),
             timeline_index: Some(key as usize),
             epoch: None,

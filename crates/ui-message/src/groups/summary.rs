@@ -2,13 +2,11 @@
 //! or raw envelopes. Activity-only updates replace one cached contribution.
 use std::collections::{BTreeMap, HashMap};
 
-use super::super::{
-    locale::SessionLocale,
-    presentation::{DisplayBody, DisplayRow, InformationKind},
-};
 use crate::{
     domain::ActivityState,
     i18n::message::{MessageId, UiValue},
+    locale::SessionLocale,
+    presentation::{DisplayBody, DisplayRow, InformationKind},
 };
 
 #[derive(Clone, Copy)]
@@ -79,15 +77,24 @@ impl Action {
     }
 }
 
+pub(super) fn is_operation(row: &DisplayRow) -> bool {
+    matches!(&row.body, DisplayBody::Information(info) if matches!(info.kind,
+        InformationKind::Tool | InformationKind::Terminal | InformationKind::Thinking
+        | InformationKind::ExecutionCode | InformationKind::CodePreview))
+}
+
 #[derive(Default)]
-pub(in super::super) struct Summary {
+pub(crate) struct Summary {
     counts: [usize; 9],
     entries: HashMap<usize, Action>,
     active: BTreeMap<usize, ActivityState>,
 }
 
 impl Summary {
-    pub(in super::super) fn update(&mut self, index: usize, row: &DisplayRow) {
+    pub(crate) fn update(&mut self, index: usize, row: &DisplayRow) {
+        if !is_operation(row) {
+            return;
+        }
         let DisplayBody::Information(info) = &row.body else {
             return;
         };
@@ -125,11 +132,11 @@ impl Summary {
         }
     }
 
-    pub(in super::super) fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         !self.active.is_empty()
     }
 
-    pub(in super::super) fn text(&self, locale: &SessionLocale) -> String {
+    pub(crate) fn text(&self, locale: &SessionLocale) -> String {
         if let Some((index, _)) = self.active.iter().next_back() {
             return locale.text(self.entries[index].copy().0);
         }
@@ -144,6 +151,9 @@ impl Summary {
             .take(3)
             .map(|action| locale.text(action.copy().1))
             .collect::<Vec<_>>();
+        if parts.is_empty() {
+            return locale.text(MessageId::SessionActionsRecords);
+        }
         let summary = parts.join(&locale.text(MessageId::SessionActionsSeparator));
         if more {
             locale.tr(

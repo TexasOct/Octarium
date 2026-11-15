@@ -71,7 +71,7 @@ Wheel input records navigation during capture before the raw `ScrollableMask` co
 
 Scrollbar input uses a private handle around the same list. It shares an `Rc<Cell<u64>>` navigation epoch and an `Rc<Cell<bool>>` pending-observer flag with the retained scroller. Every user setter advances the epoch before delegating to raw `ListState`; the notified retained-scroller render consumes the flag and schedules the existing coalesced observer. Delegate viewport, offset, content size and drag lifecycle methods. Keep the wheel mask on the raw list to avoid double counting. Programmatic splice, remeasurement and anchor restoration do not advance the user-navigation epoch.
 
-Read current measured geometry after layout. A queued restoration must reject subsequent wheel, thumb, track or Jump latest navigation, including a nonzero scrollbar movement within the same logical row. Pending grouping can apply when affected sources leave the viewport or tail following resumes. Source, width, disclosure and navigation changes must cancel or rebase stale restoration.
+Hide scrollbar chrome while retaining the same scroll owner, offsets and navigation invalidation. Read current measured geometry after layout. A queued restoration must reject subsequent wheel, keyboard or Jump latest navigation, including a nonzero scroll movement within the same logical row. Pending grouping can apply when affected sources leave the viewport or tail following resumes. Source, width, disclosure and navigation changes must cancel or rebase stale restoration.
 
 ### Independent stream activation in split docks
 
@@ -214,8 +214,9 @@ no invented durations.
 
 ### Independent context-compaction item
 
-Actual compaction start creates a standalone neutral Stream information item,
-not a five-second notice and not an action-chain child. End updates that same
+Actual compaction start creates a neutral Stream information item with its own
+source and outcome identity, not a five-second notice. It joins the surrounding
+process group without increasing the operation count. End updates that same
 operation to its real outcome; success does not settle the whole agent turn.
 Committed compaction history supplies a completed item without inventing a
 running process. Saved entry IDs and adapter-proved boundary correspondence
@@ -227,15 +228,16 @@ Use the ordinary information geometry, status/typography and disclosure/Copy.
 No summary means no empty disclosure. Preserve complete summary/error source;
 terminal failure belongs to this item, not a second duplicate diagnostic.
 Cancelled/retrying/interrupted work must not become completed. Keep compact
-outside the action-chain count and use it as a boundary between surrounding
-chains; all other continuous-information grouping remains unchanged. A queued
+outside the action-chain operation count while allowing adjacent process items
+to share the same group. A queued
 compact intent is not a running operation. The original RPC lease/owner,
 request deadline and once-terminal outcome remain independent.
 
 ### Secondary action-chain disclosure
 
-Keep user messages and assistant prose visible. Consecutive visible information
-rows between prose boundaries form an action chain (except the standalone context-compaction item), including leading/trailing
+Keep all body prose and all user-sourced messages outside groups, including
+unknown, mixed or work-shaped user payloads. Consecutive process, notice, tool
+and Thinking rows form an action chain, including singleton and leading/trailing
 chains during streaming. An original record absent from all canonical displayed
 rows remains a grouping boundary. A jump between completion-ordered timeline
 indices is not itself a hidden record: intervening sources represented by another
@@ -243,7 +245,7 @@ visible row, including a paired call/result, do not split the chain. Source-less
 live previews do not create a hidden boundary either.
 Each chain starts collapsed and shows its latest action while active using the existing tool
 typography and hover surface. Group headers show no outcome indicator or
-success/failure/interruption prefix; individual children retain their states. Localize the disclosure and show a separate factual child count, as in the current Quiet preview. Count canonical displayed operations, with a paired call/result counted once; do not count raw envelopes, output lines or example test results. Update the latest action on payload and activity-only events. Keep
+success/failure/interruption prefix; individual children retain their states. Localize the disclosure and show a separate factual operation count, as in the current Quiet preview. Count canonical displayed operations, with a paired call/result counted once; notices, diagnostics, hooks and compaction contribute zero. Do not count raw envelopes, output lines or example test results. Update the latest action on payload and activity-only events. Keep
 headers left-aligned with the information text column. Constrain the inner
 button row and both labels; elide long commands/paths without altering their
 full accessible labels or underlying payloads while active. After settlement, omit
@@ -256,8 +258,11 @@ localized punctuation between activity types. Show up to three types; with three
 uses operation identities and typed activity states, not a generated narrative.
 An active Thinking summary already names its action: do not append another
 Thinking label or an empty separator. Localize the group's activity summary
-(e.g. 正在思考), but keep the child record's `Thinking` label in English in every
-UI locale. Preserve real detail/preview values and original child content
+(e.g. 正在思考). Child records use the neutral localized “Thinking”/“思考”
+label. For exact Running Tool/Thinking state, use the shared loader icon instead
+of redundant running text; reduced motion keeps the loader static, while the
+localized state remains available to accessibility. Preserve real detail/preview
+values and original child content
 instead of deduplicating translated strings. An ACP thought chunk has no supplied
 per-message running or completion state. Keep it unspecified while its prompt is
 active; another thought, tool result or focus change is not completion evidence.
@@ -280,8 +285,8 @@ expanded details retain their own scroll handle and are capped at
 changes, reinstall retained renderer inputs and invalidate inner/outer measurements
 on height-only resize. These current fixed ceiling values do not establish full
 application zoom acceptance. Wheel input scrolls the innermost eligible
-region and hands off to its parent at an edge. Preserve scrollbar access and
-independent offsets across collapse/reopen and appended actions. Original rows'
+region and hands off to its parent at an edge. Hide scrollbar chrome while
+preserving scrolling and independent offsets across collapse/reopen and appended actions. Original rows'
 their payload disclosures, shared documents, exact source bytes, Copy and file
 actions remain owned by the original rows. Closing the outer chain does not clear
 child disclosure. User expansion preserves the outer reading position, including

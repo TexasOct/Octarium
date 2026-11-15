@@ -41,7 +41,7 @@ pub(in crate::view) fn visible_status(row: &TranscriptRow) -> &str {
         )
         && matches!(
             row.activity_state,
-            Some(ActivityState::Succeeded | ActivityState::Failed)
+            Some(ActivityState::Running | ActivityState::Succeeded | ActivityState::Failed)
         )
     {
         ""
@@ -63,11 +63,16 @@ pub(super) fn visible_activity_status(row: &TranscriptRow) -> &str {
     }
 }
 
-pub(super) fn metadata(row: ReadSignal<TranscriptRow>, running: Memo<bool>) -> AnyElement {
+pub(super) fn metadata(row: ReadSignal<TranscriptRow>, _running: Memo<bool>) -> AnyElement {
     // Group activity is already expressed by the leading disclosure. Keep its
     // factual count, but no duplicate Running label or trailing spinner.
     let tool_running = computed(move || {
-        running.get() && row.with(|row| row.activity_visual == ActivityVisual::Tool)
+        row.with(|row| {
+            matches!(
+                row.activity_visual,
+                ActivityVisual::Tool | ActivityVisual::Thinking
+            ) && row.activity_state == Some(ActivityState::Running)
+        })
     });
     view()
         .flex_row()

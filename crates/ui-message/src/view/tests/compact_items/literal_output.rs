@@ -41,14 +41,15 @@ fn canonical() -> Vec<TranscriptRow> {
         )],
         serde_json::json!({}),
     );
+    let reply = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(output())],
+        serde_json::json!({}),
+    );
     let timeline = [
         TimelineItem::Message(call),
         TimelineItem::Message(result),
-        TimelineItem::Message(NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text(output())],
-            serde_json::json!({}),
-        )),
+        TimelineItem::Message(reply),
         TimelineItem::Message(terminal),
     ];
     let mut p = Presentation::default();

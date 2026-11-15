@@ -60,8 +60,14 @@ fn project(timeline: &[TimelineItem], live: bool, locale: SupportedLocale) -> Ve
     )
 }
 fn replies(rows: &[TranscriptRow]) -> Vec<Reply> {
+    let indexed = super::project(rows);
+    // Keep the original per-owner implementation as the activation-time oracle:
+    // the shared projection must agree for every boundary and fallback.
+    for row in rows {
+        assert_eq!(indexed.get(&row.id).cloned(), for_owner(rows, row.id));
+    }
     rows.iter()
-        .filter_map(|row| for_owner(rows, row.id))
+        .filter_map(|row| indexed.get(&row.id).cloned())
         .collect()
 }
 fn text(reply: &Reply) -> String {
@@ -192,4 +198,135 @@ fn unproven_steering_is_a_conservative_user_fence_even_for_live_adjacent_sequenc
             ["commentary", "final answer"]
         );
     }
+}
+
+#[test]
+fn shared_index_matches_activation_oracle_for_boundary_combinations() {
+    let seed = project(
+        &[
+            message(MessageRole::User, "user", true),
+            message(MessageRole::Assistant, "assistant", true),
+            duration(),
+            message(MessageRole::Assistant, "", true),
+            message(MessageRole::Assistant, "tail", true),
+        ],
+        false,
+        SupportedLocale::EnUs,
+    );
+    for combination in 0..625 {
+        let mut remaining = combination;
+        let mut rows = seed[..4].to_vec();
+        for row in &mut rows {
+            row.work_footer = false;
+            match remaining % 5 {
+                0 => row.presentation = RowPresentation::User,
+                1 => row.presentation = RowPresentation::Assistant,
+                2 => {
+                    row.presentation = RowPresentation::Notice;
+                    row.work_footer = true;
+                }
+                3 => {
+                    row.presentation = RowPresentation::Assistant;
+                    row.sections.clear();
+                }
+                _ => row.presentation = RowPresentation::Inset,
+            }
+            remaining /= 5;
+        }
+        replies(&rows);
+    }
+}
+
+#[test]
+fn unchanged_reply_selector_does_not_notify_action_region() {
+    use std::{cell::Cell, rc::Rc};
+
+    use nsh_core::element::reactive::{Runtime, create_root};
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let rows = project(
+            &[
+                message(MessageRole::User, "User A", true),
+                message(MessageRole::Assistant, "A", true),
+                message(MessageRole::User, "User B", true),
+                message(MessageRole::Assistant, "B", true),
+            ],
+            false,
+            SupportedLocale::EnUs,
+        );
+        let first = signal(rows[1].clone());
+        let second = rows[3].id;
+        let live = signal(rows);
+        let projections = Rc::new(Cell::new(0));
+        let observed = projections.clone();
+        let index = computed(move || {
+            observed.set(observed.get() + 1);
+            live.with(|rows| super::project(rows))
+        });
+        let selected = selected_reply(first.read_only(), index, false, true);
+        let notifications = Rc::new(Cell::new(0));
+        let observed = notifications.clone();
+        let dependent = computed(move || {
+            selected.with(|_| observed.set(observed.get() + 1));
+        });
+        dependent.get_untracked();
+        let before = notifications.get();
+        for seq in 0..10 {
+            live.update(|rows| {
+                rows.iter_mut()
+                    .find(|row| row.id == second)
+                    .unwrap()
+                    .sections[0]
+                    .text = format!("B-{seq}").into()
+            });
+            dependent.get_untracked();
+        }
+        assert_eq!(
+            projections.get(),
+            11,
+            "one projection per observed revision"
+        );
+        assert_eq!(
+            notifications.get(),
+            before,
+            "unrelated tail reconciled action"
+        );
+        live.update(|rows| rows[1].sections[0].text = "A updated".into());
+        dependent.get_untracked();
+        assert_eq!(notifications.get(), before + 1);
+        assert_eq!(text(&selected.get_untracked().unwrap()), "A updated");
+        live.set(Vec::new());
+        dependent.get_untracked();
+        assert!(
+            selected.get_untracked().is_none(),
+            "retirement removes Copy"
+        );
+    });
+    owner.dispose();
+}
+
+#[test]
+fn standalone_commentary_is_copied_exactly_once_before_final() {
+    let commentary = TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("original commentary\n中文".into())],
+        serde_json::json!({}),
+    ));
+    let rows = project(
+        &[
+            commentary,
+            message(MessageRole::Assistant, "final original", false),
+            duration(),
+        ],
+        false,
+        SupportedLocale::EnUs,
+    );
+    assert!(!rows[0].group);
+    let copies = replies(&rows);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(
+        text(&copies[0]),
+        "original commentary\n中文\n\nfinal original"
+    );
 }

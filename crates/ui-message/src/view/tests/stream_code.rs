@@ -62,12 +62,12 @@ fn StreamReply(props: StreamReplyProps, _: Scope<NoEvent>) -> impl IntoElement {
     );
     let mut groups = ActivityGroups::default();
     groups.rebuild(&p.rows, |_| false);
-    let rows = signal(rows::project(
+    let rows = signal(super::compact_items::canonical_children(rows::project(
         771,
         &groups,
         &SessionLocale::new(Default::default()),
         None,
-    ));
+    )));
     let current = computed(move || rows.get());
     let disclosures = signal(HashMap::new());
     let copy = signal_with(
@@ -157,8 +157,10 @@ fn cumulative_stream_markdown_has_one_reply_copy_with_exact_source_at_every_stag
 fn assert_copy(p: &Presentation, source: &str, history: bool) {
     let mut groups = ActivityGroups::default();
     groups.rebuild(&p.rows, |_| false);
-    assert!(groups.headers.is_empty(), "Markdown has no operations");
-    let rows = rows::project(771, &groups, &SessionLocale::new(Default::default()), None);
+    assert_eq!(groups.headers.len(), 0);
+    let projected = rows::project(771, &groups, &SessionLocale::new(Default::default()), None);
+    assert!(projected[0].status.is_empty());
+    let rows = super::compact_items::canonical_children(projected);
     for child in [false, true] {
         let mut core = Core::new(
             ApproxTextEngine,

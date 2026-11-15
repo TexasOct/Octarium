@@ -91,7 +91,15 @@ impl Group {
         use crate::i18n::message::{MessageId, UiValue};
         locale.tr(
             MessageId::SessionOperationsCount,
-            &[("count", UiValue::Unsigned(self.children.len() as u64))],
+            &[(
+                "count",
+                UiValue::Unsigned(
+                    self.children
+                        .iter()
+                        .filter(|row| summary::is_operation(row))
+                        .count() as u64,
+                ),
+            )],
         )
     }
 }
@@ -151,20 +159,13 @@ impl ActivityGroups {
                     .filter_map(|source| source.timeline_index)
             })
             .collect();
+        // Process notices join work, but all body prose and user content stay
+        // outside groups regardless of producer or final-answer phase.
         let eligible = |row: &DisplayRow| {
-            matches!(&row.body, DisplayBody::Information(info)
-            if !matches!(info.kind, super::presentation::InformationKind::Compaction
-                | super::presentation::InformationKind::Hook { .. }
-                | super::presentation::InformationKind::HookRetention { .. }
-                | super::presentation::InformationKind::Notice(_)
-                | super::presentation::InformationKind::SupervisorNotice(_)
-                | super::presentation::InformationKind::MessageNotice(_)
-                | super::presentation::InformationKind::Diagnostic(_)
-                | super::presentation::InformationKind::MessageError
-                | super::presentation::InformationKind::Message(
-                    crate::domain::session::message::MessageRole::CompactionSummary
-                        | crate::domain::session::message::MessageRole::System
-                        | crate::domain::session::message::MessageRole::Custom(_))))
+            !row.sources.iter().any(|source| source.user)
+                && matches!(&row.body,
+            DisplayBody::Information(info) if !matches!(info.kind,
+                super::presentation::InformationKind::Message(crate::domain::session::message::MessageRole::User | crate::domain::session::message::MessageRole::Assistant)))
         };
         let mut index = 0;
         while index < canonical.len() {

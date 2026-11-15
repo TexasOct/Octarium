@@ -26,8 +26,14 @@ It has no session host, command dispatch or prompt authority.
 Parent sessions project through `transcripts::Transcripts` on the client worker;
 child conversations project through `octarium_ui_subagents::reading::Reader`.
 Both produce `rows::TranscriptRow` and render through the same renderer:
-`view::message_row(..., copy: ViewCopy)` accepts the application's reactive i18n
-signal for both session and child views. Recursive children use the same locale
+`view::Reading::new(current)` is constructed once outside each reading's keyed
+row list; its `message_row(..., copy: ViewCopy)` accepts the application's reactive
+i18n signal for both session and child views. It shares one linear reply ownership
+projection per reading revision. Row-local presentation and equality-filtered reply
+selectors keep unrelated tail updates from reconciling every Copy action region;
+activation still revalidates the exact current source. The standalone
+`view::message_row` convenience creates its own derived state and is not a shared
+list cache. Recursive children use the same locale
 and rendering tree. Sections carry `octarium_ui_text::native::ReadingKind`
 directly, including code language hints. There is one row DTO,
 one projection and one renderer. `TranscriptRow` is a cheap immutable
@@ -185,9 +191,10 @@ standalone tools and ordinary Markdown code keep their existing typography.
 Group ancestry is private recursive view context, not `RowStyle::Child`.
 Typed Notice (including Info/Warning/Error), Diagnostic, MessageError,
 Compaction, Hook/HookRetention and CompactionSummary use the same compact
-reading recipe even outside groups. Notice/Diagnostic/MessageError remain
-visible without a new fold or operation count; Compaction/Hook keep their
-existing independent disclosure. These do not classify by title or translated
+reading recipe inside the collapsed process group, including singleton groups.
+Notice/Diagnostic/MessageError add no child fold or operation count;
+Compaction/Hook keep their existing independent disclosure. All body prose and
+all user-sourced rows remain outside these groups. These do not classify by title or translated
 text, nor turn ordinary system/custom prose, markers or images into execution
 cards. Source Copy and diagnostic content remain complete.
 Typed Tool/Terminal text, logs and raw text outputs use a literal native code
@@ -200,8 +207,10 @@ uses Markdown and user prose remains Plain. Copy keeps original bytes and source
 identity independently of display formatting or syntax.
 Their single shared-recipe press root
 owns the real expanded accessibility state, fixed icon column and trailing
-factual status/count. Collapse hides, rather than disposes, the retained sections
-and independently opened children. A queued disclosure revalidates both RowId
+factual status/count. A never-opened activity group defers constructing its
+child row views until first expansion; its projected source remains available.
+After first expansion, collapse hides rather than disposes the retained sections
+and independently opened children, preserving visited reading owners. A queued disclosure revalidates both RowId
 and the current disclosure capability before changing state.
 Typed `ActivityVisual` preserves Tool, Thinking, Code and Group identities through
 projection without inspecting localized labels. Resting disclosures use semantic
@@ -213,17 +222,21 @@ Tool disclosures use the product Lucide wrench (unrelated terminal UI is unchang
 Typed activity state and elapsed duration cross the row DTO independently of labels.
 Only actual Running tool descendants activate a group's leading Accent pulse;
 the group has no trailing Running label or spinner, retaining its operation count
-and localized active state in the disclosure AX name. Child and standalone tools
-keep their Running label/spinner. Queued and Waiting remain static with their
-diagnostics. Native animations are removed on settlement and live Reduce Motion
-changes, retaining the corresponding static state text/icon/color. Terminal tool
+and localized active state in the disclosure AX name. Child and standalone Tool
+and Thinking rows use the shared loader-circle icon for exact Running state,
+without a redundant visible Running label. Their localized state remains in the
+disclosure AX name. Queued and Waiting remain static with their diagnostics.
+Native animation stops on settlement and live Reduce Motion changes; reduced
+motion retains the static loader rather than inventing a different state. Terminal tool
 metadata reads elapsed duration, then a semantic outcome icon. Tool and Thinking
 share typed success/failure outcome icons; redundant Succeeded/Failed state
 words are omitted visually but remain in the localized disclosure AX name.
 Thinking duration is carried separately rather than embedded in that state
 text, so removing the word never removes elapsed evidence. Actual error detail
 sections, untyped/custom diagnostics, cancellation and interruption diagnostics
-stay readable; Running/Queued/Waiting behavior is unchanged. Group summaries/counts remain neutral:
+stay readable; Queued/Waiting behavior is unchanged. Thinking titles use the
+neutral localized “Thinking”/“思考” label, independently of activity state.
+Group summaries/counts remain neutral:
 no terminal success/failure/cancellation/interruption text, outcome glyphs or
 outcome tint, including their disclosure AX name. Typed aggregate state and
 source error facts remain intact; active Running/Queued/Waiting status is retained,
@@ -329,7 +342,8 @@ and [Markdown rendering](../../docs/spec/ui/markdown-rendering-contract.md).
 Native adapter-typed supervisor notices reuse the compact Inset disclosure with
 localized decision/interview/progress titles, bounded agent/body summary and an
 optional factual “Reply requested” label (not live Waiting). They start collapsed
-and never join activity groups or operation counts. Request body, original
+and join activity groups, including singleton groups, without adding to operation
+counts. Request body, original
 message and serialized complete details JSON are separately labelled literal
 sources with scoped Copy actions, including Child readings; raw source/key
 revalidation rejects stale Copy. No reply/execute button is fabricated. Generic

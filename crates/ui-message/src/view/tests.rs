@@ -13,6 +13,7 @@ fn row(namespace: u64, source: u64, raw: &str) -> TranscriptRow {
         sent_at: None,
         key: DisplayKey(source),
         sources: vec![SourceRef {
+            user: false,
             key: SourceKey(source),
             timeline_index: None,
             epoch: None,

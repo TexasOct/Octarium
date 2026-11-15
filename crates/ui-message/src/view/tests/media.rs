@@ -379,6 +379,7 @@ fn canonical_image_prose_projection_keeps_sparse_source_keys_duplicates_and_lite
         key: DisplayKey(99),
         sent_at: None,
         sources: vec![SourceRef {
+            user: false,
             key: SourceKey(88),
             timeline_index: Some(7),
             epoch: None,

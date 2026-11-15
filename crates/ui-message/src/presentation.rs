@@ -44,6 +44,8 @@ impl DisplayKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SourceRef {
+    /// Typed contributing ownership; a user source vetoes work grouping.
+    pub user: bool,
     pub key: SourceKey,
     pub timeline_index: Option<usize>,
     pub epoch: Option<u64>,
@@ -267,12 +269,11 @@ fn reported_sent_at(
             .then_some(message.reported_at)
             .flatten()
     });
-    if let Some(instant) = instants.next() {
-        if instants.all(|other| Some(other) == Some(instant)) {
-            if let Some(sent_at) = octarium_i18n::format::SentAt::from_millis(instant.as_millis()) {
-                return Some(sent_at);
-            }
-        }
+    if let Some(instant) = instants.next()
+        && instants.all(|other| Some(other) == Some(instant))
+        && let Some(sent_at) = octarium_i18n::format::SentAt::from_millis(instant.as_millis())
+    {
+        return Some(sent_at);
     }
     if is_tool_result {
         return None;
@@ -612,6 +613,7 @@ impl Presentation {
         }
         let (source, key) = self.allocate();
         let source = SourceRef {
+            user: false,
             key: source,
             timeline_index,
             epoch,
@@ -813,6 +815,24 @@ impl Presentation {
     }
 
     fn item(&mut self, item: &TimelineItem, index: usize) -> Vec<Atom> {
+        let user = message(item).is_some_and(|message| message.role == MessageRole::User);
+        let mut atoms = self.item_inner(item, index);
+        for atom in &mut atoms {
+            for source in &mut atom.row.sources {
+                source.user = user;
+            }
+            if let DisplayBody::Information(info) = &mut atom.row.body {
+                for section in &mut info.sections {
+                    for source in &mut section.sources {
+                        source.user = user;
+                    }
+                }
+            }
+        }
+        atoms
+    }
+
+    fn item_inner(&mut self, item: &TimelineItem, index: usize) -> Vec<Atom> {
         if let Some(message) = message(item) {
             if message.visibility == MessageVisibility::Hidden {
                 return vec![];
@@ -1856,7 +1876,7 @@ impl Presentation {
                 } else {
                     let active = semantics.unwrap();
                     let mut message = NormalizedMessage::new(
-                        role,
+                        role.clone(),
                         stream.blocks.values().cloned().collect(),
                         serde_json::Value::Null,
                     );
@@ -1884,6 +1904,7 @@ impl Presentation {
                     .keys()
                     .copied()
                     .map(|block_index| SourceRef {
+                        user: role == MessageRole::User,
                         key: primary,
                         timeline_index: None,
                         epoch: epoch.map(|e| e.0),
@@ -1892,6 +1913,7 @@ impl Presentation {
                     .collect();
                 if atom.row.sources.is_empty() {
                     atom.row.sources.push(SourceRef {
+                        user: role == MessageRole::User,
                         key: primary,
                         timeline_index: None,
                         epoch: epoch.map(|e| e.0),
@@ -1924,6 +1946,16 @@ impl Presentation {
                         _ => None,
                     },
                 );
+                for source in &mut atom.row.sources {
+                    source.user = role == MessageRole::User;
+                }
+                if let DisplayBody::Information(info) = &mut atom.row.body {
+                    for section in &mut info.sections {
+                        for source in &mut section.sources {
+                            source.user = role == MessageRole::User;
+                        }
+                    }
+                }
                 atom.source_state = stream.state;
                 if !matches!(block, ContentBlock::ToolCall { .. })
                     && let DisplayBody::Information(info) = &mut atom.row.body

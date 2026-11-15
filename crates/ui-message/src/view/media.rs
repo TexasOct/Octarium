@@ -41,6 +41,7 @@ pub(super) fn sections(
                         .otherwise(move || {
                             section_body(
                                 section,
+                                row,
                                 current,
                                 style_kind,
                                 copy,

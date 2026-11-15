@@ -38,7 +38,12 @@ fn project(message: NormalizedMessage) -> Vec<TranscriptRow> {
     );
     let mut groups = ActivityGroups::default();
     groups.rebuild(&presentation.rows, |_| false);
-    rows::project(435, &groups, &SessionLocale::new(Default::default()), None)
+    canonical_children(rows::project(
+        435,
+        &groups,
+        &SessionLocale::new(Default::default()),
+        None,
+    ))
 }
 
 #[test]

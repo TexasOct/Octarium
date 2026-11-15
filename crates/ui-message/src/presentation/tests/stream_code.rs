@@ -32,8 +32,7 @@ fn assert_markdown(p: &Presentation, expected: &str, code: &str) {
     assert_eq!(p.rows[0].sources[0].block_index, 4);
     let mut groups = ActivityGroups::default();
     groups.rebuild(&p.rows, |_| false);
-    assert!(groups.headers.is_empty(), "no operation count for Markdown");
-    assert!(groups.hidden.is_empty());
+    assert_eq!(groups.headers.len(), 0, "body prose is never work");
     let native = rows::project(42, &groups, &SessionLocale::new(Default::default()), None);
     let row = &native[0];
     assert_eq!(row.presentation, RowPresentation::Assistant);
@@ -245,7 +244,10 @@ fn neighboring_invocation_evidence_promotes_only_the_corresponding_code() {
                     .values()
                     .map(|g| g.children.len())
                     .sum::<usize>(),
-                1 + code.len()
+                p.rows
+                    .iter()
+                    .filter(|row| matches!(row.body, DisplayBody::Information(_)))
+                    .count()
             );
             assert!(
                 p.rows
@@ -463,5 +465,14 @@ fn actual_bash_activity_and_result_keep_tool_input_output_and_running_state() {
         groups.rebuild(&p.rows, |_| false);
         assert_eq!(groups.headers.len(), 1);
         assert_eq!(groups.headers.values().next().unwrap().children.len(), 1);
+        assert_eq!(
+            groups
+                .headers
+                .values()
+                .next()
+                .unwrap()
+                .operations_label(&SessionLocale::new(Default::default())),
+            "1 operation"
+        );
     }
 }

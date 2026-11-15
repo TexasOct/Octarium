@@ -11,6 +11,20 @@ use nsh_core::{
 
 use super::*;
 
+// Payload/disclosure fixtures exercise the canonical child independently of
+// its work-turn wrapper. Group membership has separate regression coverage.
+pub(super) fn canonical_children(rows: Vec<TranscriptRow>) -> Vec<TranscriptRow> {
+    rows.into_iter()
+        .flat_map(|row| {
+            if row.group {
+                row.children.clone()
+            } else {
+                vec![row]
+            }
+        })
+        .collect()
+}
+
 #[derive(Clone, PartialEq, Props)]
 struct CompactItemsProps {
     child: bool,
@@ -592,6 +606,7 @@ fn typed_display_item(
     };
     let expandable = kind.supports_disclosure();
     let source = SourceRef {
+        user: false,
         key: SourceKey(key),
         timeline_index: Some(0),
         epoch: None,
@@ -1079,12 +1094,12 @@ fn CanonicalNotice() -> impl IntoElement {
     );
     let mut groups = ActivityGroups::default();
     groups.rebuild(&p.rows, |_| false);
-    let rows = signal(rows::project(
+    let rows = signal(canonical_children(rows::project(
         422,
         &groups,
         &SessionLocale::new(Default::default()),
         None,
-    ));
+    )));
     let current = computed(move || rows.get());
     let copy = signal_with(
         std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
@@ -1215,7 +1230,7 @@ struct OrdinaryRolesProps {
 #[component]
 fn OrdinaryRoles(props: OrdinaryRolesProps, _: Scope<NoEvent>) -> impl IntoElement {
     nsh_core::element::set_tokens(style::tokens());
-    let source = signal(canonical_ordinary_roles());
+    let source = signal(canonical_children(canonical_ordinary_roles()));
     let stale = signal(false);
     let current = computed(move || {
         let mut live = source.get();
@@ -1342,16 +1357,24 @@ fn canonical_system_custom_are_readable_without_fold_and_keep_exact_stale_safe_c
             let projected = canonical_ordinary_roles();
             let groups = projected.iter().filter(|r| r.group).collect::<Vec<_>>();
             assert_eq!(
-                groups.iter().map(|r| r.children.len()).collect::<Vec<_>>(),
-                [2, 1, 1],
-                "ordinary messages divide real Tool/Thinking chains without joining their counts"
+                groups.len(),
+                1,
+                "ordinary intermediate messages join the work turn"
             );
-            assert_eq!(projected.len(), 5);
-            let expected_visuals = [
-                vec![ActivityVisual::Tool, ActivityVisual::Thinking],
-                vec![ActivityVisual::Tool],
-                vec![ActivityVisual::Thinking],
-            ];
+            assert_eq!(groups[0].children.len(), 6);
+            assert_eq!(
+                groups[0].status, "4 operations",
+                "ordinary messages do not inflate counts"
+            );
+            assert_eq!(projected.len(), 1);
+            let expected_visuals = [vec![
+                ActivityVisual::Tool,
+                ActivityVisual::Thinking,
+                ActivityVisual::Other,
+                ActivityVisual::Tool,
+                ActivityVisual::Other,
+                ActivityVisual::Thinking,
+            ]];
             for (group, expected) in groups.iter().zip(expected_visuals) {
                 assert_eq!(
                     group
@@ -1361,20 +1384,16 @@ fn canonical_system_custom_are_readable_without_fold_and_keep_exact_stale_safe_c
                         .collect::<Vec<_>>(),
                     expected
                 );
-                let header = m.header(&header::accessible_facts(group));
-                assert_eq!(
-                    m.expanded[&header],
-                    Some(false),
-                    "real activities keep their own fold"
-                );
                 assert!(
-                    m.texts.iter().any(|(&id, text)| m.within(id, header)
-                        && text.text == group.status
-                        && m.frames[&id].size.width.0 > 0.0),
-                    "true operation count stays visible"
+                    group.disclosure && group.expandable,
+                    "work-turn wrapper owns the fold; canonical payload fixture remains independent"
                 );
             }
-            for ordinary in projected.iter().filter(|r| !r.group) {
+            for ordinary in projected[0]
+                .children
+                .iter()
+                .filter(|r| r.presentation == RowPresentation::Assistant)
+            {
                 assert!(!ordinary.disclosure && !ordinary.expandable && !ordinary.compact_info);
                 assert!(ordinary.status.is_empty() && ordinary.title.is_empty());
                 assert_eq!(ordinary.sections.len(), 1);

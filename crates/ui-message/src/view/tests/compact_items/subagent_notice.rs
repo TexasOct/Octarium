@@ -180,7 +180,13 @@ fn subagent_notice_live_previews_retain_typed_details_before_commit_without_oper
         );
         let mut groups = ActivityGroups::default();
         groups.rebuild(&p.rows, |_| false);
-        let rows = rows::project(433, &groups, &SessionLocale::new(Default::default()), None);
+        let grouped = rows::project(433, &groups, &SessionLocale::new(Default::default()), None);
+        assert!(
+            grouped
+                .iter()
+                .any(|r| r.group && r.status == "0 operations")
+        );
+        let rows = canonical_children(grouped);
         let row = rows
             .iter()
             .find(|row| row.activity_visual == ActivityVisual::Notice)
@@ -208,7 +214,7 @@ fn subagent_notice_live_previews_retain_typed_details_before_commit_without_oper
 }
 
 #[test]
-fn adjacent_native_notices_remain_individual_annotations_not_an_operation_chain() {
+fn adjacent_native_notices_share_work_group_but_remain_individual_zero_operation_annotations() {
     use crate::{
         presentation::Presentation,
         transcript_input::{TranscriptRead, TranscriptRevision},
@@ -241,13 +247,22 @@ fn adjacent_native_notices_remain_individual_annotations_not_an_operation_chain(
     let mut groups = ActivityGroups::default();
     groups.rebuild(&p.rows, |_| false);
     let rows = rows::project(433, &groups, &SessionLocale::new(Default::default()), None);
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].group);
+    assert_eq!(rows[0].status, "0 operations");
+    let children = &rows[0].children;
+    assert_eq!(children.len(), 4);
     assert!(
-        rows.iter()
+        children
+            .iter()
             .all(|row| !row.group && row.activity_visual == ActivityVisual::Notice)
     );
     assert_eq!(
-        rows.iter().map(|row| row.id).collect::<HashSet<_>>().len(),
+        children
+            .iter()
+            .map(|row| row.id)
+            .collect::<HashSet<_>>()
+            .len(),
         4
     );
 }

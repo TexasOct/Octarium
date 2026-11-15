@@ -71,7 +71,12 @@ pub(super) fn project_locale(
     );
     let mut groups = ActivityGroups::default();
     groups.rebuild(&p.rows, |_| false);
-    rows::project(431, &groups, &SessionLocale::new(locale), None)
+    canonical_children(rows::project(
+        431,
+        &groups,
+        &SessionLocale::new(locale),
+        None,
+    ))
 }
 #[test]
 fn supervisor_native_notice_has_title_collapsed_details_and_no_phantom_completion() {
@@ -406,7 +411,13 @@ fn supervisor_notice_live_start_is_typed_before_commit_and_never_pollutes_operat
     );
     let mut groups = ActivityGroups::default();
     groups.rebuild(&p.rows, |_| false);
-    let rows = rows::project(432, &groups, &SessionLocale::new(Default::default()), None);
+    let grouped = rows::project(432, &groups, &SessionLocale::new(Default::default()), None);
+    assert!(
+        grouped
+            .iter()
+            .any(|r| r.group && r.status == "0 operations")
+    );
+    let rows = canonical_children(grouped);
     let r = rows
         .iter()
         .find(|r| r.title == "Subagent decision request")

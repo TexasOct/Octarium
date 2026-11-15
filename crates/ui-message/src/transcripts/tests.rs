@@ -302,7 +302,14 @@ fn parent_same_revision_tool_timing_output_and_outcome_match_full_reference() {
     let after = owner.project(&service, &snapshot);
     assert_eq!(after.as_ref(), &reference(&owner, &snapshot));
     assert!(after[0].same_record(&before[0]));
-    assert!(after[1].same_record(&before[1]));
+    assert!(
+        after[1].same_record(&before[1]),
+        "standalone commentary retains allocation"
+    );
+    assert!(
+        !after[2].same_record(&before[2]),
+        "changed tool updates its work header"
+    );
     let tool = after
         .iter()
         .flat_map(|row| std::iter::once(row).chain(row.children.iter()))

@@ -44,7 +44,7 @@ fn terminal_tool_text_and_outcome_never_parse_localized_labels() {
         }
         assert_eq!(
             header::activity::visible_status(&tool).is_empty(),
-            matches!(state, Succeeded | Failed)
+            matches!(state, Running | Succeeded | Failed)
         );
         assert!(header::accessible_facts(&tool).contains(&tool.status));
         assert!(header::accessible_facts(&tool).ends_with("2.3s"));
@@ -140,9 +140,18 @@ fn ToolChain() -> impl IntoElement {
         ))
 }
 
+#[derive(Clone, PartialEq, Props)]
+struct RunningProps {
+    thinking: bool,
+}
+
 #[component]
-fn RunningTool() -> impl IntoElement {
-    let source = signal(tool(ActivityState::Running));
+fn RunningTool(props: RunningProps, _: Scope<NoEvent>) -> impl IntoElement {
+    let mut value = tool(ActivityState::Running);
+    if props.thinking {
+        value.activity_visual = ActivityVisual::Thinking;
+    }
+    let source = signal(value);
     let current = computed(move || vec![source.get()]);
     let copy = signal_with(
         std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
@@ -293,7 +302,10 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
                             && mounted.frames[id].size.width.0 > 0.0
                     })
                     .count();
-                assert_eq!(visible_statuses, usize::from(header == child_header));
+                assert_eq!(
+                    visible_statuses, 0,
+                    "Running is conveyed by the unified spinner, not text"
+                );
             }
             for (&id, style) in &mounted.styles {
                 if style
@@ -431,26 +443,46 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
 }
 
 #[test]
-fn mounted_standalone_running_tool_keeps_status_and_spinner() {
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(320.0), Points(800.0)),
-    );
-    core.set_components(nsh_base::registry());
-    core.set_content_culling(false);
-    core.mount_root(&Root::new::<RunningTool>(|| ()));
-    let mut mounted = Mounted::default();
-    mounted.collect(&mut core);
-    let running_status =
-        SessionLocale::new(Default::default()).text(locale::activity_state(ActivityState::Running));
-    let header =
-        mounted.labels[&format!("Expand producer tool · actual command · {running_status} · 2.3s")];
-    assert_eq!(mounted.animations(Keyframes::Spin), 1);
-    assert!(mounted.texts.iter().any(|(&id, text)| {
-        text == &running_status
-            && mounted.is_descendant(id, header)
-            && mounted.frames[&id].size.width.0 > 0.0
-    }));
+fn mounted_standalone_running_tool_keeps_ax_status_and_spinner_without_visual_status() {
+    for thinking in [false, true] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(320.0), Points(800.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.set_content_culling(false);
+        core.mount_root(&Root::new::<RunningTool>(move || RunningProps { thinking }));
+        let mut mounted = Mounted::default();
+        mounted.collect(&mut core);
+        let running_status = SessionLocale::new(Default::default())
+            .text(locale::activity_state(ActivityState::Running));
+        let header = mounted.labels
+            [&format!("Expand producer tool · actual command · {running_status} · 2.3s")];
+        assert_eq!(mounted.animations(Keyframes::Spin), 1);
+        assert!(!mounted.texts.iter().any(|(&id, text)| {
+            text == &running_status
+                && mounted.is_descendant(id, header)
+                && mounted.frames[&id].size.width.0 > 0.0
+        }));
+        core.set_environment(Environment {
+            reduce_motion: true,
+            ..Default::default()
+        });
+        mounted.collect(&mut core);
+        assert_eq!(mounted.animations(Keyframes::Spin), 0);
+        // Reduced motion retains the icon and AX status instead of restoring text.
+        assert!(mounted.labels.contains_key(&format!(
+            "Expand producer tool · actual command · {running_status} · 2.3s"
+        )));
+        assert!(
+            !mounted
+                .texts
+                .iter()
+                .any(|(&id, text)| text == &running_status
+                    && mounted.is_descendant(id, header)
+                    && mounted.frames[&id].size.width.0 > 0.0)
+        );
+    }
 }
 
 #[derive(Clone, PartialEq, Props)]

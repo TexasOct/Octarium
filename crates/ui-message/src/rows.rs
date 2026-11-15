@@ -213,6 +213,9 @@ pub fn project(
                 // The header body is cloned from the last child. It must not
                 // inherit that child's outcome/duration as the whole chain's.
                 native.activity_state = group_state(&native.children);
+                native.error = native.children.iter().any(|child| {
+                    child.error || child.activity_state == Some(ActivityState::Failed)
+                });
                 native.execution_duration = None;
                 // Keep typed outcomes/error facts, but the group summary is
                 // neutral on settlement. Individual children own diagnostics.

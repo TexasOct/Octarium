@@ -49,13 +49,12 @@ pub(super) fn accessible_facts(row: &TranscriptRow) -> String {
     .filter(|value| !value.is_empty())
     .map(str::to_owned)
     .collect::<Vec<_>>();
-    if row.activity_visual == ActivityVisual::Tool {
-        if let Some(time) = row
+    if row.activity_visual == ActivityVisual::Tool
+        && let Some(time) = row
             .sent_at
             .and_then(|sent_at| sent_at.local_hhmm(&octarium_i18n::format::SystemTimeZone))
-        {
-            facts.push(time);
-        }
+    {
+        facts.push(time);
     }
     if let Some(elapsed) = row.execution_duration {
         facts.push(crate::work_time::duration_text(elapsed));
