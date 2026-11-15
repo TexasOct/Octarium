@@ -12,4 +12,5 @@
 pub mod design;
 pub mod fonts;
 pub mod icons;
+pub mod occlusion;
 pub mod style;

@@ -16,6 +16,12 @@ pub use crate::design::{
     ColorRole, TypeRole, dimension, material, shape, space, typography, weight,
 };
 
+/// Native scrolling with no scrollbar chrome. This changes indicators only;
+/// wheel, trackpad, keyboard, focus and accessibility remain framework-owned.
+pub fn quiet_scroll() -> nsh_core::element::Scroll {
+    scroll().scrollbar(false)
+}
+
 /// Composition pins block commands, but must not obscure surrounding information.
 #[derive(Clone, Copy)]
 pub struct CompositionVisualPolicy(pub Memo<bool>);
@@ -291,6 +297,19 @@ pub fn icon(name: &str) -> Svg {
 /// state and press.
 pub fn icon_action(name: &str) -> nsh_base::ButtonElement {
     icon_action_size(name, dimension::ICON)
+}
+
+/// Keep ordinary draft synchronization from flashing an otherwise available
+/// command. The caller still supplies real disabled/AX semantics and rechecks
+/// authority on activation; this only overrides the disabled variant's ink.
+pub fn icon_action_with_availability(name: &str, unavailable: Memo<bool>) -> nsh_base::ButtonElement {
+    let disabled_opacity = disabled_opacity();
+    let opacity = computed(move || if unavailable.get() { disabled_opacity() } else { 1.0 });
+    // Base and disabled resolve from the same effective appearance. Updating a
+    // reactive disabled variant alone races the native disabled-state restyle.
+    icon_action(name)
+        .opacity(move || opacity.get())
+        .disabled_style(|style| style.opacity(move || opacity.get()))
 }
 
 /// Secondary reading/queue commands: smaller ink, unchanged keyboard/press
@@ -658,6 +677,22 @@ pub fn send_action() -> nsh_base::ButtonElement {
                 .w(px(dimension::COMPOSER_ACTION_ICON))
                 .h(px(dimension::COMPOSER_ACTION_ICON)),
         )
+}
+
+/// The send recipe with stable rest ink during ordinary local edit ACKs only.
+/// No hover/pressed feedback or command authority is granted by this skin.
+pub fn send_action_with_availability(unavailable: Memo<bool>) -> nsh_base::ButtonElement {
+    let disabled_opacity = disabled_opacity();
+    let opacity = computed(move || if unavailable.get() { disabled_opacity() } else { 1.0 });
+    let background = move || color(if unavailable.get() { ColorRole::Hover } else { ColorRole::Accent });
+    let foreground = move || color(if unavailable.get() { ColorRole::Muted } else { ColorRole::OnAccent });
+    send_action()
+        .bg(background)
+        .text_color(foreground)
+        .opacity(move || opacity.get())
+        .disabled_style(|style| {
+            style.bg(background).text_color(foreground).opacity(move || opacity.get())
+        })
 }
 
 /// The running session's stop command (C22). Caller owns whether it is shown,

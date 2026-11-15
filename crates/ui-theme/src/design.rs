@@ -7,6 +7,39 @@
 //! deliberately outside this module. The GPUI compatibility palette is not
 //! silently restyled by adding this contract.
 
+/// Presentation severity authored by the feedback source, never inferred from
+/// translated text. Delivery, logging and recovery stay with their owners.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FeedbackLevel {
+    Error,
+    Warning,
+    Info,
+}
+
+impl FeedbackLevel {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Info => "info",
+        }
+    }
+    pub const fn icon(self) -> &'static str {
+        match self {
+            Self::Error => "circle-x",
+            Self::Warning => "triangle-alert",
+            Self::Info => "info",
+        }
+    }
+    pub const fn color(self) -> ColorRole {
+        match self {
+            Self::Error => ColorRole::Danger,
+            Self::Warning => ColorRole::Warning,
+            Self::Info => ColorRole::Accent,
+        }
+    }
+}
+
 /// A semantic light/dark pair, encoded as opaque 24-bit RGB.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]

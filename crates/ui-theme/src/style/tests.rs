@@ -1,3 +1,5 @@
+mod scroll;
+
 use std::collections::HashMap;
 
 use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, element::Root};

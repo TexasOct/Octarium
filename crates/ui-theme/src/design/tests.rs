@@ -3,6 +3,22 @@ use super::{
 };
 
 #[test]
+fn feedback_levels_use_distinct_available_icons_and_semantic_colors() {
+    use super::FeedbackLevel;
+    for (level, icon, role) in [
+        (FeedbackLevel::Error, "circle-x", ColorRole::Danger),
+        (FeedbackLevel::Warning, "triangle-alert", ColorRole::Warning),
+        (FeedbackLevel::Info, "info", ColorRole::Accent),
+    ] {
+        assert_eq!(level.icon(), icon);
+        assert_eq!(level.color(), role);
+        assert!(crate::icons::DRAWINGS.iter().any(|(name, _)| *name == icon));
+        assert_ne!(color(role).light, color(ColorRole::Overlay).light);
+        assert_ne!(color(role).dark, color(ColorRole::Overlay).dark);
+    }
+}
+
+#[test]
 fn space_steps_stay_on_the_base_grid() {
     // The grid is what keeps independently authored insets visually related.
     let steps = [

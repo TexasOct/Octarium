@@ -1,0 +1,202 @@
+use std::collections::HashMap;
+
+use nsh_core::{
+    ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size, element::Root,
+};
+
+use super::*;
+
+#[component]
+fn Fixture() -> impl IntoElement {
+    let owner = Occlusion::install();
+    let open = signal(false);
+    let mounted = signal(true);
+    let modal_open = signal(false);
+    view()
+        .child(text(move || format!("blocked:{}", owner.blocked())))
+        .child(text(move || format!("leases:{}", owner.0.get())))
+        .child(
+            nsh_base::button()
+                .accessibility_label("modal open")
+                .on_press(move || modal_open.set(true)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("modal close")
+                .on_press(move || modal_open.set(false)),
+        )
+        .child(when(
+            move || modal_open.get(),
+            || {
+                modal();
+            },
+        ))
+        .child(
+            nsh_base::button()
+                .accessibility_label("open")
+                .on_press(move || open.set(true)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("close")
+                .on_press(move || open.set(false)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("unmount")
+                .on_press(move || mounted.set(false)),
+        )
+        .child(when(
+            move || mounted.get(),
+            move || {
+                menu()
+                    .open(move || open.get())
+                    .popup_class("transition-opacity duration-200")
+                    .popup_ending_class("opacity-0")
+                    .child(nsh_base::menu_item().child(text("Action")))
+            },
+        ))
+}
+
+struct Harness {
+    core: Core<ApproxTextEngine>,
+    labels: HashMap<String, NodeId>,
+    blocked: bool,
+    leases: usize,
+}
+impl Harness {
+    fn new() -> Self {
+        let mut core = Core::new(ApproxTextEngine, Size::new(Points(600.0), Points(400.0)));
+        core.set_environment(Environment {
+            os: nsh_core::platform::Os::MacOs,
+            idiom: nsh_core::platform::Idiom::Desktop,
+            ..Default::default()
+        });
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<Fixture>(|| ()));
+        let mut app = Self {
+            core,
+            labels: HashMap::new(),
+            blocked: false,
+            leases: 0,
+        };
+        app.settle();
+        app
+    }
+    fn settle(&mut self) {
+        for _ in 0..24 {
+            let mut events = vec![];
+            self.core.take_events(&mut events);
+            for event in events {
+                match event {
+                    nsh_core::element::JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => self.core.component_layout(host, id, &listener, frame),
+                    nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                        self.core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+            self.core.run_component_tasks();
+            if let Some(batch) = self.core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            if let Some(label) = props.accessibility.label {
+                                self.labels.insert(label.to_string(), id);
+                            }
+                        }
+                        MountItem::Text { text, .. } if text.text.starts_with("blocked:") => {
+                            self.blocked = text.text == "blocked:true"
+                        }
+                        MountItem::Text { text, .. } if text.text.starts_with("leases:") => {
+                            self.leases = text.text[7..].parse().unwrap()
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    fn press(&mut self, label: &str) {
+        assert!(self.core.component_event(
+            self.labels[label],
+            EventKind::Press,
+            &EventPayload::None
+        ));
+        self.settle();
+    }
+}
+#[test]
+fn actual_menu_content_acquires_before_open_and_releases_on_owner_unmount() {
+    let mut app = Harness::new();
+    assert!(!app.blocked);
+    app.press("open");
+    assert!(app.blocked);
+    app.press("unmount");
+    assert!(!app.blocked);
+}
+#[test]
+fn reopen_during_exit_keeps_content_custody_and_root_teardown_is_safe() {
+    let mut app = Harness::new();
+    app.press("open");
+    assert!(app.blocked);
+    app.press("close"); // content remains mounted throughout the exit animation
+    assert!(app.blocked);
+    assert_eq!(app.leases, 1);
+    app.press("open");
+    assert!(app.blocked);
+    assert_eq!(app.leases, 1);
+    drop(app);
+}
+
+#[test]
+fn desktop_exit_retains_lease_until_animation_and_nested_modal_complete() {
+    use std::time::{Duration, SystemTime};
+    let clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
+    let mut app = Harness::new();
+    app.press("open");
+    app.press("modal open");
+    assert_eq!(app.leases, 2);
+    app.press("close");
+    assert_eq!(app.leases, 2);
+    clock.advance_to(clock.now() + Duration::from_millis(100));
+    app.settle();
+    assert_eq!(
+        app.leases, 2,
+        "native host stays blocked throughout menu exit"
+    );
+    clock.advance_to(clock.now() + Duration::from_millis(150));
+    app.settle();
+    assert_eq!(app.leases, 1, "only nested modal custody remains");
+    assert!(app.blocked);
+    app.press("modal close");
+    assert_eq!(app.leases, 0);
+    assert!(!app.blocked);
+}
+
+#[test]
+fn separate_window_contexts_and_late_lease_drop_cannot_leak_or_panic() {
+    use nsh_core::element::reactive::{Runtime, create_root};
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (first_owner, (first, lease)) = create_root(|| {
+        let owner = Occlusion::install();
+        let lease = Lease::new();
+        lease.set(true);
+        (owner, lease)
+    });
+    let (second_owner, second) = create_root(Occlusion::install);
+    assert!(first.blocked());
+    assert!(!second.blocked());
+    first_owner.dispose();
+    assert!(!first.blocked());
+    lease.set(false);
+    drop(lease);
+    second_owner.dispose();
+}

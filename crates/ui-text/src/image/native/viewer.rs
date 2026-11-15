@@ -112,6 +112,7 @@ pub fn mount_viewer(
         );
     }
     let cancel = close.clone();
+    octarium_ui_theme::occlusion::modal();
     dialog()
         .key(key.into())
         .test_id("image-viewer")
