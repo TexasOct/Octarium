@@ -82,6 +82,22 @@ copies, not the emulator history. Native paint still scans the complete bounded
 frame; the paint reductions below do not provide dirty-cell culling. Live-window
 memory and latency measurements are still required.
 
+Hidden display demand also releases mailbox/native display snapshots without
+retiring the permanent host. Compact input/geometry/ACK facts remain native-owned;
+marked composition pins display and an idle show explicitly recaptures a full
+frame. Emulator history, live PTY, original input operations and receipts survive.
+
+## Opt-in capacity diagnostics
+
+`OCTARIUM_TERMINAL_MEMORY=1` enables content-free sampled numeric counters through
+[`memory`](src/memory.rs); the client emits aggregate counters to stderr every
+five seconds. Disabled startup does not register samples or scan frame capacities.
+Public active-grid dimensions/history, actual Rust capture/protocol Vec/String
+capacities and source-derived parser reservation estimates are deliberately
+separate; neither private dependency capacities nor exact heap/physical footprint
+are claimed. The [terminal measurement plan](../../docs/plans/11-14-scroll-memory/terminal-memory.md)
+owns limits, exclusions, isolated controls and the uncompleted 500-MB A/B gate.
+
 ## Native presentation
 
 `view::native_host(emit)` exposes the existing retained AppKit grid to the

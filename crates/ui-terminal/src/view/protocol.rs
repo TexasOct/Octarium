@@ -6,7 +6,7 @@
 //! into plain text.
 use alacritty_terminal::{
     selection::SelectionRange,
-    term::{TermMode, cell::Flags, color::COUNT},
+    term::{cell::Flags, color::COUNT},
     vte::ansi::{Color, CursorShape},
 };
 use serde::{Deserialize, Serialize};
@@ -252,8 +252,17 @@ impl Frame {
         Ok(())
     }
 
-    pub(super) fn mode(&self) -> TermMode {
-        TermMode::from_bits_retain(self.mode)
+    pub(super) fn measure(&self, stats: &mut crate::memory::DisplayMemory) {
+        stats.frame = true;
+        if stats
+            .sampled_at
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5))
+        {
+            stats.sampled_at = Some(std::time::Instant::now());
+            stats.vec_capacity_bytes = self.cells.capacity() * std::mem::size_of::<Cell>()
+                + self.overrides.capacity() * std::mem::size_of::<Option<[u8; 3]>>();
+            stats.text_capacity_bytes = self.cells.iter().map(|cell| cell.text.capacity()).sum();
+        }
     }
 }
 

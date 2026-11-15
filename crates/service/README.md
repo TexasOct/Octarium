@@ -38,7 +38,9 @@ Terminal-agent activity ingress is bounded and lossy on overflow; names and
 physical lifecycle use independent coalescing mailboxes. Started/Stopping/settled
 observations survive a saturated activity queue, and a settled run never reopens
 from stale evidence. Only the backend worker publishes these snapshots; it does
-not probe PTYs or infer readiness from process presence.
+not probe PTYs or infer readiness from process presence. Unchanged runs reuse
+their published snapshot Arc and revision in queries and aggregate events; only
+changed runs publish, including final settlement before history eviction.
 
 ## Rules
 

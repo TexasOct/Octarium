@@ -51,6 +51,12 @@ impl TerminalFrame {
         }
     }
 
+    /// Actual Rust Vec capacity times element size, not total retained heap:
+    /// shared CellExtra/combining/hyperlink allocations and allocator overhead excluded.
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.cells.capacity() * std::mem::size_of::<Indexed<Cell>>()
+    }
+
     pub fn cells(&self) -> &[Indexed<Cell>] {
         &self.cells
     }

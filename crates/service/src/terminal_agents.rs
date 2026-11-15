@@ -109,6 +109,7 @@ pub(super) struct Run {
     state: TerminalAgentSnapshot,
     waits: HashMap<String, TerminalAgentWork>,
     lost: bool,
+    dirty: bool,
 }
 
 impl LocalBackend {
@@ -170,6 +171,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             state,
                             waits: HashMap::new(),
                             lost: false,
+                            dirty: true,
                         },
                     );
                     changed = true;
@@ -200,9 +202,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // Reporters can outlive backend history (PTY replay retains one).
             // Publish final settlement before evicting a run from that history.
             for run in self.state.terminal_agents.values_mut() {
-                run.state.revision += 1;
-                *run.watch.snapshot.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Arc::new(run.state.clone());
+                run.publish();
             }
             // Retain every live run, and a bounded tail of settled runs.
             while self.state.terminal_agents.len() > 128 {
@@ -256,8 +256,24 @@ impl Run {
     }
 
     pub(super) fn snapshot(&self) -> Arc<TerminalAgentSnapshot> {
-        Arc::new(self.state.clone())
+        self.watch
+            .snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
+
+    fn publish(&mut self) {
+        if std::mem::take(&mut self.dirty) {
+            self.state.revision += 1;
+            *self
+                .watch
+                .snapshot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Arc::new(self.state.clone());
+        }
+    }
+
     pub(super) fn in_workspace(&self, workspace: &octarium_api::WorkspaceKey) -> bool {
         &self.state.workspace == workspace
     }
@@ -444,7 +460,9 @@ impl Run {
         if self.lost {
             self.state.work = TerminalAgentWork::Unknown;
         }
-        before != self.state
+        let changed = before != self.state;
+        self.dirty |= changed;
+        changed
     }
 }
 
@@ -483,6 +501,7 @@ mod tests {
             state,
             waits: HashMap::new(),
             lost: false,
+            dirty: true,
         }
     }
 
@@ -544,6 +563,30 @@ mod tests {
             )
             .unwrap();
         worker.pump();
+        let unchanged = backend
+            .terminal_agent_admission()
+            .admit(WorkspaceTerminalId::new(), TerminalAgentKind::Pi)
+            .unwrap();
+        worker.pump();
+        let retained = unchanged.snapshot();
+        let queried = worker
+            .state
+            .terminal_agents
+            .get(&unchanged.run)
+            .unwrap()
+            .snapshot();
+        assert!(Arc::ptr_eq(&retained, &queried));
+        let restarted = backend
+            .terminal_agent_admission()
+            .admit(unchanged.run.terminal.clone(), TerminalAgentKind::Pi)
+            .unwrap();
+        worker.pump();
+        assert_ne!(
+            restarted.snapshot().run,
+            retained.run,
+            "a new run never inherits cached restart identity"
+        );
+        assert!(Arc::ptr_eq(&retained, &unchanged.snapshot()));
         for expected in [Some("first"), Some("latest rename"), None] {
             for _ in 0..512 {
                 reporter.observe(TerminalAgentObservation::Working);
@@ -569,6 +612,33 @@ mod tests {
             );
             worker.pump();
             assert_eq!(reporter.snapshot().session_name.as_deref(), expected);
+            assert!(Arc::ptr_eq(&retained, &unchanged.snapshot()));
+            assert_eq!(retained.revision, unchanged.snapshot().revision);
+            let bootstrap = backend
+                .inner
+                .hub
+                .snapshot_subscribe(std::num::NonZeroUsize::new(8).unwrap(), None)
+                .unwrap();
+            let event_snapshot = bootstrap
+                .snapshot
+                .terminal_agents
+                .iter()
+                .find(|s| s.run == unchanged.run)
+                .unwrap();
+            assert!(Arc::ptr_eq(&retained, event_snapshot));
+            let current = reporter.snapshot();
+            reporter.observe(TerminalAgentObservation::SessionName {
+                name: expected.map(str::to_owned),
+            });
+            worker.pump();
+            assert!(
+                Arc::ptr_eq(&current, &reporter.snapshot()),
+                "identical observations do not publish"
+            );
+            assert!(matches!(
+                bootstrap.subscription.try_poll().unwrap(),
+                octarium_api::events::SubscriptionPoll::Empty
+            ));
             // Physical exit must survive a full activity queue, including an
             // earlier Stopping and a later stale lifecycle observation.
             for _ in 0..512 {
@@ -606,6 +676,42 @@ mod tests {
         worker.pump();
         assert_eq!(oldest.snapshot().lifecycle, TerminalAgentLifecycle::Exited);
         assert!(!worker.state.terminal_agents.contains_key(&oldest.run));
+    }
+
+    #[test]
+    fn only_changed_run_publishes_once_per_turn_and_identical_state_keeps_revision() {
+        let mut run = run();
+        run.publish();
+        let before = run.snapshot();
+        assert_eq!(before.revision, 1);
+        run.reduce(TerminalAgentObservation::Started);
+        run.reduce(TerminalAgentObservation::Working);
+        run.publish();
+        let current = run.snapshot();
+        assert_eq!(current.revision, before.revision + 1);
+        assert!(!Arc::ptr_eq(&before, &current));
+        let observation = || TerminalAgentObservation::State {
+            working: true,
+            input: vec![],
+            permission: vec![],
+            last_turn: TerminalAgentTurn::InProgress,
+        };
+        assert!(!run.reduce(observation()));
+        run.publish();
+        assert!(Arc::ptr_eq(&current, &run.snapshot()));
+        run.reduce(TerminalAgentObservation::Lost);
+        run.publish();
+        assert_eq!(run.snapshot().coverage, TerminalAgentCoverage::Partial);
+        assert!(run.reduce(observation()), "full state repairs loss");
+        run.publish();
+        assert_eq!(run.snapshot().work, TerminalAgentWork::Working);
+        run.reduce(TerminalAgentObservation::Exited { code: Some(4) });
+        run.publish();
+        let settled = run.snapshot();
+        assert!(!run.reduce(TerminalAgentObservation::Started));
+        run.publish();
+        assert!(Arc::ptr_eq(&settled, &run.snapshot()));
+        assert_eq!(settled.exit_code, Some(4));
     }
 
     #[test]

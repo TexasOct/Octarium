@@ -8,7 +8,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
@@ -157,6 +157,8 @@ impl InputSender {
 
 struct State {
     dirty: AtomicBool,
+    sync_pending: AtomicUsize,
+    parser_present: AtomicBool,
     closing: AtomicBool,
     exited: AtomicBool,
     title: Mutex<String>,
@@ -261,6 +263,14 @@ pub(super) struct Runtime {
 }
 
 impl Runtime {
+    pub(super) fn parser_present(&self) -> bool {
+        self.state.parser_present.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn sync_pending_bytes(&self) -> usize {
+        self.state.sync_pending.load(Ordering::Relaxed)
+    }
+
     /// Called on the launch executor, never on the UI thread.
     pub(super) fn observe(
         remote: Box<dyn Pty>,
@@ -276,6 +286,8 @@ impl Runtime {
         let input = InputSender { queue, wake };
         let state = Arc::new(State {
             dirty: AtomicBool::new(true),
+            sync_pending: AtomicUsize::new(0),
+            parser_present: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             title: Mutex::new(String::new()),
@@ -696,11 +708,26 @@ mod observe {
             writer,
         } = parts;
         let mut parser: Processor = Processor::new();
+        // Only live parser reservations belong in the version-specific estimate.
+        struct ParserPresence<'a>(&'a State);
+        impl Drop for ParserPresence<'_> {
+            fn drop(&mut self) {
+                self.0.parser_present.store(false, Ordering::Relaxed);
+                self.0.sync_pending.store(0, Ordering::Relaxed);
+            }
+        }
+        state.parser_present.store(true, Ordering::Relaxed);
+        let _presence = ParserPresence(state);
         let mut cursor = remote.mapped_cursor();
         let mut fresh_parser = true;
         let mut eof = None;
         let mut barrier_sent = false;
         loop {
+            if crate::memory::enabled() {
+                state
+                    .sync_pending
+                    .store(parser.sync_bytes_count(), Ordering::Relaxed);
+            }
             if detached.load(Ordering::Acquire) {
                 return Ok(());
             }

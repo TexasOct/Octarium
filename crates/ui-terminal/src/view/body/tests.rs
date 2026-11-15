@@ -808,6 +808,185 @@ fn hidden_controller_parses_title_but_captures_only_after_show() {
     controller.dispose();
 }
 
+#[test]
+fn idle_hide_show_and_fast_toggle_force_fresh_frame_without_input_or_new_bytes() {
+    let (leaf, gate) = running_leaf();
+    let controller = &leaf.controller;
+    wait_for(|| controller.latest().is_some_and(|v| v.frame.is_some()));
+    let original = controller.latest().unwrap();
+    let weak = Arc::downgrade(original.frame.as_ref().unwrap());
+    let old_sequence = original.sequence;
+    let generation = original.generation;
+    drop(original);
+    controller.set_display_active(false);
+    wait_for(|| controller.latest().is_some_and(|v| v.frame.is_none()));
+    assert!(weak.upgrade().is_none());
+    controller.set_display_active(true);
+    wait_for(|| {
+        controller
+            .latest()
+            .is_some_and(|v| v.sequence > old_sequence && v.frame.is_some())
+    });
+    let before = controller.latest().unwrap().sequence;
+    // Worker need not see a hidden turn: the explicit show invalidates capture.
+    controller.set_display_active(false);
+    controller.set_display_active(true);
+    wait_for(|| controller.latest().is_some_and(|v| v.sequence > before));
+    assert_eq!(controller.generation(), generation);
+    assert!(controller.receipts().close.is_none());
+    assert!(gate.writes.lock().unwrap().is_empty());
+    controller.dispose();
+}
+
+#[test]
+fn hidden_display_release_keeps_scroll_history_selection_and_original_receipt() {
+    let (leaf, gate) = running_leaf();
+    let controller = &leaf.controller;
+    let history: String = (0..30).map(|row| format!("{row}\r\n")).collect();
+    *gate.output.lock().unwrap() = format!("{history}\x1b]2;history-ready\x07").into_bytes();
+    wait_for(|| {
+        controller
+            .latest()
+            .is_some_and(|v| v.title == "history-ready")
+    });
+    let generation = controller.generation();
+    let id = crate::controller::OperationId {
+        mount: 999,
+        generation,
+        epoch: 1,
+        sequence: 1,
+    };
+    assert!(
+        controller
+            .scroll(id, 3)
+            .unwrap()
+            .recv()
+            .unwrap()
+            .result
+            .is_ok()
+    );
+    assert!(
+        controller
+            .select(id, (-3, 0), (-2, 0), false)
+            .unwrap()
+            .recv()
+            .unwrap()
+            .result
+            .is_ok()
+    );
+    wait_for(|| {
+        controller.latest().is_some_and(|v| {
+            v.frame
+                .as_ref()
+                .is_some_and(|f| f.display_offset() == 3 && f.selection().is_some())
+        })
+    });
+    let original = controller.latest().unwrap();
+    let offset = original.frame.as_ref().unwrap().display_offset();
+    let selection = original.frame.as_ref().unwrap().selection().cloned();
+    let cells: Vec<_> = original
+        .frame
+        .as_ref()
+        .unwrap()
+        .cells()
+        .iter()
+        .map(|c| (c.point, c.cell.clone()))
+        .collect();
+    let receipt = controller.receipts();
+    drop(original);
+    controller.set_display_active(false);
+    wait_for(|| controller.latest().is_some_and(|v| v.frame.is_none()));
+    controller.set_display_active(true);
+    wait_for(|| controller.latest().is_some_and(|v| v.frame.is_some()));
+    let shown = controller.latest().unwrap();
+    let frame = shown.frame.as_ref().unwrap();
+    assert_eq!(frame.display_offset(), offset);
+    assert_eq!(frame.selection(), selection.as_ref());
+    assert_eq!(
+        frame
+            .cells()
+            .iter()
+            .map(|c| (c.point, c.cell.clone()))
+            .collect::<Vec<_>>(),
+        cells
+    );
+    assert_eq!(controller.receipts(), receipt);
+    assert_eq!(controller.generation(), generation);
+    assert!(gate.writes.lock().unwrap().is_empty());
+    controller.dispose();
+}
+
+#[test]
+fn final_frame_without_runtime_is_republished_after_host_hide_show() {
+    let (leaf, gate) = running_leaf();
+    let host = host::Host::start(leaf.controller.clone()).unwrap();
+    let mut first = None;
+    wait_for(|| {
+        if let Some(update) = host.poll() {
+            first = update.frame.or(first);
+        }
+        first.is_some()
+    });
+    let generation = leaf.controller.generation();
+    // The close fixture is blocked by default; release its original close.
+    gate.release(Err("synthetic close uncertainty".into()));
+    leaf.controller.close(777, generation).unwrap();
+    wait_for(|| {
+        leaf.controller
+            .latest()
+            .is_some_and(|v| v.state == TerminalState::CloseFailed)
+    });
+    let final_sequence = leaf.controller.latest().unwrap().sequence;
+    host.set_display_active(false);
+    assert!(super::super::mailbox::resolve(first.unwrap()).is_none());
+    host.set_display_active(true);
+    let mut fresh = None;
+    wait_for(|| {
+        if let Some(update) = host.poll() {
+            fresh = update.frame.or(fresh);
+        }
+        fresh.is_some_and(|notice| super::super::mailbox::resolve(notice).is_some())
+            && leaf.controller.latest().unwrap().sequence > final_sequence
+    });
+    assert!(leaf.controller.latest().unwrap().sequence > final_sequence);
+    assert_eq!(leaf.controller.generation(), generation);
+    assert_eq!(leaf.controller.receipts().close.unwrap().request, 777);
+    host.stop_guard().stop();
+    leaf.controller.dispose();
+}
+
+#[test]
+fn close_while_hidden_retains_a_final_screen_for_idle_reactivation() {
+    let (leaf, gate) = running_leaf();
+    wait_for(|| leaf.controller.latest().is_some_and(|v| v.frame.is_some()));
+    let generation = leaf.controller.generation();
+    leaf.controller.set_display_active(false);
+    wait_for(|| leaf.controller.latest().is_some_and(|v| v.frame.is_none()));
+    gate.release(Ok(()));
+    leaf.controller.close(778, generation).unwrap();
+    wait_for(|| {
+        leaf.controller
+            .latest()
+            .is_some_and(|v| v.state == TerminalState::Closed && v.frame.is_some())
+    });
+    let settled = leaf.controller.latest().unwrap();
+    leaf.controller.set_display_active(true);
+    wait_for(|| {
+        leaf.controller
+            .latest()
+            .is_some_and(|v| v.sequence > settled.sequence && v.frame.is_some())
+    });
+    let shown = leaf.controller.latest().unwrap();
+    assert!(Arc::ptr_eq(
+        settled.frame.as_ref().unwrap(),
+        shown.frame.as_ref().unwrap()
+    ));
+    assert_eq!(shown.generation, generation);
+    assert_eq!(leaf.controller.receipts().close.unwrap().request, 778);
+    assert!(gate.writes.lock().unwrap().is_empty());
+    leaf.controller.dispose();
+}
+
 fn running_fixture() -> (TerminalLeaf, Arc<CloseGate>, Observation, TerminalActions) {
     let (leaf, gate) = running_leaf();
     let observed = Observation::new(None, true, None, None);

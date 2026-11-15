@@ -12,6 +12,7 @@ sequence. The original analysis was read-only. The subsequent P0 implementation
 adds a provider-free synthetic reader diagnostic, compiled by default but only
 activated by `--scroll-memory`; normal application startup is unchanged.
 
+- [Terminal memory first tranche, capacity limits and isolated measurement gates](terminal-memory.md)
 - [Terminal input queue pressure, capacity experiment and repair priorities](terminal-queue-pressure.md)
 - [Shared-resource inventory and first four adaptations](shared-resources.md)
 - [I18n resource ownership, tree dispatch and migration scope](i18n-assessment.md)

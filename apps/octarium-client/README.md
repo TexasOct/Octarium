@@ -216,6 +216,16 @@ input, accessibility, overlay or performance acceptance.
   control-writer FIFO as user input, outside the terminal lock. Actual receipts
   complete input; unknown outcomes are never replayed.
 
+### Opt-in terminal capacity diagnostic
+
+`OCTARIUM_TERMINAL_MEMORY=1` emits sampled, content-free terminal host/grid/
+capacity counters to stderr every five seconds. Default appearance and startup
+remain unchanged; this is not heap profiling or a below-500-MB claim. See the
+[terminal memory plan](../../docs/plans/11-14-scroll-memory/terminal-memory.md)
+for supported/estimated fields, privacy, isolated fixture commands and remaining
+physical-footprint acceptance. Do not enable it by attaching to existing agents
+for a benchmark; use a new fixture-owned process and data/socket roots.
+
 ## Production and fixture boundaries
 
 The default `nsh` build and headless IPC build exclude host/service/session execution,

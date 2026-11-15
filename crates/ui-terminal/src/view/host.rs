@@ -159,6 +159,7 @@ pub(super) struct Host {
     mailbox: Arc<Mailbox>,
     controller: TerminalController,
     display_active: Arc<AtomicBool>,
+    refresh_display: Arc<AtomicBool>,
     mount: u64,
     generation: Cell<u64>,
     sequence: Cell<u64>,
@@ -231,6 +232,8 @@ impl Host {
         let retained_controller = controller.clone();
         let display_active = Arc::new(AtomicBool::new(true));
         let displaying = display_active.clone();
+        let refresh_display = Arc::new(AtomicBool::new(false));
+        let refreshing = refresh_display.clone();
         let (sender, receiver) = mpsc::sync_channel::<Admitted>(COMMAND_QUEUE);
         let output = Arc::new(Mutex::new(Output::default()));
         let meta = Arc::new(Mutex::new(Meta::default()));
@@ -361,7 +364,9 @@ impl Host {
                         }
                         // Capture/validate outside the mailbox lock: input admission
                         // and the UI poll must never wait on frame construction.
-                        let captured = if displaying.load(Ordering::Acquire) && view.sequence != sequence {
+                        let active = displaying.load(Ordering::Acquire);
+                        let refresh = active && refreshing.swap(false, Ordering::AcqRel);
+                        let captured = if active && (view.sequence != sequence || refresh) {
                             view.frame.as_ref().map(|frame| Frame::capture(
                                 frame, mount, view.sequence, view.generation,
                             ))
@@ -421,6 +426,7 @@ impl Host {
             mailbox,
             controller: retained_controller,
             display_active,
+            refresh_display,
             mount,
             generation: Cell::new(0),
             sequence: Cell::new(0),
@@ -552,7 +558,19 @@ impl Host {
     }
 
     pub(super) fn set_display_active(&self, active: bool) {
-        self.display_active.store(active, Ordering::Release);
+        if active {
+            self.mailbox.set_display_active(true);
+            if !self.display_active.load(Ordering::Acquire) {
+                // A final read-only frame may outlive the runtime after close.
+                // Re-convert it even without a new controller frame sequence.
+                self.refresh_display.store(true, Ordering::Release);
+            }
+            self.display_active.store(true, Ordering::Release);
+        } else {
+            self.display_active.store(false, Ordering::Release);
+            self.mailbox.set_display_active(false);
+            self.output.lock_or_recover().frame = None;
+        }
         self.controller.set_display_active(active);
     }
 

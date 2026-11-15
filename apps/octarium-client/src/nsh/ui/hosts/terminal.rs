@@ -37,6 +37,15 @@ pub(crate) fn retained(
     };
     let notifications = use_context::<crate::nsh::ui::notifications::Notifications>()
         .expect("retained terminals require the window toast host");
+    if octarium_ui_terminal::memory::enabled() {
+        set_interval(Duration::from_secs(5), || {
+            if let Some(stats) = octarium_ui_terminal::memory::snapshot() {
+                // Explicit developer diagnostic: fixed numeric counters only,
+                // never terminal/chat text, paths, titles or input.
+                eprintln!("terminal-memory {stats:?}");
+            }
+        });
+    }
     let bindings = signal_with(Vec::new(), SignalEquals::Never);
     let connection = state.connection.clone();
     let composing = state.terminal_composing;

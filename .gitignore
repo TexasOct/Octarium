@@ -1,4 +1,7 @@
 /target
+/.isolated-target
+/.verified-target
+/.candidate-target
 
 # Local agent settings and session artifacts
 /.agents/*

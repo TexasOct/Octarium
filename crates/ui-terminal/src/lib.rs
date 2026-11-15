@@ -14,6 +14,7 @@
 pub mod controller;
 pub mod frame;
 pub mod input_protocol;
+pub mod memory;
 pub mod palette;
 pub mod pty;
 pub mod runtime;

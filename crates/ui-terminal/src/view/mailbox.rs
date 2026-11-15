@@ -21,12 +21,14 @@ pub(super) struct Notice {
 #[derive(Default)]
 struct Slot {
     revoked: bool,
+    hidden: bool,
     frame: Option<Arc<Frame>>,
 }
 
 pub(super) struct Mailbox {
     mount: u64,
     slot: Mutex<Slot>,
+    memory: Option<Arc<Mutex<crate::memory::DisplayMemory>>>,
 }
 
 fn registry() -> &'static Mutex<HashMap<u64, Weak<Mailbox>>> {
@@ -39,6 +41,7 @@ impl Mailbox {
         let mailbox = Arc::new(Self {
             mount,
             slot: Mutex::default(),
+            memory: crate::memory::register_display(false),
         });
         registry()
             .lock_or_recover()
@@ -58,8 +61,11 @@ impl Mailbox {
         let frame = Arc::new(frame);
         let old = {
             let mut slot = self.slot.lock_or_recover();
-            if slot.revoked {
+            if slot.revoked || slot.hidden {
                 return None;
+            }
+            if let Some(memory) = &self.memory {
+                frame.measure(&mut memory.lock_or_recover());
             }
             slot.frame.replace(frame)
         };
@@ -67,11 +73,33 @@ impl Mailbox {
         Some(notice)
     }
 
+    pub(super) fn set_display_active(&self, active: bool) {
+        let old = {
+            let mut slot = self.slot.lock_or_recover();
+            slot.hidden = !active;
+            if let Some(memory) = &self.memory {
+                let mut stats = memory.lock_or_recover();
+                stats.active = active;
+                if !active {
+                    stats.frame = false;
+                    stats.vec_capacity_bytes = 0;
+                    stats.text_capacity_bytes = 0;
+                    stats.sampled_at = None;
+                }
+            }
+            if active { None } else { slot.frame.take() }
+        };
+        drop(old);
+    }
+
     pub(super) fn revoke(&self) {
         registry().lock_or_recover().remove(&self.mount);
         let old = {
             let mut slot = self.slot.lock_or_recover();
             slot.revoked = true;
+            if let Some(memory) = &self.memory {
+                *memory.lock_or_recover() = crate::memory::DisplayMemory::default();
+            }
             slot.frame.take()
         };
         drop(old);
@@ -142,6 +170,21 @@ mod tests {
         assert!(resolve(first).is_none());
         assert!(mailbox.publish(frame(mailbox.mount, 3, 1)).is_none());
         assert_eq!(coalesced.sequence, 2);
+    }
+
+    #[test]
+    fn hide_releases_snapshot_and_rejects_in_flight_publish_without_revoking_mount() {
+        let mailbox = Mailbox::new(u64::MAX - 2);
+        let notice = mailbox.publish(frame(mailbox.mount, 1, 1)).unwrap();
+        let weak = Arc::downgrade(&resolve(notice).unwrap());
+        mailbox.set_display_active(false);
+        assert!(weak.upgrade().is_none());
+        assert!(resolve(notice).is_none());
+        assert!(mailbox.publish(frame(mailbox.mount, 2, 1)).is_none());
+        mailbox.set_display_active(true);
+        let fresh = mailbox.publish(frame(mailbox.mount, 3, 1)).unwrap();
+        assert_eq!(resolve(fresh).unwrap().sequence, 3);
+        assert_eq!(resolve(notice).unwrap().sequence, 3);
     }
 
     #[test]

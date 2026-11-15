@@ -6,6 +6,8 @@ fn events() -> TerminalEvents {
     TerminalEvents {
         state: Arc::new(State {
             dirty: AtomicBool::new(false),
+            sync_pending: AtomicUsize::new(0),
+            parser_present: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             title: Mutex::new(String::new()),

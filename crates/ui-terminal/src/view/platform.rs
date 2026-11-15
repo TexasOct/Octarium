@@ -55,9 +55,45 @@ impl Events {
     }
 }
 
+/// Input/ACK/IME coordinates outlive reconstructible display storage. No cells,
+/// palette, text or Arc is retained here.
+#[derive(Clone)]
+struct FrameFacts {
+    mount: u64,
+    sequence: u64,
+    generation: u64,
+    rows: u16,
+    columns: u16,
+    offset: usize,
+    mode: u32,
+    cursor: protocol::Cursor,
+}
+
+impl FrameFacts {
+    fn of(frame: &Frame) -> Self {
+        Self {
+            mount: frame.mount,
+            sequence: frame.sequence,
+            generation: frame.generation,
+            rows: frame.rows,
+            columns: frame.columns,
+            offset: frame.offset,
+            mode: frame.mode,
+            cursor: frame.cursor.clone(),
+        }
+    }
+    fn mode(&self) -> TermMode {
+        TermMode::from_bits_retain(self.mode)
+    }
+}
+
 struct State {
     context: Events,
     frame: RefCell<Option<Arc<Frame>>>,
+    facts: RefCell<Option<FrameFacts>>,
+    display_active: Value<bool>,
+    notice: Value<Option<super::mailbox::Notice>>,
+    memory: Option<Arc<std::sync::Mutex<crate::memory::DisplayMemory>>>,
     sequence: Value<u64>,
     generation: Value<u64>,
     retired: Value<bool>,
@@ -94,7 +130,7 @@ impl State {
             self.retired.set(true);
             return None;
         };
-        let frame = self.frame.borrow();
+        let frame = self.facts.borrow();
         let frame = frame.as_ref()?;
         self.sequence.set(sequence);
         self.context.emit(
@@ -463,7 +499,7 @@ impl Grid {
         let (_, width, height) = self.metrics();
         let content = self.content();
         self.ivars()
-            .frame
+            .facts
             .borrow()
             .as_ref()
             .map_or(NSRect::ZERO, |frame| {
@@ -481,7 +517,7 @@ impl Grid {
     /// Viewport cell under a window point; `None` outside the grid.
     fn cell_at(&self, point: NSPoint) -> Option<(i64, u16)> {
         let (_, width, height) = self.metrics();
-        let frame = self.ivars().frame.borrow();
+        let frame = self.ivars().facts.borrow();
         let frame = frame.as_ref()?;
         self.content().cell(
             (point.x, point.y),
@@ -499,7 +535,7 @@ impl Grid {
             .as_ref()
             .is_some_and(|reset| {
                 !reset.input_ready
-                    && self.ivars().frame.borrow().as_ref().is_some_and(|frame| {
+                    && self.ivars().facts.borrow().as_ref().is_some_and(|frame| {
                         frame.mount == reset.mount && frame.generation == reset.generation
                     })
             })
@@ -511,7 +547,7 @@ impl Grid {
         let shift = flags.contains(NSEventModifierFlags::Shift);
         let mode = self
             .ivars()
-            .frame
+            .facts
             .borrow()
             .as_ref()
             .map_or(TermMode::empty(), |frame| frame.mode());
@@ -572,7 +608,7 @@ impl Grid {
         // The emulator owns the selection: the view reports buffer endpoints.
         let offset = self
             .ivars()
-            .frame
+            .facts
             .borrow()
             .as_ref()
             .map_or(0, |frame| frame.offset);
@@ -610,7 +646,7 @@ impl Grid {
     /// A viewport cell clamped into the grid for a stroke that left the view.
     fn clamped_cell(&self, point: NSPoint) -> Option<(i64, u16)> {
         let (_, width, height) = self.metrics();
-        let frame = self.ivars().frame.borrow();
+        let frame = self.ivars().facts.borrow();
         let frame = frame.as_ref()?;
         self.content().cell(
             (point.x, point.y),
@@ -678,7 +714,7 @@ impl Grid {
     }
 
     fn resize_grid(&self) {
-        if self.ivars().frame.borrow().is_none() || self.ivars().geometry_pending.get().is_some() {
+        if self.ivars().facts.borrow().is_none() || self.ivars().geometry_pending.get().is_some() {
             return;
         }
         let (_, width, height) = self.metrics();
@@ -694,7 +730,7 @@ impl Grid {
                 height: size.3,
             });
             if let Some(sequence) = emitted {
-                let frame = self.ivars().frame.borrow();
+                let frame = self.ivars().facts.borrow();
                 if let Some(frame) = frame.as_ref() {
                     self.ivars().geometry_pending.set(Some((
                         frame.mount,
@@ -712,7 +748,7 @@ impl Grid {
         let Some(reset) = reset else {
             return;
         };
-        let source_matches = self.ivars().frame.borrow().as_ref().is_some_and(|frame| {
+        let source_matches = self.ivars().facts.borrow().as_ref().is_some_and(|frame| {
             frame.mount == reset.mount && frame.generation == reset.generation
         });
         if source_matches && reset.revision >= self.ivars().stroke_revision.get() {
@@ -732,7 +768,7 @@ impl Grid {
             || ack.revision <= self.ivars().geometry_revision.get()
             || !self
                 .ivars()
-                .frame
+                .facts
                 .borrow()
                 .as_ref()
                 .is_some_and(|frame| frame.mount == ack.mount && frame.generation == ack.generation)
@@ -1006,6 +1042,10 @@ impl Terminal {
         let allocated = Grid::alloc(mtm).set_ivars(Rc::new(State {
             context,
             frame: RefCell::new(None),
+            facts: RefCell::new(None),
+            display_active: Value::new(true),
+            notice: Value::new(None),
+            memory: crate::memory::register_display(true),
             sequence: Value::new(0),
             generation: Value::new(0),
             retired: Value::new(false),
@@ -1056,6 +1096,33 @@ impl NativeComponent for Terminal {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
+        if name == "displayActive" {
+            let active = value.and_then(serde_json::Value::as_bool).unwrap_or(true);
+            self.grid.ivars().display_active.set(active);
+            if let Some(memory) = &self.grid.ivars().memory {
+                let mut stats = octarium_sync::PoisonExt::lock_or_recover(&**memory);
+                stats.active = active;
+                if !active {
+                    stats.frame = false;
+                    stats.vec_capacity_bytes = 0;
+                    stats.text_capacity_bytes = 0;
+                    stats.sampled_at = None;
+                }
+            }
+            if !active {
+                // Only the display payload is disposable. Facts, original geometry,
+                // sequence, stroke ACK and marked text remain in custody.
+                self.grid.ivars().frame.borrow_mut().take();
+                self.grid.setNeedsDisplay(true);
+            } else if let Some(notice) = self.grid.ivars().notice.get() {
+                // NSH may deliver frame and visibility props in either order.
+                self.set_prop(
+                    FRAME_PROP,
+                    Some(&serde_json::to_value(notice).expect("notice")),
+                );
+            }
+            return;
+        }
         if name == "theme" {
             if let Some(theme) = value.and_then(|value| serde_json::from_value(value.clone()).ok())
             {
@@ -1082,7 +1149,7 @@ impl NativeComponent for Terminal {
                 let current_source =
                     self.grid
                         .ivars()
-                        .frame
+                        .facts
                         .borrow()
                         .as_ref()
                         .is_none_or(|frame| {
@@ -1124,7 +1191,14 @@ impl NativeComponent for Terminal {
                 serde_json::from_value::<super::mailbox::Notice>(value)
                     .map_err(|error| error.to_string())
             })
-            .map(super::mailbox::resolve);
+            .map(|notice| {
+                self.grid.ivars().notice.set(Some(notice));
+                if self.grid.ivars().display_active.get() {
+                    super::mailbox::resolve(notice)
+                } else {
+                    None
+                }
+            });
         // A notification from a retired mount has no authority to resurrect it.
         let result = match result {
             Ok(Some(frame)) => Ok(frame),
@@ -1136,7 +1210,7 @@ impl NativeComponent for Terminal {
                 let stale = self
                     .grid
                     .ivars()
-                    .frame
+                    .facts
                     .borrow()
                     .as_ref()
                     .is_some_and(|old| {
@@ -1149,17 +1223,18 @@ impl NativeComponent for Terminal {
                     return;
                 }
                 // Coalesced notifications can resolve to the same latest frame.
-                if self
-                    .grid
-                    .ivars()
-                    .frame
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|old| {
-                        old.mount == frame.mount
-                            && old.sequence == frame.sequence
-                            && old.generation == frame.generation
-                    })
+                if self.grid.ivars().frame.borrow().is_some()
+                    && self
+                        .grid
+                        .ivars()
+                        .facts
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|old| {
+                            old.mount == frame.mount
+                                && old.sequence == frame.sequence
+                                && old.generation == frame.generation
+                        })
                 {
                     return;
                 }
@@ -1172,6 +1247,10 @@ impl NativeComponent for Terminal {
                     self.grid.ivars().anchor.set(None);
                 }
                 self.grid.ivars().generation.set(frame.generation);
+                if let Some(memory) = &self.grid.ivars().memory {
+                    frame.measure(&mut octarium_sync::PoisonExt::lock_or_recover(&**memory));
+                }
+                *self.grid.ivars().facts.borrow_mut() = Some(FrameFacts::of(&frame));
                 *self.grid.ivars().frame.borrow_mut() = Some(frame);
                 self.grid.reconcile_stroke();
                 self.grid.resize_grid();
@@ -1188,6 +1267,7 @@ impl Drop for Terminal {
         self.grid.ivars().retired.set(true);
         self.grid.remove_tracking();
         self.grid.ivars().frame.borrow_mut().take();
+        self.grid.ivars().facts.borrow_mut().take();
         self.grid.ivars().marked.borrow_mut().clear();
     }
 }

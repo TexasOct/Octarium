@@ -16,6 +16,7 @@ fn saturated_input_reserves_release_capacity_without_bypassing_source_or_failure
         mailbox: Mailbox::new(41),
         controller: TerminalController::start().unwrap(),
         display_active: Arc::new(AtomicBool::new(true)),
+        refresh_display: Arc::new(AtomicBool::new(false)),
         mount: 41,
         generation: Cell::new(7),
         sequence: Cell::new(0),

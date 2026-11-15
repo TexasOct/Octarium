@@ -204,6 +204,8 @@ struct Inner {
     /// A completed explicit close is final; a later request cannot overwrite it.
     closed: Arc<AtomicBool>,
     display_active: Arc<AtomicBool>,
+    recapture: Arc<AtomicBool>,
+
     colors: Arc<Mutex<Option<[[u8; 3]; 2]>>>,
 }
 
@@ -244,10 +246,14 @@ impl TerminalController {
         let closed = Arc::new(AtomicBool::new(false));
         let display_active = Arc::new(AtomicBool::new(true));
         let worker_display = display_active.clone();
+        let recapture = Arc::new(AtomicBool::new(false));
+        let worker_recapture = recapture.clone();
         let colors = Arc::new(Mutex::new(None));
         let worker_colors = colors.clone();
         let pointer = Arc::new(Mutex::new(pointer::Custody::default()));
         let worker_pointer = pointer.clone();
+        let memory = crate::memory::register();
+        let worker_memory = memory.clone();
         let worker_view = view.clone();
         let worker_receipts = receipts.clone();
         let worker_generation = generation.clone();
@@ -265,6 +271,8 @@ impl TerminalController {
                     admission: worker_admission,
                     closed: worker_closed,
                     display_active: worker_display,
+                    recapture: worker_recapture,
+                    memory: worker_memory,
                     requested_colors: worker_colors,
                     capture_pending: false,
                     state: TerminalState::Idle,
@@ -296,6 +304,7 @@ impl TerminalController {
                 admission,
                 closed,
                 display_active,
+                recapture,
                 colors,
             }),
         })
@@ -335,6 +344,12 @@ impl TerminalController {
     /// Gate display capture only. Parsing, metadata and original operation
     /// receipts continue while hidden. The next visible turn captures fresh state.
     pub fn set_display_active(&self, active: bool) {
+        if active && !self.inner.display_active.load(Ordering::Acquire) {
+            // A hide/show can complete between worker turns. Set the request
+            // before revealing demand so a worker cannot capture twice merely
+            // because it observed demand before this invalidation.
+            self.inner.recapture.store(true, Ordering::Release);
+        }
         self.inner.display_active.store(active, Ordering::Release);
     }
 
@@ -544,6 +559,8 @@ struct Worker {
     admission: Arc<Mutex<Admission>>,
     closed: Arc<AtomicBool>,
     display_active: Arc<AtomicBool>,
+    recapture: Arc<AtomicBool>,
+    memory: Option<Arc<Mutex<crate::memory::ControllerMemory>>>,
     capture_pending: bool,
     requested_colors: Arc<Mutex<Option<[[u8; 3]; 2]>>>,
     state: TerminalState,
@@ -594,6 +611,26 @@ impl Worker {
             self.adopt();
             self.advance_close();
             self.poll();
+            if let Some(memory) = &self.memory {
+                let mut stats = memory.lock_or_recover();
+                if stats.sampled_at.elapsed() >= Duration::from_secs(5) {
+                    stats.sampled_at = Instant::now();
+                    stats.display_active = self.display_active.load(Ordering::Acquire);
+                    stats.capture_vec_capacity_bytes = self
+                        .frame
+                        .as_ref()
+                        .map_or(0, |frame| frame.capacity_bytes());
+                    if let Some(runtime) = &self.runtime {
+                        stats.grid = runtime.with_term(|term| crate::memory::GridMemory::of(term));
+                        stats.parser_sync_pending_bytes = runtime.sync_pending_bytes();
+                        stats.parser_present = runtime.parser_present();
+                    } else {
+                        stats.grid = crate::memory::GridMemory::default();
+                        stats.parser_sync_pending_bytes = 0;
+                        stats.parser_present = false;
+                    }
+                }
+            }
             if std::mem::take(&mut self.dirty) {
                 self.publish();
             }
@@ -835,6 +872,16 @@ impl Worker {
 
     /// Retain custody on a deadline miss; only a real join completes the operation.
     fn finish_close(&mut self, closing: ClosePending, result: Option<Result<(), String>>) {
+        if let Some(runtime) = &self.runtime {
+            // Once the observer is removed its final screen is no longer
+            // reconstructible. Keep one owned capture even if close settled
+            // while hidden; mailbox/native display copies remain demand-gated.
+            self.frame = Some(Arc::new(
+                runtime.with_term(|term| TerminalFrame::capture(term)),
+            ));
+            self.sequence = self.sequence.saturating_add(1);
+            self.capture_pending = false;
+        }
         // Dropping observation custody also drops its semantic projection.
         self.agent = None;
         match result {
@@ -887,7 +934,21 @@ impl Worker {
     }
 
     fn poll(&mut self) {
+        let recapture = self.recapture.swap(false, Ordering::AcqRel);
         let Some(runtime) = &self.runtime else {
+            self.capture_pending |= recapture;
+            if self.capture_pending
+                && self.display_active.load(Ordering::Acquire)
+                && self.frame.is_some()
+            {
+                // Re-notify the retained final screen through the existing
+                // sequence gate. Equal notices are suppressed by NSH; native
+                // show can precede the worker's mailbox publication. Keep the
+                // request pending if observed before demand becomes active.
+                self.sequence = self.sequence.saturating_add(1);
+                self.capture_pending = false;
+                self.dirty = true;
+            }
             return;
         };
         if let Some(colors) = *self.requested_colors.lock_or_recover() {
@@ -923,7 +984,7 @@ impl Worker {
             self.dirty = true;
         }
         let changed = runtime.take_changed();
-        self.capture_pending |= changed;
+        self.capture_pending |= changed | recapture;
         if !self.display_active.load(Ordering::Acquire) {
             // Keep the emulator current, but release the controller's display copy.
             if self.frame.take().is_some() {

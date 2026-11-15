@@ -4,7 +4,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -39,6 +39,7 @@ type Events = Rc<RefCell<Vec<(String, Value)>>>;
 
 #[derive(Default)]
 struct Lane {
+    hidden: AtomicBool,
     output: Mutex<Vec<u8>>,
     writes: Mutex<Vec<Vec<u8>>>,
     gate: Mutex<(bool, bool)>,
@@ -171,12 +172,18 @@ impl Component for Root {
             std::env::temp_dir(),
             WorkspaceTerminalId::new(),
         );
+        let visibility = signal(true);
+        let lane = props.lane.clone();
+        set_interval(Duration::from_millis(16), move || {
+            visibility.set(!lane.hidden.load(Ordering::Acquire))
+        });
         let opener = Arc::new(Open(props.lane));
         props
             .controller
             .launch(900, scope.clone(), opener.clone())
             .unwrap();
-        let leaf = TerminalLeaf::new(props.controller, scope, opener);
+        let leaf = TerminalLeaf::new(props.controller, scope, opener)
+            .with_visibility(move || visibility.get());
         let recovery = view::terminal_input_recovery(leaf.clone(), None);
         let probe = props.probe.clone();
         effect(move || {
@@ -209,7 +216,10 @@ struct Fixture {
     texts: HashMap<NodeId, String>,
     stroke: Option<Value>,
     geometry_confirmed: bool,
+    defer_display_show: bool,
     frame_notice: Option<Value>,
+    deferred_frame_after: Option<u64>,
+    deferred_frame_notice: Option<Value>,
     id: Option<NodeId>,
     controller: TerminalController,
     lane: Arc<Lane>,
@@ -257,7 +267,10 @@ impl Fixture {
             texts: HashMap::new(),
             stroke: None,
             geometry_confirmed: false,
+            defer_display_show: false,
             frame_notice: None,
+            deferred_frame_after: None,
+            deferred_frame_notice: None,
             id: None,
             controller,
             lane,
@@ -280,6 +293,27 @@ impl Fixture {
                     }
                     MountItem::ComponentProps { id, props } if Some(id) == self.id => {
                         for (name, value) in props {
+                            if name.as_ref() == view::FRAME_PROP {
+                                self.frame_notice = value.clone();
+                                if self.deferred_frame_after.is_some_and(|sequence| {
+                                    value.as_ref().is_some_and(|notice| {
+                                        notice["sequence"]
+                                            .as_u64()
+                                            .is_some_and(|next| next > sequence)
+                                    })
+                                }) {
+                                    // Record the real NSH prop, but let the
+                                    // scenario control its native delivery.
+                                    self.deferred_frame_notice = value;
+                                    continue;
+                                }
+                            }
+                            if name.as_ref() == "displayActive"
+                                && self.defer_display_show
+                                && value.as_ref().is_some_and(|v| v.as_bool() == Some(true))
+                            {
+                                continue; // Explicit property-order regression below.
+                            }
                             if name.as_ref() == "geometry" {
                                 self.geometry_confirmed =
                                     value.as_ref().is_some_and(|v| v["state"] == "Confirmed");
@@ -912,6 +946,208 @@ fn navigation(mtm: MainThreadMarker) {
     );
 }
 
+// Explicit opt-in counters let this external fixture attest native payload
+// release, without adding a product debug accessor or inspecting any text.
+fn hidden_memory() {
+    use octarium_ui_terminal::memory;
+    assert!(memory::enabled(), "run with OCTARIUM_TERMINAL_MEMORY=1");
+    let mut f = Fixture::new();
+    f.ready();
+    f.until(|_| {
+        memory::snapshot()
+            .is_some_and(|s| s.native_frame_references == 1 && s.mailbox_frame_references == 1)
+    });
+    let generation = f.controller.generation();
+    let node = f.id;
+    let grid = Retained::as_ptr(&f.grid);
+    let before = f.controller.latest().unwrap().sequence;
+    f.marked("合成");
+    f.pump();
+    f.lane.hidden.store(true, Ordering::Release);
+    // Composition pins display even when the placement requests hide.
+    let end = Instant::now() + Duration::from_millis(80);
+    while Instant::now() < end {
+        f.pump();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(memory::snapshot().unwrap().native_frame_references, 1);
+    f.committed("fixture");
+    f.until(|f| !f.lane.writes.lock().unwrap().is_empty());
+    f.until(|_| {
+        memory::snapshot().is_some_and(|s| {
+            s.visible_native_hosts == 0
+                && s.native_frame_references == 0
+                && s.mailbox_frame_references == 0
+        })
+    });
+    f.until(|f| f.controller.latest().is_some_and(|v| v.frame.is_none()));
+    let hidden_sequence = f.controller.latest().unwrap().sequence;
+    assert!(hidden_sequence >= before);
+    // A delayed native geometry ACK is still consumed while no display exists.
+    f.grid.setFrameSize(NSSize::new(620., 380.));
+    let geometry_sequence = f
+        .history
+        .iter()
+        .filter(|(_, e)| e["command"].get("Resize").is_some())
+        .count();
+    f.until(|f| {
+        f.geometry_confirmed
+            && f.history
+                .iter()
+                .filter(|(_, e)| e["command"].get("Resize").is_some())
+                .count()
+                > geometry_sequence
+    });
+    let writes = f.lane.writes.lock().unwrap().concat();
+    f.defer_display_show = true;
+    f.lane.hidden.store(false, Ordering::Release);
+    f.until(|f| {
+        f.frame_notice.as_ref().is_some_and(|v| {
+            v["sequence"]
+                .as_u64()
+                .is_some_and(|seq| seq > hidden_sequence)
+        }) && memory::snapshot().is_some_and(|s| s.mailbox_frame_references == 1)
+    });
+    assert_eq!(memory::snapshot().unwrap().native_frame_references, 0);
+    // A fresh notification arrived while native display was inactive. Show
+    // must resolve it even if NSH sends no second frame prop and PTY is idle.
+    f.defer_display_show = false;
+    f.host.set_prop("displayActive", Some(&Value::Bool(true)));
+    f.until(|_| {
+        memory::snapshot().is_some_and(|s| {
+            s.visible_native_hosts == 1
+                && s.native_frame_references == 1
+                && s.mailbox_frame_references == 1
+        })
+    });
+    assert_eq!(f.id, node);
+    assert_eq!(Retained::as_ptr(&f.grid), grid);
+    f.assert_incarnation(generation);
+    assert_eq!(f.lane.writes.lock().unwrap().concat(), writes);
+    assert!(f.probe.lock().unwrap().failure.is_none());
+    f.committed("after-show");
+    f.until(|f| {
+        f.lane
+            .writes
+            .lock()
+            .unwrap()
+            .concat()
+            .ends_with(b"after-show")
+    });
+    // Hide during an original blocked write, then settle the same operation.
+    *f.lane.gate.lock().unwrap() = (true, false);
+    f.committed("pending-original");
+    f.until(|f| f.lane.gate.lock().unwrap().1);
+    f.lane.hidden.store(true, Ordering::Release);
+    f.until(|_| memory::snapshot().is_some_and(|s| s.native_frame_references == 0));
+    f.lane.unblock();
+    f.until(|f| {
+        f.lane
+            .writes
+            .lock()
+            .unwrap()
+            .concat()
+            .ends_with(b"pending-original")
+    });
+    f.lane.hidden.store(false, Ordering::Release);
+    f.until(|_| memory::snapshot().is_some_and(|s| s.native_frame_references == 1));
+    assert_eq!(
+        f.lane
+            .writes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|bytes| bytes.as_slice() == b"pending-original")
+            .count(),
+        1
+    );
+    f.assert_incarnation(generation);
+    println!(
+        "hidden-memory: same native host/mount/generation, display references released, IME pin and geometry ACK preserved, idle show recaptured, input ordered"
+    );
+    f.until(|_| {
+        memory::snapshot()
+            .is_some_and(|s| s.active_grid_rows > 0 && s.parser_sync_reserved_bytes_estimate > 0)
+    });
+    println!("terminal-memory {:?}", memory::snapshot().unwrap());
+
+    // After the observer has settled there are no parser/output events to
+    // change frame identity. Native show may arrive before worker recapture;
+    // the later complete frame must still cross NSH's equal-prop gate.
+    f.controller.close(901, generation).unwrap();
+    f.until(|f| {
+        f.controller.latest().is_some_and(|v| {
+            v.state == TerminalState::Closed
+                && f.frame_notice
+                    .as_ref()
+                    .is_some_and(|notice| notice["sequence"].as_u64() == Some(v.sequence))
+        })
+    });
+    let settled_notice = f.frame_notice.clone().unwrap();
+    let settled_writes = f.lane.writes.lock().unwrap().concat();
+    f.lane.hidden.store(true, Ordering::Release);
+    f.until(|_| {
+        memory::snapshot()
+            .is_some_and(|s| s.native_frame_references == 0 && s.mailbox_frame_references == 0)
+    });
+    let settled_sequence = f.controller.latest().unwrap().sequence;
+    f.defer_display_show = true;
+    f.deferred_frame_after = Some(settled_sequence);
+    // Deliberately deliver show before enabling the host worker. Resolving the
+    // old notice finds an empty mailbox and must not be the only notification.
+    f.host.set_prop("displayActive", Some(&Value::Bool(true)));
+    assert_eq!(memory::snapshot().unwrap().native_frame_references, 0);
+    f.lane.hidden.store(false, Ordering::Release);
+    f.until(|f| {
+        // Host may refill from the old final capture before the controller
+        // publishes a new sequence. References alone do not prove either the
+        // controller publication or NSH's equal-notice gate has completed.
+        f.controller
+            .latest()
+            .is_some_and(|v| v.sequence > settled_sequence)
+            && f.deferred_frame_notice.as_ref().is_some_and(|notice| {
+                notice["sequence"]
+                    .as_u64()
+                    .is_some_and(|sequence| sequence > settled_sequence)
+            })
+            && memory::snapshot().is_some_and(|s| s.mailbox_frame_references == 1)
+    });
+    let fresh_notice = f.deferred_frame_notice.take().unwrap();
+    assert_ne!(fresh_notice, settled_notice);
+    assert_eq!(fresh_notice["mount"], settled_notice["mount"]);
+    assert_eq!(fresh_notice["generation"], generation);
+    assert_eq!(f.frame_notice.as_ref(), Some(&fresh_notice));
+    // Deliver the old notice against a refilled mailbox first, then the new
+    // notice that actually crossed NSH. This orders native delivery without
+    // constraining the two workers or relying on a fixed sleep.
+    f.host.set_prop(view::FRAME_PROP, Some(&settled_notice));
+    f.until(|_| {
+        memory::snapshot()
+            .is_some_and(|s| s.native_frame_references == 1 && s.mailbox_frame_references == 1)
+    });
+    f.deferred_frame_after = None;
+    f.host.set_prop(view::FRAME_PROP, Some(&fresh_notice));
+    f.until(|f| {
+        f.controller
+            .latest()
+            .is_some_and(|v| v.sequence > settled_sequence)
+            && f.frame_notice.as_ref() == Some(&fresh_notice)
+            && memory::snapshot()
+                .is_some_and(|s| s.native_frame_references == 1 && s.mailbox_frame_references == 1)
+    });
+    assert!(f.controller.latest().unwrap().sequence > settled_sequence);
+    assert_eq!(f.id, node);
+    assert_eq!(Retained::as_ptr(&f.grid), grid);
+    assert_eq!(f.controller.generation(), generation);
+    assert_eq!(f.controller.receipts().close.unwrap().request, 901);
+    assert_eq!(f.lane.closes.load(Ordering::SeqCst), 1);
+    assert_eq!(f.lane.writes.lock().unwrap().concat(), settled_writes);
+    assert!(f.probe.lock().unwrap().failure.is_none());
+    println!(
+        "hidden-memory: settled final frame survives early native show, old-notice refill and fresh NSH prop gate"
+    );
+}
+
 pub fn run() {
     let mtm = MainThreadMarker::new().expect("harness=false process main thread");
     // The workspace handoff command forwards this libtest argument to every
@@ -937,6 +1173,7 @@ pub fn run() {
             queue_pressure(mtm, 96, 63);
             queue_pressure(mtm, 256, 63);
         }
+        Some("hidden-memory") => hidden_memory(),
         Some("baseline") => baseline(mtm),
         Some("navigation") => navigation(mtm),
         Some("release-reserve") => release_reserve(mtm, false, false),

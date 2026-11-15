@@ -423,8 +423,12 @@ fn initialize(
         let observed = observation.clone();
         let visibility = leaf.visible.clone();
         let display = host.clone();
+        let observed_composing = observation.composing;
         effect(move || {
-            display.set_display_active(visibility.as_ref().is_none_or(|visible| visible()))
+            // Marked text pins both input owner and display until composition ends.
+            display.set_display_active(
+                observed_composing.get() || visibility.as_ref().is_none_or(|visible| visible()),
+            )
         });
         set_interval(Duration::from_millis(16), move || {
             if observed.alive.get()
@@ -694,6 +698,15 @@ pub fn terminal_body(
                         .get()
                         .and_then(|v| serde_json::to_value(v).ok())
                         .unwrap_or(serde_json::Value::Null)
+                })
+                .prop("displayActive", {
+                    let visible = leaf.visible.clone();
+                    let composing = observed.composing;
+                    move || {
+                        serde_json::Value::Bool(
+                            composing.get() || visible.as_ref().is_none_or(|visible| visible()),
+                        )
+                    }
                 })
                 .prop(FRAME_PROP, move || {
                     frame
