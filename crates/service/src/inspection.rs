@@ -803,6 +803,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             octarium_agent_protocol::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
             _ => None,
         };
+        let mut inventory_changed = false;
         let result = self.validate_pending_discovery(&pending).and_then(|()| {
             if Instant::now() >= pending.deadline {
                 return Err(BackendError::new(
@@ -839,12 +840,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "command inventory changed during discovery; retry the read",
                 ));
             }
+            let previous_version = resource.command_inventory_version();
             if !resource.adopt_command_inventory(inventory, false) {
                 return Err(BackendError::new(
                     ErrorCode::InvalidInput,
                     "stale or invalid agent command inventory",
                 ));
             }
+            inventory_changed = resource.command_inventory_version() != previous_version;
             let commands = resource
                 .command_inventory()
                 .expect("adopted inventory")
@@ -860,7 +863,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 })
                 .collect())
         });
-        if result.is_ok() {
+        // Discovery is a read: an unchanged inventory must not retransmit the
+        // entire session (including history) for every composer refresh.
+        if inventory_changed {
             let _ = self.publish_session(&pending.lease.session.session);
         }
         self.finish_discovery_completion(pending.completion, pending.lease, result);

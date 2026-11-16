@@ -131,6 +131,7 @@ fn composer_discovery_cannot_overwrite_live_replacements_and_identical_reads_coa
         "current"
     );
     let version = h.worker.state.sessions[&key.session].command_inventory_version();
+    let observer = h.backend.snapshot_subscribe(vec![], None).unwrap();
     let mut readers = Vec::new();
     for _ in 0..2 {
         let handle = h
@@ -157,6 +158,17 @@ fn composer_discovery_cannot_overwrite_live_replacements_and_identical_reads_coa
         h.worker.state.sessions[&key.session].command_inventory_version(),
         version
     );
+    while let octarium_api::events::SubscriptionPoll::Event(event) =
+        observer.subscription.try_poll().unwrap()
+    {
+        assert!(
+            !matches!(
+                event.value,
+                octarium_api::events::BackendEvent::SessionChanged(_)
+            ),
+            "identical catalog reads must not retransmit the session history"
+        );
+    }
     let expired = h
         .backend
         .query(Query::SessionCommands {
