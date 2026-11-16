@@ -1410,6 +1410,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         self.reject_prompt(id, ErrorCode::NotOpen, "session closed");
+        self.state.deferred_history_reads.remove(id);
+        self.state.history_refresh.remove(id);
+        self.state.history_recovery.remove(id);
         self.state.opening.sessions.remove(id);
         self.state.opening.open_epochs.remove(id);
         self.state.extensions.pending.remove(id);

@@ -61,7 +61,8 @@ pub struct SessionSettings {
     pub context: u64,
     pub confirmed: Option<SelectionSnapshot>,
     pub runtime_confirmed: bool,
-    /// Only a fully settled correlated selection/levels/history operation sets
+    /// Only a fully settled correlated selection/levels operation (and history
+    /// when attachment explicitly requires it) sets
     /// this generation-local admission fact. Notifications never do.
     pub synchronized: bool,
     /// Transient tab choices. Only correlated runtime reads confirm a runtime.
@@ -151,7 +152,9 @@ impl SessionSettings {
             deadline: now + std::time::Duration::from_secs(30),
             state_done: false,
             levels_done: false,
-            history_done: stage == SettingsStage::Loading,
+            // History has its own read lane. Attachment bootstrap explicitly
+            // opts into its first-history fence; ordinary settings never do.
+            history_done: true,
         });
         self.context
     }

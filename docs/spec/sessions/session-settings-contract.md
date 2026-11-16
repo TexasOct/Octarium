@@ -165,10 +165,13 @@ bootstrap accounts for correlated selection, applicable levels and history befor
 first delivery; an early settings observation is not bootstrap completion and
 cannot replace the native-identity persistence barrier.
 
-Internal runtime-mutex contention may retain a known-unsent selection, levels or
-history read under its original lease, selection context, lifecycle and absolute
-operation deadline. Retrying this local pre-send admission neither resets the
-budget nor repeats an accepted RPC. Bootstrap gets a receipt only after actual
+Internal runtime-mutex contention may retain a known-unsent selection or levels
+read under its original lease, selection context, lifecycle and absolute operation
+deadline. History has separate deferred custody with its own lease, lifecycle and
+absolute 30-second admission deadline; settings completion, failure or a new
+selection context cannot discard it. Its captured context only gates attachment
+synchronization, not history validity. Retrying local pre-send admission neither
+resets the budget nor repeats an accepted RPC. Bootstrap gets a receipt only after actual
 transport acceptance. An adapter refusal (including Busy or backpressure) remains
 a failure; it is not reclassified as lock contention. Setters and accepted reads
 are never replayed by this mechanism.
@@ -234,17 +237,17 @@ Allow one mutation per session until synchronization finishes. Both model and th
 
 The attached typed Backend setter path uses single-flight, runtime-start and transport admission without requiring a settled turn. Dormant typed choices retain their separate active-work/deferred-prompt and SDK-capability checks. Automatic attachment initialization preserves these paths; this policy does not establish complete direct typed-setter eligibility enforcement.
 
-The flow is setter acknowledgement, `get_state`, model-bound thinking levels, and incremental `get_entries`. Do not send the confirming read alongside an awaiting setter: Pi handles input lines concurrently. An operation has `Loading`, `Setting`, or `Synchronizing` stage and a 30-second deadline. Synchronization accounts for state, levels, and history before finishing. Model changes may apply Pi's per-model/global thinking default before clamping.
+Ordinary settings flow is setter acknowledgement, `get_state`, then model-bound thinking levels. It neither requests nor waits for `get_entries`; model/thinking confirmation and history are independent async chains. Do not send the confirming read alongside an awaiting setter: Pi handles input lines concurrently. An operation has `Loading`, `Setting`, or `Synchronizing` stage and a 30-second deadline. Only initial attachment/first-prompt bootstrap additionally requires its correlated history fence. Model changes may apply Pi's per-model/global thinking default before clamping.
 
 Accepted receipts carry selection context and deadline; process routing also checks session and generation. Reject replies from earlier contexts, including old startup snapshots and old-model capability lists. `levels_model` must match the confirmed model before a thinking mutation is allowed.
 
-Serialize/coalesce history reads, including startup, settings refresh, and cursor recovery. Preserve outstanding `get_entries` receipts during a settings timeout so a late reply remains correlated. A retry waits behind that receipt and requests the needed refresh after it settles. A rejected cursor triggers one full replay; retain that result as part of synchronization. Settings-only entries advance the actual append cursor and leaf without adding messages. The cursor is distinct from the active leaf.
+Serialize/coalesce explicit history reads, including attachment bootstrap, compaction refresh and cursor recovery. Preserve outstanding `get_entries` receipts during a settings timeout so a late reply remains correlated. An explicit history refresh waits behind that receipt and requests its refresh after it settles. A rejected cursor triggers one full replay. History refusal/failure must release recovery custody and cannot fail unrelated settings; only the current attachment's required history fence can fail its synchronization. Settings-only entries advance the actual append cursor and leaf without adding messages. The cursor is distinct from the active leaf.
 
-`thinking_level_changed` is live feedback with no request or entry ID. Decode it once, update typed current state, and reconcile through fresh state/history reads. Do not invent a marker ID or move the history cursor from that event.
+`thinking_level_changed` is live feedback with no request or entry ID. Decode it once, update typed current state, and reconcile through fresh state reads independently of history. Do not invent a marker ID or move the history cursor from that event.
 
 ### Recovery and persistence
 
-Only unsent runtime intents may survive prompt-driven startup. Dormant parameter choices are resource state, not queued setters. Protect pending attached-runtime settings from idle release. Accepted setters must never be replayed after timeout, process exit, or failed post-ack synchronization. Attached-runtime `Retry` re-reads effective state/capabilities/history; dormant Retry reads saved history and SDK catalogs. Keep read failure, rejection, synchronization failure, unknown accepted outcome, and busy feedback distinct.
+Only unsent runtime intents may survive prompt-driven startup. Dormant parameter choices are resource state, not queued setters. Protect pending attached-runtime settings from idle release. Accepted setters must never be replayed after timeout, process exit, or failed post-ack synchronization. Attached-runtime `Retry` re-reads effective state/capabilities without initiating history; attachment bootstrap retains its separate history requirement; dormant Retry reads saved history and SDK catalogs. Keep read failure, rejection, synchronization failure, unknown accepted outcome, and busy feedback distinct.
 
 Do not add settings to `UiMetadata`, change global defaults, or patch Pi JSONL. Existing flushed runtimes append setting entries. Setup-only local selections need not survive exit. Reopening first displays saved active-context selection without a runtime; a later attached confirmation owns fallback/clamping outcomes.
 
@@ -337,7 +340,8 @@ Correct:
 ```text
 send(set_model)
 on_correlated_ack: send(get_state)
-on_confirmed_state: request_model_bound_levels_and_serialized_history
+on_confirmed_state: request_model_bound_levels
+on_attachment_bootstrap: additionally_request_correlated_history
 on_unknown_outcome_or_sync_failure: retry_confirming_reads_only
 ```
 

@@ -125,6 +125,7 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     offline_reader: octarium_agent_protocol::ModelCatalogReader,
     history_refresh: std::collections::HashSet<SessionId>,
     history_recovery: std::collections::HashSet<SessionId>,
+    deferred_history_reads: HashMap<SessionId, history_reads::DeferredHistoryRead>,
     opening: opening::OpeningState,
     prompts: HashMap<SessionId, prompt::PendingPrompt>,
     runtime_intents: HashMap<SessionId, runtime_intent::PendingRuntimeIntent>,
@@ -295,6 +296,7 @@ impl LocalBackend {
             offline_reader: config.offline_reader,
             history_refresh: Default::default(),
             history_recovery: Default::default(),
+            deferred_history_reads: HashMap::new(),
             opening: opening::OpeningState::new(),
             prompts: HashMap::new(),
             runtime_intents: HashMap::new(),
@@ -975,6 +977,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         }
                         self.state.history_refresh.remove(&session_id);
                         self.state.history_recovery.remove(&session_id);
+                        self.state.deferred_history_reads.remove(&session_id);
                         let _ = generation;
                         if !changed.contains(&session_id) {
                             changed.push(session_id);
@@ -1000,6 +1003,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         self.tick_settings(std::time::Instant::now(), &mut changed);
         self.advance_settings_reads(std::time::Instant::now(), &mut changed);
+        self.advance_history_reads(std::time::Instant::now(), &mut changed);
         self.invalidate_opening_transitions(&mut changed);
         self.receive_opening(&mut changed);
         self.advance_runtime_intents();
@@ -1093,6 +1097,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             match (resource.runtime_generation(), service_generation) {
                 (Some(current), Some(live)) if current == live => {}
                 (_, Some(live)) => {
+                    // History admission/recovery belongs to one runtime lease.
+                    // Clear the former generation before bootstrap can coalesce.
+                    self.state.deferred_history_reads.remove(&id);
+                    self.state.history_refresh.remove(&id);
+                    self.state.history_recovery.remove(&id);
                     if resource.runtime_generation().is_some() {
                         resource.note_exit(None);
                     }
@@ -1108,6 +1117,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                     self.state.history_refresh.remove(&id);
                     self.state.history_recovery.remove(&id);
+                    self.state.deferred_history_reads.remove(&id);
                     changed.push(id.clone());
                 }
                 (None, None) => {}
@@ -2060,6 +2070,7 @@ mod child_history;
 mod editor_text;
 mod extension;
 mod history_preview;
+mod history_reads;
 mod idle;
 mod inspection;
 mod native_commands;

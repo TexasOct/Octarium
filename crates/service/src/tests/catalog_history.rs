@@ -162,17 +162,6 @@ fn attached_settings_ack_reads_clamp_and_no_op_with_generation_consistent_events
         assert_eq!(lease.service, h.backend.identity());
         assert!(snapshot.pending);
         let levels = h.issued("get_available_thinking_levels");
-        h.reply(
-            &key,
-            generation,
-            &levels,
-            true,
-            Some(serde_json::json!({"levels":["off","low"]})),
-        );
-        assert!(
-            h.settings_snapshot(&key).pending,
-            "history is the third synchronization outcome"
-        );
         let mut settings_event = false;
         while let SubscriptionPoll::Event(event) = bootstrap.subscription.try_poll().unwrap() {
             assert!(event.cursor.revision > cursor.revision);
@@ -186,13 +175,12 @@ fn attached_settings_ack_reads_clamp_and_no_op_with_generation_consistent_events
             }
         }
         assert!(settings_event);
-        let history = h.issued("get_entries");
         h.reply(
             &key,
             generation,
-            &history,
+            &levels,
             true,
-            Some(serde_json::json!({"entries":[],"leafId":null})),
+            Some(serde_json::json!({"levels":["off","low"]})),
         );
         let query = h.settings_snapshot(&key);
         assert!(!query.pending);
@@ -218,6 +206,17 @@ fn settings_timeout_preserves_real_history_receipt_and_retry_serializes_reads() 
     let key = open_and_attach(&mut h, "late-history");
     let generation = h.worker.attached_generation(&key).unwrap();
     let setter = h.thinking_setter(&key);
+    // Explicit combined bootstrap fence for the retained-history race.
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings
+        .operation
+        .as_mut()
+        .unwrap()
+        .history_done = false;
     h.reply(&key, generation, &setter, true, None);
     let state = h.issued("get_state");
     h.reply(
@@ -247,6 +246,16 @@ fn settings_timeout_preserves_real_history_receipt_and_retry_serializes_reads() 
     h.worker
         .settings(key.clone(), octarium_api::commands::SettingsIntent::Retry)
         .unwrap();
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings
+        .operation
+        .as_mut()
+        .unwrap()
+        .history_done = false;
     let retry_state = h.issued("get_state");
     h.reply(
         &key,

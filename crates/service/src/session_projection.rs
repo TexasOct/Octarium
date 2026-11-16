@@ -86,6 +86,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .get_mut(&key.session)
                 .expect("retained session")
                 .settings;
+            if let Some(operation) = settings.operation.as_mut() {
+                operation.history_done = false;
+            }
             if let Some(request) = self
                 .state
                 .runtime
@@ -138,6 +141,29 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
+    pub(super) fn fail_history_projection(
+        &mut self,
+        id: &SessionId,
+        current: bool,
+        detail: impl Into<String>,
+    ) {
+        let detail = detail.into();
+        // Only attachment explicitly includes history in its synchronization fence.
+        // A separate history read must not revoke a model/thinking confirmation.
+        if current
+            && self.state.sessions.get(id).is_some_and(|resource| {
+                resource
+                    .settings
+                    .operation
+                    .as_ref()
+                    .is_some_and(|op| !op.history_done)
+            })
+        {
+            self.fail_settings_projection(id, detail.clone());
+        }
+        self.apply_settings_diagnostic(id, detail);
+    }
+
     fn send_settings_read(
         &mut self,
         id: &SessionId,
@@ -173,12 +199,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .iter()
                     .any(|read| read.context == settings.context && read.command == command)
                 {
-                    // Only these three distinct reads participate in this owner.
+                    // History has independent deferred custody.
                     debug_assert!(matches!(
                         command,
-                        SessionIntent::ReadSelection
-                            | SessionIntent::ReadThinkingLevels
-                            | SessionIntent::ReadHistory { .. }
+                        SessionIntent::ReadSelection | SessionIntent::ReadThinkingLevels
                     ));
                     settings.unsent_reads.push(DeferredSettingsRead {
                         lease,
@@ -190,13 +214,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 Ok(())
             }
-            Err(CommandAttemptError::Refused(feedback)) => self.refuse_settings_read(id, feedback),
+            Err(CommandAttemptError::Refused(feedback)) => {
+                self.refuse_settings_read(id, &command, feedback)
+            }
         }
     }
 
     fn refuse_settings_read(
         &mut self,
         id: &SessionId,
+        _command: &SessionIntent,
         feedback: ExecutionFeedback,
     ) -> Result<(), BackendError> {
         let detail = format!("Could not read agent settings: {feedback:?}");
@@ -278,7 +305,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .push(read);
                 }
                 Err(CommandAttemptError::Refused(feedback)) => {
-                    let _ = self.refuse_settings_read(&id, feedback);
+                    let _ = self.refuse_settings_read(&id, &read.command, feedback);
                     if !changed.contains(&id) {
                         changed.push(id);
                     }
@@ -287,8 +314,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
-    fn refresh_settings_history(&mut self, id: &SessionId) {
-        if self.state.runtime.history_pending(id) {
+    pub(super) fn refresh_settings_history(&mut self, id: &SessionId) {
+        if self.state.runtime.history_pending(id)
+            || self.state.deferred_history_reads.contains_key(id)
+        {
             self.state.history_refresh.insert(id.clone());
             return;
         }
@@ -302,7 +331,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .map(HistoryAnchor::After)
                 .unwrap_or(HistoryAnchor::Head),
         };
-        let _ = self.send_settings_read(id, command);
+        let _ = self.send_history_read(id, command);
     }
 
     pub(super) fn tick_settings(&mut self, now: Instant, changed: &mut Vec<SessionId>) {
@@ -583,7 +612,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if kind == "get_entries" {
             if !response.success {
                 if receipt.cursor && self.state.history_recovery.insert(id.clone()) {
-                    let _ = self.send_settings_read(
+                    let _ = self.send_history_read(
                         id,
                         SessionIntent::ReadHistory {
                             anchor: HistoryAnchor::Head,
@@ -592,8 +621,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     return true;
                 }
                 self.state.history_recovery.remove(id);
-                self.fail_settings_projection(
+                self.fail_history_projection(
                     id,
+                    current,
                     response
                         .error
                         .unwrap_or_else(|| "Could not refresh agent history".into()),
@@ -640,7 +670,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
             } else {
-                self.fail_settings_projection(id, "Agent omitted history data");
+                self.fail_history_projection(id, current, "Agent omitted history data");
             }
             if self.state.history_refresh.remove(id) {
                 self.refresh_settings_history(id);
@@ -789,12 +819,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     op.state_done = true;
                     op.levels_done = levels_included || !thinking_supported;
                 }
-                if levels_included
+                let history_required = settings
+                    .operation
+                    .as_ref()
+                    .is_some_and(|op| !op.history_done);
+                let levels_requested = levels_included
                     || !thinking_supported
                     || self
                         .send_settings_read(id, SessionIntent::ReadThinkingLevels)
-                        .is_ok()
-                {
+                        .is_ok();
+                if history_required && levels_requested {
                     self.refresh_settings_history(id);
                 }
                 self.state

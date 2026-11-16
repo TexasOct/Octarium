@@ -136,6 +136,259 @@ fn thinking(level: ThinkingLevel) -> SettingsIntent {
 }
 
 #[test]
+fn independent_history_keeps_custody_across_settings_completion_and_contention() {
+    let (mut h, key) = started("independent-history-contention");
+    seed(&mut h, &key);
+    let before = h.command_count("get_entries");
+    let runtime = h.worker.state.runtime.test_runtime();
+    let held = runtime.lock().unwrap();
+    h.worker.refresh_settings_history(&key.session);
+    {
+        let settings = &mut h
+            .worker
+            .state
+            .sessions
+            .get_mut(&key.session)
+            .unwrap()
+            .settings;
+        settings.begin(SettingsStage::Synchronizing, std::time::Instant::now());
+        let operation = settings.operation.as_mut().unwrap();
+        operation.state_done = true;
+        operation.levels_done = true;
+        settings.finish_if_ready();
+        assert!(settings.operation.is_none());
+        settings.begin(SettingsStage::Synchronizing, std::time::Instant::now());
+        settings.fail(SettingsFailureKind::Read, "unrelated settings failure");
+    }
+    drop(held);
+    h.worker.pump();
+    assert_eq!(
+        h.command_count("get_entries"),
+        before + 1,
+        "history must retain its own deferred admission"
+    );
+    h.worker.pump();
+    assert_eq!(
+        h.command_count("get_entries"),
+        before + 1,
+        "history admission must happen exactly once"
+    );
+}
+
+#[test]
+fn history_refusal_releases_recovery_and_expired_old_read_admits_new_refresh() {
+    let (mut h, key) = started("independent-history-terminal");
+    seed(&mut h, &key);
+    let runtime = h.worker.state.runtime.test_runtime();
+    h.worker.state.history_recovery.insert(key.session.clone());
+    runtime.lock().unwrap().send_error = Some(crate::runtime::RuntimeCommandError::Backpressure {
+        session_id: key.session.clone(),
+        capacity: 1,
+    });
+    h.worker.refresh_settings_history(&key.session);
+    assert!(!h.worker.state.history_recovery.contains(&key.session));
+    assert!(
+        !h.worker
+            .state
+            .deferred_history_reads
+            .contains_key(&key.session)
+    );
+    runtime.lock().unwrap().send_error = None;
+
+    let before = h.command_count("get_entries");
+    let held = runtime.lock().unwrap();
+    h.worker.refresh_settings_history(&key.session);
+    {
+        let settings = &mut h
+            .worker
+            .state
+            .sessions
+            .get_mut(&key.session)
+            .unwrap()
+            .settings;
+        settings.context += 1;
+        settings.begin(SettingsStage::Synchronizing, std::time::Instant::now());
+        settings.operation.as_mut().unwrap().history_done = false;
+    }
+    h.worker.refresh_settings_history(&key.session);
+    drop(held);
+    h.worker.advance_history_reads(
+        std::time::Instant::now() + std::time::Duration::from_secs(31),
+        &mut vec![],
+    );
+    assert_eq!(h.command_count("get_entries"), before + 1);
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .settings
+            .operation
+            .is_some(),
+        "old history timeout must not fail a newer attachment"
+    );
+    assert!(!h.worker.state.history_refresh.contains(&key.session));
+}
+
+#[test]
+fn replacement_runtime_does_not_inherit_deferred_history_or_recovery() {
+    let (mut h, key) = started("replacement-history");
+    seed(&mut h, &key);
+    let runtime = h.worker.state.runtime.test_runtime();
+    let held = runtime.lock().unwrap();
+    h.worker.refresh_settings_history(&key.session);
+    h.worker.refresh_settings_history(&key.session);
+    h.worker.state.history_recovery.insert(key.session.clone());
+    drop(held);
+    assert!(
+        h.worker
+            .state
+            .deferred_history_reads
+            .contains_key(&key.session)
+    );
+    let next = generation(&h, &key) + 1;
+    runtime
+        .lock()
+        .unwrap()
+        .running
+        .insert(key.session.clone(), next);
+    h.worker
+        .state
+        .runtime
+        .attach_started_runtime(&key.session, next)
+        .unwrap();
+    h.worker.sync_session_runtimes();
+    assert!(
+        !h.worker
+            .state
+            .deferred_history_reads
+            .contains_key(&key.session)
+    );
+    assert!(!h.worker.state.history_refresh.contains(&key.session));
+    assert!(!h.worker.state.history_recovery.contains(&key.session));
+    assert_eq!(
+        h.worker.state.sessions[&key.session].runtime_generation(),
+        Some(next)
+    );
+}
+
+#[test]
+fn ordinary_model_and_thinking_confirmation_do_not_request_or_wait_for_history() {
+    let (mut h, key) = started("independent-settings");
+    seed(&mut h, &key);
+    let history_reads = h.command_count("get_entries");
+    let conversation = octarium_domain::ConversationSnapshot::from(
+        h.worker.state.sessions[&key.session].conversation(),
+    );
+    for (choice, ack, selected_model, level) in [
+        (
+            SettingsIntent::Model(ModelChoice {
+                provider: "p".into(),
+                id: "b".into(),
+            }),
+            "set_model",
+            "b",
+            "high",
+        ),
+        (
+            thinking(ThinkingLevel::Max),
+            "set_thinking_level",
+            "b",
+            "max",
+        ),
+    ] {
+        intent(&mut h, &key, choice);
+        reply(
+            &mut h,
+            &key,
+            ack,
+            (ack == "set_model").then(|| model(selected_model)),
+        );
+        reply(
+            &mut h,
+            &key,
+            "get_state",
+            Some(state(&key.session, selected_model, level)),
+        );
+        reply(
+            &mut h,
+            &key,
+            "get_available_thinking_levels",
+            Some(json!({"levels":["off","high","max"]})),
+        );
+        assert_eq!(
+            h.command_count("get_entries"),
+            history_reads,
+            "settings must not initiate history IO"
+        );
+        let resource = &h.worker.state.sessions[&key.session];
+        assert!(
+            resource.settings.operation.is_none(),
+            "settings must complete without a history reply"
+        );
+        assert!(resource.settings.synchronized);
+        assert_eq!(
+            octarium_domain::ConversationSnapshot::from(resource.conversation()),
+            conversation
+        );
+    }
+}
+
+#[test]
+fn independent_history_failure_does_not_cancel_settings_but_bootstrap_still_requires_it() {
+    for bootstrap in [false, true] {
+        for omitted in [false, true] {
+            let (mut h, key) = started("history-error-isolation");
+            if !bootstrap {
+                seed(&mut h, &key);
+                intent(&mut h, &key, SettingsIntent::Refresh);
+            }
+            reply(
+                &mut h,
+                &key,
+                "get_state",
+                Some(state(&key.session, "a", "high")),
+            );
+            if !bootstrap {
+                h.worker.refresh_settings_history(&key.session);
+            }
+            let history = h.issued("get_entries");
+            let failure = response_event(
+                &h,
+                &key,
+                &history,
+                "get_entries",
+                omitted,
+                None,
+                Some("history unavailable"),
+            );
+            route(&mut h, failure);
+            let settings = &h.worker.state.sessions[&key.session].settings;
+            if bootstrap {
+                assert!(
+                    settings.failure.is_some(),
+                    "attachment still requires history"
+                );
+            } else {
+                assert!(
+                    settings.failure.is_none(),
+                    "independent history cannot fail settings"
+                );
+                assert!(
+                    settings.operation.is_some(),
+                    "settings retains its own confirmation"
+                );
+                reply(
+                    &mut h,
+                    &key,
+                    "get_available_thinking_levels",
+                    Some(json!({"levels":["off","high"]})),
+                );
+                let settings = &h.worker.state.sessions[&key.session].settings;
+                assert!(settings.operation.is_none() && settings.synchronized);
+            }
+        }
+    }
+}
+
+#[test]
 fn unsent_settings_read_keeps_original_deadline_and_accepts_exactly_once_after_contention() {
     let (mut h, key) = started("deferred-settings");
     seed(&mut h, &key);
@@ -543,6 +796,8 @@ fn settings_timeout_preserves_history_receipt_for_late_reply_and_retry() {
         "get_state",
         Some(state(&key.session, "a", "high")),
     );
+    // Independent explicit refresh coalesces behind the retained history read.
+    h.worker.refresh_settings_history(&key.session);
     assert!(h.worker.state.history_refresh.contains(&key.session));
     assert_eq!(h.issued("get_entries"), history_request);
     reply(
@@ -664,7 +919,17 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
             },
         ))),
     };
+    let history_before = crate::domain::ConversationSnapshot::from(
+        h.worker.state.sessions[&a.session].conversation(),
+    );
     route(&mut h, event);
+    assert_eq!(
+        crate::domain::ConversationSnapshot::from(
+            h.worker.state.sessions[&a.session].conversation(),
+        ),
+        history_before,
+        "live thinking notification must not change the history facet"
+    );
     reply(&mut h, &a, "get_state", Some(state(&a.session, "b", "low")));
     let event = response_event(
         &h,
@@ -698,6 +963,7 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
         "get_available_thinking_levels",
         Some(json!({"levels":["off","low"]})),
     );
+    h.worker.refresh_settings_history(&a.session);
     reply(
         &mut h,
         &a,
@@ -706,6 +972,7 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
             json!({"entries":[{"id":"history","type":"model_change","provider":"p","modelId":"a"}],"leafId":"history"}),
         ),
     );
+    h.worker.refresh_settings_history(&a.session);
     reply(
         &mut h,
         &a,
@@ -886,6 +1153,7 @@ fn settings_history_is_serialized_recovers_once_and_preserves_leaf() {
         "get_available_thinking_levels",
         Some(json!({"levels":["off","max"]})),
     );
+    h.worker.refresh_settings_history(&key.session);
     let incremental = h.issued("get_entries");
     let event = response_event(
         &h,
@@ -1049,6 +1317,7 @@ fn model_and_thinking_changes_during_active_work_remain_single_flight_and_confir
             Some(json!({"levels":["off","high","max"]})),
         );
         assert_active(&h);
+        h.worker.refresh_settings_history(&key.session);
         reply(
             &mut h,
             &key,
@@ -1104,6 +1373,7 @@ fn model_and_thinking_changes_during_active_work_remain_single_flight_and_confir
             Some(json!({"levels":["off","high","max"]})),
         );
         assert_active(&h);
+        h.worker.refresh_settings_history(&key.session);
         reply(
             &mut h,
             &key,

@@ -429,7 +429,12 @@ impl SessionResource {
             SessionEvent::HookObserved(_) | SessionEvent::HookRetentionUpdated(_)
         );
         let retry_event = matches!(&pi_event, SessionEvent::RetryEnd { .. });
-        self.conversation.apply(pi_event);
+        // A live selection notification belongs to settings above, not the
+        // recorded-history facet. Persisted setting entries still project through
+        // history normally; changing the toolbar must not retransmit history.
+        if !matches!(&pi_event, SessionEvent::ThinkingLevelChanged { .. }) {
+            self.conversation.apply(pi_event);
+        }
         if compaction_end && self.conversation.phase != previous_phase {
             self.summary.runtime_state = next_state;
         }

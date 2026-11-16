@@ -541,6 +541,9 @@ fn native_compact_refresh_lifecycle_failure_and_new_work_preserve_success() {
             "read-failure" => {
                 let state = h.issued("get_state");
                 h.reply(&key, lease.generation, &state, false, None);
+                // Compact explicitly owns a separate history read too.
+                let history = h.issued("get_entries");
+                h.reply(&key, lease.generation, &history, false, None);
             }
             "read-timeout" => {
                 // Settings owns its own timeout after the command is terminal.
@@ -556,6 +559,8 @@ fn native_compact_refresh_lifecycle_failure_and_new_work_preserve_success() {
                 );
                 let state = h.issued("get_state");
                 h.reply(&key, lease.generation, &state, false, None);
+                let history = h.issued("get_entries");
+                h.reply(&key, lease.generation, &history, false, None);
             }
             "send-failure" => {}
             _ => unreachable!(),

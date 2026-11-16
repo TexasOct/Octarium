@@ -259,6 +259,17 @@ fn automatic_initialization_timeout_rejects_stale_levels_and_coalesces_retry_his
     h.worker
         .settings(key.clone(), SettingsIntent::Retry)
         .unwrap();
+    // This race retains the attachment history fence across explicit retry.
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings
+        .operation
+        .as_mut()
+        .unwrap()
+        .history_done = false;
     let retry_state = h.issued("get_state");
     h.reply(
         &key,

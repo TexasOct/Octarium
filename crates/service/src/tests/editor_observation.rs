@@ -636,6 +636,8 @@ fn editor_observation_settings_and_history_keep_issued_receipts_and_original_dea
     assert_eq!(h.jobs.lock().unwrap().len(), jobs);
     h.reply(&key, generation, &state, true, Some(serde_json::json!({"sessionId":key.session.0,"model":{"provider":"p","id":"a","name":"A","reasoning":true},"thinkingLevel":"low"})));
     let levels = h.issued("get_available_thinking_levels");
+    // Independent history work overlaps the settings confirmation.
+    h.worker.refresh_settings_history(&key.session);
     let history = h.issued("get_entries");
     assert!(h.worker.state.runtime.history_pending(&key.session));
     let partial = public_snapshot(&mut h, &key);
@@ -677,7 +679,7 @@ fn editor_observation_settings_and_history_keep_issued_receipts_and_original_dea
     assert!(done.settings.failure.is_none());
     assert_eq!(done.editor_text, Some(original));
     assert_eq!(h.command_count("set_thinking_level"), 1);
-    assert_eq!(h.command_count("get_entries"), 2); // automatic plus setter history
+    assert_eq!(h.command_count("get_entries"), 2); // automatic plus explicit independent history
 }
 
 #[test]

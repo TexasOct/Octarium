@@ -640,14 +640,6 @@ fn saved_workers_cannot_replace_attached_confirmation_or_start_reservation() {
                 true,
                 Some(serde_json::json!({"levels":["low","high"]})),
             );
-            let entries = h.issued("get_entries");
-            h.reply(
-                &key,
-                generation,
-                &entries,
-                true,
-                Some(serde_json::json!({"entries":[],"leafId":null})),
-            );
             assert!(h.settings_snapshot(&key).confirmed_lease.is_some());
         }
         let before = format!("{:?}", h.settings_snapshot(&key));

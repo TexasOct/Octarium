@@ -418,18 +418,8 @@ fn pending_and_failed_explicit_refresh_keep_original_sync_until_confirmed_succes
                 true,
                 Some(serde_json::json!({"levels":["off","low"]})),
             );
-            assert!(
-                h.settings_snapshot(&key).failure.is_some(),
-                "state and levels alone are not full recovery"
-            );
-            let history = h.issued("get_entries");
-            h.reply(
-                &key,
-                lease.generation,
-                &history,
-                true,
-                Some(serde_json::json!({"entries":[],"leafId":null})),
-            );
+            // Settings recovery completes independently of history.
+            assert!(!h.worker.state.runtime.history_pending(&key.session));
             assert!(h.settings_snapshot(&key).failure.is_none());
         }
         assert!(

@@ -297,7 +297,7 @@ fn accepted_history_survives_refresh_context_without_confirming_new_selection() 
         format!("{:?}", after.settings.confirmed),
         format!("{:?}", before.settings.confirmed)
     );
-    assert!(!after.settings.operation.as_ref().unwrap().history_done);
+    assert!(after.settings.operation.as_ref().unwrap().history_done);
 }
 
 #[test]

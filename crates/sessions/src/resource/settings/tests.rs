@@ -29,22 +29,28 @@ fn only_successful_explicit_current_context_recovers_uncertain_failure() {
         s.arm_explicit_recovery();
         let op = s.operation.as_mut().unwrap();
         op.state_done = true;
-        op.levels_done = true;
+        assert!(
+            op.history_done,
+            "ordinary recovery does not wait for history"
+        );
         s.finish_if_ready();
         assert!(s.uncertain());
-        s.operation.as_mut().unwrap().history_done = true;
+        s.operation.as_mut().unwrap().levels_done = true;
         s.finish_if_ready();
         assert!(s.failure.is_none());
         assert!(s.recovery_context.is_none());
     }
 }
 #[test]
-fn synchronization_accounts_for_all_three_outcomes_and_exit_is_honest() {
+fn attachment_synchronization_accounts_for_all_three_outcomes_and_exit_is_honest() {
     let mut s = SessionSettings::default();
     let first = s.begin(SettingsStage::Synchronizing, Instant::now());
     let op = s.operation.as_mut().unwrap();
+    op.history_done = false; // Attachment explicitly requests the history fence.
     op.state_done = true;
-    op.history_done = true;
+    s.finish_if_ready();
+    assert!(s.operation.is_some());
+    s.operation.as_mut().unwrap().history_done = true;
     s.finish_if_ready();
     assert!(s.operation.is_some());
     s.operation.as_mut().unwrap().levels_done = true;

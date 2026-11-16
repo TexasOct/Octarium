@@ -242,6 +242,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // Even a refused read must pass through refresh reconciliation so
             // settlement is rearmed after settings relinquishes its work.
             let _ = self.refresh_attached_settings(&pending.lease.session);
+            // Compact itself changes history; ordinary settings refresh does not.
+            self.refresh_settings_history(&pending.lease.session.session);
             self.state.native_commands.insert(id.clone(), pending);
         }
     }
@@ -283,10 +285,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         // terminate. Keep custody until service work also drains;
                         // its own receipt deadlines remain authoritative.
                         let now = self.settled_now();
-                        if !self
-                            .state
-                            .runtime
-                            .settled_idle_candidate(&id, now, Duration::ZERO)
+                        if self.state.deferred_history_reads.contains_key(&id)
+                            || !self
+                                .state
+                                .runtime
+                                .settled_idle_candidate(&id, now, Duration::ZERO)
                         {
                             self.state.native_commands.insert(id, p);
                         }

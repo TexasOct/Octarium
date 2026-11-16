@@ -55,29 +55,18 @@ fn normal_user_events_keep_order_through_delayed_cursor_receipt_and_republicatio
                     None,
                 )],
             );
-            // Let the normal get_state completion choose After(last_entry_id).
-            let selection = h
+            // History chooses its cursor independently of selection reads.
+            let receipt = h
                 .worker
                 .state
                 .runtime
                 .send_command(
                     &key.session,
-                    octarium_agent_protocol::SessionIntent::ReadSelection,
+                    octarium_agent_protocol::SessionIntent::ReadHistory {
+                        anchor: octarium_agent_protocol::HistoryAnchor::After("root".into()),
+                    },
                 )
                 .unwrap();
-            deliver(
-                &mut h,
-                vec![response(
-                    &key,
-                    generation,
-                    &selection,
-                    "get_state",
-                    true,
-                    Some(super::super::effective_state(&key, "high")),
-                    None,
-                )],
-            );
-            let receipt = h.issued("get_entries");
             assert!(
                 h.worker
                     .state

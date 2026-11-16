@@ -334,7 +334,7 @@ fn snapshot_projection_settings_stages_partial_flags_and_absent_catalog_metadata
         progress.stage,
         octarium_api::snapshots::SettingsStage::Setting
     );
-    assert!(!progress.state_done && !progress.levels_done && !progress.history_done);
+    assert!(!progress.state_done && !progress.levels_done && progress.history_done);
     let deadline = h.worker.state.sessions[&key.session]
         .settings
         .operation
@@ -361,12 +361,12 @@ fn snapshot_projection_settings_stages_partial_flags_and_absent_catalog_metadata
         progress.stage,
         octarium_api::snapshots::SettingsStage::Synchronizing
     );
-    assert!(!progress.state_done && !progress.levels_done && !progress.history_done);
+    assert!(!progress.state_done && !progress.levels_done && progress.history_done);
     let state = h.issued("get_state");
     h.reply(&key, generation, &state, true, Some(serde_json::json!({"sessionId":key.session.0,"model":{"provider":"absent","id":"selected","name":" Exact selected 🦀 ","reasoning":false},"thinkingLevel":"off"})));
     let partial = projection_equivalence(&mut h, &key, &observation.subscription);
     let progress = partial.settings.operation.unwrap();
-    assert!(progress.state_done && !progress.levels_done && !progress.history_done);
+    assert!(progress.state_done && !progress.levels_done && progress.history_done);
     let metadata = partial.settings.confirmed.unwrap().selected_model.unwrap();
     assert_eq!(metadata.identity.provider, "absent");
     assert_eq!(metadata.identity.id, "selected");
@@ -391,19 +391,11 @@ fn snapshot_projection_settings_stages_partial_flags_and_absent_catalog_metadata
         true,
         Some(serde_json::json!({"levels":["off"]})),
     );
-    let partial = projection_equivalence(&mut h, &key, &observation.subscription);
-    let progress = partial.settings.operation.unwrap();
-    assert!(progress.state_done && progress.levels_done && !progress.history_done);
-    assert_eq!(partial.settings.levels_model.unwrap(), metadata.identity);
-    let history = h.issued("get_entries");
-    h.reply(
-        &key,
-        generation,
-        &history,
-        true,
-        Some(serde_json::json!({"entries":[],"leafId":null})),
-    );
     let done = projection_equivalence(&mut h, &key, &observation.subscription);
+    assert_eq!(
+        done.settings.levels_model.as_ref().unwrap(),
+        &metadata.identity
+    );
     assert!(!done.settings.pending && done.settings.operation.is_none());
     assert_eq!(
         done.settings.confirmed.unwrap().selected_model.unwrap(),
@@ -923,6 +915,8 @@ fn context_window_confirmed_origin_and_used_tokens_survive_public_observation() 
             matches!(models.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
         );
         let levels = h.issued("get_available_thinking_levels");
+        // Usage arrives through its own explicit history read.
+        h.worker.refresh_settings_history(&key.session);
         let history = h.issued("get_entries");
         let partial = projection_equivalence(&mut h, &key, &observation.subscription);
         let selected = partial

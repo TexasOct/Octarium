@@ -1978,6 +1978,17 @@ fn repair_actual_history_receipt_survives_real_settings_timeout_and_due_idle() {
     let request_id = request.id().clone();
     let started = Instant::now();
     h.worker.run_once();
+    // Model an attachment refresh that explicitly owns initial history too.
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings
+        .operation
+        .as_mut()
+        .unwrap()
+        .history_done = false;
     let operation_deadline = h.worker.state.sessions[&key.session]
         .settings
         .operation

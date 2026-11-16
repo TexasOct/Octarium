@@ -32,6 +32,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .opening
                 .snapshot(id)
                 .is_some_and(|opening| opening.history_loading)
+            || self.state.deferred_history_reads.contains_key(id)
             || self.state.history_refresh.contains(id)
             || self.state.history_recovery.contains(id)
     }
