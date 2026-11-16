@@ -43,12 +43,18 @@ use crate::{
     nsh::model::{Model, Status},
 };
 
+mod backend_owner;
 pub(crate) mod closing;
+use backend_owner::BackendOwner;
 mod dispatch;
+mod failure;
 mod lifecycle;
+use failure::Failure;
 mod projection;
 mod session;
 mod terminal;
+#[cfg(test)]
+mod tests;
 mod workspace;
 pub(crate) use closing::SessionCloseResult;
 
@@ -138,13 +144,11 @@ struct Worker {
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
-    client_directory: std::path::PathBuf,
-    profile: octarium_daemon_manager::LocalProfile,
+    backend: BackendOwner,
     actions: Arc<Mutex<Option<Action>>>,
     latest: Arc<Mutex<Option<Model>>>,
     request: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
-    control: Option<ClientControl>,
     observation: Option<Observation>,
     model: Model,
     /// The session intents' worker half: edits, dispatch, watermarks, rows.

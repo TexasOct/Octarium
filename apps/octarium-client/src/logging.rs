@@ -11,9 +11,13 @@ use std::{process::ExitCode, sync::OnceLock, time::Duration};
 
 use octarium_daemon_manager::FailureKind;
 use octarium_logging::{
-    BuildInfo, Compilation, EventSpec, FieldKind, FieldSpec, InitError, Level, LogContext, Logger,
-    LoggingGuard, LoggingOptions, ProcessRole, start as start_logging,
+    BuildInfo, Compilation, EventSpec, FieldKind, FieldSpec, IdentityKind, InitError, Level,
+    LogContext, Logger, LoggingGuard, LoggingOptions, ProcessRole, start as start_logging,
 };
+
+mod failure;
+pub(crate) use failure::FailureCause;
+use failure::{API_CODES, MANAGEMENT_KINDS, api_code_label};
 
 const TARGET: &str = "octarium::client";
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(500);
@@ -111,56 +115,72 @@ static CLIENT_WORKER_FAILED: EventSpec = EventSpec::new(
     TARGET,
     Level::Warn,
     "client.worker.failed",
-    "Client worker failed",
-    &[FieldSpec::new(
-        "stage",
-        FieldKind::Label(&["connect", "select", "events"]),
-    )],
+    "Client connection or workspace observation became unavailable",
+    &[
+        FieldSpec::new("stage", FieldKind::Label(&["connect", "select", "events"])),
+        FieldSpec::new("scope", FieldKind::Label(&["connection", "workspace"])),
+        FieldSpec::new(
+            "cause",
+            FieldKind::Label(&[
+                "end_of_stream",
+                "protocol",
+                "stale_epoch",
+                "transport",
+                "observation_failed",
+                "released",
+                "api",
+                "management",
+                "local_state",
+            ]),
+        ),
+        FieldSpec::new("error_code", FieldKind::Label(API_CODES)),
+        FieldSpec::new("management_kind", FieldKind::Label(MANAGEMENT_KINDS)),
+        FieldSpec::new(
+            "recovery",
+            FieldKind::Label(&["explicit_reconnect", "select_again", "review_configuration"]),
+        ),
+        FieldSpec::new("duration_ms", FieldKind::Unsigned),
+    ],
+);
+
+static HEARTBEAT_DEGRADED: EventSpec = EventSpec::new(
+    TARGET,
+    Level::Warn,
+    "client.connection.heartbeat_degraded",
+    "Connection liveness probe degraded; automatic disconnect is disabled",
+    &[
+        FieldSpec::new(
+            "reason",
+            FieldKind::Label(&["pong_timeout", "control_admission"]),
+        ),
+        FieldSpec::new("misses", FieldKind::Unsigned),
+        FieldSpec::new("enforcement", FieldKind::Label(&["advisory"])),
+    ],
 )
 .with_advisory_limit();
 
+// Admission is not rendering or another backend failure. Keep all severities
+// at DEBUG; the owning failure boundary emits the one durable primary event.
 static UI_FEEDBACK: EventSpec = EventSpec::new(
     TARGET,
-    Level::Info,
+    Level::Debug,
     "client.ui.feedback",
-    "UI feedback published",
+    "UI notification admitted",
     &[
-        FieldSpec::new("outcome", FieldKind::Label(&["toast", "queued"])),
-        FieldSpec::new("severity", FieldKind::Label(&["error", "warning", "info"])),
-    ],
-);
-
-static UI_WARNING: EventSpec = EventSpec::new(
-    TARGET,
-    Level::Warn,
-    "client.ui.warning",
-    "UI warning published",
-    &[
-        FieldSpec::new("outcome", FieldKind::Label(&["toast", "queued"])),
-        FieldSpec::new("severity", FieldKind::Label(&["error", "warning", "info"])),
-    ],
-);
-static UI_ERROR: EventSpec = EventSpec::new(
-    TARGET,
-    Level::Error,
-    "client.ui.error",
-    "UI error published",
-    &[
-        FieldSpec::new("outcome", FieldKind::Label(&["toast", "queued"])),
+        FieldSpec::new("outcome", FieldKind::Label(&["admitted", "queued"])),
         FieldSpec::new("severity", FieldKind::Label(&["error", "warning", "info"])),
     ],
 );
 
 static INVENTORY: &[&EventSpec] = &[
     &UI_FEEDBACK,
-    &UI_WARNING,
-    &UI_ERROR,
     &CLIENT_STARTED,
     &CLIENT_RUN_COMPLETED,
     &CLIENT_CONNECTED,
     &CLIENT_CONNECT_FAILED,
     &CLIENT_WORKER_READY,
     &CLIENT_WORKER_FAILED,
+    &HEARTBEAT_DEGRADED,
 ];
 
 /// Starts the client logger after CLI parsing and installs its process handle.
@@ -245,15 +265,10 @@ fn completed(duration: Duration, success: bool) {
 
 /// Record delivery metadata only. Authored text can contain user data and must
 /// never enter durable logs, including when a burst waits for the next toast slot.
+#[cfg(feature = "nsh")]
 pub(crate) fn ui_feedback(level: octarium_ui_theme::design::FeedbackLevel, queued: bool) {
-    use octarium_ui_theme::design::FeedbackLevel;
-    let event = match level {
-        FeedbackLevel::Info => &UI_FEEDBACK,
-        FeedbackLevel::Warning => &UI_WARNING,
-        FeedbackLevel::Error => &UI_ERROR,
-    };
-    emit(event, |fields| {
-        fields.label("outcome", if queued { "queued" } else { "toast" });
+    emit(&UI_FEEDBACK, |fields| {
+        fields.label("outcome", if queued { "queued" } else { "admitted" });
         fields.label("severity", level.label());
     });
 }
@@ -272,10 +287,113 @@ pub(crate) fn worker_ready() {
     emit(&CLIENT_WORKER_READY, |_| {});
 }
 
-pub(crate) fn worker_failed(stage: &'static str) {
-    emit(&CLIENT_WORKER_FAILED, |fields| {
-        fields.label("stage", stage);
-    });
+pub(crate) fn worker_failed(
+    stage: &'static str,
+    cause: FailureCause,
+    service: Option<&octarium_api::ServiceId>,
+    workspace: Option<&octarium_api::WorkspaceKey>,
+    request: u64,
+    elapsed: Duration,
+) {
+    if let Some(logger) = LOGGER.get() {
+        let context = failure_context(logger, service, workspace, request);
+        emit_worker_failure(logger, &context, stage, cause, elapsed);
+    }
+}
+
+pub(crate) fn heartbeat_degraded(
+    server: &octarium_protocol::ServerIdentity,
+    health: crate::LinkHealth,
+    misses: u32,
+) {
+    let reason = match health {
+        crate::LinkHealth::Suspect => "pong_timeout",
+        crate::LinkHealth::ControlCongested => "control_admission",
+        _ => return,
+    };
+    if let Some(logger) = LOGGER.get() {
+        let service = octarium_api::BackendId::parse(server.backend_id.clone())
+            .ok()
+            .map(|backend| octarium_api::ServiceId {
+                backend,
+                epoch: server.epoch.0,
+            });
+        let context = failure_context(logger, service.as_ref(), None, 0);
+        logger.emit(&HEARTBEAT_DEGRADED, &context, |fields| {
+            fields
+                .label("reason", reason)
+                .unsigned("misses", misses as u64)
+                .label("enforcement", "advisory");
+        });
+    }
+}
+
+fn failure_context(
+    logger: &Logger,
+    service: Option<&octarium_api::ServiceId>,
+    workspace: Option<&octarium_api::WorkspaceKey>,
+    request: u64,
+) -> LogContext {
+    let mut context = LogContext::new();
+    if let Some(service) = service {
+        // Unambiguous serialization is used only as HMAC input, never as a field.
+        let canonical = serde_json::to_string(service).expect("service identity serializes");
+        if let Some(reference) = logger.reference(IdentityKind::Service, None, &canonical) {
+            if let Some(workspace) = workspace.filter(|key| key.backend == service.backend)
+                && let Some(workspace_ref) = logger.reference(
+                    IdentityKind::Workspace,
+                    Some(&reference),
+                    workspace.workspace.as_str(),
+                )
+            {
+                context = context.with_reference(IdentityKind::Workspace, workspace_ref);
+            }
+            if let Some(request_ref) = logger.reference(
+                IdentityKind::Request,
+                Some(&reference),
+                &request.to_string(),
+            ) {
+                context = context.with_reference(IdentityKind::Request, request_ref);
+            }
+            context = context.with_reference(IdentityKind::Service, reference);
+        }
+    }
+    context
+}
+
+fn emit_worker_failure(
+    logger: &Logger,
+    context: &LogContext,
+    stage: &'static str,
+    cause: FailureCause,
+    elapsed: Duration,
+) -> octarium_logging::EmitOutcome {
+    logger.emit(&CLIENT_WORKER_FAILED, context, |fields| {
+        fields
+            .label("stage", stage)
+            .label(
+                "scope",
+                if stage == "connect" || cause.is_link() {
+                    "connection"
+                } else {
+                    "workspace"
+                },
+            )
+            .label("cause", cause.label())
+            .label(
+                "error_code",
+                cause.api_code().map(api_code_label).unwrap_or("none"),
+            )
+            .label(
+                "management_kind",
+                cause.management_kind().map(failure_label).unwrap_or("none"),
+            )
+            .label("recovery", cause.recovery())
+            .unsigned(
+                "duration_ms",
+                elapsed.as_millis().min(u64::MAX as u128) as u64,
+            );
+    })
 }
 
 fn emit(spec: &'static EventSpec, fields: impl FnOnce(&mut octarium_logging::EventFields)) {
@@ -314,12 +432,102 @@ mod tests {
         connected();
         connect_failed(FailureKind::Unavailable);
         worker_ready();
-        worker_failed("connect");
-        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Info, false);
-        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Warning, true);
-        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Error, false);
+        worker_failed(
+            "connect",
+            FailureCause::LocalState,
+            None,
+            None,
+            1,
+            Duration::ZERO,
+        );
+        #[cfg(feature = "nsh")]
+        {
+            ui_feedback(octarium_ui_theme::design::FeedbackLevel::Info, false);
+            ui_feedback(octarium_ui_theme::design::FeedbackLevel::Warning, true);
+            ui_feedback(octarium_ui_theme::design::FeedbackLevel::Error, false);
+        }
         completed(Duration::from_millis(1), false);
         assert_eq!(logger.health().invalid_fields(), 0);
+    }
+
+    #[test]
+    fn observation_failures_are_scoped_private_and_not_coalesced() {
+        use octarium_api::{BackendId, ErrorCode, ServiceId, WorkspaceKey};
+        use octarium_domain::workspace::WorkspaceId;
+        use octarium_logging::EmitOutcome;
+
+        let root = tempfile::tempdir().unwrap();
+        let guard = octarium_logging::start(
+            LoggingOptions::new()
+                .with_directory(root.path())
+                .unwrap()
+                .with_stderr(false),
+        )
+        .unwrap();
+        let logger = guard.logger();
+        let service = ServiceId {
+            backend: BackendId::parse("SECRET-backend").unwrap(),
+            epoch: 19,
+        };
+        let workspace = WorkspaceKey {
+            backend: service.backend.clone(),
+            workspace: WorkspaceId::parse("SECRET-workspace").unwrap(),
+        };
+        for epoch in [19, 19, 20] {
+            let service = ServiceId {
+                epoch,
+                ..service.clone()
+            };
+            let context = failure_context(&logger, Some(&service), Some(&workspace), 42);
+            let mut submitted = false;
+            for _ in 0..100 {
+                match emit_worker_failure(
+                    &logger,
+                    &context,
+                    "events",
+                    FailureCause::Observation(Some(ErrorCode::SynchronizationFailed)),
+                    Duration::from_millis(17),
+                ) {
+                    EmitOutcome::Submitted => {
+                        submitted = true;
+                        break;
+                    }
+                    EmitOutcome::NotAccepted => std::thread::sleep(Duration::from_millis(1)),
+                    other => panic!("failure boundary was filtered or invalid: {other:?}"),
+                }
+            }
+            assert!(submitted);
+        }
+        assert_eq!(logger.health().invalid_fields(), 0);
+        let directory = logger.directory().unwrap().to_owned();
+        assert!(guard.shutdown(Duration::from_secs(2)).is_completed());
+        let json = std::fs::read_to_string(directory.join("segment-00000001.jsonl")).unwrap();
+        let text = std::fs::read_to_string(directory.join("segment-00000001.log")).unwrap();
+        assert!(!json.contains("SECRET"));
+        assert!(!text.contains("SECRET"));
+        let records: Vec<serde_json::Value> = json
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| record["event"] == "client.worker.failed")
+            .collect();
+        assert_eq!(
+            records.len(),
+            3,
+            "terminal boundaries must not advisory-coalesce"
+        );
+        for record in &records {
+            assert_eq!(record["fields"]["scope"], "workspace");
+            assert_eq!(record["fields"]["cause"], "observation_failed");
+            assert_eq!(record["fields"]["error_code"], "synchronization_failed");
+            assert_eq!(record["fields"]["recovery"], "select_again");
+            assert_eq!(record["fields"]["duration_ms"], 17);
+            assert!(!record["context"].as_object().unwrap().is_empty());
+        }
+        assert_eq!(records[0]["context"], records[1]["context"]);
+        assert_ne!(
+            records[0]["context"], records[2]["context"],
+            "epoch scopes the refs"
+        );
     }
 
     fn test_logger() -> &'static Logger {

@@ -1,3 +1,5 @@
+use octarium_protocol::ChunkFrame;
+
 use super::*;
 
 fn event(revision: u64) -> SubscriptionFrame {
@@ -80,6 +82,47 @@ fn a_server_resync_discards_obsolete_queued_events() {
 }
 
 #[test]
+fn a_closed_subscription_cannot_be_revived_by_late_events_or_resync() {
+    let queue = SubscriptionQueue::new(1);
+    queue.push(SubscriptionFrame::Closed("connection ended".into()));
+    queue.push(event(2));
+    queue.push(SubscriptionFrame::Resync(WireResync {
+        subscription: 1,
+        revision: 3,
+        reason: "late barrier".into(),
+    }));
+    assert!(matches!(queue.pop(), Some(SubscriptionFrame::Closed(_))));
+    assert!(
+        queue.pop().is_none(),
+        "closure is terminal, including after dequeue"
+    );
+    queue.push(event(4));
+    assert!(queue.pop().is_none());
+}
+
+#[test]
+fn repeated_resync_barriers_stay_bounded_and_retain_the_newest_revision() {
+    let queue = SubscriptionQueue::new(1);
+    for revision in 1..=MAX_SUBSCRIPTION_EVENTS as u64 * 2 {
+        queue.push(SubscriptionFrame::Resync(WireResync {
+            subscription: 1,
+            revision,
+            reason: "new barrier".into(),
+        }));
+    }
+    match queue.pop() {
+        Some(SubscriptionFrame::Resync(resync)) => {
+            assert_eq!(resync.revision, MAX_SUBSCRIPTION_EVENTS as u64 * 2);
+        }
+        other => panic!("expected the newest barrier, got {other:?}"),
+    }
+    assert!(
+        queue.pop().is_none(),
+        "barriers must not grow without bound"
+    );
+}
+
+#[test]
 fn an_oversized_request_round_trips_through_chunk_frames() {
     let limits = octarium_protocol::Limits::default();
     let request = OperationRequest::new(
@@ -97,7 +140,7 @@ fn an_oversized_request_round_trips_through_chunk_frames() {
             octarium_protocol::decode_payload(&frame, &limits).expect("a chunk frame");
         assert_eq!(header.kind, FrameKind::Chunk);
         let chunk: octarium_protocol::ChunkFrame =
-            octarium_protocol::deserialize(payload).expect("a chunk payload");
+            octarium_protocol::decode_chunk(payload, &limits).expect("a chunk payload");
         assert_eq!(chunk.target, ChunkTarget::Request(request.id.clone()));
         if let Some(done) = assembler
             .push(chunk, std::time::Instant::now())
@@ -129,9 +172,7 @@ fn request_chunking_respects_a_smaller_negotiated_object_limit() {
     ));
 }
 
-#[test]
-fn send_without_wait_chunks_a_large_supported_request() {
-    let frames = Arc::new(Mutex::new(Vec::new()));
+fn test_client(writer: impl Transport + 'static) -> RemoteClient {
     let session = octarium_transport::Session {
         server: ServerIdentity {
             backend_id: "capture".to_owned(),
@@ -140,8 +181,9 @@ fn send_without_wait_chunks_a_large_supported_request() {
         limits: octarium_protocol::Limits::default(),
         wire_schema: octarium_wire::WIRE_SCHEMA_VERSION,
     };
-    let client = RemoteClient {
-        writer: Mutex::new(Box::new(CapturedFrames(frames.clone()))),
+    RemoteClient {
+        writer: Mutex::new(Box::new(writer)),
+        heartbeat: Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now()))),
         output_connector: None,
         output_sequence: Mutex::new(0),
         output_scopes: Arc::new(super::super::pty::output::OutputScopes::default()),
@@ -152,7 +194,15 @@ fn send_without_wait_chunks_a_large_supported_request() {
         closed: Arc::new(Mutex::new(None)),
         invalidation: Arc::new(Mutex::new(None)),
         subscriptions: Arc::new(Mutex::new(HashMap::new())),
-    };
+    }
+}
+
+mod control_turn;
+
+#[test]
+fn send_without_wait_chunks_a_large_supported_request() {
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let client = test_client(CapturedFrames(frames.clone()));
     let text = "x".repeat(1_100_000);
     client
         .send_without_wait(
@@ -171,7 +221,9 @@ fn send_without_wait_chunks_a_large_supported_request() {
             octarium_protocol::decode_payload(frame, &octarium_protocol::Limits::default())
                 .expect("a chunk frame");
         assert_eq!(header.kind, FrameKind::Chunk);
-        let chunk: ChunkFrame = deserialize(payload).expect("a chunk payload");
+        let chunk: ChunkFrame =
+            octarium_protocol::decode_chunk(payload, &octarium_protocol::Limits::default())
+                .expect("a chunk payload");
         assert!(matches!(chunk.target, ChunkTarget::Request(_)));
         if let Some(done) = assembler
             .push(chunk, Instant::now())
@@ -188,6 +240,150 @@ fn send_without_wait_chunks_a_large_supported_request() {
         request.arguments["text"].as_str().expect("the echoed text"),
         text
     );
+}
+
+struct PartialWriteFailure {
+    attempts: Arc<AtomicU64>,
+    shutdowns: Arc<AtomicU64>,
+}
+
+impl Transport for PartialWriteFailure {
+    fn send(&mut self, _frame: &[u8]) -> Result<(), TransportError> {
+        // A failed send may have written any prefix of this frame. It is not
+        // safe to send another request, even if the next send might succeed.
+        self.attempts.fetch_add(1, Ordering::Relaxed);
+        Err(TransportError::Timeout)
+    }
+
+    fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+        Err(TransportError::Closed)
+    }
+
+    fn shutdown(&mut self) -> Result<(), TransportError> {
+        self.shutdowns.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+fn assert_write_failure_is_terminal(wait: bool) {
+    let attempts = Arc::new(AtomicU64::new(0));
+    let shutdowns = Arc::new(AtomicU64::new(0));
+    let client = test_client(PartialWriteFailure {
+        attempts: attempts.clone(),
+        shutdowns: shutdowns.clone(),
+    });
+    let other = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
+    let (sender, receiver) = mpsc::channel();
+    client.pending.lock_or_recover().insert(other, sender);
+    let subscription = Arc::new(SubscriptionQueue::new(1));
+    client
+        .subscriptions
+        .lock_or_recover()
+        .insert(1, subscription.clone());
+    let result = if wait {
+        client
+            .call_value(octarium_wire::OPERATION_QUERY, serde_json::json!({}))
+            .map(|_| ())
+    } else {
+        client.send_without_wait(octarium_wire::OPERATION_QUERY, serde_json::json!({}))
+    };
+    assert!(matches!(
+        result,
+        Err(RemoteError::Transport(TransportError::Timeout))
+    ));
+    assert_eq!(
+        client
+            .invalidation()
+            .expect("write failure invalidates the lane")
+            .reason,
+        InvalidationReason::Transport
+    );
+    assert!(shutdowns.load(Ordering::Relaxed) > 0);
+    assert!(matches!(
+        receiver
+            .recv_timeout(Duration::from_millis(100))
+            .unwrap()
+            .outcome,
+        Outcome::Unknown { .. }
+    ));
+    assert!(matches!(
+        subscription.pop(),
+        Some(SubscriptionFrame::Closed(_))
+    ));
+    assert!(client.pending.lock_or_recover().is_empty());
+    assert!(matches!(
+        client.send_without_wait(octarium_wire::OPERATION_QUERY, serde_json::json!({})),
+        Err(RemoteError::Closed(_))
+    ));
+    assert_eq!(
+        attempts.load(Ordering::Relaxed),
+        1,
+        "never reuse the partially written lane"
+    );
+}
+
+#[test]
+fn a_failed_request_write_closes_the_lane_and_original_waiters() {
+    assert_write_failure_is_terminal(true);
+}
+
+#[test]
+fn a_failed_untracked_write_closes_the_lane_and_original_waiters() {
+    assert_write_failure_is_terminal(false);
+}
+
+#[test]
+fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled() {
+    use crate::ipc::pty::output::fixture::OutputFixture;
+    let client = test_client(CapturedFrames(Arc::new(Mutex::new(Vec::new()))));
+    let keys: Vec<_> = ["one", "two"]
+        .into_iter()
+        .map(|name| octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("capture").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse(name).unwrap(),
+        })
+        .collect();
+    for key in &keys {
+        client.output_scopes.acquired(key.clone());
+    }
+    let scopes: Vec<_> = keys
+        .iter()
+        .map(|key| client.output_scopes.scope(key))
+        .collect();
+    let fixtures = vec![
+        OutputFixture::new(&scopes[0]),
+        OutputFixture::new(&scopes[0]),
+        OutputFixture::new(&scopes[1]),
+    ];
+    let original = RequestId::new("capture", octarium_protocol::Epoch(1), 99);
+    let (sender, receiver) = mpsc::channel();
+    client.pending.lock_or_recover().insert(original, sender);
+    let receiver = Arc::new(Mutex::new(receiver));
+    let wakes = Arc::new(AtomicU64::new(0));
+    for fixture in &fixtures {
+        // Weak fixtures avoid making the wake itself retain its own inbox.
+        let checks: Vec<_> = fixtures.iter().map(OutputFixture::downgrade).collect();
+        let receiver = receiver.clone();
+        let wakes = wakes.clone();
+        fixture.wake(Arc::new(move || {
+            if wakes.fetch_add(1, Ordering::Relaxed) == 0 {
+                assert!(matches!(
+                    receiver
+                        .lock()
+                        .unwrap()
+                        .try_recv()
+                        .expect("pending Unknown before output wake")
+                        .outcome,
+                    Outcome::Unknown { .. }
+                ));
+            }
+            for check in &checks {
+                check.assert_revoked();
+            }
+        }));
+    }
+    client.disconnect("fixture failure");
+    assert_eq!(wakes.load(Ordering::Relaxed), 3);
 }
 
 #[test]
@@ -223,6 +419,29 @@ fn connection_failures_classify_into_typed_invalidation_reasons() {
         InvalidationReason::Transport
     );
     assert_eq!(InvalidationReason::StaleEpoch.as_str(), "stale-epoch");
+}
+
+#[test]
+fn a_followup_eof_does_not_replace_the_original_invalidation() {
+    let invalidation = Mutex::new(None);
+    let closed = Mutex::new(None);
+    let first = Invalidation {
+        reason: InvalidationReason::StaleEpoch,
+        error_code: Some(ErrorCode::StaleService),
+        detail: "epoch refused".into(),
+    };
+    record_invalidation(&invalidation, &closed, first.clone());
+    let observed = record_invalidation(
+        &invalidation,
+        &closed,
+        Invalidation {
+            reason: InvalidationReason::EndOfStream,
+            error_code: None,
+            detail: "followup EOF".into(),
+        },
+    );
+    assert_eq!(observed, first);
+    assert_eq!(*closed.lock().unwrap(), Some(first.detail));
 }
 
 #[test]

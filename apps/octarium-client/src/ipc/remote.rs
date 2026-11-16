@@ -16,9 +16,9 @@ use std::{
 
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{
-    CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkFrame, ChunkTarget, CodecError,
-    ErrorBody, FrameKind, Hello, OperationName, OperationRequest, OperationResult, Outcome,
-    RequestId, ServerIdentity, deserialize, encode, serialize, split,
+    CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkTarget, CodecError, ErrorBody,
+    FrameKind, Hello, OperationName, OperationRequest, OperationResult, Outcome, RequestId,
+    ServerIdentity, deserialize, encode, serialize, split_borrowed,
 };
 use octarium_sync::PoisonExt;
 use octarium_transport::{HandshakeError, Transport, TransportError};
@@ -47,9 +47,10 @@ const CONTROL_SEQUENCE_BASE: u64 = 1 << 40;
 /// Events buffered per subscription before the caller is told to resync.
 pub const MAX_SUBSCRIPTION_EVENTS: usize = 64;
 
+mod heartbeat;
 mod reader;
 mod subscription;
-
+pub use heartbeat::{LinkHealth, LinkHealthSnapshot};
 #[cfg(test)]
 use reader::invalidation_reason;
 use reader::reader_loop;
@@ -94,7 +95,64 @@ impl InvalidationReason {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Invalidation {
     pub reason: InvalidationReason,
+    /// Typed API cause when an observation or operation supplied one. Detail
+    /// remains presentation-only and must never be parsed or durably logged.
+    pub error_code: Option<ErrorCode>,
     pub detail: String,
+}
+
+/// First terminal cause wins, including when a later socket EOF is merely the
+/// consequence of an earlier epoch refusal or explicit disconnect.
+fn record_invalidation(
+    invalidation: &Mutex<Option<Invalidation>>,
+    closed: &Mutex<Option<String>>,
+    failure: Invalidation,
+) -> Invalidation {
+    let failure = invalidation
+        .lock_or_recover()
+        .get_or_insert(failure)
+        .clone();
+    closed
+        .lock_or_recover()
+        .get_or_insert_with(|| failure.detail.clone());
+    failure
+}
+
+/// Publish the terminal cause before waking any consumer. Both writer and
+/// reader failures use this path: adapters may not provide a shutdown wakeup,
+/// and pending originals must become Unknown even before the reader sees EOF.
+fn invalidate_lane(
+    pending: &Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>,
+    closed: &Mutex<Option<String>>,
+    invalidation: &Mutex<Option<Invalidation>>,
+    subscriptions: &Mutex<HashMap<u64, Arc<SubscriptionQueue>>>,
+    outputs: &super::pty::output::OutputScopes,
+    failure: Invalidation,
+) {
+    let failure = record_invalidation(invalidation, closed, failure);
+    // Serialize concurrent reader/writer terminal transitions until all inboxes
+    // are revoked and original receipts settled. No output callback runs while
+    // holding these locks, and no closed subscriber can pull stale PTY bytes.
+    let mut pending = pending.lock_or_recover();
+    let wakes = outputs.revoke_all_deferred(&failure.detail);
+    for (id, sender) in pending.drain() {
+        let _ = sender.send(OperationResult::new(
+            id,
+            Outcome::unknown(failure.detail.clone()),
+        ));
+    }
+    let queues: Vec<_> = subscriptions
+        .lock_or_recover()
+        .drain()
+        .map(|(_, queue)| queue)
+        .collect();
+    for queue in queues {
+        queue.push(SubscriptionFrame::Closed(failure.detail.clone()));
+    }
+    drop(pending);
+    for wake in wakes {
+        wake();
+    }
 }
 
 /// Why a remote client could not complete an exchange.
@@ -204,6 +262,7 @@ impl From<WireBackendError> for RemoteError {
 /// One live connection to a daemon, shared by every remote backend it serves.
 pub struct RemoteClient {
     writer: Mutex<Box<dyn Transport>>,
+    heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
     pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     pub(super) output_sequence: Mutex<u64>,
     pub(super) output_scopes: Arc<super::pty::output::OutputScopes>,
@@ -250,6 +309,8 @@ impl RemoteClient {
         let reader_subscriptions = subscriptions.clone();
         let output_scopes = Arc::new(super::pty::output::OutputScopes::default());
         let reader_outputs = output_scopes.clone();
+        let heartbeat = Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now())));
+        let reader_heartbeat = heartbeat.clone();
         thread::Builder::new()
             .name("octarium-client-reader".to_owned())
             .spawn(move || {
@@ -260,11 +321,13 @@ impl RemoteClient {
                     reader_invalidation,
                     reader_subscriptions,
                     reader_outputs,
+                    reader_heartbeat,
                 )
             })
             .map_err(|error| RemoteError::Closed(format!("starting the reader failed: {error}")))?;
         let client = Arc::new(Self {
             writer: Mutex::new(writer),
+            heartbeat,
             output_connector,
             output_sequence: Mutex::new(0),
             output_scopes,
@@ -276,6 +339,10 @@ impl RemoteClient {
             invalidation,
             subscriptions,
         });
+        if let Err(error) = heartbeat::spawn(&client) {
+            client.disconnect("heartbeat monitor could not start");
+            return Err(error);
+        }
         let bootstrap = (|| {
             let bootstrap: WireBootstrap =
                 client.call(OPERATION_BOOTSTRAP, serde_json::json!({}))?;
@@ -373,15 +440,10 @@ impl RemoteClient {
             self.pending.lock_or_recover().remove(&id);
             return Err(RemoteError::Closed(reason));
         }
-        let mut writer = self.writer.lock_or_recover();
-        for frame in frames {
-            if let Err(error) = writer.send(&frame) {
-                drop(writer);
-                self.pending.lock_or_recover().remove(&id);
-                return Err(RemoteError::Transport(error));
-            }
+        if let Err(error) = self.send_frames(frames) {
+            self.pending.lock_or_recover().remove(&id);
+            return Err(error);
         }
-        drop(writer);
         let result = match receiver.recv_timeout(CALL_TIMEOUT) {
             Ok(result) => result,
             Err(_) => {
@@ -397,7 +459,11 @@ impl RemoteClient {
                 "the daemon no longer serves this client epoch; reconnect and resnapshot: {}",
                 error.detail
             );
-            self.mark_invalidated(InvalidationReason::StaleEpoch, reason.clone());
+            self.mark_invalidated(
+                InvalidationReason::StaleEpoch,
+                Some(error.code),
+                reason.clone(),
+            );
             return Err(RemoteError::Closed(reason));
         }
         result
@@ -536,18 +602,63 @@ impl RemoteClient {
             arguments,
         };
         let frames = request_frames(&request, &self.session.limits)?;
+        self.send_frames(frames)
+    }
+
+    fn send_frames(&self, frames: Vec<Vec<u8>>) -> Result<(), RemoteError> {
+        // Keep business batch admission ordered. Only the single pending
+        // heartbeat may use a complete-frame boundary; another request cannot
+        // interleave its chunks by racing for this mutex.
         let mut writer = self.writer.lock_or_recover();
         for frame in frames {
-            writer.send(&frame).map_err(RemoteError::Transport)?;
+            if let Some(reason) = self.closed_reason() {
+                return Err(RemoteError::Closed(reason));
+            }
+            let sent = (|| {
+                self.send_pending_probe(writer.as_mut())
+                    .map_err(RemoteError::Transport)?;
+                // Ping IO can race the reader's terminal transition. Never
+                // start another business frame after that observed fence.
+                if let Some(reason) = self.closed_reason() {
+                    return Err(RemoteError::Closed(reason));
+                }
+                writer.send(&frame).map_err(RemoteError::Transport)
+            })();
+            match sent {
+                Err(RemoteError::Transport(error)) => {
+                    // Fence before releasing the writer, but run consumer
+                    // wakeups only after unlocking it: callbacks may reenter.
+                    self.record_write_failure();
+                    drop(writer);
+                    self.disconnect("request or heartbeat frame write failed");
+                    return Err(RemoteError::Transport(error));
+                }
+                Err(error) => return Err(error),
+                Ok(()) => {}
+            }
+            // Once the final frame has been sent, the original reply owns its
+            // outcome even if a following EOF has already fenced this lane.
         }
         Ok(())
+    }
+
+    fn record_write_failure(&self) {
+        record_invalidation(
+            &self.invalidation,
+            &self.closed,
+            Invalidation {
+                reason: InvalidationReason::Transport,
+                error_code: None,
+                detail: "request frame write failed".into(),
+            },
+        );
     }
 
     /// Fail closed after an uncertain resource registration or withdrawal.
     /// The daemon reclaims connection-owned interests on EOF; accepted business
     /// work is not cancelled or replayed.
     pub(crate) fn disconnect(&self, reason: &str) {
-        self.mark_invalidated(InvalidationReason::Transport, reason.to_owned());
+        self.mark_invalidated(InvalidationReason::Transport, None, reason.to_owned());
         let _ = self.writer.lock_or_recover().shutdown();
     }
 
@@ -560,20 +671,24 @@ impl RemoteClient {
         self.invalidation.lock_or_recover().clone()
     }
 
-    fn mark_closed(&self, reason: &str) {
-        let mut closed = self.closed.lock_or_recover();
-        if closed.is_none() {
-            *closed = Some(reason.to_owned());
-        }
-    }
-
-    fn mark_invalidated(&self, reason: InvalidationReason, detail: String) {
-        self.output_scopes.revoke_all(&detail);
-        self.mark_closed(&detail);
-        let mut invalidation = self.invalidation.lock_or_recover();
-        if invalidation.is_none() {
-            *invalidation = Some(Invalidation { reason, detail });
-        }
+    fn mark_invalidated(
+        &self,
+        reason: InvalidationReason,
+        error_code: Option<ErrorCode>,
+        detail: String,
+    ) {
+        invalidate_lane(
+            &self.pending,
+            &self.closed,
+            &self.invalidation,
+            &self.subscriptions,
+            &self.output_scopes,
+            Invalidation {
+                reason,
+                error_code,
+                detail,
+            },
+        );
     }
 
     /// Drop one observation lease without stopping daemon-owned execution.
@@ -628,24 +743,22 @@ fn request_frames(
                     limit: u64::from(limits.max_chunked_bytes),
                 });
             }
-            let chunks = split(
-                ChunkTarget::Request(request.id.clone()),
-                request.id.sequence,
-                &bytes,
-            )
-            .map_err(|error| match error {
-                octarium_protocol::ChunkError::Oversized { limit, .. } => {
-                    RemoteError::Oversized { limit }
-                }
-                other => {
-                    RemoteError::Unsupported(format!("the request could not be chunked: {other}"))
-                }
-            })?;
+            let target = ChunkTarget::Request(request.id.clone());
+            let chunks =
+                split_borrowed(&target, request.id.sequence, &bytes).map_err(
+                    |error| match error {
+                        octarium_protocol::ChunkError::Oversized { limit, .. } => {
+                            RemoteError::Oversized { limit }
+                        }
+                        other => RemoteError::Unsupported(format!(
+                            "the request could not be chunked: {other}"
+                        )),
+                    },
+                )?;
             chunks
                 .into_iter()
                 .map(|chunk| {
-                    encode(FrameKind::Chunk, ChannelId::CONTROL, &chunk, limits)
-                        .map_err(RemoteError::Protocol)
+                    octarium_protocol::encode_chunk(&chunk, limits).map_err(RemoteError::Protocol)
                 })
                 .collect()
         }

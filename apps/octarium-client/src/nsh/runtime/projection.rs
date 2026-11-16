@@ -52,20 +52,39 @@ impl Worker {
         changed
     }
 
-    pub(super) fn events(&mut self) -> Result<bool, String> {
+    pub(super) fn events(&mut self) -> Result<bool, Failure> {
         let Some(observation) = &mut self.observation else {
             return Ok(false);
         };
         let mut changed = observation.sessions.poll().needs_frame;
         let state = observation.sessions.workspace_observation();
         if state.released {
-            return Err("Workspace observation released. Select it again to reacquire.".into());
+            return Err(Failure::new(
+                crate::logging::FailureCause::Released,
+                "Workspace observation released. Select it again to reacquire.",
+            ));
         }
         if state.closed {
-            return Err(state
-                .error
-                .map(ToString::to_string)
-                .unwrap_or_else(|| "Workspace connection closed. Reconnect explicitly.".into()));
+            let cause = observation
+                .workspace
+                .invalidation()
+                .map(|failure| {
+                    if failure.reason == crate::InvalidationReason::ObservationFailed {
+                        crate::logging::FailureCause::Observation(failure.error_code)
+                    } else {
+                        crate::logging::FailureCause::Link(failure.reason, failure.error_code)
+                    }
+                })
+                .unwrap_or_else(|| {
+                    crate::logging::FailureCause::Observation(state.error.map(|error| error.code))
+                });
+            return Err(Failure::new(
+                cause,
+                state
+                    .error
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "Workspace connection closed. Reconnect explicitly.".into()),
+            ));
         }
         if state.refreshing {
             return Ok(changed);

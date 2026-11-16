@@ -12,7 +12,8 @@ use std::{
 
 use octarium_protocol::{
     ChannelId, ChunkTarget, Epoch, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
-    ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode, serialize, split,
+    ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode, encode_chunk, serialize,
+    split_borrowed,
 };
 use octarium_transport::{Transport, UnixTransport, accept_with};
 use octarium_wire::{WireBootstrap, WireCapabilities, WireServiceId};
@@ -122,17 +123,10 @@ impl ScriptedControl {
                 let bytes = serialize(&result).unwrap();
                 // Exercise normal transport reassembly for the oversized artifact.
                 if bytes.len() > 128 * 1024 {
-                    for chunk in split(ChunkTarget::Result(request.id), 1, &bytes).unwrap() {
-                        lane.send(
-                            &encode(
-                                FrameKind::Chunk,
-                                ChannelId::CONTROL,
-                                &chunk,
-                                &session.limits,
-                            )
-                            .unwrap(),
-                        )
-                        .unwrap();
+                    let target = ChunkTarget::Result(request.id);
+                    for chunk in split_borrowed(&target, 1, &bytes).unwrap() {
+                        lane.send(&encode_chunk(&chunk, &session.limits).unwrap())
+                            .unwrap();
                     }
                 } else {
                     lane.send(

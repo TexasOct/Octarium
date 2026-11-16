@@ -143,6 +143,7 @@ pub struct RemotePty {
     target: WirePtyTarget,
     mapped_cursor: u64,
     output: Option<output::OutputStream>,
+    input: output::InputWriter,
     scope: Arc<output::OutputScope>,
 }
 impl RemotePty {
@@ -228,6 +229,7 @@ impl RemotePty {
             service,
             target,
             mapped_cursor,
+            input: output.input_writer(),
             output: Some(output),
             scope,
         })
@@ -240,6 +242,7 @@ impl RemotePty {
             target: self.target.clone(),
             mapped_cursor: self.mapped_cursor,
             output: None,
+            input: self.input.clone(),
             scope: self.scope.clone(),
         }
     }
@@ -290,8 +293,8 @@ impl RemotePty {
         }
         Ok(output)
     }
-    /// An accepted write is queued once, not a guarantee that a child consumed
-    /// it. Do not replay input after an uncertain connection failure.
+    /// Wait for the original OS PTY write, not child consumption. This uses the
+    /// workspace-grant-bound binary lane and never replays an uncertain write.
     pub fn write(&self, bytes: &[u8]) -> Result<(), BackendError> {
         self.scope
             .check()
@@ -302,16 +305,7 @@ impl RemotePty {
                 "PTY writes require 1..=16384 bytes",
             ));
         }
-        self.client
-            .call(
-                OPERATION_PTY_WRITE,
-                serde_json::to_value(WirePtyWrite {
-                    target: self.target.clone(),
-                    bytes: bytes.to_vec(),
-                })
-                .map_err(encode)?,
-            )
-            .map_err(remote_failed)
+        self.input.write(bytes)
     }
     pub fn resize(&self, size: PtySize) -> Result<(), BackendError> {
         self.scope

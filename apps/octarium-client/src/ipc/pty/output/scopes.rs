@@ -41,14 +41,22 @@ impl OutputScope {
         Ok(())
     }
     pub(crate) fn revoke(&self, reason: &str) {
+        for wake in self.revoke_deferred(reason) {
+            wake();
+        }
+    }
+
+    fn revoke_deferred(&self, reason: &str) -> Vec<super::Wake> {
         let streams = {
             let mut scope = self.0.lock_or_recover();
             scope.revoked.get_or_insert_with(|| reason.to_owned());
             std::mem::take(&mut scope.streams)
         };
-        for stream in streams.into_iter().filter_map(|stream| stream.upgrade()) {
-            stream.revoke(reason.to_owned());
-        }
+        streams
+            .into_iter()
+            .filter_map(|stream| stream.upgrade())
+            .filter_map(|stream| stream.revoke_deferred(reason.to_owned()))
+            .collect()
     }
 }
 impl OutputScopes {
@@ -81,11 +89,23 @@ impl OutputScopes {
                 .filter_map(|(_, scope)| scope.upgrade())
                 .collect()
         };
-        for scope in victims {
-            scope.revoke(reason);
+        let wakes: Vec<_> = victims
+            .into_iter()
+            .flat_map(|scope| scope.revoke_deferred(reason))
+            .collect();
+        for wake in wakes {
+            wake();
         }
     }
     pub(crate) fn revoke_all(&self, reason: &str) {
+        for wake in self.revoke_all_deferred(reason) {
+            wake();
+        }
+    }
+
+    /// Revoke every inbox now; the caller owns notification ordering relative
+    /// to original outcomes and subscription closure.
+    pub(crate) fn revoke_all_deferred(&self, reason: &str) -> Vec<super::Wake> {
         let victims: Vec<_> = {
             let mut scopes = self.0.lock_or_recover();
             scopes.closed.get_or_insert_with(|| reason.to_owned());
@@ -97,8 +117,9 @@ impl OutputScopes {
             scopes.current.clear();
             victims
         };
-        for scope in victims {
-            scope.revoke(reason);
-        }
+        victims
+            .into_iter()
+            .flat_map(|scope| scope.revoke_deferred(reason))
+            .collect()
     }
 }

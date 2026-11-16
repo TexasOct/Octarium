@@ -273,6 +273,29 @@ fn unix_credit_blocks_at_parsed_window_and_preserves_exit_tail() {
 }
 
 #[test]
+fn unix_input_completion_is_independent_of_exhausted_output_credit() {
+    let fixture = Fixture::new();
+    let remote = fixture.terminal();
+    remote
+        .write(
+            b"stty -echo; dd if=/dev/zero bs=1024 count=600 2>/dev/null; printf '__SATURATED__'\n",
+        )
+        .unwrap();
+    let output = remote.output.as_ref().unwrap();
+    wait(|| output.shared.inbox.lock().unwrap().outstanding == OUTPUT_WINDOW_BYTES as usize);
+
+    // No parser acknowledgement: the output sender has no credit. Input must
+    // still receive its original OS-write receipt, not wait for a VT consumer.
+    remote.write(b"printf '__AFTER_CREDIT__'\n").unwrap();
+    assert_eq!(
+        output.shared.inbox.lock().unwrap().outstanding,
+        OUTPUT_WINDOW_BYTES as usize
+    );
+    pull_until(&remote, b"__AFTER_CREDIT__");
+    remote.close().unwrap();
+}
+
+#[test]
 fn unix_release_clears_queued_output_and_old_handles_stay_revoked_after_reacquire() {
     let fixture = Fixture::new();
     let opener = fixture.workspace.pty_opener();

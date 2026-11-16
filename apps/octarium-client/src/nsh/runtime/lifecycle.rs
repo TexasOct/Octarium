@@ -54,13 +54,11 @@ impl Connection {
                     terminal: worker_terminal,
                     terminals: worker_terminals,
                     editors: worker_editors,
-                    client_directory,
-                    profile,
+                    backend: BackendOwner::new(profile, client_directory),
                     actions: pending,
                     latest: mailbox,
                     request: current,
                     stop: stopping,
-                    control: None,
                     observation: None,
                     model: Model::connecting(1),
                     inbox,
@@ -156,10 +154,29 @@ impl Worker {
         self.retire_sessions();
     }
 
+    fn report_failure(&mut self, stage: &'static str, error: Failure, elapsed: Duration) {
+        // Capture the exact source before fail() withdraws and retires owners.
+        let service = self
+            .observation
+            .as_ref()
+            .map(|owner| &owner.service)
+            .or(self.model.service.as_ref())
+            .or(self.model.registry_service.as_ref());
+        crate::logging::worker_failed(
+            stage,
+            error.cause,
+            service,
+            self.model.selected.as_ref(),
+            self.model.request,
+            elapsed,
+        );
+        self.fail(error.detail);
+    }
+
     fn run(mut self) {
+        let started = Instant::now();
         if let Err(error) = self.connect(1) {
-            crate::logging::worker_failed("connect");
-            self.fail(error);
+            self.report_failure("connect", error, started.elapsed());
         }
         self.publish();
         let mut stopping_at = None;
@@ -195,21 +212,21 @@ impl Worker {
                 if let Some(action) = action {
                     // Draft owners and original observers outlive connection
                     // replacement. A disk error must not prevent reconnecting.
+                    let started = Instant::now();
                     let (stage, result) = match action {
                         Action::Connect(request) => ("connect", self.connect(request)),
                         Action::Select(request, key) => ("select", self.select(request, key)),
                     };
                     if let Err(error) = result {
-                        crate::logging::worker_failed(stage);
-                        self.fail(error);
+                        self.report_failure(stage, error, started.elapsed());
                     }
                     changed = true;
                 } else {
+                    let started = Instant::now();
                     match self.events() {
                         Ok(events_changed) => changed |= events_changed,
                         Err(error) => {
-                            crate::logging::worker_failed("events");
-                            self.fail(error);
+                            self.report_failure("events", error, started.elapsed());
                             changed = true;
                         }
                     }
@@ -263,6 +280,6 @@ impl Worker {
         self.session.withdraw();
         self.withdraw_sessions();
         self.retire_sessions();
-        self.control = None;
+        self.backend.disconnect();
     }
 }

@@ -14,8 +14,12 @@ use octarium_wire::*;
 
 use super::{PtyOutput, RemoteClient};
 
+mod input;
+pub(super) use input::InputWriter;
 mod scopes;
 pub(crate) use scopes::{OutputScope, OutputScopes};
+#[cfg(test)]
+pub(crate) mod fixture;
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 struct Inbox {
@@ -38,13 +42,20 @@ struct Shared {
     inbox: Mutex<Inbox>,
     credit: OutputSignal,
     cancel: Mutex<Box<dyn Transport>>,
+    input: input::InputFlow,
 }
 impl Shared {
     fn revoke(&self, error: String) {
+        if let Some(wake) = self.revoke_deferred(error) {
+            wake();
+        }
+    }
+
+    fn revoke_deferred(&self, error: String) -> Option<Wake> {
         let wake = {
             let mut inbox = self.inbox.lock_or_recover();
             if inbox.stopping {
-                return;
+                return None;
             }
             inbox.stopping = true;
             inbox.queue.clear();
@@ -53,11 +64,10 @@ impl Shared {
             inbox.error = Some(error);
             inbox.wake.clone()
         };
+        self.input.stop();
         self.credit.notify();
         let _ = self.cancel.lock_or_recover().shutdown();
-        if let Some(wake) = wake {
-            wake();
-        }
+        wake
     }
 }
 pub(super) struct OutputStream {
@@ -169,6 +179,7 @@ impl OutputStream {
             }),
             credit: OutputSignal::default(),
             cancel: Mutex::new(cancel.0.take().expect("output cancellation handle")),
+            input: input::InputFlow::new(grant.binary_input),
         });
         if let Err(error) = scope.register(&shared) {
             shared.revoke(error.clone());
@@ -192,6 +203,7 @@ impl OutputStream {
                                     inbox.clean_eof = true;
                                     inbox.wake.clone()
                                 };
+                                receive.input.stop();
                                 receive.credit.notify();
                                 if let Some(wake) = wake {
                                     wake();
@@ -202,6 +214,10 @@ impl OutputStream {
                         };
                         let message = OutputMessage::decode(&bytes)
                             .map_err(|_| "invalid PTY output frame")?;
+                        if let OutputMessage::InputResult { sequence, result } = message {
+                            receive.input.settle(sequence, result)?;
+                            continue;
+                        }
                         match &message {
                             OutputMessage::Data {
                                 generation: g,
@@ -340,8 +356,12 @@ impl OutputStream {
                         }
                         inbox.ack.take()
                     };
-                    if let Some((generation, next)) = ack {
-                        let result = OutputMessage::Consumed { generation, next }
+                    let ack =
+                        ack.map(|(generation, next)| OutputMessage::Consumed { generation, next });
+                    // Credit cannot wait behind a PTY write; input is separately
+                    // bounded to one original operation and shares no JSON RPC.
+                    for message in [ack, credit.input.take()].into_iter().flatten() {
+                        let result = message
                             .encode()
                             .map_err(|_| ())
                             .and_then(|frame| writer.send(&frame).map_err(|_| ()));
@@ -351,6 +371,10 @@ impl OutputStream {
                             // The reader still handles Error/revocation/reset.
                             if !credit.inbox.lock_or_recover().received_end {
                                 fail(&credit, "PTY output credit disconnected".into());
+                            } else {
+                                // Keep a sealed output tail, but never strand an
+                                // input receipt after its only writer has exited.
+                                credit.input.stop();
                             }
                             return;
                         }
@@ -366,6 +390,9 @@ impl OutputStream {
             ));
         }
         Ok(Self { shared })
+    }
+    pub(super) fn input_writer(&self) -> InputWriter {
+        InputWriter::new(self.shared.clone())
     }
     pub(super) fn set_wake(&self, wake: Wake) {
         {

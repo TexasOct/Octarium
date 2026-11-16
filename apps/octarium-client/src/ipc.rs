@@ -26,8 +26,9 @@ pub use files::RemoteFiles;
 pub use git::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
 pub use pty::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
 pub use remote::{
-    CALL_TIMEOUT, Invalidation, InvalidationReason, MAX_SUBSCRIPTION_EVENTS, RemoteClient,
-    RemoteError, RemoteSubscription, SubscriptionFrame, hello, hello_for_socket,
+    CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,
+    MAX_SUBSCRIPTION_EVENTS, RemoteClient, RemoteError, RemoteSubscription, SubscriptionFrame,
+    hello, hello_for_socket,
 };
 pub use workspace::{
     OwnerAdmissionToken, OwnerShutdownPoll, WorkspaceAcquirePoll, WorkspaceAcquireToken,

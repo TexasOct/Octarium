@@ -835,6 +835,9 @@ fn apply_event(
             workspace: released,
         } => {
             let released = released.to_api().map_err(|error| error.to_api())?;
+            snapshot
+                .sessions
+                .retain(|session| session.key.workspace != released);
             Ok(Some(BackendEvent::WorkspaceReleased(released)))
         }
         WireSubscriptionEventBody::SessionChanged { session } => {
@@ -848,6 +851,18 @@ fn apply_event(
                 None => snapshot.sessions.push(Arc::new(session.clone())),
             }
             Ok(Some(BackendEvent::SessionChanged(Arc::new(session))))
+        }
+        WireSubscriptionEventBody::SessionUpdated { update } => {
+            if update.base_revision != snapshot.cursor.revision {
+                return Ok(None);
+            }
+            let key = update.key.to_api().map_err(|error| error.to_api())?;
+            let Some(current) = snapshot.sessions.iter_mut().find(|row| row.key == key) else {
+                return Ok(None);
+            };
+            let next = Arc::new(update.apply(current).map_err(|error| error.to_api())?);
+            *current = next.clone();
+            Ok(Some(BackendEvent::SessionChanged(next)))
         }
         WireSubscriptionEventBody::SessionRemoved { session } => {
             let session = session.to_api().map_err(|error| error.to_api())?;
@@ -904,6 +919,10 @@ fn event_loop(
                 };
                 let applied = {
                     let mut snapshot = snapshot.lock_or_recover();
+                    // Filtered streams may skip revisions, but never replay or rewind.
+                    if cursor.revision <= snapshot.cursor.revision {
+                        continue;
+                    }
                     match apply_event(&mut snapshot, event.event) {
                         Ok(Some(event)) => {
                             snapshot.cursor = cursor.clone();
@@ -930,8 +949,18 @@ fn event_loop(
                 false,
             ),
             Some(SubscriptionFrame::Closed(reason)) => {
-                output_scope.revoke(&reason);
-                invalidate_observation(&observation_invalidation, &reason);
+                // Transport invalidation is published by the reader before
+                // closing this queue. Preserve its typed cause in the adapter.
+                if let Some(failure) = client.invalidation() {
+                    observation_invalidation
+                        .lock_or_recover()
+                        .get_or_insert(failure);
+                } else {
+                    invalidate_observation(
+                        &observation_invalidation,
+                        &BackendError::new(ErrorCode::Closed, &reason),
+                    );
+                }
                 let cursor = snapshot.lock_or_recover().cursor.clone();
                 let diagnostic = BackendEvent::Diagnostic {
                     resource: ResourceKey::Workspace(workspace_key.clone()),
@@ -941,8 +970,13 @@ fn event_loop(
             }
         };
         drop(subscription);
-        if notifications.is_err() {
+        if let Err(error) = &notifications {
+            invalidate_observation(&observation_invalidation, error);
             output_scope.revoke("workspace observation publication failed");
+        } else if closed {
+            // Revocation wakes consumers synchronously. Publish the cause and
+            // release the revision barrier before any callback can reenter.
+            output_scope.revoke("workspace observation closed");
         }
         if !publish_observation(notifications, &events, &observation_invalidation) {
             return;
@@ -965,14 +999,14 @@ fn publish_observation(
             true
         }
         Err(error) => {
-            invalidate_observation(invalidation, &error.to_string());
+            invalidate_observation(invalidation, &error);
             let _ = events.close();
             false
         }
     }
 }
 
-fn invalidate_observation(invalidation: &Mutex<Option<Invalidation>>, detail: &str) {
+fn invalidate_observation(invalidation: &Mutex<Option<Invalidation>>, error: &BackendError) {
     // Publish the workspace-local failure BEFORE waking subscribers. Keep the
     // transport and original request outcomes alive; replacement acquires the
     // exact workspace without replaying any business mutation.
@@ -980,7 +1014,8 @@ fn invalidate_observation(invalidation: &Mutex<Option<Invalidation>>, detail: &s
         .lock_or_recover()
         .get_or_insert_with(|| Invalidation {
             reason: InvalidationReason::ObservationFailed,
-            detail: format!("workspace observation failed: {detail}"),
+            error_code: Some(error.code),
+            detail: format!("workspace observation failed: {error}"),
         });
 }
 
@@ -1026,10 +1061,26 @@ fn refresh_snapshot_locked(
         WireSubscribeResult::Failed { error } => return Err(error.to_api()),
     };
     let mut snapshot = snapshot.lock_or_recover();
+    validate_fresh_snapshot(&snapshot, &fresh)?;
     let cursor = fresh.cursor.clone();
     *snapshot = fresh;
     *subscription = Some(fresh_subscription);
     events.require_resync_deferred(cursor)
+}
+
+fn validate_fresh_snapshot(
+    before: &BackendSnapshot,
+    fresh: &BackendSnapshot,
+) -> Result<(), BackendError> {
+    if fresh.cursor.service != before.cursor.service
+        || fresh.cursor.revision < before.cursor.revision
+    {
+        return Err(BackendError::new(
+            ErrorCode::Closed,
+            "resubscription changed service identity or rewound its cursor",
+        ));
+    }
+    Ok(())
 }
 
 /// The adapter publishes every resource through one revisioned subscription;
@@ -1108,6 +1159,9 @@ pub(crate) fn remote_failed(error: RemoteError) -> BackendError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod discovery;
+    mod observation;
+    mod session_updates;
 
     #[test]
     fn failed_observation_is_invalidated_before_closed_subscribers_wake() {
@@ -1154,15 +1208,10 @@ mod tests {
             reader.try_poll().unwrap(),
             SubscriptionPoll::Closed
         ));
-        assert!(
-            invalidation
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .detail
-                .contains("refresh failed")
-        );
+        let failure = invalidation.lock().unwrap().clone().unwrap();
+        assert_eq!(failure.reason, InvalidationReason::ObservationFailed);
+        assert_eq!(failure.error_code, Some(ErrorCode::SynchronizationFailed));
+        assert!(failure.detail.contains("refresh failed"));
     }
 
     #[test]

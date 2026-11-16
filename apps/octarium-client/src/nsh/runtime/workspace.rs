@@ -54,12 +54,11 @@ impl crate::nsh::selection::WorkspaceSelectionPort for Connection {
 }
 
 impl Observation {
-    pub(super) fn subscribe(workspace: RemoteWorkspace) -> Result<Self, String> {
+    pub(super) fn subscribe(workspace: RemoteWorkspace) -> Result<Self, Failure> {
         let backend = workspace.backend();
         let service = backend.identity();
         let sessions =
-            SessionController::observe_workspace(backend.clone(), workspace.key().clone(), None)
-                .map_err(|error| error.to_string())?;
+            SessionController::observe_workspace(backend.clone(), workspace.key().clone(), None)?;
         if let Some(snapshot) = sessions.workspace_observation().snapshot {
             validate_snapshot(snapshot, &service, workspace.key())?;
         }
@@ -78,7 +77,7 @@ impl Observation {
 }
 
 impl Worker {
-    pub(super) fn connect(&mut self, request: u64) -> Result<(), String> {
+    pub(super) fn connect(&mut self, request: u64) -> Result<(), Failure> {
         // Reconnection revokes preparation authority, not original request custody.
         self.close_workspaces.clear();
         self.terminals
@@ -95,21 +94,10 @@ impl Worker {
         if self.retired_sessions.len() >= 32 {
             return Err("Original permission observers are retained; reconnect deferred until receipt custody can be transferred.".into());
         }
-        self.control = None;
+        self.backend.disconnect();
         self.model = Model::connecting(request);
         self.publish();
-        let control = ClientControl::connect_profile(
-            self.profile.clone(),
-            "octarium-ui",
-            env!("CARGO_PKG_VERSION"),
-        )
-        .map_err(|error| error.to_string())?;
-        let registry = control
-            .registry_snapshot()
-            .map_err(|error| error.to_string())?;
-        let registry_service = control
-            .daemon_service_id()
-            .map_err(|error| error.to_string())?;
+        let (registry, registry_service) = self.backend.connect()?;
         self.model.registry(&registry_service.backend, &registry);
         self.model.registry_service = Some(registry_service);
         self.model.registry_request = Some(request);
@@ -119,12 +107,11 @@ impl Worker {
         } else {
             Status::SelectWorkspace
         };
-        self.control = Some(control);
         crate::logging::worker_ready();
         Ok(())
     }
 
-    pub(super) fn select(&mut self, request: u64, key: WorkspaceKey) -> Result<(), String> {
+    pub(super) fn select(&mut self, request: u64, key: WorkspaceKey) -> Result<(), Failure> {
         // A same-workspace reacquisition cannot rebind a parked close intent.
         self.retire_close_workspace(&key);
         self.withdraw_files();
@@ -150,18 +137,18 @@ impl Worker {
         self.model.error = None;
         self.model.status = Status::OpeningWorkspace;
         self.publish();
-        let control = self.control.as_ref().ok_or("Connect to the daemon first")?;
-        let remote = control
-            .open_workspace_key(key)
-            .map_err(|error| error.to_string())?;
-        let expected_daemon = control
-            .daemon_service_id()
-            .map_err(|error| error.to_string())?;
-        let workspace_lane_daemon = remote
-            .daemon_service_id()
-            .map_err(|error| error.to_string())?;
+        let control = self.backend.control()?;
+        let remote = control.open_workspace_key(key)?;
+        let expected_daemon = control.daemon_service_id()?;
+        let workspace_lane_daemon = remote.daemon_service_id()?;
         if workspace_lane_daemon != expected_daemon {
-            return Err("Daemon service changed. Reconnect explicitly.".into());
+            return Err(Failure::new(
+                crate::logging::FailureCause::Link(
+                    crate::InvalidationReason::StaleEpoch,
+                    Some(octarium_api::ErrorCode::StaleService),
+                ),
+                "Daemon service changed. Reconnect explicitly.",
+            ));
         }
         // The acquired workspace owns a distinct service epoch. Its full
         // identity is validated against its own snapshot, not the daemon's
@@ -242,7 +229,7 @@ impl Worker {
                 // Reuse the detached client's actual namespace and generation.
                 let store = crate::preferences::open_remote_preferences(
                     control,
-                    &self.client_directory,
+                    self.backend.client_directory(),
                     scope.workspace.backend.clone(),
                 )?;
                 let drafts = store.file_drafts(octarium_store::persistence::DraftScope::new(
@@ -351,8 +338,7 @@ impl Worker {
         // A failed selection must leave their exact previous owner retained.
         self.session = observation
             .sessions
-            .inherit_custody(&mut self.retired_sessions, &mut self.draft_factory)
-            .map_err(|error| error.to_string())?;
+            .inherit_custody(&mut self.retired_sessions, &mut self.draft_factory)?;
         // Attach only after every fallible acquisition and the atomic custody
         // move. Refusal remains queue feedback, not a failed ownership transfer.
         self.session
@@ -387,7 +373,7 @@ impl Worker {
     /// Validate with the daemon, register the project, then its first
     /// workspace named after it. The daemon owns every store write.
     fn add_project(&mut self, root: &std::path::Path) -> Result<String, String> {
-        let control = self.control.as_ref().ok_or("Connect to the daemon first")?;
+        let control = self.backend.control()?;
         let validated = control
             .validate_project(root)
             .map_err(|error| error.to_string())?;

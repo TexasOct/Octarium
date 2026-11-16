@@ -1,6 +1,9 @@
 //! Reader dispatch, stream demultiplexing and lane invalidation.
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 fn deliver_result(
     result: OperationResult,
     pending: &Arc<Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>>,
@@ -56,6 +59,15 @@ pub(super) fn invalidation_reason(error: &ConnectionError) -> InvalidationReason
     }
 }
 
+fn malformed_payload(kind: FrameKind) -> Invalidation {
+    Invalidation {
+        reason: InvalidationReason::Protocol,
+        error_code: Some(ErrorCode::SynchronizationFailed),
+        // Never include rejected payload bytes or decoder text here.
+        detail: format!("the daemon sent an unreadable {kind:?} payload"),
+    }
+}
+
 pub(super) fn reader_loop(
     mut connection: Connection,
     pending: Arc<Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>>,
@@ -63,10 +75,11 @@ pub(super) fn reader_loop(
     invalidation: Arc<Mutex<Option<Invalidation>>>,
     subscriptions: Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
     outputs: Arc<super::super::pty::output::OutputScopes>,
+    heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
 ) {
     let mut chunks =
         ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, connection.limits());
-    loop {
+    let failure = loop {
         for target in chunks.expire(Instant::now()) {
             fail_chunked_target(
                 &target,
@@ -78,69 +91,96 @@ pub(super) fn reader_loop(
         match connection.receive_timeout(Duration::from_millis(200)) {
             Ok((header, payload)) => match header.kind {
                 FrameKind::Result => match deserialize::<OperationResult>(&payload) {
-                    Ok(result) => deliver_result(result, &pending),
-                    Err(error) => eprintln!("discarding an unreadable result: {error}"),
-                },
-                FrameKind::Chunk => match deserialize::<ChunkFrame>(&payload) {
-                    Ok(frame) => {
-                        let target = frame.target.clone();
-                        match chunks.push(frame, Instant::now()) {
-                            Ok(Some(done)) => match done.target {
-                                ChunkTarget::Result(_) => {
-                                    match deserialize::<OperationResult>(&done.bytes) {
-                                        Ok(result) => deliver_result(result, &pending),
-                                        Err(error) => fail_chunked_target(
-                                            &done.target,
-                                            format!("chunked result could not be decoded: {error}"),
-                                            &pending,
-                                            &subscriptions,
-                                        ),
-                                    }
-                                }
-                                ChunkTarget::Request(id) => {
-                                    eprintln!(
-                                        "discarding an unsolicited request upload {}",
-                                        id.sequence
-                                    );
-                                }
-                                ChunkTarget::Event(_) => {
-                                    match deserialize::<WireSubscriptionEvent>(&done.bytes) {
-                                        Ok(event) => deliver_event(event, &subscriptions),
-                                        Err(error) => fail_chunked_target(
-                                            &done.target,
-                                            format!("chunked event could not be decoded: {error}"),
-                                            &pending,
-                                            &subscriptions,
-                                        ),
-                                    }
-                                }
-                            },
-                            Ok(None) => {}
-                            Err(error) => fail_chunked_target(
-                                &target,
-                                format!("chunked object was rejected: {error}"),
-                                &pending,
-                                &subscriptions,
-                            ),
-                        }
+                    Ok(result) => {
+                        heartbeat.lock_or_recover().received(Instant::now());
+                        deliver_result(result, &pending);
                     }
-                    Err(error) => eprintln!("discarding an unreadable chunk: {error}"),
+                    Err(_) => break malformed_payload(FrameKind::Result),
                 },
+                FrameKind::Chunk => {
+                    match octarium_protocol::decode_chunk(&payload, connection.limits()) {
+                        Ok(frame) => {
+                            let target = frame.target.clone();
+                            match chunks.push(frame, Instant::now()) {
+                                Ok(Some(done)) => match done.target {
+                                    ChunkTarget::Result(_) => {
+                                        match deserialize::<OperationResult>(&done.bytes) {
+                                            Ok(result) => {
+                                                heartbeat
+                                                    .lock_or_recover()
+                                                    .received(Instant::now());
+                                                deliver_result(result, &pending);
+                                            }
+                                            Err(error) => fail_chunked_target(
+                                                &done.target,
+                                                format!(
+                                                    "chunked result could not be decoded: {error}"
+                                                ),
+                                                &pending,
+                                                &subscriptions,
+                                            ),
+                                        }
+                                    }
+                                    ChunkTarget::Request(id) => {
+                                        eprintln!(
+                                            "discarding an unsolicited request upload {}",
+                                            id.sequence
+                                        );
+                                    }
+                                    ChunkTarget::Event(_) => {
+                                        match deserialize::<WireSubscriptionEvent>(&done.bytes) {
+                                            Ok(event) => {
+                                                heartbeat
+                                                    .lock_or_recover()
+                                                    .received(Instant::now());
+                                                deliver_event(event, &subscriptions);
+                                            }
+                                            Err(error) => fail_chunked_target(
+                                                &done.target,
+                                                format!(
+                                                    "chunked event could not be decoded: {error}"
+                                                ),
+                                                &pending,
+                                                &subscriptions,
+                                            ),
+                                        }
+                                    }
+                                },
+                                Ok(None) => {
+                                    heartbeat.lock_or_recover().received(Instant::now());
+                                }
+                                Err(error) => fail_chunked_target(
+                                    &target,
+                                    format!("chunked object was rejected: {error}"),
+                                    &pending,
+                                    &subscriptions,
+                                ),
+                            }
+                        }
+                        Err(_) => break malformed_payload(FrameKind::Chunk),
+                    }
+                }
                 FrameKind::Event => match deserialize::<WireSubscriptionEvent>(&payload) {
-                    Ok(event) => deliver_event(event, &subscriptions),
-                    Err(error) => eprintln!("discarding an unreadable event: {error}"),
+                    Ok(event) => {
+                        heartbeat.lock_or_recover().received(Instant::now());
+                        deliver_event(event, &subscriptions);
+                    }
+                    Err(_) => break malformed_payload(FrameKind::Event),
                 },
                 FrameKind::Resync => match deserialize::<WireResync>(&payload) {
                     Ok(resync) => {
+                        heartbeat.lock_or_recover().received(Instant::now());
                         if let Some(queue) =
                             subscriptions.lock_or_recover().get(&resync.subscription)
                         {
                             queue.push(SubscriptionFrame::Resync(resync));
                         }
                     }
-                    Err(error) => eprintln!("discarding an unreadable resync: {error}"),
+                    Err(_) => break malformed_payload(FrameKind::Resync),
                 },
-                FrameKind::Pong => {}
+                FrameKind::Pong => {
+                    heartbeat.lock_or_recover().pong(&payload, Instant::now());
+                }
                 FrameKind::Snapshot => {
                     // Subscription snapshots arrive inside the subscribe reply.
                 }
@@ -150,28 +190,21 @@ pub(super) fn reader_loop(
                 continue;
             }
             Err(error) => {
-                let reason = format!("the daemon connection ended: {error}");
-                let invalidated = invalidation_reason(&error);
-                outputs.revoke_all(&reason);
-                *closed.lock_or_recover() = Some(reason.clone());
-                *invalidation.lock_or_recover() = Some(Invalidation {
-                    reason: invalidated,
-                    detail: reason.clone(),
-                });
-                let waiters: Vec<_> = pending.lock_or_recover().drain().collect();
-                for (id, sender) in waiters {
-                    let _ = sender.send(OperationResult::new(id, Outcome::unknown(reason.clone())));
-                }
-                let queues: Vec<_> = subscriptions
-                    .lock_or_recover()
-                    .drain()
-                    .map(|(_, queue)| queue)
-                    .collect();
-                for queue in queues {
-                    queue.push(SubscriptionFrame::Closed(reason.clone()));
-                }
-                return;
+                break Invalidation {
+                    reason: invalidation_reason(&error),
+                    error_code: None,
+                    detail: format!("the daemon connection ended: {error}"),
+                };
             }
         }
-    }
+    };
+    invalidate_lane(
+        &pending,
+        &closed,
+        &invalidation,
+        &subscriptions,
+        &outputs,
+        failure,
+    );
+    let _ = connection.shutdown();
 }

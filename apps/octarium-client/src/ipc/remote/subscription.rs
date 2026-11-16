@@ -13,6 +13,7 @@ struct SubscriptionQueueState {
     frames: VecDeque<SubscriptionFrame>,
     last_event_revision: u64,
     resync_barrier: Option<u64>,
+    closed: bool,
 }
 
 pub(super) struct SubscriptionQueue {
@@ -28,12 +29,16 @@ impl SubscriptionQueue {
                 frames: VecDeque::new(),
                 last_event_revision: 0,
                 resync_barrier: None,
+                closed: false,
             }),
         }
     }
 
     pub(super) fn push(&self, frame: SubscriptionFrame) {
         let mut state = self.state.lock_or_recover();
+        if state.closed {
+            return;
+        }
         match frame {
             SubscriptionFrame::Event(event) => {
                 state.last_event_revision = state.last_event_revision.max(event.revision);
@@ -64,14 +69,18 @@ impl SubscriptionQueue {
             }
             SubscriptionFrame::Resync(resync) => {
                 state.last_event_revision = state.last_event_revision.max(resync.revision);
-                state.resync_barrier = Some(resync.revision);
-                state.frames.retain(|frame| match frame {
-                    SubscriptionFrame::Event(event) => event.revision > resync.revision,
-                    SubscriptionFrame::Resync(_) | SubscriptionFrame::Closed(_) => true,
-                });
-                state.frames.push_back(SubscriptionFrame::Resync(resync));
+                // Coalesce barriers rather than allowing repeated Resync frames
+                // to grow the supposedly bounded queue. The newest snapshot
+                // covers all earlier revisions, including queued events.
+                let revision = state.last_event_revision;
+                state.resync_barrier = Some(revision);
+                state.frames.clear();
+                state
+                    .frames
+                    .push_back(SubscriptionFrame::Resync(WireResync { revision, ..resync }));
             }
             SubscriptionFrame::Closed(reason) => {
+                state.closed = true;
                 state.frames.clear();
                 state.resync_barrier = None;
                 state.frames.push_back(SubscriptionFrame::Closed(reason));

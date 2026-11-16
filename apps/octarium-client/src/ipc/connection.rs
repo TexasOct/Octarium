@@ -103,6 +103,12 @@ impl Connection {
         self.transport.try_clone()
     }
 
+    /// Stop a rejected lane, including its cloned writer. Accepted daemon
+    /// execution is independent of this observation transport.
+    pub(crate) fn shutdown(&mut self) -> Result<(), TransportError> {
+        self.transport.shutdown()
+    }
+
     /// Send one typed payload under the negotiated limit for `channel`.
     pub fn send<T: Serialize>(
         &mut self,
