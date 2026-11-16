@@ -7,7 +7,15 @@ use std::sync::{
 
 use octarium_api::{BackendError, ErrorCode, WorkspaceKey, git::*};
 use octarium_sync::PoisonExt;
-use octarium_wire::*;
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    error::WireBackendError,
+    git::{
+        OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN, WireGitJob, WireGitOperation,
+        WireGitResult,
+    },
+    ids::WireWorkspaceKey,
+};
 
 use super::{RemoteClient, backend::remote_failed};
 

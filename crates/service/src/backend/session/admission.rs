@@ -1,0 +1,489 @@
+//! Session admission: dormant retention, creation, opening and publication.
+//!
+//! Retaining a session validates its identity, admits its saved source through the agent catalog
+//! and inserts the resource and opening state that every later command observes.
+
+use std::path::PathBuf;
+
+use octarium_agent_protocol::RecordedSelection;
+use octarium_api::{
+    BackendError, ErrorCode,
+    commands::CommandResult,
+    events::BackendEvent,
+    identity::{SessionKey, WorkspaceKey},
+};
+
+use super::AgentAdmission;
+use crate::{
+    backend::LocalBackendWorker,
+    domain::{RuntimeState, SessionId, SessionSummary},
+    sessions::{resource::SessionResource, service::RuntimeAdapter},
+};
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    /// True when the session is retained by this backend.
+    pub(in crate::backend) fn is_open(&self, id: &SessionId) -> bool {
+        self.state.sessions.contains(id)
+    }
+
+    /// Builds the dormant summary for a session identity. Opening reads history
+    /// and catalogs without starting Pi.
+    fn dormant_summary(&self, key: &SessionKey) -> Result<SessionSummary, BackendError> {
+        if let Some(summary) = self.state.services.catalog.sessions.get(&key.session) {
+            return Ok(summary.clone());
+        }
+        Ok(SessionSummary {
+            id: key.session.clone(),
+            session_file: None,
+            workspace_root: self.workspace_root(&key.workspace)?,
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Dormant,
+            unread_activity: false,
+        })
+    }
+
+    /// Registers a dormant session in both the retained resource map and the
+    /// runtime service, and records it in the backend catalog. Idempotent: a
+    /// session that is already open keeps its prior execution state.
+    fn retain_session(&mut self, key: &SessionKey) -> Result<bool, BackendError> {
+        let already = self.state.sessions.contains(&key.session);
+        if already {
+            return Ok(false);
+        }
+        self.ensure_opening_workspace(&key.workspace)?;
+        let summary = self.dormant_summary(key)?;
+        self.retain_session_summary(key, summary)
+    }
+
+    fn retain_session_summary(
+        &mut self,
+        key: &SessionKey,
+        summary: SessionSummary,
+    ) -> Result<bool, BackendError> {
+        self.retain_session_initialized(
+            key,
+            summary,
+            Default::default(),
+            true,
+            AgentAdmission::Bind,
+        )
+    }
+
+    fn retain_session_initialized(
+        &mut self,
+        key: &SessionKey,
+        mut summary: SessionSummary,
+        initial: octarium_api::commands::SessionInitialState,
+        use_discovered: bool,
+        admission: AgentAdmission,
+    ) -> Result<bool, BackendError> {
+        if summary.name.is_none() {
+            summary.name = initial.name;
+        }
+        let mut resource = SessionResource::new(summary.clone())
+            .with_logger(self.state.services.runtime.logger().cloned());
+        if let Some(logger) = self.state.services.runtime.logger() {
+            resource = resource.with_session_identity(&crate::instrumentation::service_context(
+                logger,
+                &self.inner.identity.service,
+                Some(&key.workspace),
+                Some(&key.session.0),
+            ));
+        }
+        if initial.model.is_some() || initial.thinking.is_some() {
+            resource.settings.local = Some(octarium_agent_protocol::SessionSelection {
+                settings: None,
+                session_id: key.session.0.clone(),
+                model: initial
+                    .model
+                    .map(|model| octarium_agent_protocol::AvailableModel {
+                        provider: model.identity.provider,
+                        id: model.identity.id,
+                        name: model.name,
+                        reasoning: model.reasoning,
+                        metadata: Default::default(),
+                    }),
+                thinking_level: initial.thinking.map(|level| level.0.into()),
+                is_streaming: None,
+                is_compacting: None,
+                session_name: None,
+                session_file: None,
+            });
+            resource.settings.local_explicit = true;
+        }
+        let discovered = self
+            .state
+            .sessions
+            .opening
+            .discovered
+            .get(&key.session)
+            .filter(|saved| {
+                use_discovered
+                    || summary
+                        .session_file
+                        .as_ref()
+                        .is_some_and(|path| saved.native.as_file() == Some(path.as_path()))
+            })
+            .cloned();
+        let discovered_agent = discovered
+            .as_ref()
+            .and_then(|saved| saved.binding.as_ref())
+            .map(|binding| binding.agent.as_str());
+        if initial
+            .agent
+            .as_deref()
+            .is_some_and(|requested| discovered_agent.is_some_and(|agent| agent != requested))
+        {
+            return Err(crate::backend::lifecycle::session_error(
+                key,
+                ErrorCode::Rejected,
+                "session agent cannot be changed",
+            ));
+        }
+        let (agent, catalog) = self
+            .state
+            .services
+            .runtime
+            .opening_catalog(&key.session, initial.agent.as_deref().or(discovered_agent))?;
+        let native = discovered
+            .as_ref()
+            .map(|saved| saved.native.clone())
+            .or_else(|| {
+                summary
+                    .session_file
+                    .as_ref()
+                    .and_then(|path| catalog.native_ref(&summary.workspace_root, path))
+            })
+            .or_else(|| {
+                use_discovered
+                    .then(|| {
+                        self.state
+                            .sessions
+                            .opening
+                            .native
+                            .get(&key.session)
+                            .cloned()
+                    })
+                    .flatten()
+            });
+        if native.is_none() && summary.session_file.is_some() {
+            return Err(crate::backend::lifecycle::session_error(
+                key,
+                ErrorCode::Unsupported,
+                "saved file locator is unsupported by this agent",
+            ));
+        }
+        if let Some(confirmed) = self
+            .state
+            .services
+            .runtime
+            .agent_catalog()
+            .confirmed_identity(&key.session)
+            && native
+                .as_ref()
+                .is_some_and(|native| native != &confirmed.locator)
+        {
+            return Err(crate::backend::lifecycle::session_error(
+                key,
+                ErrorCode::Rejected,
+                "saved source differs from confirmed native binding",
+            ));
+        }
+        if let Some(saved) = discovered {
+            // Claim exactly this retained identity, before routing/resource/worker
+            // publication. The registry refuses aliases and capacity atomically.
+            self.state
+                .services
+                .runtime
+                .agent_catalog()
+                .admit_sessions(vec![saved])
+                .map_err(|error| {
+                    crate::backend::lifecycle::session_error(
+                        key,
+                        ErrorCode::WriteFailed,
+                        error.to_string(),
+                    )
+                })?;
+        }
+        match admission {
+            AgentAdmission::Bind => self
+                .state
+                .services
+                .runtime
+                .bind_selected_agent(&key.session, agent.as_deref())?,
+            AgentAdmission::BindAndSelectProject => {
+                let agent = agent.as_deref().ok_or_else(|| {
+                    crate::backend::lifecycle::session_error(
+                        key,
+                        ErrorCode::InvalidInput,
+                        "project agent selection is required",
+                    )
+                })?;
+                self.state
+                    .services
+                    .runtime
+                    .bind_new_with_project_agent(&key.session, agent)?;
+            }
+        }
+        if let Some(native) = &native {
+            self.state
+                .sessions
+                .opening
+                .native
+                .insert(key.session.clone(), native.clone());
+        } else {
+            self.state.sessions.opening.native.remove(&key.session);
+        }
+        self.state.services.runtime.open_with_native(
+            key.workspace.clone(),
+            summary.clone(),
+            native,
+        );
+        self.state.sessions.insert(key.session.clone(), resource);
+        self.state
+            .interaction
+            .extensions
+            .pending
+            .remove(&key.session);
+        self.state.interaction.editor_text.invalidate(&key.session);
+        self.state.services.catalog.merge_discovered([summary]);
+        self.register_opening(key);
+        self.publish_session(&key.session)?;
+        Ok(true)
+    }
+
+    /// Publishes a fresh projected snapshot of one retained session.
+    pub(in crate::backend) fn publish_session(
+        &mut self,
+        id: &SessionId,
+    ) -> Result<(), BackendError> {
+        self.reconcile_session_editor_text(id);
+        let key = SessionKey {
+            workspace: self.state.services.workspace.clone(),
+            session: id.clone(),
+        };
+        let Some(resource) = self.state.sessions.get(id) else {
+            return Ok(());
+        };
+        let mut snapshot = crate::backend::session_snapshot(
+            resource,
+            &key,
+            &self.inner.identity.service,
+            self.state.sessions.opening.snapshot(id),
+            self.extension_version(id),
+            self.state.interaction.editor_text.snapshot(id),
+            !self.session_preparations(&key).is_empty(),
+        );
+        snapshot.queue = self.projected_queue(&key);
+        snapshot.input_capabilities = self.input_capabilities(id);
+        self.decorate_agent_settings(id, &mut snapshot.settings);
+        let snapshot = std::sync::Arc::new(snapshot);
+        self.inner.hub.publish(|state| {
+            match state
+                .sessions
+                .iter_mut()
+                .find(|existing| existing.key.session == *id)
+            {
+                Some(slot) => *slot = snapshot.clone(),
+                None => state.sessions.push(snapshot.clone()),
+            }
+            BackendEvent::SessionChanged(snapshot.clone())
+        })?;
+        Ok(())
+    }
+
+    // ---- Command arms -----------------------------------------------------
+
+    pub(in crate::backend) fn create_session(
+        &mut self,
+        workspace: WorkspaceKey,
+    ) -> Result<CommandResult, BackendError> {
+        self.create_session_initialized(workspace, Default::default())
+    }
+
+    pub(in crate::backend) fn create_session_initialized(
+        &mut self,
+        workspace: WorkspaceKey,
+        initial: octarium_api::commands::SessionInitialState,
+    ) -> Result<CommandResult, BackendError> {
+        self.create_session_with_admission(workspace, initial, AgentAdmission::Bind)
+    }
+
+    pub(in crate::backend) fn create_session_with_project_agent(
+        &mut self,
+        workspace: WorkspaceKey,
+        agent: String,
+    ) -> Result<CommandResult, BackendError> {
+        self.create_session_with_admission(
+            workspace,
+            octarium_api::commands::SessionInitialState {
+                agent: Some(agent),
+                ..Default::default()
+            },
+            AgentAdmission::BindAndSelectProject,
+        )
+    }
+
+    fn create_session_with_admission(
+        &mut self,
+        workspace: WorkspaceKey,
+        initial: octarium_api::commands::SessionInitialState,
+        admission: AgentAdmission,
+    ) -> Result<CommandResult, BackendError> {
+        let key = SessionKey {
+            workspace,
+            session: SessionId::new_provisional(),
+        };
+        self.validate_session(&key)?;
+        self.ensure_opening_workspace(&key.workspace)?;
+        let summary = self.dormant_summary(&key)?;
+        self.retain_session_initialized(&key, summary, initial, false, admission)?;
+        self.publish_registry()?;
+        if matches!(admission, AgentAdmission::BindAndSelectProject) {
+            for id in self.state.sessions.ids().cloned().collect::<Vec<_>>() {
+                self.publish_session(&id)?;
+            }
+        }
+        Ok(CommandResult::SessionCreated(key))
+    }
+
+    pub(in crate::backend) fn open_session(
+        &mut self,
+        key: SessionKey,
+    ) -> Result<CommandResult, BackendError> {
+        self.validate_session(&key)?;
+        self.retain_session(&key)?;
+        Ok(CommandResult::SessionOpened(key))
+    }
+
+    pub(in crate::backend) fn open_session_at(
+        &mut self,
+        key: SessionKey,
+        source: octarium_api::commands::SessionOpenSource,
+        workspace_root: PathBuf,
+    ) -> Result<CommandResult, BackendError> {
+        self.open_session_initialized(key, source, workspace_root, Default::default())
+    }
+
+    pub(in crate::backend) fn open_session_initialized(
+        &mut self,
+        key: SessionKey,
+        source: octarium_api::commands::SessionOpenSource,
+        workspace_root: PathBuf,
+        initial: octarium_api::commands::SessionInitialState,
+    ) -> Result<CommandResult, BackendError> {
+        self.validate_session(&key)?;
+        if self.is_open(&key.session) {
+            return Ok(CommandResult::SessionOpened(key));
+        }
+        self.ensure_opening_workspace(&key.workspace)?;
+        if !workspace_root.is_absolute() {
+            return Err(crate::backend::lifecycle::session_error(
+                &key,
+                ErrorCode::InvalidInput,
+                "opening workspace root must be absolute",
+            ));
+        }
+        let discovered_summary = match &source {
+            octarium_api::commands::SessionOpenSource::Discovered(expected) => {
+                let saved = self
+                    .state
+                    .sessions
+                    .opening
+                    .discovered
+                    .get(&key.session)
+                    .filter(|saved| {
+                        saved.summary == *expected
+                            && expected.id == key.session
+                            && expected.workspace_root == workspace_root
+                    })
+                    .ok_or_else(|| {
+                        crate::backend::lifecycle::session_error(
+                            &key,
+                            ErrorCode::Rejected,
+                            "discovered Session source is missing or changed",
+                        )
+                    })?;
+                Some(saved.summary.clone())
+            }
+            _ => None,
+        };
+        let session_file = match source {
+            octarium_api::commands::SessionOpenSource::Discovered(ref summary) => {
+                summary.session_file.clone()
+            }
+            octarium_api::commands::SessionOpenSource::Pathless => None,
+            octarium_api::commands::SessionOpenSource::SavedFile(path) if path.is_absolute() => {
+                Some(path)
+            }
+            octarium_api::commands::SessionOpenSource::SavedFile(_) => {
+                return Err(crate::backend::lifecycle::session_error(
+                    &key,
+                    ErrorCode::InvalidInput,
+                    "saved Session source must be absolute",
+                ));
+            }
+        };
+        let summary = SessionSummary {
+            id: key.session.clone(),
+            session_file,
+            workspace_root: {
+                let canonical = workspace_root.canonicalize().map_err(|_| {
+                    crate::backend::lifecycle::session_error(
+                        &key,
+                        ErrorCode::NotFound,
+                        "opening workspace is unavailable",
+                    )
+                })?;
+                if canonical != self.state.services.files.service().root() {
+                    return Err(crate::backend::lifecycle::session_error(
+                        &key,
+                        ErrorCode::WrongBackend,
+                        "opening workspace root changed",
+                    ));
+                }
+                workspace_root
+            },
+            name: None,
+            first_message: None,
+            name_display: None,
+            last_activity: 0,
+            runtime_state: crate::domain::RuntimeState::Dormant,
+            unread_activity: false,
+        };
+        let use_discovered = discovered_summary.is_some();
+        self.retain_session_initialized(
+            &key,
+            discovered_summary.unwrap_or(summary),
+            initial,
+            use_discovered,
+            AgentAdmission::Bind,
+        )?;
+        Ok(CommandResult::SessionOpened(key))
+    }
+
+    pub(in crate::backend) fn startup_selection(&self, id: &SessionId) -> RecordedSelection {
+        // Cached display identity is not a setter or launch instruction for an
+        // agent whose settings exist only after creating/loading its session.
+        if self
+            .state
+            .services
+            .runtime
+            .session_profile(id)
+            .is_some_and(|profile| {
+                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
+            })
+        {
+            return RecordedSelection::default();
+        }
+        self.state
+            .sessions
+            .sessions
+            .get(id)
+            .map(|resource| resource.settings.startup_selection())
+            .unwrap_or_default()
+    }
+}

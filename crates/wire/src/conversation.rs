@@ -20,6 +20,10 @@ use crate::{
     subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot},
 };
 
+mod history_preview;
+
+pub use history_preview::*;
+
 macro_rules! unit_enum_conversions {
     ($wire:ident, $domain:ty, [$($variant:ident),+ $(,)?]) => {
         impl From<&$domain> for $wire {

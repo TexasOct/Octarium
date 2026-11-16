@@ -12,8 +12,11 @@ use crate::{
 };
 
 fn project(message: NormalizedMessage) -> Vec<TranscriptRow> {
-    let message = serde_json::from_value::<octarium_wire::WireNormalizedMessage>(
-        serde_json::to_value(octarium_wire::WireNormalizedMessage::from(&message)).unwrap(),
+    let message = serde_json::from_value::<octarium_wire::conversation::WireNormalizedMessage>(
+        serde_json::to_value(octarium_wire::conversation::WireNormalizedMessage::from(
+            &message,
+        ))
+        .unwrap(),
     )
     .unwrap()
     .into();

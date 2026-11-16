@@ -17,14 +17,10 @@ use std::{
 use octarium_api::BackendId;
 
 use super::{
-    activation::{ActivationV1, SplitStorePaths, valid_generation_name},
-    backend_state::{BackendStateError, BackendStateV1},
-    client_state::{ClientBackendState, ClientStateError, ClientStateV4},
-    draft_scope::DraftScope,
-    drafts::DraftStore,
-    file_drafts::{GenerationDraftStore, copy_workspace_drafts, prepare_client_draft_dir},
-    schema::UiStateV3,
-    store::{MAX_METADATA_BYTES, UiMetadataStore},
+    ActivationV1, BackendStateError, BackendStateV1, ClientBackendState, ClientStateError,
+    ClientStateV4, DraftScope, DraftStore, GenerationDraftStore, MAX_METADATA_BYTES,
+    SplitStorePaths, UiMetadataStore, UiStateV3, copy_workspace_drafts, prepare_client_draft_dir,
+    valid_generation_name,
 };
 
 const NEW_DOCUMENT_LIMIT: usize = MAX_METADATA_BYTES;
@@ -92,7 +88,7 @@ pub fn plan_generation(
         .map_err(MigrationError::BackendValidation)?;
 
     let client_state = ClientStateV4 {
-        version: super::client_state::CLIENT_STATE_VERSION,
+        version: crate::persistence::CLIENT_STATE_VERSION,
         generation: generation.clone(),
         appearance: source.appearance,
         theme_preset: source.theme_preset,
@@ -254,7 +250,7 @@ pub fn client_view_from_published(published: &PublishedGeneration) -> UiStateV3 
     workspaces.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     workspace_order.extend(workspaces);
     UiStateV3 {
-        version: super::schema::METADATA_VERSION,
+        version: crate::persistence::METADATA_VERSION,
         appearance: client.appearance,
         theme_preset: client.theme_preset,
         locale_override: client.locale_override.clone(),

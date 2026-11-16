@@ -23,14 +23,21 @@ use octarium_protocol::{
 use octarium_sync::PoisonExt;
 use octarium_transport::{HandshakeError, Transport, TransportError};
 use octarium_wire::{
-    OPERATION_BOOTSTRAP, OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, OPERATION_WORKSPACE_ACQUIRE,
-    OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE,
-    WIRE_SCHEMA_VERSION, WireBackendError, WireBootstrap, WireErrorCode, WireResync,
-    WireSubscribeReply, WireSubscribeResult, WireSubscriptionEvent, WireSubscriptionResource,
-    WireUnsubscribed, WireWorkspaceDefinition, WireWorkspaceKey, WireWorkspacePoll,
+    WIRE_SCHEMA_VERSION,
+    catalog::{
+        OPERATION_BOOTSTRAP, OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL,
+        OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE, WireBootstrap,
+        WireWorkspaceDefinition, WireWorkspacePoll,
+    },
+    error::{WireBackendError, WireErrorCode},
+    ids::WireWorkspaceKey,
+    lifecycle::{
+        OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, WireResync, WireSubscribeReply,
+        WireSubscribeResult, WireSubscriptionEvent, WireSubscriptionResource, WireUnsubscribed,
+    },
 };
 
-use super::connection::{Connection, ConnectionError};
+use super::dial::connection::{Connection, ConnectionError};
 
 /// Longest a client waits for a single operation result.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
@@ -697,8 +704,8 @@ impl RemoteClient {
             self.output_scopes
                 .revoke_workspace(&key, "workspace observation released");
         }
-        self.call::<octarium_wire::WireRetired>(
-            octarium_wire::OPERATION_WORKSPACE_RELEASE,
+        self.call::<octarium_wire::catalog::WireRetired>(
+            octarium_wire::catalog::OPERATION_WORKSPACE_RELEASE,
             serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace }),
         )?;
         Ok(())
@@ -710,7 +717,7 @@ impl RemoteClient {
             self.output_scopes
                 .revoke_workspace(&key, "workspace observation retired");
         }
-        self.call::<octarium_wire::WireRetired>(
+        self.call::<octarium_wire::catalog::WireRetired>(
             OPERATION_WORKSPACE_RETIRE,
             serde_json::json!({ "workspace": workspace }),
         )?;

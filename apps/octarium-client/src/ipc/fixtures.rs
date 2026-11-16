@@ -16,7 +16,10 @@ use octarium_protocol::{
     split_borrowed,
 };
 use octarium_transport::{Transport, UnixTransport, accept_with};
-use octarium_wire::{WireBootstrap, WireCapabilities, WireServiceId};
+use octarium_wire::{
+    catalog::{WireBootstrap, WireCapabilities},
+    ids::WireServiceId,
+};
 
 use crate::ClientControl;
 
@@ -30,16 +33,18 @@ pub(crate) struct ScriptedControl {
 }
 impl ScriptedControl {
     pub(crate) fn new(
-        artifact: octarium_wire::WireClientImport,
+        artifact: octarium_wire::registry::WireClientImport,
         registry: serde_json::Value,
     ) -> Self {
         Self::with_files(artifact, registry, |_| panic!("unexpected files operation"))
     }
 
     pub(crate) fn with_files(
-        artifact: octarium_wire::WireClientImport,
+        artifact: octarium_wire::registry::WireClientImport,
         registry: serde_json::Value,
-        files: impl Fn(octarium_wire::WireFileAccess) -> octarium_wire::WireFileReply + Send + 'static,
+        files: impl Fn(octarium_wire::files::WireFileAccess) -> octarium_wire::files::WireFileReply
+        + Send
+        + 'static,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
@@ -77,24 +82,26 @@ impl ScriptedControl {
                 assert_eq!(header.kind, FrameKind::Request);
                 let request: OperationRequest = deserialize(bytes).unwrap();
                 let value = match request.name.as_str() {
-                    octarium_wire::OPERATION_BOOTSTRAP => serde_json::to_value(WireBootstrap {
-                        schema: octarium_wire::WIRE_SCHEMA_VERSION,
-                        service: WireServiceId {
-                            backend: octarium_wire::WireBackendId {
-                                value: "settings-import".into(),
+                    octarium_wire::catalog::OPERATION_BOOTSTRAP => {
+                        serde_json::to_value(WireBootstrap {
+                            schema: octarium_wire::WIRE_SCHEMA_VERSION,
+                            service: WireServiceId {
+                                backend: octarium_wire::ids::WireBackendId {
+                                    value: "settings-import".into(),
+                                },
+                                epoch: 7,
                             },
-                            epoch: 7,
-                        },
-                        capabilities: WireCapabilities::catalog(),
-                    })
-                    .unwrap(),
-                    octarium_wire::OPERATION_CLIENT_IMPORT => {
+                            capabilities: WireCapabilities::catalog(),
+                        })
+                        .unwrap()
+                    }
+                    octarium_wire::registry::OPERATION_CLIENT_IMPORT => {
                         count.fetch_add(1, Ordering::SeqCst);
                         serde_json::to_value(&artifact).unwrap()
                     }
-                    octarium_wire::OPERATION_REGISTRY_SNAPSHOT => registry.clone(),
-                    octarium_wire::OPERATION_REGISTRY_REGISTER_PROJECT => {
-                        let request: octarium_wire::WireRegisterProjectRequest =
+                    octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT => registry.clone(),
+                    octarium_wire::catalog::OPERATION_REGISTRY_REGISTER_PROJECT => {
+                        let request: octarium_wire::catalog::WireRegisterProjectRequest =
                             serde_json::from_value(request.arguments.clone()).unwrap();
                         serde_json::json!({"project": {
                             "id": request.root,
@@ -102,15 +109,15 @@ impl ScriptedControl {
                             "description": request.description,
                         }})
                     }
-                    octarium_wire::OPERATION_REGISTRY_REGISTER_WORKSPACE => {
-                        let request: octarium_wire::WireRegisterWorkspaceRequest =
+                    octarium_wire::catalog::OPERATION_REGISTRY_REGISTER_WORKSPACE => {
+                        let request: octarium_wire::catalog::WireRegisterWorkspaceRequest =
                             serde_json::from_value(request.arguments.clone()).unwrap();
                         serde_json::json!({"workspace": {
                             "backend": "settings-import",
                             "workspace": request.definition.id,
                         }})
                     }
-                    octarium_wire::OPERATION_FILE_ACCESS => {
+                    octarium_wire::files::OPERATION_FILE_ACCESS => {
                         let request = serde_json::from_value(request.arguments.clone()).unwrap();
                         serde_json::to_value(files(request)).unwrap()
                     }
@@ -151,7 +158,7 @@ impl ScriptedControl {
             _socket_directory: dir,
         }
     }
-    pub(crate) fn empty(artifact: octarium_wire::WireClientImport) -> Self {
+    pub(crate) fn empty(artifact: octarium_wire::registry::WireClientImport) -> Self {
         Self::new(
             artifact,
             serde_json::json!({"projects": [], "workspaces": []}),

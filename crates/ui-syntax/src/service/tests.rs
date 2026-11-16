@@ -1,4 +1,12 @@
+use std::{
+    path::Path,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
 use super::*;
+use crate::parsing::SourceText;
 
 fn catalog(service: &SyntaxService) -> CatalogSnapshot {
     let deadline = Instant::now() + Duration::from_secs(60);

@@ -2,12 +2,15 @@
 
 use crate::ipc::fixtures::ScriptedControl;
 
-fn artifact() -> (octarium_api::BackendId, octarium_wire::WireClientImport) {
+fn artifact() -> (
+    octarium_api::BackendId,
+    octarium_wire::registry::WireClientImport,
+) {
     let backend = octarium_api::BackendId::parse("settings-import").unwrap();
-    let artifact = octarium_wire::WireClientImport {
+    let artifact = octarium_wire::registry::WireClientImport {
         schema: octarium_wire::WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::WireBackendId::from_api(&backend),
-        format: octarium_wire::CLIENT_IMPORT_FORMAT.into(),
+        backend: octarium_wire::ids::WireBackendId::from_api(&backend),
+        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
         bytes: vec![],
     };
     (backend, artifact)

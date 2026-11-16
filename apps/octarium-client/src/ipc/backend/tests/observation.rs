@@ -3,7 +3,16 @@ use std::{num::NonZeroUsize, sync::mpsc};
 
 use octarium_api::events::SubscriptionPoll;
 use octarium_protocol::{ChannelId, FrameKind, encode};
-use octarium_wire::*;
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities, WireRegistrySnapshot},
+    error::{WireBackendError, WireErrorCode},
+    ids::{WireBackendId, WireServiceId},
+    lifecycle::{
+        OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, WireResync, WireSubscribeReply,
+        WireSubscribeResult, WireSubscriptionSnapshot, WireUnsubscribed,
+    },
+};
 
 use super::*;
 use crate::ipc::{

@@ -1,5 +1,5 @@
 //! Real worker/Unix/daemon failure seam, without mounting a native window.
-use octarium_wire::{WirePath, WireWorkspaceDefinition};
+use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
 use crate::LocalDaemon;

@@ -1,4 +1,32 @@
-use super::*;
+use std::{
+    num::NonZeroUsize,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{
+    BackendId, ServiceId,
+    events::{BackendEvent, EventHub},
+};
+use octarium_protocol::{ChannelId, FrameKind, Limits};
+use octarium_transport::TransportError;
+use octarium_wire::{
+    ids::WireWorkspaceKey,
+    lifecycle::{WireResync, WireSubscriptionResource},
+};
+
+use super::{
+    super::{
+        subscription::{ResyncDelivery, poll_subscription, retry_resync, wait_for_resync},
+        writer::{CloseReason, PongQueue, Writer, close_lane},
+    },
+    decoded,
+};
 
 #[test]
 fn cancelled_resync_is_not_a_subscription_delivery_failure() {

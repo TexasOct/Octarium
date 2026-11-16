@@ -9,7 +9,7 @@
 //! - Every request, result and event is a tagged enum with owned data. Unknown tags fail
 //!   deserialization instead of being ignored.
 //! - No `Arc`, `Instant`, `SystemTime`, `PathBuf` or owner token crosses the boundary. Paths are
-//!   [`WirePath`], tied to UTF-8 user-visible strings.
+//!   [`crate::ids::WirePath`], tied to UTF-8 user-visible strings.
 //! - Conversions into the API validate. Conversions out of the API are total.
 //! - The payload schema travels on every request and on the bootstrap. A peer refuses a schema
 //!   outside `MIN_WIRE_SCHEMA_VERSION..=WIRE_SCHEMA_VERSION` instead of guessing; `Hello`/`Ready`
@@ -18,83 +18,28 @@
 //! The catalog is intentionally a closed list. Adding a variant to
 //! `octarium_api::Query`/`Command` does not add it here; the daemon refuses it as
 //! unsupported until this crate and its conversions learn it.
+//!
+//! Every business domain is addressable by its own module
+//! (`catalog`, `conversation`, `subagents`, `lifecycle`, `session`, `files`,
+//! `git`, `pty`, `registry`, `clock`, `error`, `ids`). Only the schema entry
+//! points live at the crate root; consumers name the owning module so a flat
+//! vocabulary cannot silently grow back.
 
-mod catalog;
-mod clock;
-mod conversation;
-mod error;
-mod file_access;
-pub use file_access::*;
-mod files;
-mod git;
-mod ids;
-pub use git::*;
-mod lifecycle;
+pub mod catalog;
+pub mod clock;
+pub mod conversation;
+pub mod error;
+pub mod files;
+pub mod git;
+pub mod ids;
+pub mod lifecycle;
 mod numeric_map;
-mod registry;
-pub use registry::*;
-mod payload;
-mod pty;
-pub use pty::*;
-mod session;
-mod session_update;
-mod subagents;
+pub mod pty;
+pub mod registry;
+pub mod session;
+pub mod subagents;
 
-pub use catalog::{
-    OPERATION_BOOTSTRAP, OPERATION_COMMAND, OPERATION_QUERY, OPERATION_REGISTRY_COMMAND,
-    OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE,
-    OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RELEASE,
-    OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE, WireAgentOption, WireBootstrap,
-    WireCapabilities, WireCommand, WireCommandRequest, WireCommandResult, WireLifetimePolicy,
-    WireProjectMetadata, WireProjectRegistered, WireQuery, WireQueryRequest, WireQueryResult,
-    WireRegisterProjectRequest, WireRegisterWorkspaceRequest, WireRegistryCommandRequest,
-    WireRegistrySnapshot, WireRetired, WireRuntimeState, WireSessionCommand, WireSessionRecord,
-    WireSessionSummary, WireWorkspaceAcquireRequest, WireWorkspaceDefinition, WireWorkspacePoll,
-    WireWorkspacePollRequest, WireWorkspaceRegistered, WireWorkspaceResolveRequest,
-    WireWorkspaceRetireRequest,
-};
-pub use clock::{MAX_WIRE_ELAPSED_MS, MAX_WIRE_REMAINING_MS, WireElapsedMs, WireRemainingMs};
-pub use conversation::*;
-pub use error::{WireBackendError, WireErrorCode, WireLimit, WireLimitUnit};
-pub use files::{
-    WireDirectoryEntry, WireFileConflict, WireFileFingerprint, WireFileLoaded, WireFileStat,
-    WireLineEnding, WirePreview, WireSaveTarget,
-};
-pub use ids::{
-    WireBackendId, WireFileKey, WirePath, WirePreparationToken, WireRequestId, WireResourceKey,
-    WireServiceId, WireSessionKey, WireTerminalAgentSnapshot, WireWorkspaceFileId,
-    WireWorkspaceKey,
-};
-pub use lifecycle::{
-    OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
-    OPERATION_PROJECT_SETTINGS, OPERATION_RECOVERY_ACQUIRE, OPERATION_RECOVERY_RELEASE,
-    OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
-    OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, WireCancelReply, WireCancellation,
-    WireCommandOutcome, WireModelChoice, WireModelOption, WireOutcomeKind,
-    WirePermissionAcquireRequest, WirePermissionGrant, WirePermissionReleaseRequest,
-    WirePermissionReleased, WireProjectAgentSelected, WireProjectAgentSelectionRequest,
-    WireProjectAgentSettings, WireProjectSettingsRequest, WirePromptContentBudget,
-    WirePromptInputPolicy, WireQueryOutcome, WireRecoveryAcquireRequest, WireRecoveryGrant,
-    WireRecoveryReleaseRequest, WireRecoveryReleased, WireRegistrySnapshotRequest,
-    WireRequestCancelRequest, WireRequestOutcomeRequest, WireRequestPhase, WireResync,
-    WireRetainedOutcome, WireRuntimeLease, WireSelectedModel, WireSelection, WireSessionOption,
-    WireSessionOptionChoice, WireSessionOptionKind, WireSessionSettingsAvailability,
-    WireSettingAction, WireSettingChoice, WireSettingConnection, WireSettingControl,
-    WireSettingsControls, WireSettingsProgress, WireSettingsSnapshot, WireSettingsStage,
-    WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult, WireSubscriptionEvent,
-    WireSubscriptionEventBody, WireSubscriptionResource, WireSubscriptionSnapshot,
-    WireThinkingChoice, WireUnsubscribeRequest, WireUnsubscribed,
-};
-pub use payload::*;
-pub use session::{
-    WireDeliveryReceipt, WireEditorTextObservation, WireExtensionAnswer, WireInputCapabilities,
-    WireOpeningSnapshot, WirePermissionDecision, WirePromptMode, WireQueueItemAction,
-    WireQueueItemId, WireQueueItemSnapshot, WireQueueRecoveryKey, WireReleasePreparation,
-    WireReleaseProgress, WireSelection as WireDecisionSelection, WireSessionCommandInventory,
-    WireSessionSnapshot,
-};
-pub use session_update::*;
-pub use subagents::*;
+use error::{WireBackendError, WireErrorCode};
 
 /// Lowest payload schema this build can decode.
 ///
@@ -152,6 +97,7 @@ impl<T> WireEnvelope<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::WireCapabilities;
 
     #[test]
     fn schema_window_accepts_its_bounds_and_refuses_adjacent() {

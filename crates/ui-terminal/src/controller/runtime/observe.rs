@@ -1,0 +1,336 @@
+//! Bounded parser turn for one terminal.
+//!
+//! Reads daemon output, parses it in bounded chunks, forwards parser replies and
+//! attempts one close. No read is retried and no parser work runs on the UI
+//! thread.
+
+use super::*;
+
+pub(super) struct Parts<'a> {
+    pub(super) state: &'a Arc<State>,
+    pub(super) terminal: &'a octarium_domain::workspace::WorkspaceTerminalId,
+    pub(super) term: &'a Arc<Mutex<Term<TerminalEvents>>>,
+    pub(super) replies: &'a Arc<Mutex<Vec<u8>>>,
+    pub(super) detached: &'a Arc<AtomicBool>,
+    pub(super) readiness: wait::Wait,
+    pub(super) receive: Option<mpsc::Receiver<Input>>,
+    pub(super) writer: Option<SyncSender<Input>>,
+}
+
+/// Returns `Ok` when the observation ended (detached, exited, or closed).
+pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
+    let Parts {
+        state,
+        terminal,
+        term,
+        replies,
+        detached,
+        readiness,
+        receive,
+        writer,
+    } = parts;
+    let mut parser: Processor = Processor::new();
+    // Only live parser reservations belong in the version-specific estimate.
+    struct ParserPresence<'a>(&'a State);
+    impl Drop for ParserPresence<'_> {
+        fn drop(&mut self) {
+            self.0.parser_present.store(false, Ordering::Relaxed);
+            self.0.sync_pending.store(0, Ordering::Relaxed);
+        }
+    }
+    state.parser_present.store(true, Ordering::Relaxed);
+    let _presence = ParserPresence(state);
+    let mut cursor = remote.mapped_cursor();
+    let mut fresh_parser = true;
+    let mut eof = None;
+    let mut barrier_sent = false;
+    loop {
+        if crate::memory::enabled() {
+            state
+                .sync_pending
+                .store(parser.sync_bytes_count(), Ordering::Relaxed);
+        }
+        if detached.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if let Some(error) = state.control_error.lock_or_recover().clone() {
+            return Err(error);
+        }
+        if state.closing.load(Ordering::Acquire) {
+            if writer.is_some() {
+                if state.close_receipt.lock_or_recover().is_some() {
+                    return Ok(());
+                }
+                readiness.wait(Instant::now() + TURN);
+                continue;
+            }
+            // A failed close has an uncertain outcome; it is attempted once and
+            // its receipt is retained verbatim, never replayed.
+            let receipt = remote.close();
+            if let Err(error) = &receipt {
+                *state.error.lock_or_recover() = Some(error.clone());
+            }
+            *state.close_receipt.lock_or_recover() = Some(receipt);
+            state.dirty.store(true, Ordering::Release);
+            return Ok(());
+        }
+        for _ in 0..INPUT_QUEUE {
+            let Some(receive) = &receive else {
+                break;
+            };
+            match receive.try_recv() {
+                Ok(Input::Write(bytes, completion)) => {
+                    let result = remote.write(&bytes);
+                    if let Some(completion) = completion {
+                        completion.finish(result.clone());
+                    }
+                    result?;
+                }
+                Ok(Input::Resize(size, completion)) => {
+                    let result = remote.resize(size);
+                    if result.is_ok() {
+                        *state.size.lock_or_recover() = size;
+                        term.lock_or_recover().resize(size);
+                        state.dirty.store(true, Ordering::Release);
+                    }
+                    if let Some(completion) = completion {
+                        completion.finish(result.clone());
+                    }
+                    result?;
+                }
+                Ok(Input::Replies(_)) | Ok(Input::Barrier) => unreachable!("legacy input only"),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+            }
+        }
+        // A full control FIFO must not suppress synchronized-update
+        // deadlines or credit for bytes already parsed by the VT machine.
+        if sync_expired(&parser, Instant::now()) {
+            parser.stop_sync(&mut *term.lock_or_recover());
+            check_parser(state)?;
+            state.dirty.store(true, Ordering::Release);
+            parsed(remote, cursor, &parser)?;
+        }
+        // Replies must enter the FIFO before its EOF barrier.
+        if !drain_replies(remote, writer.as_ref(), replies, state)? {
+            readiness.wait_until(sync_deadline(&parser));
+            continue;
+        }
+        if let Some(code) = eof {
+            if !barrier_sent {
+                if let Some(writer) = &writer {
+                    match writer.try_send(Input::Barrier) {
+                        Ok(()) => barrier_sent = true,
+                        Err(TrySendError::Full(_)) => {
+                            readiness.wait(Instant::now() + TURN);
+                            continue;
+                        }
+                        Err(_) => {
+                            return Err("Terminal control writer stopped before EOF".into());
+                        }
+                    }
+                } else {
+                    state.replies_drained.store(true, Ordering::Release);
+                    barrier_sent = true;
+                }
+            }
+            if state.replies_drained.load(Ordering::Acquire) {
+                *state.exit_code.lock_or_recover() = Some(code);
+                state.exited.store(true, Ordering::Release);
+                state.dirty.store(true, Ordering::Release);
+                eof = None;
+            } else {
+                readiness.wait(Instant::now() + TURN);
+                continue;
+            }
+        }
+        let Some(mut output) = remote.try_pull(cursor)? else {
+            let deadline = if remote.event_driven() {
+                sync_deadline(&parser)
+            } else {
+                Some(Instant::now() + TURN)
+            };
+            readiness.wait_until(deadline);
+            continue;
+        };
+        if state.exited.load(Ordering::Acquire) {
+            state.observe_agent(output.agent, terminal)?;
+            if !remote.event_driven() {
+                readiness.wait(Instant::now() + EXITED_TURN);
+            }
+            continue;
+        }
+        // Semantic metadata changes even with no VT bytes. Keep it out of
+        // the emulator's dirty bit so a rename never recaptures the grid.
+        state.observe_agent(output.agent.take(), terminal)?;
+        if output.gap {
+            // Never feed a discontinuous byte stream into the old parser.
+            let size = *state.size.lock_or_recover();
+            *term.lock_or_recover() = Term::new(
+                Config::default(),
+                &size,
+                TerminalEvents {
+                    state: state.clone(),
+                    replies: ReplySink(replies.clone()),
+                },
+            );
+            parser = Processor::new();
+            fresh_parser = true;
+            state.dirty.store(true, Ordering::Release);
+        }
+        if fresh_parser {
+            parser.advance(&mut *term.lock_or_recover(), &output.replay_prelude);
+            // Prelude is mode state, never stream credit.
+            parser.stop_sync(&mut *term.lock_or_recover());
+            check_parser(state)?;
+            fresh_parser = false;
+            state.dirty.store(true, Ordering::Release);
+        }
+        cursor = output
+            .next
+            .checked_sub(output.bytes.len() as u64)
+            .ok_or("Terminal output cursor underflow")?;
+        if !output.bytes.is_empty() {
+            // Keep bounded parse turns and drain already-formatted replies
+            // between escape-delimited segments.
+            'parse: for segment in segments(&output.bytes) {
+                for chunk in segment.chunks(4096) {
+                    parser.advance(&mut *term.lock_or_recover(), chunk);
+                    cursor += chunk.len() as u64;
+                    // Strict parsed credit must not stall before ESU arrives.
+                    if parser.sync_bytes_count() >= 128 << 10
+                        || sync_expired(&parser, Instant::now())
+                    {
+                        parser.stop_sync(&mut *term.lock_or_recover());
+                    }
+                    check_parser(state)?;
+                    parsed(remote, cursor, &parser)?;
+                    while !drain_replies(remote, writer.as_ref(), replies, state)? {
+                        if detached.load(Ordering::Acquire) {
+                            return Ok(());
+                        }
+                        if state.closing.load(Ordering::Acquire) {
+                            break 'parse;
+                        }
+                        if let Some(error) = state.control_error.lock_or_recover().clone() {
+                            return Err(error);
+                        }
+                        if sync_expired(&parser, Instant::now()) {
+                            parser.stop_sync(&mut *term.lock_or_recover());
+                            check_parser(state)?;
+                            state.dirty.store(true, Ordering::Release);
+                            parsed(remote, cursor, &parser)?;
+                        }
+                        readiness.wait_until(sync_deadline(&parser));
+                    }
+                    if detached.load(Ordering::Acquire) || state.closing.load(Ordering::Acquire) {
+                        break 'parse;
+                    }
+                }
+            }
+            state.dirty.store(true, Ordering::Release);
+        }
+        // A synchronized update must end on its own deadline even if the child
+        // keeps streaming; buffered output is then parsed in this bounded turn.
+        let now = Instant::now();
+        if sync_expired(&parser, now) {
+            parser.stop_sync(&mut *term.lock_or_recover());
+            check_parser(state)?;
+            state.dirty.store(true, Ordering::Release);
+            drain_replies(remote, writer.as_ref(), replies, state)?;
+        }
+        match output.status {
+            PtyStatus::Exited { code } if output.bytes.is_empty() => {
+                // EOF: no synchronized update may stay buffered, and its replies
+                // are written before completion is published.
+                parser.stop_sync(&mut *term.lock_or_recover());
+                check_parser(state)?;
+                state.dirty.store(true, Ordering::Release);
+                drain_replies(remote, writer.as_ref(), replies, state)?;
+                parsed(remote, cursor, &parser)?;
+                eof = Some(code);
+            }
+            PtyStatus::Exited { .. } | PtyStatus::Starting | PtyStatus::Running => {}
+            PtyStatus::Failed { detail } => return Err(bounded(detail)),
+        }
+        parsed(remote, cursor, &parser)?;
+        if !remote.event_driven() && output.bytes.len() < READ_LIMIT {
+            // The next turn is the sooner of the poll interval and the
+            // synchronized-update deadline, so continuous output stays fair.
+            let deadline = sync_deadline(&parser).map_or(now + TURN, |sync| sync.min(now + TURN));
+            readiness.wait(deadline.max(now));
+        }
+    }
+}
+
+/// Split output at escape boundaries for bounded reply draining.
+/// Large plain text is still bounded by `READ_LIMIT`.
+fn segments(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut segments = Vec::new();
+    let mut start = 0;
+    for index in 1..bytes.len() {
+        if bytes[index] == 0x1B {
+            segments.push(&bytes[start..index]);
+            start = index;
+        }
+    }
+    if start < bytes.len() {
+        segments.push(&bytes[start..]);
+    }
+    segments
+}
+
+fn parsed(remote: &dyn Pty, cursor: u64, parser: &Processor) -> Result<(), String> {
+    remote.parsed(
+        cursor
+            .checked_sub(parser.sync_bytes_count() as u64)
+            .ok_or("Terminal synchronized cursor underflow")?,
+    )
+}
+
+fn check_parser(state: &State) -> Result<(), String> {
+    match state.error.lock_or_recover().clone() {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Overflow fails the observation, never drops replies and continues.
+/// The parser never waits for a blocking control RPC.
+fn drain_replies(
+    remote: &dyn Pty,
+    writer: Option<&SyncSender<Input>>,
+    replies: &Arc<Mutex<Vec<u8>>>,
+    state: &Arc<State>,
+) -> Result<bool, String> {
+    let bytes = std::mem::take(&mut *replies.lock_or_recover());
+    if bytes.is_empty() {
+        return Ok(true);
+    }
+    if state.closing.load(Ordering::Acquire) {
+        return Err("Terminal replies cancelled by close".into());
+    }
+    if let Some(writer) = writer {
+        match writer.try_send(Input::Replies(bytes)) {
+            Ok(()) => {}
+            Err(TrySendError::Full(Input::Replies(bytes))) => {
+                *replies.lock_or_recover() = bytes;
+                return Ok(false);
+            }
+            Err(_) => return Err("Terminal reply writer stopped".into()),
+        }
+    } else {
+        for reply in bytes.chunks(WRITE_LIMIT) {
+            remote.write(reply)?;
+        }
+    }
+    Ok(true)
+}
+
+fn sync_deadline(parser: &Processor) -> Option<Instant> {
+    parser.sync_timeout().sync_timeout()
+}
+
+fn sync_expired(parser: &Processor, now: Instant) -> bool {
+    sync_deadline(parser).is_some_and(|deadline| deadline <= now)
+}

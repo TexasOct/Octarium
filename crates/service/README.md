@@ -11,28 +11,30 @@ Nothing here knows about GPUI, the desktop, PTYs, Git or the composition in
 | Entry | Purpose |
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | Package `octarium-service`; API, agent-protocol, domain, logging, sessions, store and telemetry dependencies, plus `test-support` |
-| [src/lib.rs](src/lib.rs) | `LocalBackend` handle, `LocalBackendWorker` retained state and request pumping for `octarium_api::Backend` |
+| [src/lib.rs](src/lib.rs) | Crate facade: shared aliases, capacities, public re-exports and module mounts |
+| [src/backend.rs](src/backend.rs) | Backend composition root: config, handle, worker, dispatch, snapshot and narrowed state |
+| [src/backend/state.rs](src/backend/state.rs) | `BackendState` split into services, sessions, lifecycle, queue, history, interaction, outcomes and terminal sub-states |
 | [capabilities](src/capabilities.rs) | Capabilities and local lifetime policy one local service advertises |
-| [runtime](src/runtime.rs) | Agent-neutral live-session names the state machine reads at `crate::runtime` |
+| [runtime](src/backend/runtime.rs) | Agent-neutral live-session names the state machine reads at `crate::runtime` |
 | [test_support](src/test_support.rs) | Fake runtime adaptation, event injection and store fixtures for this crate's tests |
 
 ## Module routes
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [session](src/session.rs) | Session command/query dispatch into real composed services | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [opening](src/opening.rs), [history_preview](src/history_preview.rs) | Dormant history/catalog workers and captured-source previews without canonical session registration | [Saved opening/history](../../docs/spec/sessions/saved-opening-history-contract.md) |
-| [prompt](src/prompt.rs), [runtime_intent](src/runtime_intent.rs) | Original prompt/attachment/rename/command-discovery continuations and retained-owner checks | [First-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md), [retained owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
-| [session_projection](src/session_projection.rs) | Correlated attached settings/history reads | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
-| [queue_control](src/queue_control.rs), [queue_reconciliation](src/queue_reconciliation.rs), [queue_recovery](src/queue_recovery.rs) | Queue phase observers, original outcomes, stable recovery transfers and independently revocable claim/ACK custody | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
-| [command_completion](src/command_completion.rs) | Timing custody for original command completions, never API constructors | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
-| [extension](src/extension.rs), [editor_text](src/editor_text.rs) | Dialog incarnation authority and accepted editor-intent observation | [Extension reply/observation](../../docs/spec/sessions/extension-reply-contract.md) |
-| [permissions](src/permissions.rs) | Original permission completion, admission-time responding epoch and per-grant withdrawal custody, retained owner/lease/deadline, bounded unsent mutex-contention waits and no-replay settlement custody | [Session decisions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
-| [inspection](src/inspection.rs), [child_history](src/child_history.rs), [watch](src/child_history/watch.rs) | Hidden subagent inspection, read-only child history and native change invalidation. Withdrawn captures are retained under identity de-duplication, 8-per-parent/256-global count limits and a 64 MiB estimated-byte budget that evicts oldest-first | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
-| [preparation_admission](src/preparation_admission.rs), [release](src/release.rs), [close_ownership](src/close_ownership.rs) | Bounded preparation admission, connection-custodied uncommitted session closes, exact captured authority and retained release progress | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
-| [retirement](src/retirement.rs), [idle](src/idle.rs) | Admission fencing, terminal handoff and injected idle-retirement seam | [Current continuation/lifetime scope](../../docs/spec/sessions/legacy-session-continuation-contract.md) |
-| [native_commands](src/native_commands.rs) | Agent compaction intent on the exact lease, with original completion and deadline custody; native encoding stays in the adapter | [Manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction) |
-| [terminal_agents](src/terminal_agents.rs) | Bounded observation ingress; only the worker reduces and publishes the resulting observations, and the PTY remains the physical owner | [Archived terminal agent plan](../../.archive/11-02-terminal-agent-adaptation/README.md) |
+| [session](src/backend/session.rs) | Session command/query routing and shared validation facade; [session/admission](src/backend/session/admission.rs) retains, creates and opens sessions, [session/settings_commands](src/backend/session/settings_commands.rs) applies settings, [session/close](src/backend/session/close.rs) and [session/workspace_release](src/backend/session/workspace_release.rs) stage close/release, [session/queries](src/backend/session/queries.rs) reads discovery, history and settings | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [lifecycle/opening](src/backend/lifecycle/opening.rs) with [opening/start](src/backend/lifecycle/opening/start.rs), [opening/wait](src/backend/lifecycle/opening/wait.rs), [opening/complete](src/backend/lifecycle/opening/complete.rs) and [opening/history](src/backend/lifecycle/opening/history.rs), plus [history/preview](src/backend/history/preview.rs) | Retained opening state and producer accounting stay in the facade; start intake/registration, wait guards/workspace, completion fencing and history reads/retries are phase modules, and preview workers keep captured-source custody without canonical session registration | [Saved opening/history](../../docs/spec/sessions/saved-opening-history-contract.md) |
+| [session/prompt](src/backend/session/prompt.rs), [session/prompt/runtime_intent](src/backend/session/prompt/runtime_intent.rs) | Original prompt/attachment/rename/command-discovery continuations and retained-owner checks | [First-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md), [retained owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
+| [session/projection](src/backend/session/projection.rs), [session/settings](src/backend/session/settings.rs) | Correlated attached settings/history reads and settings-control projection | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
+| [queue/control](src/backend/queue/control.rs), [queue/reconciliation](src/backend/queue/reconciliation.rs), [queue/recovery](src/backend/queue/recovery.rs) | Queue phase observers, original outcomes, stable recovery transfers and independently revocable claim/ACK custody | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [queue/completion](src/backend/queue/completion.rs) | Timing custody for original command completions, never API constructors | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [session/interaction/extension](src/backend/session/interaction/extension.rs), [session/interaction/editor_text](src/backend/session/interaction/editor_text.rs) | Dialog incarnation authority and accepted editor-intent observation | [Extension reply/observation](../../docs/spec/sessions/extension-reply-contract.md) |
+| [session/permissions](src/backend/session/permissions.rs) | Original permission completion, admission-time responding epoch and per-grant withdrawal custody, retained owner/lease/deadline, bounded unsent mutex-contention waits and no-replay settlement custody | [Session decisions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
+| [subagents/inspection](src/backend/subagents/inspection.rs), [subagents/child_history](src/backend/subagents/child_history.rs), [child history watch](src/backend/subagents/child_history/watch.rs) | Hidden subagent inspection, read-only child history and native change invalidation. Withdrawn captures are retained under identity de-duplication, 8-per-parent/256-global count limits and a 64 MiB estimated-byte budget that evicts oldest-first | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [lifecycle/preparation](src/backend/lifecycle/preparation.rs), [lifecycle/release](src/backend/lifecycle/release.rs), [lifecycle/close_ownership](src/backend/lifecycle/close_ownership.rs) | Bounded preparation admission, connection-custodied uncommitted session closes, exact captured authority and retained release progress | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [lifecycle/retirement](src/backend/lifecycle/retirement.rs), [lifecycle/idle](src/backend/lifecycle/idle.rs) | Admission fencing, terminal handoff and injected idle-retirement seam | [Current continuation/lifetime scope](../../docs/spec/sessions/legacy-session-continuation-contract.md) |
+| [session/interaction/native_commands](src/backend/session/interaction/native_commands.rs) | Agent compaction intent on the exact lease, with original completion and deadline custody; native encoding stays in the adapter | [Manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction) |
+| [terminal/agents](src/backend/terminal/agents.rs) | Bounded observation ingress; only the worker reduces and publishes the resulting observations, and the PTY remains the physical owner | [Archived terminal agent plan](../../.archive/11-02-terminal-agent-adaptation/README.md) |
 
 Terminal-agent activity ingress is bounded and lossy on overflow; names and
 physical lifecycle use independent coalescing mailboxes. Started/Stopping/settled
@@ -41,6 +43,37 @@ from stale evidence. Only the backend worker publishes these snapshots; it does
 not probe PTYs or infer readiness from process presence. Unchanged runs reuse
 their published snapshot Arc and revision in queries and aggregate events; only
 changed runs publish, including final settlement before history eviction.
+
+## Backend layout
+
+Business modules are grouped by domain under [`src/backend/`](src/backend.rs):
+`compose.rs`, `dispatch.rs`, `handle.rs`, `snapshot.rs`, `state.rs` and
+`worker.rs` form the composition root; `session.rs` keeps routing, shared
+session validation and the direct command/query facade, and owns the
+`session/` admission/settings-command/close/workspace-release/queries and
+prompt/projection/settings/permissions/interaction satellites;
+`lifecycle/`, `queue/`, `history/`, `subagents/` and `terminal/` own the other
+domains behind thin `lifecycle.rs`, `queue.rs`, `history.rs`, `subagents.rs` and
+`terminal.rs` facades; `lifecycle/opening.rs` keeps opening state and producer
+accounting while `lifecycle/opening/` owns the start/wait/complete/history
+phases; the eight state sub-states stay in `state/`. Module names
+equal file names; there is no `mod.rs`, no `#[path]`, and no old-path shim or
+compatibility re-export.
+
+| State group | Owns |
+| --- | --- |
+| `services` | Workspace scope, runtime service, files, registry revision, catalog and offline reader |
+| `sessions` | Retained session resources, opening state, pending prompts/runtime intents and child history |
+| `lifecycle` | Preparation tokens, close/release preparations and preparation/release capacity |
+| `queue` | Queue controls/admissions, reconciliation ledger, recovery publication error and terminal order |
+| `history` | History refresh/recovery sets and deferred reads |
+| `interaction` | Extensions, editor text, command discoveries, native compaction, permission decisions and inspections |
+| `outcomes` | Bounded retained request outcomes and eviction order |
+| `terminal` | Terminal-agent runs owned by the worker |
+
+Each group exposes narrow methods where the borrow checker permits; fields stay
+`pub(in crate::backend)` so sibling phase modules keep disjoint borrows instead
+of widening all state to `pub(crate)`.
 
 ## Rules
 
@@ -71,14 +104,14 @@ never sees them.
 
 | Entry | What to inspect |
 | --- | --- |
-| [backend tests root](src/tests.rs) | Composed typed API behaviors; mounted children group opening, initialization, projection, requests, queues and inspection |
-| [prompt ownership](src/tests/prompt_ownership.rs), [runtime intent](src/tests/runtime_intent.rs), [command discovery](src/tests/runtime_intent/command_discovery.rs) | Original request and retained-owner lifecycle controls, single-intent attachment/discovery, original deadlines and no replay |
-| [atomic agent creation](src/tests/agent_creation.rs) | One durable default/membership/owner transaction, refusal without partial state and no runtime startup |
-| [close custody](src/tests/close_ownership.rs) | Revoked connection preparation/parked admission cleanup without queue capacity, foreign-token isolation and committed-release survival |
-| [inspection tests](src/tests/inspection.rs), [observation recovery](src/tests/inspection/observation_refresh.rs), [watch tests](src/child_history/watch/tests.rs), [retention tests](src/child_history/tests.rs) | Composed observation routes, own recovery completion/deadlines/retirement, watcher invalidation/failure controls and retained-capture eviction |
-| [permission tests](src/permissions/tests.rs) | Exact original outcomes, mutex contention without duplicate delivery, unsent owner/request/deadline/epoch and independent-grant revalidation, no-replay custody and final idle-settlement admission |
-| [queue tests](src/tests/queue_items.rs), [queue control](src/tests/queue_control.rs), [recovery ledger](src/queue_reconciliation/tests.rs) | Owned queue custody, phase observers, exclusive stable claims, exact ACK and withdrawn-consumer takeover |
-| [idle tests](src/idle/tests.rs), [host retirement](src/tests/host_retirement.rs) | Injected idle retirement, admission fencing and terminal handoff |
+| [backend tests root](src/backend/tests.rs) | Composed typed API behaviors; mounted children group opening, initialization, projection, requests, queues and inspection |
+| [prompt ownership](src/backend/tests/prompt_ownership.rs), [runtime intent](src/backend/tests/runtime_intent.rs), [command discovery](src/backend/tests/runtime_intent/command_discovery.rs) | Original request and retained-owner lifecycle controls, single-intent attachment/discovery, original deadlines and no replay |
+| [atomic agent creation](src/backend/tests/agent_creation.rs) | One durable default/membership/owner transaction, refusal without partial state and no runtime startup |
+| [close custody](src/backend/tests/close_ownership.rs) | Revoked connection preparation/parked admission cleanup without queue capacity, foreign-token isolation and committed-release survival |
+| [inspection tests](src/backend/tests/inspection.rs), [observation recovery](src/backend/tests/inspection/observation_refresh.rs), [watch tests](src/backend/subagents/child_history/watch/tests.rs), [retention tests](src/backend/subagents/child_history/tests.rs) | Composed observation routes, own recovery completion/deadlines/retirement, watcher invalidation/failure controls and retained-capture eviction |
+| [permission tests](src/backend/tests/permissions.rs) | Exact original outcomes, mutex contention without duplicate delivery, unsent owner/request/deadline/epoch and independent-grant revalidation, no-replay custody and final idle-settlement admission |
+| [queue tests](src/backend/tests/queue_items.rs), [queue control](src/backend/tests/queue_control.rs), [recovery ledger](src/backend/queue/reconciliation/tests.rs) | Owned queue custody, phase observers, exclusive stable claims, exact ACK and withdrawn-consumer takeover |
+| [idle tests](src/backend/lifecycle/idle/tests.rs), [host retirement](src/backend/tests/host_retirement.rs) | Injected idle retirement, admission fencing and terminal handoff |
 
 ## Checks
 

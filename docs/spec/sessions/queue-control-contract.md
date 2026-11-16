@@ -34,7 +34,7 @@ Private Backend methods are `admit_queue_command`, `queue_mutation_guard`,
 `pending_queue_outcome`, `advance_queue_controls` and `project_queue_response`.
 Private RuntimeService methods are `send_queue_phase`, `validate_queue_lifecycle`,
 `queue_response_matches`, `queue_control_pending` and `finish_queue_control`.
-Their executable definitions live in backend/queue_control.rs and sessions/service.rs.
+Their executable definitions live in backend/queue/control.rs and sessions/service.rs.
 
 ## Request, response and ownership contracts
 

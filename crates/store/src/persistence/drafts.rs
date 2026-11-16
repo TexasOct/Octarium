@@ -1,4 +1,13 @@
 //! Workspace-scoped editor drafts, stored separately from GUI metadata and project files.
+//!
+//! This module is the draft namespace root: it owns the persisted draft records
+//! and exposes the scope keys, the split-generation file-draft adapter and the
+//! composer (session) draft store.
+
+pub(super) mod draft_scope;
+pub(super) mod file_drafts;
+pub(super) mod session_drafts;
+
 use std::{
     fs::{self, File},
     io::Read,
@@ -10,9 +19,18 @@ use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::store::{UiMetadataStore, write_atomic_with_names};
-use crate::files::service::{
-    FileFingerprint, LineEnding, MAX_EDITABLE_BYTES, validate_text_for_save,
+pub use self::{
+    draft_scope::{DraftAdapterError, DraftScope},
+    file_drafts::{
+        FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts,
+        prepare_client_draft_dir,
+    },
+    session_drafts::SessionDraftStore,
+};
+use super::metadata::store::write_atomic_with_names;
+use crate::{
+    files::service::{FileFingerprint, LineEnding, MAX_EDITABLE_BYTES, validate_text_for_save},
+    persistence::UiMetadataStore,
 };
 
 const VERSION: u32 = 1;

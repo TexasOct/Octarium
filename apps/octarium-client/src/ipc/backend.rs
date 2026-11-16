@@ -38,10 +38,16 @@ use octarium_protocol::{ClientIdentity, Hello};
 use octarium_sync::PoisonExt;
 use octarium_transport::{Transport, connect_unix};
 use octarium_wire::{
-    OPERATION_COMMAND, OPERATION_QUERY, OPERATION_REQUEST_CANCEL, WIRE_SCHEMA_VERSION,
-    WireBootstrap, WireCancelReply, WireCancellation, WireCommand, WireCommandRequest,
-    WireCommandResult, WireQuery, WireQueryRequest, WireQueryResult, WireRequestCancelRequest,
-    WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionResource, WireWorkspaceKey,
+    WIRE_SCHEMA_VERSION,
+    catalog::{
+        OPERATION_COMMAND, OPERATION_QUERY, WireBootstrap, WireCommand, WireCommandRequest,
+        WireCommandResult, WireQuery, WireQueryRequest, WireQueryResult,
+    },
+    ids::WireWorkspaceKey,
+    lifecycle::{
+        OPERATION_REQUEST_CANCEL, WireCancelReply, WireCancellation, WireRequestCancelRequest,
+        WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionResource,
+    },
 };
 
 use super::remote::{
@@ -62,7 +68,7 @@ pub struct RemoteWorkspace {
     endpoint: Option<PathBuf>,
     identity: ClientIdentity,
     retired: bool,
-    lanes: Option<super::connector::LaneFactory>,
+    lanes: Option<super::dial::connector::LaneFactory>,
 }
 
 impl RemoteWorkspace {
@@ -152,7 +158,7 @@ impl RemoteWorkspace {
         key: WorkspaceKey,
         identity: ClientIdentity,
         endpoint: Option<PathBuf>,
-        lanes: Option<super::connector::LaneFactory>,
+        lanes: Option<super::dial::connector::LaneFactory>,
     ) -> Result<Self, RemoteError> {
         if key.backend != bootstrap.service.backend.to_api()? {
             return Err(RemoteError::Operation(BackendError::new(
@@ -160,9 +166,9 @@ impl RemoteWorkspace {
                 "workspace belongs to a different daemon backend",
             )));
         }
-        let registry: octarium_wire::WireRegistrySnapshot = client.call(
-            octarium_wire::OPERATION_REGISTRY_SNAPSHOT,
-            serde_json::to_value(octarium_wire::WireRegistrySnapshotRequest {
+        let registry: octarium_wire::catalog::WireRegistrySnapshot = client.call(
+            octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT,
+            serde_json::to_value(octarium_wire::lifecycle::WireRegistrySnapshotRequest {
                 schema: WIRE_SCHEMA_VERSION,
             })?,
         )?;
@@ -184,7 +190,7 @@ impl RemoteWorkspace {
     }
 
     pub(crate) fn open_key_managed(
-        lanes: super::connector::LaneFactory,
+        lanes: super::dial::connector::LaneFactory,
         key: WorkspaceKey,
         identity: ClientIdentity,
     ) -> Result<Self, RemoteError> {
@@ -806,7 +812,7 @@ fn execute_query(
         .map_err(remote_failed)?;
     result
         .try_into()
-        .map_err(|error: octarium_wire::WireBackendError| error.to_api())
+        .map_err(|error: octarium_wire::error::WireBackendError| error.to_api())
 }
 
 /// Apply one daemon event to the cached snapshot and turn it into the neutral

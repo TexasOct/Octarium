@@ -384,7 +384,7 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
     let scroll_source = captured.clone();
     let layout_source = captured.clone();
     #[cfg(feature = "scroll-memory")]
-    let memory_probe = use_context::<crate::nsh::scroll_memory::Probe>();
+    let memory_probe = use_context::<crate::nsh::diagnostics::scroll_memory::Probe>();
     #[cfg(feature = "scroll-memory")]
     let layout_probe = memory_probe.clone();
     #[cfg(feature = "scroll-memory")]
@@ -477,7 +477,7 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
                             |row| row.id,
                             move |row, _| {
                                 #[cfg(feature = "scroll-memory")]
-                                crate::nsh::scroll_memory::mount_row_probe();
+                                crate::nsh::diagnostics::scroll_memory::mount_row_probe();
                                 reading.message_row(row, disclosures, RowStyle::Session, copy)
                             },
                         )),

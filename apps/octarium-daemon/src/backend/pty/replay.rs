@@ -94,7 +94,7 @@ impl Replay {
         // A bounded OSC/DCS prefix keeps the resumed parser inside the string
         // until its actual terminator, without retaining the evicted payload.
         bytes.extend_from_slice(&self.state.pending);
-        debug_assert!(bytes.len() <= octarium_wire::PTY_REPLAY_PRELUDE_BYTES);
+        debug_assert!(bytes.len() <= octarium_wire::pty::PTY_REPLAY_PRELUDE_BYTES);
         bytes
     }
 }

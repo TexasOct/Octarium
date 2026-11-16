@@ -369,7 +369,7 @@ This scope accepts no production typed UI/editor/composer/close or whole task.
 ### 1. Scope and trigger
 
 Apply this section to attached settings in `LocalBackendWorker`, its private
-`backend/session_projection.rs`, and typed settings queries/events. This increment
+`backend/session/projection.rs`, and typed settings queries/events. This increment
 has independent headless acceptance. Dormant local selection is separately accepted below;
 saved opening/history is now independently accepted under
 [its backend contract](saved-opening-history-contract.md). First-prompt receipts

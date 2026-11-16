@@ -7,9 +7,13 @@ use tempfile::tempdir;
 
 use super::{
     FileOperationError, LineEnding, MAX_EDITABLE_BYTES, MAX_EDITABLE_LOGICAL_LINES,
-    MAX_PREVIEW_BYTES, PortableDirectorySyncPolicy, PreviewRead, PreviewState, WorkspaceError,
-    WorkspaceService, encode_line_endings, logical_line_count, portable_directory_sync_policy,
-    read_editable_bytes, read_preview_bytes, run_portable_write,
+    MAX_PREVIEW_BYTES, PreviewState, WorkspaceError, WorkspaceService,
+    atomic_write::{
+        PortableDirectorySyncPolicy, portable_directory_sync_policy, run_portable_write,
+    },
+    edit::read_editable_bytes,
+    read::{PreviewRead, read_preview_bytes},
+    text::{encode_line_endings, logical_line_count},
 };
 use crate::workspaces::registry::ProjectIdExt as _;
 
@@ -63,8 +67,8 @@ fn matching_open_descriptor_count(metadata: &fs::Metadata) -> usize {
 #[cfg(unix)]
 #[test]
 fn readdir_null_distinguishes_eof_from_error() {
-    assert!(super::unix_file::readdir_null_result(0).is_ok());
-    let error = super::unix_file::readdir_null_result(libc::EIO).unwrap_err();
+    assert!(super::atomic_write::unix_file::readdir_null_result(0).is_ok());
+    let error = super::atomic_write::unix_file::readdir_null_result(libc::EIO).unwrap_err();
     assert_eq!(error.raw_os_error(), Some(libc::EIO));
 }
 
@@ -430,8 +434,8 @@ fn staged_write_failure_preserves_the_original_and_removes_temp() {
 fn temporary_cleanup_works_without_read_permission() {
     use std::os::unix::fs::PermissionsExt as _;
     let directory = tempdir().unwrap();
-    let parent = super::unix_file::open_root(directory.path()).unwrap();
-    let (temp, guard) = super::unix_file::temporary(&parent).unwrap();
+    let parent = super::atomic_write::unix_file::open_root(directory.path()).unwrap();
+    let (temp, guard) = super::atomic_write::unix_file::temporary(&parent).unwrap();
     temp.set_permissions(fs::Permissions::from_mode(0o200))
         .unwrap();
     drop(guard);
@@ -492,18 +496,18 @@ fn same_size_same_mtime_rewrite_and_replacement_conflict() {
 #[test]
 fn failed_cleanup_setup_creates_no_entry() {
     let directory = tempdir().unwrap();
-    let parent = super::unix_file::open_root(directory.path()).unwrap();
-    let name = super::unix_file::name(std::ffi::OsStr::new("new.txt")).unwrap();
+    let parent = super::atomic_write::unix_file::open_root(directory.path()).unwrap();
+    let name = super::atomic_write::unix_file::name(std::ffi::OsStr::new("new.txt")).unwrap();
     assert!(
-        super::unix_file::CreatedGuard::prepare_with(&parent, name, || Err(std::io::Error::other(
-            "injected setup failure"
-        )))
+        super::atomic_write::unix_file::CreatedGuard::prepare_with(&parent, name, || Err(
+            std::io::Error::other("injected setup failure")
+        ))
         .is_err()
     );
     assert!(
-        super::unix_file::temporary_with_setup(&parent, || Err(std::io::Error::other(
-            "injected setup failure"
-        )))
+        super::atomic_write::unix_file::temporary_with_setup(&parent, || Err(
+            std::io::Error::other("injected setup failure")
+        ))
         .is_err()
     );
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);

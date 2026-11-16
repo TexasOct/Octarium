@@ -79,7 +79,10 @@ pub(super) fn run() -> ExitCode {
             Ok(super::launch::Launch::Normal { socket }) => (socket, None),
             Ok(super::launch::Launch::ScrollMemory(options)) => {
                 #[cfg(feature = "scroll-memory")]
-                return super::scroll_memory::run(options, super::scroll_memory::Host::Gpui);
+                return super::diagnostics::scroll_memory::run(
+                    options,
+                    super::diagnostics::scroll_memory::Host::Gpui,
+                );
                 #[cfg(not(feature = "scroll-memory"))]
                 {
                     let _ = options;

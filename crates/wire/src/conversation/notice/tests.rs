@@ -2,7 +2,7 @@ use domain::{ContentBlock, MessageRole, NormalizedMessage};
 use serde_json::json;
 
 use super::*;
-use crate::WireNormalizedMessage;
+use crate::conversation::WireNormalizedMessage;
 
 fn roundtrip(message: &NormalizedMessage) -> NormalizedMessage {
     serde_json::from_value::<WireNormalizedMessage>(
@@ -122,10 +122,10 @@ fn notice_duration_uses_existing_wire_bounds_and_unknown_tags_are_refused() {
     let encoded = serde_json::to_value(WireMessageNotice::from(&duration)).unwrap();
     assert_eq!(
         encoded["summary"][0]["elapsed_ms"],
-        crate::MAX_WIRE_ELAPSED_MS
+        crate::clock::MAX_WIRE_ELAPSED_MS
     );
     let mut invalid = encoded.clone();
-    invalid["summary"][0]["elapsed_ms"] = (crate::MAX_WIRE_ELAPSED_MS + 1).into();
+    invalid["summary"][0]["elapsed_ms"] = (crate::clock::MAX_WIRE_ELAPSED_MS + 1).into();
     assert!(serde_json::from_value::<WireMessageNotice>(invalid).is_err());
     let mut unknown = encoded.clone();
     unknown["kind"] = "future_notice_kind".into();

@@ -24,7 +24,7 @@ use octarium_domain::{
 use tempfile::tempdir;
 
 use super::{
-    validation::{MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PROJECTS, MAX_WORKSPACES},
+    metadata::validation::{MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PROJECTS, MAX_WORKSPACES},
     *,
 };
 use crate::workspaces::{

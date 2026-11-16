@@ -42,7 +42,7 @@ fn registered_workspace_validation_requires_a_matching_live_resolver() {
     let resolver = super::FakeResolver::new(dir.path());
     // The fake resolver has a fresh identity, so it does not match the registry.
     assert!(matches!(
-        crate::persistence::backend_state::validate_registered_workspace(
+        crate::persistence::state::backend_state::validate_registered_workspace(
             &published.backend_state,
             &workspace,
             &resolver,
@@ -50,7 +50,7 @@ fn registered_workspace_validation_requires_a_matching_live_resolver() {
         Err(crate::persistence::BackendStateError::WorkspaceIdentityMismatch)
     ));
     let matching = super::FakeResolver::for_workspace(dir.path(), workspace.clone());
-    crate::persistence::backend_state::validate_registered_workspace(
+    crate::persistence::state::backend_state::validate_registered_workspace(
         &published.backend_state,
         &workspace,
         &matching,

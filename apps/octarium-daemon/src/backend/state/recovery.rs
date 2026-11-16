@@ -2,7 +2,9 @@
 use octarium_api::{BackendError, ErrorCode, QueueRecoveryOwner, WorkspaceKey};
 use octarium_sync::PoisonExt;
 use octarium_wire::{
-    WireBackendError, WireErrorCode, WireRecoveryGrant, WireRecoveryReleased, WireWorkspaceKey,
+    error::{WireBackendError, WireErrorCode},
+    ids::WireWorkspaceKey,
+    lifecycle::{WireRecoveryGrant, WireRecoveryReleased},
 };
 
 use super::{DaemonState, MAX_GRANTS_PER_CONNECTION, Ordering, RecoveryGrant};

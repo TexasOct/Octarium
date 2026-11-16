@@ -8,7 +8,10 @@ use octarium_store::files::{
     EditableText, FileFingerprint, FileOperationError, FileSaveRequest, FileSaveTarget,
 };
 use octarium_ui_files::editor::source::SourceFiles;
-use octarium_wire::{WireFileFailure, WireFileOperation, WireFileValue, WirePath, WireSaveTarget};
+use octarium_wire::{
+    files::{WireFileFailure, WireFileOperation, WireFileValue, WireSaveTarget},
+    ids::WirePath,
+};
 
 use super::RemoteFiles;
 use crate::RemoteWorkspace;

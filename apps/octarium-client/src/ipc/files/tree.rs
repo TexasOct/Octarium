@@ -17,8 +17,11 @@ use octarium_ui_files::{
     DirectoryChanges, DirectoryWatch, WorkspaceError, WorkspaceNode, WorkspaceService,
 };
 use octarium_wire::{
-    MAX_FILE_WATCH_DIRECTORIES, WireDirectoryChanges, WireFileFailure, WireFileOperation,
-    WireFileValue, WirePath,
+    files::{
+        MAX_FILE_WATCH_DIRECTORIES, WireDirectoryChanges, WireFileFailure, WireFileOperation,
+        WireFileValue,
+    },
+    ids::WirePath,
 };
 
 use super::RemoteFiles;

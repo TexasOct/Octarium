@@ -8,8 +8,12 @@ use std::sync::Arc;
 
 use octarium_api::WorkspaceKey;
 use octarium_wire::{
-    OPERATION_FILE_ACCESS, WIRE_SCHEMA_VERSION, WireFileAccess, WireFileFailure, WireFileOperation,
-    WireFileReply, WireFileValue, WireWorkspaceKey,
+    WIRE_SCHEMA_VERSION,
+    files::{
+        OPERATION_FILE_ACCESS, WireFileAccess, WireFileFailure, WireFileOperation, WireFileReply,
+        WireFileValue,
+    },
+    ids::WireWorkspaceKey,
 };
 
 use super::remote::{RemoteClient, RemoteError};
@@ -43,7 +47,7 @@ impl RemoteFiles {
 
         let value = self
             .execute(WireFileOperation::Resolve {
-                path: octarium_wire::WirePath::from_path(file.as_path())
+                path: octarium_wire::ids::WirePath::from_path(file.as_path())
                     .map_err(|error| error.to_string())?,
             })
             .map_err(|error| error.to_string())?

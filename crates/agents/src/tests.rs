@@ -1,12 +1,19 @@
 //! Two independent fake implementations through the real durable registry.
 mod discovery_scope;
 mod legacy_opening;
-use std::sync::atomic::Ordering;
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
-use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
+use octarium_agent_protocol::*;
+use octarium_domain::{
+    SessionId,
+    workspace::{WorkspaceDefinition, WorkspaceId},
+};
+use octarium_store::workspaces::WorkspaceRegistryAdapter;
 
-use super::*;
-use crate::test_support::*;
+use crate::{AgentDirectory, test_support::*};
 
 #[test]
 fn startup_adopts_native_once_and_refuses_deleted_or_changed_bindings() {
@@ -74,11 +81,11 @@ fn injected_directory_preserves_native_uniqueness_and_stable_admission() {
     );
     let local = SessionId::new("local-before-admission");
     directory
-        .confirm_native(&local, &AgentKey::new("first"), native.clone(), None)
+        .confirm_native_for_test(&local, &AgentKey::new("first"), native.clone(), None)
         .unwrap();
     assert!(
         directory
-            .confirm_native(
+            .confirm_native_for_test(
                 &SessionId::new("another-local"),
                 &AgentKey::new("first"),
                 native.clone(),
@@ -91,20 +98,20 @@ fn injected_directory_preserves_native_uniqueness_and_stable_admission() {
         .admit_sessions(catalog.saved_sessions(&f.root, &f.root).unwrap())
         .unwrap();
     assert_eq!(accepted[0].summary.id, local);
-    let before = directory.native_bindings.lock().unwrap().clone();
+    let before = directory.confirmed_native_bindings();
     assert!(
         catalog
             .admit_sessions(vec![accepted[0].clone(), accepted[0].clone()])
             .is_err()
     );
-    assert_eq!(*directory.native_bindings.lock().unwrap(), before);
+    assert_eq!(directory.confirmed_native_bindings(), before);
     let mut changed = accepted[0].clone();
     changed.native = NativeSessionRef::opaque("first", "changed-locator");
     changed.binding.as_mut().unwrap().native.locator = changed.native.clone();
     assert!(catalog.admit_sessions(vec![changed]).is_err());
-    assert_eq!(*directory.native_bindings.lock().unwrap(), before);
+    assert_eq!(directory.confirmed_native_bindings(), before);
     directory
-        .confirm_native(
+        .confirm_native_for_test(
             &SessionId::new("second-agent-local"),
             &AgentKey::new("second"),
             native,
@@ -202,7 +209,7 @@ fn duplicate_discovery_is_atomic_and_cannot_rebind_implicit_legacy_ownership() {
             .saved_sessions(&f.root, &f.root)
             .is_err()
     );
-    assert!(directory.bindings.lock().unwrap().is_empty());
+    assert!(directory.routing_cache().is_empty());
     f.registry
         .assign_session(&f.workspace.workspace, SessionId::new("legacy"))
         .unwrap();
@@ -224,7 +231,7 @@ fn duplicate_discovery_is_atomic_and_cannot_rebind_implicit_legacy_ownership() {
         directory.key(&SessionId::new("legacy")).unwrap().as_str(),
         "first"
     );
-    assert!(directory.bindings.lock().unwrap().is_empty());
+    assert!(directory.routing_cache().is_empty());
     let accepted = directory
         .composite_catalog()
         .admit_sessions(candidates)

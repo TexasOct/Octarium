@@ -8,19 +8,25 @@ use std::time::{Duration, Instant};
 use octarium_api::{BackendError, ErrorCode, RequestHandle, RequestPoll};
 use octarium_protocol::{ErrorBody, OPERATION_BACKEND_INFO, OperationRequest, Outcome};
 use octarium_wire::{
-    MIN_WIRE_SCHEMA_VERSION, OPERATION_BOOTSTRAP, OPERATION_COMMAND, OPERATION_PERMISSION_ACQUIRE,
-    OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT, OPERATION_PROJECT_SETTINGS,
-    OPERATION_QUERY, OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE,
-    OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
-    OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RESOLVE,
-    OPERATION_WORKSPACE_RETIRE, WIRE_SCHEMA_VERSION, WireBackendError, WireCancelReply,
-    WireCancellation, WireCommandOutcome, WireCommandRequest, WireErrorCode, WireOutcomeKind,
-    WirePermissionAcquireRequest, WirePermissionReleaseRequest, WireProjectAgentSelected,
-    WireProjectAgentSelectionRequest, WireProjectSettingsRequest, WireQueryOutcome,
-    WireQueryRequest, WireRegisterProjectRequest, WireRegisterWorkspaceRequest,
-    WireRegistrySnapshotRequest, WireRequestCancelRequest, WireRequestOutcomeRequest,
-    WireRetainedOutcome, WireWorkspaceAcquireRequest, WireWorkspacePollRequest,
-    WireWorkspaceResolveRequest, WireWorkspaceRetireRequest,
+    MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
+    catalog::{
+        OPERATION_BOOTSTRAP, OPERATION_COMMAND, OPERATION_QUERY,
+        OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE,
+        OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RESOLVE,
+        OPERATION_WORKSPACE_RETIRE, WireCommandRequest, WireQueryRequest,
+        WireRegisterProjectRequest, WireRegisterWorkspaceRequest, WireWorkspaceAcquireRequest,
+        WireWorkspacePollRequest, WireWorkspaceResolveRequest, WireWorkspaceRetireRequest,
+    },
+    error::{WireBackendError, WireErrorCode},
+    lifecycle::{
+        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
+        OPERATION_PROJECT_SETTINGS, OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL,
+        OPERATION_REQUEST_OUTCOME, WireCancelReply, WireCancellation, WireCommandOutcome,
+        WireOutcomeKind, WirePermissionAcquireRequest, WirePermissionReleaseRequest,
+        WireProjectAgentSelected, WireProjectAgentSelectionRequest, WireProjectSettingsRequest,
+        WireQueryOutcome, WireRegistrySnapshotRequest, WireRequestCancelRequest,
+        WireRequestOutcomeRequest, WireRetainedOutcome,
+    },
 };
 
 use super::ledger::{Retained, WorkKind};
@@ -46,25 +52,25 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
         OPERATION_BOOTSTRAP => completed(&state.bootstrap()),
         OPERATION_QUERY => query(state, origin, request),
         OPERATION_COMMAND => command(state, origin, request),
-        octarium_wire::OPERATION_FILE_ACCESS => {
+        octarium_wire::files::OPERATION_FILE_ACCESS => {
             crate::backend::files::answer(state, origin, request)
         }
-        octarium_wire::OPERATION_GIT_BEGIN
-        | octarium_wire::OPERATION_GIT_RUN
-        | octarium_wire::OPERATION_GIT_CANCEL => git::answer(state, origin, request),
-        octarium_wire::OPERATION_PTY_OPEN
-        | octarium_wire::OPERATION_PTY_MAPPING
-        | octarium_wire::OPERATION_PTY_LOOKUP
-        | octarium_wire::OPERATION_PTY_READ
-        | octarium_wire::OPERATION_PTY_WRITE
-        | octarium_wire::OPERATION_PTY_RESIZE
-        | octarium_wire::OPERATION_PTY_CLOSE => pty::answer(state, origin, request),
+        octarium_wire::git::OPERATION_GIT_BEGIN
+        | octarium_wire::git::OPERATION_GIT_RUN
+        | octarium_wire::git::OPERATION_GIT_CANCEL => git::answer(state, origin, request),
+        octarium_wire::pty::OPERATION_PTY_OPEN
+        | octarium_wire::pty::OPERATION_PTY_MAPPING
+        | octarium_wire::pty::OPERATION_PTY_LOOKUP
+        | octarium_wire::pty::OPERATION_PTY_READ
+        | octarium_wire::pty::OPERATION_PTY_WRITE
+        | octarium_wire::pty::OPERATION_PTY_RESIZE
+        | octarium_wire::pty::OPERATION_PTY_CLOSE => pty::answer(state, origin, request),
         OPERATION_REGISTRY_REGISTER_PROJECT => register_project(state, request),
         OPERATION_REGISTRY_REGISTER_WORKSPACE => register_workspace(state, request),
         OPERATION_REGISTRY_SNAPSHOT => registry_snapshot(state, request),
-        octarium_wire::OPERATION_REGISTRY_AUTHORITY => registry_authority(state, request),
-        octarium_wire::OPERATION_REGISTRY_REMOVE => {
-            match serde_json::from_value::<octarium_wire::WireRegistryRemoval>(
+        octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY => registry_authority(state, request),
+        octarium_wire::registry::OPERATION_REGISTRY_REMOVE => {
+            match serde_json::from_value::<octarium_wire::registry::WireRegistryRemoval>(
                 request.arguments.clone(),
             ) {
                 Ok(payload) => match state.remove_registry(payload) {
@@ -76,21 +82,25 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
                 ))),
             }
         }
-        octarium_wire::OPERATION_CLIENT_IMPORT => client_import(state, request),
-        octarium_wire::OPERATION_REGISTRY_COMMAND => registry_command(state, request),
-        octarium_wire::OPERATION_PROJECT_VALIDATE => validate_project(request),
+        octarium_wire::registry::OPERATION_CLIENT_IMPORT => client_import(state, request),
+        octarium_wire::catalog::OPERATION_REGISTRY_COMMAND => registry_command(state, request),
+        octarium_wire::registry::OPERATION_PROJECT_VALIDATE => validate_project(request),
         OPERATION_PROJECT_SETTINGS => project_settings(state, request),
         OPERATION_PROJECT_SELECT_AGENT => select_project_agent(state, request),
         OPERATION_REQUEST_OUTCOME => request_outcome(state, origin, request),
         OPERATION_REQUEST_CANCEL => request_cancel(state, origin, request),
         OPERATION_PERMISSION_ACQUIRE => permission_acquire(state, origin, request),
         OPERATION_PERMISSION_RELEASE => permission_release(state, origin, request),
-        octarium_wire::OPERATION_RECOVERY_ACQUIRE => recovery_acquire(state, origin, request),
-        octarium_wire::OPERATION_RECOVERY_RELEASE => recovery_release(state, origin, request),
+        octarium_wire::lifecycle::OPERATION_RECOVERY_ACQUIRE => {
+            recovery_acquire(state, origin, request)
+        }
+        octarium_wire::lifecycle::OPERATION_RECOVERY_RELEASE => {
+            recovery_release(state, origin, request)
+        }
         OPERATION_WORKSPACE_RESOLVE => resolve(state, request),
         OPERATION_WORKSPACE_ACQUIRE => acquire(state, origin, request),
         OPERATION_WORKSPACE_POLL => poll(state, origin, request),
-        OPERATION_WORKSPACE_RETIRE | octarium_wire::OPERATION_WORKSPACE_RELEASE => {
+        OPERATION_WORKSPACE_RETIRE | octarium_wire::catalog::OPERATION_WORKSPACE_RELEASE => {
             retire(state, origin, request)
         }
         name => Outcome::failed(ErrorBody::new(
@@ -128,7 +138,7 @@ fn query(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcom
     };
     let retained = if let octarium_api::Query::RequestOutcome { request: external } = &query {
         let Some(internal) = state.ledger().resolve_api(origin, external, &workspace) else {
-            return match octarium_wire::WireQueryResult::try_from(
+            return match octarium_wire::catalog::WireQueryResult::try_from(
                 &octarium_api::QueryResult::RequestOutcome(
                     octarium_api::requests::RetainedOutcome::Expired,
                 ),
@@ -179,7 +189,7 @@ fn query(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcom
             {
                 return failed(error);
             }
-            match octarium_wire::WireQueryResult::try_from(&result) {
+            match octarium_wire::catalog::WireQueryResult::try_from(&result) {
                 Ok(result) => completed(&result),
                 Err(error) => failed(error),
             }
@@ -302,7 +312,7 @@ fn command(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outc
             if let Err(error) = receipts::project(&mut result, &internal, &external) {
                 return failed(error);
             }
-            match octarium_wire::WireCommandResult::try_from(&result) {
+            match octarium_wire::catalog::WireCommandResult::try_from(&result) {
                 Ok(result) => completed(&result),
                 Err(error) => failed(error),
             }
@@ -439,7 +449,7 @@ fn retire(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outco
     }
     match payload.workspace.to_api() {
         Ok(workspace) => {
-            match if request.name.as_str() == octarium_wire::OPERATION_WORKSPACE_RELEASE {
+            match if request.name.as_str() == octarium_wire::catalog::OPERATION_WORKSPACE_RELEASE {
                 state.release(origin, &workspace)
             } else {
                 state.retire(origin, &workspace)
@@ -453,7 +463,7 @@ fn retire(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outco
 }
 
 fn registry_command(state: &DaemonState, request: &OperationRequest) -> Outcome {
-    let payload: octarium_wire::WireRegistryCommandRequest =
+    let payload: octarium_wire::catalog::WireRegistryCommandRequest =
         match serde_json::from_value(request.arguments.clone()) {
             Ok(payload) => payload,
             Err(error) => {
@@ -470,7 +480,7 @@ fn registry_command(state: &DaemonState, request: &OperationRequest) -> Outcome 
         Err(error) => return failed(error),
     };
     match state.registry_command(command) {
-        Ok(result) => match octarium_wire::WireCommandResult::try_from(&result) {
+        Ok(result) => match octarium_wire::catalog::WireCommandResult::try_from(&result) {
             Ok(result) => completed(&result),
             Err(error) => failed(error),
         },
@@ -497,7 +507,7 @@ fn client_import(state: &DaemonState, request: &OperationRequest) -> Outcome {
     }
 }
 fn validate_project(request: &OperationRequest) -> Outcome {
-    let payload = match serde_json::from_value::<octarium_wire::WireProjectValidation>(
+    let payload = match serde_json::from_value::<octarium_wire::registry::WireProjectValidation>(
         request.arguments.clone(),
     ) {
         Ok(payload) => payload,
@@ -513,8 +523,8 @@ fn validate_project(request: &OperationRequest) -> Outcome {
         ));
     }
     let path = payload.path.to_path_buf();
-    match crate::backend::project_validation::validate(&path) {
-        Ok(project) => completed(&octarium_wire::WireProjectMetadata::from(&project)),
+    match crate::backend::files::validate(&path) {
+        Ok(project) => completed(&octarium_wire::catalog::WireProjectMetadata::from(&project)),
         Err(error) => failed(error),
     }
 }
@@ -637,19 +647,20 @@ fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> WireRetainedOut
     };
     match decoded {
         Outcome::Completed { body } => match kind {
-            WorkKind::Query => match serde_json::from_value::<octarium_wire::WireQueryResult>(body)
-            {
-                Ok(body) => WireRetainedOutcome::Query {
-                    result: WireQueryOutcome::Completed {
-                        body: Box::new(body),
+            WorkKind::Query => {
+                match serde_json::from_value::<octarium_wire::catalog::WireQueryResult>(body) {
+                    Ok(body) => WireRetainedOutcome::Query {
+                        result: WireQueryOutcome::Completed {
+                            body: Box::new(body),
+                        },
                     },
-                },
-                Err(error) => WireRetainedOutcome::Unknown {
-                    reason: format!("the retained query result could not be decoded: {error}"),
-                },
-            },
+                    Err(error) => WireRetainedOutcome::Unknown {
+                        reason: format!("the retained query result could not be decoded: {error}"),
+                    },
+                }
+            }
             WorkKind::Command => {
-                match serde_json::from_value::<octarium_wire::WireCommandResult>(body) {
+                match serde_json::from_value::<octarium_wire::catalog::WireCommandResult>(body) {
                     Ok(body) => WireRetainedOutcome::Command {
                         result: WireCommandOutcome::Completed {
                             body: Box::new(body),
@@ -762,7 +773,7 @@ fn permission_release(state: &DaemonState, origin: u64, request: &OperationReque
 }
 
 fn recovery_acquire(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
-    let payload: octarium_wire::WireRecoveryAcquireRequest =
+    let payload: octarium_wire::lifecycle::WireRecoveryAcquireRequest =
         match serde_json::from_value(request.arguments.clone()) {
             Ok(payload) => payload,
             Err(error) => {
@@ -784,7 +795,7 @@ fn recovery_acquire(state: &DaemonState, origin: u64, request: &OperationRequest
 }
 
 fn recovery_release(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
-    let payload: octarium_wire::WireRecoveryReleaseRequest =
+    let payload: octarium_wire::lifecycle::WireRecoveryReleaseRequest =
         match serde_json::from_value(request.arguments.clone()) {
             Ok(payload) => payload,
             Err(error) => {

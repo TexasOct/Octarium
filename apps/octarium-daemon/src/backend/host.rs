@@ -10,7 +10,9 @@ use anyhow::Result;
 use octarium_host::{LocalBackendOwner, RuntimeDependencies, StartupConfig};
 use octarium_protocol::{BackendInfo, Epoch};
 use octarium_store::persistence::{DraftStore, UiMetadataStore};
-use octarium_wire::{WireBackendId, WireCapabilities};
+use octarium_wire::{catalog::WireCapabilities, ids::WireBackendId};
+
+pub(crate) mod lock;
 
 /// Workspaces a daemon admits at once; the owner does the admission.
 const WORKSPACE_CAPACITY: usize = 64;
@@ -51,7 +53,7 @@ impl Host {
         );
         capabilities
             .features
-            .push(octarium_wire::FEATURE_PTY_BINARY_OUTPUT.to_owned());
+            .push(octarium_wire::pty::FEATURE_PTY_BINARY_OUTPUT.to_owned());
         let served = capabilities.api_capabilities();
         let info = BackendInfo {
             backend_id: owner.backend_id().as_str().to_owned(),

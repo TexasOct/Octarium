@@ -7,7 +7,7 @@ use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
 
-use super::*;
+use super::{actions::*, *};
 use crate::{
     controller::{TerminalController, TerminalScope},
     pty::{Pty, PtyOpen},
@@ -51,13 +51,13 @@ fn copy() -> TerminalPageCopy {
 }
 
 #[test]
-fn idle_host_has_no_custody_error_and_launch_acquires_input() {
+fn idle_worker_has_no_custody_error_and_launch_acquires_input() {
     let base = leaf();
     let gate = Arc::new(CloseGate::default());
-    let host = host::Host::start(base.controller.clone()).unwrap();
+    let worker = observation::Worker::start(base.controller.clone()).unwrap();
     let mut observed = None;
     wait_for(|| {
-        observed = host.poll().and_then(|update| update.status);
+        observed = worker.poll().and_then(|update| update.status);
         observed.is_some()
     });
     let idle = observed.unwrap();
@@ -69,7 +69,8 @@ fn idle_host_has_no_custody_error_and_launch_acquires_input() {
         .launch(900, base.scope.clone(), Arc::new(GatedOpen(gate)))
         .unwrap();
     wait_for(|| {
-        host.poll()
+        worker
+            .poll()
             .and_then(|update| update.status)
             .is_some_and(|status| status.state == TerminalState::Running && status.detail.is_none())
     });
@@ -80,7 +81,7 @@ fn idle_host_has_no_custody_error_and_launch_acquires_input() {
             Err(crate::controller::PointerClaimError::OwnedByOtherMount)
         )
     });
-    let _cleanup = host.stop_guard();
+    let _cleanup = worker.stop_guard();
 }
 
 #[test]
@@ -92,12 +93,12 @@ fn retained_owner_wait_is_informational_and_clears_after_real_release() {
         .controller
         .try_claim_pointer(generation, u64::MAX)
         .unwrap();
-    let host = host::Host::start(leaf.controller.clone()).unwrap();
-    let _cleanup = host.stop_guard();
+    let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
+    let _cleanup = worker.stop_guard();
     let mut first = None;
     let mut frame = None;
     wait_for(|| {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             if let Some(notice) = update.frame {
                 frame = super::super::mailbox::resolve(notice);
             }
@@ -112,7 +113,7 @@ fn retained_owner_wait_is_informational_and_clears_after_real_release() {
         "normal handoff must not flash a warning"
     );
     wait_for(|| {
-        let Some(update) = host.poll() else {
+        let Some(update) = worker.poll() else {
             return false;
         };
         if let Some(notice) = update.frame {
@@ -133,7 +134,7 @@ fn retained_owner_wait_is_informational_and_clears_after_real_release() {
     use super::super::protocol::{Command, Event, GeometryState};
     wait_for(|| {
         if frame.is_none() {
-            frame = host
+            frame = worker
                 .poll()
                 .and_then(|update| update.frame)
                 .and_then(super::super::mailbox::resolve);
@@ -154,18 +155,18 @@ fn retained_owner_wait_is_informational_and_clears_after_real_release() {
         },
     };
     assert_eq!(
-        host.submit(resize),
+        worker.submit(resize),
         Ok(()),
         "initial geometry is deferred, not a visible error"
     );
-    let geometry = host.poll().unwrap().geometry.unwrap();
+    let geometry = worker.poll().unwrap().geometry.unwrap();
     assert_eq!(geometry.state, GeometryState::NotAdmitted);
     assert!(!geometry.retry, "no input may bypass the retained owner");
     drop(owner);
     let mut ready = false;
     let mut cleared = false;
     wait_for(|| {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             assert!(update.failure.is_none());
             ready |= update.geometry.is_some_and(|geometry| geometry.retry);
             cleared |= update.status.is_some_and(|status| {
@@ -181,13 +182,14 @@ fn retained_owner_wait_is_informational_and_clears_after_real_release() {
 #[test]
 fn custody_status_does_not_replace_a_real_launch_error() {
     let leaf = leaf();
-    let host = host::Host::start(leaf.controller.clone()).unwrap();
-    let _cleanup = host.stop_guard();
+    let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
+    let _cleanup = worker.stop_guard();
     leaf.controller
         .launch(900, leaf.scope.clone(), leaf.opener.clone())
         .unwrap();
     wait_for(|| {
-        host.poll()
+        worker
+            .poll()
             .and_then(|update| update.status)
             .is_some_and(|status| {
                 status.state == TerminalState::Failed
@@ -200,8 +202,8 @@ fn custody_status_does_not_replace_a_real_launch_error() {
     });
 }
 
-fn status(state: TerminalState, generation: u64, can_start: bool) -> host::Status {
-    host::Status {
+fn status(state: TerminalState, generation: u64, can_start: bool) -> observation::Status {
+    observation::Status {
         state,
         title: String::new(),
         agent: None,
@@ -294,7 +296,7 @@ fn projections_share_one_observation_in_any_call_order() {
             starts.set(starts.get() + 1);
             Err("unavailable".into())
         });
-        let repeated = observation_with(&leaf, None, || panic!("host initialized twice"));
+        let repeated = observation_with(&leaf, None, || panic!("worker initialized twice"));
         assert_eq!(starts.get(), 1);
         assert!(Rc::ptr_eq(&initial.alive, &repeated.alive));
         let actions = terminal_actions(leaf.clone(), None, copy());
@@ -581,12 +583,12 @@ fn alternate_scroll_batches_encoded_arrows_in_one_original_write() {
 
     let (leaf, gate) = running_leaf();
     *gate.output.lock().unwrap() = b"\x1b[?1049h\x1b[?1007h\x1b[?1h".to_vec();
-    let host = host::Host::start(leaf.controller.clone()).unwrap();
-    let _cleanup = host.stop_guard();
+    let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
+    let _cleanup = worker.stop_guard();
     let expected_mode = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL | TermMode::APP_CURSOR;
     let mut frame = None;
     wait_for(|| {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             assert!(update.failure.is_none());
             if let Some(notice) = update.frame {
                 frame = super::super::mailbox::resolve(notice);
@@ -598,22 +600,23 @@ fn alternate_scroll_batches_encoded_arrows_in_one_original_write() {
     });
     let frame = frame.unwrap();
     for (sequence, delta, key) in [(1, 20.0, Key::Up), (2, -20.0, Key::Down)] {
-        host.submit(Event {
-            mount: frame.mount,
-            generation: frame.generation,
-            sequence,
-            stroke_revision: 0,
-            command: Command::Wheel {
-                column: 0,
-                row: 0,
-                dx: 0.0,
-                dy: delta,
-                shift: false,
-                alt: false,
-                control: false,
-            },
-        })
-        .unwrap();
+        worker
+            .submit(Event {
+                mount: frame.mount,
+                generation: frame.generation,
+                sequence,
+                stroke_revision: 0,
+                command: Command::Wheel {
+                    column: 0,
+                    row: 0,
+                    dx: 0.0,
+                    dy: delta,
+                    shift: false,
+                    alt: false,
+                    control: false,
+                },
+            })
+            .unwrap();
         let expected = input_protocol::encode_key(
             TermMode::from_bits_retain(frame.mode),
             key,
@@ -642,11 +645,11 @@ fn native_frames_advance_while_original_input_receipt_is_pending() {
     use super::super::protocol::{Command, Event};
 
     let (leaf, gate) = running_leaf();
-    let host = host::Host::start(leaf.controller.clone()).unwrap();
-    let _cleanup = host.stop_guard();
+    let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
+    let _cleanup = worker.stop_guard();
     let mut frame = None;
     wait_for(|| {
-        frame = host
+        frame = worker
             .poll()
             .and_then(|update| update.frame)
             .and_then(super::super::mailbox::resolve)
@@ -671,8 +674,8 @@ fn native_frames_advance_while_original_input_receipt_is_pending() {
         stroke_revision: 0,
         command: Command::Text(text.into()),
     };
-    host.submit(event(1, "blocked-original")).unwrap();
-    host.submit(event(2, "after-original")).unwrap();
+    worker.submit(event(1, "blocked-original")).unwrap();
+    worker.submit(event(2, "after-original")).unwrap();
     wait_for(|| gate.writing.load(Ordering::Acquire));
     *gate.output.lock().unwrap() = b"fresh-output-during-input".to_vec();
     wait_for(|| {
@@ -683,7 +686,7 @@ fn native_frames_advance_while_original_input_receipt_is_pending() {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let mut refreshed = false;
     while std::time::Instant::now() < deadline && !refreshed {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             assert!(update.failure.is_none());
             refreshed = update
                 .frame
@@ -724,11 +727,11 @@ fn large_input_is_chunked_in_order_and_only_real_write_errors_pause_input() {
 
     let (leaf, gate) = running_leaf();
     *gate.output.lock().unwrap() = b"\x1b[?2004h".to_vec();
-    let host = host::Host::start(leaf.controller.clone()).unwrap();
-    let _cleanup = host.stop_guard();
+    let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
+    let _cleanup = worker.stop_guard();
     let mut frame = None;
     wait_for(|| {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             assert!(update.failure.is_none());
             if let Some(notice) = update.frame {
                 frame = super::super::mailbox::resolve(notice);
@@ -748,27 +751,31 @@ fn large_input_is_chunked_in_order_and_only_real_write_errors_pause_input() {
     };
     let committed = "中😀".repeat(4096);
     let paste = "a".repeat(512 << 10) + "\nend";
-    host.submit(event(1, Command::Text(committed.clone())))
+    worker
+        .submit(event(1, Command::Text(committed.clone())))
         .unwrap();
-    host.submit(event(2, Command::Paste(paste.clone())))
+    worker
+        .submit(event(2, Command::Paste(paste.clone())))
         .unwrap();
-    host.submit(event(
-        3,
-        Command::Key {
-            key: "中".into(),
-            shift: false,
-            alt: false,
-            control: true,
-            platform: false,
-            character: None,
-        },
-    ))
-    .unwrap();
-    host.submit(event(4, Command::Text("after key".into())))
+    worker
+        .submit(event(
+            3,
+            Command::Key {
+                key: "中".into(),
+                shift: false,
+                alt: false,
+                control: true,
+                platform: false,
+                character: None,
+            },
+        ))
+        .unwrap();
+    worker
+        .submit(event(4, Command::Text("after key".into())))
         .unwrap();
     let expected = format!("{committed}\x1b[200~{paste}\x1b[201~after key");
     wait_for(|| {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             assert!(
                 update.failure.is_none(),
                 "normal input must not pause the terminal"
@@ -788,16 +795,18 @@ fn large_input_is_chunked_in_order_and_only_real_write_errors_pause_input() {
     drop(writes);
 
     *gate.write_failure.lock().unwrap() = Some("test PTY write failed".into());
-    host.submit(event(5, Command::Text("will fail".into())))
+    worker
+        .submit(event(5, Command::Text("will fail".into())))
         .unwrap();
     let mut failure = None;
     wait_for(|| {
-        failure = host.poll().and_then(|update| update.failure);
+        failure = worker.poll().and_then(|update| update.failure);
         failure.is_some()
     });
     assert!(failure.unwrap().1.contains("test PTY write failed"));
     assert!(
-        host.submit(event(6, Command::Text("must not be sent".into())))
+        worker
+            .submit(event(6, Command::Text("must not be sent".into())))
             .is_err()
     );
     assert_eq!(gate.writes.lock().unwrap().concat(), expected.as_bytes());
@@ -813,16 +822,16 @@ fn external_input_recovery_requires_exact_live_failure_and_never_replays_input()
     let (owner, (leaf, gate, observed, recovery)) = create_root(|| {
         let (leaf, gate) = running_leaf();
         let leaf = leaf.with_external_input_recovery();
-        let host = host::Host::start(leaf.controller.clone()).unwrap();
-        let observed = Observation::new(None, true, Some(host), None);
+        let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
+        let observed = Observation::new(None, true, Some(worker), None);
         install_retirement(&leaf, &observed);
         *leaf.observation.borrow_mut() = Some(observed.clone());
         let recovery = terminal_input_recovery(leaf.clone(), None);
         (leaf, gate, observed, recovery)
     });
-    let host = observed.host.as_ref().unwrap();
+    let worker = observed.worker.as_ref().unwrap();
     wait_for(|| {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             observed.update(update);
         }
         observed.frame.get().is_some()
@@ -835,15 +844,16 @@ fn external_input_recovery_requires_exact_live_failure_and_never_replays_input()
         stroke_revision: revision,
         command,
     };
-    host.submit(event(
-        1,
-        0,
-        Command::Error("test native input failed".into()),
-    ))
-    .unwrap();
+    worker
+        .submit(event(
+            1,
+            0,
+            Command::Error("test native input failed".into()),
+        ))
+        .unwrap();
     let acknowledge_reset = |previous_revision| {
         wait_for(|| {
-            if let Some(update) = host.poll() {
+            if let Some(update) = worker.poll() {
                 observed.update(update);
             }
             observed.failure_id.get().is_some()
@@ -857,10 +867,11 @@ fn external_input_recovery_requires_exact_live_failure_and_never_replays_input()
             !recovery.can_resume.get(),
             "native reset must be acknowledged first"
         );
-        host.submit(event(1, revision, Command::StrokeAck { revision }))
+        worker
+            .submit(event(1, revision, Command::StrokeAck { revision }))
             .unwrap();
         wait_for(|| {
-            if let Some(update) = host.poll() {
+            if let Some(update) = worker.poll() {
                 observed.update(update);
             }
             recovery.can_resume.get()
@@ -887,12 +898,13 @@ fn external_input_recovery_requires_exact_live_failure_and_never_replays_input()
         "Resume never replays failed input"
     );
 
-    host.submit(event(
-        2,
-        revision,
-        Command::Error("second native input failed".into()),
-    ))
-    .unwrap();
+    worker
+        .submit(event(
+            2,
+            revision,
+            Command::Error("second native input failed".into()),
+        ))
+        .unwrap();
     let revision = acknowledge_reset(revision);
     let second = recovery.failure.get().unwrap();
     assert_ne!(first.id, second.id);
@@ -905,10 +917,11 @@ fn external_input_recovery_requires_exact_live_failure_and_never_replays_input()
     (recovery.resume)(second.id);
     assert!(recovery.failure.get().is_none());
     assert!(gate.writes.lock().unwrap().is_empty());
-    host.submit(event(3, revision, Command::Text("new input".into())))
+    worker
+        .submit(event(3, revision, Command::Text("new input".into())))
         .unwrap();
     wait_for(|| {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             observed.update(update);
         }
         assert!(
@@ -920,7 +933,7 @@ fn external_input_recovery_requires_exact_live_failure_and_never_replays_input()
     });
     assert_eq!(gate.writes.lock().unwrap().concat(), b"new input");
     owner.dispose();
-    (recovery.resume)(second.id); // no access to retired signals or host
+    (recovery.resume)(second.id); // no access to retired signals or worker
     assert!(leaf.controller.receipts().close.is_none());
     leaf.controller.dispose();
 }
@@ -1075,12 +1088,12 @@ fn hidden_display_release_keeps_scroll_history_selection_and_original_receipt() 
 }
 
 #[test]
-fn final_frame_without_runtime_is_republished_after_host_hide_show() {
+fn final_frame_without_runtime_is_republished_after_display_hide_show() {
     let (leaf, gate) = running_leaf();
-    let host = host::Host::start(leaf.controller.clone()).unwrap();
+    let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
     let mut first = None;
     wait_for(|| {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             first = update.frame.or(first);
         }
         first.is_some()
@@ -1095,12 +1108,12 @@ fn final_frame_without_runtime_is_republished_after_host_hide_show() {
             .is_some_and(|v| v.state == TerminalState::CloseFailed)
     });
     let final_sequence = leaf.controller.latest().unwrap().sequence;
-    host.set_display_active(false);
+    worker.set_display_active(false);
     assert!(super::super::mailbox::resolve(first.unwrap()).is_none());
-    host.set_display_active(true);
+    worker.set_display_active(true);
     let mut fresh = None;
     wait_for(|| {
-        if let Some(update) = host.poll() {
+        if let Some(update) = worker.poll() {
             fresh = update.frame.or(fresh);
         }
         fresh.is_some_and(|notice| super::super::mailbox::resolve(notice).is_some())
@@ -1109,7 +1122,7 @@ fn final_frame_without_runtime_is_republished_after_host_hide_show() {
     assert!(leaf.controller.latest().unwrap().sequence > final_sequence);
     assert_eq!(leaf.controller.generation(), generation);
     assert_eq!(leaf.controller.receipts().close.unwrap().request, 777);
-    host.stop_guard().stop();
+    worker.stop_guard().stop();
     leaf.controller.dispose();
 }
 
@@ -1188,10 +1201,10 @@ fn admitted_external_close_retains_decision_while_completion_is_withheld() {
 
 fn deliver_close_update(
     observed: &Observation,
-    next: Option<host::Status>,
+    next: Option<observation::Status>,
     receipt: Option<TerminalReceipt>,
 ) {
-    observed.update(host::Update {
+    observed.update(observation::Update {
         stroke: None,
         geometry: None,
         frame: None,
@@ -1353,7 +1366,7 @@ fn real_admitted_error_is_unknown_not_a_definitive_failure() {
     assert_eq!(observed.requests.get(), 1);
     assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
     owner.dispose();
-    // Late host work and retained callbacks are inert before signal access.
+    // Late worker work and retained callbacks are inert before signal access.
     deliver_controller_close(&observed, &leaf.controller);
     (actions.close)();
     (actions.confirm_close)();
@@ -1436,19 +1449,19 @@ fn entry_projection_is_identity_specific_and_pending_is_one_shot() {
 }
 
 #[test]
-fn retiring_owner_stops_host_and_releases_action_capabilities_without_process_close() {
+fn retiring_owner_stops_worker_and_releases_action_capabilities_without_process_close() {
     let runtime = Runtime::default();
     let _entered = runtime.enter();
     let opener = Arc::new(Opener::default());
-    let (owner, (leaf, observed, host, actions)) = create_root(|| {
+    let (owner, (leaf, observed, worker, actions)) = create_root(|| {
         let original = leaf();
         let leaf = TerminalLeaf::new(original.controller, original.scope, opener.clone());
-        let host = host::Host::start(leaf.controller.clone()).unwrap();
-        let observed = Observation::new(None, true, Some(host.clone()), None);
+        let worker = observation::Worker::start(leaf.controller.clone()).unwrap();
+        let observed = Observation::new(None, true, Some(worker.clone()), None);
         install_retirement(&leaf, &observed);
         *leaf.observation.borrow_mut() = Some(observed.clone());
         let actions = terminal_actions(leaf.clone(), None, copy());
-        (leaf, observed, host, actions)
+        (leaf, observed, worker, actions)
     });
     assert_eq!(
         Arc::strong_count(&opener),
@@ -1462,9 +1475,9 @@ fn retiring_owner_stops_host_and_releases_action_capabilities_without_process_cl
         2,
         "retirement releases action capability"
     );
-    assert!(leaf.observation.borrow().as_ref().unwrap().host.is_none());
+    assert!(leaf.observation.borrow().as_ref().unwrap().worker.is_none());
     assert_eq!(
-        host.submit(super::super::protocol::Event {
+        worker.submit(super::super::protocol::Event {
             mount: 0,
             sequence: 1,
             generation: 0,
@@ -1492,7 +1505,7 @@ fn retiring_owner_detaches_without_close_and_old_callbacks_cannot_reenter() {
     });
     owner.dispose();
     assert!(!observed.alive.get());
-    assert!(leaf.observation.borrow().as_ref().unwrap().host.is_none());
+    assert!(leaf.observation.borrow().as_ref().unwrap().worker.is_none());
     (actions.launch)();
     (actions.attach)();
     (actions.close)();

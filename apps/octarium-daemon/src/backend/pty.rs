@@ -15,7 +15,17 @@ use std::{
 };
 
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_wire::*;
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    error::{WireBackendError, WireErrorCode},
+    ids::{WireTerminalAgentSnapshot, WireWorkspaceKey},
+    pty::{
+        OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN,
+        OPERATION_PTY_READ, OPERATION_PTY_RESIZE, OPERATION_PTY_WRITE, WirePtyAgent,
+        WirePtyAgentKind, WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput, WirePtyRead,
+        WirePtyResize, WirePtySize, WirePtyStatus, WirePtyTarget, WirePtyWrite,
+    },
+};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 #[cfg(test)]
 mod fixture;

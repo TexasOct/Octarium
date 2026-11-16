@@ -79,7 +79,7 @@ are above the NSH scene and do not inherit NSH ancestor/rounded clipping or GPUI
 Tab/modal focus handling. Overlapping controls, focus, IME and pane lifecycle
 need real-window acceptance. With `scroll-memory` enabled, the isolated probe
 branches before profile initialization and runs the same fixture/driver/reader on
-this host; `scroll_memory/host.rs` selects startup and safety-shutdown behavior.
+this host; `diagnostics/scroll_memory/host.rs` selects startup and safety-shutdown behavior.
 Normal completion uses owner-bound NSH desktop quit for either host. Measurements
 are labelled by host and are not interchangeable. See the
 [generic scroll design](../../../../docs/plans/11-14-scroll-memory/generalization.md).
@@ -380,8 +380,9 @@ The module tree separates native presentation from worker-owned client coordinat
 nsh.rs                         # CLI/native launch; exports App and run
 nsh/
   launch.rs, launch/tests.rs    # Pure CLI plans; diagnostic dispatch before profile setup
-  scroll_memory.rs             # Explicit --scroll-memory synthetic native S1 canary
-  scroll_memory/               # Bounded driver, fixture, metrics and scoped tests
+  diagnostics.rs               # Opt-in measurement harnesses; absent from the startup path
+  diagnostics/scroll_memory.rs # Explicit --scroll-memory synthetic native S1 canary
+  diagnostics/scroll_memory/   # Bounded driver, fixture, metrics and scoped tests
   model.rs                     # Immutable published App model
   selection.rs                 # Shared request-fenced workspace selection contract
   runtime.rs                   # Worker state and composition boundary
@@ -413,8 +414,9 @@ nsh/
 preferences.rs, preferences/tests.rs # App store bootstrap and document codec
 ipc/                           # Headless Wire adapters and transport
   control/{daemon,permission}.rs # Local daemon and permission lease custody
+  control/import.rs              # Migration envelope validation, opaque bytes
+  dial/{connection,connector}.rs # Default socket, handshake, bounded frames, lane factory
   remote/{reader,subscription,tests}.rs # Reader and bounded stream delivery
-  import.rs                    # Migration envelope validation, opaque bytes
 ```
 
 Feature owners outside the client: session worker logic (edit FIFO,
@@ -498,7 +500,7 @@ preview height on small windows. It uses the original neutral `ui-settings::Sett
 and domain preferences. The original `ClientPreferenceStore` and coordinator load,
 validate and atomically patch `client-state-v4.json` on background workers;
 `preferences.rs` owns the missing-only import bootstrap and document codec;
-`ipc/import.rs` validates the remote schema, backend, format and size before
+`ipc/control/import.rs` validates the remote schema, backend, format and size before
 returning opaque document bytes. Corrupt or
 foreign documents do not authorize replacing data with defaults. Early explicit
 choices, including System, merge into validated hydration; unrelated fonts, syntax,

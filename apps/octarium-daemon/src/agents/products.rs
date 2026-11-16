@@ -1,0 +1,7 @@
+//! Product registrations the daemon chooses to execute.
+//!
+//! Each product owns its profile, factory and catalog; the parent composes the
+//! registry and never lets a client decide which products exist here.
+pub(super) mod acp;
+pub(super) mod codex;
+pub(super) mod pi;

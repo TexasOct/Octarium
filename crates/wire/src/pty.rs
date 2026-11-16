@@ -3,7 +3,7 @@
 //! silently presented as a contiguous terminal stream.
 use serde::{Deserialize, Serialize};
 
-use crate::WireWorkspaceKey;
+use crate::ids::WireWorkspaceKey;
 
 pub const OPERATION_PTY_OPEN: &str = "pty.open";
 pub const OPERATION_PTY_MAPPING: &str = "pty.mapping";
@@ -21,7 +21,7 @@ pub const FEATURE_PTY_BINARY_OUTPUT: &str = "pty.binary_output.v1";
 #[serde(deny_unknown_fields)]
 pub struct WirePtyOutputAttach {
     pub target: WirePtyTarget,
-    pub service: crate::WireServiceId,
+    pub service: crate::ids::WireServiceId,
     pub cursor: u64,
     pub attach_seq: u64,
 }
@@ -46,7 +46,7 @@ impl std::fmt::Debug for WirePtyOutputGrant {
 pub struct WirePtyOutputMetadata {
     pub schema: u32,
     pub status: WirePtyStatus,
-    pub agent: Option<crate::WireTerminalAgentSnapshot>,
+    pub agent: Option<crate::ids::WireTerminalAgentSnapshot>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -118,15 +118,15 @@ pub struct WirePtyAgent {
     pub restore: Option<String>,
 }
 impl WirePtyAgent {
-    pub fn validate(&self) -> Result<(), crate::WireBackendError> {
+    pub fn validate(&self) -> Result<(), crate::error::WireBackendError> {
         octarium_domain::workspace::WorkspaceTerminalId::parse(&self.terminal)
-            .map_err(|e| crate::WireBackendError::invalid(e.to_string()))?;
+            .map_err(|e| crate::error::WireBackendError::invalid(e.to_string()))?;
         if self
             .restore
             .as_ref()
             .is_some_and(|s| s.is_empty() || s.len() > 8192 || s.chars().any(char::is_control))
         {
-            return Err(crate::WireBackendError::invalid(
+            return Err(crate::error::WireBackendError::invalid(
                 "invalid terminal resume locator",
             ));
         }
@@ -159,9 +159,9 @@ impl WirePtyMapping {
             terminal: self.terminal,
         }
     }
-    pub fn validate(&self) -> Result<(), crate::WireBackendError> {
+    pub fn validate(&self) -> Result<(), crate::error::WireBackendError> {
         if self.first > self.next {
-            return Err(crate::WireBackendError::invalid(
+            return Err(crate::error::WireBackendError::invalid(
                 "PTY mapping cursor range is reversed",
             ));
         }
@@ -205,15 +205,15 @@ mod tests {
 
     #[test]
     fn transient_outcome_and_error_roundtrip_without_fabricating_a_command() {
-        let retained = crate::WireRetainedOutcome::TransientCompleted;
-        let decoded: crate::WireRetainedOutcome =
+        let retained = crate::lifecycle::WireRetainedOutcome::TransientCompleted;
+        let decoded: crate::lifecycle::WireRetainedOutcome =
             serde_json::from_slice(&serde_json::to_vec(&retained).unwrap()).unwrap();
         assert!(matches!(
             decoded,
-            crate::WireRetainedOutcome::TransientCompleted
+            crate::lifecycle::WireRetainedOutcome::TransientCompleted
         ));
         let error = decoded.to_api().expect_err("no retained secret result");
-        assert_eq!(error.code, crate::WireErrorCode::ResultNotRetained);
+        assert_eq!(error.code, crate::error::WireErrorCode::ResultNotRetained);
         assert_eq!(
             serde_json::to_string(&error.code).unwrap(),
             "\"result_not_retained\""
@@ -282,5 +282,5 @@ pub struct WirePtyOutput {
     pub status: WirePtyStatus,
     /// Semantic adapter evidence; ANSI output never supplies these states.
     #[serde(default)]
-    pub agent: Option<crate::WireTerminalAgentSnapshot>,
+    pub agent: Option<crate::ids::WireTerminalAgentSnapshot>,
 }

@@ -10,7 +10,14 @@ use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{OUTPUT_WINDOW_BYTES, OutputGrant, OutputMessage};
 use octarium_sync::PoisonExt;
 use octarium_transport::{OutputSignal, Transport};
-use octarium_wire::*;
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    pty::{
+        OPERATION_PTY_OUTPUT_ATTACH, WirePtyOutputAttach, WirePtyOutputGrant,
+        WirePtyOutputMetadata, WirePtyStatus,
+    },
+    schema_is_supported,
+};
 
 use super::{PtyOutput, RemoteClient};
 

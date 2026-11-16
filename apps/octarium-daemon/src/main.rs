@@ -23,7 +23,10 @@ mod ipc;
 mod logging;
 
 use anyhow::{Context, Result, anyhow, bail};
-use backend::{host::Host, lock, state::DaemonState};
+use backend::{
+    host::{Host, lock::StoreLock},
+    state::DaemonState,
+};
 use ipc::{connection, security};
 use octarium_bootstrap::LocalPaths;
 use octarium_host::{RuntimeDependencies, StartupConfig};
@@ -61,7 +64,7 @@ fn serve(path: PathBuf) -> Result<()> {
     // Open the backend before the socket exists: a client that can connect
     // must never reach a daemon that has not finished taking ownership.
     let config = StartupConfig::from_environment();
-    let store_lock = lock::StoreLock::acquire(&config.metadata_path)
+    let store_lock = StoreLock::acquire(&config.metadata_path)
         .inspect_err(|_| logging::start_failed("store_lock"))?;
     let mut dependencies: RuntimeDependencies = agents::dependencies();
     if let Some(logger) = logging::logger() {

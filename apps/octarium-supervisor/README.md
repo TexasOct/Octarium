@@ -11,6 +11,11 @@ host logic lives in `octarium-daemon-manager`; the client depends on that librar
 not on this executable. Do not fold the manager into this app: that would make the
 client depend on a host process crate and would block the planned remote manager.
 
+Accordingly the crate stays a single-file binary: `src/main.rs` only parses
+`--deployment` and calls `octarium_daemon_manager::serve_local`. There is no module
+tree to group, so do not split this argument parsing into `cli`/`app` modules until
+it holds behaviour of its own; new host behaviour belongs in `octarium-daemon-manager`.
+
 This initial adapter survives the UI process exiting but is not yet a platform
 login service. Logout/reboot/service-restart guarantees and safe updates are not
 advertised; see `crates/daemon-manager/README.md` and the management proposal.

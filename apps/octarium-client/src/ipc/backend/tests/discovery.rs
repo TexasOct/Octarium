@@ -1,6 +1,6 @@
 //! Discovery and observation use one real daemon connection throughout.
 use octarium_protocol::ClientIdentity;
-use octarium_wire::{WirePath, WireWorkspaceDefinition};
+use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
 use crate::{LocalDaemon, RemoteWorkspace};

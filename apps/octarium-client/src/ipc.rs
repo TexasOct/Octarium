@@ -4,24 +4,22 @@
 //! and cancellation admission remain memory-only. This module never opens a
 //! backend store or constructs an agent runtime.
 pub(crate) mod backend;
-mod connection;
-mod connector;
 mod control;
-mod discovery;
+mod dial;
 mod files;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod git;
-mod import;
 mod pty;
 mod remote;
 mod workspace;
 
 pub use backend::{RemoteBackend, RemoteWorkspace};
-pub use connection::{Connection, ConnectionError};
-pub use connector::managed_profile_from_environment;
 pub use control::{ClientControl, LocalDaemon, PermissionLease};
-pub use discovery::default_socket_path;
+pub use dial::{
+    connection::{Connection, ConnectionError},
+    connector::{default_socket_path, managed_profile_from_environment},
+};
 pub use files::RemoteFiles;
 pub use git::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
 pub use pty::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};

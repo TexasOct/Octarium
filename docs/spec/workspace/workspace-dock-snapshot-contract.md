@@ -239,8 +239,8 @@ fn session_snapshot(resource: &SessionResource, key: &SessionKey,
     editor_text: Option<EditorTextObservation>) -> SessionSnapshot
 fn settings_snapshot(resource: &SessionResource, key: &SessionKey,
     service: &ServiceId) -> SettingsSnapshot
-// OpeningState in backend/opening.rs:
-pub(super) fn snapshot(&self, id: &SessionId) -> Option<OpeningSnapshot>
+// OpeningState in backend/lifecycle/opening.rs:
+pub(in crate::backend) fn snapshot(&self, id: &SessionId) -> Option<OpeningSnapshot>
 ```
 
 API-owned DTOs live in api/src/snapshots.rs. SessionSnapshot carries

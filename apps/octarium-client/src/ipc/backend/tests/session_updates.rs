@@ -4,7 +4,7 @@ use octarium_api::{
     snapshots::{BackendSnapshot, SessionCommandInventory, SessionSnapshot},
 };
 use octarium_domain::{SessionId, workspace::WorkspaceId};
-use octarium_wire::WireSessionUpdate;
+use octarium_wire::session::WireSessionUpdate;
 
 use super::*;
 

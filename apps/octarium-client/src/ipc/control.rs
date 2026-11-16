@@ -14,22 +14,29 @@ use std::{
 
 use octarium_protocol::ClientIdentity;
 use octarium_wire::{
-    OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
-    OPERATION_PROJECT_SETTINGS, OPERATION_REGISTRY_REGISTER_PROJECT,
-    OPERATION_REGISTRY_REGISTER_WORKSPACE, OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL,
-    OPERATION_REQUEST_OUTCOME, WIRE_SCHEMA_VERSION, WireCancelReply, WirePath,
-    WirePermissionAcquireRequest, WirePermissionGrant, WirePermissionReleaseRequest,
-    WirePermissionReleased, WireProjectAgentSelected, WireProjectAgentSelectionRequest,
-    WireProjectAgentSettings, WireProjectRegistered, WireProjectSettingsRequest,
-    WireRegisterProjectRequest, WireRegisterWorkspaceRequest, WireRegistrySnapshot,
-    WireRegistrySnapshotRequest, WireRequestCancelRequest, WireRequestOutcomeRequest,
-    WireRetainedOutcome, WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed,
-    WireWorkspaceDefinition, WireWorkspaceKey, WireWorkspaceRegistered,
+    WIRE_SCHEMA_VERSION,
+    catalog::{
+        OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE,
+        WireProjectRegistered, WireRegisterProjectRequest, WireRegisterWorkspaceRequest,
+        WireRegistrySnapshot, WireWorkspaceDefinition, WireWorkspaceRegistered,
+    },
+    ids::{WirePath, WireWorkspaceKey},
+    lifecycle::{
+        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
+        OPERATION_PROJECT_SETTINGS, OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL,
+        OPERATION_REQUEST_OUTCOME, WireCancelReply, WirePermissionAcquireRequest,
+        WirePermissionGrant, WirePermissionReleaseRequest, WirePermissionReleased,
+        WireProjectAgentSelected, WireProjectAgentSelectionRequest, WireProjectAgentSettings,
+        WireProjectSettingsRequest, WireRegistrySnapshotRequest, WireRequestCancelRequest,
+        WireRequestOutcomeRequest, WireRetainedOutcome, WireSubscribeReply,
+        WireSubscriptionResource, WireUnsubscribed,
+    },
 };
 
 use super::{RemoteClient, RemoteError, RemoteSubscription};
 
 mod daemon;
+mod import;
 mod permission;
 pub use daemon::LocalDaemon;
 pub use permission::PermissionLease;
@@ -44,8 +51,8 @@ pub struct ClientControl {
     control_lane: Arc<Mutex<Arc<RemoteClient>>>,
     socket: PathBuf,
     identity: ClientIdentity,
-    bootstrap: octarium_wire::WireBootstrap,
-    lanes: super::connector::LaneFactory,
+    bootstrap: octarium_wire::catalog::WireBootstrap,
+    lanes: super::dial::connector::LaneFactory,
 }
 
 impl ClientControl {
@@ -75,7 +82,7 @@ impl ClientControl {
             name: client_name.into(),
             version: client_version.into(),
         };
-        let lanes = super::connector::LaneFactory::new(profile, identity.clone());
+        let lanes = super::dial::connector::LaneFactory::new(profile, identity.clone());
         let connection = lanes.connect()?;
         Ok(Self {
             control_lane: Arc::new(Mutex::new(connection.client.clone())),
@@ -87,7 +94,7 @@ impl ClientControl {
         })
     }
 
-    pub fn bootstrap(&self) -> &octarium_wire::WireBootstrap {
+    pub fn bootstrap(&self) -> &octarium_wire::catalog::WireBootstrap {
         &self.bootstrap
     }
 
@@ -153,12 +160,13 @@ impl ClientControl {
     pub fn registry_authority(
         &self,
     ) -> Result<octarium_api::commands::CapturedRegistryAuthority, RemoteError> {
-        let authority: octarium_wire::WireCapturedRegistryAuthority = self.control_client()?.call(
-            octarium_wire::OPERATION_REGISTRY_AUTHORITY,
-            serde_json::to_value(WireRegistrySnapshotRequest {
-                schema: WIRE_SCHEMA_VERSION,
-            })?,
-        )?;
+        let authority: octarium_wire::registry::WireCapturedRegistryAuthority =
+            self.control_client()?.call(
+                octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY,
+                serde_json::to_value(WireRegistrySnapshotRequest {
+                    schema: WIRE_SCHEMA_VERSION,
+                })?,
+            )?;
         Ok(authority.to_api()?)
     }
 
@@ -168,12 +176,12 @@ impl ClientControl {
         &self,
         command: &octarium_api::Command,
     ) -> Result<octarium_api::CommandResult, RemoteError> {
-        let request = octarium_wire::WireRegistryCommandRequest {
+        let request = octarium_wire::catalog::WireRegistryCommandRequest {
             schema: WIRE_SCHEMA_VERSION,
-            command: octarium_wire::WireCommand::try_from(command)?,
+            command: octarium_wire::catalog::WireCommand::try_from(command)?,
         };
-        let result: octarium_wire::WireCommandResult = self.control_client()?.call(
-            octarium_wire::OPERATION_REGISTRY_COMMAND,
+        let result: octarium_wire::catalog::WireCommandResult = self.control_client()?.call(
+            octarium_wire::catalog::OPERATION_REGISTRY_COMMAND,
             serde_json::to_value(request)?,
         )?;
         Ok(result.to_api()?)
@@ -184,12 +192,12 @@ impl ClientControl {
         &self,
         path: impl AsRef<Path>,
     ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
-        let request = octarium_wire::WireProjectValidation {
+        let request = octarium_wire::registry::WireProjectValidation {
             schema: WIRE_SCHEMA_VERSION,
             path: WirePath::from_path(path.as_ref())?,
         };
-        let project: octarium_wire::WireProjectMetadata = self.control_client()?.call(
-            octarium_wire::OPERATION_PROJECT_VALIDATE,
+        let project: octarium_wire::catalog::WireProjectMetadata = self.control_client()?.call(
+            octarium_wire::registry::OPERATION_PROJECT_VALIDATE,
             serde_json::to_value(request)?,
         )?;
         Ok(project.to_api()?)

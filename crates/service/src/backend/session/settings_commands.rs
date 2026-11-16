@@ -1,0 +1,557 @@
+//! Session settings commands: catalog refresh, local defaults and explicit setters.
+//!
+//! Settings are staged against the displayed runtime and revision; a stale or ambiguous outcome
+//! is refused rather than retried implicitly.
+
+use std::time::Instant;
+
+use octarium_api::{
+    BackendError, ErrorCode,
+    commands::{CommandResult, SettingsIntent, ThinkingChoice},
+    identity::SessionKey,
+};
+
+use super::feedback_error;
+use crate::{
+    backend::LocalBackendWorker,
+    sessions::{
+        SettingsFailureKind, SettingsStage,
+        service::{ExecutionFeedback, ExecutionReady, RuntimeAdapter},
+    },
+};
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(in crate::backend) fn settings(
+        &mut self,
+        session: SessionKey,
+        intent: SettingsIntent,
+    ) -> Result<CommandResult, BackendError> {
+        self.validate_session(&session)?;
+        let intent = match intent {
+            SettingsIntent::Fenced { fence, change } => {
+                if fence.lease.session != session {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "Settings belong to another session",
+                    ));
+                }
+                self.validate_lease(&fence.lease)?;
+                let valid = self
+                    .state
+                    .sessions
+                    .sessions
+                    .get(&session.session)
+                    .is_some_and(|resource| {
+                        resource.settings.runtime_confirmed
+                            && resource
+                                .settings
+                                .confirmed
+                                .as_ref()
+                                .and_then(|selection| selection.settings.as_ref())
+                                .is_some_and(|facts| facts.revision == fence.revision)
+                    });
+                if !valid {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "Session settings changed; choose again from the current options",
+                    ));
+                }
+                match change {
+                    octarium_api::commands::SettingsChange::Model(choice) => {
+                        SettingsIntent::Model(choice)
+                    }
+                    octarium_api::commands::SettingsChange::Thinking(choice) => {
+                        SettingsIntent::Thinking(choice)
+                    }
+                    octarium_api::commands::SettingsChange::Option(choice) => {
+                        SettingsIntent::Option(choice)
+                    }
+                }
+            }
+            SettingsIntent::Option(_) => {
+                return Err(BackendError::new(
+                    ErrorCode::Rejected,
+                    "Session options require the displayed runtime and revision",
+                ));
+            }
+            intent @ (SettingsIntent::Model(_) | SettingsIntent::Thinking(_)) => {
+                if self
+                    .state
+                    .services
+                    .runtime
+                    .session_profile(&session.session)
+                    .is_some_and(|profile| {
+                        profile.settings_discovery()
+                            == octarium_agent_protocol::SettingsDiscovery::Session
+                    })
+                {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "Session-discovered settings require the displayed runtime and revision",
+                    ));
+                }
+                intent
+            }
+            intent => intent,
+        };
+        let bootstrap_model = {
+            let resource = self
+                .state
+                .sessions
+                .sessions
+                .get(&session.session)
+                .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
+            matches!(intent, SettingsIntent::Model(_))
+                && resource.settings.bootstrap_read.as_ref().is_some_and(
+                    |(generation, context, request)| {
+                        self.state.services.runtime.generation(&session.session)
+                            == Some(*generation)
+                            && resource.settings.context == *context
+                            && self.state.services.runtime.has_settings_read(
+                                &session.session,
+                                request,
+                                *context,
+                            )
+                    },
+                )
+                && resource.settings.confirmed.is_none()
+                && resource.settings.failure.is_none()
+                && !resource.settings.catalog_loading
+                && matches!(
+                    resource.close_phase(),
+                    crate::sessions::resource::ClosePhase::Open
+                )
+                && !resource.workspace_switch_prepared()
+                && resource.settings.operation.as_ref().is_some_and(|op| {
+                    op.stage == SettingsStage::Synchronizing
+                        && !op.state_done
+                        && !op.levels_done
+                        && !op.history_done
+                })
+        };
+        {
+            let resource = self
+                .state
+                .sessions
+                .sessions
+                .get_mut(&session.session)
+                .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
+            // Validate lifecycle: a settled settings operation is single-flight.
+            if resource.settings.operation.is_some()
+                && !bootstrap_model
+                && !(resource.settings.catalog_loading
+                    && matches!(intent, SettingsIntent::Refresh | SettingsIntent::Retry))
+            {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "a settings operation is already in flight",
+                ));
+            }
+        }
+        if self
+            .state
+            .services
+            .runtime
+            .generation(&session.session)
+            .is_none()
+        {
+            if self.state.services.runtime.is_starting(&session.session) {
+                return Err(BackendError::new(
+                    ErrorCode::Starting,
+                    "runtime start is in flight",
+                ));
+            }
+            let resource = self
+                .state
+                .sessions
+                .sessions
+                .get_mut(&session.session)
+                .expect("validated open");
+            if matches!(
+                intent,
+                SettingsIntent::Model(_) | SettingsIntent::Thinking(_)
+            ) && resource.settings.failure.as_ref().is_some_and(|failure| {
+                matches!(
+                    failure.kind,
+                    SettingsFailureKind::Sync | SettingsFailureKind::UnknownOutcome
+                )
+            }) {
+                // Refusing a new choice must retain the accepted setter's
+                // failure and confirmation until explicit recovery.
+                self.publish_session(&session.session)?;
+                let mut error = BackendError::new(
+                    ErrorCode::Busy,
+                    "Refresh or retry settings before changing the local selection",
+                );
+                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
+                    session.clone(),
+                )));
+                return Err(error);
+            }
+            if !matches!(
+                resource.close_phase(),
+                crate::sessions::resource::ClosePhase::Open
+            ) || resource.workspace_switch_prepared()
+            {
+                resource.settings.fail(
+                    SettingsFailureKind::Busy,
+                    "Session is closing or switching workspace",
+                );
+                self.publish_session(&session.session)?;
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "Session is closing or switching workspace",
+                ));
+            }
+            if matches!(
+                intent,
+                SettingsIntent::Model(_) | SettingsIntent::Thinking(_)
+            ) {
+                return self.apply_local_choice(&session, intent);
+            }
+        }
+        match intent {
+            SettingsIntent::Fenced { .. } => unreachable!("fence normalized before admission"),
+            SettingsIntent::Refresh | SettingsIntent::Retry => {
+                self.state
+                    .services
+                    .runtime
+                    .revoke_queue_dispatch(&session.session);
+                let result = if self
+                    .state
+                    .services
+                    .runtime
+                    .generation(&session.session)
+                    .is_some()
+                {
+                    self.refresh_attached_settings(&session)
+                } else {
+                    // Read the workspace's offline model/thinking catalog without
+                    // starting Pi, then publish the refreshed snapshot. A read
+                    // failure is recorded on the settings and reported as a typed
+                    // error rather than a fabricated success.
+                    self.refresh_settings_catalog(&session)
+                };
+                if result.is_ok() {
+                    self.state
+                        .sessions
+                        .sessions
+                        .get_mut(&session.session)
+                        .expect("validated session")
+                        .settings
+                        .arm_explicit_recovery();
+                }
+                result
+            }
+            SettingsIntent::Model(choice) => {
+                let identity = octarium_agent_protocol::ModelIdentity {
+                    provider: choice.provider.clone(),
+                    id: choice.id.clone(),
+                };
+                self.apply_setter_command(
+                    &session,
+                    octarium_agent_protocol::SessionIntent::SetModel { model: identity },
+                    "model change was refused",
+                )
+            }
+            SettingsIntent::Option(choice) => self.apply_setter_command(
+                &session,
+                octarium_agent_protocol::SessionIntent::SetOption(choice),
+                "session option change was refused",
+            ),
+            SettingsIntent::Thinking(ThinkingChoice(level)) => {
+                let parsed = octarium_agent_protocol::ThinkingLevel::from(level.clone());
+                self.apply_setter_command(
+                    &session,
+                    octarium_agent_protocol::SessionIntent::SetThinking { level: parsed },
+                    "thinking change was refused",
+                )
+            }
+        }
+    }
+
+    fn apply_local_choice(
+        &mut self,
+        session: &SessionKey,
+        intent: SettingsIntent,
+    ) -> Result<CommandResult, BackendError> {
+        let thinking_supported = self
+            .state
+            .services
+            .runtime
+            .session_profile(&session.session)
+            .as_ref()
+            .is_none_or(|profile| {
+                profile
+                    .capabilities()
+                    .supports(octarium_agent_protocol::Capability::ThinkingLevels)
+            });
+        let prompt_waits_for_reads = self.prompt_waits_for_reads(&session.session);
+        let resource = self
+            .state
+            .sessions
+            .sessions
+            .get_mut(&session.session)
+            .expect("validated open");
+        if !matches!(
+            resource.close_phase(),
+            crate::sessions::resource::ClosePhase::Open
+        ) || resource.workspace_switch_prepared()
+            || resource.has_active_work()
+            || resource.settings.catalog_loading
+            || self
+                .state
+                .services
+                .runtime
+                .deferred_prompt(&session.session)
+                .is_some()
+                && !prompt_waits_for_reads
+        {
+            resource
+                .settings
+                .fail(SettingsFailureKind::Busy, "Wait until the session settles");
+            self.publish_session(&session.session)?;
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "Wait until the session settles",
+            ));
+        }
+        if resource
+            .settings
+            .local
+            .as_ref()
+            .is_some_and(|selection| selection.settings.is_some())
+        {
+            return Err(BackendError::new(
+                ErrorCode::Rejected,
+                "Connect the session before changing session-discovered settings",
+            ));
+        }
+        if matches!(intent, SettingsIntent::Thinking(_)) && !thinking_supported {
+            return Err(feedback_error(
+                session,
+                ExecutionFeedback::Unsupported {
+                    capability: octarium_agent_protocol::Capability::ThinkingLevels,
+                },
+            ));
+        }
+        let settings = &mut resource.settings;
+        let result = match intent {
+            SettingsIntent::Model(choice) => {
+                let identity = octarium_agent_protocol::ModelIdentity {
+                    provider: choice.provider,
+                    id: choice.id,
+                };
+                let model = settings
+                    .models
+                    .iter()
+                    .find(|m| m.identity() == identity)
+                    .cloned();
+                let capability = settings
+                    .local_capabilities
+                    .iter()
+                    .find(|c| c.model == identity);
+                match (model, capability) {
+                    (Some(model), _) if !thinking_supported => {
+                        settings.local = Some(octarium_agent_protocol::SessionSelection {
+                            session_id: session.session.0.clone(),
+                            model: Some(model),
+                            thinking_level: None,
+                            ..Default::default()
+                        });
+                        settings.levels.clear();
+                        settings.levels_model = None;
+                        Ok(())
+                    }
+                    (Some(model), Some(capability))
+                        if capability.default_thinking.is_known()
+                            && capability.levels.contains(&capability.default_thinking) =>
+                    {
+                        settings.local = Some(octarium_agent_protocol::SessionSelection {
+                            session_id: session.session.0.clone(),
+                            model: Some(model),
+                            thinking_level: Some(capability.default_thinking.clone()),
+                            settings: None,
+                            is_streaming: None,
+                            is_compacting: None,
+                            session_name: None,
+                            session_file: None,
+                        });
+                        settings.sync_local_levels();
+                        Ok(())
+                    }
+                    _ => Err("Model capabilities are unavailable"),
+                }
+            }
+            SettingsIntent::Thinking(ThinkingChoice(level)) => {
+                let level = octarium_agent_protocol::ThinkingLevel::from(level);
+                let model = settings.local.as_ref().and_then(|s| s.model.as_ref());
+                if level.is_known()
+                    && settings.levels.contains(&level)
+                    && model.is_some_and(|m| Some(m.identity()) == settings.levels_model)
+                    && settings.local_capabilities.iter().any(|c| {
+                        Some(&c.model) == settings.levels_model.as_ref()
+                            && c.levels.contains(&level)
+                    })
+                {
+                    settings
+                        .local
+                        .as_mut()
+                        .expect("validated selection")
+                        .thinking_level = Some(level);
+                    Ok(())
+                } else {
+                    Err("Thinking level is unavailable for this model")
+                }
+            }
+            _ => unreachable!(),
+        };
+        if let Err(message) = result {
+            settings.fail(SettingsFailureKind::Rejected, message);
+            self.publish_session(&session.session)?;
+            let mut error = BackendError::new(ErrorCode::Rejected, message);
+            error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
+                session.clone(),
+            )));
+            return Err(error);
+        }
+        settings.local_explicit = true;
+        settings.runtime_confirmed = false;
+        settings.failure = None;
+        self.publish_session(&session.session)?;
+        Ok(CommandResult::Applied { revision: 0 })
+    }
+
+    /// Reads the workspace's offline model/thinking catalog without starting Pi
+    /// and adopts it into the session settings. A read failure is recorded as a
+    /// typed settings failure; a success replaces the catalog and re-derives
+    /// the local selection.
+    fn refresh_settings_catalog(
+        &mut self,
+        session: &SessionKey,
+    ) -> Result<CommandResult, BackendError> {
+        self.start_opening_catalog(session)
+    }
+
+    /// Delivers one settings setter after ensuring a live generation. A start in
+    /// flight is a typed `Starting` refusal rather than an accepted command the
+    /// service cannot yet deliver; a delivery refusal records a settings
+    /// failure and returns the typed error.
+    fn apply_setter_command(
+        &mut self,
+        session: &SessionKey,
+        command: octarium_agent_protocol::SessionIntent,
+        refusal: &str,
+    ) -> Result<CommandResult, BackendError> {
+        if let Some(resource) = self.state.sessions.get(&session.session) {
+            let settings = &resource.settings;
+            if settings.uncertain() {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "The previous settings outcome is unknown; recover it before changing settings",
+                ));
+            }
+            if matches!(
+                command,
+                octarium_agent_protocol::SessionIntent::SetOption(_)
+            ) && (!settings.runtime_confirmed
+                || settings
+                    .confirmed
+                    .as_ref()
+                    .is_none_or(|selection| selection.settings.is_none()))
+            {
+                return Err(BackendError::new(
+                    ErrorCode::Rejected,
+                    "Session options require live discovery",
+                ));
+            }
+            if let Some(facts) = settings
+                .confirmed
+                .as_ref()
+                .filter(|_| settings.runtime_confirmed)
+                .and_then(|selection| selection.settings.as_ref())
+            {
+                let available = match &command {
+                    octarium_agent_protocol::SessionIntent::SetModel { model } => {
+                        facts.model_available
+                            && facts
+                                .models
+                                .iter()
+                                .any(|option| option.identity() == *model)
+                    }
+                    octarium_agent_protocol::SessionIntent::SetThinking { level } => {
+                        facts.thinking_available && facts.thinking_levels.contains(level)
+                    }
+                    octarium_agent_protocol::SessionIntent::SetOption(change) => facts
+                        .options
+                        .iter()
+                        .any(|option| option.id == change.id && option.accepts(&change.value)),
+                    _ => true,
+                };
+                if !available {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "The setting is no longer advertised by this session",
+                    ));
+                }
+            }
+        }
+        self.state
+            .services
+            .runtime
+            .runtime_intent_guard(&session.session)
+            .map_err(|feedback| feedback_error(session, feedback))?;
+        self.state
+            .services
+            .runtime
+            .validate_intent(&session.session, &command)
+            .map_err(|error| feedback_error(session, error.into()))?;
+        let readiness = self
+            .state
+            .services
+            .runtime
+            .ensure_runtime(&session.session, self.startup_selection(&session.session))
+            .map_err(|feedback| feedback_error(session, feedback))?;
+        if readiness == ExecutionReady::Starting {
+            return Err(BackendError::new(
+                ErrorCode::Starting,
+                "runtime start is in flight",
+            ));
+        }
+        self.sync_session_runtimes();
+        self.state
+            .services
+            .runtime
+            .revoke_queue_dispatch(&session.session);
+        if let Some(resource) = self.state.sessions.get_mut(&session.session) {
+            let context = resource
+                .settings
+                .begin(SettingsStage::Setting, Instant::now());
+            self.state
+                .services
+                .runtime
+                .set_settings_context(&session.session, context);
+        }
+        let result = self
+            .state
+            .services
+            .runtime
+            .send_settings_setter(&session.session, command)
+            .map_err(|feedback| {
+                if let Some(resource) = self.state.sessions.get_mut(&session.session) {
+                    resource.settings.fail(
+                        if feedback == ExecutionFeedback::Busy {
+                            SettingsFailureKind::Busy
+                        } else {
+                            SettingsFailureKind::Rejected
+                        },
+                        refusal,
+                    );
+                }
+                feedback_error(session, feedback)
+            });
+        self.publish_session(&session.session)?;
+        result?;
+        Ok(CommandResult::Applied { revision: 0 })
+    }
+}

@@ -3,9 +3,18 @@
 use std::sync::Arc;
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_wire::*;
-pub use octarium_wire::{
+pub use octarium_wire::pty::{
     WirePtyOutput as PtyOutput, WirePtySize as PtySize, WirePtyStatus as PtyStatus,
+};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    ids::{WireServiceId, WireTerminalAgentSnapshot, WireWorkspaceKey},
+    pty::{
+        OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN,
+        OPERATION_PTY_READ, OPERATION_PTY_RESIZE, PTY_REPLAY_PRELUDE_BYTES, WirePtyAgent,
+        WirePtyAgentKind, WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutputAttach,
+        WirePtyRead, WirePtyResize, WirePtyTarget,
+    },
 };
 
 use super::{RemoteClient, backend::remote_failed};

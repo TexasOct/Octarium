@@ -1,7 +1,7 @@
 //! Persisted file identity adaptation over an authenticated production lane.
 
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_wire::{WireClientImport, WirePath};
+use octarium_wire::{ids::WirePath, registry::WireClientImport};
 
 use super::*;
 use crate::ipc::fixtures::ScriptedControl;
@@ -9,8 +9,8 @@ use crate::ipc::fixtures::ScriptedControl;
 fn peer(workspace: WorkspaceKey, path: WorkspaceFileId, reply: WireFileReply) -> ScriptedControl {
     let artifact = WireClientImport {
         schema: WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::WireBackendId::from_api(&workspace.backend),
-        format: octarium_wire::CLIENT_IMPORT_FORMAT.into(),
+        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
+        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
         bytes: vec![],
     };
     ScriptedControl::with_files(

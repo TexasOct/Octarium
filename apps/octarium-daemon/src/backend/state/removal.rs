@@ -3,7 +3,7 @@
 use octarium_api::{Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll};
 use octarium_store::workspaces::CapturedRegistryRemoval;
 use octarium_sync::PoisonExt;
-use octarium_wire::{WireRegistryRemoval, WireRegistryRemovalReceipt};
+use octarium_wire::registry::{WireRegistryRemoval, WireRegistryRemovalReceipt};
 
 use super::*;
 
@@ -279,19 +279,19 @@ impl DaemonState {
             .map_err(|failure| WireBackendError::from(&failure.error))?;
         Ok(WireRegistryRemovalReceipt {
             schema: octarium_wire::WIRE_SCHEMA_VERSION,
-            backend: octarium_wire::WireBackendId::from_api(&receipt.backend_id),
+            backend: octarium_wire::ids::WireBackendId::from_api(&receipt.backend_id),
             generation: receipt.generation,
             original_revision: receipt.original_revision,
             revision: receipt.revision,
             removed: receipt
                 .removed
                 .iter()
-                .map(octarium_wire::WireWorkspaceDefinition::from)
+                .map(octarium_wire::catalog::WireWorkspaceDefinition::from)
                 .collect(),
             project: receipt
                 .project
                 .as_ref()
-                .map(octarium_wire::WireProjectMetadata::from),
+                .map(octarium_wire::catalog::WireProjectMetadata::from),
         })
     }
 }

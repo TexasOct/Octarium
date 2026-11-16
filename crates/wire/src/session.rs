@@ -13,13 +13,15 @@ use octarium_api::{
     snapshots::{EditorTextObservation, InputCapabilities, QueueItemSnapshot},
 };
 use octarium_domain::session::catalog::RuntimeState;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::{WireRuntimeState, WireSessionCommand, WireSessionSummary},
-    conversation::{WireConversationSnapshot, WireTranscriptSnapshot},
+    conversation::{WireConversationSnapshot, WirePromptImage, WireTranscriptSnapshot},
     error::WireBackendError,
-    ids::WireSessionKey,
-    payload::{WireCapturedRegistryAuthority, WirePreparedOpening},
+    ids::{WirePath, WireSessionKey},
+    lifecycle::{WireModelChoice, WireRuntimeLease, WireThinkingChoice},
+    registry::WireCapturedRegistryAuthority,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -749,3 +751,537 @@ impl crate::lifecycle::WireRuntimeLease {
         })
     }
 }
+
+// ---------------------------------------------------------------------------
+// Opening payloads: what a client asks to open and the receipt it gets back.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum WireSessionOpenSource {
+    Discovered(WireSessionSummary),
+    Pathless,
+    SavedFile(WirePath),
+}
+
+impl TryFrom<&api::commands::SessionOpenSource> for WireSessionOpenSource {
+    type Error = WireBackendError;
+
+    fn try_from(value: &api::commands::SessionOpenSource) -> Result<Self, Self::Error> {
+        Ok(match value {
+            api::commands::SessionOpenSource::Discovered(summary) => {
+                Self::Discovered(summary.into())
+            }
+            api::commands::SessionOpenSource::Pathless => Self::Pathless,
+            api::commands::SessionOpenSource::SavedFile(path) => {
+                Self::SavedFile(WirePath::from_path(path)?)
+            }
+        })
+    }
+}
+
+impl TryFrom<WireSessionOpenSource> for api::commands::SessionOpenSource {
+    type Error = WireBackendError;
+
+    fn try_from(value: WireSessionOpenSource) -> Result<Self, Self::Error> {
+        Ok(match value {
+            WireSessionOpenSource::Discovered(summary) => Self::Discovered((&summary).into()),
+            WireSessionOpenSource::Pathless => Self::Pathless,
+            WireSessionOpenSource::SavedFile(path) => Self::SavedFile(path.to_path_buf()),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireInitialModel {
+    pub identity: WireModelChoice,
+    pub name: String,
+    pub reasoning: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSessionInitialState {
+    pub agent: Option<String>,
+    pub name: Option<String>,
+    pub model: Option<WireInitialModel>,
+    pub thinking: Option<WireThinkingChoice>,
+}
+
+impl From<&api::commands::SessionInitialState> for WireSessionInitialState {
+    fn from(value: &api::commands::SessionInitialState) -> Self {
+        Self {
+            agent: value.agent.clone(),
+            name: value.name.clone(),
+            model: value.model.as_ref().map(|model| WireInitialModel {
+                identity: (&model.identity).into(),
+                name: model.name.clone(),
+                reasoning: model.reasoning,
+            }),
+            thinking: value.thinking.as_ref().map(Into::into),
+        }
+    }
+}
+
+impl From<WireSessionInitialState> for api::commands::SessionInitialState {
+    fn from(value: WireSessionInitialState) -> Self {
+        Self {
+            agent: value.agent,
+            name: value.name,
+            model: value.model.map(|model| api::commands::InitialModel {
+                identity: api::commands::ModelChoice::new(
+                    model.identity.provider,
+                    model.identity.id,
+                ),
+                name: model.name,
+                reasoning: model.reasoning,
+            }),
+            thinking: value
+                .thinking
+                .map(|thinking| api::commands::ThinkingChoice(thinking.0)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings payloads: the fenced intent a client may send for one session.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSessionOptionChange {
+    pub id: String,
+    pub value: String,
+}
+
+impl From<&octarium_domain::session::settings::SessionOptionChange> for WireSessionOptionChange {
+    fn from(value: &octarium_domain::session::settings::SessionOptionChange) -> Self {
+        Self {
+            id: value.id.clone(),
+            value: value.value.clone(),
+        }
+    }
+}
+
+impl From<WireSessionOptionChange> for octarium_domain::session::settings::SessionOptionChange {
+    fn from(value: WireSessionOptionChange) -> Self {
+        Self::new(value.id, value.value)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSessionSettingsFence {
+    pub lease: WireRuntimeLease,
+    pub revision: u64,
+}
+
+impl From<&api::commands::SessionSettingsFence> for WireSessionSettingsFence {
+    fn from(value: &api::commands::SessionSettingsFence) -> Self {
+        Self {
+            lease: (&value.lease).into(),
+            revision: value.revision,
+        }
+    }
+}
+
+impl WireSessionSettingsFence {
+    pub fn to_api(&self) -> Result<api::commands::SessionSettingsFence, WireBackendError> {
+        Ok(api::commands::SessionSettingsFence::new(
+            self.lease.to_api()?,
+            self.revision,
+        ))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireSettingsChange {
+    Model(WireModelChoice),
+    Thinking(WireThinkingChoice),
+    Option(WireSessionOptionChange),
+}
+
+impl From<&api::commands::SettingsChange> for WireSettingsChange {
+    fn from(value: &api::commands::SettingsChange) -> Self {
+        match value {
+            api::commands::SettingsChange::Model(model) => Self::Model(model.into()),
+            api::commands::SettingsChange::Thinking(thinking) => Self::Thinking(thinking.into()),
+            api::commands::SettingsChange::Option(change) => Self::Option(change.into()),
+        }
+    }
+}
+
+impl From<WireSettingsChange> for api::commands::SettingsChange {
+    fn from(value: WireSettingsChange) -> Self {
+        match value {
+            WireSettingsChange::Model(model) => {
+                Self::Model(api::commands::ModelChoice::new(model.provider, model.id))
+            }
+            WireSettingsChange::Thinking(thinking) => {
+                Self::Thinking(api::commands::ThinkingChoice(thinking.0))
+            }
+            WireSettingsChange::Option(change) => Self::Option(change.into()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireSettingsIntent {
+    Refresh,
+    Retry,
+    Model(WireModelChoice),
+    Thinking(WireThinkingChoice),
+    Option(WireSessionOptionChange),
+    Fenced {
+        fence: WireSessionSettingsFence,
+        change: WireSettingsChange,
+    },
+}
+
+impl TryFrom<&api::commands::SettingsIntent> for WireSettingsIntent {
+    type Error = WireBackendError;
+
+    fn try_from(value: &api::commands::SettingsIntent) -> Result<Self, Self::Error> {
+        Ok(match value {
+            api::commands::SettingsIntent::Refresh => Self::Refresh,
+            api::commands::SettingsIntent::Retry => Self::Retry,
+            api::commands::SettingsIntent::Model(model) => Self::Model(model.into()),
+            api::commands::SettingsIntent::Thinking(thinking) => Self::Thinking(thinking.into()),
+            api::commands::SettingsIntent::Option(change) => Self::Option(change.into()),
+            api::commands::SettingsIntent::Fenced { fence, change } => Self::Fenced {
+                fence: fence.into(),
+                change: change.into(),
+            },
+        })
+    }
+}
+
+impl TryFrom<WireSettingsIntent> for api::commands::SettingsIntent {
+    type Error = WireBackendError;
+
+    fn try_from(value: WireSettingsIntent) -> Result<Self, Self::Error> {
+        Ok(match value {
+            WireSettingsIntent::Refresh => Self::Refresh,
+            WireSettingsIntent::Retry => Self::Retry,
+            WireSettingsIntent::Model(model) => {
+                Self::Model(api::commands::ModelChoice::new(model.provider, model.id))
+            }
+            WireSettingsIntent::Thinking(thinking) => {
+                Self::Thinking(api::commands::ThinkingChoice(thinking.0))
+            }
+            WireSettingsIntent::Option(change) => Self::Option(change.into()),
+            WireSettingsIntent::Fenced { fence, change } => Self::Fenced {
+                fence: fence.to_api()?,
+                change: change.into(),
+            },
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Queue payloads: owned item contents and the receipts that account for them.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireQueueControlKind {
+    ClearQueue,
+    StopWork,
+}
+
+impl From<api::commands::QueueControlKind> for WireQueueControlKind {
+    fn from(value: api::commands::QueueControlKind) -> Self {
+        match value {
+            api::commands::QueueControlKind::ClearQueue => Self::ClearQueue,
+            api::commands::QueueControlKind::StopWork => Self::StopWork,
+        }
+    }
+}
+
+impl From<WireQueueControlKind> for api::commands::QueueControlKind {
+    fn from(value: WireQueueControlKind) -> Self {
+        match value {
+            WireQueueControlKind::ClearQueue => Self::ClearQueue,
+            WireQueueControlKind::StopWork => Self::StopWork,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireQueueControlRecovery {
+    ControlClear,
+    QueueItem,
+}
+
+impl From<api::commands::QueueControlRecovery> for WireQueueControlRecovery {
+    fn from(value: api::commands::QueueControlRecovery) -> Self {
+        match value {
+            api::commands::QueueControlRecovery::ControlClear => Self::ControlClear,
+            api::commands::QueueControlRecovery::QueueItem => Self::QueueItem,
+        }
+    }
+}
+
+impl From<WireQueueControlRecovery> for api::commands::QueueControlRecovery {
+    fn from(value: WireQueueControlRecovery) -> Self {
+        match value {
+            WireQueueControlRecovery::ControlClear => Self::ControlClear,
+            WireQueueControlRecovery::QueueItem => Self::QueueItem,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireQueueItemDisposition {
+    Applied,
+    Recovered,
+    Stopped,
+}
+
+impl From<api::commands::QueueItemDisposition> for WireQueueItemDisposition {
+    fn from(value: api::commands::QueueItemDisposition) -> Self {
+        match value {
+            api::commands::QueueItemDisposition::Applied => Self::Applied,
+            api::commands::QueueItemDisposition::Recovered => Self::Recovered,
+            api::commands::QueueItemDisposition::Stopped => Self::Stopped,
+        }
+    }
+}
+
+impl From<WireQueueItemDisposition> for api::commands::QueueItemDisposition {
+    fn from(value: WireQueueItemDisposition) -> Self {
+        match value {
+            WireQueueItemDisposition::Applied => Self::Applied,
+            WireQueueItemDisposition::Recovered => Self::Recovered,
+            WireQueueItemDisposition::Stopped => Self::Stopped,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireQueuePayload {
+    pub text: String,
+    pub images: Vec<WirePromptImage>,
+    pub mode: WirePromptMode,
+}
+
+impl From<&api::commands::QueuePayload> for WireQueuePayload {
+    fn from(value: &api::commands::QueuePayload) -> Self {
+        Self {
+            text: value.text.clone(),
+            images: value.images.iter().map(Into::into).collect(),
+            mode: value.mode.into(),
+        }
+    }
+}
+
+impl From<WireQueuePayload> for api::commands::QueuePayload {
+    fn from(value: WireQueuePayload) -> Self {
+        Self {
+            text: value.text,
+            images: value.images.into_iter().map(Into::into).collect(),
+            mode: value.mode.into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireQueuedText {
+    pub steering: Vec<String>,
+    pub follow_up: Vec<String>,
+    pub steering_images: Vec<WirePromptImage>,
+    pub follow_up_images: Vec<WirePromptImage>,
+}
+
+impl From<&api::commands::QueuedText> for WireQueuedText {
+    fn from(value: &api::commands::QueuedText) -> Self {
+        Self {
+            steering: value.steering.clone(),
+            follow_up: value.follow_up.clone(),
+            steering_images: value.steering_images.iter().map(Into::into).collect(),
+            follow_up_images: value.follow_up_images.iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<WireQueuedText> for api::commands::QueuedText {
+    fn from(value: WireQueuedText) -> Self {
+        Self {
+            steering: value.steering,
+            follow_up: value.follow_up,
+            steering_images: value.steering_images.into_iter().map(Into::into).collect(),
+            follow_up_images: value.follow_up_images.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireQueueControlReceipt {
+    pub kind: WireQueueControlKind,
+    pub recovery: WireQueueControlRecovery,
+    pub lease: WireRuntimeLease,
+    pub request: crate::ids::WireRequestId,
+    pub operation: crate::ids::WireRequestId,
+    pub clear: Result<WireQueuedText, WireBackendError>,
+    pub abort: Option<Result<(), WireBackendError>>,
+}
+
+impl TryFrom<&api::commands::QueueControlReceipt> for WireQueueControlReceipt {
+    type Error = WireBackendError;
+
+    fn try_from(value: &api::commands::QueueControlReceipt) -> Result<Self, Self::Error> {
+        Ok(Self {
+            kind: value.kind.into(),
+            recovery: value.recovery.into(),
+            lease: (&value.lease).into(),
+            request: (&value.request).into(),
+            operation: (&value.operation).into(),
+            clear: match &value.clear {
+                Ok(text) => Ok(text.into()),
+                Err(error) => Err(error.into()),
+            },
+            abort: value.abort.as_ref().map(|result| match result {
+                Ok(()) => Ok(()),
+                Err(error) => Err(error.into()),
+            }),
+        })
+    }
+}
+
+impl TryFrom<WireQueueControlReceipt> for api::commands::QueueControlReceipt {
+    type Error = WireBackendError;
+
+    fn try_from(value: WireQueueControlReceipt) -> Result<Self, Self::Error> {
+        Ok(Self {
+            kind: value.kind.into(),
+            recovery: value.recovery.into(),
+            lease: value.lease.to_api()?,
+            request: value.request.to_api()?,
+            operation: value.operation.to_api()?,
+            clear: match value.clear {
+                Ok(text) => Ok(text.into()),
+                Err(error) => Err(error.to_api()),
+            },
+            abort: value
+                .abort
+                .map(|result| result.map_err(|error| error.to_api())),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireQueueItemReceipt {
+    pub request: crate::ids::WireRequestId,
+    pub operation: crate::ids::WireRequestId,
+    pub lease: WireRuntimeLease,
+    pub item: WireQueueItemId,
+    pub action: WireQueueItemAction,
+    pub disposition: WireQueueItemDisposition,
+    pub recovery: Vec<WireQueuePayload>,
+    pub error: Option<WireBackendError>,
+}
+
+impl TryFrom<&api::commands::QueueItemReceipt> for WireQueueItemReceipt {
+    type Error = WireBackendError;
+
+    fn try_from(value: &api::commands::QueueItemReceipt) -> Result<Self, Self::Error> {
+        Ok(Self {
+            request: (&value.request).into(),
+            operation: (&value.operation).into(),
+            lease: (&value.lease).into(),
+            item: WireQueueItemId::try_from(&value.item)?,
+            action: value.action.into(),
+            disposition: value.disposition.into(),
+            recovery: value.recovery.iter().map(Into::into).collect(),
+            error: value.error.as_ref().map(Into::into),
+        })
+    }
+}
+
+impl TryFrom<WireQueueItemReceipt> for api::commands::QueueItemReceipt {
+    type Error = WireBackendError;
+
+    fn try_from(value: WireQueueItemReceipt) -> Result<Self, Self::Error> {
+        Ok(Self {
+            request: value.request.to_api()?,
+            operation: value.operation.to_api()?,
+            lease: value.lease.to_api()?,
+            item: value.item.try_into()?,
+            action: value.action.into(),
+            disposition: value.disposition.into(),
+            recovery: value.recovery.into_iter().map(Into::into).collect(),
+            error: value.error.map(|error| error.to_api()),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireQueueRecoverySnapshot {
+    pub key: WireQueueRecoveryKey,
+    pub payloads: Vec<WireQueuePayload>,
+}
+
+impl TryFrom<&api::commands::QueueRecoverySnapshot> for WireQueueRecoverySnapshot {
+    type Error = WireBackendError;
+
+    fn try_from(value: &api::commands::QueueRecoverySnapshot) -> Result<Self, Self::Error> {
+        Ok(Self {
+            key: WireQueueRecoveryKey::try_from(&value.key)?,
+            payloads: value.payloads.iter().map(Into::into).collect(),
+        })
+    }
+}
+
+impl TryFrom<WireQueueRecoverySnapshot> for api::commands::QueueRecoverySnapshot {
+    type Error = WireBackendError;
+
+    fn try_from(value: WireQueueRecoverySnapshot) -> Result<Self, Self::Error> {
+        Ok(Self {
+            key: value.key.try_into()?,
+            payloads: value.payloads.into_iter().map(Into::into).collect(),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Opening receipt: the session and surrounding range an opening prepared.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WirePreparedOpening {
+    pub session: crate::ids::WireSessionKey,
+    pub lease: Option<WireRuntimeLease>,
+    pub before: Option<u64>,
+    pub after: Option<u64>,
+}
+
+impl From<&api::commands::PreparedOpening> for WirePreparedOpening {
+    fn from(value: &api::commands::PreparedOpening) -> Self {
+        Self {
+            session: (&value.session).into(),
+            lease: value.lease.as_ref().map(Into::into),
+            before: value.before,
+            after: value.after,
+        }
+    }
+}
+
+impl WirePreparedOpening {
+    pub fn to_api(&self) -> Result<api::commands::PreparedOpening, WireBackendError> {
+        Ok(api::commands::PreparedOpening {
+            session: self.session.to_api()?,
+            lease: self
+                .lease
+                .as_ref()
+                .map(WireRuntimeLease::to_api)
+                .transpose()?,
+            before: self.before,
+            after: self.after,
+        })
+    }
+}
+
+mod patch;
+
+pub use patch::*;
+
+#[cfg(test)]
+mod tests;

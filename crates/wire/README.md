@@ -5,17 +5,33 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 `octarium-api` conversions happen at the adapter edges.
 | Entry | Purpose |
 | --- | --- |
-| [src/lib.rs](src/lib.rs) | Schema version, operation names and re-exports |
+| [src/lib.rs](src/lib.rs) | `WireEnvelope` and the schema window (`MIN_WIRE_SCHEMA_VERSION`, `WIRE_SCHEMA_VERSION`, `schema_is_supported`, `check_schema`); module routes and nothing else |
 | [src/catalog.rs](src/catalog.rs) | Query/command/result DTOs, capabilities, bootstrap and workspace lifecycle |
-| [src/files.rs](src/files.rs) | File preview, save targets, fingerprints and loaded/stat answers |
-| [src/ids.rs](src/ids.rs) | Validated backend/service/workspace/session/file identities and terminal agent snapshots |
-| [src/error.rs](src/error.rs) | Error codes, conflicts, limits and `WireBackendError` |
-| [src/clock.rs](src/clock.rs) | Bounded elapsed/remaining millisecond values for producer-relative clocks |
-| [src/numeric_map.rs](src/numeric_map.rs) | JSON object encoding for maps keyed by integer block indexes |
-| [src/conversation.rs](src/conversation.rs) | Owned transcript, timeline, activity and conversation snapshot DTOs |
+| [src/conversation.rs](src/conversation.rs) | Owned transcript, timeline, activity and conversation snapshot DTOs; [src/conversation/notice.rs](src/conversation/notice.rs) message notices |
+| [src/conversation/history_preview.rs](src/conversation/history_preview.rs) | Owned saved-session preview source, recorded selections and preview |
 | [src/subagents.rs](src/subagents.rs) | Owned subagent observations, inspections and requests |
-| [src/session_update.rs](src/session_update.rs) | Cursor-fenced subscription-local field replacements |
-| [src/payload.rs](src/payload.rs) | Openings, settings, queue receipts, history previews and release authority |
+| [src/lifecycle.rs](src/lifecycle.rs) | Retained outcomes, cancellation, permissions, models, settings controls and subscriptions; [src/lifecycle/controls.rs](src/lifecycle/controls.rs) advertised controls |
+| [src/session.rs](src/session.rs) | Session snapshots, openings, settings intents and queue payloads; [src/session/patch.rs](src/session/patch.rs) cursor-fenced subscription-local field replacements |
+| [src/files.rs](src/files.rs) | File preview, save targets, fingerprints and loaded/stat answers; [src/files/access.rs](src/files/access.rs) editor/image access and directory watches |
+| [src/git.rs](src/git.rs) | Git jobs, observations and mutation receipts |
+| [src/pty.rs](src/pty.rs) | PTY mappings, redacted output grants and terminal snapshots |
+| [src/registry.rs](src/registry.rs) | Registry snapshots/removal, captured authority, import and project validation |
+| [src/clock.rs](src/clock.rs) | Bounded elapsed/remaining millisecond values for producer-relative clocks |
+| [src/error.rs](src/error.rs) | Error codes, conflicts, limits and `WireBackendError` |
+| [src/ids.rs](src/ids.rs) | Validated backend/service/workspace/session/file identities and terminal agent snapshots |
+| [src/numeric_map.rs](src/numeric_map.rs) | Private JSON object encoding for maps keyed by integer block indexes |
+## Module routes
+Every business domain is a module and every type is reached through its owner:
+`octarium_wire::catalog::WireCommand`,
+`octarium_wire::session::WireSessionUpdate`,
+`octarium_wire::session::WireFieldUpdate`,
+`octarium_wire::files::WireFileAccess`,
+`octarium_wire::registry::WireCapturedRegistryAuthority`.
+`octarium_wire::*` and `octarium_wire::Wire<Domain>` paths do not exist; the
+crate root exposes only the schema entry points and [`WireEnvelope`](src/lib.rs).
+Child modules are private implementation files re-exported by their owner, so
+the owner path above is canonical and the file name still names the module.
+
 ## Rules
 - Current schema/min is 13/13: upgrade client and daemon together.
 - Schema 13 adds `SessionUpdated`: only changed session fields are transmitted.

@@ -1,11 +1,11 @@
 use super::*;
-fn artifact() -> (BackendId, octarium_wire::WireClientImport) {
+fn artifact() -> (BackendId, octarium_wire::registry::WireClientImport) {
     let backend = BackendId::parse("settings-import").unwrap();
     let state = ClientStateV4::new("migration-input".into(), backend.clone());
-    let artifact = octarium_wire::WireClientImport {
+    let artifact = octarium_wire::registry::WireClientImport {
         schema: octarium_wire::WIRE_SCHEMA_VERSION,
-        backend: octarium_wire::WireBackendId::from_api(&backend),
-        format: octarium_wire::CLIENT_IMPORT_FORMAT.into(),
+        backend: octarium_wire::ids::WireBackendId::from_api(&backend),
+        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
         bytes: serde_json::to_vec(&state).unwrap(),
     };
     (backend, artifact)
@@ -49,7 +49,10 @@ use octarium_protocol::{
     ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
 use octarium_transport::{Transport, UnixTransport, accept_with};
-use octarium_wire::{WireBootstrap, WireCapabilities, WireServiceId};
+use octarium_wire::{
+    catalog::{WireBootstrap, WireCapabilities},
+    ids::WireServiceId,
+};
 
 use crate::ipc::fixtures::ScriptedControl;
 #[test]
@@ -93,7 +96,7 @@ fn public_bootstrap_refuses_each_invalid_import_without_creating_a_document() {
     format.format = "wrong".into();
     invalid.push(format);
     let mut size = good.clone();
-    size.bytes = vec![0; octarium_wire::MAX_CLIENT_IMPORT_BYTES + 1];
+    size.bytes = vec![0; octarium_wire::registry::MAX_CLIENT_IMPORT_BYTES + 1];
     invalid.push(size);
     let mut semantically_invalid = good.clone();
     let mut state: ClientStateV4 = serde_json::from_slice(&semantically_invalid.bytes).unwrap();
@@ -164,14 +167,17 @@ fn captured_registry_callback_refuses_foreign_replacement_backend_without_overwr
         let frame = lane.receive().unwrap();
         let (_, bytes) = decode_payload(&frame, &session.limits).unwrap();
         let request: OperationRequest = deserialize(bytes).unwrap();
-        assert_eq!(request.name.as_str(), octarium_wire::OPERATION_BOOTSTRAP);
+        assert_eq!(
+            request.name.as_str(),
+            octarium_wire::catalog::OPERATION_BOOTSTRAP
+        );
         let result = OperationResult {
             id: request.id,
             outcome: Outcome::Completed {
                 body: serde_json::to_value(WireBootstrap {
                     schema: octarium_wire::WIRE_SCHEMA_VERSION,
                     service: WireServiceId {
-                        backend: octarium_wire::WireBackendId {
+                        backend: octarium_wire::ids::WireBackendId {
                             value: "foreign".into(),
                         },
                         epoch: 9,

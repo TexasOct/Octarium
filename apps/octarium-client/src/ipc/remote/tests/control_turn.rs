@@ -84,7 +84,10 @@ fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
         closed: client.closed.clone(),
     }));
     let reply = client
-        .call_value(octarium_wire::OPERATION_QUERY, serde_json::json!({}))
+        .call_value(
+            octarium_wire::catalog::OPERATION_QUERY,
+            serde_json::json!({}),
+        )
         .unwrap();
     assert_eq!(reply, serde_json::json!({ "settled": true }));
 }
@@ -101,7 +104,7 @@ fn a_reader_fence_during_ping_prevents_the_next_business_frame() {
     }));
     assert!(matches!(
         client.send_without_wait(
-            octarium_wire::OPERATION_QUERY,
+            octarium_wire::catalog::OPERATION_QUERY,
             serde_json::json!({ "text": "x".repeat(1_100_000) })
         ),
         Err(RemoteError::Closed(_))
@@ -118,7 +121,7 @@ fn pending_ping_is_sent_between_chunks_without_reordering_the_batch() {
     let (client, frames) = client_with_probe(false);
     client
         .send_without_wait(
-            octarium_wire::OPERATION_QUERY,
+            octarium_wire::catalog::OPERATION_QUERY,
             serde_json::json!({ "text": "x".repeat(1_100_000) }),
         )
         .unwrap();
@@ -171,7 +174,7 @@ fn ping_write_failure_between_chunks_fences_the_remaining_batch() {
     client.pending.lock_or_recover().insert(original, send);
     assert!(matches!(
         client.send_without_wait(
-            octarium_wire::OPERATION_QUERY,
+            octarium_wire::catalog::OPERATION_QUERY,
             serde_json::json!({ "text": "x".repeat(1_100_000) }),
         ),
         Err(RemoteError::Transport(TransportError::Timeout))
@@ -193,7 +196,10 @@ fn ping_write_failure_between_chunks_fences_the_remaining_batch() {
         "no chunk may follow a failed Ping write"
     );
     assert!(matches!(
-        client.send_without_wait(octarium_wire::OPERATION_QUERY, serde_json::json!({})),
+        client.send_without_wait(
+            octarium_wire::catalog::OPERATION_QUERY,
+            serde_json::json!({})
+        ),
         Err(RemoteError::Closed(_))
     ));
     assert_eq!(frames.lock_or_recover().len(), 2);

@@ -3,10 +3,8 @@
 //! Agent registrations are chosen once in the process that executes sessions.
 //! A client never composes this list: it learns the served agents from the
 //! backend and may choose only among them.
-mod acp;
-mod codex;
 mod fixture;
-mod pi;
+mod products;
 
 use octarium_agent_protocol::{AgentKey, AgentRegistry};
 use octarium_host::RuntimeDependencies;
@@ -21,13 +19,15 @@ pub fn registry() -> AgentRegistry {
         return registry;
     }
     registry
-        .register(pi::registration())
+        .register(products::pi::registration())
         .expect("unique built-in agent");
     registry
-        .register(codex::registration(octarium_codex::CodexConfig::default()))
+        .register(products::codex::registration(
+            octarium_codex::CodexConfig::default(),
+        ))
         .expect("unique built-in agent");
     registry
-        .register(acp::registration())
+        .register(products::acp::registration())
         .expect("unique built-in agent");
     registry
 }

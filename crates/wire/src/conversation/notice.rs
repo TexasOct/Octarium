@@ -2,7 +2,7 @@
 use octarium_domain::session::message as domain;
 use serde::{Deserialize, Serialize};
 
-use crate::WireElapsedMs;
+use crate::clock::WireElapsedMs;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireMessageNotice {

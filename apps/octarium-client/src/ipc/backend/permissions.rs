@@ -14,9 +14,12 @@ use octarium_domain::session::permission::{
     PermissionConsumer, PermissionConsumerGuard, PermissionConsumerLease,
 };
 use octarium_wire::{
-    OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, WIRE_SCHEMA_VERSION,
-    WirePermissionAcquireRequest, WirePermissionGrant, WirePermissionReleaseRequest,
-    WirePermissionReleased, WireWorkspaceKey,
+    WIRE_SCHEMA_VERSION,
+    ids::WireWorkspaceKey,
+    lifecycle::{
+        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, WirePermissionAcquireRequest,
+        WirePermissionGrant, WirePermissionReleaseRequest, WirePermissionReleased,
+    },
 };
 
 use super::{RemoteClient, remote_failed, spawn_worker};

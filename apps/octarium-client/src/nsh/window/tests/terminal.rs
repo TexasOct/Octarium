@@ -30,9 +30,9 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     let workspace = |id: &str| {
         daemon
             .control()
-            .register_workspace(octarium_wire::WireWorkspaceDefinition {
+            .register_workspace(octarium_wire::catalog::WireWorkspaceDefinition {
                 id: id.into(),
-                project: octarium_wire::WirePath::from_path(&root).unwrap(),
+                project: octarium_wire::ids::WirePath::from_path(&root).unwrap(),
                 name: id.into(),
                 sessions: vec![],
             })

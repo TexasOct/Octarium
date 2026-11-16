@@ -134,9 +134,9 @@ impl Ledger {
         &self,
         origin: u64,
         id: &RequestId,
-        issue: impl FnOnce() -> Result<T, octarium_wire::WireBackendError>,
-    ) -> Result<T, octarium_wire::WireBackendError> {
-        use octarium_wire::{WireBackendError, WireErrorCode};
+        issue: impl FnOnce() -> Result<T, octarium_wire::error::WireBackendError>,
+    ) -> Result<T, octarium_wire::error::WireBackendError> {
+        use octarium_wire::error::{WireBackendError, WireErrorCode};
         let mut inner = self.inner.lock_or_recover();
         let key = (origin, id.clone());
         if inner.entries.contains_key(&key) {
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn transient_reservation_is_atomic_nonsecret_and_never_capacity_evicted() {
-        use octarium_wire::{WireBackendError, WireErrorCode};
+        use octarium_wire::error::{WireBackendError, WireErrorCode};
         let ledger = Ledger::new();
         let fail = ledger.transient::<()>(7, &id(1), || {
             Err(WireBackendError::new(WireErrorCode::QueueFull, "quota"))

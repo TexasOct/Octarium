@@ -14,7 +14,8 @@ Nothing here knows about GPUI, the desktop, or backend composition.
 | [src/lib.rs](src/lib.rs) | Public module declarations and crate-root exports |
 | [resource](src/resource.rs) | Retained conversation, presentation, generation, close and settings state |
 | [runtime](src/runtime.rs) | Neutral runtime vocabulary and the per-session execution host |
-| [service](src/service.rs) | Scheduling authority: starts, stops, queue custody, drains and maintenance |
+| [service](src/service.rs) | `RuntimeService` shared state, public vocabulary, constructors and facade |
+| [service scheduling](src/service/) | One scheduling/lifecycle change domain per file: startup, stop, idle, poll, prompt, queue, validation, command, inspection, logging, lifecycle |
 | [instrumentation alias](../telemetry/src/lib.rs) | Session event specs, log contexts and the validated inventory |
 | [agents](src/agents.rs) | `SessionAgentDirectory` seam the backend implements for catalogs and bindings |
 
@@ -26,7 +27,18 @@ Nothing here knows about GPUI, the desktop, or backend composition.
 | [observation](src/resource/observation.rs), [provenance](src/resource/provenance.rs), [workspace](src/resource/workspace.rs) | Typed presentation adoption, transcript invalidation and retained switch/close transitions | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [runtime host](src/runtime/host.rs) | Per-session accepted receipts, unsent prompts and reservations | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [service](src/service.rs), [adapter](src/service/adapter.rs), [neutral vocabulary](src/runtime.rs) | Headless scheduling, exact-generation stops, enqueue wake/nonwaiting drain and the injectable `SessionRuntimeHost`; `RuntimeAdapter` is its compatibility name | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [lifecycle](src/service/lifecycle.rs), [startup](src/service/startup.rs), [stop](src/service/stop.rs), [idle](src/service/idle.rs) | Ownership lifecycle, start reservation and bounded retry, exact-generation stop custody, idle-release grace | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [poll](src/service/poll.rs), [prompt](src/service/prompt.rs), [queue](src/service/queue.rs) | Poll scheduling and burst drain, deferred/retained prompt delivery, queue custody phases and dispatch authority | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [validation](src/service/validation.rs), [command](src/service/command.rs), [inspection](src/service/inspection.rs), [logging](src/service/logging.rs) | Capability and lifecycle admission, command/settings delivery, inspection transport, diagnostic snapshots | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
 | [instrumentation alias](../telemetry/src/lib.rs) | Bounded, reviewable event fields for session start, dispatch and stop | [Logging policy](../logging/README.md) |
+
+`src/service.rs` keeps the `RuntimeService` struct, shared private state, all
+public types and constants, the constructors and the facade accessors. Each
+`src/service/` child owns one `impl<A: RuntimeAdapter + 'static> RuntimeService<A>`
+block for a single change domain, so a scheduling edit lands in one file and the
+public paths (`service::RuntimeService`, `service::{START_TIMEOUT, STOP_TIMEOUT,
+MAX_START_RETRIES, EVENT_QUOTA, LIFECYCLE_QUOTA}`) stay put. Cross-domain helpers
+are `pub(super)`; nothing widens to `pub(crate)`.
 
 The native session startup budget is 60 seconds from admission, including worker
 scheduling, filesystem/SDK discovery and the adapter handshake. Adapter-specific

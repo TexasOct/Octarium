@@ -21,10 +21,16 @@ use octarium_host::{LocalBackendOwner, OwnerShutdownPoll, WorkspaceAcquireToken}
 use octarium_protocol::BackendInfo;
 use octarium_sync::PoisonExt;
 use octarium_wire::{
-    WIRE_SCHEMA_VERSION, WireBackendError, WireBootstrap, WireCancellation, WireCapabilities,
-    WireErrorCode, WirePermissionGrant, WirePermissionReleased, WireProjectAgentSettings,
-    WireProjectMetadata, WireProjectRegistered, WireRegistrySnapshot, WireRetired, WireServiceId,
-    WireWorkspaceKey, WireWorkspacePoll, WireWorkspaceRegistered,
+    WIRE_SCHEMA_VERSION,
+    catalog::{
+        WireBootstrap, WireCapabilities, WireProjectMetadata, WireProjectRegistered,
+        WireRegistrySnapshot, WireRetired, WireWorkspacePoll, WireWorkspaceRegistered,
+    },
+    error::{WireBackendError, WireErrorCode},
+    ids::{WireServiceId, WireWorkspaceKey},
+    lifecycle::{
+        WireCancellation, WirePermissionGrant, WirePermissionReleased, WireProjectAgentSettings,
+    },
 };
 
 use super::{
@@ -377,7 +383,7 @@ impl DaemonState {
         display_name: String,
         description: Option<String>,
     ) -> Result<WireProjectRegistered, WireBackendError> {
-        let project = super::project_validation::validate(root)?;
+        let project = super::files::validate(root)?;
         let owner = self.owner.lock_or_recover();
         let result = owner
             .registry()
@@ -400,7 +406,7 @@ impl DaemonState {
     /// Register the first workspace of an already registered project.
     pub fn register_workspace(
         &self,
-        definition: &octarium_wire::WireWorkspaceDefinition,
+        definition: &octarium_wire::catalog::WireWorkspaceDefinition,
     ) -> Result<WireWorkspaceRegistered, WireBackendError> {
         let owner = self.owner.lock_or_recover();
         let result = owner
@@ -422,7 +428,7 @@ impl DaemonState {
     pub fn resolve(
         &self,
         root: &std::path::Path,
-    ) -> Result<octarium_wire::WireWorkspaceDefinition, WireBackendError> {
+    ) -> Result<octarium_wire::catalog::WireWorkspaceDefinition, WireBackendError> {
         let owner = self.owner.lock_or_recover();
         let registry = owner.registry();
         let snapshot = match registry
@@ -446,7 +452,7 @@ impl DaemonState {
                     project.id == workspace.project_id && project.id.as_path() == normalized
                 })
             })
-            .map(octarium_wire::WireWorkspaceDefinition::from)
+            .map(octarium_wire::catalog::WireWorkspaceDefinition::from)
             .ok_or_else(|| {
                 WireBackendError::new(
                     WireErrorCode::NotFound,
@@ -509,7 +515,9 @@ impl DaemonState {
         }
     }
 
-    pub fn client_import(&self) -> Result<octarium_wire::WireClientImport, WireBackendError> {
+    pub fn client_import(
+        &self,
+    ) -> Result<octarium_wire::registry::WireClientImport, WireBackendError> {
         use std::io::Read;
         let (backend, path) = {
             let owner = self.owner.lock().map_err(|_| {
@@ -523,7 +531,7 @@ impl DaemonState {
         let mut bytes = Vec::new();
         std::fs::File::open(path)
             .and_then(|file| {
-                file.take(octarium_wire::MAX_CLIENT_IMPORT_BYTES as u64 + 1)
+                file.take(octarium_wire::registry::MAX_CLIENT_IMPORT_BYTES as u64 + 1)
                     .read_to_end(&mut bytes)
             })
             .map_err(|e| {
@@ -532,25 +540,27 @@ impl DaemonState {
                     format!("read client migration artifact: {e}"),
                 )
             })?;
-        if bytes.len() > octarium_wire::MAX_CLIENT_IMPORT_BYTES {
+        if bytes.len() > octarium_wire::registry::MAX_CLIENT_IMPORT_BYTES {
             return Err(WireBackendError::invalid(
                 "client migration artifact exceeds its document limit",
             ));
         }
-        Ok(octarium_wire::WireClientImport {
+        Ok(octarium_wire::registry::WireClientImport {
             schema: WIRE_SCHEMA_VERSION,
-            backend: octarium_wire::WireBackendId::from_api(&backend),
-            format: octarium_wire::CLIENT_IMPORT_FORMAT.into(),
+            backend: octarium_wire::ids::WireBackendId::from_api(&backend),
+            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
             bytes,
         })
     }
     pub fn registry_authority(
         &self,
-    ) -> Result<octarium_wire::WireCapturedRegistryAuthority, WireBackendError> {
+    ) -> Result<octarium_wire::registry::WireCapturedRegistryAuthority, WireBackendError> {
         let registry = self.owner.lock_or_recover().registry();
         registry
             .capture_release_authority()
-            .map(|authority| octarium_wire::WireCapturedRegistryAuthority::from(&authority))
+            .map(|authority| {
+                octarium_wire::registry::WireCapturedRegistryAuthority::from(&authority)
+            })
             .map_err(|error| WireBackendError::from(&error))
     }
 
@@ -568,10 +578,7 @@ impl DaemonState {
                 display_name,
                 description,
             } => Command::RegisterProject {
-                root: super::project_validation::validate(&root)?
-                    .id
-                    .as_path()
-                    .to_path_buf(),
+                root: super::files::validate(&root)?.id.as_path().to_path_buf(),
                 display_name,
                 description,
             },
@@ -806,10 +813,10 @@ impl DaemonState {
         origin: u64,
         workspace: WorkspaceKey,
         root: std::path::PathBuf,
-        size: octarium_wire::WirePtySize,
+        size: octarium_wire::pty::WirePtySize,
         identity: Option<String>,
-        agent: Option<octarium_wire::WirePtyAgent>,
-    ) -> Result<octarium_wire::WirePtyMapping, WireBackendError> {
+        agent: Option<octarium_wire::pty::WirePtyAgent>,
+    ) -> Result<octarium_wire::pty::WirePtyMapping, WireBackendError> {
         let _admission = self.workspace_operation()?;
         let workspaces = self.workspaces.lock_or_recover();
         let slot = workspaces.get(&workspace).ok_or_else(|| {
@@ -854,8 +861,8 @@ impl DaemonState {
         &self,
         origin: u64,
         id: &octarium_protocol::RequestId,
-        request: octarium_wire::WirePtyOutputAttach,
-    ) -> Result<octarium_wire::WirePtyOutputGrant, WireBackendError> {
+        request: octarium_wire::pty::WirePtyOutputAttach,
+    ) -> Result<octarium_wire::pty::WirePtyOutputGrant, WireBackendError> {
         octarium_wire::check_schema(request.target.schema)?;
         let workspace = request.target.workspace.to_api()?;
         let service = request.service.to_api()?;

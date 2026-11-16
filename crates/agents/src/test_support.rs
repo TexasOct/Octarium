@@ -10,19 +10,18 @@ use std::{
     time::Duration,
 };
 
+use octarium_agent_protocol::*;
 use octarium_api::{CommandResult, WorkspaceKey};
 use octarium_domain::{
-    SessionSummary,
+    SessionId, SessionSummary,
     session::history::HistoryBatch,
-    workspace::{WorkspaceDefinition, WorkspaceId},
+    workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
 use octarium_store::{
     persistence::{DraftStore, SplitStorePaths, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
 };
 use octarium_sync::PoisonExt;
-
-use super::*;
 
 #[derive(Default)]
 pub struct Trace {

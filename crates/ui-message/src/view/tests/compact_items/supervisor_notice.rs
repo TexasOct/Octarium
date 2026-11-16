@@ -37,12 +37,12 @@ pub(super) fn project_locale(
         );
     }
     let timeline: Vec<crate::domain::TimelineItem> =
-        serde_json::from_value::<Vec<octarium_wire::WireTimelineItem>>(
+        serde_json::from_value::<Vec<octarium_wire::conversation::WireTimelineItem>>(
             serde_json::to_value(
                 state
                     .timeline
                     .iter()
-                    .map(octarium_wire::WireTimelineItem::from)
+                    .map(octarium_wire::conversation::WireTimelineItem::from)
                     .collect::<Vec<_>>(),
             )
             .unwrap(),
@@ -364,8 +364,11 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
 pub(super) fn wire_stream(
     stream: &crate::domain::session::projection::StreamingMessage,
 ) -> crate::domain::session::projection::StreamingMessage {
-    serde_json::from_value::<octarium_wire::WireStreamingMessage>(
-        serde_json::to_value(octarium_wire::WireStreamingMessage::from(stream)).unwrap(),
+    serde_json::from_value::<octarium_wire::conversation::WireStreamingMessage>(
+        serde_json::to_value(octarium_wire::conversation::WireStreamingMessage::from(
+            stream,
+        ))
+        .unwrap(),
     )
     .unwrap()
     .into()

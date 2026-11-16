@@ -20,11 +20,14 @@ not make the execution Backend the owner of client drafts.
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [persistence](src/persistence.rs) | Metadata generations, legacy migration and preference receipts | [Client preference](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| [drafts](src/persistence/drafts.rs), [file_drafts](src/persistence/file_drafts.rs) | File editor draft format and scoped generation adapter; preserve migration/rollback input | [Workspace switch](../../docs/spec/workspace/workspace-switch-contract.md) |
-| [session_drafts](src/persistence/session_drafts.rs) | Client-local composer payload plus import receipts through `api::SessionDraftPersistence`; not part of Backend metadata | [Late recovery custody](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
-| [draft_scope](src/persistence/draft_scope.rs) | Shared backend/workspace key validation for both draft domains | [Typed identities](../api/README.md) |
+| [metadata](src/persistence/metadata.rs), [state](src/persistence/state.rs), [preferences](src/persistence/preferences.rs) | `UiStateV3` metadata store and validation, backend/client state documents and client preference store | [Client preference](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [drafts](src/persistence/drafts.rs), [file_drafts](src/persistence/drafts/file_drafts.rs) | File editor draft format and scoped generation adapter; preserve migration/rollback input | [Workspace switch](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [session_drafts](src/persistence/drafts/session_drafts.rs) | Client-local composer payload plus import receipts through `api::SessionDraftPersistence`; not part of Backend metadata | [Late recovery custody](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
+| [draft_scope](src/persistence/drafts/draft_scope.rs) | Shared backend/workspace key validation for both draft domains | [Typed identities](../api/README.md) |
 | [workspaces](src/workspaces.rs) | Registry admission/removal and dock snapshot validation | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [switch](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [registry api](src/workspaces/api.rs) | Adapter facade over [removal](src/workspaces/api/removal.rs), [membership](src/workspaces/api/registry.rs) and [sessions](src/workspaces/api/sessions.rs) change domains | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | [files](src/files.rs) | Contained reads/writes, revisions and watcher events | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [file service](src/files/service.rs) | Facade over [read](src/files/service/read.rs), [edit](src/files/service/edit.rs), [atomic write](src/files/service/atomic_write.rs), [snapshot](src/files/service/snapshot.rs) and [text](src/files/service/text.rs) domains | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 
 ## Rules
 
@@ -57,7 +60,7 @@ Revision CAS uses a stable process lock, and an identical transaction can retry
 an uncertain post-rename receipt. Directory durability is retried even when mkdir
 already succeeded. Sending/clearing payloads retains import proofs. Independent
 client namespaces do not share proofs; non-Unix locking is currently unsupported.
-See [store regressions](src/persistence/session_drafts/tests.rs) for process-lock,
+See [store regressions](src/persistence/drafts/session_drafts/tests.rs) for process-lock,
 kill/restart, retained-proof and directory-sync retry evidence.
 
 ## Checks

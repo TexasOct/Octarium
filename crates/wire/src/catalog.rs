@@ -66,7 +66,7 @@ pub struct WireRegistryCommandRequest {
 pub struct WireQueryRequest {
     #[serde(default = "current_schema")]
     pub schema: u32,
-    pub workspace: crate::WireWorkspaceKey,
+    pub workspace: crate::ids::WireWorkspaceKey,
     pub query: WireQuery,
 }
 
@@ -75,7 +75,7 @@ pub struct WireQueryRequest {
 pub struct WireCommandRequest {
     #[serde(default = "current_schema")]
     pub schema: u32,
-    pub workspace: crate::WireWorkspaceKey,
+    pub workspace: crate::ids::WireWorkspaceKey,
     pub command: WireCommand,
     /// Exact connection-owned responding epoch captured when a decision is
     /// submitted, not when an asynchronous command worker sends it.
@@ -91,7 +91,7 @@ fn current_schema() -> u32 {
 }
 
 impl WireQueryRequest {
-    pub fn new(workspace: crate::WireWorkspaceKey, query: WireQuery) -> Self {
+    pub fn new(workspace: crate::ids::WireWorkspaceKey, query: WireQuery) -> Self {
         Self {
             schema: current_schema(),
             workspace,
@@ -101,7 +101,7 @@ impl WireQueryRequest {
 }
 
 impl WireCommandRequest {
-    pub fn new(workspace: crate::WireWorkspaceKey, command: WireCommand) -> Self {
+    pub fn new(workspace: crate::ids::WireWorkspaceKey, command: WireCommand) -> Self {
         Self {
             schema: current_schema(),
             workspace,
@@ -369,7 +369,7 @@ pub enum WireQueryResult {
     ProjectAgentSettings(WireProjectAgentSettings),
     Session(Box<WireSessionSnapshot>),
     History(crate::conversation::WireHistoryBatch),
-    SessionHistoryPreview(crate::payload::WireSessionHistoryPreview),
+    SessionHistoryPreview(crate::conversation::WireSessionHistoryPreview),
     Settings(WireSettingsSnapshot),
     ReleaseValidated(WireReleasePreparation),
     ReleaseProgress(crate::session::WireReleaseProgress),
@@ -906,18 +906,18 @@ pub enum WireCommand {
     },
     OpenSessionAt {
         session: WireSessionKey,
-        source: crate::payload::WireSessionOpenSource,
+        source: crate::session::WireSessionOpenSource,
         workspace_root: WirePath,
     },
     OpenSessionInitialized {
         session: WireSessionKey,
-        source: crate::payload::WireSessionOpenSource,
+        source: crate::session::WireSessionOpenSource,
         workspace_root: WirePath,
-        initial: crate::payload::WireSessionInitialState,
+        initial: crate::session::WireSessionInitialState,
     },
     CreateSessionInitialized {
         workspace: WireWorkspaceKey,
-        initial: crate::payload::WireSessionInitialState,
+        initial: crate::session::WireSessionInitialState,
     },
     CreateSessionWithProjectAgent {
         workspace: WireWorkspaceKey,
@@ -942,7 +942,7 @@ pub enum WireCommand {
     },
     Settings {
         session: WireSessionKey,
-        intent: crate::payload::WireSettingsIntent,
+        intent: crate::session::WireSettingsIntent,
     },
     CompactSession {
         lease: WireRuntimeLease,
@@ -1692,7 +1692,7 @@ pub enum WireCommandResult {
         request: WireRequestId,
         key: WireQueueRecoveryKey,
         claim: WireRequestId,
-        payloads: Vec<crate::payload::WireQueuePayload>,
+        payloads: Vec<crate::session::WireQueuePayload>,
     },
     QueueRecoveryAcknowledged {
         request: WireRequestId,
@@ -1708,9 +1708,9 @@ pub enum WireCommandResult {
     },
     Delivered(WireDeliveryReceipt),
     QueueControlled {
-        receipt: crate::payload::WireQueueControlReceipt,
+        receipt: crate::session::WireQueueControlReceipt,
     },
-    QueueItemChanged(crate::payload::WireQueueItemReceipt),
+    QueueItemChanged(crate::session::WireQueueItemReceipt),
     ObservationInspectionDispatched {
         lease: WireRuntimeLease,
         request: crate::subagents::WireObservationInspectRequest,
@@ -2078,7 +2078,7 @@ pub struct WireWorkspaceRegistered {
 /// build can dispatch.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireCapabilities {
-    pub backend: crate::WireBackendId,
+    pub backend: crate::ids::WireBackendId,
     #[serde(with = "crate::ids::u128_text")]
     pub epoch: u128,
     /// Lowest payload schema this host can decode.
@@ -2114,7 +2114,7 @@ pub struct WireLifetimePolicy {
 impl WireCapabilities {
     /// Build the honest description of what this daemon process serves.
     pub fn served(
-        backend: crate::WireBackendId,
+        backend: crate::ids::WireBackendId,
         epoch: u128,
         capabilities: &api::Capabilities,
     ) -> Self {
@@ -2181,7 +2181,7 @@ impl WireCapabilities {
 
     pub fn catalog() -> Self {
         Self::served(
-            crate::WireBackendId {
+            crate::ids::WireBackendId {
                 value: "catalog".to_owned(),
             },
             0,
@@ -2204,7 +2204,7 @@ impl WireCapabilities {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireBootstrap {
     pub schema: u32,
-    pub service: crate::WireServiceId,
+    pub service: crate::ids::WireServiceId,
     pub capabilities: WireCapabilities,
 }
 
@@ -2593,16 +2593,16 @@ mod tests {
         }
     }
 
-    fn wire_lease() -> crate::WireRuntimeLease {
-        crate::WireRuntimeLease {
+    fn wire_lease() -> crate::lifecycle::WireRuntimeLease {
+        crate::lifecycle::WireRuntimeLease {
             service: wire_service(),
             session: wire_session(),
             generation: 1,
         }
     }
 
-    fn wire_token() -> crate::WirePreparationToken {
-        crate::WirePreparationToken {
+    fn wire_token() -> crate::ids::WirePreparationToken {
+        crate::ids::WirePreparationToken {
             service: wire_service(),
             sequence: 7,
             revision: 3,
@@ -2618,19 +2618,19 @@ mod tests {
         }
     }
 
-    fn wire_initial() -> crate::payload::WireSessionInitialState {
-        crate::payload::WireSessionInitialState {
+    fn wire_initial() -> crate::session::WireSessionInitialState {
+        crate::session::WireSessionInitialState {
             agent: Some("fixture-agent".into()),
             name: Some("Fixture session".into()),
-            model: Some(crate::payload::WireInitialModel {
-                identity: crate::WireModelChoice {
+            model: Some(crate::session::WireInitialModel {
+                identity: crate::lifecycle::WireModelChoice {
                     provider: "openai".into(),
                     id: "gpt-fixture".into(),
                 },
                 name: "GPT Fixture".into(),
                 reasoning: true,
             }),
-            thinking: Some(crate::WireThinkingChoice("high".into())),
+            thinking: Some(crate::lifecycle::WireThinkingChoice("high".into())),
         }
     }
 
@@ -2642,8 +2642,8 @@ mod tests {
         }
     }
 
-    fn wire_fingerprint() -> crate::WireFileFingerprint {
-        crate::WireFileFingerprint {
+    fn wire_fingerprint() -> crate::files::WireFileFingerprint {
+        crate::files::WireFileFingerprint {
             size: 12,
             modified_nanos: Some(42),
             identity: Some((7, 9)),
@@ -2658,10 +2658,10 @@ mod tests {
         let workspace = wire_workspace();
         let lease = wire_lease();
         let image = wire_image();
-        let open_source = crate::payload::WireSessionOpenSource::SavedFile(
+        let open_source = crate::session::WireSessionOpenSource::SavedFile(
             WirePath::new("/tmp/history.jsonl").expect("literal history path"),
         );
-        let fence = crate::payload::WireSessionSettingsFence {
+        let fence = crate::session::WireSessionSettingsFence {
             lease: lease.clone(),
             revision: 4,
         };
@@ -2691,8 +2691,8 @@ mod tests {
                 file: crate::ids::WireFileKey::from(&sample_file()),
                 generation: 4,
                 text: "fixture text".into(),
-                line_ending: crate::WireLineEnding::Lf,
-                target: crate::WireSaveTarget::Existing {
+                line_ending: crate::files::WireLineEnding::Lf,
+                target: crate::files::WireSaveTarget::Existing {
                     expected: wire_fingerprint(),
                 },
             },
@@ -2766,20 +2766,20 @@ mod tests {
             WireCommand::Prompt {
                 session: session.clone(),
                 text: "Hello".into(),
-                mode: crate::WirePromptMode::Prompt,
+                mode: crate::session::WirePromptMode::Prompt,
             },
             WireCommand::PromptWithImages {
                 session: session.clone(),
                 text: "Look".into(),
                 images: vec![image.clone()],
-                mode: crate::WirePromptMode::Steer,
+                mode: crate::session::WirePromptMode::Steer,
             },
             WireCommand::Settings {
                 session: session.clone(),
-                intent: crate::payload::WireSettingsIntent::Fenced {
+                intent: crate::session::WireSettingsIntent::Fenced {
                     fence,
-                    change: crate::payload::WireSettingsChange::Option(
-                        crate::payload::WireSessionOptionChange {
+                    change: crate::session::WireSettingsChange::Option(
+                        crate::session::WireSessionOptionChange {
                             id: "theme".into(),
                             value: "dark".into(),
                         },
@@ -2806,7 +2806,7 @@ mod tests {
                     lease: lease.clone(),
                     sequence: 2,
                 },
-                action: crate::WireQueueItemAction::Resume,
+                action: crate::session::WireQueueItemAction::Resume,
             },
             WireCommand::StopWork {
                 lease: lease.clone(),
@@ -3020,13 +3020,13 @@ mod tests {
             operation: wire_request(6),
             lease: lease.clone(),
         };
-        let payload = crate::payload::WireQueuePayload {
+        let payload = crate::session::WireQueuePayload {
             text: "Queued prompt".into(),
             images: vec![wire_image()],
-            mode: crate::WirePromptMode::FollowUp,
+            mode: crate::session::WirePromptMode::FollowUp,
         };
-        let registry = crate::payload::WireCapturedRegistryAuthority {
-            backend_id: crate::WireBackendId {
+        let registry = crate::registry::WireCapturedRegistryAuthority {
+            backend_id: crate::ids::WireBackendId {
                 value: "backend".into(),
             },
             generation: "generation-1".into(),
@@ -3103,13 +3103,13 @@ mod tests {
                 prompt_version: Some(2),
             }),
             WireCommandResult::QueueControlled {
-                receipt: crate::payload::WireQueueControlReceipt {
-                    kind: crate::payload::WireQueueControlKind::StopWork,
-                    recovery: crate::payload::WireQueueControlRecovery::ControlClear,
+                receipt: crate::session::WireQueueControlReceipt {
+                    kind: crate::session::WireQueueControlKind::StopWork,
+                    recovery: crate::session::WireQueueControlRecovery::ControlClear,
                     lease: lease.clone(),
                     request: request.clone(),
                     operation: wire_request(8),
-                    clear: Ok(crate::payload::WireQueuedText {
+                    clear: Ok(crate::session::WireQueuedText {
                         steering: vec!["Steer".into()],
                         follow_up: vec!["Follow up".into()],
                         steering_images: vec![wire_image()],
@@ -3118,7 +3118,7 @@ mod tests {
                     abort: Some(Err(WireBackendError::invalid("abort refused"))),
                 },
             },
-            WireCommandResult::QueueItemChanged(crate::payload::WireQueueItemReceipt {
+            WireCommandResult::QueueItemChanged(crate::session::WireQueueItemReceipt {
                 request: request.clone(),
                 operation: wire_request(9),
                 lease: lease.clone(),
@@ -3126,8 +3126,8 @@ mod tests {
                     lease: lease.clone(),
                     sequence: 3,
                 },
-                action: crate::WireQueueItemAction::Priority,
-                disposition: crate::payload::WireQueueItemDisposition::Recovered,
+                action: crate::session::WireQueueItemAction::Priority,
+                disposition: crate::session::WireQueueItemDisposition::Recovered,
                 recovery: vec![payload],
                 error: Some(WireBackendError::invalid("item refused")),
             }),
@@ -3170,7 +3170,7 @@ mod tests {
             WireCommandResult::Prepared(crate::session::WireReleasePreparation {
                 token: wire_token(),
                 leases: vec![lease.clone()],
-                openings: vec![crate::payload::WirePreparedOpening {
+                openings: vec![crate::session::WirePreparedOpening {
                     session: session.clone(),
                     lease: Some(lease.clone()),
                     before: Some(1),
@@ -3226,7 +3226,9 @@ mod tests {
         assert_eq!(error.code, WireErrorCode::Unsupported);
     }
 
-    fn octarium_wire_runtime_lease(lease: &api::identity::RuntimeLease) -> crate::WireRuntimeLease {
-        crate::WireRuntimeLease::from(lease)
+    fn octarium_wire_runtime_lease(
+        lease: &api::identity::RuntimeLease,
+    ) -> crate::lifecycle::WireRuntimeLease {
+        crate::lifecycle::WireRuntimeLease::from(lease)
     }
 }

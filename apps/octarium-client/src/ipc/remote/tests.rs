@@ -6,13 +6,13 @@ fn event(revision: u64) -> SubscriptionFrame {
     SubscriptionFrame::Event(WireSubscriptionEvent {
         subscription: 1,
         revision,
-        event: octarium_wire::WireSubscriptionEventBody::Diagnostic {
-            resource: octarium_wire::WireResourceKey::Backend {
-                backend: octarium_wire::WireBackendId {
+        event: octarium_wire::lifecycle::WireSubscriptionEventBody::Diagnostic {
+            resource: octarium_wire::ids::WireResourceKey::Backend {
+                backend: octarium_wire::ids::WireBackendId {
                     value: "test".to_owned(),
                 },
             },
-            error: octarium_wire::WireBackendError::invalid(format!("revision {revision}")),
+            error: octarium_wire::error::WireBackendError::invalid(format!("revision {revision}")),
         },
     })
 }
@@ -127,7 +127,7 @@ fn an_oversized_request_round_trips_through_chunk_frames() {
     let limits = octarium_protocol::Limits::default();
     let request = OperationRequest::new(
         RequestId::new("backend", octarium_protocol::Epoch(1), 7),
-        OperationName::new(octarium_wire::OPERATION_QUERY).expect("a valid operation"),
+        OperationName::new(octarium_wire::catalog::OPERATION_QUERY).expect("a valid operation"),
     )
     .with_arguments(serde_json::json!({ "text": "x".repeat(1_100_000) }));
     let frames = request_frames(&request, &limits).expect("the chunked request frames");
@@ -163,7 +163,7 @@ fn request_chunking_respects_a_smaller_negotiated_object_limit() {
     };
     let request = OperationRequest::new(
         RequestId::new("backend", octarium_protocol::Epoch(1), 7),
-        OperationName::new(octarium_wire::OPERATION_QUERY).expect("a valid operation"),
+        OperationName::new(octarium_wire::catalog::OPERATION_QUERY).expect("a valid operation"),
     )
     .with_arguments(serde_json::json!({ "text": "x".repeat(1_100_000) }));
     assert!(matches!(
@@ -206,7 +206,7 @@ fn send_without_wait_chunks_a_large_supported_request() {
     let text = "x".repeat(1_100_000);
     client
         .send_without_wait(
-            octarium_wire::OPERATION_QUERY,
+            octarium_wire::catalog::OPERATION_QUERY,
             serde_json::json!({ "text": text.clone() }),
         )
         .expect("the supported large send entry");
@@ -235,7 +235,10 @@ fn send_without_wait_chunks_a_large_supported_request() {
     let request: OperationRequest =
         deserialize(&reassembled.expect("the completed send_without_wait upload"))
             .expect("the reassembled request");
-    assert_eq!(request.name.as_str(), octarium_wire::OPERATION_QUERY);
+    assert_eq!(
+        request.name.as_str(),
+        octarium_wire::catalog::OPERATION_QUERY
+    );
     assert_eq!(
         request.arguments["text"].as_str().expect("the echoed text"),
         text
@@ -282,10 +285,16 @@ fn assert_write_failure_is_terminal(wait: bool) {
         .insert(1, subscription.clone());
     let result = if wait {
         client
-            .call_value(octarium_wire::OPERATION_QUERY, serde_json::json!({}))
+            .call_value(
+                octarium_wire::catalog::OPERATION_QUERY,
+                serde_json::json!({}),
+            )
             .map(|_| ())
     } else {
-        client.send_without_wait(octarium_wire::OPERATION_QUERY, serde_json::json!({}))
+        client.send_without_wait(
+            octarium_wire::catalog::OPERATION_QUERY,
+            serde_json::json!({}),
+        )
     };
     assert!(matches!(
         result,
@@ -312,7 +321,10 @@ fn assert_write_failure_is_terminal(wait: bool) {
     ));
     assert!(client.pending.lock_or_recover().is_empty());
     assert!(matches!(
-        client.send_without_wait(octarium_wire::OPERATION_QUERY, serde_json::json!({})),
+        client.send_without_wait(
+            octarium_wire::catalog::OPERATION_QUERY,
+            serde_json::json!({})
+        ),
         Err(RemoteError::Closed(_))
     ));
     assert_eq!(

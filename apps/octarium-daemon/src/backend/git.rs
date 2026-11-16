@@ -11,7 +11,15 @@ use std::{
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_git::{GitCancellation, GitController, GitOptions};
 use octarium_sync::PoisonExt;
-use octarium_wire::*;
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    error::{WireBackendError, WireErrorCode},
+    git::{
+        OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN, WireGitBegin, WireGitJob,
+        WireGitMutationReceipt, WireGitObservation, WireGitOperation, WireGitRequest,
+        WireGitResult, WireGitSnapshot,
+    },
+};
 
 const MAX_JOBS: usize = 256;
 const MAX_ORIGIN_JOBS: usize = 16;

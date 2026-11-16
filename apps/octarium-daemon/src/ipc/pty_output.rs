@@ -10,7 +10,10 @@ use octarium_api::events::SubscriptionPoll;
 use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputErrorCode, OutputMessage};
 use octarium_sync::PoisonExt;
 use octarium_transport::{Transport, UnixTransport};
-use octarium_wire::{WIRE_SCHEMA_VERSION, WirePtyOutputMetadata, WirePtyStatus};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    pty::{WirePtyOutputMetadata, WirePtyStatus},
+};
 
 use crate::backend::state::{DaemonState, pty_output::OutputLease};
 
@@ -195,7 +198,7 @@ fn pump(
     lease: &OutputLease,
     progress: &Mutex<Progress>,
     events: &mut octarium_api::SnapshotSubscription,
-    initial: octarium_wire::WirePtyOutput,
+    initial: octarium_wire::pty::WirePtyOutput,
     mut cursor: u64,
 ) -> Result<()> {
     if lease.revoked() {

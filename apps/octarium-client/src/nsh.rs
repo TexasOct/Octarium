@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod diagnostics;
 #[cfg(all(target_os = "macos", feature = "nsh-gpui"))]
 mod gpui;
 #[cfg(any(target_os = "macos", test))]
@@ -6,8 +8,6 @@ mod launch;
 mod model;
 #[cfg(target_os = "macos")]
 mod runtime;
-#[cfg(all(target_os = "macos", feature = "scroll-memory"))]
-mod scroll_memory;
 #[cfg(target_os = "macos")]
 mod selection;
 #[cfg(target_os = "macos")]
@@ -85,7 +85,10 @@ pub fn run() -> std::process::ExitCode {
             }
             Ok(launch::Launch::ScrollMemory(options)) => {
                 #[cfg(feature = "scroll-memory")]
-                return scroll_memory::run(options, scroll_memory::Host::AppKit);
+                return diagnostics::scroll_memory::run(
+                    options,
+                    diagnostics::scroll_memory::Host::AppKit,
+                );
                 #[cfg(not(feature = "scroll-memory"))]
                 {
                     let _ = options;

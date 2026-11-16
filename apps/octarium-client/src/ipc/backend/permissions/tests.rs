@@ -6,7 +6,10 @@ use octarium_protocol::{
     PROTOCOL_VERSION, ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
 use octarium_transport::{Session, Transport, UnixTransport, accept_with};
-use octarium_wire::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities, WireServiceId};
+use octarium_wire::{
+    catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
+    ids::WireServiceId,
+};
 
 use super::*;
 use crate::ipc::remote::RemoteError;
@@ -79,7 +82,7 @@ fn bootstrap_pair(
             serde_json::to_value(WireBootstrap {
                 schema,
                 service: WireServiceId {
-                    backend: octarium_wire::WireBackendId {
+                    backend: octarium_wire::ids::WireBackendId {
                         value: "local".into(),
                     },
                     epoch: 7,

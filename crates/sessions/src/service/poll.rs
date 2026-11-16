@@ -1,0 +1,406 @@
+//! Poll scheduling, producer accounting, burst drain, event routing and wakes.
+
+use std::{
+    sync::{Arc, PoisonError, atomic::Ordering},
+    time::{Duration, Instant},
+};
+
+use octarium_api::{BackendError, ErrorCode};
+
+use super::{
+    DrainResult, EVENT_QUOTA, LIFECYCLE_QUOTA, ProducerGuard, ProducerResult, RoutedExecutionEvent,
+    RuntimeAdapter, RuntimeService, producer_lock_error,
+};
+use crate::runtime::{EventReadyWake, RuntimeEvent, RuntimeEventKind};
+
+impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_producer_sequence(&mut self, next: u64) {
+        let mut state = self
+            .producers
+            .try_lock()
+            .expect("isolated producer accounting");
+        assert!(!state.broken && state.running.is_empty() && state.unclaimed.is_empty());
+        assert!(next >= state.next);
+        state.next = next;
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_unowned_poll(&self) -> Result<(), BackendError> {
+        self.poll_tx
+            .send(ProducerResult {
+                id: 0,
+                value: (0, Vec::new()),
+            })
+            .map_err(|_| BackendError::new(ErrorCode::Closed, "poll result receiver closed"))
+    }
+
+    pub(super) fn producer(&self) -> Result<ProducerGuard, BackendError> {
+        let mut state = self.producers.try_lock().map_err(producer_lock_error)?;
+        let Some(id) = state.next.checked_add(1) else {
+            state.broken = true;
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "runtime producer identity exhausted",
+            ));
+        };
+        state.next = id;
+        state.running.insert(id);
+        state.unclaimed.insert(id);
+        Ok(ProducerGuard {
+            id,
+            state: Arc::clone(&self.producers),
+            submitted: false,
+        })
+    }
+
+    pub fn retirement_producers_running(&self) -> Result<bool, BackendError> {
+        Ok(!self
+            .producers
+            .try_lock()
+            .map_err(producer_lock_error)?
+            .running
+            .is_empty())
+    }
+
+    pub(super) fn claim_producer(&self, id: u64) -> bool {
+        let Ok(mut state) = self.producers.lock() else {
+            return false;
+        };
+        state.unclaimed.remove(&id)
+    }
+
+    /// Installs a coalescing wake for completed workers and newly enqueued
+    /// runtime events. The callback must only schedule a later service drain;
+    /// it runs on a worker thread and must never touch a UI entity.
+    pub fn set_worker_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.worker_wake = Some(Arc::clone(&wake));
+        *self
+            .event_ready_wake
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(wake);
+        let weak_wake = Arc::downgrade(&self.event_ready_wake);
+        let weak_epoch = Arc::downgrade(&self.event_wake_epoch);
+        let weak_exhausted = Arc::downgrade(&self.event_wake_exhausted);
+        let event_wake: EventReadyWake = Arc::new(move || {
+            let (Some(slot), Some(epoch), Some(exhausted)) = (
+                weak_wake.upgrade(),
+                weak_epoch.upgrade(),
+                weak_exhausted.upgrade(),
+            ) else {
+                return;
+            };
+            // Record an enqueue even if its capacity-one frame token is already
+            // pending, so a later empty poll can schedule a replacement.
+            let mut current = epoch.load(Ordering::SeqCst);
+            loop {
+                let Some(next) = current.checked_add(1) else {
+                    exhausted.store(true, Ordering::SeqCst);
+                    break;
+                };
+                match epoch.compare_exchange(current, next, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break,
+                    Err(actual) => current = actual,
+                }
+            }
+            let wake = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+        if let Ok(mut runtime) = self.runtime.try_lock() {
+            runtime.set_event_ready_wake(Some(event_wake));
+            return;
+        }
+        // A stop or start currently holds the runtime lock. Install the wake on
+        // a worker instead of stalling the caller.
+        let runtime = Arc::clone(&self.runtime);
+        let weak_wake = Arc::downgrade(&self.event_ready_wake);
+        let Ok(mut producer) = self.producer() else {
+            return;
+        };
+        let setup_tx = self.setup_tx.clone();
+        self.workers.spawn(Box::new(move || {
+            if let Ok(mut runtime) = runtime.lock() {
+                if weak_wake.upgrade().is_none() {
+                    runtime.set_event_ready_wake(None);
+                } else {
+                    runtime.set_event_ready_wake(Some(event_wake));
+                }
+            }
+            producer.submitted = setup_tx
+                .send(ProducerResult {
+                    id: producer.id,
+                    value: (),
+                })
+                .is_ok();
+            drop(runtime);
+            drop(producer);
+        }));
+    }
+
+    /// Schedules one runtime poll on a worker.
+    ///
+    /// `AgentRuntimeHost::poll` can drain an arbitrarily long producer queue,
+    /// so it never runs on a UI frame. Returns true when a job was scheduled,
+    /// false while a poll is in flight or an event batch is still retained.
+    pub fn request_poll(&mut self) -> bool {
+        if self.poll_maintenance.is_some_and(|id| {
+            self.producers
+                .try_lock()
+                .map_or(true, |state| state.running.contains(&id))
+        }) {
+            return false;
+        }
+        let cleanup = !self.queue_physical.is_empty()
+            || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
+            || self
+                .sessions
+                .values()
+                .any(|session| !session.host.pending.is_empty());
+        if (self.retiring && !cleanup)
+            || self.poll_in_flight
+            || !self.poll_batch.is_empty()
+            || !self.events.is_empty()
+        {
+            return false;
+        }
+        let Ok(mut producer) = self.producer() else {
+            return false;
+        };
+        self.poll_in_flight = true;
+        let runtime = Arc::clone(&self.runtime);
+        let tx = self.poll_tx.clone();
+        let wake = self.worker_wake.clone();
+        let polled_epoch = self.event_wake_epoch.load(Ordering::SeqCst);
+        #[cfg_attr(not(test), allow(dead_code))]
+        #[cfg(any(test, feature = "test-support"))]
+        let after_submit = self.poll_after_submit.take();
+        self.workers.spawn(Box::new(move || {
+            let events = match runtime.lock() {
+                Ok(mut runtime) => runtime.poll(),
+                Err(_) => Vec::new(),
+            };
+            producer.submitted = tx
+                .send(ProducerResult {
+                    id: producer.id,
+                    value: (polled_epoch, events),
+                })
+                .is_ok();
+            #[cfg_attr(not(test), allow(dead_code))]
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(after_submit) = after_submit {
+                after_submit();
+            }
+            let submitted = producer.submitted;
+            let accounting = Arc::clone(&producer.state);
+            drop(runtime);
+            drop(producer);
+            if submitted && let Some(wake) = wake {
+                // Even an empty completion needs one frame: its producer token
+                // may have been consumed before the result arrived.
+                if let Err(panic) =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wake()))
+                {
+                    if let Ok(mut state) = accounting.lock() {
+                        state.broken = true;
+                    }
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        }));
+        true
+    }
+
+    /// Number of events waiting for a later drain.
+    pub fn queued_events(&self) -> usize {
+        self.events.len() + self.poll_batch.len()
+    }
+
+    /// Claims at most one poll batch. An empty result clears in-flight. A
+    /// producer notification newer than the poll's start epoch requires
+    /// another poll even when this batch was empty.
+    pub fn receive_poll_batch(&mut self) -> Option<bool> {
+        if !self.poll_batch.is_empty() || !self.events.is_empty() {
+            return None;
+        }
+        let Ok(result) = self.poll_rx.try_recv() else {
+            return None;
+        };
+        if !self.claim_producer(result.id) {
+            return None;
+        }
+        let (polled_epoch, batch) = result.value;
+        self.poll_maintenance = Some(result.id);
+        self.drained_event_epoch = polled_epoch;
+        self.poll_in_flight = false;
+        let enqueue_since_poll = self.event_wake_epoch.load(Ordering::SeqCst) != polled_epoch;
+        self.poll_batch = batch.into();
+        Some(enqueue_since_poll)
+    }
+
+    /// Lifecycle completions get their own quota before event intake so a long
+    /// poll batch cannot delay a matching stop/start acknowledgement.
+    pub fn receive_lifecycle(&mut self, budget: Duration) -> bool {
+        let started = Instant::now();
+        let mut ready = self.advance_unsubmitted_stops(started, budget);
+        while let Ok(result) = self.setup_rx.try_recv() {
+            self.claim_producer(result.id);
+        }
+        while self.deferred_stops.len() <= LIFECYCLE_QUOTA {
+            let Ok(outcome) = self.stop_rx.try_recv() else {
+                break;
+            };
+            if self.claim_producer(outcome.id) {
+                self.deferred_stops.push_back(outcome.value);
+            }
+        }
+        while self.deferred_starts.len() <= LIFECYCLE_QUOTA {
+            let Ok(outcome) = self.start_rx.try_recv() else {
+                break;
+            };
+            if self.claim_producer(outcome.id) {
+                self.deferred_starts.push_back(outcome.value);
+            }
+        }
+        for count in 0..LIFECYCLE_QUOTA {
+            if count > 0 && started.elapsed() >= budget {
+                break;
+            }
+            let Some(outcome) = self.deferred_stops.pop_front() else {
+                break;
+            };
+            ready = true;
+            self.receive_stop_delivery(outcome);
+        }
+        for count in 0..LIFECYCLE_QUOTA {
+            if count > 0 && started.elapsed() >= budget {
+                break;
+            }
+            let Some(outcome) = self.deferred_starts.pop_front() else {
+                break;
+            };
+            ready = true;
+            if let Some(attempt) = self
+                .sessions
+                .get_mut(&outcome.outcome.session_id)
+                .and_then(|owned| owned.start_attempt.as_mut())
+                && attempt.worker_token == Some(outcome.outcome.token)
+                && attempt.terminal.is_none()
+            {
+                attempt.phase = outcome.phase;
+                attempt.reason = outcome.reason;
+            }
+            self.apply_start_outcome(outcome.outcome);
+        }
+        ready
+    }
+
+    /// Drains one bounded window: lifecycle completions, then one poll batch,
+    /// then a bounded move of that batch into the projection queue.
+    ///
+    /// `processed` is how many events moved into the projection queue this call;
+    /// `deferred` is how much remains in the retained poll batch. The client
+    /// reads the queue with [`RuntimeService::take_events`].
+    pub fn drain(&mut self, budget: Duration) -> DrainResult {
+        self.log_diagnostic_snapshot();
+        let result = self.drain_with_clock(budget, Instant::now);
+        self.log_lifecycle();
+        result
+    }
+
+    // Keep the budget at the intake owner; callers cannot control its clock.
+    pub(super) fn drain_with_clock(
+        &mut self,
+        budget: Duration,
+        mut now: impl FnMut() -> Instant,
+    ) -> DrainResult {
+        let started = now();
+        let lifecycle_ready = self.receive_lifecycle(budget);
+        let received_poll = self.receive_poll_batch();
+        let mut moved = 0;
+        while moved < EVENT_QUOTA && !self.poll_batch.is_empty() {
+            if moved > 0 && now().duration_since(started) >= budget {
+                break;
+            }
+            self.events
+                .push_back(self.poll_batch.pop_front().expect("non-empty above"));
+            moved += 1;
+        }
+        let maintenance = self.queued_events() == 0
+            && self.poll_maintenance.is_some()
+            && self.event_wake_epoch.load(Ordering::SeqCst) == self.drained_event_epoch;
+        if maintenance {
+            if self.poll_maintenance.is_some_and(|id| {
+                self.producers
+                    .try_lock()
+                    .is_ok_and(|state| !state.running.contains(&id))
+            }) {
+                self.poll_maintenance = None;
+            }
+        } else if self.queued_events() == 0 && (received_poll != Some(false) || moved > 0) {
+            // Poll only once the queue is drained, so a slow budget applies
+            // backpressure to the runtime instead of growing this queue.
+            self.request_poll();
+        }
+        let deferred = self.poll_batch.len();
+        DrainResult {
+            processed: moved,
+            deferred,
+            poll_scheduled: self.poll_in_flight,
+            needs_frame: deferred > 0
+                || self.poll_maintenance.is_some()
+                || lifecycle_ready
+                || !self.deferred_stops.is_empty()
+                || !self.deferred_starts.is_empty()
+                || (received_poll.is_some() && moved > 0),
+        }
+    }
+
+    /// Takes every queued event for the caller to route through
+    /// [`RuntimeService::route_event`].
+    pub fn take_events(&mut self) -> Vec<RuntimeEvent> {
+        self.events.drain(..).collect()
+    }
+
+    /// Routes one drained event to the owning session, folding an exit into the
+    /// service so ownership for that generation is released exactly once.
+    pub fn route_event(&mut self, event: RuntimeEvent) -> RoutedExecutionEvent {
+        let logger = self.logger.clone();
+        let rejected = || {
+            event.observation.trace(
+                logger.as_ref(),
+                &event.session_id.0,
+                event.generation,
+                "service",
+                "rejected",
+                ("unknown", "unknown"),
+            )
+        };
+        if let RuntimeEventKind::Exited { code } = event.kind {
+            if self.note_exited(&event.session_id, event.generation) {
+                return RoutedExecutionEvent::Released {
+                    observation: event.observation,
+                    code,
+                    session_id: event.session_id,
+                    generation: event.generation,
+                };
+            }
+            rejected();
+            return RoutedExecutionEvent::Rejected;
+        }
+        let Some(owned) = self.sessions.get(&event.session_id) else {
+            rejected();
+            return RoutedExecutionEvent::Rejected;
+        };
+        if owned.generation != Some(event.generation)
+            || owned.host.quarantined == Some(event.generation)
+        {
+            rejected();
+            return RoutedExecutionEvent::Rejected;
+        }
+        RoutedExecutionEvent::Delivered(Box::new(event))
+    }
+}

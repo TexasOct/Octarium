@@ -14,9 +14,12 @@ use octarium_api::{
 };
 use octarium_sync::PoisonExt;
 use octarium_wire::{
-    OPERATION_RECOVERY_ACQUIRE, OPERATION_RECOVERY_RELEASE, WIRE_SCHEMA_VERSION,
-    WireRecoveryAcquireRequest, WireRecoveryGrant, WireRecoveryReleaseRequest,
-    WireRecoveryReleased, WireWorkspaceKey,
+    WIRE_SCHEMA_VERSION,
+    ids::WireWorkspaceKey,
+    lifecycle::{
+        OPERATION_RECOVERY_ACQUIRE, OPERATION_RECOVERY_RELEASE, WireRecoveryAcquireRequest,
+        WireRecoveryGrant, WireRecoveryReleaseRequest, WireRecoveryReleased,
+    },
 };
 
 use super::{QueuedCommand, RemoteClient, remote_failed, spawn_worker};

@@ -180,18 +180,21 @@ impl NativeComponent for Host {
         // NSH may rebuild menus when chrome changes. Native prepaint follows
         // chrome rendering, so repair the current items, never a stale snapshot.
         edit::install();
-        if self.managed && self.placed
+        if self.managed
+            && self.placed
             && let (Some(coverage), Some(anchor)) = (&self.coverage, self.anchor)
         {
+            let regions = coverage.input_rects();
             // Native regions exclude NSH hover handling without consuming or
             // replaying original AppKit mouse events.
-            for r in coverage.input_rects() {
+            for r in regions {
                 window.insert_hitbox(
                     Bounds::new(
-                        anchor.origin + nsh_platform_gpui::gpui::point(
-                            nsh_platform_gpui::gpui::px(r[0]),
-                            nsh_platform_gpui::gpui::px(r[1]),
-                        ),
+                        anchor.origin
+                            + nsh_platform_gpui::gpui::point(
+                                nsh_platform_gpui::gpui::px(r[0]),
+                                nsh_platform_gpui::gpui::px(r[1]),
+                            ),
                         nsh_platform_gpui::gpui::size(
                             nsh_platform_gpui::gpui::px(r[2]),
                             nsh_platform_gpui::gpui::px(r[3]),
@@ -214,7 +217,10 @@ impl NativeComponent for Host {
         }
         // Placement follows native prepaint. One new frame brings exclusion
         // hitboxes to the new anchor, including a newly mounted/visible host.
-        if changed && self.managed && let Some(context) = &self.context {
+        if changed
+            && self.managed
+            && let Some(context) = &self.context
+        {
             context.redraw();
         }
     }
@@ -263,7 +269,10 @@ impl NativeComponent for Host {
                     [f32::from(bounds.size.width), f32::from(bounds.size.height)],
                     &holes,
                     clips.as_deref().unwrap_or_default(),
-                    value.and_then(|v| v.get("inputBlocked")).and_then(serde_json::Value::as_bool).unwrap_or(false),
+                    value
+                        .and_then(|v| v.get("inputBlocked"))
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
                 );
             }
             return;

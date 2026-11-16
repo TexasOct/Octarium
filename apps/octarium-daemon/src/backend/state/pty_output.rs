@@ -14,7 +14,11 @@ use octarium_api::{BackendHandle, ServiceId, WorkspaceKey};
 use octarium_protocol::{OutputErrorCode, OutputGrant};
 use octarium_sync::PoisonExt;
 use octarium_transport::OutputSignal;
-use octarium_wire::{WIRE_SCHEMA_VERSION, WireBackendError, WireErrorCode, WirePtyOutputGrant};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    error::{WireBackendError, WireErrorCode},
+    pty::WirePtyOutputGrant,
+};
 
 // Preserve the existing >64-terminal navigation workload while bounding
 // outstanding byte credit to 128 * 256 KiB = 32 MiB process-wide.

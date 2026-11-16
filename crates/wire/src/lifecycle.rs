@@ -14,9 +14,12 @@ use octarium_api as api;
 use octarium_api::requests::RequestPhase;
 
 use crate::{
-    WireAgentOption, WireBackendError, WireCommandResult, WirePath, WireQueryResult,
-    WireRegistrySnapshot, WireResourceKey, WireServiceId, WireSessionKey,
-    WireTerminalAgentSnapshot, WireWorkspaceKey,
+    catalog::{WireAgentOption, WireCommandResult, WireQueryResult, WireRegistrySnapshot},
+    error::WireBackendError,
+    ids::{
+        WirePath, WireResourceKey, WireServiceId, WireSessionKey, WireTerminalAgentSnapshot,
+        WireWorkspaceKey,
+    },
 };
 
 pub const OPERATION_REQUEST_OUTCOME: &str = "request.outcome";
@@ -252,7 +255,7 @@ impl WireRetainedOutcome {
             )),
             Self::TransientCompleted => {
                 return Err(WireBackendError::new(
-                    crate::WireErrorCode::ResultNotRetained,
+                    crate::error::WireErrorCode::ResultNotRetained,
                     "transient result is not retained; issue a new attach request",
                 ));
             }
@@ -317,7 +320,7 @@ pub enum WireSubscriptionResource {
     /// Every session change for this workspace.
     Workspace(WireWorkspaceKey),
     /// One session's changes only.
-    Session(crate::WireSessionKey),
+    Session(crate::ids::WireSessionKey),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -357,7 +360,7 @@ pub struct WireSubscriptionSnapshot {
     pub terminal_agents: Vec<WireTerminalAgentSnapshot>,
     /// Serialized `QueueRecoverySnapshot` values: the exact payload and key
     /// the daemon holds, never a lossy count.
-    pub queue_recoveries: Vec<crate::payload::WireQueueRecoverySnapshot>,
+    pub queue_recoveries: Vec<crate::session::WireQueueRecoverySnapshot>,
     /// Every session in the subscribed workspace at the snapshot revision.
     pub sessions: Vec<crate::session::WireSessionSnapshot>,
 }
@@ -420,7 +423,7 @@ pub enum WireSubscriptionEventBody {
     },
     /// Changed fields against this subscription's last delivered event cursor.
     SessionUpdated {
-        update: Box<crate::WireSessionUpdate>,
+        update: Box<crate::session::WireSessionUpdate>,
     },
     SessionReleased {
         lease: WireRuntimeLease,

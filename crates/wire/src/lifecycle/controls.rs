@@ -5,7 +5,11 @@ use octarium_api::snapshots::{
     SettingAction, SettingChoice, SettingConnection, SettingControl, SettingsControls,
 };
 
-use crate::{WireBackendError, WirePath, WireSessionKey, WireSettingsIntent};
+use crate::{
+    error::WireBackendError,
+    ids::{WirePath, WireSessionKey},
+    session::WireSettingsIntent,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireSettingsControls {

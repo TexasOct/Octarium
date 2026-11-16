@@ -71,8 +71,8 @@ fn discovery_skips_foreign_owned_sessions_before_duplicate_and_agent_checks() {
             ("second".into(), "unowned".into())
         ]
     );
-    assert!(directory.bindings.lock().unwrap().is_empty());
-    assert!(directory.native_bindings.lock().unwrap().is_empty());
+    assert!(directory.routing_cache().is_empty());
+    assert!(directory.confirmed_native_bindings().is_empty());
     assert_eq!(
         std::fs::read(f.paths.backend_state_path("agents")).unwrap(),
         before
@@ -129,7 +129,7 @@ fn foreign_only_catalog_is_an_empty_success_without_routing_cache_mutation() {
             .unwrap()
             .is_empty()
     );
-    assert!(directory.bindings.lock().unwrap().is_empty());
+    assert!(directory.routing_cache().is_empty());
 }
 
 #[test]
@@ -152,5 +152,5 @@ fn coincident_foreign_local_key_does_not_claim_native_identity() {
     assert_eq!(saved.len(), 2);
     assert_ne!(saved[0].summary.id, saved[1].summary.id);
     assert!(saved.iter().all(|s| s.summary.id.0 != "foreign"));
-    assert!(directory.bindings.lock().unwrap().is_empty());
+    assert!(directory.routing_cache().is_empty());
 }

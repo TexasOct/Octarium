@@ -1,0 +1,574 @@
+//! Opening start phase: deferred command/query intake, registration and catalog start.
+//!
+//! Intake defers work that the retained source cannot answer yet and registers the opening
+//! exactly once; nothing here fabricates a completion for a superseded opening.
+
+use octarium_api::{
+    BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
+    identity::{SessionKey, WorkspaceKey},
+    requests::RequestPhase,
+};
+
+use super::{OpeningResult, Outcome, Pending, PreviewPending, RetainedOpening, session_error};
+use crate::{
+    backend::{CommandCompletion, LocalBackendWorker, QueryCompletion, RetainedOutcome},
+    sessions::{SettingsFailureKind, SettingsStage, service::RuntimeAdapter},
+};
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(in crate::backend) fn complete_opening_command(
+        &mut self,
+        completion: CommandCompletion,
+        result: Result<CommandResult, BackendError>,
+    ) {
+        let won = matches!(completion.complete(result.clone()), Ok(true));
+        self.log_command_result(completion.id(), &result, "command", false, won);
+        self.state.retain(
+            completion.id().clone(),
+            RetainedOutcome::Command(result.map(Box::new)),
+        );
+    }
+
+    pub(in crate::backend) fn complete_opening_query(
+        &mut self,
+        completion: QueryCompletion,
+        result: Result<QueryResult, BackendError>,
+    ) {
+        let _ = completion.complete(result.clone());
+        self.state.retain(
+            completion.id().clone(),
+            RetainedOutcome::Query(result.map(Box::new)),
+        );
+    }
+
+    pub(in crate::backend) fn merge_catalog_sessions(
+        &mut self,
+        sessions: Vec<octarium_agent_protocol::SavedSession>,
+    ) -> Result<(), BackendError> {
+        // Stage provenance only. Enumeration is not durable ownership and may
+        // contain more candidates than the workspace can retain.
+        let mut staged = self.state.sessions.opening.discovered.clone();
+        let mut seen = std::collections::HashSet::new();
+        let mut published = Vec::with_capacity(sessions.len());
+        for mut saved in sessions {
+            if let Some(binding) = &saved.binding {
+                if saved.native != binding.native.locator
+                    || !seen.insert((binding.agent.clone(), binding.native.session_id.clone()))
+                {
+                    return Err(BackendError::new(
+                        ErrorCode::InvalidInput,
+                        "conflicting discovery provenance",
+                    ));
+                }
+                if let Some(previous) = staged.values().find(|previous| {
+                    previous.binding.as_ref().is_some_and(|old| {
+                        old.agent == binding.agent
+                            && old.native.session_id == binding.native.session_id
+                    })
+                }) {
+                    if previous.binding != saved.binding || previous.native != saved.native {
+                        return Err(BackendError::new(
+                            ErrorCode::InvalidInput,
+                            "native locator changed during discovery",
+                        ));
+                    }
+                    // A confirmed identity wins over stale provisional metadata.
+                    if self
+                        .state
+                        .services
+                        .runtime
+                        .agent_catalog()
+                        .confirmed_identity(&saved.summary.id)
+                        .is_none()
+                    {
+                        saved.summary.id = previous.summary.id.clone();
+                    }
+                }
+            }
+            if staged
+                .get(&saved.summary.id)
+                .is_some_and(|old| old.binding != saved.binding || old.native != saved.native)
+            {
+                return Err(BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "local discovery identity changed",
+                ));
+            }
+            staged.insert(saved.summary.id.clone(), saved.clone());
+            published.push(saved.summary);
+        }
+        self.state.sessions.opening.discovered = staged;
+        self.state.services.catalog.merge_discovered(published);
+        Ok(())
+    }
+
+    fn discover_opening(
+        &mut self,
+        workspace: &WorkspaceKey,
+        pending: Pending,
+    ) -> Result<(), BackendError> {
+        self.validate_workspace(workspace)?;
+        self.ensure_opening_workspace(workspace)?;
+        let root = self.workspace_root(workspace)?;
+        let session_root = self.state.services.runtime.session_root().to_path_buf();
+        let catalog = self.state.services.runtime.agent_catalog();
+        let tx = self.state.sessions.opening.tx.clone();
+        let mut producer = self.state.sessions.opening.producer()?;
+        let token = self.state.sessions.opening.token();
+        self.state.sessions.opening.discovery = token;
+        self.state.sessions.opening.pending.insert(token, pending);
+        self.state
+            .services
+            .runtime
+            .discovery_workers()
+            .spawn(Box::new(move || {
+                let result = catalog
+                    .saved_sessions(&root, &session_root)
+                    .map_err(|e| e.to_string());
+                producer.submitted = tx
+                    .send(OpeningResult {
+                        id: producer.id,
+                        outcome: Outcome::Discovery(token, result),
+                    })
+                    .is_ok();
+                drop(producer);
+            }));
+        Ok(())
+    }
+
+    pub(in crate::backend) fn defer_opening_command(
+        &mut self,
+        command: &Command,
+        completion: CommandCompletion,
+    ) -> bool {
+        match command {
+            Command::OpenSession { session }
+                if !self.state.sessions.sessions.contains_key(&session.session)
+                    && self
+                        .state
+                        .services
+                        .runtime
+                        .agent_catalog()
+                        .confirmed_identity(&session.session)
+                        .is_none() =>
+            {
+                if let Err(error) = self.validate_session(session).and_then(|()| {
+                    let incarnation = match self
+                        .state
+                        .sessions
+                        .opening
+                        .open_epochs
+                        .get(&session.session)
+                    {
+                        Some(incarnation) => *incarnation,
+                        None => {
+                            let incarnation = self.state.sessions.opening.token();
+                            self.state
+                                .sessions
+                                .opening
+                                .open_epochs
+                                .insert(session.session.clone(), incarnation);
+                            incarnation
+                        }
+                    };
+                    self.discover_opening(
+                        &session.workspace,
+                        Pending::Open(session.clone(), incarnation, completion.clone()),
+                    )
+                }) {
+                    self.complete_opening_command(completion, Err(error));
+                } else {
+                    self.state.retain(
+                        completion.id().clone(),
+                        RetainedOutcome::Pending(RequestPhase::Executing),
+                    );
+                }
+                true
+            }
+            Command::Settings { session, intent }
+                if matches!(
+                    intent,
+                    octarium_api::commands::SettingsIntent::Refresh
+                        | octarium_api::commands::SettingsIntent::Retry
+                ) && self
+                    .state
+                    .services
+                    .runtime
+                    .generation(&session.session)
+                    .is_none() =>
+            {
+                match self.settings(session.clone(), intent.clone()) {
+                    Ok(_) => {
+                        let token = self.state.sessions.opening.sessions[&session.session].catalog;
+                        self.state.sessions.opening.pending.insert(
+                            token,
+                            Pending::Catalog(session.clone(), Some(completion.clone())),
+                        );
+                        self.state.retain(
+                            completion.id().clone(),
+                            RetainedOutcome::Pending(RequestPhase::Executing),
+                        );
+                    }
+                    Err(error) => self.complete_opening_command(completion, Err(error)),
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(in crate::backend) fn defer_opening_query(
+        &mut self,
+        query: &Query,
+        completion: QueryCompletion,
+    ) -> bool {
+        match query {
+            Query::ProjectAgentSettings { project, agent } => {
+                let result = (|| {
+                    let directory =
+                        self.state
+                            .services
+                            .runtime
+                            .agent_directory()
+                            .ok_or_else(|| {
+                                BackendError::new(
+                                    ErrorCode::Unsupported,
+                                    "Agent directory is unavailable",
+                                )
+                            })?;
+                    if self.state.sessions.opening.pending.len() >= 256 {
+                        return Err(BackendError::new(
+                            ErrorCode::Backpressure,
+                            "Opening readers are full",
+                        ));
+                    }
+                    let registry = self.state.services.registry.clone();
+                    let project = project.clone();
+                    let agent = agent.clone();
+                    let mut producer = self.state.sessions.opening.producer()?;
+                    let token = self.state.sessions.opening.token();
+                    self.state
+                        .sessions
+                        .opening
+                        .pending
+                        .insert(token, Pending::Project(completion.clone()));
+                    let tx = self.state.sessions.opening.tx.clone();
+                    self.state
+                        .services
+                        .runtime
+                        .opening_workers()
+                        .spawn(Box::new(move || {
+                            let result = directory
+                                .project_settings(&registry, &project, agent.as_deref())
+                                .map(|settings| {
+                                    QueryResult::ProjectAgentSettings(Box::new(settings))
+                                })
+                                .map_err(|detail| BackendError::new(ErrorCode::ReadFailed, detail));
+                            producer.submitted = tx
+                                .send(OpeningResult {
+                                    id: producer.id,
+                                    outcome: Outcome::Project(token, result),
+                                })
+                                .is_ok();
+                            drop(producer);
+                        }));
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    self.complete_opening_query(completion, Err(error));
+                }
+                true
+            }
+            Query::PreviewSessionHistory { session, source } => {
+                self.state
+                    .sessions
+                    .opening
+                    .preview_ids
+                    .insert(completion.id().clone());
+                if let Err(error) =
+                    self.admit_history_preview(session.clone(), source.clone(), completion.clone())
+                {
+                    self.state
+                        .sessions
+                        .opening
+                        .preview_finished
+                        .push_back(PreviewPending {
+                            key: session.clone(),
+                            completion,
+                            result: Some(Err(error)),
+                        });
+                }
+                self.settle_history_previews();
+                true
+            }
+            Query::DiscoverSessions { workspace } => {
+                if let Err(error) = self.discover_opening(
+                    workspace,
+                    Pending::Discover(workspace.clone(), completion.clone()),
+                ) {
+                    self.complete_opening_query(completion, Err(error));
+                } else {
+                    self.state.retain(
+                        completion.id().clone(),
+                        RetainedOutcome::Pending(RequestPhase::Executing),
+                    );
+                }
+                true
+            }
+            Query::History { session, since }
+                if self
+                    .state
+                    .sessions
+                    .opening
+                    .sessions
+                    .get(&session.session)
+                    .is_some_and(|opening| opening.history_loading) =>
+            {
+                if let Err(error) = self.validate_session(session) {
+                    self.complete_opening_query(completion, Err(error));
+                } else {
+                    self.state.retain(
+                        completion.id().clone(),
+                        RetainedOutcome::Pending(RequestPhase::Executing),
+                    );
+                    let incarnation =
+                        self.state.sessions.opening.sessions[&session.session].incarnation;
+                    self.state.sessions.opening.history_queries.push((
+                        session.clone(),
+                        incarnation,
+                        since.clone(),
+                        completion,
+                    ));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(in crate::backend) fn register_opening(&mut self, key: &SessionKey) {
+        let incarnation = match self.state.sessions.opening.open_epochs.get(&key.session) {
+            Some(incarnation) => *incarnation,
+            None => {
+                let incarnation = self.state.sessions.opening.token();
+                self.state
+                    .sessions
+                    .opening
+                    .open_epochs
+                    .insert(key.session.clone(), incarnation);
+                incarnation
+            }
+        };
+        let resource = self
+            .state
+            .sessions
+            .sessions
+            .get(&key.session)
+            .expect("retained resource");
+        let native = self
+            .state
+            .services
+            .runtime
+            .session_catalog(&key.session)
+            .ok()
+            .and_then(|catalog| catalog.confirmed_identity(&key.session))
+            .map(|identity| identity.locator)
+            .or_else(|| {
+                self.state
+                    .sessions
+                    .opening
+                    .native
+                    .get(&key.session)
+                    .cloned()
+            })
+            .or_else(|| {
+                resource.summary().session_file.as_ref().and_then(|path| {
+                    self.state
+                        .services
+                        .runtime
+                        .session_catalog(&key.session)
+                        .ok()?
+                        .native_ref(&resource.summary().workspace_root, path)
+                })
+            });
+        let native_session_id = self
+            .state
+            .services
+            .runtime
+            .native_session_id(&key.session)
+            .cloned();
+        let revision = resource.transcript_revision().sources;
+        let root = resource.summary().workspace_root.clone();
+        if let Some(native_session_id) = native_session_id {
+            self.state
+                .sessions
+                .sessions
+                .get_mut(&key.session)
+                .expect("resource")
+                .adopt_native_session_id(native_session_id);
+        }
+        self.state.sessions.opening.sessions.insert(
+            key.session.clone(),
+            RetainedOpening {
+                incarnation,
+                catalog: 0,
+                catalog_context: 0,
+                source_revision: revision,
+                history_loading: false,
+                transitioned: false,
+                history_error: None,
+                deferred_catalog_diagnostics: Vec::new(),
+            },
+        );
+        let runtime_history = self
+            .state
+            .services
+            .runtime
+            .session_catalog(&key.session)
+            .is_ok_and(|catalog| catalog.requires_runtime_history(&key.session));
+        if let Some(native) = native.filter(|_| !runtime_history) {
+            let catalog = match self.state.services.runtime.session_catalog(&key.session) {
+                Ok(catalog) => catalog,
+                Err(error) => {
+                    self.opening_history_refused(
+                        key,
+                        session_error(key, ErrorCode::Unsupported, error.to_string()),
+                    );
+                    return;
+                }
+            };
+            let job_key = key.clone();
+            let tx = self.state.sessions.opening.tx.clone();
+            match self.state.sessions.opening.producer() {
+                Ok(mut producer) => {
+                    self.state
+                        .sessions
+                        .opening
+                        .sessions
+                        .get_mut(&key.session)
+                        .expect("opening")
+                        .history_loading = true;
+                    self.state
+                        .services
+                        .runtime
+                        .opening_workers()
+                        .spawn(Box::new(move || {
+                            let result = super::history::read_catalog_history(
+                                catalog.as_ref(),
+                                &root,
+                                &job_key.session,
+                                &native,
+                            );
+                            producer.submitted = tx
+                                .send(OpeningResult {
+                                    id: producer.id,
+                                    outcome: Outcome::History(
+                                        job_key,
+                                        incarnation,
+                                        revision,
+                                        Box::new(result),
+                                        catalog,
+                                    ),
+                                })
+                                .is_ok();
+                            drop(producer);
+                        }));
+                }
+                Err(error) => self.opening_history_refused(key, error),
+            }
+        }
+        if let Err(error) = self.start_opening_catalog(key) {
+            let resource = self
+                .state
+                .sessions
+                .sessions
+                .get_mut(&key.session)
+                .expect("resource");
+            resource.settings.catalog_error = Some(error.detail.clone());
+            resource
+                .settings
+                .fail(SettingsFailureKind::Read, error.detail);
+        }
+    }
+
+    pub(in crate::backend) fn start_opening_catalog(
+        &mut self,
+        key: &SessionKey,
+    ) -> Result<CommandResult, BackendError> {
+        self.ensure_opening_workspace(&key.workspace)?;
+        let root = self.workspace_root(&key.workspace)?;
+        let incarnation = self
+            .state
+            .sessions
+            .opening
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| session_error(key, ErrorCode::NotOpen, "session is not open"))?
+            .incarnation;
+        let revision = self.state.sessions.sessions[&key.session]
+            .transcript_revision()
+            .sources;
+        let reader = if self.state.services.runtime.agent_directory().is_some() {
+            let catalog = self
+                .state
+                .services
+                .runtime
+                .session_catalog(&key.session)
+                .map_err(|error| session_error(key, ErrorCode::Unsupported, error.to_string()))?;
+            std::sync::Arc::new(move |workspace: &std::path::Path| {
+                catalog
+                    .model_catalog(workspace)
+                    .map_err(|error| error.to_string())
+            }) as octarium_agent_protocol::ModelCatalogReader
+        } else {
+            self.state.services.offline_reader.clone()
+        };
+        let tx = self.state.sessions.opening.tx.clone();
+        self.retry_opening_history(key);
+        let mut producer = self.state.sessions.opening.producer()?;
+        let token = self.state.sessions.opening.token();
+        let opening = self
+            .state
+            .sessions
+            .opening
+            .sessions
+            .get_mut(&key.session)
+            .expect("validated opening");
+        opening.catalog = token;
+        opening.transitioned = false;
+        opening.source_revision = revision;
+        let resource = self
+            .state
+            .sessions
+            .sessions
+            .get_mut(&key.session)
+            .expect("resource");
+        opening.catalog_context = resource
+            .settings
+            .begin(SettingsStage::Loading, std::time::Instant::now());
+        resource.settings.catalog_loading = true;
+        resource.settings.catalog_error = None;
+        self.state
+            .sessions
+            .opening
+            .pending
+            .insert(token, Pending::Catalog(key.clone(), None));
+        let job_key = key.clone();
+        self.state
+            .services
+            .runtime
+            .opening_workers()
+            .spawn(Box::new(move || {
+                let result = reader(&root);
+                producer.submitted = tx
+                    .send(OpeningResult {
+                        id: producer.id,
+                        outcome: Outcome::Catalog(job_key, incarnation, token, result),
+                    })
+                    .is_ok();
+                drop(producer);
+            }));
+        self.publish_session(&key.session)?;
+        Ok(CommandResult::Applied { revision: 0 })
+    }
+}

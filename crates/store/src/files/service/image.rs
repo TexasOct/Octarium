@@ -1,7 +1,11 @@
 //! Encoded raster snapshots: only verified bytes cross the presentation boundary.
 use std::sync::Arc;
 
-use super::*;
+use super::{
+    read::map_file_read_error,
+    snapshot::{fingerprint, same_file, same_snapshot},
+    *,
+};
 
 pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 

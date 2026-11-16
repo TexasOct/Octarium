@@ -6,9 +6,8 @@ use std::{
 };
 
 use super::{
-    client_store::{ClientPreferenceStore, ClientPreferences, ClientStateUpdate},
-    schema::UiStateV3,
-    store::UiMetadataStore,
+    ClientPreferenceStore, ClientPreferences, UiMetadataStore, UiStateV3,
+    preferences::client_store::ClientStateUpdate,
 };
 use crate::workspaces::dock::WorkspaceSnapshot;
 

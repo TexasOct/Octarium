@@ -4,7 +4,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use octarium_api::git as api;
 
-use crate::{WireBackendError, WirePath, WireServiceId, WireWorkspaceKey};
+use crate::{
+    error::WireBackendError,
+    ids::{WirePath, WireServiceId, WireWorkspaceKey},
+};
 
 pub const OPERATION_GIT_BEGIN: &str = "git.begin";
 pub const OPERATION_GIT_RUN: &str = "git.run";

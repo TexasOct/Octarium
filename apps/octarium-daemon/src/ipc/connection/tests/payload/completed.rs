@@ -1,3 +1,9 @@
+use octarium_wire::{
+    catalog::WireRegistrySnapshot,
+    ids::{WireBackendId, WireServiceId, WireWorkspaceKey},
+    lifecycle::{WireSubscribeReply, WireSubscribeResult, WireSubscriptionSnapshot},
+};
+
 use super::*;
 
 fn snapshot_reply() -> WireSubscribeReply {

@@ -103,7 +103,7 @@ fn long_control_strings_are_bounded_and_cannot_supply_mouse_modes() {
     let mut replay = Replay::default();
     replay.evict(b"\x1b]0;");
     replay.evict(&vec![b'x'; 16 * 1024]);
-    assert!(replay.prelude().len() <= octarium_wire::PTY_REPLAY_PRELUDE_BYTES);
+    assert!(replay.prelude().len() <= octarium_wire::pty::PTY_REPLAY_PRELUDE_BYTES);
     // Mode-looking OSC payload is not a real mode switch.
     replay.evict(b"[?1002h[?1006h\x07");
     assert!(!modes(&[&replay.prelude()]).intersects(TermMode::MOUSE_MODE));

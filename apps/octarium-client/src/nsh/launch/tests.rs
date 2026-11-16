@@ -226,7 +226,7 @@ fn gpui_diagnostic_dispatch_precedes_profile_and_native_components() {
     assert!(run.contains(r#"cfg!(feature = "scroll-memory")"#));
     let parse = run.find("super::launch::parse(").unwrap();
     let diagnostic = run
-        .find("return super::scroll_memory::run(options, super::scroll_memory::Host::Gpui)")
+        .find("return super::diagnostics::scroll_memory::run(")
         .unwrap();
     let profile = run
         .find("crate::managed_profile_from_environment()")
@@ -243,9 +243,7 @@ fn diagnostic_dispatch_precedes_production_profile_and_native_registration() {
     let source = include_str!("../../nsh.rs");
     let run = source.split("pub fn run() ->").nth(1).unwrap();
     let parse = run.find("launch::parse(").unwrap();
-    let diagnostic = run
-        .find("return scroll_memory::run(options, scroll_memory::Host::AppKit)")
-        .unwrap();
+    let diagnostic = run.find("return diagnostics::scroll_memory::run(").unwrap();
     let profile = run
         .find("crate::managed_profile_from_environment()")
         .unwrap();

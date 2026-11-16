@@ -5,7 +5,7 @@ mod tests;
 use octarium_api::{
     BackendError, CommandResult, ErrorCode, QueryResult, RequestId, requests::RetainedOutcome,
 };
-use octarium_wire::WireBackendError;
+use octarium_wire::error::WireBackendError;
 
 pub(super) fn project(
     result: &mut CommandResult,

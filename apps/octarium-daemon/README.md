@@ -11,15 +11,19 @@ state; a disconnected observer does not stop accepted execution.
 | --- | --- |
 | [src/main.rs](src/main.rs) | Process entrypoint, hook-helper dispatch, socket accept loop and signal-driven drain |
 | [src/logging.rs](src/logging.rs) | Daemon-owned logging guard, default log root and bounded lifecycle/client-connection event inventory |
-| [src/agents.rs](src/agents.rs), [src/agents/](src/agents/) | Pi/Codex/ACP product profiles, factories, catalogs and default selection; deterministic fixture registration |
-| [src/backend.rs](src/backend.rs), [src/backend/](src/backend/) | Store lock, host composition, workspace ownership, execution and shutdown |
-| [src/backend/files.rs](src/backend/files.rs), [src/backend/project_validation.rs](src/backend/project_validation.rs) | File/path authority, atomic saves, bounded images and native directory watches |
+| [src/agents.rs](src/agents.rs), [products](src/agents/products.rs), [src/agents/](src/agents/) | Pi/Codex/ACP product profiles, factories, catalogs and default selection; deterministic fixture registration |
+| [src/backend.rs](src/backend.rs), [host](src/backend/host.rs), [src/backend/](src/backend/) | Store lock, host composition, workspace ownership, execution and shutdown |
+| [src/backend/files.rs](src/backend/files.rs) | Project-root validation, file/path authority, atomic saves, bounded images and native directory watches |
 | [src/backend/state.rs](src/backend/state.rs) | Authenticated permission grants, per-grant withdrawal custody and connection cleanup |
 | [src/backend/state/recovery.rs](src/backend/state/recovery.rs) | Connection/workspace recovery grants, exact claim/ACK custody and release/EOF revocation |
 | [src/backend/state/removal.rs](src/backend/state/removal.rs) | Captured registry authority, release proof, resource drain and fenced removal |
 | [src/backend/git.rs](src/backend/git.rs) | Daemon-owned Git controllers, origin-scoped jobs and cancellation |
 | [src/backend/pty.rs](src/backend/pty.rs), [foreground](src/backend/pty/foreground.rs) | Physical PTYs, bounded output replay, process cleanup, managed native adapters and ordinary-shell foreground agent identity |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Authentication, framing, request ledger, subscriptions and typed operation dispatch |
+| [src/ipc/connection.rs](src/ipc/connection.rs), [writer](src/ipc/connection/writer.rs) | Connection facade, writer thread with its Pong reserve, one-time payload preparation and terminal close reasons |
+| [connection/serve.rs](src/ipc/connection/serve.rs) | Read/route loop, ledger admission and replay, request cancellation routing |
+| [connection/subscription.rs](src/ipc/connection/subscription.rs) | Subscribe/unsubscribe, bounded event polling, resync barriers and resource filters |
+| [connection/upload.rs](src/ipc/connection/upload.rs) | Chunk reassembly, upload expiry and upload cancellation |
 
 A production module is declared beside its namesake file. Agent adapter crates
 provide mechanisms, not product registrations; the redundant `builtin-agents`

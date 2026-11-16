@@ -51,7 +51,7 @@ fn app_wire_guard_rejects_raw_control_adaptation() {
         "control.registry()?.to_api()",
         "control.bootstrap().service.to_api()",
         "let bootstrap = control.bootstrap();",
-        "octarium_wire::WireWorkspaceDefinition::from(definition)",
+        "octarium_wire::catalog::WireWorkspaceDefinition::from(definition)",
     ] {
         assert!(app_owns_wire_adaptation(input), "guard missed {input}");
     }

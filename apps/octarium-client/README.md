@@ -140,7 +140,7 @@ or implement remote transport merely to render registrations.
 | [src/nsh/window.rs](src/nsh/window.rs), [src/nsh/window/session/agent.rs](src/nsh/window/session/agent.rs) | Window-owned Pane/selection and composition pins, lifecycle/session/pane submodules, created-session navigation for an agent change (`AgentActions` injected into the `ui-sessions` selector) and the frame poll |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Headless socket client, correlation, remote Backend, workspace observation, Git and PTY adapters |
 | [src/ipc/files/](src/ipc/files/), [src/ipc/git/service.rs](src/ipc/git/service.rs) | Files seams over the acquired lane: tree `WorkspaceService` + daemon watch, editor `SourceFiles`, Git `GitService`; all Wire encoding stays here |
-| [src/ipc/connector.rs](src/ipc/connector.rs), [src/ipc/control.rs](src/ipc/control.rs), [src/ipc/import.rs](src/ipc/import.rs) | Captured management profile and connector; typed registry/control, `control/{daemon,permission}.rs` custody, and migration envelope validation; no App document codec or local preference store |
+| [src/ipc/dial/connector.rs](src/ipc/dial/connector.rs), [src/ipc/control.rs](src/ipc/control.rs), [src/ipc/control/import.rs](src/ipc/control/import.rs) | Captured management profile, default socket and connector (`dial/connection.rs` owns the handshake and bounded frames); typed registry/control with `control/{daemon,import,permission}.rs` custody and migration envelope validation; no App document codec or local preference store |
 | [src/logging.rs](src/logging.rs) | Executable-scoped client logging: process role, default log root, lifecycle/connect/worker events and the 500 ms shutdown budget |
 | [src/daemon_profiles.rs](src/daemon_profiles.rs), [src/daemon_profiles/](src/daemon_profiles/) | Saved registration validation, bounded versioned catalog, explicit attach-only connection flow and shared CLI; no remote deployment or native panel |
 | [src/preferences.rs](src/preferences.rs) | App-owned worker-only preference bootstrap: missing-only import, document decoding, local store assembly and the Settings store opener; remote operations use typed IPC contracts |
@@ -255,11 +255,16 @@ NSH's native hitbox and GPUI's separate rectangular composition input barrier.
 Measured menu, drawer, tooltip and toast regions drive the same native paint mask
 and hit-test holes. Explicit ancestor viewport scopes retain rectangular/rounded
 clipping, including deferred retained Dock rows, without creating new body owners.
-Only full-window modals cover the whole native slot. Other backends keep their
-original native presentation; no upstream NSH/GPUI patch is required.
+Full-window modals block background native input without erasing the whole
+native slot; measured dialog cards mask only their own paint regions. Other
+backends keep their original native presentation; no upstream NSH/GPUI patch is
+required.
 
-The `gpui_composition_input` regression uses hidden, unfocused real GPUI windows,
-the production native adapter and a real NSH engine. It checks popup hitbox
+The `gpui_composition_input` regression is opt-in only: even a hidden real GPUI
+process can trigger macOS crash reports. Ordinary test runs skip it unless
+`OCTARIUM_TEST_REAL_GPUI_WINDOWS=1` is explicitly set. With that consent it uses
+hidden, unfocused real GPUI windows, the production native adapter and a real
+NSH engine. It checks popup hitbox
 routing, an actual menu action, a default animated modal confirmation and menu
 reopening after dismissal. It does not inject system events or activate windows.
 The separate native navigation regression checks attachment masks, rounded clips,
@@ -270,7 +275,8 @@ with these AppKit responders. The attachment bridge is pinned to GPUI Fast 0.1.1
 and rejects an unexpected attachment class rather than silently losing input.
 
 ```sh
-cargo test -p octarium-client --features nsh-gpui \
+# Manual opt-in only; do not run without consent on the active desktop.
+OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test -p octarium-client --features nsh-gpui \
   --test gpui_composition_input --locked --offline
 ```
 

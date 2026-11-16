@@ -156,9 +156,9 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
         .unwrap();
     let workspace = daemon
         .control()
-        .register_workspace(octarium_wire::WireWorkspaceDefinition {
+        .register_workspace(octarium_wire::catalog::WireWorkspaceDefinition {
             id: "composer-round-trip".into(),
-            project: octarium_wire::WirePath::from_path(&root).unwrap(),
+            project: octarium_wire::ids::WirePath::from_path(&root).unwrap(),
             name: "Composer".into(),
             sessions: vec![],
         })
@@ -394,9 +394,9 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
     // PTY lane alive even after session close authorities for A are withdrawn.
     let other = daemon
         .control()
-        .register_workspace(octarium_wire::WireWorkspaceDefinition {
+        .register_workspace(octarium_wire::catalog::WireWorkspaceDefinition {
             id: "terminal-parking".into(),
-            project: octarium_wire::WirePath::from_path(&root).unwrap(),
+            project: octarium_wire::ids::WirePath::from_path(&root).unwrap(),
             name: "Terminal parking".into(),
             sessions: vec![],
         })

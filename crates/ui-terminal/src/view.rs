@@ -13,13 +13,13 @@ use crate::{
 };
 #[cfg(test)]
 mod agent;
+mod appkit;
 mod body;
 mod brand;
-mod host;
 mod mailbox;
+mod observation;
 mod page;
 mod paint;
-mod platform;
 mod presentation;
 mod protocol;
 pub use body::{
@@ -38,7 +38,7 @@ pub const COMPONENT: &str = "octarium/terminal-grid";
 pub const FRAME_PROP: &str = "frame";
 pub const EVENT: &str = "terminal";
 pub fn register(components: &nsh_platform_macos::Components) {
-    platform::register(components);
+    appkit::register(components);
 }
 
 /// Build the retained grid for an alternate desktop host without changing the
@@ -46,7 +46,7 @@ pub fn register(components: &nsh_platform_macos::Components) {
 pub fn native_host(
     emit: impl Fn(&str, serde_json::Value) + 'static,
 ) -> Box<dyn nsh_platform_macos::NativeComponent> {
-    platform::native_host(emit)
+    appkit::native_host(emit)
 }
 /// The already resolved font; this leaf never edits preferences.
 #[derive(Clone, Debug, Default, PartialEq)]
