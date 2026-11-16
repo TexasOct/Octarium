@@ -180,7 +180,7 @@ fn serve(path: PathBuf) -> Result<()> {
             };
             logging::client_connected(logging::Lane::Business);
             if let Err(error) = connection::serve(lane, session, state) {
-                logging::client_failed(logging::Lane::Business);
+                // The connection owner records its first typed terminal reason.
                 eprintln!("connection ended: {error:#}");
             }
         });

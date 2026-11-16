@@ -122,11 +122,42 @@ pub(crate) static CLIENT_FAILED: EventSpec = EventSpec::new(
     Level::Warn,
     "daemon.client.failed",
     "Client connection failed",
-    &[FieldSpec::new(
-        "lane",
-        FieldKind::Label(&["business", "pty_output"]),
-    )],
+    &[
+        FieldSpec::new("lane", FieldKind::Label(&["business", "pty_output"])),
+        FieldSpec::new(
+            "reason",
+            FieldKind::Label(&[
+                "setup",
+                "output",
+                "peer_stopped_reading",
+                "serialize_result",
+                "encode_result",
+                "writer_gone",
+                "subscription_loss",
+                "resync_barrier",
+                "read_transport",
+                "write_transport",
+                "protocol",
+            ]),
+        ),
+        FieldSpec::new(
+            "transport",
+            FieldKind::Label(&["none", "closed", "backpressure", "io", "timeout"]),
+        ),
+    ],
 );
+static HEARTBEAT_DELAYED: EventSpec = EventSpec::new(
+    TARGET,
+    Level::Warn,
+    "daemon.client.heartbeat_delayed",
+    "Pong could not enter the connection writer queue",
+    &[FieldSpec::new(
+        "reason",
+        FieldKind::Label(&["control_admission"]),
+    )],
+)
+.with_advisory_limit();
+
 pub(crate) static CLIENT_REFUSED: EventSpec = EventSpec::new(
     TARGET,
     Level::Warn,
@@ -186,6 +217,7 @@ pub(crate) static INVENTORY: &[&EventSpec] = &[
     &CLIENT_CONNECTED,
     &CLIENT_DISCONNECTED,
     &CLIENT_FAILED,
+    &HEARTBEAT_DELAYED,
     &CLIENT_REFUSED,
     &HANDSHAKE_FAILED,
 ];
@@ -316,8 +348,21 @@ pub(crate) fn client_disconnected(lane: Lane, reason: &'static str) {
 }
 
 pub(crate) fn client_failed(lane: Lane) {
+    connection_failed(lane, "output", None);
+}
+
+pub(crate) fn connection_failed(lane: Lane, reason: &'static str, error: Option<&TransportError>) {
     emit(&CLIENT_FAILED, |fields| {
-        fields.label("lane", lane.label());
+        fields
+            .label("lane", lane.label())
+            .label("reason", reason)
+            .label("transport", error.map(transport_reason).unwrap_or("none"));
+    });
+}
+
+pub(crate) fn heartbeat_delayed() {
+    emit(&HEARTBEAT_DELAYED, |fields| {
+        fields.label("reason", "control_admission");
     });
 }
 
@@ -419,6 +464,23 @@ mod tests {
         client_disconnected(Lane::PtyOutput, "end_of_stream");
         client_failed(Lane::Business);
         client_failed(Lane::PtyOutput);
+        for reason in [
+            "setup",
+            "output",
+            "peer_stopped_reading",
+            "serialize_result",
+            "encode_result",
+            "writer_gone",
+            "subscription_loss",
+            "resync_barrier",
+            "read_transport",
+            "write_transport",
+            "protocol",
+        ] {
+            connection_failed(Lane::Business, reason, None);
+            connection_failed(Lane::Business, reason, Some(&TransportError::Timeout));
+        }
+        heartbeat_delayed();
         output_refused(OutputErrorCode::Unauthorized);
         start_failed("store_lock");
         accept_failed();

@@ -20,6 +20,8 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 #[cfg(test)]
 mod fixture;
 mod foreground;
+mod input;
+pub(crate) use input::WriteCompletion;
 mod replay;
 #[cfg(test)]
 mod tracking;
@@ -38,7 +40,7 @@ const INPUT_BYTES: usize = 1 << 20;
 const EXIT_RETENTION: Duration = Duration::from_secs(60);
 
 enum Input {
-    Write(Vec<u8>),
+    Write(input::Write),
     Resize(WirePtySize),
 }
 struct Output {
@@ -376,7 +378,52 @@ impl PtyService {
                 "PTY writes require 1..=16384 bytes",
             ));
         }
-        self.enqueue(workspace, service, id, Input::Write(bytes))
+        self.enqueue(
+            workspace,
+            service,
+            id,
+            Input::Write(input::Write::new(bytes, None)),
+        )
+    }
+    /// Nonblocking admission; completion follows the original OS writes, outside
+    /// authority locks. Dropping admitted work completes Failed, never replays it.
+    pub(crate) fn write_observed(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        bytes: Vec<u8>,
+        completion: WriteCompletion,
+    ) {
+        let invalid = bytes.is_empty() || bytes.len() > WRITE_BYTES;
+        let write = input::Write::new(bytes, Some(completion));
+        if invalid {
+            write.reject();
+            return;
+        }
+        let terminal = match self.get(workspace, service, id) {
+            Ok(terminal) => terminal,
+            Err(_) => {
+                write.reject();
+                return;
+            }
+        };
+        if terminal.closing.load(Ordering::Acquire)
+            || terminal.output.lock_or_recover().finished.is_some()
+        {
+            write.reject();
+            return;
+        }
+        match terminal.input.try_send(Input::Write(write)) {
+            Ok(()) => {
+                let _ = terminal.wake.notify();
+            }
+            Err(
+                mpsc::TrySendError::Full(Input::Write(write))
+                | mpsc::TrySendError::Disconnected(Input::Write(write)),
+            ) => write.reject(),
+            Err(_) => unreachable!("write admission returns the original write"),
+        }
     }
     pub fn resize(
         &self,
@@ -766,7 +813,7 @@ fn run(
         }
     }
     let mut observer_failed = false;
-    let mut pending = VecDeque::new();
+    let mut pending = input::Pending::default();
     let mut stopping = None;
     let mut escalated = false;
     let mut foreground = None;
@@ -819,7 +866,7 @@ fn run(
                 break;
             }
             match receive.try_recv() {
-                Ok(Input::Write(bytes)) if stopping.is_none() => pending.extend(bytes),
+                Ok(Input::Write(write)) if stopping.is_none() => pending.push(write),
                 Ok(Input::Resize(size)) if stopping.is_none() => {
                     pair.master.resize(pty_size(size))?
                 }
@@ -856,11 +903,10 @@ fn run(
             }
         }
         if !pending.is_empty() && stopping.is_none() {
-            let (front, _) = pending.as_slices();
-            match writer.write(front) {
+            match writer.write(pending.front()) {
                 Ok(0) => anyhow::bail!("PTY write closed"),
                 Ok(n) => {
-                    pending.drain(..n);
+                    pending.advance(n);
                 }
                 Err(e)
                     if matches!(

@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use octarium_api::events::SubscriptionPoll;
-use octarium_protocol::{OUTPUT_WINDOW_BYTES, OutputErrorCode, OutputMessage};
+use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputErrorCode, OutputMessage};
 use octarium_sync::PoisonExt;
 use octarium_transport::{Transport, UnixTransport};
 use octarium_wire::{WIRE_SCHEMA_VERSION, WirePtyOutputMetadata, WirePtyStatus};
@@ -20,6 +20,9 @@ struct Progress {
     consumed: u64,
     closed: bool,
     invalid: bool,
+    input_sequence: u64,
+    input_pending: bool,
+    input_result: Option<(u64, InputResult)>,
 }
 
 pub(crate) fn serve(
@@ -79,6 +82,9 @@ pub(crate) fn serve(
         consumed: cursor,
         closed: false,
         invalid: false,
+        input_sequence: 0,
+        input_pending: false,
+        input_result: None,
     }));
     let mut reader = lane
         .try_clone()
@@ -88,12 +94,48 @@ pub(crate) fn serve(
         .ok_or_else(|| anyhow!("output lane cannot cancel"))?;
     let shared = progress.clone();
     let receiver_signal = signal.clone();
+    let input_state = state.clone();
+    let input_lease = lease.clone();
     let receiver = thread::Builder::new()
         .name("pty-output-credit".into())
         .spawn(move || {
             while let Ok(frame) = reader.receive() {
+                let message = OutputMessage::decode(&frame);
+                if let Ok(OutputMessage::InputData { sequence, bytes }) = message {
+                    {
+                        let mut p = shared.lock_or_recover();
+                        if p.input_pending || p.input_sequence.checked_add(1) != Some(sequence) {
+                            p.invalid = true;
+                            p.closed = true;
+                            break;
+                        }
+                        p.input_sequence = sequence;
+                        p.input_pending = true;
+                    }
+                    let completed = shared.clone();
+                    let wake = receiver_signal.clone();
+                    let mut completion =
+                        Some(crate::backend::pty::WriteCompletion::new(move |result| {
+                            completed.lock_or_recover().input_result = Some((sequence, result));
+                            wake.notify();
+                        }));
+                    if !input_state.outputs.admit_input(&input_lease, || {
+                        input_state.pty.write_observed(
+                            &input_lease.workspace,
+                            &input_lease.service,
+                            input_lease.terminal,
+                            bytes,
+                            completion.take().expect("original input completion"),
+                        );
+                    }) {
+                        completion
+                            .expect("refused input completion")
+                            .finish(InputResult::NotAdmitted);
+                    }
+                    continue;
+                }
                 let mut p = shared.lock_or_recover();
-                match OutputMessage::decode(&frame) {
+                match message {
                     Ok(OutputMessage::Consumed {
                         generation,
                         next: _,
@@ -188,19 +230,28 @@ fn pump(
             send(lane, OutputMessage::Error(OutputErrorCode::Revoked))?;
             return Ok(());
         }
-        let (generation, available) = {
-            let p = progress.lock_or_recover();
+        let (generation, available, input_result) = {
+            let mut p = progress.lock_or_recover();
             if p.closed {
                 if p.invalid {
                     send(lane, OutputMessage::Error(OutputErrorCode::InvalidCursor))?;
                 }
                 return Ok(());
             }
+            let result = p.input_result.take();
+            if result.is_some() {
+                p.input_pending = false;
+            }
             (
                 p.generation,
                 (OUTPUT_WINDOW_BYTES as u64).saturating_sub(p.sent - p.consumed) as usize,
+                result,
             )
         };
+        // Input completion is never gated by parser-consumed output credit.
+        if let Some((sequence, result)) = input_result {
+            send(lane, OutputMessage::InputResult { sequence, result })?;
+        }
         let mut retry_metadata = false;
         while !metadata_closed {
             match events.subscription.try_poll() {

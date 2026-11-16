@@ -133,6 +133,7 @@ impl OutputRegistry {
         Ok(WirePtyOutputGrant {
             schema: WIRE_SCHEMA_VERSION,
             grant: secret,
+            binary_input: true,
         })
     }
     pub fn redeem(&self, secret: &OutputGrant) -> Result<Arc<OutputLease>, OutputErrorCode> {
@@ -158,6 +159,16 @@ impl OutputRegistry {
             }
         }
         Err(OutputErrorCode::Unauthorized)
+    }
+    /// Linearize admission with authority revocation. This callback may only
+    /// try-enqueue locally; never wait for PTY I/O or a network write here.
+    pub(crate) fn admit_input(&self, lease: &OutputLease, admit: impl FnOnce()) -> bool {
+        let inner = self.inner.lock_or_recover();
+        if inner.stopping || lease.revoked() {
+            return false;
+        }
+        admit();
+        true
     }
     pub fn release_scope(&self, origin: u64, workspace: &WorkspaceKey) {
         let mut inner = self.inner.lock_or_recover();

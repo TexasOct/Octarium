@@ -16,6 +16,7 @@ fn writer(limits: Limits) -> (Writer, Receiver<Vec<u8>>) {
     (
         Writer {
             sender,
+            pongs: Arc::new(PongQueue::new()),
             channel: ChannelId::CONTROL,
             limits,
             closed: Arc::new(AtomicBool::new(false)),
@@ -179,7 +180,7 @@ fn results_and_events_are_serialized_once_for_both_delivery_paths() {
 }
 
 // Drain a one-slot writer queue on a real consumer thread, returning only the
-// completed object rather than retaining every expanded JSON chunk frame.
+// completed object rather than retaining every binary chunk frame.
 fn receive_payload(
     writer: &Writer,
     receiver: Receiver<Vec<u8>>,
@@ -208,8 +209,10 @@ fn receive_payload(
                 return (frame[octarium_protocol::HEADER_BYTES..].to_vec(), false);
             }
             assert_eq!(header.kind, FrameKind::Chunk);
-            let (_, fragment): (_, ChunkFrame) =
-                decode(&frame, &limits).expect("the existing chunk decoder");
+            let (_, payload) =
+                octarium_protocol::decode_payload(&frame, &limits).expect("the chunk frame");
+            let fragment = octarium_protocol::decode_chunk(payload, &limits)
+                .expect("the binary chunk decoder");
             assert_eq!(fragment.target, target);
             assert_eq!(fragment.transfer, 1);
             assert_eq!(fragment.index, expected_index);
@@ -306,6 +309,20 @@ fn an_oversized_result_still_reports_failure_instead_of_committing_the_original(
     assert!(receiver.try_recv().is_err(), "no partial fragments");
     assert_eq!(writer.next_transfer.load(Ordering::Relaxed), 1);
     assert!(!writer.closed.load(Ordering::Acquire));
+}
+
+#[test]
+fn chunk_delivery_failure_closes_without_fabricating_oversized() {
+    let (writer, receiver) = writer(Limits {
+        max_control_frame: 1024,
+        max_chunked_bytes: 4096,
+        ..Limits::default()
+    });
+    // The object fits, but its chunk envelope cannot fit this frame limit.
+    // Encoding/delivery failure is not proof that the object was Oversized.
+    assert!(!writer.deliver_result(result(1024)));
+    assert!(writer.is_closed());
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
