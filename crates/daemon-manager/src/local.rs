@@ -67,6 +67,17 @@ fn validate_file(metadata: &fs::Metadata) -> io::Result<()> {
 /// Root-owned system aliases such as macOS /var are resolved; user symlinks
 /// cannot redirect management files. No caller-supplied directory is deleted.
 pub fn ensure_private_directory(path: &Path) -> io::Result<()> {
+    inspect_private_directory(path, true)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+}
+
+/// Apply the same ancestor safety policy without creating directories or
+/// changing permissions. Missing ancestors return `NotFound`, not authority.
+pub fn validate_private_directory(path: &Path) -> io::Result<()> {
+    inspect_private_directory(path, false)
+}
+
+fn inspect_private_directory(path: &Path, create: bool) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     if !path.is_absolute()
         || path
@@ -85,7 +96,7 @@ pub fn ensure_private_directory(path: &Path) -> io::Result<()> {
         prefix.push(component);
         let metadata = match fs::symlink_metadata(&prefix) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
                 match fs::DirBuilder::new().mode(0o700).create(&prefix) {
                     Ok(()) => {}
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -118,7 +129,7 @@ pub fn ensure_private_directory(path: &Path) -> io::Result<()> {
             ));
         }
     }
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+    Ok(())
 }
 pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     let file = OpenOptions::new()

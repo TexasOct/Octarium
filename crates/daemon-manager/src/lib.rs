@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use local::{DeploymentLock, ensure_private_directory};
+pub use local::{DeploymentLock, ensure_private_directory, validate_private_directory};
 pub use model::*;
 pub use supervisor::serve_local;
 
@@ -94,6 +94,19 @@ impl<C: Connector> DaemonManager<C> {
 
     fn try_connect(&self) -> Result<C::Connection, ManagementError> {
         let (connection, backend) = self.connector.connect(self.profile.socket())?;
+        // A saved registration is independent of this manager instance. Check
+        // its pin before configuration writes, managed binding or publication.
+        if self
+            .profile
+            .expected_backend()
+            .is_some_and(|expected| expected != backend)
+        {
+            return Err(ManagementError::new(
+                FailureKind::WrongBackend,
+                "identity",
+                "endpoint does not match the saved registration; explicit rebinding is required",
+            ));
+        }
         local::validate_config(&self.profile)?;
         let mut binding = self.binding.lock().map_err(|_| {
             ManagementError::new(

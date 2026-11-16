@@ -23,6 +23,16 @@ authentication, identity, compatibility and timeout errors do not. The daemon
 still owns the authoritative business-store lock. Management owns only its
 `data/manager/local` documents and process handles, never business persistence.
 
+`LocalProfile::with_expected_backend` captures an optional saved BackendId pin.
+A fresh manager checks it immediately after the authenticated connector returns,
+before deployment writes, startup or publishing a lane; mismatch is WrongBackend,
+not an unavailable endpoint. Later lanes also retain the manager-local binding.
+The client owns the saved registration catalog, not this management crate.
+`validate_private_directory` exposes the same ancestor safety policy as
+`ensure_private_directory` without mkdir or chmod; a missing directory remains
+NotFound. Both allow root-owned system aliases and sticky temporary ancestors,
+not user-owned symlinks or writable non-sticky ancestors.
+
 The first authorized configuration pins the companion paths and captured runtime
 environment. Later clients may have different PATH/TMPDIR or application paths:
 these do not block an authenticated connection and do not silently update the
@@ -46,5 +56,9 @@ client-side policy/API and does not become the process owner. The task host, hot
 handoff and paired admin endpoint are not implemented.
 
 Tests: `cargo ck -p octarium-daemon-manager`, `cargo ckt -p octarium-daemon-manager`,
-`cargo nextest run -p octarium-daemon-manager --lib`. Real daemon/socket lifecycle
-acceptance lives in `crates/client-daemon-tests/tests/management.rs`.
+`cargo nextest run -p octarium-daemon-manager --lib`. Real local connection
+regressions live in `apps/octarium-client/src/nsh/runtime/backend_owner/tests.rs`
+and its `tests/managed.rs`: attach/owner isolation and a managed cold worker with
+an explicitly owned fixture supervisor (not detached supervisor bootstrap). Run
+with `python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-client
+--lib -E 'test(nsh::runtime::backend_owner)'` to supply real companion artifacts.

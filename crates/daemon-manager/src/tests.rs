@@ -48,6 +48,37 @@ fn attach_only_never_creates_management_state_or_starts_a_process() {
     );
 }
 #[test]
+fn read_only_directory_validation_preserves_missing_paths_and_permissions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("client");
+    assert_eq!(
+        validate_private_directory(&directory).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert!(!directory.exists());
+    std::fs::create_dir(&directory).unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o750)).unwrap();
+    validate_private_directory(&directory).unwrap();
+    assert_eq!(
+        std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+    let alias = root.path().join("alias");
+    symlink(&directory, &alias).unwrap();
+    assert_eq!(
+        validate_private_directory(&alias).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(
+        validate_private_directory(&directory).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
 fn authentication_and_compatibility_failures_never_start_or_create_files() {
     for kind in [
         FailureKind::Denied,
@@ -86,6 +117,47 @@ fn a_new_lane_must_not_rebind_an_existing_backend() {
         FailureKind::WrongBackend
     );
 }
+#[test]
+fn saved_registration_pin_is_checked_by_a_fresh_manager_before_any_writes() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    for profile in [
+        LocalProfile::attach(root.path().join("daemon.sock")),
+        LocalProfile::managed(
+            root.path().join("daemon.sock"),
+            LocalLaunch::new("/no/daemon", "/no/supervisor", &data, data.join("sessions")),
+        ),
+    ] {
+        let manager = DaemonManager::new(
+            profile.with_expected_backend("not-backend-one"),
+            Fake {
+                calls: AtomicUsize::new(0),
+                fail: None,
+            },
+        );
+        assert_eq!(
+            manager.connect().unwrap_err().kind(),
+            FailureKind::WrongBackend
+        );
+        assert!(
+            !data.exists(),
+            "wrong identity grants no deployment write/start authority"
+        );
+    }
+    let manager = DaemonManager::new(
+        LocalProfile::attach("/unused").with_expected_backend("backend-one"),
+        Fake {
+            calls: AtomicUsize::new(0),
+            fail: None,
+        },
+    );
+    assert_eq!(manager.connect().unwrap(), 0);
+    assert_eq!(
+        manager.connect().unwrap_err().kind(),
+        FailureKind::WrongBackend
+    );
+}
+
 #[test]
 fn update_and_stop_are_blocked_without_atomic_backend_drain() {
     let manager = DaemonManager::new(

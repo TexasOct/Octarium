@@ -132,6 +132,7 @@ pub struct LocalProfile {
     socket: PathBuf,
     launch: Option<LocalLaunch>,
     timeout: Duration,
+    expected_backend: Option<String>,
 }
 impl LocalProfile {
     pub fn attach(socket: impl Into<PathBuf>) -> Self {
@@ -139,6 +140,7 @@ impl LocalProfile {
             socket: socket.into(),
             launch: None,
             timeout: Duration::from_secs(15),
+            expected_backend: None,
         }
     }
     pub fn managed(socket: impl Into<PathBuf>, launch: LocalLaunch) -> Self {
@@ -146,11 +148,21 @@ impl LocalProfile {
             socket: socket.into(),
             launch: Some(launch),
             timeout: Duration::from_secs(15),
+            expected_backend: None,
         }
     }
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
+    }
+    /// Pin every new lane before publishing any business authority. This does
+    /// not add process-management rights to an attach-only registration.
+    pub fn with_expected_backend(mut self, backend: impl Into<String>) -> Self {
+        self.expected_backend = Some(backend.into());
+        self
+    }
+    pub fn expected_backend(&self) -> Option<&str> {
+        self.expected_backend.as_deref()
     }
     pub fn socket(&self) -> &Path {
         &self.socket
