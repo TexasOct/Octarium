@@ -464,6 +464,8 @@ struct CloseGate {
     output: std::sync::Mutex<Vec<u8>>,
     writes: std::sync::Mutex<Vec<Vec<u8>>>,
     write_failure: std::sync::Mutex<Option<String>>,
+    writing: std::sync::atomic::AtomicBool,
+    write_blocked: std::sync::Mutex<bool>,
 }
 impl CloseGate {
     fn release(&self, result: Result<(), String>) {
@@ -491,7 +493,19 @@ impl Pty for GatedPty {
             agent: None,
         })
     }
+    fn split_control(&self) -> Option<Box<dyn Pty>> {
+        Some(Box::new(Self(self.0.clone())))
+    }
     fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        self.0.writing.store(true, Ordering::Release);
+        let blocked = self.0.write_blocked.lock().unwrap();
+        let (blocked, timeout) = self
+            .0
+            .wake
+            .wait_timeout_while(blocked, Duration::from_secs(5), |blocked| *blocked)
+            .unwrap();
+        assert!(!timeout.timed_out(), "write test must release its gate");
+        drop(blocked);
         if let Some(error) = self.0.write_failure.lock().unwrap().clone() {
             return Err(error);
         }
@@ -620,6 +634,85 @@ fn alternate_scroll_batches_encoded_arrows_in_one_original_write() {
         assert_eq!(*gate.writes.lock().unwrap(), vec![expected]);
         gate.writes.lock().unwrap().clear();
     }
+    leaf.controller.dispose();
+}
+
+#[test]
+fn native_frames_advance_while_original_input_receipt_is_pending() {
+    use super::super::protocol::{Command, Event};
+
+    let (leaf, gate) = running_leaf();
+    let host = host::Host::start(leaf.controller.clone()).unwrap();
+    let _cleanup = host.stop_guard();
+    let mut frame = None;
+    wait_for(|| {
+        frame = host
+            .poll()
+            .and_then(|update| update.frame)
+            .and_then(super::super::mailbox::resolve)
+            .or(frame.take());
+        frame.is_some()
+    });
+    let frame = frame.unwrap();
+    *gate.write_blocked.lock().unwrap() = true;
+    // Always unblock on panic as well; an unknown write must never be replayed.
+    struct Release(Arc<CloseGate>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            *self.0.write_blocked.lock().unwrap() = false;
+            self.0.wake.notify_all();
+        }
+    }
+    let release = Release(gate.clone());
+    let event = |sequence, text: &str| Event {
+        mount: frame.mount,
+        generation: frame.generation,
+        sequence,
+        stroke_revision: 0,
+        command: Command::Text(text.into()),
+    };
+    host.submit(event(1, "blocked-original")).unwrap();
+    host.submit(event(2, "after-original")).unwrap();
+    wait_for(|| gate.writing.load(Ordering::Acquire));
+    *gate.output.lock().unwrap() = b"fresh-output-during-input".to_vec();
+    wait_for(|| {
+        leaf.controller
+            .latest()
+            .is_some_and(|v| v.sequence > frame.sequence)
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let mut refreshed = false;
+    while std::time::Instant::now() < deadline && !refreshed {
+        if let Some(update) = host.poll() {
+            assert!(update.failure.is_none());
+            refreshed = update
+                .frame
+                .and_then(super::super::mailbox::resolve)
+                .is_some_and(|f| {
+                    f.sequence > frame.sequence
+                        && f.cells
+                            .iter()
+                            .map(|c| c.text.as_str())
+                            .collect::<String>()
+                            .contains("fresh-output")
+                });
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        refreshed,
+        "native frame publication must not wait for the input receipt"
+    );
+    assert!(
+        gate.writes.lock().unwrap().is_empty(),
+        "input is still blocked"
+    );
+    drop(release);
+    wait_for(|| gate.writes.lock().unwrap().len() == 2);
+    assert_eq!(
+        gate.writes.lock().unwrap().concat(),
+        b"blocked-originalafter-original"
+    );
     leaf.controller.dispose();
 }
 

@@ -61,6 +61,7 @@ pub(crate) fn navigation(
     let visible = layout.navigation_visible;
     let overlay_open = layout.navigation_overlay_open;
     view()
+        .element_ref(&octarium_ui_theme::occlusion::region(move || compact.get() && visible.get()))
         .relative()
         .flex_col()
         .flex_none()

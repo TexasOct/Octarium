@@ -351,6 +351,70 @@ fn mounted_notifications_use_one_host_and_three_semantic_toasts() {
     assert!(!alerts.values().any(|s| s == "Bounded fourth"));
 }
 
+#[component]
+fn ToastOcclusion() -> impl IntoElement {
+    let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
+    let notifications = Notifications::new();
+    let mounted = signal(true);
+    view()
+        .optional_label(move || Some(format!("blocked:{}", occlusion.blocked()).into()))
+        .child(
+            nsh_base::button()
+                .accessibility_label("Publish")
+                .on_press(move || {
+                    notifications.publish(UiText::verbatim("Notification"));
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Dismiss")
+                .on_press(move || {
+                    notifications.manager.with(|m| {
+                        let ids = m.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
+                        for id in ids {
+                            m.dismiss(&id, nsh_core::time::now());
+                        }
+                    });
+                    notifications.revision.update(|revision| *revision += 1);
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Unmount")
+                .on_press(move || mounted.set(false)),
+        )
+        .child(when(
+            move || mounted.get(),
+            move || notifications.host(copy()),
+        ))
+}
+
+#[test]
+fn toast_occlusion_covers_exit_but_not_the_empty_host_and_releases_on_unmount() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
+    let mut app = MenuHarness::new(&Root::new::<ToastOcclusion>(|| ()), 800.0, 600.0);
+    assert!(app.labels.contains_key("blocked:false"));
+    app.press("Publish");
+    assert!(app.labels.contains_key("blocked:true"));
+    app.press("Dismiss");
+    assert!(
+        app.labels.contains_key("blocked:true"),
+        "exiting toast remains above native surfaces"
+    );
+    clock.advance_to(clock.now() + Duration::from_secs(1));
+    app.settle();
+    assert!(
+        app.labels.contains_key("blocked:false"),
+        "empty host must not retain occlusion"
+    );
+    app.press("Publish");
+    assert!(app.labels.contains_key("blocked:true"));
+    app.press("Unmount");
+    assert!(app.labels.contains_key("blocked:false"));
+}
+
 thread_local! {
     static LOCALE: std::cell::RefCell<Option<Signal<Rc<RefCell<octarium_i18n::I18n>>>>> =
         const { std::cell::RefCell::new(None) };

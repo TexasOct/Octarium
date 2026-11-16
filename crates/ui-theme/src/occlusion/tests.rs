@@ -200,3 +200,86 @@ fn separate_window_contexts_and_late_lease_drop_cannot_leak_or_panic() {
     drop(lease);
     second_owner.dispose();
 }
+
+#[test]
+fn outstanding_region_handles_can_drop_after_the_reactive_runtime() {
+    use nsh_core::element::reactive::{Runtime, create_root};
+    let lease = {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (_, lease) = create_root(|| {
+            Occlusion::install();
+            let revisions = signal(0_usize);
+            provide_context(CoverageObserver(Rc::new(move |_, _| {
+                revisions.update(|revision| *revision += 1);
+            })));
+            let lease = Lease::new();
+            lease.set(true);
+            lease
+        });
+        lease
+    };
+    // An outstanding measurement future can retain this handle past engine
+    // shutdown. Signals/observers belong to the now-destroyed runtime.
+    drop(lease);
+}
+
+#[test]
+fn regional_coverage_never_promotes_unmeasured_views_to_full_window_modals() {
+    use std::{cell::RefCell, collections::HashMap};
+
+    use nsh_core::element::reactive::{Runtime, create_root};
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let regions = Rc::new(RefCell::new(HashMap::new()));
+    let published = regions.clone();
+    let (owner, (focus, region, modal, menu)) = create_root(|| {
+        let focus = Occlusion::install();
+        provide_context(CoverageObserver(Rc::new(move |id, region| {
+            if let Some(region) = region {
+                published.borrow_mut().insert(id, region);
+            } else {
+                published.borrow_mut().remove(&id);
+            }
+        })));
+        let region = Lease::coverage_only();
+        let modal = Lease::new();
+        let menu = Lease::make(use_context::<CoverageObserver>(), false);
+        (focus, region, modal, menu)
+    });
+    region.set(true);
+    assert!(
+        regions.borrow().is_empty(),
+        "unmeasured splitter/toast is not a modal"
+    );
+    assert!(
+        !focus.blocked(),
+        "a permanent splitter must not block all focus"
+    );
+    region.set_region(Some([10., 20., 90., 30.]));
+    assert_eq!(
+        regions.borrow().values().copied().collect::<Vec<_>>(),
+        vec![Some([10., 20., 90., 30.])]
+    );
+    menu.set(true);
+    assert!(focus.blocked());
+    assert_eq!(
+        regions.borrow().len(),
+        1,
+        "menu has no full-window fallback before positioning"
+    );
+    menu.set_region(Some([40., 50., 100., 80.]));
+    assert_eq!(regions.borrow().len(), 2);
+    modal.set(true);
+    assert_eq!(regions.borrow().values().filter(|r| r.is_none()).count(), 1);
+    modal.set(false);
+    menu.set(false);
+    assert!(!focus.blocked());
+    assert_eq!(regions.borrow().len(), 1);
+    owner.dispose();
+    assert!(
+        regions.borrow().is_empty(),
+        "owner teardown releases every region"
+    );
+    drop((region, modal, menu));
+}

@@ -58,10 +58,14 @@ pub(crate) fn retained(
             bindings.set(next);
         }
     });
+    #[cfg(feature = "nsh-gpui")]
+    let clips = crate::nsh::gpui::presentation::capture_clips();
     each(
         move || bindings.get(),
         |b| b.request,
         move |binding, _| {
+            #[cfg(feature = "nsh-gpui")]
+            let _clips = clips.as_ref().map(|clips| clips.enter());
             let live_binding = binding;
             let binding = live_binding.get_untracked();
             let request = binding.request;
@@ -164,7 +168,7 @@ pub(crate) fn retained(
                 .with_composing(pin)
                 .with_external_confirmation()
                 .with_external_input_recovery()
-                .with_visibility(move || visible.get() && !occlusion.is_some_and(|o| o.blocked()))
+                .with_visibility(move || visible.get())
                 .with_font(move || TerminalFont {
                     family: Some(family.get()),
                     size: None,
@@ -209,7 +213,11 @@ pub(crate) fn retained(
                 .h(move || px(bounds.get().height))
                 .overflow_hidden()
                 .style_when(move || !visible.get(), |s| s.hidden())
-                .child(terminal_body(leaf, None, translations))
+                .child(octarium_ui_theme::native::clip_scope(
+                    focus,
+                    || 0.0,
+                    move || terminal_body(leaf.clone(), None, translations.clone()).into_element(),
+                ))
         },
     )
 }

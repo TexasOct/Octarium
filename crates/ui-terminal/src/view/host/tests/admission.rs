@@ -1,7 +1,6 @@
 use super::*;
 
-#[test]
-fn queued_wheel_burst_coalesces_without_overtaking_text_or_changing_route() {
+fn queued_host() -> (Host, mpsc::Receiver<Admitted>) {
     let (sender, receiver) = mpsc::sync_channel(COMMAND_QUEUE);
     let host = Host {
         sender,
@@ -20,6 +19,129 @@ fn queued_wheel_burst_coalesces_without_overtaking_text_or_changing_route() {
         generation: Cell::new(7),
         sequence: Cell::new(0),
     };
+    (host, receiver)
+}
+
+#[test]
+fn large_queued_input_moves_its_owned_allocation_into_the_worker() {
+    let (host, receiver) = queued_host();
+    // Queue admission and worker dequeue must move, not deep-clone, the owned
+    // large input. Compare allocation identity without depending on RSS noise.
+    for (sequence, command) in [
+        (1, Command::Text("x".repeat(protocol::MAX_TEXT))),
+        (2, Command::Paste("y".repeat(protocol::MAX_TEXT))),
+    ] {
+        let allocation = match &command {
+            Command::Text(text) | Command::Paste(text) => text.as_ptr(),
+            _ => unreachable!(),
+        };
+        host.submit(Event {
+            mount: 41,
+            generation: 7,
+            sequence,
+            stroke_revision: 0,
+            command,
+        })
+        .unwrap();
+        let admitted = receiver.try_recv().unwrap();
+        let mut meta = host.meta.lock_or_recover();
+        meta.queued -= 1;
+        meta.input_tail = None;
+        let event = admitted.into_event();
+        meta.queued_bytes -= payload_bytes(&event.command);
+        let moved = match &event.command {
+            Command::Text(text) | Command::Paste(text) => text.as_ptr(),
+            _ => unreachable!(),
+        };
+        assert_eq!(moved, allocation);
+    }
+}
+
+#[test]
+fn queued_payload_bytes_are_bounded_independently_of_slots() {
+    let (host, receiver) = queued_host();
+    let event = |sequence, command| Event {
+        mount: 41,
+        generation: 7,
+        sequence,
+        stroke_revision: 0,
+        command,
+    };
+    host.submit(event(1, Command::Paste("x".repeat(protocol::MAX_PASTE))))
+        .unwrap();
+    assert!(
+        host.submit(event(2, Command::Text("not admitted".into())))
+            .is_err()
+    );
+    // Byte pressure must not consume the original pointer release reserve.
+    host.submit(event(
+        3,
+        Command::Mouse {
+            column: 0,
+            row: 0,
+            kind: protocol::MouseKind::Release,
+            button: Some(Button::Left),
+            shift: false,
+            alt: false,
+            control: false,
+        },
+    ))
+    .unwrap();
+    assert_eq!(receiver.try_iter().count(), 2);
+}
+
+#[test]
+fn identical_pointer_bursts_merge_only_while_queued_and_without_crossing_barriers() {
+    let (host, receiver) = queued_host();
+    let motion = |sequence| Event {
+        mount: 41,
+        generation: 7,
+        sequence,
+        stroke_revision: 0,
+        command: Command::Mouse {
+            column: 2,
+            row: 3,
+            kind: protocol::MouseKind::Motion,
+            button: Some(Button::Left),
+            shift: false,
+            alt: false,
+            control: false,
+        },
+    };
+    for sequence in 1..=256 {
+        host.submit(motion(sequence)).unwrap();
+    }
+    assert_eq!(host.meta.lock_or_recover().queued, 1);
+    host.submit(Event {
+        command: Command::Text("barrier".into()),
+        ..motion(257)
+    })
+    .unwrap();
+    host.submit(motion(258)).unwrap();
+    host.submit(Event {
+        command: Command::Select {
+            start: (0, 0),
+            end: (0, 2),
+            block: false,
+        },
+        ..motion(259)
+    })
+    .unwrap();
+    host.submit(Event {
+        command: Command::Select {
+            start: (0, 0),
+            end: (0, 2),
+            block: false,
+        },
+        ..motion(260)
+    })
+    .unwrap();
+    assert_eq!(receiver.try_iter().count(), 4);
+}
+
+#[test]
+fn queued_wheel_burst_coalesces_without_overtaking_text_or_changing_route() {
+    let (host, receiver) = queued_host();
     let wheel = |sequence, shift| Event {
         mount: 41,
         generation: 7,

@@ -186,12 +186,28 @@ pub fn encode_key(
 
 /// Normalize clipboard newlines and apply the terminal's bracketed-paste mode.
 pub fn encode_paste(mode: TermMode, text: &str) -> Vec<u8> {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    if mode.contains(TermMode::BRACKETED_PASTE) {
-        format!("\x1b[200~{text}\x1b[201~").into_bytes()
-    } else {
-        text.replace('\n', "\r").into_bytes()
+    let bracketed = mode.contains(TermMode::BRACKETED_PASTE);
+    let mut output = Vec::with_capacity(text.len() + if bracketed { 12 } else { 0 });
+    if bracketed {
+        output.extend_from_slice(b"\x1b[200~");
     }
+    // CR/LF are single-byte UTF-8 code points. Normalize directly into the
+    // transport buffer instead of allocating whole-text replacement strings.
+    let mut bytes = text.bytes().peekable();
+    while let Some(byte) = bytes.next() {
+        if byte == b'\r' && bytes.peek() == Some(&b'\n') {
+            bytes.next();
+        }
+        output.push(if matches!(byte, b'\r' | b'\n') {
+            if bracketed { b'\n' } else { b'\r' }
+        } else {
+            byte
+        });
+    }
+    if bracketed {
+        output.extend_from_slice(b"\x1b[201~");
+    }
+    output
 }
 
 mod mouse;

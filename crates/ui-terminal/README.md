@@ -82,6 +82,15 @@ copies, not the emulator history. Native paint still scans the complete bounded
 frame; the paint reductions below do not provide dirty-cell culling. Live-window
 memory and latency measurements are still required.
 
+Input remains single-flight and ordered, but waiting for an original input,
+resize or scroll receipt no longer stalls frame/status/operation observation.
+The host polls pending receipts at its 16 ms display turn and publishes the
+latest frame during the wait; fast 16 KiB chunk receipts do not trigger capture
+faster than that cadence. Later input stays queued, and unknown outcomes are
+never replayed. Queued text/paste transfers ownership into the worker rather
+than retaining full-payload clones for bookkeeping; paste encoding uses one
+output buffer while preserving UTF-8 and bracketed/newline rules.
+
 Hidden display demand also releases mailbox/native display snapshots without
 retiring the permanent host. Compact input/geometry/ACK facts remain native-owned;
 marked composition pins display and an idle show explicitly recaptures a full
@@ -105,9 +114,21 @@ client's experimental GPUI native-surface adapter; the default AppKit registry
 uses the same factory. Only the event sink and outer composition differ. Frame
 mailbox, input custody, IME and Dispose remain with this crate; the client owns
 placement/teardown. This is not a GPU terminal renderer and adds no GPUI
-dependency here. Outer NSH clipping and GPUI focus integration are not preserved
-by that experimental adapter; see the [client's validation limits](../../apps/octarium-client/README.md#experimental-gpui-fast-host-macos).
-The native clipping guarantees below describe the default AppKit host.
+dependency here. The GPUI adapter owns measured overlay regions and explicit
+ancestor clipping scopes; see the [client's validation limits](../../apps/octarium-client/README.md#experimental-gpui-fast-host-macos).
+Other backends keep the original native layout path. Frame parsing, PTY input,
+IME, mount identity and retained ownership are shared, not backend-specific.
+
+`focusBlocked` rejects late programmatic focus restoration while an overlay owns
+focus; it does not hide the grid or disable direct clicks in uncovered regions.
+`displayActive: false` hides the native view and releases its display payload.
+Neither fact retires the mount, clears marked text, releases pointer custody nor
+closes the PTY. In the GPUI adapter, measured popup/viewport geometry drives both
+paint masks and native hit testing. A small menu or drawer therefore does not
+blank the entire terminal; a full-window modal covers its whole slot. GPUI's
+separate composition input barrier is handled in the client adapter, not by
+changing terminal events or synthesizing pointer releases. Native focus/IME and
+interactive overlay acceptance remain separate from offscreen routing tests.
 
 `view::agent_icon(TerminalAgentKind) -> Svg` renders the existing official
 [agent artwork](resources/brand/README.md) at the shared control icon size.
@@ -210,7 +231,11 @@ and still require explicit Resume. No rejected input is retried.
 cargo test -p octarium-ui-terminal --test window_reentry --locked --offline
 # Small RED/GREEN input-only loop, without NSApplication/NSWindow:
 cargo test -p octarium-ui-terminal --test window_reentry --locked --offline -- release-reserve
-# Explicit characterization of ordinary saturation and recovered error text:
+# Native hit-test/focus occlusion, with never-shown owned windows:
+cargo test -p octarium-ui-terminal --test window_reentry --locked --offline -- occlusion
+# Display snapshot release/recapture and IME retention (numeric capacity counters):
+OCTARIUM_TERMINAL_MEMORY=1 cargo test -p octarium-ui-terminal --test window_reentry --locked --offline -- hidden-memory
+# Identical-motion burst deduplication and fresh input after the blocked write:
 cargo test -p octarium-ui-terminal --test window_reentry --locked --offline -- queue-pressure
 ```
 
@@ -225,9 +250,12 @@ switch (nor of lost mouse-up). Both AppKit and the experimental GPUI bridge use
 the same native grid; the GPUI outer composition/focus boundary and actual
 Cmd-Tab/click/tab/pane re-entry still need independent live-window acceptance.
 Non-macOS builds explicitly skip this AppKit-only fixture. The optional
-`queue-pressure` characterization is not part of the default repair regression
-suite: it records the still-unfixed ordinary admission/stale-error behavior,
-without claiming that a real user's OS window switch caused it.
+`queue-pressure` is an optional burst regression: identical adjacent motions
+merge without saturating admission, and fresh input proceeds after the original
+write finishes. The default release-reserve regression alternates distinct cells
+to exercise real saturation and the reserved original release independently of
+that optimization. Neither fixture claims that a real user's OS window switch
+caused the original pressure.
 
 ## Retained terminal integration (macOS)
 

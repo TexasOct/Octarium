@@ -240,7 +240,7 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
             .close_on_swipe(false)
             .on_cancel(move || native_cancel())
             .child(view().flex_1().items_center().justify_center().p(px(space::LG))
-                .child(view().modern_overlay_card().flex_col().w(px(440.0)).max_w(percentage(1.0))
+                .child(view().element_ref(&octarium_ui_theme::occlusion::region(|| true)).modern_overlay_card().flex_col().w(px(440.0)).max_w(percentage(1.0))
                     .gap(px(space::MD)).p(px(space::LG))
                     .child(text(title).modern_type(typography::HEADING))
                     .child(text(detail).modern_type(typography::UI))

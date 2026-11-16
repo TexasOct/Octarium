@@ -8,10 +8,16 @@ mod keyboard;
 mod fixture;
 
 #[cfg(target_os = "macos")]
+mod coverage;
+#[cfg(target_os = "macos")]
+#[path = "../../src/nsh/gpui/native/coverage.rs"]
+mod native_coverage;
+#[cfg(target_os = "macos")]
 mod terminal;
 
 #[cfg(target_os = "macos")]
 fn main() {
+    coverage::run();
     fixture::run();
     terminal::run();
 }

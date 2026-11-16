@@ -196,6 +196,9 @@ pub(crate) fn handles(
                     // NSH's default band straddles this leading edge by 4pt;
                     // only the stroke is thin, never the native drag target.
                     resize_handle()
+                        .element_ref(&octarium_ui_theme::occlusion::region(move || {
+                            !blocked.get()
+                        }))
                         .axis(match axis {
                             Axis::Horizontal => nsh_core::geometry::Axis::Horizontal,
                             Axis::Vertical => nsh_core::geometry::Axis::Vertical,

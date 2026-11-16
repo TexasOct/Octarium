@@ -244,9 +244,19 @@ thread_local! {
     // assertions rather than treating event admission as assertion success.
     static TERMINAL_CHECKS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static TERMINAL_READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TERMINAL_BODY_BUILT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 #[component]
 fn TerminalFixture() -> impl IntoElement {
+    terminal_fixture_content()
+}
+#[cfg(feature = "nsh-gpui")]
+#[component]
+fn GpuiTerminalFixture() -> impl IntoElement {
+    crate::nsh::gpui::presentation::install();
+    terminal_fixture_content()
+}
+fn terminal_fixture_content() -> impl IntoElement {
     use octarium_ui_terminal::view::{
         TerminalClosePhase, TerminalLeaf, terminal_actions, terminal_body, terminal_tab_state,
     };
@@ -278,8 +288,18 @@ fn TerminalFixture() -> impl IntoElement {
     let check = actions.clone();
     let assert_unknown = actions.clone();
     let assert_settled = actions.clone();
+    let viewport = element_ref();
     view()
-        .child(terminal_body(leaf, None, terminal_copy))
+        .element_ref(&viewport)
+        .child(octarium_ui_theme::native::clip_scope(
+            viewport,
+            || 0.0,
+            move || {
+                let body = terminal_body(leaf.clone(), None, terminal_copy.clone()).into_element();
+                TERMINAL_BODY_BUILT.with(|built| built.set(true));
+                body
+            },
+        ))
         .child(close(state, copy.read_only()))
         .child(
             nsh_base::button()
@@ -333,6 +353,16 @@ fn TerminalFixture() -> impl IntoElement {
 
 #[test]
 fn mounted_terminal_retains_one_global_modal_through_pending_unknown_and_exact_success() {
+    terminal_modal_scenario(&Root::new::<TerminalFixture>(|| ()));
+}
+
+#[cfg(feature = "nsh-gpui")]
+#[test]
+fn gpui_clip_keeps_real_terminal_projections_in_their_retained_owner() {
+    terminal_modal_scenario(&Root::new::<GpuiTerminalFixture>(|| ()));
+}
+
+fn terminal_modal_scenario(root: &Root) {
     use std::{
         sync::{Arc, atomic::Ordering},
         time::{Duration, Instant},
@@ -363,6 +393,7 @@ fn mounted_terminal_retains_one_global_modal_through_pending_unknown_and_exact_s
     }
     TERMINAL_CHECKS.with(|checks| checks.set(0));
     TERMINAL_READY.with(|ready| ready.set(false));
+    TERMINAL_BODY_BUILT.with(|built| built.set(false));
     TERMINAL_SEED.with(|s| {
         *s.borrow_mut() = Some(TerminalSeed {
             controller: controller.clone(),
@@ -375,8 +406,12 @@ fn mounted_terminal_retains_one_global_modal_through_pending_unknown_and_exact_s
         nsh_core::Size::new(Points(800.0), Points(600.0)),
     );
     core.set_components(nsh_base::registry());
-    core.mount_root(&Root::new::<TerminalFixture>(|| ()));
+    core.mount_root(root);
     let initial = core.commit().unwrap();
+    assert!(
+        TERMINAL_BODY_BUILT.with(|built| built.get()),
+        "the real terminal body must mount after its actions and tab projections"
+    );
     let mut probes = HashMap::new();
     for item in initial.items {
         if let MountItem::ViewProps { id, props } = item

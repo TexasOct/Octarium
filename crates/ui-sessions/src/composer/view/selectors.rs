@@ -513,18 +513,22 @@ fn selector<M: ComposerModel>(
                                     }
                                     if let Some(tooltip) = tooltip {
                                         content = content.tooltip(
-                                            view()
-                                                .p(px(space::SM))
-                                                .rounded(px(style::shape::CONTROL))
-                                                .border(px(dimension::BORDER))
-                                                .border_color(style::color(ColorRole::Border))
-                                                .bg(style::color(ColorRole::Raised))
-                                                .child(
-                                                    text(SharedString::from(tooltip))
-                                                        .modern_type(typography::UI)
-                                                        .text_color(style::color(ColorRole::Text)),
-                                                )
-                                                .into_element(),
+                                            octarium_ui_theme::occlusion::TooltipContent(
+                                                view()
+                                                    .p(px(space::SM))
+                                                    .rounded(px(style::shape::CONTROL))
+                                                    .border(px(dimension::BORDER))
+                                                    .border_color(style::color(ColorRole::Border))
+                                                    .bg(style::color(ColorRole::Raised))
+                                                    .child(
+                                                        text(SharedString::from(tooltip))
+                                                            .modern_type(typography::UI)
+                                                            .text_color(style::color(
+                                                                ColorRole::Text,
+                                                            )),
+                                                    )
+                                                    .into_element(),
+                                            ),
                                         );
                                     }
                                     let original_source = source.clone();

@@ -169,7 +169,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .w_full()
                 .h(move || px(textarea.get()))
                 .pt(px(dimension::COMPOSER_NATIVE_TOP))
-                .child(
+                .child(octarium_ui_theme::native::present(
                     native(macos::NAME)
                         .prop("occluded", move || {
                             serde_json::json!(occlusion.is_some_and(|o| o.blocked()))
@@ -228,11 +228,18 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                             {
                                 events.completion_key(&event);
                             }
-                        })
+                        }),
+                    view()
                         .w_full()
                         .flex_none()
                         .h(move || px(native_textarea_height(textarea.get()))),
-                ),
+                    move |native| {
+                        native
+                            .w_full()
+                            .flex_none()
+                            .h(move || px(native_textarea_height(textarea.get())))
+                    },
+                )),
         )
         .child(
             view()

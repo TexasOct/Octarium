@@ -114,7 +114,7 @@ pub(super) fn tray<M: ComposerModel>(state: Composer<M>, copy: Translations) -> 
                     });
                     view().flex_none().relative().w(px(dimension::COMPOSER_ATTACHMENT_TILE)).h(px(dimension::COMPOSER_ATTACHMENT_TILE))
                         .test_id("composer-attachment-tile")
-                        .tooltip(text(move || metadata.get()).modern_type(typography::SECONDARY).into_element())
+                        .tooltip(octarium_ui_theme::occlusion::TooltipContent(text(move || metadata.get()).modern_type(typography::SECONDARY).into_element()))
                         .child(nsh_base::button().element_ref(&trigger).w_full().h_full().rounded(px(style::shape::INPUT))
                             .bg(style::color(ColorRole::Inset))
                             .focus(|s| s.outline(px(dimension::FOCUS_RING)).outline_color(style::color(ColorRole::Focus)))
@@ -218,6 +218,7 @@ fn preview(
         })
         .child(
             view()
+                .element_ref(&octarium_ui_theme::occlusion::region(|| true))
                 .flex_col()
                 .min_w(px(0.0))
                 .flex_1()

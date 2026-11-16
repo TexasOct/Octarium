@@ -302,9 +302,18 @@ pub fn icon_action(name: &str) -> nsh_base::ButtonElement {
 /// Keep ordinary draft synchronization from flashing an otherwise available
 /// command. The caller still supplies real disabled/AX semantics and rechecks
 /// authority on activation; this only overrides the disabled variant's ink.
-pub fn icon_action_with_availability(name: &str, unavailable: Memo<bool>) -> nsh_base::ButtonElement {
+pub fn icon_action_with_availability(
+    name: &str,
+    unavailable: Memo<bool>,
+) -> nsh_base::ButtonElement {
     let disabled_opacity = disabled_opacity();
-    let opacity = computed(move || if unavailable.get() { disabled_opacity() } else { 1.0 });
+    let opacity = computed(move || {
+        if unavailable.get() {
+            disabled_opacity()
+        } else {
+            1.0
+        }
+    });
     // Base and disabled resolve from the same effective appearance. Updating a
     // reactive disabled variant alone races the native disabled-state restyle.
     icon_action(name)
@@ -683,15 +692,36 @@ pub fn send_action() -> nsh_base::ButtonElement {
 /// No hover/pressed feedback or command authority is granted by this skin.
 pub fn send_action_with_availability(unavailable: Memo<bool>) -> nsh_base::ButtonElement {
     let disabled_opacity = disabled_opacity();
-    let opacity = computed(move || if unavailable.get() { disabled_opacity() } else { 1.0 });
-    let background = move || color(if unavailable.get() { ColorRole::Hover } else { ColorRole::Accent });
-    let foreground = move || color(if unavailable.get() { ColorRole::Muted } else { ColorRole::OnAccent });
+    let opacity = computed(move || {
+        if unavailable.get() {
+            disabled_opacity()
+        } else {
+            1.0
+        }
+    });
+    let background = move || {
+        color(if unavailable.get() {
+            ColorRole::Hover
+        } else {
+            ColorRole::Accent
+        })
+    };
+    let foreground = move || {
+        color(if unavailable.get() {
+            ColorRole::Muted
+        } else {
+            ColorRole::OnAccent
+        })
+    };
     send_action()
         .bg(background)
         .text_color(foreground)
         .opacity(move || opacity.get())
         .disabled_style(|style| {
-            style.bg(background).text_color(foreground).opacity(move || opacity.get())
+            style
+                .bg(background)
+                .text_color(foreground)
+                .opacity(move || opacity.get())
         })
 }
 

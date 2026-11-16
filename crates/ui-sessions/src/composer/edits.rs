@@ -86,7 +86,9 @@ pub fn pending_text(
 /// This includes mailbox contention, but excludes completion's pinned one-shot.
 pub fn ordinary_edits_pending(edits: &[LocalEdit], source: &Source) -> bool {
     !edits.is_empty()
-        && edits.iter().all(|edit| !edit.pinned_completion && &edit.source == source)
+        && edits
+            .iter()
+            .all(|edit| !edit.pinned_completion && &edit.source == source)
 }
 
 /// Submit just the FIFO head. A version is admission, never application proof.

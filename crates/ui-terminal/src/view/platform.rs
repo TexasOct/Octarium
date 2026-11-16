@@ -92,6 +92,7 @@ struct State {
     frame: RefCell<Option<Arc<Frame>>>,
     facts: RefCell<Option<FrameFacts>>,
     display_active: Value<bool>,
+    focus_blocked: Value<bool>,
     notice: Value<Option<super::mailbox::Notice>>,
     memory: Option<Arc<std::sync::Mutex<crate::memory::DisplayMemory>>>,
     sequence: Value<u64>,
@@ -249,6 +250,8 @@ define_class!(
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_focus(&self) -> bool {
             !self.ivars().retired.get()
+                && self.ivars().display_active.get()
+
         }
         #[unsafe(method(updateTrackingAreas))]
         fn update_tracking(&self) {
@@ -435,6 +438,9 @@ impl Grid {
     }
 
     fn focus(&self) {
+        if self.ivars().retired.get() || !self.ivars().display_active.get() {
+            return;
+        }
         if let Some(window) = self.window() {
             window.makeFirstResponder(Some(self));
         }
@@ -1044,6 +1050,7 @@ impl Terminal {
             frame: RefCell::new(None),
             facts: RefCell::new(None),
             display_active: Value::new(true),
+            focus_blocked: Value::new(false),
             notice: Value::new(None),
             memory: crate::memory::register_display(true),
             sequence: Value::new(0),
@@ -1076,6 +1083,9 @@ impl NativeComponent for Terminal {
             return;
         }
         if name == "restoreFocus" {
+            if self.grid.ivars().focus_blocked.get() {
+                return;
+            }
             self.grid.focus();
         }
         let focused = self
@@ -1096,9 +1106,19 @@ impl NativeComponent for Terminal {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
+        if name == "focusBlocked" {
+            self.grid
+                .ivars()
+                .focus_blocked
+                .set(value.and_then(serde_json::Value::as_bool).unwrap_or(false));
+            // Native composition owns pointer coverage. Keep uncovered cells
+            // interactive; only stale programmatic focus is inhibited.
+            return;
+        }
         if name == "displayActive" {
             let active = value.and_then(serde_json::Value::as_bool).unwrap_or(true);
             self.grid.ivars().display_active.set(active);
+            self.grid.setHidden(!active);
             if let Some(memory) = &self.grid.ivars().memory {
                 let mut stats = octarium_sync::PoisonExt::lock_or_recover(&**memory);
                 stats.active = active;

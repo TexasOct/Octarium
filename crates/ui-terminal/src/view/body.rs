@@ -688,7 +688,7 @@ pub fn terminal_body(
             let alive = observed.alive.clone();
             let controller = leaf.controller.clone();
             let grid = native(COMPONENT)
-                .prop("occluded", move || {
+                .prop("focusBlocked", move || {
                     serde_json::json!(occlusion.is_some_and(|o| o.blocked()))
                 })
                 .element_ref(&native_ref)
@@ -765,11 +765,11 @@ pub fn terminal_body(
                 }),
                 None => grid,
             };
-            grid.flex_1()
-                .w_full()
-                .min_w(px(0.0))
-                .min_h(px(0.0))
-                .into_element()
+            octarium_ui_theme::native::present(
+                grid,
+                view().flex_1().w_full().min_w(px(0.0)).min_h(px(0.0)),
+                |grid| grid.flex_1().w_full().min_w(px(0.0)).min_h(px(0.0)),
+            )
         }
         None => view().into_element(),
     };

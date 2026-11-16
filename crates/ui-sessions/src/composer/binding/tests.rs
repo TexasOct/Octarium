@@ -107,10 +107,16 @@ fn external_rollback_to_original_bytes_still_requires_native_adoption() {
     assert_ne!(rollback.request.request_id, original.request.request_id);
     assert_eq!(rollback.request.text, "draft");
     assert!(!binding.ready(&rollback.source));
-    assert_eq!(binding.receive(&event(&rollback)).adopted, Some(rollback.clone()));
+    assert_eq!(
+        binding.receive(&event(&rollback)).adopted,
+        Some(rollback.clone())
+    );
     let request = binding.output.request_id;
     binding.propose(rollback, false).unwrap();
-    assert_eq!(binding.output.request_id, request, "unchanged adopted text remains quiescent");
+    assert_eq!(
+        binding.output.request_id, request,
+        "unchanged adopted text remains quiescent"
+    );
 }
 
 #[test]
@@ -121,18 +127,28 @@ fn acknowledged_native_typing_does_not_require_reapplying_the_same_text() {
         changed.kind = EventKind::Changed;
         changed.current.text = text.into();
         let end = text.encode_utf16().count();
-        changed.current.selection = Selection { anchor: end, head: end };
+        changed.current.selection = Selection {
+            anchor: end,
+            head: end,
+        };
         assert!(binding.receive(&changed).edit.is_some());
         let mut next = original.clone();
         next.request.text = text.into();
         binding.propose(next, false).unwrap();
-        assert_eq!(binding.proposal(), Some(original.clone()), "the editor already witnessed this same-owner text");
+        assert_eq!(
+            binding.proposal(),
+            Some(original.clone()),
+            "the editor already witnessed this same-owner text"
+        );
         assert!(binding.ready(&original.source));
     }
     let mut replacement = original.clone();
     replacement.request.text = "remote replacement".into();
     binding.propose(replacement, false).unwrap();
-    assert_ne!(binding.proposal().unwrap().request.request_id, original.request.request_id);
+    assert_ne!(
+        binding.proposal().unwrap().request.request_id,
+        original.request.request_id
+    );
     assert!(!binding.ready(&original.source));
 }
 

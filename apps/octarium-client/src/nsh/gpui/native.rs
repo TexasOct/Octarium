@@ -14,6 +14,7 @@ use nsh_platform_macos::{
     objc2_foundation::{NSPoint, NSRect, NSSize},
 };
 
+mod coverage;
 mod edit;
 mod keyboard;
 pub(super) mod lifecycle;
@@ -25,9 +26,14 @@ pub(super) struct Host {
     surface: Option<Surface>,
     scale: f32,
     keyboard: Option<keyboard::Keyboard>,
-    occluded: bool,
+    focus_blocked: bool,
     placed: bool,
     placement: placement::Placement,
+    coverage: Option<coverage::Coverage>,
+    managed: bool,
+    managed_bounds: Option<Bounds<Pixels>>,
+    anchor: Option<Bounds<Pixels>>,
+    context: Option<nsh_platform_gpui::ComponentContext>,
 }
 
 struct Surface {
@@ -44,10 +50,20 @@ impl Host {
             surface: None,
             scale: 1.0,
             keyboard: None,
-            occluded: false,
+            focus_blocked: false,
             placed: false,
             placement: placement::Placement::default(),
+            coverage: None,
+            managed: false,
+            managed_bounds: None,
+            anchor: None,
+            context: None,
         }
+    }
+
+    pub(super) fn with_context(mut self, context: nsh_platform_gpui::ComponentContext) -> Self {
+        self.context = Some(context);
+        self
     }
 
     fn mount(&mut self, window: &Window, cx: &App) {
@@ -77,15 +93,84 @@ impl Host {
         let parent =
             unsafe { Retained::retain(address as *mut NSView) }.expect("retained native surface");
         let view = self.host.view();
-        view.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
-        );
+        // Placement sizes both the attachment and its input view explicitly.
+        // AppKit autoresizing would apply a later composition-frame delta a
+        // second time, after the input view already received its target size.
+        view.setAutoresizingMask(NSAutoresizingMaskOptions(0));
         view.setFrame(parent.bounds());
         parent.addSubview(&view);
         self.keyboard = Some(keyboard::Keyboard::new(view));
+        self.coverage = Some(coverage::Coverage::new(parent));
         platform.set_visible(false).expect("hide unplaced host");
         self.surface = Some(owned);
+    }
+
+    fn place_managed(&mut self) {
+        // Backend placement supplies the endpoint's real window-space origin
+        // and hidden-ancestor state. Measurement supplies only its slot's size.
+        let bounds = self
+            .anchor
+            .zip(self.managed_bounds)
+            .map(|(anchor, slot)| Bounds::new(anchor.origin, slot.size));
+        self.place(bounds);
+    }
+
+    fn place(&mut self, bounds: Option<Bounds<Pixels>>) {
+        self.placed =
+            bounds.is_some_and(|b| f32::from(b.size.width) > 0.0 && f32::from(b.size.height) > 0.0);
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let platform = surface.surface.platform_surface().expect("native surface");
+        let Some(bounds) =
+            bounds.filter(|b| f32::from(b.size.width) > 0.0 && f32::from(b.size.height) > 0.0)
+        else {
+            if self.placement.visibility_changed(false) {
+                platform
+                    .set_visible(false)
+                    .expect("hide parked native host");
+            }
+            return;
+        };
+        let size = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
+        if self.managed {
+            self.coverage
+                .as_ref()
+                .expect("mounted native coverage")
+                .set_visual_size(size);
+        }
+        if self
+            .placement
+            .bounds_changed(bounds.to_device_pixels(self.scale))
+        {
+            // NSH's ordinary slot owns GPUI hitboxes. Register only the native
+            // anchor, not a full rectangular barrier above menus and dialogs.
+            // Coverage expands the actual AppKit frame without changing GPUI's
+            // cached input bounds or the native press/capture identity.
+            let input = if self.managed {
+                Bounds::new(
+                    bounds.origin,
+                    nsh_platform_gpui::gpui::size(
+                        nsh_platform_gpui::gpui::px(0.),
+                        nsh_platform_gpui::gpui::px(0.),
+                    ),
+                )
+            } else {
+                bounds
+            };
+            platform
+                .set_bounds(input.to_device_pixels(self.scale))
+                .expect("position native host");
+        }
+        if self.placement.size_changed(size) {
+            self.host.view().setFrame(NSRect::new(
+                NSPoint::new(0., 0.),
+                NSSize::new(f64::from(size[0]), f64::from(size[1])),
+            ));
+        }
+        if self.placement.visibility_changed(true) {
+            platform.set_visible(true).expect("show placed native host");
+        }
     }
 }
 
@@ -95,43 +180,42 @@ impl NativeComponent for Host {
         // NSH may rebuild menus when chrome changes. Native prepaint follows
         // chrome rendering, so repair the current items, never a stale snapshot.
         edit::install();
+        if self.managed && self.placed
+            && let (Some(coverage), Some(anchor)) = (&self.coverage, self.anchor)
+        {
+            // Native regions exclude NSH hover handling without consuming or
+            // replaying original AppKit mouse events.
+            for r in coverage.input_rects() {
+                window.insert_hitbox(
+                    Bounds::new(
+                        anchor.origin + nsh_platform_gpui::gpui::point(
+                            nsh_platform_gpui::gpui::px(r[0]),
+                            nsh_platform_gpui::gpui::px(r[1]),
+                        ),
+                        nsh_platform_gpui::gpui::size(
+                            nsh_platform_gpui::gpui::px(r[2]),
+                            nsh_platform_gpui::gpui::px(r[3]),
+                        ),
+                    ),
+                    nsh_platform_gpui::gpui::HitboxBehavior::BlockMouse,
+                );
+            }
+        }
         None
     }
 
     fn placed(&mut self, bounds: Option<Bounds<Pixels>>) {
-        self.placed =
-            bounds.is_some_and(|b| f32::from(b.size.width) > 0.0 && f32::from(b.size.height) > 0.0);
-        let Some(surface) = &self.surface else {
-            return;
-        };
-        let platform = surface.surface.platform_surface().expect("native surface");
-        let Some(bounds) = bounds.filter(|bounds| {
-            f32::from(bounds.size.width) > 0.0 && f32::from(bounds.size.height) > 0.0
-        }) else {
-            if self.placement.visibility_changed(false) {
-                platform
-                    .set_visible(false)
-                    .expect("hide parked native host");
-            }
-            return;
-        };
-        let device_bounds = bounds.to_device_pixels(self.scale);
-        if self.placement.bounds_changed(device_bounds) {
-            platform
-                .set_bounds(device_bounds)
-                .expect("position native host");
+        let changed = self.anchor != bounds;
+        self.anchor = bounds;
+        if self.managed {
+            self.place_managed();
+        } else {
+            self.place(bounds);
         }
-        let size = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
-        if self.placement.size_changed(size) {
-            self.host.view().setFrame(NSRect::new(
-                NSPoint::new(0.0, 0.0),
-                NSSize::new(f64::from(size[0]), f64::from(size[1])),
-            ));
-        }
-        if self.placement.visibility_changed(!self.occluded) {
-            platform
-                .set_visible(!self.occluded)
-                .expect("show unoccluded native host");
+        // Placement follows native prepaint. One new frame brings exclusion
+        // hitboxes to the new anchor, including a newly mounted/visible host.
+        if changed && self.managed && let Some(context) = &self.context {
+            context.redraw();
         }
     }
 
@@ -143,22 +227,53 @@ impl NativeComponent for Host {
         cx: &mut App,
     ) {
         self.mount(window, cx);
-        if name == "occluded" {
-            self.occluded = value.and_then(serde_json::Value::as_bool).unwrap_or(false);
-            let visible = self.placed && !self.occluded;
-            if let Some(surface) = &self.surface
-                && self.placement.visibility_changed(visible)
-            {
-                surface
-                    .surface
-                    .platform_surface()
-                    .expect("native surface")
-                    .set_visible(visible)
-                    .expect("update native occlusion");
+        if name == "gpuiLayout" {
+            self.managed = true;
+            let clips = value
+                .and_then(|v| v.get("clips"))
+                .and_then(|v| serde_json::from_value::<Vec<[f32; 5]>>(v.clone()).ok())
+                .filter(|clips| {
+                    clips.iter().all(|r| {
+                        r.iter().all(|v| v.is_finite()) && r[2] >= 0. && r[3] >= 0. && r[4] >= 0.
+                    })
+                });
+            self.managed_bounds = value
+                .and_then(|v| v.get("bounds"))
+                .and_then(|v| serde_json::from_value::<[f32; 4]>(v.clone()).ok())
+                .filter(|b| clips.is_some() && b.iter().all(|v| v.is_finite()))
+                .map(|b| {
+                    Bounds::new(
+                        nsh_platform_gpui::gpui::point(
+                            nsh_platform_gpui::gpui::px(b[0]),
+                            nsh_platform_gpui::gpui::px(b[1]),
+                        ),
+                        nsh_platform_gpui::gpui::size(
+                            nsh_platform_gpui::gpui::px(b[2]),
+                            nsh_platform_gpui::gpui::px(b[3]),
+                        ),
+                    )
+                });
+            self.place_managed();
+            let holes = value
+                .and_then(|v| v.get("holes"))
+                .and_then(|v| serde_json::from_value::<Vec<[f32; 4]>>(v.clone()).ok())
+                .unwrap_or_default();
+            if let (Some(coverage), Some(bounds)) = (&self.coverage, self.managed_bounds) {
+                coverage.update(
+                    [f32::from(bounds.size.width), f32::from(bounds.size.height)],
+                    &holes,
+                    clips.as_deref().unwrap_or_default(),
+                    value.and_then(|v| v.get("inputBlocked")).and_then(serde_json::Value::as_bool).unwrap_or(false),
+                );
             }
-        } else {
-            self.host.set_prop(name, value);
+            return;
         }
+        if name == "focusBlocked" || name == "occluded" {
+            self.focus_blocked = value.and_then(serde_json::Value::as_bool).unwrap_or(false);
+        }
+        // Overlay composition owns coverage. A focus lease only rejects stale
+        // programmatic focus; it never hides the whole native attachment.
+        self.host.set_prop(name, value);
     }
 
     fn command(&mut self, name: &str, args: &serde_json::Value, window: &mut Window, cx: &mut App) {
@@ -166,7 +281,7 @@ impl NativeComponent for Host {
         self.mount(window, cx);
         // A late queued focus request must not steal focus from a popup or
         // resurrect a parked pane. Other protocol commands retain their custody.
-        if name == "restoreFocus" && (!self.placed || self.occluded) {
+        if name == "restoreFocus" && (!self.placed || self.focus_blocked) {
             return;
         }
         self.host.command(name, args);

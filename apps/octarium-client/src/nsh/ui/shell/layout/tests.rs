@@ -33,6 +33,77 @@ fn fixture(width: f32) -> (crate::nsh::ui::shell::layout::ViewState, Layout) {
     (state, layout)
 }
 
+#[component]
+fn OverlayCustody() -> impl IntoElement {
+    use nsh_core::prelude::*;
+    let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
+    let other = octarium_ui_theme::occlusion::Lease::new();
+    let (state, layout) = fixture(500.0);
+    let navigation = layout.clone();
+    let navigation_state = state.clone();
+    let tools = layout.clone();
+    let tools_state = state.clone();
+    let dismiss = layout.clone();
+    let other_open = other.clone();
+    view()
+        .optional_label(move || Some(format!("blocked:{}", occlusion.blocked()).into()))
+        .child(
+            nsh_base::button()
+                .accessibility_label("Navigation")
+                .on_press(move || navigation.toggle_navigation(&navigation_state)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Tools")
+                .on_press(move || tools.show_auxiliary(&tools_state, AuxiliaryPage::Git)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Dismiss")
+                .on_press(move || dismiss.dismiss_overlay(&state)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Wide")
+                .on_press(move || layout.size.set((1600.0, 900.0))),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Other open")
+                .on_press(move || other_open.set(true)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Other close")
+                .on_press(move || other.set(false)),
+        )
+}
+
+#[test]
+fn narrow_drawers_occlude_native_hosts_until_dismissed_or_docked() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    let mut app = MenuHarness::new(&Root::new::<OverlayCustody>(|| ()), 500.0, 900.0);
+    assert!(app.labels.contains_key("blocked:false"));
+    app.press("Navigation");
+    assert!(app.labels.contains_key("blocked:true"));
+    app.press("Tools");
+    assert!(app.labels.contains_key("blocked:true"));
+    app.press("Dismiss");
+    assert!(app.labels.contains_key("blocked:false"));
+    app.press("Tools");
+    app.press("Other open");
+    app.press("Wide");
+    assert!(
+        app.labels.contains_key("blocked:true"),
+        "another overlay retains its own lease"
+    );
+    app.press("Other close");
+    assert!(
+        app.labels.contains_key("blocked:false"),
+        "docked tools must not hide the terminal"
+    );
+}
+
 #[test]
 fn editable_escape_is_present_only_for_one_dismissible_layer_and_clear_pins() {
     assert!(escape_admitted(false, false, false, false, true));

@@ -1,0 +1,132 @@
+//! GPUI-only geometry adapter. Ordinary NSH layout carries the native slot;
+//! its zero-area native endpoint carries props/events without a BlockMouse box.
+use std::{collections::BTreeMap, rc::Rc, time::Duration};
+
+use nsh_core::prelude::*;
+use octarium_ui_theme::{
+    native::{ClipScope, Presentation},
+    occlusion::CoverageObserver,
+};
+
+#[derive(Clone, Default)]
+pub(super) struct Clips(pub(super) Vec<Memo<Option<[f32; 5]>>>);
+
+/// Clip context is construction-local, not a new lifetime for retained bodies.
+/// Restore it on unwind too, so sibling slots never inherit each other's clips.
+pub(in crate::nsh) struct RestoreClips(Clips);
+impl Drop for RestoreClips {
+    fn drop(&mut self) {
+        provide_context(self.0.clone());
+    }
+}
+
+/// Deferred Dock rows must capture clipping before leaving the construction
+/// scope, then enter it under their own retained owner (never a wrapper owner).
+#[derive(Clone)]
+pub(in crate::nsh) struct CapturedClips(Clips);
+impl CapturedClips {
+    pub(in crate::nsh) fn enter(&self) -> RestoreClips {
+        let restore = RestoreClips(use_context::<Clips>().unwrap_or_default());
+        provide_context(self.0.clone());
+        restore
+    }
+}
+pub(in crate::nsh) fn capture_clips() -> Option<CapturedClips> {
+    use_context::<Presentation>().map(|_| CapturedClips(use_context::<Clips>().unwrap_or_default()))
+}
+
+fn measured(element: ElementRef) -> Signal<Option<[f32; 4]>> {
+    let bounds = signal(None::<[f32; 4]>);
+    spawn(async move {
+        loop {
+            let next = element.measure().await.map(|m| {
+                [
+                    m.page.x.0,
+                    m.page.y.0,
+                    m.frame.size.width.0,
+                    m.frame.size.height.0,
+                ]
+            });
+            if bounds.get() != next {
+                bounds.set(next);
+            }
+            timer(Duration::from_millis(16)).await;
+        }
+    });
+    bounds
+}
+
+pub(in crate::nsh) fn install() {
+    let covers = signal(BTreeMap::<usize, Option<[f32; 4]>>::new());
+    provide_context(CoverageObserver(Rc::new(move |id, region| {
+        untracked(|| {
+            if let Some(mut current) = covers.try_get() {
+                match region {
+                    Some(region) => {
+                        current.insert(id, region);
+                    }
+                    None => {
+                        current.remove(&id);
+                    }
+                }
+                covers.try_set(current);
+            }
+        });
+    })));
+    provide_context(ClipScope(Rc::new(|element, radius, child| {
+        let inherited = use_context::<Clips>().unwrap_or_default();
+        let bounds = measured(element);
+        let clip = computed(move || bounds.get().map(|b| [b[0], b[1], b[2], b[3], radius()]));
+        let mut clips = inherited.clone();
+        clips.0.push(clip);
+        let _restore = RestoreClips(inherited);
+        provide_context(clips);
+        // Actions, tab metadata and body must share the retained row's owner.
+        // A logical `when`, even permanently true, would create a child owner.
+        child()
+    })));
+    provide_context(Presentation(Rc::new(move |native, slot| {
+        let element = element_ref();
+        // Measurements resolve after commit; at most one query per owner is outstanding.
+        let bounds = measured(element);
+        let clips = use_context::<Clips>().unwrap_or_default();
+        slot.element_ref(&element)
+            .child(
+                native
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .w(px(0.))
+                    .h(px(0.))
+                    .prop("gpuiLayout", move || {
+                        let bounds = bounds.get();
+                        let holes = bounds
+                            .map(|b| {
+                                covers.with(|covers| {
+                                    covers
+                                        .values()
+                                        .filter_map(|r| r.as_ref())
+                                        .map(|r| [r[0] - b[0], r[1] - b[1], r[2], r[3]])
+                                        .collect::<Vec<_>>()
+                                })
+                            })
+                            .unwrap_or_default();
+                        // A modal blocks background input, not all background
+                        // pixels. Only measured cards cut holes in native paint.
+                        let input_blocked = covers.with(|covers| covers.values().any(Option::is_none));
+                        let clips = bounds.and_then(|b| {
+                            clips
+                                .0
+                                .iter()
+                                .map(|clip| {
+                                    clip.get()
+                                        .map(|r| [r[0] - b[0], r[1] - b[1], r[2], r[3], r[4]])
+                                })
+                                .collect::<Option<Vec<_>>>()
+                        });
+                        serde_json::json!({"bounds": bounds, "holes": holes, "clips": clips, "inputBlocked": input_blocked})
+                    }),
+            )
+            .into_element()
+    })));
+}

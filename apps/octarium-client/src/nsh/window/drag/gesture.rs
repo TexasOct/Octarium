@@ -463,6 +463,7 @@ pub(crate) fn overlay(
             move || preview.get().is_some(),
             move || {
                 view()
+                    .element_ref(&octarium_ui_theme::occlusion::region(|| true))
                     .absolute()
                     .left(move || px(preview.get().map_or(0.0, |p| p.rect.x)))
                     .top(move || px(preview.get().map_or(0.0, |p| p.rect.y)))

@@ -351,18 +351,18 @@ pub(super) fn run() {
         std::process::exit(1);
     });
     let components = Components::default();
-    components.register("octarium/paste-probe", Rc::new(|_| {
+    components.register("octarium/paste-probe", Rc::new(|context| {
         let mtm = MainThreadMarker::new().unwrap();
         let view = PasteView::alloc(mtm).set_ivars(Cell::new(0));
         let view: Retained<PasteView> = unsafe { msg_send![super(view), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 200.0))] };
         VIEW.with(|slot| *slot.borrow_mut() = Some(view.clone()));
         // Run from AppKit's event loop, outside GPUI's mutable App borrow.
         unsafe { let _: () = msg_send![&*view, performSelector: sel!(runProbe:), withObject: Option::<&AnyObject>::None, afterDelay: 1.0f64]; }
-        Box::new(super::native::Host::new(Box::new(Spy(view))))
+        Box::new(super::native::Host::new(Box::new(Spy(view))).with_context(context))
     }));
     components.register(
         "octarium/composer-probe",
-        Rc::new(|_| {
+        Rc::new(|context| {
             let mut host = macos::native_host(|name, value| {
                 EVENTS.with(|events| events.borrow_mut().push((name.into(), value)))
             });
@@ -372,7 +372,7 @@ pub(super) fn run() {
             let view: Retained<NSTextView> = unsafe { msg_send![scroll, documentView] };
             COMPOSER.with(|slot| *slot.borrow_mut() = Some(view));
             host.set_prop("proposal", Some(&serde_json::to_value(proposal()).unwrap()));
-            Box::new(super::native::Host::new(host))
+            Box::new(super::native::Host::new(host).with_context(context))
         }),
     );
     let _ = nsh_platform_gpui::run_app(

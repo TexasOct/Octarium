@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn paste_encoding_matches_newline_rules_without_intermediate_text_buffers() {
+    for text in ["", "\r\r\n\n\r", "中文🙂\r\nline\n終\r", "\x1b[201~\0"] {
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        assert_eq!(
+            encode_paste(TermMode::empty(), text),
+            normalized.replace('\n', "\r").into_bytes()
+        );
+        assert_eq!(
+            encode_paste(TermMode::BRACKETED_PASTE, text),
+            format!("\x1b[200~{normalized}\x1b[201~").into_bytes()
+        );
+    }
+    let text = "输入🙂\r\n".repeat(64 << 10);
+    for mode in [TermMode::empty(), TermMode::BRACKETED_PASTE] {
+        let encoded = encode_paste(mode, &text);
+        assert!(
+            encoded.capacity() <= text.len() + 12,
+            "one bounded transport buffer"
+        );
+        assert!(std::str::from_utf8(&encoded).is_ok());
+    }
+}
+
+#[test]
 fn terminal_control_keys_are_not_application_actions() {
     let control = Modifiers::new(false, false, true, false);
     let shift = Modifiers::new(true, false, false, false);

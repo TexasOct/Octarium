@@ -667,10 +667,13 @@ fn release_reserve(mtm: MainThreadMarker, fail_io: bool, with_windows: bool) {
     if let Some(windows) = &windows {
         windows.away_and_back();
     }
-    // These are actual responder calls. One original IO is blocked; ordinary
-    // input must reject nonblocking, while retaining a slot for the real release.
-    for _ in 0..96 {
-        f.mouse(NSEventType::MouseMoved, 24., 24., none);
+    // These are actual responder calls. Alternate distinct cells so exact
+    // motion deduplication cannot conceal saturation. One original IO is
+    // blocked; ordinary input must reject nonblocking while retaining a slot
+    // for the real release.
+    for motion in 0..96 {
+        let x = if motion % 2 == 0 { 24. } else { 48. };
+        f.mouse(NSEventType::MouseMoved, x, 24., none);
     }
     f.mouse(NSEventType::LeftMouseUp, 24., 24., none);
     f.pump();
@@ -797,11 +800,9 @@ fn release_reserve(mtm: MainThreadMarker, fail_io: bool, with_windows: bool) {
 
 // A bounded classifier for the screenshot's ordinary-admission error. The
 // synthetic lane is blocked deliberately; no assumptions about real IPC delay.
-// Explicit characterization scenario, not the default repair regression suite.
-// It records known ordinary-admission and stale-presentation behavior; it must
-// change when that separately scoped behavior is repaired. Capacity variants
-// were measured with temporary source edits, not runtime production settings.
-fn queue_pressure(mtm: MainThreadMarker, burst: usize, ordinary_limit: usize) {
+// Real native event bursts exercise admission behind a blocked original write.
+// Identical queued motion samples coalesce; keys remain ordered and are not lost.
+fn queue_pressure(mtm: MainThreadMarker, burst: usize) {
     let mut f = Fixture::new();
     let _windows = Windows::new(&f.grid, mtm);
     f.ready();
@@ -813,8 +814,8 @@ fn queue_pressure(mtm: MainThreadMarker, burst: usize, ordinary_limit: usize) {
     f.until(|f| f.lane.gate.lock().unwrap().1);
     let start = f.history.len();
     for _ in 0..burst {
-        // The exact same cell and flags: coordinates contain no new information,
-        // but the current implementation admits one operation per fresh event.
+        // Native delivery is unchanged; the host merges only identical samples
+        // still queued behind the blocked original operation.
         f.mouse(NSEventType::MouseMoved, 24., 24., none);
     }
     f.pump();
@@ -831,16 +832,15 @@ fn queue_pressure(mtm: MainThreadMarker, burst: usize, ordinary_limit: usize) {
     }
     let refusals = f.probe.lock().unwrap().admission_refusals;
     assert_eq!(
-        refusals > 0,
-        burst >= ordinary_limit,
-        "ordinary queue-full diagnostic (the final text commit also needs a slot)"
+        refusals, 0,
+        "redundant motion must not starve a following key"
     );
     assert!(
         f.probe.lock().unwrap().failure.is_none(),
         "not an IO failure token"
     );
     f.lane.unblock();
-    let expected = 2 + burst.min(ordinary_limit) + usize::from(burst < ordinary_limit);
+    let expected = 4; // down, original blocked drag, merged motion, fresh key
     f.until(|f| f.lane.writes.lock().unwrap().len() >= expected);
     let reached = f
         .lane
@@ -849,10 +849,9 @@ fn queue_pressure(mtm: MainThreadMarker, burst: usize, ordinary_limit: usize) {
         .unwrap()
         .iter()
         .any(|w| w == b"new key while queue waits");
-    assert_eq!(
+    assert!(
         reached,
-        burst < ordinary_limit,
-        "rejected keys must not be replayed"
+        "fresh key follows the merged motion without replay"
     );
     f.mouse(NSEventType::LeftMouseUp, 24., 24., none);
     f.until(|f| {
@@ -884,7 +883,7 @@ fn queue_pressure(mtm: MainThreadMarker, burst: usize, ordinary_limit: usize) {
         "recovered admission must clear the old queue-full notice without replay"
     );
     println!(
-        "queue-pressure: ordinary_limit={ordinary_limit}, burst={burst}, same_cell_native_motions={motions}, queue_full_render_evaluations={refusals}, key_during_wait_reached={reached}, key_after_drain_reached=true, old_error_text_after_drain={retained_error}"
+        "queue-pressure: burst={burst}, same_cell_native_motions={motions}, queue_full_render_evaluations={refusals}, key_during_wait_reached={reached}, key_after_drain_reached=true, old_error_text_after_drain={retained_error}"
     );
 }
 
@@ -1147,6 +1146,63 @@ fn hidden_memory() {
     );
 }
 
+fn occlusion(mtm: MainThreadMarker) {
+    let mut f = Fixture::new();
+    f.ready();
+    let windows = Windows::new(&f.grid, mtm);
+    let generation = f.controller.generation();
+    let grid = Retained::as_ptr(&f.grid);
+    let point = NSPoint::new(30., 30.);
+    assert!(f.grid.hitTest(point).is_some());
+    f.marked("合成");
+    f.pump();
+    f.host.set_prop("focusBlocked", Some(&Value::Bool(true)));
+    assert!(
+        !f.grid.isHidden(),
+        "a focus guard must not hide an uncovered terminal"
+    );
+    assert!(
+        f.grid.hitTest(point).is_some(),
+        "regional coverage belongs to the GPUI attachment, not the input view"
+    );
+    let marked: bool = unsafe { msg_send![&*f.grid, hasMarkedText] };
+    assert!(marked, "occlusion must not clear marked text");
+    assert!(windows.terminal.makeFirstResponder(None));
+    f.host.command("restoreFocus", &Value::Null);
+    assert!(
+        windows
+            .terminal
+            .firstResponder()
+            .is_none_or(|r| !std::ptr::eq(&*r, (&*f.grid as *const NSView).cast())),
+        "late restore must not steal focus from an overlay"
+    );
+    f.host.set_prop("displayActive", Some(&Value::Bool(true)));
+    assert!(
+        !f.grid.isHidden(),
+        "IME display remains active under a focus guard"
+    );
+    f.host.set_prop("focusBlocked", Some(&Value::Bool(false)));
+    assert!(!f.grid.isHidden());
+    assert!(f.grid.hitTest(point).is_some());
+    assert_eq!(Retained::as_ptr(&f.grid), grid);
+    let marked: bool = unsafe { msg_send![&*f.grid, hasMarkedText] };
+    assert!(marked);
+    f.host.command("restoreFocus", &Value::Null);
+    assert!(
+        windows
+            .terminal
+            .firstResponder()
+            .is_some_and(|r| std::ptr::eq(&*r, (&*f.grid as *const NSView).cast()))
+    );
+    f.committed("after-overlay");
+    f.until(|f| f.lane.writes.lock().unwrap().concat() == b"after-overlay");
+    f.assert_incarnation(generation);
+    drop(windows);
+    println!(
+        "occlusion: late focus blocked without blanket hiding, same mount/PTY and marked text retained"
+    );
+}
+
 pub fn run() {
     let mtm = MainThreadMarker::new().expect("harness=false process main thread");
     // The workspace handoff command forwards this libtest argument to every
@@ -1164,15 +1220,17 @@ pub fn run() {
         None => {
             baseline(mtm);
             navigation(mtm);
+            occlusion(mtm);
             release_reserve(mtm, false, true);
             release_reserve(mtm, true, true);
         }
         Some("queue-pressure") => {
-            queue_pressure(mtm, 32, 63);
-            queue_pressure(mtm, 96, 63);
-            queue_pressure(mtm, 256, 63);
+            queue_pressure(mtm, 32);
+            queue_pressure(mtm, 96);
+            queue_pressure(mtm, 256);
         }
         Some("hidden-memory") => hidden_memory(),
+        Some("occlusion") => occlusion(mtm),
         Some("baseline") => baseline(mtm),
         Some("navigation") => navigation(mtm),
         Some("release-reserve") => release_reserve(mtm, false, false),

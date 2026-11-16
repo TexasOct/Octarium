@@ -187,12 +187,12 @@ pub(super) fn status<M: ComposerModel>(
                                         .into(),
                                 )
                             })
-                            .tooltip(
+                            .tooltip(octarium_ui_theme::occlusion::TooltipContent(
                                 text(move || {
                                     copy.with(|i18n| i18n.borrow_mut().render(&status.get().2))
                                 })
                                 .into_element(),
-                            )
+                            ))
                     },
                 )),
         )
@@ -382,11 +382,11 @@ fn action<M: ComposerModel>(
     let enabled = capture.clone();
     view()
         .flex_none()
-        .tooltip(
+        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
             text(move || tr(copy, label, &[]))
                 .modern_type(typography::SECONDARY)
                 .into_element(),
-        )
+        ))
         .child(
             style::compact_icon_action(match action {
                 QueueItemAction::Edit => "pencil",

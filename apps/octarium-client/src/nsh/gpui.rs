@@ -8,32 +8,43 @@ use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
 mod native;
 #[cfg(test)]
 mod placement_tests;
+pub(super) mod presentation;
+#[cfg(test)]
+mod presentation_tests;
+
+#[nsh_core::prelude::component]
+fn PresentedApp() -> impl nsh_core::prelude::IntoElement {
+    presentation::install();
+    crate::nsh::ui::app::app()
+}
 
 fn components() -> Components {
     let components = Components::default();
     components.register(
         octarium_ui_sessions::composer::macos::NAME,
         Rc::new(|context| {
+            let events = context.clone();
             let host = octarium_ui_sessions::composer::macos::native_host(move |name, value| {
-                context.emit(name, value);
+                events.emit(name, value);
             });
-            Box::new(native::Host::new(host))
+            Box::new(native::Host::new(host).with_context(context))
         }),
     );
     components.register(
         octarium_ui_terminal::view::COMPONENT,
         Rc::new(|context| {
+            let events = context.clone();
             let host = octarium_ui_terminal::view::native_host(move |name, value| {
-                context.emit(name, value);
+                events.emit(name, value);
             });
-            Box::new(native::Host::new(host))
+            Box::new(native::Host::new(host).with_context(context))
         }),
     );
     components
 }
 
 pub(super) fn run() -> ExitCode {
-    let socket =
+    let (socket, registered) =
         match super::launch::parse(std::env::args_os().skip(1), cfg!(feature = "scroll-memory")) {
             Ok(super::launch::Launch::Help) => {
                 println!(

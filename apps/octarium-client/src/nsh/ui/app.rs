@@ -279,39 +279,45 @@ pub fn App() -> impl IntoElement {
                         )
                         .child(workspace_landing(panel_state.clone(), settings_open, copy))
                         .child(
-                            workspace_area(&panel_state, &panel_layout, settings_open)
-                                .child(
-                                    workspace_frame(compact)
-                                        .child({
-                                            workspace_tiles(
-                                                panel_state.clone(),
-                                                panel_layout.clone(),
-                                                native_ui_family,
-                                                file_family,
-                                                terminal_family,
-                                                copy,
-                                                syntax,
-                                            )
-                                        })
-                                        .child(
-                                            workspace_inspector(
-                                                panel_state.clone(),
-                                                panel_layout.clone(),
-                                                copy,
-                                            )
-                                            .child(files(
-                                                panel_state.clone(),
-                                                panel_layout.clone(),
-                                                copy,
-                                            ))
-                                            .child(subagents(
-                                                panel_state.clone(),
-                                                panel_layout.clone(),
-                                                copy,
-                                            ))
-                                            .child(git(panel_state, panel_layout, copy)),
-                                        ),
-                                ),
+                            workspace_area(&panel_state, &panel_layout, settings_open).child({
+                                let syntax = syntax.clone();
+                                workspace_frame_scoped(compact, move || {
+                                    let state = panel_state.clone();
+                                    let layout = panel_layout.clone();
+                                    let syntax = syntax.clone();
+                                    when(
+                                        || true,
+                                        move || {
+                                            vec![
+                                                workspace_tiles(
+                                                    state.clone(),
+                                                    layout.clone(),
+                                                    native_ui_family,
+                                                    file_family,
+                                                    terminal_family,
+                                                    copy,
+                                                    syntax.clone(),
+                                                )
+                                                .into_element(),
+                                                workspace_inspector(
+                                                    state.clone(),
+                                                    layout.clone(),
+                                                    copy,
+                                                )
+                                                .child(files(state.clone(), layout.clone(), copy))
+                                                .child(subagents(
+                                                    state.clone(),
+                                                    layout.clone(),
+                                                    copy,
+                                                ))
+                                                .child(git(state.clone(), layout.clone(), copy))
+                                                .into_element(),
+                                            ]
+                                        },
+                                    )
+                                    .into_element()
+                                })
+                            }),
                         )
                 }),
         )
@@ -381,7 +387,10 @@ fn workspace_area(state: &ViewState, layout: &Layout, settings_open: Signal<bool
     view()
         .relative()
         .flex_row()
-        .style_when(move || settings_open.get() || no_workspace.get(), |s| s.hidden())
+        .style_when(
+            move || settings_open.get() || no_workspace.get(),
+            |s| s.hidden(),
+        )
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
@@ -395,11 +404,10 @@ fn workspace_inspector(
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> View {
     let model = state.model;
-    let opening = computed(move || model.with(|m| {
-        matches!(m.status, crate::nsh::model::Status::OpeningWorkspace)
-    }));
-    inspector::inspector(state, layout, copy)
-        .style_when(move || opening.get(), |s| s.hidden())
+    let opening = computed(move || {
+        model.with(|m| matches!(m.status, crate::nsh::model::Status::OpeningWorkspace))
+    });
+    inspector::inspector(state, layout, copy).style_when(move || opening.get(), |s| s.hidden())
 }
 
 /// One border and unchanged outer radius for the tiles and docked inspector.
@@ -416,6 +424,23 @@ fn workspace_frame(compact: Memo<bool>) -> View {
             move || compact.get(),
             |s| s.rounded(px(0.0)).border(px(0.0)),
         )
+}
+
+fn workspace_frame_scoped(compact: Memo<bool>, child: impl Fn() -> AnyElement + 'static) -> View {
+    let frame = element_ref();
+    workspace_frame(compact)
+        .element_ref(&frame)
+        .child(octarium_ui_theme::native::clip_scope(
+            frame,
+            move || {
+                if compact.get() {
+                    0.0
+                } else {
+                    style::shape::CARD
+                }
+            },
+            child,
+        ))
 }
 
 /// One permanent relative parent; splitting never reparents a native editor.
@@ -511,6 +536,7 @@ fn workspace_tiles(
             let focus_state = host_state.clone();
             let focus_host = host.clone();
             focus.on_focus_in(move || focus_state.focus_host(&focus_host));
+            let clip_state = host_state.clone();
             view()
                 .element_ref(&focus)
                 .absolute()
@@ -525,13 +551,20 @@ fn workspace_tiles(
                     px((rect.get().unwrap_or_default().height - dimension::PANE_HEADER).max(0.0))
                 })
                 .style_when(move || !visible.get(), |s| s.hidden())
-                .child(conversation(
-                    host_state.clone(),
-                    layout,
-                    reading_visible,
-                    Some(host),
-                    ui_family,
-                    copy,
+                .child(octarium_ui_theme::native::clip_scope(
+                    focus,
+                    || 0.0,
+                    move || {
+                        conversation(
+                            clip_state.clone(),
+                            layout.clone(),
+                            reading_visible,
+                            Some(host.clone()),
+                            ui_family,
+                            copy,
+                        )
+                        .into_element()
+                    },
                 ))
                 .into_element()
         },

@@ -18,17 +18,27 @@ impl Occlusion {
     }
 }
 
+/// Optional backend observer. `None` is a genuinely modal/full-window cover;
+/// a rectangle uses root-view, top-left logical coordinates.
+pub type CoverageChange = Option<Option<[f32; 4]>>;
+#[derive(Clone)]
+pub struct CoverageObserver(pub Rc<dyn Fn(usize, CoverageChange)>);
+
 #[derive(Clone)]
 pub struct Lease(Rc<LeaseState>);
 struct LeaseState {
     owner: Option<Occlusion>,
     active: Cell<bool>,
+    observer: Option<CoverageObserver>,
+    region: Cell<Option<[f32; 4]>>,
+    full_window: bool,
 }
 impl LeaseState {
     fn set(&self, active: bool) {
         if self.active.replace(active) == active {
             return;
         }
+        self.publish();
         if let Some(owner) = self.owner {
             // Root-owned signals may already be disposed when a popup's owner
             // cleans up. Never read reactively or panic during late release.
@@ -43,12 +53,45 @@ impl LeaseState {
             });
         }
     }
+    fn publish(&self) {
+        if let Some(observer) = &self.observer {
+            let region = (self.active.get() && (self.full_window || self.region.get().is_some()))
+                .then_some(self.region.get());
+            (observer.0)(self as *const Self as usize, region);
+        }
+    }
 }
 impl Lease {
     pub fn new() -> Self {
+        Self::make(use_context::<CoverageObserver>(), true)
+    }
+    /// A focus guard with no visual coverage (the actual regions are measured separately).
+    pub fn focus_only() -> Self {
+        Self::make(None, false)
+    }
+    /// A visual/input region that must not capture global focus (e.g. a splitter).
+    pub fn coverage_only() -> Self {
+        Self(Rc::new(LeaseState {
+            owner: None,
+            active: Cell::new(false),
+            observer: use_context::<CoverageObserver>(),
+            region: Cell::new(None),
+            full_window: false,
+        }))
+        .with_cleanup()
+    }
+    fn with_cleanup(self) -> Self {
+        let release = self.clone();
+        cleanup(move || release.set(false));
+        self
+    }
+    fn make(observer: Option<CoverageObserver>, full_window: bool) -> Self {
         let lease = Self(Rc::new(LeaseState {
             owner: use_context::<Occlusion>(),
             active: Cell::new(false),
+            observer,
+            region: Cell::new(None),
+            full_window,
         }));
         let cleanup_lease = lease.clone();
         cleanup(move || cleanup_lease.set(false));
@@ -57,15 +100,71 @@ impl Lease {
     pub fn set(&self, active: bool) {
         self.0.set(active);
     }
+    pub fn set_region(&self, region: Option<[f32; 4]>) {
+        if self.0.region.replace(region) != region {
+            self.0.publish();
+        }
+    }
+}
+
+/// Measures only when a backend subscribes. Default hosts retain their existing
+/// focus lease policy and do not create a geometry polling task.
+pub fn region(active: impl Fn() -> bool + 'static) -> ElementRef {
+    let element = element_ref();
+    if use_context::<CoverageObserver>().is_none() {
+        return element;
+    }
+    let lease = Lease::coverage_only();
+    effect({
+        let lease = lease.clone();
+        move || lease.set(active())
+    });
+    spawn(async move {
+        loop {
+            if lease.0.active.get() {
+                let bounds = element.measure().await.map(|m| {
+                    [
+                        m.page.x.0,
+                        m.page.y.0,
+                        m.frame.size.width.0,
+                        m.frame.size.height.0,
+                    ]
+                });
+                // A pending/failed measurement is not a full-window modal.
+                // Keep the last valid region until the owner releases it.
+                if bounds.is_some() {
+                    lease.set_region(bounds);
+                }
+            }
+            timer(std::time::Duration::from_millis(16)).await;
+        }
+    });
+    element
 }
 impl Default for Lease {
     fn default() -> Self {
         Self::new()
     }
 }
-impl Drop for LeaseState {
-    fn drop(&mut self) {
-        self.set(false);
+// Owner cleanup releases live leases. Do not call observers from Drop: an
+// outstanding geometry future can outlive the reactive runtime during shutdown.
+
+/// A stock tooltip whose coverage follows actual show/close events, not its
+/// trigger's mounted lifetime. The default backend keeps its original content.
+pub struct TooltipContent(pub AnyElement);
+impl nsh_core::element::IntoTooltip for TooltipContent {
+    fn apply_tooltip(self, node: &mut nsh_core::element::ElNode) {
+        if use_context::<CoverageObserver>().is_none() {
+            nsh_core::element::IntoTooltip::apply_tooltip(self.0, node);
+            return;
+        }
+        let shown = signal(false);
+        let tooltip = nsh_base::tooltip()
+            .element_ref(&region(move || shown.get()))
+            .on_open(move || shown.set(true))
+            .on_close(move || shown.set(false))
+            .child(self.0);
+        nsh_core::element::IntoTooltip::apply_tooltip(tooltip, node);
     }
 }
 
@@ -73,15 +172,27 @@ impl Drop for LeaseState {
 /// The framework binds this owner before inserting the overlay, retains it
 /// through exit/reopen, and disposes it even when lifecycle Open was canceled.
 pub fn menu() -> nsh_base::MenuElement {
-    nsh_base::menu().child(content_guard())
-}
-fn content_guard() -> impl IntoElement {
-    when(
-        || true,
-        || {
-            modal();
-        },
-    )
+    let lease = Lease::make(use_context::<CoverageObserver>(), false);
+    let positioned = lease.clone();
+    nsh_base::menu()
+        .on_position(move |event: &nsh_base::MenuEvent| {
+            if let nsh_base::MenuEvent::Position(_, bounds, _) = event {
+                positioned.set_region(Some([
+                    bounds.origin.x.0,
+                    bounds.origin.y.0,
+                    bounds.size.width.0,
+                    bounds.size.height.0,
+                ]));
+            }
+        })
+        .child(when(
+            || true,
+            move || {
+                lease.set(true);
+                let release = lease.clone();
+                cleanup(move || release.set(false));
+            },
+        ))
 }
 
 /// Held for the mounted modal owner's complete lifetime.

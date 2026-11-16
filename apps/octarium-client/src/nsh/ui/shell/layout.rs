@@ -107,7 +107,7 @@ impl Layout {
                     && !terminal_composing.get()
                     && matches!(selected.get(), Some(PaneItem::Session(_)) | None))
         });
-        Self {
+        let layout = Self {
             compact,
             short: computed(move || size.get().1 < breakpoint::SHORT_HEIGHT),
             navigation_visible,
@@ -131,7 +131,11 @@ impl Layout {
             inspector_resize,
             navigation_trigger: element_ref(),
             inspector_trigger: element_ref(),
-        }
+        };
+        let overlay = layout.clone();
+        let lease = octarium_ui_theme::occlusion::Lease::focus_only();
+        effect(move || lease.set(overlay.focus_overlay_open()));
+        layout
     }
 
     pub(crate) fn for_pane(&self, state: &ViewState, pane: &Pane) -> Self {

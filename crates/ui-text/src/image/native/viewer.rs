@@ -128,7 +128,7 @@ pub fn mount_viewer(
                 .on_layout(move |bounds: &nsh_core::Bounds<Points>| {
                     viewport.set((bounds.size.width.0, bounds.size.height.0));
                 })
-                .child(view().test_id("image-viewer-card").flex_col().flex_none()
+                .child(view().test_id("image-viewer-card").element_ref(&octarium_ui_theme::occlusion::region(|| true)).flex_col().flex_none()
                     .on_layout(move |_: &nsh_core::Bounds<Points>| {
                         // Move focus out of the retained composer only after the
                         // modal and its button have actually been inserted.

@@ -40,6 +40,9 @@ use crate::{
 /// Ordinary input cannot consume the final slot: the original pointer release
 /// must be admitted behind a burst without bypassing ordering or IO receipts.
 const COMMAND_QUEUE: usize = 64;
+/// Owned variable-length payloads waiting behind the original operation. One
+/// maximum paste may wait, not 63 maximum pastes (plus one in flight).
+const QUEUED_INPUT_BYTES: usize = 1 << 20;
 /// Daemon write limit for one accepted request.
 const WRITE_LIMIT: usize = 16 << 10;
 const TURN: Duration = Duration::from_millis(16);
@@ -95,9 +98,10 @@ struct Meta {
     custody_ready: bool,
     /// Commands waiting for the serial worker (not the operation in flight).
     queued: usize,
-    /// Only the still-queued tail may absorb compatible wheel deltas. The
-    /// worker withdraws it under this lock before executing the original IO.
-    wheel_tail: Option<(Weak<Mutex<Event>>, u32)>,
+    queued_bytes: usize,
+    /// Only the still-queued tail may absorb compatible wheel deltas or
+    /// identical pointer samples. Withdraw it before executing original IO.
+    input_tail: Option<(Weak<Mutex<Event>>, u32)>,
     source: (u64, u64),
     stroke: Option<protocol::StrokeReset>,
     native_stroke_ack: u64,
@@ -152,6 +156,17 @@ pub(super) struct Update {
 struct Admitted {
     epoch: u64,
     event: Arc<Mutex<Event>>,
+}
+
+impl Admitted {
+    // The sender drops its strong reference before releasing Meta. Wheel merging
+    // also holds Meta, so after withdrawing the tail the worker owns the payload.
+    fn into_event(self) -> Event {
+        Arc::try_unwrap(self.event)
+            .expect("dequeued terminal event has one owner")
+            .into_inner()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
 }
 
 /// Retained observation for one native mount. Dropping it releases this view
@@ -255,118 +270,15 @@ impl Host {
                 let mut close_receipt: Option<TerminalReceipt> = None;
                 let mut admission = Admission::default();
                 let mut custody_wait: Option<(PointerClaimError, Instant)> = None;
-                while !stop.load(Ordering::Acquire) {
-                    let generation = controller.generation();
-                    if admission.lease.is_none() && generation != 0 {
-                        match controller.try_claim_pointer(generation, mount) {
-                        Ok(lease) => {
-                            custody_wait = None;
-                            admission.lease = Some(lease);
-                            admission.refresh_remote();
-                            let mut output = published.lock_or_recover();
-                            let mut meta = admission_meta.lock_or_recover();
-                            meta.source = (mount, generation);
-                            meta.custody_ready = true;
-                            drop(meta);
-                            if admission.remote != protocol::RemoteStroke::Released {
-                                output.fail(&admission_meta, "Retained remote mouse button is not confirmed released; remount cannot clear it".into());
-                            }
-                        }
-                        Err(PointerClaimError::GenerationChanged) => custody_wait = None,
-                        Err(reason) => {
-                            if custody_wait.is_none_or(|(previous, _)| previous != reason) {
-                                custody_wait = Some((reason, Instant::now()));
-                            }
-                        }
-                        }
-                    } else {
-                        custody_wait = None;
-                    }
-                    match receiver.recv_timeout(TURN) {
-                        Ok(admitted) => {
-                            if stop.load(Ordering::Acquire) {
-                                break;
-                            }
-                            let (event, cancelled) = {
-                                let mut meta = admission_meta.lock_or_recover();
-                                meta.queued -= 1;
-                                if meta.wheel_tail.as_ref().is_some_and(|(tail, _)| {
-                                    tail.ptr_eq(&Arc::downgrade(&admitted.event))
-                                }) {
-                                    meta.wheel_tail = None;
-                                }
-                                let event = admitted.event.lock_or_recover().clone();
-                                admission.refresh_remote();
-                                meta.settle_stroke(&mut admission);
-                                let cancelled = admitted.epoch <= meta.cancel_through
-                                    || event.stroke_revision != meta.stroke_revision();
-                                (event, cancelled)
-                            };
-                            if matches!(&event.command, Command::Dispose) {
-                                // Detach the view only, never the retained PTY.
-                                stop.store(true, Ordering::Release);
-                                break;
-                            }
-                            if cancelled {
-                                if matches!(event.command, Command::Resize { .. }) {
-                                    admission_meta
-                                        .lock_or_recover()
-                                        .geometry_result(
-                                            &event,
-                                            GeometryState::NotAdmitted,
-                                        );
-                                }
-                                continue;
-                            }
-                            let mode = TermMode::from_bits_retain(
-                                published.lock_or_recover().mode,
-                            );
-                            let id = OperationId {
-                                mount,
-                                generation: event.generation,
-                                epoch: admitted.epoch,
-                                sequence: event.sequence,
-                            };
-                            // Exactly one source operation in flight. No metadata or
-                            // output lock is held while waiting on its original IO.
-                            let resize = matches!(event.command, Command::Resize { .. });
-                            let result =
-                                apply(&controller, &mut admission, event.clone(), mode, id);
-                            if resize {
-                                admission_meta
-                                    .lock_or_recover()
-                                    .geometry_result(
-                                        &event,
-                                        if result.is_ok() {
-                                            GeometryState::Confirmed
-                                        } else {
-                                            GeometryState::Unknown
-                                        },
-                                    );
-                            }
-                            if let Err(error) = result {
-                                published
-                                    .lock_or_recover()
-                                    .fail(&admission_meta, error);
-                            }
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    }
-                    {
-                        let mut meta = admission_meta.lock_or_recover();
-                        admission.refresh_remote();
-                        meta.settle_stroke(&mut admission);
-                        let ready = meta.paused.is_none() && meta.custody_ready;
-                        meta.geometry_ready(ready);
-                    }
+                // Pump observations while waiting for IO, not just between commands.
+                let mut observe = |custody_wait: Option<(PointerClaimError, Instant)>| {
                     if stop.load(Ordering::Acquire) {
-                        break;
+                        return;
                     }
                     if let Some(view) = controller.latest() {
                         let mut next = Status::of(&view);
                         if matches!(view.state, TerminalState::Launching | TerminalState::Running)
-                            && view.generation == generation
+                            && view.generation == controller.generation()
                             && let Some((reason, since)) = custody_wait
                             && since.elapsed() >= CUSTODY_NOTICE_DELAY
                         {
@@ -425,6 +337,134 @@ impl Host {
                                 .close_receipt = Some(receipt);
                         }
                     }
+                };
+                while !stop.load(Ordering::Acquire) {
+                    let generation = controller.generation();
+                    if admission.lease.is_none() && generation != 0 {
+                        match controller.try_claim_pointer(generation, mount) {
+                        Ok(lease) => {
+                            custody_wait = None;
+                            admission.lease = Some(lease);
+                            admission.refresh_remote();
+                            let mut output = published.lock_or_recover();
+                            let mut meta = admission_meta.lock_or_recover();
+                            meta.source = (mount, generation);
+                            meta.custody_ready = true;
+                            drop(meta);
+                            if admission.remote != protocol::RemoteStroke::Released {
+                                output.fail(&admission_meta, "Retained remote mouse button is not confirmed released; remount cannot clear it".into());
+                            }
+                        }
+                        Err(PointerClaimError::GenerationChanged) => custody_wait = None,
+                        Err(reason) => {
+                            if custody_wait.is_none_or(|(previous, _)| previous != reason) {
+                                custody_wait = Some((reason, Instant::now()));
+                            }
+                        }
+                        }
+                    } else {
+                        custody_wait = None;
+                    }
+                    match receiver.recv_timeout(TURN) {
+                        Ok(admitted) => {
+                            if stop.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let epoch = admitted.epoch;
+                            let (event, cancelled) = {
+                                let mut meta = admission_meta.lock_or_recover();
+                                meta.queued -= 1;
+                                if meta.input_tail.as_ref().is_some_and(|(tail, _)| {
+                                    tail.ptr_eq(&Arc::downgrade(&admitted.event))
+                                }) {
+                                    meta.input_tail = None;
+                                }
+                                let event = admitted.into_event();
+                                meta.queued_bytes -= payload_bytes(&event.command);
+                                admission.refresh_remote();
+                                meta.settle_stroke(&mut admission);
+                                let cancelled = epoch <= meta.cancel_through
+                                    || event.stroke_revision != meta.stroke_revision();
+                                (event, cancelled)
+                            };
+                            if matches!(&event.command, Command::Dispose) {
+                                // Detach the view only, never the retained PTY.
+                                stop.store(true, Ordering::Release);
+                                break;
+                            }
+                            if cancelled {
+                                if matches!(event.command, Command::Resize { .. }) {
+                                    admission_meta
+                                        .lock_or_recover()
+                                        .geometry_result(
+                                            &event,
+                                            GeometryState::NotAdmitted,
+                                        );
+                                }
+                                continue;
+                            }
+                            let mode = TermMode::from_bits_retain(
+                                published.lock_or_recover().mode,
+                            );
+                            let id = OperationId {
+                                mount,
+                                generation: event.generation,
+                                epoch,
+                                sequence: event.sequence,
+                            };
+                            // Exactly one source operation in flight. No metadata or
+                            // output lock is held while waiting on its original IO.
+                            // Only fixed-size geometry needs an identity after apply;
+                            // never retain another copy of text or paste payloads.
+                            let geometry = matches!(event.command, Command::Resize { .. })
+                                .then(|| event.clone());
+                            let mut observed = Instant::now();
+                            let result = apply(
+                                &mut Operations {
+                                    controller: &controller,
+                                    id,
+                                    progress: &mut || {
+                                        // Fast chunk receipts must not drive frame
+                                        // capture faster than the normal display turn.
+                                        if observed.elapsed() >= TURN {
+                                            observe(custody_wait);
+                                            observed = Instant::now();
+                                        }
+                                    },
+                                },
+                                &mut admission,
+                                event,
+                                mode,
+                            );
+                            if let Some(geometry) = geometry {
+                                admission_meta
+                                    .lock_or_recover()
+                                    .geometry_result(
+                                        &geometry,
+                                        if result.is_ok() {
+                                            GeometryState::Confirmed
+                                        } else {
+                                            GeometryState::Unknown
+                                        },
+                                    );
+                            }
+                            if let Err(error) = result {
+                                published
+                                    .lock_or_recover()
+                                    .fail(&admission_meta, error);
+                            }
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                    {
+                        let mut meta = admission_meta.lock_or_recover();
+                        admission.refresh_remote();
+                        meta.settle_stroke(&mut admission);
+                        let ready = meta.paused.is_none() && meta.custody_ready;
+                        meta.geometry_ready(ready);
+                    }
+                    observe(custody_wait);
                 }
             })
             .map_err(|error| error.to_string())?;
@@ -518,10 +558,10 @@ impl Host {
                 "Terminal input is paused by failure {token}. Resume is required."
             ));
         }
-        if let Some((tail, tail_mode)) = &meta.wheel_tail
+        if let Some((tail, tail_mode)) = &meta.input_tail
             && *tail_mode == mode
             && let Some(tail) = tail.upgrade()
-            && merge_wheel(&mut tail.lock_or_recover(), &event)
+            && merge_tail(&mut tail.lock_or_recover(), &event)
         {
             self.sequence.set(event.sequence);
             return Ok(());
@@ -542,8 +582,21 @@ impl Host {
             }
             return Err("Terminal input queue is full. Input was not sent.".into());
         }
+        let bytes = payload_bytes(&event.command);
+        if bytes > QUEUED_INPUT_BYTES - meta.queued_bytes {
+            return Err("Terminal input byte budget is full. Input was not sent.".into());
+        }
         let sequence = event.sequence;
-        let source = event.clone();
+        let geometry = resize.then(|| event.clone());
+        let mergeable = matches!(
+            event.command,
+            Command::Wheel { .. }
+                | Command::Select { .. }
+                | Command::Mouse {
+                    kind: protocol::MouseKind::Motion,
+                    ..
+                }
+        );
         let event = Arc::new(Mutex::new(event));
         match self.sender.try_send(Admitted {
             epoch: next,
@@ -551,15 +604,15 @@ impl Host {
         }) {
             Ok(()) => {
                 meta.queued += 1;
-                meta.wheel_tail = matches!(source.command, Command::Wheel { .. })
-                    .then(|| (Arc::downgrade(&event), mode));
-                if resize {
-                    meta.geometry_set(&source, GeometryState::InFlight);
+                meta.queued_bytes += bytes;
+                meta.input_tail = mergeable.then(|| (Arc::downgrade(&event), mode));
+                if let Some(geometry) = &geometry {
+                    meta.geometry_set(geometry, GeometryState::InFlight);
                 }
             }
             Err(error) => {
-                if resize {
-                    meta.geometry_set(&source, GeometryState::NotAdmitted);
+                if let Some(geometry) = &geometry {
+                    meta.geometry_set(geometry, GeometryState::NotAdmitted);
                 }
                 drop(meta);
                 if release {
@@ -578,6 +631,8 @@ impl Host {
                 });
             }
         }
+        // The consumer may take ownership as soon as Meta is released.
+        drop(event);
         meta.next_epoch = next;
         self.sequence.set(sequence);
         Ok(())
@@ -628,7 +683,8 @@ impl Host {
                         can_resume,
                         meta.custody_ready
                             && meta.paused.is_none()
-                            && meta.queued < COMMAND_QUEUE - 1,
+                            && meta.queued < COMMAND_QUEUE - 1
+                            && meta.queued_bytes < QUEUED_INPUT_BYTES,
                     )
                 });
         let mut failure = output
@@ -811,6 +867,37 @@ impl Drop for Host {
     }
 }
 
+fn payload_bytes(command: &Command) -> usize {
+    match command {
+        Command::Text(text) | Command::Paste(text) | Command::Error(text) => text.len(),
+        Command::Key { key, character, .. } => {
+            key.len() + character.as_ref().map_or(0, String::len)
+        }
+        _ => 0,
+    }
+}
+
+fn merge_tail(tail: &mut Event, next: &Event) -> bool {
+    if (tail.mount, tail.generation, tail.stroke_revision)
+        != (next.mount, next.generation, next.stroke_revision)
+    {
+        return false;
+    }
+    // Do not discard paths, button transitions, modifier changes or changed
+    // selection endpoints. Only identical still-queued samples are redundant.
+    if matches!(
+        tail.command,
+        Command::Mouse {
+            kind: protocol::MouseKind::Motion,
+            ..
+        } | Command::Select { .. }
+    ) && tail.command == next.command
+    {
+        return true;
+    }
+    merge_wheel(tail, next)
+}
+
 /// Combine only adjacent wheel turns with identical routing facts. Bound the
 /// total to one normal wheel turn; reversals and input/mode boundaries stay FIFO.
 /// Never touch an operation the worker has already taken (original IO custody).
@@ -861,18 +948,19 @@ fn merge_wheel(tail: &mut Event, next: &Event) -> bool {
 /// Apply one admitted native command through the controller. No IO happens here:
 /// the controller owns the bounded worker queues.
 fn apply(
-    controller: &TerminalController,
+    operations: &mut Operations<'_>,
     admission: &mut Admission,
     event: Event,
     mode: TermMode,
-    id: OperationId,
 ) -> Result<(), String> {
+    let controller = operations.controller;
+    let id = operations.id;
     match event.command {
         Command::Dispose | Command::StrokeAck { .. } => Ok(()),
-        Command::Text(text) => write(controller, id, text.into_bytes()),
+        Command::Text(text) => operations.write(text.into_bytes()),
         Command::Paste(text) => {
             let bytes = input_protocol::encode_paste(mode, &text);
-            write(controller, id, bytes)
+            operations.write(bytes)
         }
         Command::Key {
             key,
@@ -907,7 +995,7 @@ fn apply(
             };
             let modifiers = Modifiers::new(shift, alt, control, platform);
             match input_protocol::encode_key(mode, key, modifiers, character.as_deref()) {
-                Some(bytes) => write(controller, id, bytes),
+                Some(bytes) => operations.write(bytes),
                 // Unmapped keys are not an IO failure and must not cancel input.
                 None => Ok(()),
             }
@@ -921,9 +1009,8 @@ fn apply(
             alt,
             control,
         } => pointer(
-            controller,
+            operations,
             admission,
-            id,
             mode,
             PointerInput {
                 cell: PointerCell::new(column, row),
@@ -941,9 +1028,8 @@ fn apply(
             alt,
             control,
         } => wheel(
-            controller,
+            operations,
             admission,
-            id,
             mode,
             PointerCell::new(column, row),
             [dx, dy],
@@ -951,7 +1037,7 @@ fn apply(
         ),
         Command::Select { start, end, block } => controller
             .select(id, start, end, block)
-            .and_then(|receipt| completed(receipt, id)),
+            .and_then(|receipt| operations.completed(receipt)),
         Command::Resize {
             rows,
             columns,
@@ -969,7 +1055,7 @@ fn apply(
             }
             let result = controller
                 .resize(id, size)
-                .and_then(|receipt| completed(receipt, id));
+                .and_then(|receipt| operations.completed(receipt));
             if result.is_ok() {
                 admission.last_size = Some(size);
             }
@@ -991,9 +1077,8 @@ struct PointerInput {
 /// Shift/tracking decision, so holding Shift mid-stroke cannot swallow its
 /// release; coordinates outside the grid are clamped by the native view.
 fn pointer(
-    controller: &TerminalController,
+    operations: &mut Operations<'_>,
     admission: &mut Admission,
-    id: OperationId,
     mode: TermMode,
     input: PointerInput,
 ) -> Result<(), String> {
@@ -1047,8 +1132,10 @@ fn pointer(
                 MouseReport::Release(button) => crate::controller::PointerEffect::Release(button),
                 _ => crate::controller::PointerEffect::Motion,
             };
-            let receipt = controller.write_pointer(id, effect, bytes)?;
-            let result = completed(receipt, id);
+            let receipt = operations
+                .controller
+                .write_pointer(operations.id, effect, bytes)?;
+            let result = operations.completed(receipt);
             admission.refresh_remote();
             result
         }
@@ -1059,14 +1146,15 @@ fn pointer(
 /// Wheel routing: Shift always scrolls the local display and never enters the
 /// alternate-screen key fallback. Tracking keeps priority otherwise.
 fn wheel(
-    controller: &TerminalController,
+    operations: &mut Operations<'_>,
     admission: &mut Admission,
-    id: OperationId,
     mode: TermMode,
     cell: PointerCell,
     delta: [f64; 2],
     modifiers: Modifiers,
 ) -> Result<(), String> {
+    let controller = operations.controller;
+    let id = operations.id;
     let mut steps = [0i32; 2];
     for axis in 0..2 {
         let total = admission.remainder[axis] + delta[axis];
@@ -1080,11 +1168,11 @@ fn wheel(
     if modifiers.shift() {
         return controller
             .scroll(id, steps[1])
-            .and_then(|receipt| completed(receipt, id));
+            .and_then(|receipt| operations.completed(receipt));
     }
     if mode.intersects(TermMode::MOUSE_MODE) {
         let bytes = input_protocol::encode_mouse_wheel(mode, cell, steps, modifiers);
-        return write(controller, id, bytes);
+        return operations.write(bytes);
     }
     if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
         // Alternate scroll reuses the terminal's own key encoding, never a guess.
@@ -1098,34 +1186,50 @@ fn wheel(
         };
         // One bounded payload and original receipt, not a synchronous transport
         // round-trip for every arrow in a high-resolution wheel turn.
-        return write(controller, id, bytes.repeat(count));
+        return operations.write(bytes.repeat(count));
     }
     controller
         .scroll(id, steps[1])
-        .and_then(|receipt| completed(receipt, id))
+        .and_then(|receipt| operations.completed(receipt))
 }
 
-fn write(controller: &TerminalController, id: OperationId, bytes: Vec<u8>) -> Result<(), String> {
-    if bytes.is_empty() {
-        return Err("Empty terminal input was not sent".into());
-    }
-    for chunk in bytes.chunks(WRITE_LIMIT) {
-        completed(controller.write(id, chunk.to_vec())?, id)?;
-    }
-    Ok(())
+/// Exactly one original operation in flight. Waiting never prevents output
+/// observation, but never dequeues, retries or reorders later input either.
+struct Operations<'a> {
+    controller: &'a TerminalController,
+    id: OperationId,
+    progress: &'a mut dyn FnMut(),
 }
 
-/// The host worker, not the engine callback, consumes the exact original
-/// receipt before executing any later source event. Disconnect is unknown, never
-/// permission to replay a possibly partially applied write.
-fn completed(receipt: AppliedResult, id: OperationId) -> Result<(), String> {
-    let applied = receipt.recv().map_err(|_| {
-        "Terminal operation outcome is unknown: receipt disconnected; do not replay".to_owned()
-    })?;
-    if applied.id != id {
-        return Err("Terminal operation receipt belongs to another source; do not replay".into());
+impl Operations<'_> {
+    fn write(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        if bytes.is_empty() {
+            return Err("Empty terminal input was not sent".into());
+        }
+        for chunk in bytes.chunks(WRITE_LIMIT) {
+            self.completed(self.controller.write(self.id, chunk.to_vec())?)?;
+            (self.progress)();
+        }
+        Ok(())
     }
-    applied.result
+
+    fn completed(&mut self, receipt: AppliedResult) -> Result<(), String> {
+        let applied = loop {
+            match receipt.recv_timeout(TURN) {
+                Ok(applied) => break applied,
+                Err(mpsc::RecvTimeoutError::Timeout) => (self.progress)(),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("Terminal operation outcome is unknown: receipt disconnected; do not replay".into());
+                }
+            }
+        };
+        if applied.id != self.id {
+            return Err(
+                "Terminal operation receipt belongs to another source; do not replay".into(),
+            );
+        }
+        applied.result
+    }
 }
 
 #[cfg(test)]
@@ -1165,11 +1269,14 @@ mod tests {
         };
         assert_eq!(
             apply(
-                &controller,
+                &mut Operations {
+                    controller: &controller,
+                    id,
+                    progress: &mut || {}
+                },
                 &mut Admission::default(),
                 event,
-                TermMode::empty(),
-                id
+                TermMode::empty()
             ),
             Ok(())
         );

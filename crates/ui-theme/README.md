@@ -7,9 +7,13 @@ Neutral colour/geometry/font/icon data stay separate from the adapter;
 `design::weight` uses NSH's `FontWeight(pub u16)` to preserve 550/650 exactly.
 Dependencies are `octarium-domain`, `nsh-core` and `nsh-base`; this crate owns no
 business state, serialization, renderer callback or window.
-`occlusion` is bounded per-window UI overlay lease state: shared menus/modals hide
-native above-scene surfaces without owning their runtime, input or focus. Application state,
-persisted appearance choices and business policy live elsewhere.
+`occlusion` owns bounded per-window overlay leases and optional regional coverage
+notifications, not native runtime or input. Focus-only leases do not cover pixels;
+measured menus and other regions are distinct from full-window modal coverage.
+`native::{Presentation, ClipScope}` are optional backend presentation hooks: the
+GPUI client installs measured slots/clips while the default host keeps its
+original native layout. Hooks do not introduce a new retained body owner.
+Application state, persisted appearance choices and business policy live elsewhere.
 
 [design.rs](src/design.rs) is the single Modern palette/metric owner, including
 `FeedbackLevel` (error/warning/info) and its semantic icon/colour mapping. Sources

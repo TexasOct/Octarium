@@ -89,6 +89,16 @@ path = "tests/gpui_native_navigation/main.rs"
 harness = false
 required-features = ["nsh-gpui"]
 
+[[test]]
+name = "gpui_composition_input"
+path = "tests/gpui_composition_input/main.rs"
+harness = false
+required-features = ["nsh-gpui"]
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# Real, hidden GPUI composition regression; use the already locked runtime.
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", default-features = false, features = ["runtime_shaders"] }
+
 [dev-dependencies]
 # Provider-free interaction probe: real engine queue/commit, no native runner.
 nsh-engine = { version = "=0.5.1", default-features = false }

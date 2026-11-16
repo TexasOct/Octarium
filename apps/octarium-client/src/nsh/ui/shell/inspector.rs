@@ -31,6 +31,9 @@ pub(crate) fn inspector(
         copy,
     );
     view()
+        .element_ref(&octarium_ui_theme::occlusion::region(move || {
+            overlay.get() && open.get()
+        }))
         .relative()
         .flex_col()
         .flex_none()
