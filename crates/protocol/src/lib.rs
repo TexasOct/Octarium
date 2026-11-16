@@ -6,8 +6,8 @@
 //! contract and is mapped by the client and server adapters instead.
 //!
 //! Boundary rules:
-//! - Payloads are JSON for the current protocol. The frame header is fixed-width binary, so a
-//!   different payload codec later changes `codec` only.
+//! - Business objects are JSON. Chunk envelopes and dedicated PTY messages are bounded binary
+//!   payloads behind the versioned fixed-width frame header.
 //! - Nothing here carries host paths, `Instant` deadlines or `Arc` sharing. Those are mapped into
 //!   wire values before encoding.
 //! - Limits travel in the handshake and are negotiated field-wise to the smaller value. A peer
@@ -28,8 +28,9 @@ mod wire_schema;
 
 pub use backend::{BackendInfo, Capabilities, LifetimePolicy, OPERATION_BACKEND_INFO};
 pub use chunk::{
-    CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkError, ChunkFrame, ChunkFrameRef,
-    ChunkTarget, MAX_CHUNKED_BYTES, Reassembled, split, split_borrowed, validate_frame,
+    CHUNK_BACKEND_BYTES, CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkError,
+    ChunkFrame, ChunkFrameRef, ChunkTarget, MAX_CHUNKED_BYTES, Reassembled, decode_chunk,
+    encode_chunk, split, split_borrowed, validate_frame,
 };
 pub use codec::{
     CodecError, decode, decode_payload, deserialize, encode, encode_payload, serialize,
@@ -42,9 +43,9 @@ pub use operation::{
     RequestId,
 };
 pub use pty_output::{
-    OUTPUT_CREDENTIAL_BYTES, OUTPUT_DATA_BYTES, OUTPUT_GRANT_BYTES, OUTPUT_METADATA_BYTES,
-    OUTPUT_PAYLOAD_BYTES, OUTPUT_PRELUDE_BYTES, OUTPUT_WINDOW_BYTES, OutputCodecError,
-    OutputErrorCode, OutputGrant, OutputMessage,
+    INPUT_DATA_BYTES, InputResult, OUTPUT_CREDENTIAL_BYTES, OUTPUT_DATA_BYTES, OUTPUT_GRANT_BYTES,
+    OUTPUT_METADATA_BYTES, OUTPUT_PAYLOAD_BYTES, OUTPUT_PRELUDE_BYTES, OUTPUT_WINDOW_BYTES,
+    OutputCodecError, OutputErrorCode, OutputGrant, OutputMessage,
 };
 pub use version::{ALPN, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, compatible};
 pub use wire_schema::{WireSchemaRange, WireSchemaRefusal, negotiate_wire_schema};

@@ -1,8 +1,8 @@
 use super::{request, *};
-use crate::{ChannelId, FrameKind, Limits, decode, encode};
+use crate::{Limits, decode_chunk, decode_payload, encode_chunk};
 
 #[test]
-fn borrowed_fragments_preserve_owned_wire_bytes_at_every_boundary() {
+fn borrowed_fragments_roundtrip_binary_bytes_at_every_boundary() {
     let targets = [
         ChunkTarget::Request(request(1)),
         ChunkTarget::Result(request(2)),
@@ -33,26 +33,10 @@ fn borrowed_fragments_preserve_owned_wire_bytes_at_every_boundary() {
                     total_bytes: length as u64,
                     data: bytes[start..end].to_vec(),
                 };
-                let frame = encode(
-                    FrameKind::Chunk,
-                    ChannelId::CONTROL,
-                    &fragment,
-                    &Limits::default(),
-                )
-                .expect("a borrowed frame");
-                assert_eq!(
-                    frame,
-                    encode(
-                        FrameKind::Chunk,
-                        ChannelId::CONTROL,
-                        &owned,
-                        &Limits::default()
-                    )
-                    .expect("an owned frame"),
-                    "wire compatibility for {target:?}, length {length}, index {index}",
-                );
-                let (_, decoded): (_, ChunkFrame) =
-                    decode(&frame, &Limits::default()).expect("an old reader");
+                let frame =
+                    encode_chunk(&fragment, &Limits::default()).expect("a borrowed binary frame");
+                let (_, payload) = decode_payload(&frame, &Limits::default()).expect("frame");
+                let decoded = decode_chunk(payload, &Limits::default()).expect("binary chunk");
                 assert_eq!(decoded, owned);
                 assert_eq!(fragment.data.as_ptr(), bytes[start..end].as_ptr());
                 assert!(std::ptr::eq(fragment.target, &target));
@@ -74,14 +58,9 @@ fn a_partial_borrowed_transfer_roundtrips_through_the_existing_assembler() {
     let first = fragments.next().expect("first fragment");
     assert_eq!(first.data.as_ptr(), bytes.as_ptr());
     // Stop an earlier transfer without materializing any remaining fragments.
-    let encoded = encode(
-        FrameKind::Chunk,
-        ChannelId::CONTROL,
-        &first,
-        &Limits::default(),
-    )
-    .expect("first frame");
-    let (_, decoded): (_, ChunkFrame) = decode(&encoded, &Limits::default()).expect("first decode");
+    let encoded = encode_chunk(&first, &Limits::default()).expect("first frame");
+    let (_, payload) = decode_payload(&encoded, &Limits::default()).expect("first frame");
+    let decoded = decode_chunk(payload, &Limits::default()).expect("first decode");
     assert!(
         assembler
             .push(decoded, now)
@@ -92,14 +71,9 @@ fn a_partial_borrowed_transfer_roundtrips_through_the_existing_assembler() {
 
     let mut reassembled = None;
     for fragment in split_borrowed(&target, 5, &bytes).expect("retry fragments") {
-        let frame = encode(
-            FrameKind::Chunk,
-            ChannelId::CONTROL,
-            &fragment,
-            &Limits::default(),
-        )
-        .expect("frame");
-        let (_, decoded): (_, ChunkFrame) = decode(&frame, &Limits::default()).expect("decode");
+        let frame = encode_chunk(&fragment, &Limits::default()).expect("frame");
+        let (_, payload) = decode_payload(&frame, &Limits::default()).expect("frame");
+        let decoded = decode_chunk(payload, &Limits::default()).expect("decode");
         reassembled = assembler.push(decoded, now).expect("reassembly");
     }
     let reassembled = reassembled.expect("complete object");

@@ -38,6 +38,22 @@ fn every_message_roundtrips_without_json_output_encoding() {
             next: 90,
         },
         OutputMessage::Error(OutputErrorCode::Revoked),
+        OutputMessage::InputData {
+            sequence: 1,
+            bytes: vec![0, 255, 27],
+        },
+        OutputMessage::InputResult {
+            sequence: 1,
+            result: InputResult::Written,
+        },
+        OutputMessage::InputResult {
+            sequence: 2,
+            result: InputResult::NotAdmitted,
+        },
+        OutputMessage::InputResult {
+            sequence: 3,
+            result: InputResult::Failed,
+        },
     ];
     for message in messages {
         let frame = message.encode().unwrap();
@@ -95,6 +111,22 @@ fn malformed_fields_and_oversized_payloads_are_rejected() {
             prelude: vec![],
         },
         OutputMessage::Metadata(vec![0; OUTPUT_METADATA_BYTES + 1]),
+        OutputMessage::InputData {
+            sequence: 0,
+            bytes: vec![1],
+        },
+        OutputMessage::InputData {
+            sequence: 1,
+            bytes: vec![],
+        },
+        OutputMessage::InputData {
+            sequence: 1,
+            bytes: vec![0; INPUT_DATA_BYTES + 1],
+        },
+        OutputMessage::InputResult {
+            sequence: 0,
+            result: InputResult::Written,
+        },
     ] {
         assert!(message.encode().is_err());
     }
@@ -115,7 +147,7 @@ fn malformed_fields_and_oversized_payloads_are_rejected() {
 }
 
 #[test]
-fn output_messages_require_version_four_and_dedicated_control_channel() {
+fn output_messages_require_current_version_and_dedicated_control_channel() {
     let mut frame = OutputMessage::End {
         generation: 1,
         next: 0,

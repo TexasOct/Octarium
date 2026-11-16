@@ -38,6 +38,8 @@ pub enum CodecError {
     TruncatedPayload { declared: u32, available: usize },
     /// Bytes follow the declared payload; this version has no trailing data.
     TrailingBytes { declared: u32, available: usize },
+    /// A binary Chunk envelope failed bounded structural validation.
+    InvalidChunk,
     /// The payload could not be serialized.
     Encode(serde_json::Error),
     /// The payload is not valid JSON for the expected type.
@@ -90,6 +92,7 @@ impl fmt::Display for CodecError {
                 formatter,
                 "frame declares {declared} payload bytes, {available} follow"
             ),
+            Self::InvalidChunk => formatter.write_str("invalid binary chunk envelope"),
             Self::Encode(error) => write!(formatter, "cannot encode frame payload: {error}"),
             Self::Decode(error) => write!(formatter, "cannot decode frame payload: {error}"),
         }

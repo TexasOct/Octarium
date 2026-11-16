@@ -21,12 +21,13 @@ Accepted decisions that this crate implements are recorded in the
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium` (protocol/min 4/4), compatibility predicate | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium` (protocol/min 5/5), compatibility predicate | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [frame](src/frame.rs) | 12-byte header (`version`, `kind`, reserved flags, `channel`, `length`), `FrameKind` codes, `ChannelId` and control-lane placement | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [codec](src/codec.rs) | Length-bounded encode/decode, exact frame boundaries, typed `CodecError` | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [limits](src/limits.rs) | Frame sizes, in-flight, backlog, replay, subscription and history ceilings; field-wise negotiation | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [wire_schema](src/wire_schema.rs) | Payload-schema range, negotiation and structured refusal detail | [Wire schema compatibility](../../docs/plans/11-10-quic-direct-remote/wire-schema.md) |
 | [handshake](src/handshake.rs) | `Hello`, `Ready`, `Refusal`/`RefusalReason`, `Epoch` and `ServerIdentity` | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [chunk codec](src/chunk/codec.rs) | Protocol-5 big-endian target/length fields and raw fragment bytes, bounded before codec allocation | [Encoding decision](../../docs/plans/11-10-quic-direct-remote/reference/protocol-decisions.md#d1-encoding-and-code-generation) |
 | [operation](src/operation.rs) | `RequestId`, validated `OperationName`, `Outcome`/`ErrorBody`, `OperationResult` and `CancelRequest` | [Operation identity (D5)](../../docs/plans/11-10-quic-direct-remote/reference/protocol-decisions.md#d5-operation-identity-retention-and-crash-outcomes) |
 
 ## Rules
@@ -34,7 +35,11 @@ Accepted decisions that this crate implements are recorded in the
 - Business payloads are JSON encoded inside the fixed binary header. TTY output
   kinds 14–21 use the bounded binary codec in [pty_output](src/pty_output.rs):
   Data carries raw bytes, not a JSON array. Metadata alone is bounded JSON.
-  Protocol 4/min 4 requires a paired client/daemon upgrade; older peers are refused.
+  Protocol 5/min 5 requires a paired client/daemon upgrade; older peers are refused.
+  Chunk kind 13 now uses [a bounded binary envelope](src/chunk/codec.rs) with
+  raw fragment bytes, not JSON numeric arrays. The reassembled business object
+  remains JSON; object/aggregate reservation and ordering rules are unchanged.
+  Request/result chunk targets admit at most 1024 UTF-8 backend-identity bytes.
 - Clients and servers may add payload fields; they may not reuse or retype them.
   `compatible` accepts the documented version window instead of a version bump for
   additive changes.

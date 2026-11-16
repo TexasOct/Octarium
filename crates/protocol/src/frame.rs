@@ -83,6 +83,10 @@ pub enum FrameKind {
     OutputMetadata = 19,
     OutputEnd = 20,
     OutputError = 21,
+    /// Grant-authorized terminal input on the dedicated duplex lane.
+    InputData = 22,
+    /// Original input's PTY-write result, independent of output credit.
+    InputResult = 23,
 }
 
 impl FrameKind {
@@ -115,6 +119,8 @@ impl FrameKind {
             19 => Self::OutputMetadata,
             20 => Self::OutputEnd,
             21 => Self::OutputError,
+            22 => Self::InputData,
+            23 => Self::InputResult,
             _ => return None,
         })
     }
@@ -141,6 +147,8 @@ impl FrameKind {
                 | Self::OutputMetadata
                 | Self::OutputEnd
                 | Self::OutputError
+                | Self::InputData
+                | Self::InputResult
         )
     }
 

@@ -60,6 +60,25 @@ fn future_and_past_versions_are_refused() {
 }
 
 #[test]
+fn protocol_four_is_refused_on_both_handshake_sides() {
+    for refusal in [
+        hello(4).check().expect_err("legacy hello"),
+        ready(4, Limits::default())
+            .check(&Limits::default())
+            .expect_err("legacy ready"),
+    ] {
+        assert_eq!(
+            refusal.reason,
+            RefusalReason::VersionMismatch {
+                supported_min: 5,
+                supported_max: 5,
+                received: 4,
+            }
+        );
+    }
+}
+
+#[test]
 fn invalid_limits_are_refused_as_invalid_request() {
     let mut hello = hello(PROTOCOL_VERSION);
     hello.limits.max_in_flight = 0;

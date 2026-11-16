@@ -1,9 +1,9 @@
 use std::time::Instant;
 
 use octarium_protocol::{
-    CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkError, ChunkFrame,
-    ChunkTarget, Epoch, FrameKind, Limits, MAX_CHUNKED_BYTES, RequestId, decode_payload,
-    deserialize, encode, negotiate, split_borrowed,
+    CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkError, ChunkFrame, ChunkTarget,
+    Epoch, Limits, MAX_CHUNKED_BYTES, RequestId, decode_chunk, decode_payload, encode_chunk,
+    negotiate, split_borrowed,
 };
 
 #[test]
@@ -26,10 +26,10 @@ fn session_sized_objects_round_trip_without_raising_frame_limits() {
         let mut assembler = ChunkAssembler::for_connection(4, CHUNK_REASSEMBLY_TIMEOUT, &limits);
         let mut completed = None;
         for chunk in chunks {
-            let encoded = encode(FrameKind::Chunk, ChannelId::CONTROL, &chunk, &limits)
+            let encoded = encode_chunk(&chunk, &limits)
                 .expect("each chunk must fit the unchanged control-frame limit");
             let (_, payload) = decode_payload(&encoded, &limits).expect("a bounded frame");
-            let chunk = deserialize(payload).expect("the chunk payload");
+            let chunk = decode_chunk(payload, &limits).expect("the binary chunk payload");
             if let Some(done) = assembler.push(chunk, Instant::now()).expect("reassembly") {
                 assert!(completed.is_none(), "one completion per transfer");
                 completed = Some(done);

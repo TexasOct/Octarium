@@ -7,14 +7,16 @@
 //! serialized bytes into [`ChunkFrame`] values, and the receiver reassembles by
 //! target. Chunks from different requests and subscriptions may interleave;
 //! each target has independent ordering, total-length, and deadline checks.
+mod codec;
 use std::collections::HashMap;
 
+pub use codec::{CHUNK_BACKEND_BYTES, decode_chunk, encode_chunk};
 use serde::{Deserialize, Serialize};
 
 use crate::{limits::Limits, operation::RequestId};
 
-/// Largest serialized byte slice carried by one chunk frame before JSON
-/// encoding. The encoded frame stays well below the control-frame limit.
+/// Largest raw byte slice carried by one binary chunk frame.
+/// The encoded frame stays well below the control-frame limit.
 pub const CHUNK_BYTES: usize = 64 * 1024;
 
 /// Largest object this build will fragment or reassemble. This is independent
@@ -156,8 +158,9 @@ pub fn validate_frame(frame: &ChunkFrame) -> Result<(), ChunkError> {
     Ok(())
 }
 
-/// A sender-side view with exactly the same JSON shape as [`ChunkFrame`].
-/// The payload is borrowed so encoding a fragment needs no raw-byte copy.
+/// A sender-side view of [`ChunkFrame`] for [`encode_chunk`].
+/// The payload is borrowed so encoding needs only the final frame allocation.
+/// Serde support is for reference tests, not the protocol-5 Chunk wire format.
 #[derive(Debug, Serialize)]
 pub struct ChunkFrameRef<'a> {
     pub target: &'a ChunkTarget,

@@ -8,6 +8,16 @@ use std::fmt;
 use crate::{ChannelId, CodecError, FrameKind, Limits, decode_payload, encode_payload};
 
 pub const OUTPUT_DATA_BYTES: usize = 64 << 10;
+/// One stop-and-wait input operation. A result never means child consumption.
+pub const INPUT_DATA_BYTES: usize = 16 << 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum InputResult {
+    Written = 0,
+    NotAdmitted = 1,
+    Failed = 2,
+}
 pub const OUTPUT_METADATA_BYTES: usize = 16 << 10;
 pub const OUTPUT_PRELUDE_BYTES: usize = 1024;
 pub const OUTPUT_CREDENTIAL_BYTES: usize = 512;
@@ -77,6 +87,14 @@ pub enum OutputMessage {
         next: u64,
     },
     Error(OutputErrorCode),
+    InputData {
+        sequence: u64,
+        bytes: Vec<u8>,
+    },
+    InputResult {
+        sequence: u64,
+        result: InputResult,
+    },
 }
 
 impl fmt::Debug for OutputMessage {
@@ -120,6 +138,8 @@ impl OutputMessage {
             Self::Metadata(_) => FrameKind::OutputMetadata,
             Self::End { .. } => FrameKind::OutputEnd,
             Self::Error(_) => FrameKind::OutputError,
+            Self::InputData { .. } => FrameKind::InputData,
+            Self::InputResult { .. } => FrameKind::InputResult,
         }
     }
 
@@ -202,6 +222,20 @@ impl OutputMessage {
                 body.extend_from_slice(bytes);
             }
             Self::Error(code) => body.extend_from_slice(&(*code as u16).to_be_bytes()),
+            Self::InputData { sequence, bytes } => {
+                if *sequence == 0 || bytes.is_empty() || bytes.len() > INPUT_DATA_BYTES {
+                    return invalid();
+                }
+                put_u64(&mut body, *sequence);
+                body.extend_from_slice(bytes);
+            }
+            Self::InputResult { sequence, result } => {
+                if *sequence == 0 {
+                    return invalid();
+                }
+                put_u64(&mut body, *sequence);
+                body.push(*result as u8);
+            }
         }
         Ok(encode_payload(
             self.kind(),
@@ -306,6 +340,29 @@ impl OutputMessage {
                     return invalid();
                 }
                 Self::Metadata(input.rest())
+            }
+            FrameKind::InputData => {
+                let sequence = input.u64()?;
+                if sequence == 0 || input.0.is_empty() || input.0.len() > INPUT_DATA_BYTES {
+                    return invalid();
+                }
+                Self::InputData {
+                    sequence,
+                    bytes: input.rest(),
+                }
+            }
+            FrameKind::InputResult => {
+                let sequence = input.u64()?;
+                let result = match input.take(1)?[0] {
+                    0 => InputResult::Written,
+                    1 => InputResult::NotAdmitted,
+                    2 => InputResult::Failed,
+                    _ => return invalid(),
+                };
+                if sequence == 0 {
+                    return invalid();
+                }
+                Self::InputResult { sequence, result }
             }
             FrameKind::OutputError => Self::Error(
                 match u16::from_be_bytes(
