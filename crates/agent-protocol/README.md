@@ -28,6 +28,7 @@ facts remain ordinary session events. Desktop injects registrations; Backend's
 | [error](src/error.rs) | Start, command, stop and catalog refusals in product terms | [Typed Backend API](../api/README.md), [service effects](../service/README.md) |
 | [profile](src/profile.rs) | `AgentProfile`, capability/availability probe, tool presentation profile | [Agent adapter contract](../../docs/plans/10-29-agent-adapter/design.md) |
 | [catalog](src/catalog.rs) | `AgentCatalog`: saved sessions, read-only openings, runtime-required history policy and offline model catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
+| [history](src/history.rs) | Optional bounded tail/older page source, opaque reader-bound continuations and input/work budgets | [Paging contract and Pi evidence](../../docs/plans/11-14-scroll-memory/pi-history-pages.md) |
 | [runtime](src/runtime.rs) | `AgentRuntimeHost`: start/send/stop/poll, status, wake, optional custody | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [custody](src/custody.rs) | Optional queue-response custody; absence keeps the conservative barrier | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [subagents](src/subagents.rs) | Optional `SubagentObserver` for agents declaring subagent support | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
@@ -56,6 +57,14 @@ native history load activates a conversation return true: discovery stays read-o
 opening does not load, and explicit reserved runtime admission owns activation and
 correlated history bootstrap. An empty unattached history is not evidence of an
 empty conversation. Retained history decoding remains adapter-owned.
+
+`AgentCatalog::open_history_pages` optionally opens a bounded, non-activating
+`HistoryPageSource`; unsupported adapters refuse rather than hydrate everything
+and slice. A source pins one view, accepts opaque reader-bound older continuations,
+and distinguishes reset/budget/oversized/unavailable from exhaustion. Domain
+entries in a page are not full-history replacements or active-leaf evidence.
+Opening and each read have separate validated input budgets; source bytes are not
+heap bytes. See the [paging contract](../../docs/plans/11-14-scroll-memory/pi-history-pages.md).
 
 `HistoryEntryUpdated` replaces source-owned evidence for an exact retained message
 identity and parent. It cannot append a new row or advance cursor/leaf. Bounded

@@ -34,7 +34,11 @@ workspace, never persists state itself and never constructs a runtime.
 `bind_new_with_project_agent` validates the registered candidate, then delegates
 the fresh session plus project-default transaction to the scoped registry. It
 never substitutes separate preference and binding writes; an absent transaction
-port is unsupported. Existing session ownership remains immutable.
+port is unsupported. Existing session ownership remains immutable. Bounded history paging forwards
+through `bound_catalog`'s captured owner only; a scoped source opening verifies
+membership epoch and exact confirmed native identity. An unbound composite cannot
+infer ownership from an opaque native ID. Reader results still require caller-side
+stale-request fences; paging never falls back to full saved hydration.
 
 The fakes live behind `test-support` because the owner test that composes them
 through `LocalBackendOwner` sits one layer up in `octarium-backend`; that

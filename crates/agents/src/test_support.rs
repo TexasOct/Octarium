@@ -30,6 +30,7 @@ pub struct Trace {
     pub validated: Mutex<Vec<(String, SessionId)>>,
     pub discoveries: Mutex<Vec<(String, PathBuf)>>,
     pub catalog_reads: AtomicUsize,
+    pub history_reads: Mutex<Vec<(String, NativeSessionIdentity)>>,
     pub native: Mutex<Option<NativeSessionIdentity>>,
     pub before_ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub stops: AtomicUsize,
@@ -63,6 +64,39 @@ impl AgentFactory for Fake {
     }
 }
 impl AgentCatalog for Fake {
+    fn open_history_pages(
+        &self,
+        _: &Path,
+        identity: &NativeSessionIdentity,
+        _: octarium_agent_protocol::HistoryOpenLimits,
+    ) -> Result<
+        Box<dyn octarium_agent_protocol::HistoryPageSource>,
+        octarium_agent_protocol::HistoryPageError,
+    > {
+        self.trace
+            .history_reads
+            .lock_or_recover()
+            .push((self.key.into(), identity.clone()));
+        struct Empty;
+        impl octarium_agent_protocol::HistoryPageSource for Empty {
+            fn read(
+                &mut self,
+                _: Option<&octarium_agent_protocol::HistoryContinuation>,
+                _: octarium_agent_protocol::HistoryPageLimits,
+            ) -> Result<
+                octarium_agent_protocol::HistoryPage,
+                octarium_agent_protocol::HistoryPageError,
+            > {
+                Ok(octarium_agent_protocol::HistoryPage::new(
+                    Vec::new(),
+                    None,
+                    0,
+                    0,
+                ))
+            }
+        }
+        Ok(Box::new(Empty))
+    }
     fn source_identity(
         &self,
         prefix: &[u8],

@@ -804,6 +804,46 @@ impl SubagentObserver for DirectoryHost {
 
 struct DirectoryCatalog(AgentDirectory, Option<AgentKey>, Option<(SessionId, u64)>);
 impl AgentCatalog for DirectoryCatalog {
+    fn open_history_pages(
+        &self,
+        workspace: &Path,
+        identity: &NativeSessionIdentity,
+        limits: octarium_agent_protocol::HistoryOpenLimits,
+    ) -> Result<
+        Box<dyn octarium_agent_protocol::HistoryPageSource>,
+        octarium_agent_protocol::HistoryPageError,
+    > {
+        // Only a catalog captured from an immutable session owner can route this
+        // port. Never guess an adapter from an opaque native session ID.
+        let owner = self.1.as_ref().ok_or(AgentCatalogError::Unsupported)?;
+        let (local, epoch) = self.2.as_ref().ok_or(AgentCatalogError::Unsupported)?;
+        {
+            let current = self
+                .0
+                .scope
+                .as_ref()
+                .and_then(|(registry, _)| registry.capture_current_authority().ok());
+            if current
+                .as_ref()
+                .and_then(|authority| authority.session_epochs.get(local))
+                != Some(epoch)
+                || self.0.native_identity(local).as_ref() != Some(identity)
+                || self.0.key(local).ok().as_ref() != Some(owner)
+            {
+                return Err(AgentCatalogError::Conflict {
+                    detail: "History source no longer matches captured session ownership".into(),
+                }
+                .into());
+            }
+        }
+        let catalog = self
+            .0
+            .registry
+            .catalog(owner)
+            .map_err(|error| error.as_catalog_error())?;
+        catalog.validate_identity(identity)?;
+        catalog.open_history_pages(workspace, identity, limits)
+    }
     fn requires_runtime_history(&self, id: &SessionId) -> bool {
         self.0.catalog(id).is_ok_and(|catalog| {
             let native = self.0.native_identity(id);

@@ -296,3 +296,71 @@ fn dispatch_and_subagent_validation_use_exact_session_and_preserve_explicit_stor
             .all(|(_, root)| root == &f.root.join("override"))
     );
 }
+
+#[test]
+fn history_pages_route_captured_native_owner_and_refuse_stale_identity() {
+    use octarium_agent_protocol::{HistoryOpenLimits, HistoryPageError};
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let native = NativeSessionIdentity::new(
+        SessionId::new("native-history"),
+        NativeSessionRef::opaque("first", "native-history"),
+    );
+    *trace.native.lock().unwrap() = Some(native.clone());
+    let directory = AgentDirectory::new(registry(&trace, [&[], &[]]), AgentKey::new("first"))
+        .unwrap()
+        .scoped(f.registry.clone(), f.workspace.clone());
+    let local = SessionId::new("local-history");
+    directory.bind(&local).unwrap();
+    let mut host = directory.host();
+    host.start(AgentLaunchRequest::new(local.clone(), f.root.clone()))
+        .unwrap();
+    assert!(matches!(
+        directory.composite_catalog().open_history_pages(
+            &f.root,
+            &native,
+            HistoryOpenLimits::default()
+        ),
+        Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported))
+    ));
+    let unscoped =
+        AgentDirectory::new(registry(&trace, [&[], &[]]), AgentKey::new("first")).unwrap();
+    let compatibility = unscoped
+        .bound_catalog(&SessionId::new("compatibility"))
+        .unwrap();
+    assert!(matches!(
+        compatibility.open_history_pages(&f.root, &native, HistoryOpenLimits::default()),
+        Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported))
+    ));
+    let catalog = directory.bound_catalog(&local).unwrap();
+    catalog
+        .open_history_pages(&f.root, &native, HistoryOpenLimits::default())
+        .unwrap();
+    assert_eq!(
+        *trace.history_reads.lock().unwrap(),
+        [("first".into(), native.clone())]
+    );
+    let foreign = NativeSessionIdentity::new(SessionId::new("other"), native.locator.clone());
+    assert!(matches!(
+        catalog.open_history_pages(&f.root, &foreign, HistoryOpenLimits::default()),
+        Err(HistoryPageError::Catalog(
+            AgentCatalogError::Conflict { .. }
+        ))
+    ));
+    let mut definition = f
+        .registry
+        .snapshot()
+        .workspaces
+        .into_iter()
+        .find(|w| w.id == f.workspace.workspace)
+        .unwrap();
+    definition.session_ids.clear();
+    f.registry.update_workspace(definition).unwrap();
+    assert!(matches!(
+        catalog.open_history_pages(&f.root, &native, HistoryOpenLimits::default()),
+        Err(HistoryPageError::Catalog(
+            AgentCatalogError::Conflict { .. }
+        ))
+    ));
+    assert_eq!(trace.history_reads.lock().unwrap().len(), 1);
+}

@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod custody;
 pub mod error;
 pub mod event;
+pub mod history;
 pub mod identity;
 pub mod intent;
 pub mod launch;
@@ -46,6 +47,10 @@ pub use catalog::{
 pub use custody::{QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispatchPolicy};
 pub use error::{AgentCatalogError, AgentCommandError, AgentStartError, AgentStopOutcome};
 pub use event::{AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation, ObservationOrigin};
+pub use history::{
+    HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage, HistoryPageError,
+    HistoryPageLimits, HistoryPageSource,
+};
 pub use identity::{
     AgentIdentity, AgentKey, AgentVersion, Generation, NativeSessionIdentity, NativeSessionRef,
 };

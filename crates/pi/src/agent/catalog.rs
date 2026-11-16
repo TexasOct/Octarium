@@ -79,6 +79,23 @@ fn header(
     Ok((cwd, version))
 }
 impl AgentCatalog for PiCatalog {
+    fn open_history_pages(
+        &self,
+        workspace: &Path,
+        identity: &octarium_agent_protocol::NativeSessionIdentity,
+        limits: octarium_agent_protocol::HistoryOpenLimits,
+    ) -> Result<
+        Box<dyn octarium_agent_protocol::HistoryPageSource>,
+        octarium_agent_protocol::HistoryPageError,
+    > {
+        self.validate_identity(identity)?;
+        crate::history::pages::open_port(
+            file(&identity.locator)?,
+            &identity.session_id,
+            workspace,
+            limits,
+        )
+    }
     fn validate_identity(
         &self,
         identity: &octarium_agent_protocol::NativeSessionIdentity,

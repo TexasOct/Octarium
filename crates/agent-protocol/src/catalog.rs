@@ -74,6 +74,18 @@ pub enum ExecutionSource {
 }
 
 pub trait AgentCatalog: Send + Sync {
+    /// Optional bounded history source. Never activate a runtime, call full
+    /// `open_saved`, migrate storage, or fall back to full hydration then slice.
+    /// A returned source pins one consistent view; caller retains admission and
+    /// stale-request fences. Unsupported adapters keep the explicit default.
+    fn open_history_pages(
+        &self,
+        _workspace: &Path,
+        _identity: &crate::NativeSessionIdentity,
+        _limits: crate::HistoryOpenLimits,
+    ) -> Result<Box<dyn crate::HistoryPageSource>, crate::HistoryPageError> {
+        Err(AgentCatalogError::Unsupported.into())
+    }
     /// This implementation cannot hydrate dormant history without activating its
     /// native conversation. Opening must not launch it: explicit runtime admission
     /// and the correlated history bootstrap own that effect instead.
