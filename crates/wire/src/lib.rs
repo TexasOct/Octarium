@@ -37,6 +37,7 @@ mod payload;
 mod pty;
 pub use pty::*;
 mod session;
+mod session_update;
 mod subagents;
 
 pub use catalog::{
@@ -92,19 +93,20 @@ pub use session::{
     WireReleaseProgress, WireSelection as WireDecisionSelection, WireSessionCommandInventory,
     WireSessionSnapshot,
 };
+pub use session_update::*;
 pub use subagents::*;
 
 /// Lowest payload schema this build can decode.
 ///
-/// Schema 12 retains adapter-validated informational message facts. Older
-/// peers drop them; keep the paired client/daemon upgrade explicit.
-pub const MIN_WIRE_SCHEMA_VERSION: u32 = 12;
+/// Schema 13 requires subscription-local session field updates. Older peers
+/// cannot merge them; keep the paired client/daemon upgrade explicit.
+pub const MIN_WIRE_SCHEMA_VERSION: u32 = 13;
 
 /// Highest payload schema this build can decode.
 ///
-/// Version 12 adds optional notice display metadata; version 11 added
-/// [`WireNormalizedMessage::reported_at_ms`].
-pub const WIRE_SCHEMA_VERSION: u32 = 12;
+/// Version 13 separates settings, slash inventory and history event payloads.
+/// Version 12 added optional notice display metadata.
+pub const WIRE_SCHEMA_VERSION: u32 = 13;
 
 /// Whether this build accepts `schema` as a payload schema.
 pub const fn schema_is_supported(schema: u32) -> bool {

@@ -418,6 +418,10 @@ pub enum WireSubscriptionEventBody {
     SessionChanged {
         session: Box<crate::session::WireSessionSnapshot>,
     },
+    /// Changed fields against this subscription's last delivered event cursor.
+    SessionUpdated {
+        update: Box<crate::WireSessionUpdate>,
+    },
     SessionReleased {
         lease: WireRuntimeLease,
     },

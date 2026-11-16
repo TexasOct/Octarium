@@ -31,6 +31,9 @@ pub struct WirePtyOutputAttach {
 pub struct WirePtyOutputGrant {
     pub schema: u32,
     pub grant: [u8; 32],
+    /// Additive capability: absent on older daemons, never inferred from Ready.
+    #[serde(default)]
+    pub binary_input: bool,
 }
 impl std::fmt::Debug for WirePtyOutputGrant {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -191,6 +194,7 @@ mod tests {
         let grant = WirePtyOutputGrant {
             schema: crate::WIRE_SCHEMA_VERSION,
             grant: [173; 32],
+            binary_input: true,
         };
         assert_eq!(format!("{grant:?}"), "WirePtyOutputGrant([REDACTED])");
         let decoded: WirePtyOutputGrant =

@@ -14,9 +14,18 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 | [src/numeric_map.rs](src/numeric_map.rs) | JSON object encoding for maps keyed by integer block indexes |
 | [src/conversation.rs](src/conversation.rs) | Owned transcript, timeline, activity and conversation snapshot DTOs |
 | [src/subagents.rs](src/subagents.rs) | Owned subagent observations, inspections and requests |
+| [src/session_update.rs](src/session_update.rs) | Cursor-fenced subscription-local field replacements |
 | [src/payload.rs](src/payload.rs) | Openings, settings, queue receipts, history previews and release authority |
 ## Rules
-- Current schema/min is 12/12: upgrade client and daemon together.
+- Current schema/min is 13/13: upgrade client and daemon together.
+- Schema 13 adds `SessionUpdated`: only changed session fields are transmitted.
+  Model/thinking selections, choices and controls are independently replaceable;
+  catalog and history updates omit unchanged settings/history/catalog data.
+  Bootstrap/new sessions and explicit resync still use full snapshots. Each
+  patch names its subscription's last delivered cursor; the daemon advances its
+  baseline only after delivery. Missing baselines request a fresh subscription,
+  and a loss barrier terminates the old patch stream. Client merges are atomic
+  and cannot cross service lifetimes or rewind the cursor.
 - Schema 12 retains optional agent-neutral message notice facts and existing
   supervisor request display facts across saved and streaming transcript payloads.
   These owned DTOs grant no live state or reply/control authority; original
