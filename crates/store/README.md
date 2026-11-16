@@ -11,7 +11,7 @@ not make the execution Backend the owner of client drafts.
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | Package `octarium-store`; API, domain, protocol, logging and filesystem dependencies |
 | [src/lib.rs](src/lib.rs) | Public module declarations |
-| [persistence](src/persistence.rs) | Split metadata store, drafts, activation/migration, client preference coordination |
+| [persistence](src/persistence.rs) | Metadata/draft/preference domains and split-store lifecycle |
 | [workspaces](src/workspaces.rs) | Workspace registry, mounts, dock snapshot adapter, restore and switch |
 | [files](src/files.rs) | Workspace file service, resources, editor I/O, image previews and structure watch |
 
@@ -20,6 +20,7 @@ not make the execution Backend the owner of client drafts.
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [persistence](src/persistence.rs) | Metadata generations, legacy migration and preference receipts | [Client preference](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [split_store](src/persistence/split_store.rs) | Activation, legacy migration, runtime coordination and finalization sharing the generation layout and write lock | [Client preference](../../docs/spec/workspace/client-preference-persistence-contract.md), [Workspace switch](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [metadata](src/persistence/metadata.rs), [state](src/persistence/state.rs), [preferences](src/persistence/preferences.rs) | `UiStateV3` metadata store and validation, backend/client state documents and client preference store | [Client preference](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [drafts](src/persistence/drafts.rs), [file_drafts](src/persistence/drafts/file_drafts.rs) | File editor draft format and scoped generation adapter; preserve migration/rollback input | [Workspace switch](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [session_drafts](src/persistence/drafts/session_drafts.rs) | Client-local composer payload plus import receipts through `api::SessionDraftPersistence`; not part of Backend metadata | [Late recovery custody](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |

@@ -5,11 +5,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{
-    ClientPreferenceStore, ClientPreferences, UiMetadataStore, UiStateV3,
-    preferences::client_store::ClientStateUpdate,
+use crate::{
+    persistence::{
+        ClientPreferenceStore, ClientPreferences, UiMetadataStore, UiStateV3,
+        preferences::client_store::ClientStateUpdate,
+    },
+    workspaces::dock::WorkspaceSnapshot,
 };
-use crate::workspaces::dock::WorkspaceSnapshot;
 
 pub const DEFAULT_PERSISTENCE_DEBOUNCE: Duration = Duration::from_millis(300);
 pub const DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -106,7 +108,10 @@ impl PersistenceCoordinator {
     }
     /// Transfer the original writer and any already-issued shutdown to one
     /// nonblocking owner. The caller's absolute deadline is never renewed.
-    pub fn begin_finalization(mut self, deadline: Instant) -> super::PersistenceFinalization {
+    pub fn begin_finalization(
+        mut self,
+        deadline: Instant,
+    ) -> super::finalization::PersistenceFinalization {
         if self.shutdown_reply.is_none()
             && self.shutdown_result.is_none()
             && let Some(commands) = self.commands.take()
@@ -119,7 +124,7 @@ impl PersistenceCoordinator {
             }
         }
         self.commands = None;
-        super::PersistenceFinalization(
+        super::finalization::PersistenceFinalization(
             super::finalization::WriterRetirement::new(
                 self.worker.take(),
                 self.shutdown_reply.take(),
@@ -395,12 +400,12 @@ pub enum ClientPreferenceFinalizeOutcome {
 enum ClientPreferenceCommand {
     CapturedWorkspaceRemoval {
         revision: u64,
-        removal: super::CapturedClientWorkspaceRemoval,
-        reply: Sender<Result<u64, super::ClientRemovalFailure>>,
+        removal: crate::persistence::CapturedClientWorkspaceRemoval,
+        reply: Sender<Result<u64, crate::persistence::ClientRemovalFailure>>,
     },
     ScheduleWorkspaceRemoval {
         revision: u64,
-        removal: super::ClientWorkspaceRemoval,
+        removal: crate::persistence::ClientWorkspaceRemoval,
     },
     ScheduleSyntaxTheme {
         revision: u64,
@@ -412,7 +417,7 @@ enum ClientPreferenceCommand {
     },
     ScheduleFileLanguage {
         revision: u64,
-        patch: super::FileLanguagePatch,
+        patch: crate::persistence::FileLanguagePatch,
     },
     Schedule {
         revision: u64,
@@ -427,7 +432,7 @@ enum ClientPreferenceCommand {
     },
     ScheduleNavigation {
         revision: u64,
-        navigation: Box<super::ClientNavigation>,
+        navigation: Box<crate::persistence::ClientNavigation>,
     },
     Flush(Sender<Result<u64, String>>),
     Shutdown(Sender<Result<u64, String>>),
@@ -462,8 +467,8 @@ pub struct ClientFlushReceipt {
 pub struct ClientRemovalReceipt {
     revision: u64,
     deadline: Instant,
-    receiver: Receiver<Result<u64, super::ClientRemovalFailure>>,
-    result: Option<Result<u64, super::ClientRemovalFailure>>,
+    receiver: Receiver<Result<u64, crate::persistence::ClientRemovalFailure>>,
+    result: Option<Result<u64, crate::persistence::ClientRemovalFailure>>,
 }
 
 impl ClientRemovalReceipt {
@@ -476,21 +481,21 @@ impl ClientRemovalReceipt {
     pub fn try_poll(&mut self) -> Option<Result<u64, String>> {
         if self.result.is_none() {
             if Instant::now() >= self.deadline {
-                self.result = Some(Err(super::ClientRemovalFailure {
+                self.result = Some(Err(crate::persistence::ClientRemovalFailure {
                     error: "Original client removal deadline exceeded".into(),
                     effect_uncertain: true,
                 }));
             } else {
                 self.result = match self.receiver.try_recv() {
                     Ok(Ok(revision)) if revision == self.revision => Some(Ok(revision)),
-                    Ok(Ok(_)) => Some(Err(super::ClientRemovalFailure {
+                    Ok(Ok(_)) => Some(Err(crate::persistence::ClientRemovalFailure {
                         error: "Original removal receipt revision mismatch".into(),
                         effect_uncertain: true,
                     })),
                     Ok(Err(error)) => Some(Err(error)),
                     Err(mpsc::TryRecvError::Empty) => None,
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        Some(Err(super::ClientRemovalFailure {
+                        Some(Err(crate::persistence::ClientRemovalFailure {
                             error: "Original removal producer disconnected".into(),
                             effect_uncertain: true,
                         }))
@@ -545,24 +550,28 @@ impl ClientPreferenceCoordinator {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        logger.emit(&super::instrumentation::WRITER_SNAPSHOT, context, |f| {
-            f.unsigned("admitted_revision", self.next_revision.saturating_sub(1));
-            f.unsigned("persisted_revision", evidence.persisted_revision);
-            f.boolean(
-                "pending",
-                self.next_revision.saturating_sub(1) > evidence.persisted_revision,
-            );
-            f.label(
-                "retirement_phase",
-                if self.shutdown_result.is_some() {
-                    "terminal"
-                } else if self.shutdown_reply.is_some() || self.commands.is_none() {
-                    "retiring"
-                } else {
-                    "active"
-                },
-            );
-        });
+        logger.emit(
+            &crate::persistence::instrumentation::WRITER_SNAPSHOT,
+            context,
+            |f| {
+                f.unsigned("admitted_revision", self.next_revision.saturating_sub(1));
+                f.unsigned("persisted_revision", evidence.persisted_revision);
+                f.boolean(
+                    "pending",
+                    self.next_revision.saturating_sub(1) > evidence.persisted_revision,
+                );
+                f.label(
+                    "retirement_phase",
+                    if self.shutdown_result.is_some() {
+                        "terminal"
+                    } else if self.shutdown_reply.is_some() || self.commands.is_none() {
+                        "retiring"
+                    } else {
+                        "active"
+                    },
+                );
+            },
+        );
     }
 
     pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
@@ -572,7 +581,7 @@ impl ClientPreferenceCoordinator {
     /// legacy/coalesced patch; later flushes cannot erase or replay this result.
     pub fn schedule_captured_workspace_removal(
         &mut self,
-        removal: super::CapturedClientWorkspaceRemoval,
+        removal: crate::persistence::CapturedClientWorkspaceRemoval,
     ) -> Result<ClientRemovalReceipt, String> {
         let revision = self.next_revision;
         let next = revision
@@ -600,7 +609,10 @@ impl ClientPreferenceCoordinator {
 
     /// Transfer the original writer, including an existing shutdown receipt,
     /// without resubmission or a destructor wait after terminal delivery.
-    pub fn begin_finalization(mut self, deadline: Instant) -> super::ClientPreferenceFinalization {
+    pub fn begin_finalization(
+        mut self,
+        deadline: Instant,
+    ) -> super::finalization::ClientPreferenceFinalization {
         if self.shutdown_reply.is_none()
             && self.shutdown_result.is_none()
             && let Some(commands) = self.commands.take()
@@ -616,7 +628,7 @@ impl ClientPreferenceCoordinator {
             }
         }
         self.commands = None;
-        super::ClientPreferenceFinalization(
+        super::finalization::ClientPreferenceFinalization(
             super::finalization::WriterRetirement::new(
                 self.worker.take(),
                 self.shutdown_reply.take(),
@@ -636,7 +648,7 @@ impl ClientPreferenceCoordinator {
 
     pub fn schedule_workspace_removal(
         &mut self,
-        removal: super::ClientWorkspaceRemoval,
+        removal: crate::persistence::ClientWorkspaceRemoval,
     ) -> Result<u64, String> {
         let revision = self.next_revision;
         self.commands
@@ -681,7 +693,7 @@ impl ClientPreferenceCoordinator {
     /// appearance, locale, navigation, snapshots and other file choices.
     pub fn schedule_file_language(
         &mut self,
-        patch: super::FileLanguagePatch,
+        patch: crate::persistence::FileLanguagePatch,
     ) -> Result<u64, String> {
         let revision = self.next_revision;
         self.commands
@@ -758,7 +770,7 @@ impl ClientPreferenceCoordinator {
     /// and workspace snapshots.
     pub fn schedule_navigation(
         &mut self,
-        navigation: super::ClientNavigation,
+        navigation: crate::persistence::ClientNavigation,
     ) -> Result<u64, String> {
         let revision = self.next_revision;
         self.commands
@@ -973,7 +985,7 @@ fn client_preference_worker(
                     &mut last_persisted,
                     &logger,
                 )
-                .map_err(|error| super::ClientRemovalFailure {
+                .map_err(|error| crate::persistence::ClientRemovalFailure {
                     error,
                     effect_uncertain: false,
                 })
@@ -1114,7 +1126,7 @@ fn persist_client_preferences(
     let result = if let Some(registry) = &preferences.snapshot_registry {
         registry
             .with_client_write(|| store.apply_update(preferences))
-            .map_err(|error| super::ClientPreferenceError::Encoding(error.to_string()))
+            .map_err(|error| crate::persistence::ClientPreferenceError::Encoding(error.to_string()))
             .and_then(|result| result)
     } else {
         store.apply_update(preferences)
@@ -1123,9 +1135,9 @@ fn persist_client_preferences(
     if let Some(logger) = &evidence.logger {
         logger.emit(
             if result.is_ok() {
-                &super::instrumentation::PREFERENCES_FLUSHED
+                &crate::persistence::instrumentation::PREFERENCES_FLUSHED
             } else {
-                &super::instrumentation::PREFERENCES_FAILED
+                &crate::persistence::instrumentation::PREFERENCES_FAILED
             },
             &evidence.context(logger),
             |f| {
@@ -1151,10 +1163,12 @@ fn persist_client_preferences(
                     f.label(
                         "reason",
                         match result.as_ref().expect_err("failure") {
-                            super::ClientPreferenceError::NotActivated => "not_activated",
-                            super::ClientPreferenceError::Client(_) => "validation",
-                            super::ClientPreferenceError::Io(_) => "io",
-                            super::ClientPreferenceError::Encoding(_) => "encoding",
+                            crate::persistence::ClientPreferenceError::NotActivated => {
+                                "not_activated"
+                            }
+                            crate::persistence::ClientPreferenceError::Client(_) => "validation",
+                            crate::persistence::ClientPreferenceError::Io(_) => "io",
+                            crate::persistence::ClientPreferenceError::Encoding(_) => "encoding",
                         },
                     );
                     f.label("effect", "uncertain");

@@ -91,9 +91,9 @@ impl WriterRetirement {
             }
             logger.emit(
                 if matches!(outcome, PersistenceFinalizeOutcome::Persisted { .. }) {
-                    &super::instrumentation::WRITER_FINALIZED
+                    &crate::persistence::instrumentation::WRITER_FINALIZED
                 } else {
-                    &super::instrumentation::WRITER_FAILED
+                    &crate::persistence::instrumentation::WRITER_FAILED
                 },
                 self.original_context.as_ref().unwrap_or(&context),
                 |f| {

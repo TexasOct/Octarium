@@ -6,7 +6,7 @@
 
 Apply this contract to appearance, preset and locale changes, split-store adoption,
 worker failure reporting, workspace dock closure and final close. The live owners are backend
-`persistence/client_store.rs` and `persistence/coordinator.rs`, and UI
+`persistence/preferences/client_store.rs` and `persistence/split_store/coordinator.rs`, and UI
 `ui/shell/persistence.rs`, `ui/shell/close.rs`, `ui/settings/appearance.rs` and
 `ui/settings/locale.rs`. Activated workspace dock snapshots share the client
 writer; drafts retain their existing path. This seam does not complete B4.

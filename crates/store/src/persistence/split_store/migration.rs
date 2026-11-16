@@ -16,7 +16,7 @@ use std::{
 
 use octarium_api::BackendId;
 
-use super::{
+use crate::persistence::{
     ActivationV1, BackendStateError, BackendStateV1, ClientBackendState, ClientStateError,
     ClientStateV4, DraftScope, DraftStore, GenerationDraftStore, MAX_METADATA_BYTES,
     SplitStorePaths, UiMetadataStore, UiStateV3, copy_workspace_drafts, prepare_client_draft_dir,

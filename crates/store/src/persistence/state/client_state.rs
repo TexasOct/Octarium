@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     persistence::{
-        activation::valid_generation_name,
         metadata::validation::{MAX_WORKSPACES, valid_text},
+        split_store::activation::valid_generation_name,
     },
     workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter},
 };
