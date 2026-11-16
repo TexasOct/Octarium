@@ -72,38 +72,52 @@ pub fn run() -> std::process::ExitCode {
 
     use nsh_platform_macos as platform;
 
-    let socket = match launch::parse(std::env::args_os().skip(1), cfg!(feature = "scroll-memory")) {
-        Ok(launch::Launch::Help) => {
-            println!("{}", launch::help(cfg!(feature = "scroll-memory")));
-            return std::process::ExitCode::SUCCESS;
-        }
-        Ok(launch::Launch::ScrollMemory(options)) => {
-            #[cfg(feature = "scroll-memory")]
-            return scroll_memory::run(options, scroll_memory::Host::AppKit);
-            #[cfg(not(feature = "scroll-memory"))]
-            {
-                let _ = options;
-                unreachable!("parser rejects diagnostics without the scroll-memory feature");
+    let (socket, registered) =
+        match launch::parse(std::env::args_os().skip(1), cfg!(feature = "scroll-memory")) {
+            Ok(launch::Launch::Help) => {
+                println!(
+                    "{}
+{}",
+                    launch::help(cfg!(feature = "scroll-memory")),
+                    launch::DAEMON_HELP
+                );
+                return std::process::ExitCode::SUCCESS;
             }
-        }
-        Ok(launch::Launch::Normal { socket }) => socket,
-        Err(error) => {
-            eprintln!("{error}");
-            return std::process::ExitCode::FAILURE;
-        }
-    };
+            Ok(launch::Launch::ScrollMemory(options)) => {
+                #[cfg(feature = "scroll-memory")]
+                return scroll_memory::run(options, scroll_memory::Host::AppKit);
+                #[cfg(not(feature = "scroll-memory"))]
+                {
+                    let _ = options;
+                    unreachable!("parser rejects diagnostics without the scroll-memory feature");
+                }
+            }
+            Ok(launch::Launch::Daemons(command)) => return launch::daemons::run(command),
+            Ok(launch::Launch::Registered(id)) => match launch::registered_profile(&id) {
+                Ok(profile) => (None, Some(profile)),
+                Err(error) => {
+                    eprintln!("{error}");
+                    return std::process::ExitCode::FAILURE;
+                }
+            },
+            Ok(launch::Launch::Normal { socket }) => (socket, None),
+            Err(error) => {
+                eprintln!("{error}");
+                return std::process::ExitCode::FAILURE;
+            }
+        };
     let logging = crate::logging::begin(
-        if socket.is_some() {
+        if socket.is_some() || registered.is_some() {
             crate::logging::LaunchMode::Attach
         } else {
             crate::logging::LaunchMode::Managed
         },
         crate::logging::Host::AppKit,
     );
-    let profile = match socket {
+    let profile = registered.unwrap_or_else(|| match socket {
         Some(path) => octarium_daemon_manager::LocalProfile::attach(path),
         None => crate::managed_profile_from_environment(),
-    };
+    });
     assert!(
         PROFILE.set(profile).is_ok(),
         "startup profile initialized once"

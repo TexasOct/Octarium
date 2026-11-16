@@ -50,9 +50,22 @@ pub(super) fn run() -> ExitCode {
                     super::launch::help(cfg!(feature = "scroll-memory"))
                         .replace("octarium-ui", "octarium-ui-gpui")
                 );
+                println!("{}", super::launch::DAEMON_HELP);
                 return ExitCode::SUCCESS;
             }
-            Ok(super::launch::Launch::Normal { socket }) => socket,
+            Ok(super::launch::Launch::Daemons(command)) => {
+                return super::launch::daemons::run(command);
+            }
+            Ok(super::launch::Launch::Registered(id)) => {
+                match super::launch::registered_profile(&id) {
+                    Ok(profile) => (None, Some(profile)),
+                    Err(error) => {
+                        eprintln!("{error}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            Ok(super::launch::Launch::Normal { socket }) => (socket, None),
             Ok(super::launch::Launch::ScrollMemory(options)) => {
                 #[cfg(feature = "scroll-memory")]
                 return super::scroll_memory::run(options, super::scroll_memory::Host::Gpui);
@@ -68,24 +81,24 @@ pub(super) fn run() -> ExitCode {
             }
         };
     let logging = crate::logging::begin(
-        if socket.is_some() {
+        if socket.is_some() || registered.is_some() {
             crate::logging::LaunchMode::Attach
         } else {
             crate::logging::LaunchMode::Managed
         },
         crate::logging::Host::Gpui,
     );
-    let profile = match socket {
+    let profile = registered.unwrap_or_else(|| match socket {
         Some(path) => octarium_daemon_manager::LocalProfile::attach(path),
         None => crate::managed_profile_from_environment(),
-    };
+    });
     assert!(
         super::PROFILE.set(profile).is_ok(),
         "startup profile initialized once"
     );
     let started = Instant::now();
     let code = nsh_platform_gpui::run_app(
-        AppSource::Rust(Root::of::<super::App>().tokens(octarium_ui_theme::style::tokens())),
+        AppSource::Rust(Root::of::<PresentedApp>().tokens(octarium_ui_theme::style::tokens())),
         AppOptions {
             title: "Octarium · GPUI Fast (experimental)".into(),
             size: (1180, 780),

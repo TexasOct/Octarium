@@ -5168,6 +5168,7 @@ name = "octarium-client"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "getrandom 0.3.4",
  "libc",
  "nsh-base",
  "nsh-core",

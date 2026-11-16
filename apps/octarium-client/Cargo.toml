@@ -37,6 +37,7 @@ path              = "src/gpui_main.rs"
 required-features = ["nsh-gpui"]
 
 [dependencies]
+getrandom.workspace  = true
 libc.workspace       = true
 nsh-base             = { workspace = true, optional = true }
 nsh-core             = { workspace = true, optional = true }

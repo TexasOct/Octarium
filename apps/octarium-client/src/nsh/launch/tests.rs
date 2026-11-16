@@ -44,6 +44,30 @@ fn socket_preserves_non_utf8_path() {
 }
 
 #[test]
+fn daemon_registration_plans_never_fall_back_to_managed_startup() {
+    assert!(matches!(
+        plan(&["daemons", "list"], false),
+        Ok(Launch::Daemons(_))
+    ));
+    assert_eq!(
+        plan(&["--daemon", "local"], false),
+        Ok(Launch::Registered(
+            crate::daemon_profiles::ProfileId::parse("local").unwrap()
+        ))
+    );
+    for arguments in [
+        vec!["--daemon"],
+        vec!["--daemon", "../bad"],
+        vec!["--daemon", "a", "--socket", "/tmp/a.sock"],
+        vec!["--scroll-memory", "--daemon", "a"],
+        vec!["--daemon", "a", "--daemon", "b"],
+        vec!["daemons", "check"],
+    ] {
+        assert!(plan(&arguments, true).is_err());
+    }
+}
+
+#[test]
 fn diagnostic_defaults_and_inclusive_bounds() {
     assert_eq!(
         plan(&["--scroll-memory"], true),
