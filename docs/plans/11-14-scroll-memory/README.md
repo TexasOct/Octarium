@@ -12,6 +12,10 @@ sequence. The original analysis was read-only. The subsequent P0 implementation
 adds a provider-free synthetic reader diagnostic, compiled by default but only
 activated by `--scroll-memory`; normal application startup is unchanged.
 
+- [Agent-neutral paging port, Pi adapter and native file validation](pi-history-pages.md)
+- [Session history: bounded recent windows, older-page loading and cache eviction proposal](session-history-window.md)
+- [Protocol-5 binary Chunk implementation, production-codec benchmark and validation](binary-chunks.md)
+- [Chunk numeric-array encoding cost evaluation and protocol migration gates](chunk-cost-evaluation.md)
 - [Cold reading admission, native placement and independent P0 observation](cold-reading-surfaces.md)
 - [Long-run response degradation: current CPU hotspots, scaling and transport amplification](long-run-latency.md)
 - [Main-memory modification plan: accounting, demand, disposal, windowing and budgets](main-memory-plan.md)

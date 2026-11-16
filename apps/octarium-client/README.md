@@ -4,8 +4,9 @@ The client owns the native UI, rendering, input, navigation and client-only
 preferences/drafts. `octarium-ui` is the application binary. There is no separate
 `octarium-desktop` crate.
 
-The `octarium-ui` entry uses NSH. Its worker captures
-`managed_profile_from_environment` and connects through the shared lane factory backed by
+The `octarium-ui` entry uses NSH. Its worker captures the default
+`managed_profile_from_environment` or an explicitly selected attach-only profile,
+and connects through the shared lane factory backed by
 [`octarium-daemon-manager`](../../crates/daemon-manager/README.md).
 A managed local profile permits the adjacent `octarium-supervisor` to start
 `octarium-daemon` on missing/refused endpoints, including stale sockets; auth,
@@ -35,6 +36,99 @@ worker failures are recorded without raw paths, errors, credentials or
 protocol payloads; connect and worker failures are warnings. The guard is shut
 down with the same 500 ms budget as the daemon.
 
+Worker failures retain a finite typed cause, API code, scope, recovery category and
+action/poll duration, with run-local opaque service/workspace/request references.
+The duration is not connection uptime. Terminal failures are not advisory-coalesced.
+UI notification admission is DEBUG, not a duplicate backend ERROR. These references
+do not correlate different processes or logging runs.
+
+## Connection health
+
+Each physical RemoteClient has one reader and a weak-owner liveness monitor.
+After 15 s without validated inbound traffic it attempts one nonce Ping, with a
+2 s writer-admission deadline and a 10 s response deadline after sending. Missing
+Pong reports advisory health degradation only; it does not automatically disconnect,
+reconnect or replay operations. Pending Ping is serviced between complete request
+frames without interleaving business batches. The daemon uses a separate bounded
+Pong reserve and yields to waiting business after at most four Pongs. Synchronous
+routing, total physical-write deadlines and old-peer compatibility remain open,
+so this is not bounded blackhole detection. Actual EOF, malformed control
+payloads and transport-write failures still fail closed. Original pending results
+become Unknown rather than being resent.
+
+Workspace resubscribe failure can withdraw only that observation while another RPC
+on the transport remains usable. Runtime BackendOwner captures one profile and
+control owner; the UI still has one active backend. Saved registrations and explicit
+startup selection are implemented below; a simultaneous multi-backend UI, automatic
+observation recovery and backend-wide background metadata/content synchronization
+remain future work in the
+[connection implementation plan](../../docs/plans/11-15-client-connections/README.md).
+
+## Saved daemon registrations
+
+Registration currently provides the flow, not remote deployment or a native
+connection-management panel. Both executables accept the same commands before
+logging/native initialization (replace `octarium-ui` with `octarium-ui-gpui` as needed):
+
+```sh
+octarium-ui daemons add-local work "Work" /absolute/path/to/daemon.sock
+octarium-ui daemons list
+octarium-ui daemons check work
+octarium-ui --daemon work
+# Remote daemons need not exist to save an entry:
+octarium-ui daemons add-remote remote "Remote" example.test 7878
+octarium-ui daemons edit-remote remote "Remote renamed" example.test 7879
+octarium-ui daemons remove remote
+```
+
+`add-local`/`edit-local` take ID, label and absolute socket; remote variants take
+ID, label, host, port and an optional SHA-256 SPKI hex pin. `list` is offline:
+local entries show Disconnected, remote entries Unsupported, never a fabricated
+online state. `check` opens a real attach-only local connection, validates the
+registry, durably pins its BackendId on first success, and releases the check
+connection. It does not leave a background connection running. `--daemon ID`
+requires that prior verification and checks the saved backend identity on each
+new lane. Missing/unsupported/wrong-identity profiles fail without falling back
+to managed startup. `--daemon`, `--socket` and the scroll diagnostic are exclusive.
+
+The version-1 catalog is `client/daemon-profiles-v1.json` under the captured
+client directory (default `$HOME/.octarium/client`). It contains endpoints,
+labels, revisions and optional verified BackendIds, not tokens, private keys,
+leases or live status. Writes use a stable lock, revision checks, private temporary
+files, rename and directory sync; read-only commands neither create directories
+nor repair permissions. Unsafe ancestors/files, corrupt/future versions and stale
+edits are refused rather than overwritten. A verified endpoint cannot be edited
+to another endpoint: remove and explicitly register again. Duplicate endpoints
+and already-bound BackendIds are rejected, not implicitly merged.
+
+The headless `daemon_profiles` API exposes the same explicit connect/disconnect/
+remove flow for a worker owner, with at most 64 saved entries and 8 live owners.
+Disconnect/remove releases only that owner; original operation holders retain
+their original lane custody. It never stops a daemon or deletes backend data.
+Remote registrations can be saved/edited/removed but connection returns Unsupported
+without a network attempt. No pairing, credentials, QUIC connection, remote
+process management or concurrent multi-daemon UI is claimed.
+
+Current delivery is a multi-daemon-ready registration/connection-owner framework
+with normal local connectivity; actual multi-daemon integration is deferred.
+Default startup still uses the captured local managed profile, without loading a
+registration catalog or requiring `daemons check`. Explicit `--socket PATH`
+remains attach-only. Only the optional `--daemon ID` path reads a verified
+registration. The real managed-worker regression in
+`src/nsh/runtime/backend_owner/tests/managed.rs` covers startup without a client
+registration directory, authenticated registry access, explicit attach and reuse
+of the same worker on reconnect. It owns a fixture supervisor; detached
+supervisor bootstrap is not exercised by that test.
+
+Other workspaces may consume the registration flow for display. Read `ProfileStore::load` for persisted
+`ProfileCatalog`/`ProfileRecord` data: `id` identifies the registration,
+`configuration.label`/`endpoint` describe it, and optional `expected_backend`
+means verified identity, not liveness. Do not treat a saved entry, successful
+prior check, endpoint or label as an online backend. Live `ProfileStatus` belongs
+to the owner that actually holds the connection; offline lists cannot attest
+to another process's connection. No native display work needs to start a daemon
+or implement remote transport merely to render registrations.
+
 ## Source map
 
 | Entry | Responsibility |
@@ -48,6 +142,7 @@ down with the same 500 ms budget as the daemon.
 | [src/ipc/files/](src/ipc/files/), [src/ipc/git/service.rs](src/ipc/git/service.rs) | Files seams over the acquired lane: tree `WorkspaceService` + daemon watch, editor `SourceFiles`, Git `GitService`; all Wire encoding stays here |
 | [src/ipc/connector.rs](src/ipc/connector.rs), [src/ipc/control.rs](src/ipc/control.rs), [src/ipc/import.rs](src/ipc/import.rs) | Captured management profile and connector; typed registry/control, `control/{daemon,permission}.rs` custody, and migration envelope validation; no App document codec or local preference store |
 | [src/logging.rs](src/logging.rs) | Executable-scoped client logging: process role, default log root, lifecycle/connect/worker events and the 500 ms shutdown budget |
+| [src/daemon_profiles.rs](src/daemon_profiles.rs), [src/daemon_profiles/](src/daemon_profiles/) | Saved registration validation, bounded versioned catalog, explicit attach-only connection flow and shared CLI; no remote deployment or native panel |
 | [src/preferences.rs](src/preferences.rs) | App-owned worker-only preference bootstrap: missing-only import, document decoding, local store assembly and the Settings store opener; remote operations use typed IPC contracts |
 
 `nsh` and `scroll-memory` are default features; `octarium-ui` is the default binary.
@@ -68,11 +163,13 @@ and immutable manifest in the cleanup archive. Removing reference sources does
 not establish behavior parity or close pending NSH work.
 The production message projection is retained in `ui-message`; rich
 text and image painting use NSH in `ui-text`.
-`default-features = false` builds only IPC, without either toolkit.
+`default-features = false` builds the headless IPC/registration library, without either toolkit.
 The retired independent client/daemon integration suite used that headless library;
-only focused Unix output tests now run real daemon children in
-[src/ipc/pty/output/tests.rs](src/ipc/pty/output/tests.rs). They do not replace
-the whole retired suite. Neither application imports the
+focused Unix output, heartbeat, runtime-withdrawal and independent backend-owner
+tests now run isolated real daemon children. Run them through
+`python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-client --lib`
+so the daemon artifact is supplied without attaching to a user daemon. They do not
+replace the whole retired suite. Neither application imports the
 other for tests. Public connection/backend types remain re-exported from the crate root.
 
 ## Experimental GPUI Fast host (macOS)
@@ -150,14 +247,32 @@ cargo test -p octarium-client --no-default-features --features nsh-gpui \
   --test gpui_native_navigation --locked --offline
 ```
 
-Initial inspection
-of NSH 0.5.0 found full native bounds rather than ancestor clipping; native
-surfaces could overlap NSH popovers or escape ancestor/rounded clips. Clipping
-needs revalidation on the current 0.5.1 host. GPUI Tab order and modal focus
-trapping are not integrated with these AppKit responders. Verify these cases,
-IME/selection, resize, pane parking and close/teardown on a real window before
-treating this host as a replacement. Compilation and callback tests do not
-establish native parity.
+The app-owned GPUI adapter uses an ordinary NSH layout slot and a zero-area
+native endpoint. GPUI's cached native input bounds stay empty; the pinned macOS
+attachment's app-owned NSView subclass expands the visual frame without replacing
+the editor/grid or its responder and pointer-capture identity. This avoids both
+NSH's native hitbox and GPUI's separate rectangular composition input barrier.
+Measured menu, drawer, tooltip and toast regions drive the same native paint mask
+and hit-test holes. Explicit ancestor viewport scopes retain rectangular/rounded
+clipping, including deferred retained Dock rows, without creating new body owners.
+Only full-window modals cover the whole native slot. Other backends keep their
+original native presentation; no upstream NSH/GPUI patch is required.
+
+The `gpui_composition_input` regression uses hidden, unfocused real GPUI windows,
+the production native adapter and a real NSH engine. It checks popup hitbox
+routing, an actual menu action, a default animated modal confirmation and menu
+reopening after dismissal. It does not inject system events or activate windows.
+The separate native navigation regression checks attachment masks, rounded clips,
+size-only resizing and unchanged input views. Neither replaces interactive
+acceptance of AppKit first-responder transitions, IME candidate windows or drag
+capture across overlays. GPUI Tab order and modal focus trapping are not integrated
+with these AppKit responders. The attachment bridge is pinned to GPUI Fast 0.1.15
+and rejects an unexpected attachment class rather than silently losing input.
+
+```sh
+cargo test -p octarium-client --features nsh-gpui \
+  --test gpui_composition_input --locked --offline
+```
 
 For renderer comparisons, keep history, window size, fonts, appearance and
 interaction identical. NSH's layout, scrolling and transcript projection are

@@ -8,7 +8,7 @@
 
 | 计划 | 状态 | 入口 |
 | --- | --- | --- |
-| Client 连接可靠性、多 daemon 与诊断日志 | 心跳保活与后台状态／内容同步设计提案；未定位本次间歇故障，业务代码未实施 | [计划](11-15-client-connections/README.md) · [分析／设计](11-15-client-connections/design.md) · [实施与门禁](11-15-client-connections/implement.md) · [证据](11-15-client-connections/records.md) |
+| Client 连接可靠性、多 daemon 与诊断日志 | 诊断／心跳部分实现；多 daemon 注册流程已实现，远程连接／多节点 UI／后台同步待实施；原现场根因未证实 | [计划](11-15-client-connections/README.md) · [分析／设计](11-15-client-connections/design.md) · [实施与门禁](11-15-client-connections/implement.md) · [证据](11-15-client-connections/records.md) |
 | Workspace、Session Tab 与 Files 改造 | 产品规则已确认；实施计划待评审，业务代码未实施 | [计划](11-15-workspace-session-files/README.md) · [设计](11-15-workspace-session-files/design.md) · [实施与门禁](11-15-workspace-session-files/implement.md) · [记录](11-15-workspace-session-files/records.md) |
 | NSH 界面迁移与 Modern 响应式设计 | 实施中：NSH 已接管默认入口；Wave 5、原生与分平台验收仍开放 | [README](11-06-nsh-ui-migration/README.md) · [当前状态](11-06-nsh-ui-migration/current-status.md) · [页面／交互任务](11-06-nsh-ui-migration/ui-development-backlog.md) · [门禁](11-06-nsh-ui-migration/implement.md) · [历史](11-06-nsh-ui-migration/history/README.md) |
 | QUIC 直连、首次 SSH 初始化与配对管理 | 设计提案：schema 窗口与 QUIC 内部多流已实现；业务、首次初始化、配对管理未实施 | [README](11-10-quic-direct-remote/README.md) · [契约](11-10-quic-direct-remote/contracts.md) · [任务](11-10-quic-direct-remote/tasks/00-index.md) |

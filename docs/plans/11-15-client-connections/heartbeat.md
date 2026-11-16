@@ -2,8 +2,23 @@
 
 [入口](README.md) · [总体设计](design.md) · [后台同步](background-sync.md) · [门禁](implement.md)
 
-**设计提案，未实施。** 本页是本计划心跳参数与状态规则的唯一来源；数值为待测试初值。
+**目标设计；诊断子集已实施，硬失联和恢复未实施。** 本页是本计划心跳参数与状态规则的唯一来源；
+数值为初值，确定性单元测试通过不等于负载／8 h 长稳验收。
 保活、失联检测、业务就绪与会话新鲜度是不同目标，不能用一个 connected 标志替代。
+
+### 2026-11-16 实现切片
+
+`ipc/remote/heartbeat.rs` 每条 RemoteClient 使用弱引用 monitor 和唯一 reader，15 s 接收空闲后
+尝试 16 B 随机 nonce；writer admission 2 s、实际发送后响应期限 10 s、单 outstanding probe。
+5 s scheduler gap 清除旧 deadline 并重新验证；有效业务入站不因缺 Pong 被误断。
+健康投影为 Unverified／Responsive／Suspect／ControlCongested／Closed；有真实 daemon echo
+和 owner 释放测试。漏 Pong 只记录 advisory WARN，三次或更多漏报仍不关闭连接；不自动重试业务。
+真实写失败则立即封闭损坏 lane，并结算原 pending 为 Unknown。
+
+client 保持业务 batch 的 writer ownership，但在完整 frame 之间服务待发 Ping；daemon 的 Pong
+已改为独立有界 reserve，最多连续四个 Pong 后服务一个已排队业务 frame，不改变业务 FIFO。
+同步 routing、正在进行的物理写耗时与 peer capability／兼容矩阵仍未闭环。因此下文 lost、
+45–60 s 目标、重试退避与恢复规则仍是目标，不是当前行为。
 
 ## 1. 目标与已知实现边界
 
@@ -13,13 +28,14 @@
 - 每个在线 backend 独立调度，不依赖选中的 tab、workspace、窗口可见性或 UI timer。
 - 不以心跳维持 session 执行权、permission/recovery grant 或某个 workspace lease；这些按各自契约管理。
 
-当前源码：
+初始调查时源码（行号为历史证据；当前改动见 records）：
 
 - `crates/protocol/src/frame.rs:73-75,190-210`：Ping/Pong 只能在 control channel 0；
   不需要新建另一种基本帧。header 12 B，payload 受 max_control_frame 限制。
 - `apps/octarium-daemon/src/ipc/connection.rs:398-403`：已握手连接中按原 payload echo Pong，
   没有 nonce 解释；这不等于此处重新认证。认证仍归连接握手 owner。
-- `apps/octarium-client/src/ipc/remote/reader.rs:78,143`：唯一 reader 每 200 ms 轮询，Pong 被忽略。
+- 初始 `apps/octarium-client/src/ipc/remote/reader.rs:78,143` 唯一 reader 每 200 ms 轮询，Pong 被忽略；
+  当前 reader 已按 nonce 关联 Pong，200 ms timeout 仍不是失联判定。
 - `crates/protocol/src/handshake.rs:74-135`：没有 heartbeat capability／参数协商字段。
 - `apps/octarium-client/src/ipc/remote.rs:239-241,376-385,517-543`：大请求分片持有 writer mutex；
   单次 write timeout 2 s 不约束等锁和整批耗时，send_without_wait 不等于非阻塞发送。
@@ -28,6 +44,9 @@
 - `crates/quic/src/identity.rs:311,340,344-353`：transport keepalive 20 s、idle timeout 60 s。
   QUIC application Ping 的业务接入尚不能从当前 Unix serve 路径证明，不宣称已完成。
 
+当前调度替代见 `apps/octarium-client/src/ipc/remote.rs` 的 `send_frames`／`send_pending_probe`
+和 `apps/octarium-daemon/src/ipc/connection/writer.rs`。上述大 batch／共享 FIFO 描述保留为历史证据，
+不表示它们仍是当前调度实现；同步 routing 仍可能延迟读取下一个 Ping。
 因此不能只加一个 `sleep(15s); send(Ping)` 线程后宣称心跳已经可靠。
 
 ## 2. 机制：单 reader、单 owner、单 outstanding probe
@@ -64,18 +83,24 @@ Link owner 保存 monotonic timestamps、generation、随机 nonce、probe state
 | retry budget | 8 次或 5 min，任一先到即停 | ready 持续 60 s 后才重置，短暂 Pong 不重置 |
 | global concurrent handshakes | 2 | 每 backend 的独立 heartbeat 不排在握手队列后 |
 
-2 s admission deadline 的前提是 writer 可在有界帧边界让出控制机会；现有单次 write timeout
-加无限等锁不满足此保证。持续本地拥塞可使连接降级／关闭以释放资源，但原因必须如实记为
+2 s admission deadline 的前提是 writer 可在有界时间内到达下一帧边界。当前已支持边界上的
+控制机会，但单次 write timeout 不约束等锁／整批／完整物理写的总耗时，不能承诺这一上界。
+持续本地拥塞可使连接降级／关闭以释放资源，但原因必须如实记为
 local_write_congestion／control_admission_timeout，而不是 pong_timeout。
 
 ## 3. 控制流调度和背压
 
-- client 保留有界发送预算；在安全的分片边界调度 Ping，不能破坏同一业务 transfer 的顺序与完整性。
-  如果现有发送抽象不支持安全穿插，先改为有界 writer owner，再启用硬性探活 deadline。
+- 已实现：client 在同一业务 batch ownership 内，于完整 frame 边界发送唯一待发 Ping；
+  不让其他业务 batch 穿插、不打断 header/body、不重复发送已被 writer claim 的 probe。
+  已 claim 的物理写不误记为仍在等 admission；实际发送确认后才开始 response deadline。
 - daemon 唯一 receiver 不得长期阻塞在业务执行；验证请求后交给有界业务执行 owner，保留协议顺序、
   请求 ledger、取消与 close 的原语义。不能无上限 spawn，也不能让控制帧绕过认证。
-- daemon writer 为 Pong／必要控制预留小的帧数和字节预算，按权重调度而非无限优先；普通业务不可饥饿。
-  一个大 frame 的物理写入不可抢占，必须有 write deadline。记录 control admission 与 socket send 成本。
+- 已实现：daemon 唯一 writer 为 Pong 独立预留最多 8 frames，合计 encoded bytes 不超过
+  `Limits::CEILING.max_control_frame + HEADER_BYTES`（当前 1 MiB + 12 B）。只有 Pong 可越过业务 FIFO，
+  连续最多 4 个 Pong 后服务一个已等待业务 frame；正常 16 B probe 不挤占业务队列的字节预算。
+  reserve 满时仍可能拒绝 admission，不能宣称每个 Pong 都会送达。
+- 尚待：一个 frame 的物理写不可抢占，需要完整 write deadline 和 routing／send 成本观测；
+  当前 queue fairness 不等于端到端响应期限保证。
 - Pong 发送失败、控制队列超时和普通 writer 背压使用不同原因；必要时终结 lane，确保 pending Unknown。
 - 单 peer 的 probe 请求也应有速率／容量上限，不能让恶意或错误 client 用 Ping 耗尽服务端资源。
 

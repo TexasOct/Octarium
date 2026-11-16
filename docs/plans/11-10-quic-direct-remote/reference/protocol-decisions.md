@@ -21,6 +21,9 @@ follows the compatibility rule in D2.
 **Decision.** Business payloads are JSON encoded (`serde_json`) inside a fixed
 binary frame header. Protocol 4 adds Output* kinds 14–21 with explicitly bounded
 binary bodies: OutputData is raw bytes; only OutputMetadata embeds bounded JSON.
+Protocol 5 replaces the kind-13 Chunk JSON envelope with bounded binary fields
+followed by raw fragment bytes. Reassembled request/result/event objects remain
+JSON. There is no numeric-array expansion of each serialized snapshot byte.
 There is no IDL or code generation. The Unix TTY implementation and limits are
 recorded in [TTY design](../../11-14-tty-binary-stream/design.md).
 
@@ -39,9 +42,10 @@ get an explicit protocol DTO (`ConversationSnapshot`, session and file views).
 
 ## D2. Version, compatibility window and ALPN
 
-**Decision.** `PROTOCOL_VERSION = 4`, `MIN_PROTOCOL_VERSION = 4`, ALPN identifier
-`octarium`. The protocol-4/schema-10 TTY change requires upgrading both peers;
-versions 1–3 and schema 9 or older are not supported. `Hello` states the sender's version; the server refuses a version
+**Decision.** `PROTOCOL_VERSION = 5`, `MIN_PROTOCOL_VERSION = 5`, ALPN identifier
+`octarium`. The protocol-5 binary Chunk change requires upgrading both peers;
+versions 1–4 are not supported. Business-schema negotiation is independent of
+this framing change. `Hello` states the sender's version; the server refuses a version
 outside `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` with
 `RefusalReason::VersionMismatch`.
 
@@ -90,6 +94,19 @@ silently misreading a frame it does not implement.
 **Consequence.** Transports deliver one complete frame per call and never re-frame
 (see `crates/transport`). Bulk file transfer uses its own authenticated
 connection and its own lane rather than raising the control bound.
+
+### Protocol-5 Chunk payload (kind 13)
+
+All integers are big-endian. The payload starts with target tag `u8` (1=request,
+2=result, 3=event), transfer `u64`, index `u32`, total `u32`, total bytes `u64`,
+fragment length `u32`. Request/result targets then carry backend length `u16`,
+UTF-8 backend (at most 1024 bytes), epoch `u128`, and sequence `u64`; event
+targets carry subscription `u64`. Exactly the declared fragment bytes follow,
+with no trailing bytes. Fragment data is at most 64 KiB. Structural lengths
+and UTF-8 are validated before copying target/data; the assembler checks the
+negotiated object ceiling before reserving the object, retaining target-scoped
+Oversized failures. Aggregate reservations, ordering, interleaving and deadlines
+are unchanged. Both adapters send these chunks on channel zero.
 
 ## D4. Limits and negotiation
 

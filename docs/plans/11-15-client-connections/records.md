@@ -113,3 +113,153 @@ RUST_BACKTRACE=1 cargo test -p octarium-service --lib --locked --offline tests::
   此前完整 fmt/check/clippy 通过与 workspace test 失败仍保留，不视为这些新行为已验收。
 - 补充后文档检查：6 份计划文档及活动索引共 72 个本地 Markdown 文件链接存在，
   `git diff --check` 无错误。针对心跳／后台同步的只读文档评审未发现阻断问题；没有源代码重扫或新行为测试。
+
+## 2026-11-16 — 连接诊断基础与注册流程实施
+
+### 授权与本次边界
+
+用户授权实施后，先实现诊断／故障顺序和诊断性心跳。随后用户明确：remote daemon
+尚未就绪，多 daemon 当前只要注册流程。对应新增 P2-F；随后进一步确认实际接入可延后，
+其他 workspace 先依赖注册信息开展展示。保留已有本机校验／选择入口，不再据此扩大
+多节点 runtime 接入。原完整 P2、多节点 UI、remote transport／pairing／部署和后台同步
+仍不视为完成。原现场间歇 events 失效仍未定位。
+
+实施初始 HEAD 为 `0e76c6ab`；后续工作树同时有 UI/native、binary PTY/chunk、session delta
+和 provider history 等其他修改。未暂存、回退或提交其他工作，也未通过降级 fail-closed
+规则掩盖并行协议修改的 fixture 错误。下列结果是执行当时的工作树，不是所有后续修改的保证。
+
+### 已实现的诊断与最小修复
+
+- client 保留 typed invalidation、API code、观察／link scope、恢复类别和 action/poll duration，
+  service/workspace/request 使用 run-local HMAC 引用；不记录原始 error、路径、prompt 或凭证。
+  UI admission 为 DEBUG，不再把同一次业务故障重复记成 UI ERROR；终结事件不 advisory-coalesce。
+- 读侧首因 first-wins；坏 Result/Event/Resync/Chunk payload 以 Protocol fail-closed，而非打印后丢弃。
+  请求／心跳写失败先封闭 writer，再解锁和撤销；不继续残余 batch，不重放请求。
+- 撤销全部 output inbox、结算原请求 Unknown 后才触发 output callbacks；观察级故障在
+  释放 subscription revision barrier 后再调用 output wake，避免同步重入死锁。已送达原结果
+  不被紧随的 EOF 改写为 Closed。重订阅失败只撤销 observation，独立 RPC 可继续。
+- daemon 终结原因只由一次 terminal transition 发布；正常释放保持 DEBUG，writer/transport/
+  subscription-loss/barrier 等异常有有限 reason。取消 resync 不再被当成交付失败而关闭全 lane。
+- RemoteClient 唯一 reader + weak-owner nonce monitor；15 s idle、2 s admission、10 s response，
+  休眠后重探测。client 在完整请求 frame 边界服务 Ping，daemon 为 Pong 提供有界 reserve
+  和最多连续四个 Pong 的调度。同步 routing 与总物理写期限尚未闭环，因此漏 Pong 仅诊断降级，
+  不启用 hard-lost／自动重连／业务 replay。
+- 提取 BackendOwner；真实隔离双 daemon 测试验证替换／故障不会撤销另一个 owner。
+  UI 本身仍是一个前台 backend 和一个 observation。
+
+上述具体问题有红绿断言：部分写入未封闭 lane、坏 payload 被吞成后续 EOF、output wake
+早于 Unknown、观察 wake 持有 revision barrier、unsubscribe 误关连接、已交付结果被后续 EOF
+覆盖。它们证明这些边界已修复，**不证明它们就是用户原始长稳故障的触发原因**。
+
+### P2-F 注册流程
+
+新增 `apps/octarium-client/src/daemon_profiles.rs` 及同名目录：
+
+- 离线 local／remote 增改删与列表；版本 1 文档 `client/daemon-profiles-v1.json`，
+  64 entries／64 KiB 上限、ID/label/endpoint/SPKI 校验、稳定 lock 和 revision CAS。
+- 0600 临时文件、file sync、rename、directory sync；首次目录创建也同步 ancestors，
+  失败不确认保存，rename 后失败为 SaveUncertain。损坏／未来版本／未知字段保留报错。
+- 本机 check 是真实 attach-only 连接；registry 校验后先持久首次 BackendId，再发布 owner。
+  已 pin endpoint 不能静默改址；重复 endpoint/backend、stale edit、wrong identity 均拒绝。
+  新 manager 在管理写入／启动前核对 captured expected_backend。
+- `daemons ...` 共用 CLI 在日志／native setup 前执行；`--daemon ID` 选择已验证条目，
+  和 socket／diagnostic 互斥，失败不 fallback managed。check 结束释放连接，不虚构后台驻留。
+- remote 条目保存／编辑／删除可用，连接返回 Unsupported 且不发起网络。
+  worker API 的 disconnect/remove 只释放本 owner，不停止 daemon、不迁移原 receipt。
+
+只读复核发现 read 原先仅对最终文件用 O_NOFOLLOW，没有核对父目录。新增
+`reading_registrations_rejects_redirected_or_writable_directories_without_mutation` 后 RED：
+`apps/octarium-client/src/daemon_profiles/tests.rs:193:5`，
+`a redirected catalog must not grant desktop attach authority`。随后从 manager 提取
+非修改型 `validate_private_directory`，读路径使用同一 ancestor policy；GREEN 2/2，
+同时验证 missing read 不创建目录、安全 read 不 chmod、父目录可写／用户 symlink 拒绝。
+manager 对应测试验证原 ensure 的创建／权限行为不变。最后只读复核无新发现；不替代远程／原生验收。
+
+### 最新定向验证
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo ck -p octarium-client --no-default-features` / `cargo ckt -p octarium-client --no-default-features` | PASS |
+| `cargo ck -p octarium-daemon-manager` / `cargo ckt -p octarium-daemon-manager` | PASS |
+| `python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-client --no-default-features --lib --locked --offline` | 89/89 PASS；包含真实隔离 daemon，日志 `/tmp/octarium-profiles-headless-final.log` |
+| 同 wrapper/filter `-E 'test(daemon_profiles)'` | 最后补充 duplicate backend 断言后 11/11 PASS，78 skipped；`/tmp/octarium-profiles-flow-final.log` |
+| `cargo nextest run -p octarium-daemon-manager --lib --locked --offline` | 12/12 PASS；`/tmp/octarium-profiles-manager-final.log` |
+| `cargo test -p octarium-daemon-manager --doc --locked --offline` | PASS，0 doctests |
+| `cargo test -p octarium-client --no-default-features --doc --locked --offline` | PASS，0 doctests |
+
+较早的默认 client 定向 47/47 和 daemon connection/logging 29/29 通过，分别验证当时
+UI runtime withdrawal／原 receipt custody 和 daemon resync/writer 边界；后续并行修改后
+不能以这些旧结果代替完整重跑。headless 仍有 OutputStream dead_code 与 nix v0.28.0
+future incompatibility 警告；未在此范围修复。
+
+### 注册流程完成时的完整工作区门禁（历史快照，未通过）
+
+执行日志：`/tmp/octarium-registration-validation.l43Aze/{fmt,check,clippy,test}.log`。
+
+| 门禁 | 结果与阻塞 |
+| --- | --- |
+| `cargo fmt --all -- --check` | exit 1；并行 native coverage/navigation 文件格式差异 |
+| `cargo check --workspace --all-targets --locked --offline` | exit 101；下述 native_overlay API mismatch |
+| `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` | exit 101；同 mismatch，另有 trait 实现错误 |
+| `python3 scripts/test_client_daemon.py -- cargo test --workspace --all-targets --locked --offline -- --test-threads=1` | exit 101；编译阻塞，未执行完整测试，不是测试断言 PASS |
+
+当前错误：`apps/octarium-client/src/nsh/ui/shell/sidebar.rs:64:10`、
+`apps/octarium-client/src/nsh/ui/shell/inspector.rs:34:10`，
+`error[E0599]: no method named native_overlay found for struct nsh_core::element::View in the current scope`；
+clippy 另报 `apps/octarium-client/src/nsh/gpui/native.rs:95:5`，
+`error[E0407]: method native_overlay is not a member of trait NativeComponent`。
+这些是并行 UI/native contract 修改，未回退或代为重写；本次 gate 没有注册模块编译错误。
+格式差异位于 `apps/octarium-client/src/nsh/gpui/native/coverage.rs:4`、
+`apps/octarium-client/tests/gpui_native_navigation/coverage.rs:23`、
+`apps/octarium-client/tests/gpui_native_navigation/main.rs:8,15`。
+
+当前未做：新版 client 原现场长稳复测、8 h soak、hard-lost／自动观察恢复、
+remote daemon 连接、native 注册管理面板、同时在线多节点 UI、backend-wide metadata／内容后台同步。
+
+## 2026-11-16 — 收敛交付：框架就绪与本机连接
+
+用户最终明确只需保留能立即开始多 daemon 适配的框架，先保证 local daemon 正常连接。
+本次不继续扩展多节点 runtime／UI、remote transport、自动恢复或跨节点后台同步。
+保留 ProfileStore／ProfileConnections 的注册流程与独立 BackendOwner；正常本机连接
+不依赖注册表，只有显式 `--daemon ID` 才读取已验证条目。
+
+新增 `apps/octarium-client/src/nsh/runtime/backend_owner/tests/managed.rs`：
+`managed_local_worker_connects_without_a_registration_catalog`。隔离 temp roots、环境与
+真实 supervisor/daemon；先显式持有 fixture supervisor，随后 managed connect 按需启动
+worker，完成身份与 registry 读取，显式 socket attach 取得同一 ServiceId，重连后 starts
+仍为 1。client 注册目录始终不存在。fixture 仅清理其新建并持有的 process group，
+不查找或终止用户 daemon。**本测试不覆盖 manager detached supervisor bootstrap 分支**，
+也不替代原生 UI、原现场长稳和 remote 验收。
+
+最新定向命令：
+
+```sh
+cargo ck -p octarium-client
+cargo ckt -p octarium-client
+python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-client --lib --locked --offline -E 'test(normal_startup_and_attach_only_socket_plans) | test(daemon_registration_plans_never_fall_back_to_managed_startup) | test(nsh::runtime::backend_owner) | test(two_local_registrations_connect_disconnect_and_remove_independently)'
+```
+
+全部 PASS；定向 5/5，343 skipped；日志 `/tmp/octarium-local-connect-final.log`。
+默认 managed、显式 attach、可选注册、owner 替换／故障隔离均有覆盖；注册不是默认启动前置条件。
+
+### 最新完整工作区门禁
+
+日志：`/tmp/octarium-local-delivery.u1CeCg/{fmt,check,clippy,test}.log`。
+此前 native_overlay 编译阻塞已由并行工作消除，本次重新执行而不是沿用旧结果。
+
+| 门禁 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | exit 1；并行 UI/native/theme 等格式差异，未格式化其他工作 |
+| `cargo check --workspace --all-targets --locked --offline` | PASS |
+| `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` | exit 101；`crates/ui-theme/src/occlusion.rs:24:33`，`clippy::type_complexity` |
+| `python3 scripts/test_client_daemon.py -- cargo test --workspace --all-targets --locked --offline -- --test-threads=1` | exit 101；client 单元测试 345 PASS、3 ignored；architecture 28 PASS、1 FAIL；后续套件未完整执行 |
+
+architecture 失败为 `controls::production_common_controls_use_shared_recipes`，提示
+`Use octarium_component constructors/menu traits:`，命中
+`apps/octarium-client/src/ipc/pty/output/fixture.rs: Input::new` 与
+`apps/octarium-client/src/ipc/pty/output.rs: Input::new`。只读复核确认这些是并行新增的
+PTY 传输状态 `input::Input`，不是 UI widget；当前 token-based policy 不能区分来源。
+未弱化 UI 规则，也未改写其他 workspace 的 PTY 实现。完整门禁仍未全绿。
+
+本次收敛交付不宣称原间歇 events 故障根因已定位；诊断增强和具体边界修复、诊断性心跳
+继续保留。多 daemon 实际接入、hard-lost／自动恢复与后台同步不属于当前交付验收。

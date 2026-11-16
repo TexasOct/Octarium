@@ -2,8 +2,13 @@
 
 [入口](README.md) · [设计](design.md) · [记录](records.md)
 
-**唯一阶段门禁；当前全部实施阶段未完成。** 已做的源码分析和已有测试不是实现验收。
-本轮请求为分析与方案；文档不等于开始多 daemon／自动恢复行为变更的授权。
+**唯一阶段门禁；已获用户实施授权，P2-F 注册流程单独交付，P0／P1／完整 P2／P2S／P3 尚未退出。**
+已完成的注册／诊断子集不等于远程连接、多节点 UI、自动恢复或后台同步已交付。
+
+2026-11-16 当前切片：typed 原因与安全日志、坏 payload fail-closed、原请求 Unknown 结算、
+输出撤销／同步 callback 顺序、观察级重同步失败隔离、取消 resync 不误关 lane；
+诊断性心跳及 BackendOwner 提取已落地；client 在完整请求分片之间发送待发 Ping，daemon
+使用有界 Pong reserve 与限 burst writer。同步 routing／总写期限仍未闭环。证据与未验证项见 [records](records.md)。
 
 ## P0 — 原因保真、诊断和具体故障最小修复
 
@@ -11,11 +16,11 @@
 
 - [ ] 定义局部观察／link／request／output 的 typed failure，并保留到 runtime 和通知边界。
 - [ ] 替换含糊 worker 日志，增加 service/workspace/link scope、duration、原因和恢复类别。
-- [ ] daemon 的非正常 EOF／writer／barrier／subscription-loss 默认可见，正常释放不刷 WARN。
-- [ ] UI queued/deduplicated 不再二次 ERROR；终结事件不 advisory-coalesce；privacy 和 inventory 测试通过。
+- [x] daemon 的非正常 EOF／writer／barrier／subscription-loss 默认可见，正常释放不刷 WARN。
+- [x] UI queued/deduplicated 不再二次 ERROR；终结事件不 advisory-coalesce；privacy 和 inventory 测试通过。
 - [ ] 实际 Worker 使用隔离 daemon fixture：进入 live workspace 后只停 fixture daemon，验证
   ObservationUnavailable、权限撤销、stale reading 和故障 context 发布先于阻塞 cleanup。
-- [ ] 注入 resubscribe 失败但保持 transport 活着，验证只撤销目标 observation；另一 RPC 正常。
+- [x] 注入 resubscribe 失败但保持 transport 活着，验证只撤销目标 observation；另一 RPC 正常。
 - [ ] 补充坏帧、64→65 overflow、barrier 饱和和刷新总 deadline 的红绿回归；只有明确失败断言才能
   宣称捕获一个根因，已有 PASS 不能当作复现原现场。
 - [ ] 用新版诊断捕获实际长稳失败或同机制可重复故障，按 typed cause 做最小修复，复测原断言。
@@ -29,8 +34,11 @@
 
 - [ ] 复用 BackendLink owner；Unix 先行，网络／文件 I/O 和 probe 不在 UI thread。
 - [ ] 按 heartbeat.md 实现 nonce/generation、单调时钟、idle probe/deadline；保持唯一 reader。
-- [ ] 先解决 client chunk batch 持锁／daemon 同步 routing／Pong FIFO 的饥饿，验证 control admission
-  与 send 总 deadline；有效业务入站但缺 Pong 不误断活链路；旧 peer capability 和独立 lane 明确。
+  诊断子集已实现且测试通过；硬失联／恢复仍未启用，不能据此关闭此门禁。
+- [x] client 保持业务 batch 顺序，在完整 frame 边界服务待发 Ping；daemon 为 Pong 提供独立有界
+  reserve，最多连续四个 Pong 后让出一个已排队业务 frame。写失败封闭 lane，不继续剩余 batch。
+- [ ] 解决 daemon 同步 routing 饥饿，验证 control admission 与 send 总 deadline；不抢占正在进行的
+  物理写。有效业务入站但缺 Pong 不误断活链路；旧 peer capability 和独立 lane 明确。
 - [ ] 注入 clock/random/connector 以确定性测试 jitter、sleep/wake、budget、cancel、stale callback。
 - [ ] 多维健康投影；Pong 不提升 observation ready；独立 output lane 不由控制 Pong 背书。
 - [ ] 重新握手校验 identity；拒绝 auth/identity/compatibility 自动重试；有限退避和明确 exhausted 状态。
@@ -42,9 +50,34 @@
 **退出条件**：单 daemon 的 disconnect、half-open、背压、重启、休眠矩阵通过；
 观察恢复无重复 mutation、无跨 epoch 权限、无 UI 阻塞；参数有实测证据。
 
-## P2 — Profile registry 与多 backend 隔离
+## P2-F — 注册流程（2026-11-16 用户收窄的当前交付）
 
-依赖 P1。先冻结 registry identity/rights 和 UI 路由契约，不在业务层散落 endpoint 判断。
+用户最终收敛为框架就绪 + local daemon 正常连接；不扩展多节点实际接入。
+remote daemon 尚未就绪，只实现流程；不依赖完整 P1 恢复，也不假装 remote 已在线。
+
+- [x] 默认本机 managed 启动不依赖注册／check；显式 socket 保持 attach-only。真实隔离
+  supervisor 按需启动 worker，完成 registry 读取；无注册目录，重连复用一个 worker。
+  此回归显式持有 fixture supervisor，不覆盖 detached supervisor 启动分支。
+
+- [x] 离线 local／remote 注册、编辑、删除、列表；ID／label／endpoint／可选 SPKI 校验。
+- [x] 版本 1、64 KiB／64 entries 上限、稳定 lock、revision CAS、0600 原子替换与目录持久化；
+  corrupt／future／未知字段保留报错，unsafe ancestor／symlink 文件拒绝，读取不 mkdir／chmod。
+- [x] 本机 check 为真实 attach-only 连接，验证 registry 后先持久 BackendId，再发布 owner；
+  stale edit／重复 backend／wrong identity 拒绝；新 manager 在管理写入前检查已有 pin。
+- [x] `--daemon ID` 显式选择已验证本机条目，和 socket／diagnostic 互斥；错误不回落 managed。
+  AppKit／GPUI 共用解析与注册命令，GUI 本身仍单前台 backend。
+- [x] remote 条目 Unsupported，不发起网络请求、不虚构在线；check 完成即释放，不冒充后台驻留。
+- [x] headless 双本机 daemon 回归：独立 connect／disconnect／remove、原 lane custody 和另一个节点不受影响。
+
+**交付边界**：CLI／headless API 的注册、校验和选择流程；没有 native 管理面板、remote
+transport／pairing／部署、同时在线多节点 UI 或跨 workspace 后台同步。全 workspace gates 的
+当前阻塞与测试证据写入 records；不以定向通过冒充原生／远程验收。
+
+## P2 — 完整多 backend 隔离（后续）
+
+按用户最新范围，实际接入暂缓；其他 workspace 可先消费 P2-F 的注册信息做展示，
+不要求 remote daemon 或多节点 runtime 就绪。恢复本阶段时依赖 P1；P2-F 不替代本阶段。
+先冻结 registry identity/rights 和 UI 路由契约，不在业务层散落 endpoint 判断。
 
 - [ ] 版本化 registry、原子写入、credential ref；显式管理 connect/disconnect/remove。
 - [ ] 多 profile 绑定 BackendId；重复 backend／不同 credential 不静默合并授权。
@@ -133,8 +166,8 @@ python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-client --
 ```
 
 当前 `octarium-daemon` 是 binary target，`--lib` 不适用。
-当前 client `--no-default-features` 因 logging 直接引用可选 UI theme 而编译失败；若扩展 headless
-测试，需先独立修复 feature gating，不能把该失败当成连接回归。涉及 GPUI host 另测 `nsh-gpui`。
+初始调查的 client headless logging feature-gating 编译错误已修复；
+`--no-default-features` 需单独验证，涉及 GPUI host 另测 `nsh-gpui`。
 
 交付完整业务实施前执行 root README 的工作区命令，并核对届时命令是否更新：
 

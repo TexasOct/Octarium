@@ -2,8 +2,10 @@
 
 [入口](README.md) · [心跳](heartbeat.md) · [后台同步](background-sync.md) · [实施与门禁](implement.md) · [实际证据](records.md)
 
-**提案；下文的目标行为不是当前实现保证。** 源码观察基线为 2026-11-15 的未提交工作树；
-行号仅用于定位当时证据，实施时重新核对。HEAD 为 `f7f5821d`，不能代表整个运行产物。
+**目标设计；P0 与诊断性心跳部分实现，注册流程单独交付，其他目标不等于当前保证。**
+初始源码观察基线为 2026-11-15 的未提交工作树；下文故障路径和行号保留历史证据，
+不是对当前实现的重复描述。历史 HEAD 为 `f7f5821d`，不能代表整个运行产物。
+当前阶段以 [implement](implement.md) 为准，2026-11-16 实现差异与验证见 [records](records.md)。
 
 ## 1. 故障判断：已经知道与仍然未知
 
@@ -129,6 +131,10 @@ BackendLink 方向，先承载当前 Unix，再接 QUIC；不写第二套 link/r
 9. 所需观察就绪后恢复该 workspace 的有效控制；其他 workspace 与 pending Unknown 单独报告。
 
 ## 4. 多 daemon：profile、backend 与 workspace 不混用
+
+2026-11-16 用户调整当前交付：remote daemon 尚未就绪，先完成注册流程。实际新增
+`daemon_profiles` catalog／CLI／显式选择与本机 attach-only 验证；远程仅保存配置并报告
+Unsupported。以下完整多 backend owner、UI 和路由仍是后续目标，不是注册流程已实现的保证。
 
 ### 4.1 身份与数据
 
