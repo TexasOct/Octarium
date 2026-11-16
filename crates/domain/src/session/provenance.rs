@@ -22,7 +22,7 @@ impl BlockIdentity {
         }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StreamEpoch {
     pub epoch: u64,
     pub generation: Option<u64>,
@@ -32,14 +32,14 @@ pub struct StreamEpoch {
     pub tool_name: Option<String>,
     pub is_error: bool,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CompletionHandoff {
     pub stream: StreamEpoch,
     pub timeline_index: usize,
     /// Actual streaming indexes that also exist at that final Vec position.
     pub blocks: BTreeMap<usize, BlockIdentity>,
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TranscriptSnapshot {
     pub sources: u64,
     pub stream: u64,

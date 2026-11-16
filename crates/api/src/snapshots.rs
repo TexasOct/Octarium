@@ -162,7 +162,7 @@ impl SessionSettingsAvailability {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SettingsSnapshot {
     /// Complete backend-owned presentation and submission inventory.
     pub controls: SettingsControls,
@@ -207,7 +207,7 @@ impl SettingsSnapshot {
         }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OpeningSnapshot {
     pub incarnation: u64,
     pub history_loading: bool,
@@ -275,7 +275,7 @@ impl SessionCommandInventory {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SessionSnapshot {
     pub key: SessionKey,
     pub summary: SessionSummary,
@@ -307,7 +307,7 @@ pub struct SessionSnapshot {
     /// None is unobserved/remote-owned, not proof that a paused queue is running.
     pub queue_state: Option<octarium_domain::session::queue::QueueState>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct QueueItemSnapshot {
     pub item: QueueItemId,
     pub mode: crate::commands::PromptMode,

@@ -365,7 +365,7 @@ impl ObservationEvent {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RetainedObservation {
     pub snapshot: Option<ObservationSnapshot>,
     pub inspections: VecDeque<ObservationInspection>,
@@ -375,7 +375,7 @@ pub struct RetainedObservation {
     pub history_error: Option<String>,
     retired_epochs: VecDeque<String>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ObservationSavedDetail {
     pub identity: ObservationIdentity,
     pub task: Option<String>,

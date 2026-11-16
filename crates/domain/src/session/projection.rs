@@ -104,7 +104,7 @@ pub struct ConversationState {
 }
 
 /// Authoritative projection for observers, excluding unsubmitted client drafts.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ConversationSnapshot {
     pub timeline: Vec<TimelineItem>,
     pub timeline_sequences: Vec<Option<u64>>,
