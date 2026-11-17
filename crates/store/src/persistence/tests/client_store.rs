@@ -23,6 +23,84 @@ fn backend_id() -> BackendId {
 }
 
 #[test]
+fn materials_default_on_old_documents_coalesce_and_preserve_other_state() {
+    use octarium_domain::settings::{
+        fonts::FontPreferences,
+        material::{MaterialIntensity, MaterialPreferences},
+    };
+
+    use crate::persistence::ClientPreferenceCoordinator;
+    let dir = tempdir().unwrap();
+    let (store, paths, client_path, legacy) = activated(dir.path());
+    let backend_before = fs::read(paths.backend_state_path("gen-one")).unwrap();
+    let legacy_before = fs::read(&legacy).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&client_path).unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("materials");
+    fs::write(&client_path, serde_json::to_vec(&json).unwrap()).unwrap();
+    assert_eq!(
+        store.load_materials().unwrap(),
+        MaterialPreferences::default()
+    );
+    let before = store.load_document().unwrap();
+    let mut writer = ClientPreferenceCoordinator::new(store.clone());
+    let materials = MaterialPreferences {
+        enabled: false,
+        intensity: MaterialIntensity::new(88).unwrap(),
+    };
+    writer.schedule_materials(materials).unwrap();
+    let fonts = FontPreferences {
+        unified: Some("Shared".into()),
+        ..Default::default()
+    };
+    writer.schedule_fonts(fonts.clone()).unwrap();
+    writer
+        .schedule(ClientPreferences::new(
+            AppearancePreference::Dark,
+            ThemePreset::Violet,
+            Some("zh-CN".into()),
+        ))
+        .unwrap();
+    writer.flush(Duration::from_secs(2)).unwrap();
+    let mut expected = before;
+    expected.materials = materials;
+    expected.fonts = fonts;
+    expected.appearance = AppearancePreference::Dark;
+    expected.theme_preset = ThemePreset::Violet;
+    expected.locale_override = Some("zh-CN".into());
+    assert_eq!(store.load_document().unwrap(), expected);
+    // Reverse order, including an explicit default reset, retains every other field.
+    writer
+        .schedule(ClientPreferences::new(
+            AppearancePreference::Light,
+            ThemePreset::Blue,
+            None,
+        ))
+        .unwrap();
+    writer
+        .schedule_materials(MaterialPreferences::default())
+        .unwrap();
+    writer.shutdown(Duration::from_secs(2)).unwrap();
+    expected.materials = MaterialPreferences::default();
+    expected.appearance = AppearancePreference::Light;
+    expected.theme_preset = ThemePreset::Blue;
+    expected.locale_override = None;
+    assert_eq!(store.load_document().unwrap(), expected);
+    assert_eq!(
+        fs::read(paths.backend_state_path("gen-one")).unwrap(),
+        backend_before
+    );
+    assert_eq!(fs::read(legacy).unwrap(), legacy_before);
+    // Malformed typed choices fail validated hydration, never repair existing bytes.
+    json["materials"] = serde_json::json!({"enabled": true, "intensity": "invalid"});
+    let invalid = serde_json::to_vec(&json).unwrap();
+    fs::write(&client_path, &invalid).unwrap();
+    assert!(store.load_materials().is_err());
+    assert!(store.apply_materials(materials).is_err());
+    assert_eq!(fs::read(client_path).unwrap(), invalid);
+}
+
+#[test]
 fn fonts_default_on_old_documents_and_coalesce_without_erasing_other_preferences() {
     use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
 

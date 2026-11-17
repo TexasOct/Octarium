@@ -95,6 +95,7 @@ pub fn plan_generation(
         locale_override: source.locale_override.clone(),
         syntax_themes: Default::default(),
         fonts: Default::default(),
+        materials: Default::default(),
         active_workspace: source.active_workspace.clone().map(|workspace| {
             octarium_api::WorkspaceKey {
                 backend: backend_id.clone(),

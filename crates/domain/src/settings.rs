@@ -17,5 +17,6 @@
 pub mod appearance;
 pub mod fonts;
 pub mod locale;
+pub mod material;
 pub mod shortcuts;
 pub mod syntax;

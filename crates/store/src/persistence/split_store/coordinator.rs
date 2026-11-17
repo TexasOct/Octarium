@@ -411,6 +411,10 @@ enum ClientPreferenceCommand {
         revision: u64,
         patch: octarium_domain::settings::syntax::SyntaxThemePatch,
     },
+    ScheduleMaterials {
+        revision: u64,
+        materials: octarium_domain::settings::material::MaterialPreferences,
+    },
     ScheduleFonts {
         revision: u64,
         fonts: octarium_domain::settings::fonts::FontPreferences,
@@ -746,6 +750,26 @@ impl ClientPreferenceCoordinator {
         Ok(revision)
     }
 
+    pub fn schedule_materials(
+        &mut self,
+        materials: octarium_domain::settings::material::MaterialPreferences,
+    ) -> Result<u64, String> {
+        let revision = self.next_revision;
+        let next = revision
+            .checked_add(1)
+            .ok_or("Client material revision exhausted")?;
+        self.commands
+            .as_ref()
+            .ok_or("Client preference worker has shut down")?
+            .send(ClientPreferenceCommand::ScheduleMaterials {
+                revision,
+                materials,
+            })
+            .map_err(|_| "Client preference worker is unavailable")?;
+        self.next_revision = next;
+        Ok(revision)
+    }
+
     pub fn schedule_fonts(
         &mut self,
         fonts: octarium_domain::settings::fonts::FontPreferences,
@@ -1019,6 +1043,16 @@ fn client_preference_worker(
                         update.syntax_dark = Some(id)
                     }
                 }
+                deadline = Some(Instant::now() + debounce);
+            }
+            Some(ClientPreferenceCommand::ScheduleMaterials {
+                revision,
+                materials,
+            }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update.materials = Some(materials);
                 deadline = Some(Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleFonts { revision, fonts }) => {

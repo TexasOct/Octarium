@@ -87,6 +87,8 @@ pub struct ClientStateV4 {
     pub syntax_themes: SyntaxThemePreferences,
     #[serde(default)]
     pub fonts: octarium_domain::settings::fonts::FontPreferences,
+    #[serde(default)]
+    pub materials: octarium_domain::settings::material::MaterialPreferences,
     /// `None` remains unselected; it is never derived from the process dir.
     pub active_workspace: Option<WorkspaceKey>,
     pub backends: Vec<ClientBackendState>,
@@ -103,6 +105,7 @@ impl ClientStateV4 {
             locale_override: None,
             syntax_themes: SyntaxThemePreferences::default(),
             fonts: Default::default(),
+            materials: Default::default(),
             active_workspace: None,
             backends: vec![ClientBackendState {
                 backend_id,

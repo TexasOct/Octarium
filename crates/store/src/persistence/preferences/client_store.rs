@@ -136,6 +136,7 @@ pub(in crate::persistence) struct ClientStateUpdate {
     pub syntax_light: Option<Option<String>>,
     pub syntax_dark: Option<Option<String>>,
     pub fonts: Option<octarium_domain::settings::fonts::FontPreferences>,
+    pub materials: Option<octarium_domain::settings::material::MaterialPreferences>,
     pub file_languages: HashMap<(WorkspaceId, WorkspaceFileId), FileLanguagePatch>,
     pub workspace_removals: Vec<ClientWorkspaceRemoval>,
 }
@@ -417,6 +418,23 @@ impl ClientPreferenceStore {
         })
     }
 
+    pub fn load_materials(
+        &self,
+    ) -> Result<octarium_domain::settings::material::MaterialPreferences, ClientPreferenceError>
+    {
+        Ok(self.read_validated_client()?.materials)
+    }
+
+    pub fn apply_materials(
+        &self,
+        materials: octarium_domain::settings::material::MaterialPreferences,
+    ) -> Result<(), ClientPreferenceError> {
+        self.apply_update(&ClientStateUpdate {
+            materials: Some(materials),
+            ..Default::default()
+        })
+    }
+
     /// Missing/removed files retain overrides. No filesystem reads or repair
     /// occur during hydration; live file identity is resolved before lookup.
     pub fn load_file_languages(
@@ -579,6 +597,9 @@ impl ClientPreferenceStore {
         }
         if let Some(fonts) = &update.fonts {
             client.fonts = fonts.clone();
+        }
+        if let Some(materials) = update.materials {
+            client.materials = materials;
         }
         // Revalidate the candidate against the backend registry before the
         // write, so a caller cannot durably publish an invalid locale.
