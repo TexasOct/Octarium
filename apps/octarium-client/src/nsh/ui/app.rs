@@ -154,6 +154,7 @@ pub fn App() -> impl IntoElement {
         }
     });
     let settings_open = settings.is_open();
+    bind_settings_navigation(&settings, &layout);
     let settings_lease = octarium_ui_theme::occlusion::Lease::new();
     effect(move || settings_lease.set(settings_open.get()));
     let focus_state = state.clone();
@@ -342,6 +343,21 @@ pub fn App() -> impl IntoElement {
         )
         .child(crate::nsh::ui::dock::confirmation::close(overlays, copy))
         .child(notifications.host(copy))
+}
+
+/// Explicit directory activation dismisses the compact drawer, including a
+/// repeated activation. Scrollspy and resizing do not issue this request.
+fn bind_settings_navigation(settings: &SettingsPanel, layout: &Layout) {
+    let requests = settings.navigation_requests();
+    let compact = layout.compact;
+    let overlay = layout.navigation_overlay_open;
+    let previous = std::cell::Cell::new(requests.get_untracked());
+    effect(move || {
+        let revision = requests.get();
+        if revision != previous.replace(revision) && compact.get_untracked() {
+            overlay.set(false);
+        }
+    });
 }
 
 fn workspace_landing(
