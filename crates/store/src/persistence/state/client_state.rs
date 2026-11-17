@@ -117,15 +117,10 @@ impl ClientStateV4 {
         }
     }
 
-    /// Validate version, generation, uniqueness and neutral snapshot structure.
-    ///
-    /// The optional registry argument allows cross-checking that ordering and
-    /// snapshots reference registered backend identities without making the
-    /// client document an authority for those definitions.
-    pub fn validate(
-        &self,
-        backend: &super::backend_state::BackendStateV1,
-    ) -> Result<(), ClientStateError> {
+    /// Validate the local document envelope and client-global preferences.
+    /// Does not admit workspace, ordering, file or snapshot references: those
+    /// require `validate_against_registry` after connecting to their backend.
+    pub fn validate_local(&self) -> Result<(), ClientStateError> {
         if self.version != CLIENT_STATE_VERSION {
             return Err(ClientStateError::UnsupportedVersion(self.version));
         }
@@ -162,10 +157,21 @@ impl ClientStateV4 {
             .iter()
             .find(|entry| entry.backend_id == active.backend)
             .ok_or(ClientStateError::UnknownActiveBackend)?;
-        if !backend.workspaces.contains_key(&active.workspace) {
+        let _ = entry;
+        Ok(())
+    }
+
+    /// Validate the envelope and active workspace against the backend registry.
+    pub fn validate(
+        &self,
+        backend: &super::backend_state::BackendStateV1,
+    ) -> Result<(), ClientStateError> {
+        self.validate_local()?;
+        if let Some(active) = &self.active_workspace
+            && !backend.workspaces.contains_key(&active.workspace)
+        {
             return Err(ClientStateError::UnknownActiveWorkspace);
         }
-        let _ = entry;
         Ok(())
     }
 

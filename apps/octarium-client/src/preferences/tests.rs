@@ -10,6 +10,55 @@ fn artifact() -> (BackendId, octarium_wire::registry::WireClientImport) {
     };
     (backend, artifact)
 }
+#[cfg(feature = "nsh")]
+#[test]
+fn local_bootstrap_projects_every_global_setting_without_backend_validation_or_writes() {
+    use octarium_domain::{
+        settings::{
+            appearance::{AppearancePreference, ThemePreset},
+            material::MaterialIntensity,
+        },
+        workspace::WorkspaceId,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("client-state-v4.json");
+    assert_eq!(
+        load_local_preferences(dir.path()).unwrap(),
+        Default::default()
+    );
+    assert!(!path.exists(), "offline defaults are never written");
+    let (backend, artifact) = artifact();
+    let mut document = decode_import(&artifact.bytes).unwrap();
+    document.generation = "remote-client-v1".into();
+    document.appearance = AppearancePreference::Dark;
+    document.theme_preset = ThemePreset::Amber;
+    document.locale_override = Some("zh-CN".into());
+    document.fonts.unified = Some("Custom Unified".into());
+    document.fonts.ui = Some("Custom UI".into());
+    document.fonts.file = Some("Custom File".into());
+    document.fonts.terminal = Some("Custom Terminal".into());
+    document.materials.enabled = false;
+    document.materials.intensity = MaterialIntensity::new(35).unwrap();
+    document.syntax_themes.light = Some("local-light".into());
+    document.syntax_themes.dark = Some("local-dark".into());
+    // A retained reference cannot be checked without this backend. It must
+    // neither block global settings nor become live workspace authority.
+    document.active_workspace = Some(octarium_api::WorkspaceKey {
+        backend,
+        workspace: WorkspaceId::new(),
+    });
+    let bytes = serde_json::to_vec(&document).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let loaded = load_local_preferences(dir.path()).unwrap();
+    assert_eq!(loaded.appearance, document.appearance);
+    assert_eq!(loaded.theme_preset, document.theme_preset);
+    assert_eq!(loaded.locale_override, document.locale_override);
+    assert_eq!(loaded.fonts, document.fonts);
+    assert_eq!(loaded.materials, document.materials);
+    assert_eq!(loaded.syntax, document.syntax_themes);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
 #[test]
 fn app_decodes_documents_but_rejects_invalid_import_without_replacement() {
     let (_, good) = artifact();

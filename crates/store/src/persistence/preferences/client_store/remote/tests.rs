@@ -33,6 +33,64 @@ fn registry(root: &std::path::Path) -> RegistrySnapshot {
 }
 
 #[test]
+fn local_document_read_rejects_invalid_input_without_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let good = ClientStateV4::new(CLIENT_GENERATION.into(), backend());
+    let mut cases = vec![b"corrupt".to_vec()];
+    let mut future = good.clone();
+    future.version += 1;
+    cases.push(serde_json::to_vec(&future).unwrap());
+    let mut foreign = good.clone();
+    foreign.generation = "foreign-generation".into();
+    cases.push(serde_json::to_vec(&foreign).unwrap());
+    let mut invalid = good.clone();
+    invalid.locale_override = Some("bad\nlocale".into());
+    cases.push(serde_json::to_vec(&invalid).unwrap());
+    let mut invalid = good.clone();
+    invalid.fonts.unified = Some("bad\nfont".into());
+    cases.push(serde_json::to_vec(&invalid).unwrap());
+    let mut invalid = good.clone();
+    invalid.syntax_themes.dark = Some("bad\ntheme".into());
+    cases.push(serde_json::to_vec(&invalid).unwrap());
+    let mut invalid = serde_json::to_value(&good).unwrap();
+    invalid["materials"]["intensity"] = serde_json::json!(101);
+    cases.push(serde_json::to_vec(&invalid).unwrap());
+    cases.push(vec![b' '; crate::persistence::MAX_METADATA_BYTES + 1]);
+    for bytes in cases {
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(ClientPreferenceStore::read_local_document(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn local_projection_never_admits_unregistered_backend_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let mut document = ClientStateV4::new(CLIENT_GENERATION.into(), backend());
+    document.appearance = AppearancePreference::Dark;
+    document.active_workspace = Some(octarium_api::WorkspaceKey {
+        backend: backend(),
+        workspace: WorkspaceId::new(),
+    });
+    let bytes = serde_json::to_vec(&document).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(
+        ClientPreferenceStore::read_local_document(&path).unwrap(),
+        Some(document)
+    );
+    assert!(
+        ClientPreferenceStore::remote(&path, backend(), None, || Ok(RegistrySnapshot {
+            projects: vec![],
+            workspaces: vec![],
+        }))
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
 fn detached_preferences_and_layout_do_not_open_or_write_backend_storage() {
     let dir = tempfile::tempdir().unwrap();
     let daemon_path = dir.path().join("backend-state-v1.json");

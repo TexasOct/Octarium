@@ -32,6 +32,49 @@ fn wait_model(connection: &Connection, predicate: impl Fn(&Model) -> bool) -> Mo
 }
 
 #[test]
+fn no_connection_even_for_queued_reconnect_before_local_settings_are_applied() {
+    let directory = tempfile::Builder::new()
+        .prefix("local-gate-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = directory.path().join("d.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let ready = Arc::new(AtomicBool::new(false));
+    let connection = Connection::start_in(
+        octarium_daemon_manager::LocalProfile::attach(socket),
+        directory.path().join("client"),
+        ready.clone(),
+    )
+    .unwrap();
+    connection.reconnect().unwrap();
+    thread::sleep(Duration::from_millis(40));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    ready.store(true, Ordering::Release);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                connection.stop();
+                drop(stream);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "local settings gate did not release"
+                );
+                thread::sleep(Duration::from_millis(4));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+#[test]
 fn observation_close_withdraws_model_and_keeps_selection_for_explicit_reacquire() {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");

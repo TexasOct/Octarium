@@ -44,8 +44,9 @@ impl ViewState {
         let state = self.clone();
         computed(move || state.navigation_blocked())
     }
-    pub(crate) fn new() -> Self {
-        let state = Self::with_connection(|| Connection::start(crate::nsh::ui::profile()));
+    pub(crate) fn new(local_ready: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        let state =
+            Self::with_connection(|| Connection::start(crate::nsh::ui::profile(), local_ready));
         state.observe_tab_foreground();
         state
     }

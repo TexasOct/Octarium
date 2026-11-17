@@ -12,6 +12,27 @@ pub(crate) fn client_directory() -> std::path::PathBuf {
     octarium_paths::UserPaths::discover().client().to_path_buf()
 }
 
+/// Read-only local settings bootstrap. No daemon identity, registry or live
+/// workspace authority is needed for these client-global fields.
+#[cfg(feature = "nsh")]
+pub(crate) fn load_local_preferences(
+    directory: &Path,
+) -> Result<octarium_ui_settings::SettingsPreferences, String> {
+    let document =
+        ClientPreferenceStore::read_local_document(&directory.join("client-state-v4.json"))
+            .map_err(|error| error.to_string())?;
+    Ok(document.map_or_else(Default::default, |document| {
+        octarium_ui_settings::SettingsPreferences {
+            appearance: document.appearance,
+            theme_preset: document.theme_preset,
+            locale_override: document.locale_override,
+            fonts: document.fonts,
+            materials: document.materials,
+            syntax: document.syntax_themes,
+        }
+    }))
+}
+
 /// The opener the Settings preference worker runs on its own thread: connect
 /// this profile, resolve its Backend and open the one remote preference store.
 /// Settings never connects by itself; it only receives this.

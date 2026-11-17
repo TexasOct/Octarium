@@ -5,13 +5,17 @@ use octarium_sync::PoisonExt;
 use crate::nsh::runtime::*;
 
 impl Connection {
-    pub(crate) fn start(profile: octarium_daemon_manager::LocalProfile) -> std::io::Result<Self> {
-        Self::start_in(profile, crate::preferences::client_directory())
+    pub(crate) fn start(
+        profile: octarium_daemon_manager::LocalProfile,
+        local_ready: Arc<AtomicBool>,
+    ) -> std::io::Result<Self> {
+        Self::start_in(profile, crate::preferences::client_directory(), local_ready)
     }
 
-    fn start_in(
+    pub(super) fn start_in(
         profile: octarium_daemon_manager::LocalProfile,
         client_directory: std::path::PathBuf,
+        local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
         let terminal = Arc::new(Mutex::new(None));
         let worker_terminal = terminal.clone();
@@ -50,6 +54,17 @@ impl Connection {
         thread::Builder::new()
             .name("octarium-nsh-client".into())
             .spawn(move || {
+                // Even explicit reconnect/project intents wait for the App to
+                // apply all local settings. Teardown never opens a connection.
+                while !local_ready.load(Ordering::Acquire) {
+                    if stopping.load(Ordering::Acquire) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(4));
+                }
+                if stopping.load(Ordering::Acquire) {
+                    return;
+                }
                 Worker {
                     terminal: worker_terminal,
                     terminals: worker_terminals,
@@ -106,6 +121,7 @@ impl Connection {
         Self::start_in(
             octarium_daemon_manager::LocalProfile::attach(socket),
             client_directory,
+            Arc::new(AtomicBool::new(true)),
         )
     }
 
@@ -174,6 +190,9 @@ impl Worker {
     }
 
     fn run(mut self) {
+        // The startup gate has already published the effective local locale.
+        // Apply it before the first connect, projection or queued action.
+        self.apply_locale();
         let started = Instant::now();
         if let Err(error) = self.connect(1) {
             self.report_failure("connect", error, started.elapsed());

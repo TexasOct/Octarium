@@ -69,6 +69,27 @@ impl RemoteClientStore {
     }
 }
 impl ClientPreferenceStore {
+    /// Bounded, read-only bootstrap of an existing detached client document.
+    /// Missing means no local preferences yet; this never imports or writes.
+    /// Only client-global fields may be applied from this projection. Backend
+    /// references remain untrusted until the online store validates them.
+    pub fn read_local_document(
+        path: &std::path::Path,
+    ) -> Result<Option<ClientStateV4>, ClientPreferenceError> {
+        let state = match super::read_document::<ClientStateV4>(path) {
+            Ok(state) => state,
+            Err(ClientPreferenceError::NotActivated) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if state.generation != CLIENT_GENERATION {
+            return Err(ClientPreferenceError::Encoding(
+                "detached client generation mismatch".into(),
+            ));
+        }
+        state.validate_local()?;
+        Ok(Some(state))
+    }
+
     /// Open an independently owned client document. `path` must be in the
     /// application's client namespace, not a daemon generation directory.
     /// `seed` is a one-time migration input; an existing document is never

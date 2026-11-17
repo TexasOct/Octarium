@@ -26,7 +26,8 @@ pub fn App() -> impl IntoElement {
     // executable's Root::tokens call. Keep both entry paths on the shared theme.
     nsh_core::element::set_tokens(style::tokens());
     let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
-    let state = ViewState::new();
+    let local_ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let state = ViewState::new(local_ready.clone());
     provide_context(style::CompositionVisualPolicy(state.composition_blocked()));
     let pane = Pane::new(&state);
     let overlays = state.clone();
@@ -82,10 +83,12 @@ pub fn App() -> impl IntoElement {
     });
     // Settings owns selection and scheduling; the client only says how the one
     // preference store is reached.
-    let preferences = Preferences::start(crate::preferences::open_profile_preferences(
-        crate::nsh::profile(),
-        crate::preferences::client_directory(),
-    ));
+    let directory = crate::preferences::client_directory();
+    let local_directory = directory.clone();
+    let preferences = Preferences::start_with_local(
+        move || crate::preferences::load_local_preferences(&local_directory),
+        crate::preferences::open_profile_preferences(crate::nsh::profile(), directory),
+    );
     if let Ok(preferences) = &preferences {
         crate::nsh::retain_preference_shutdown(preferences.shutdown_handle());
         state.install_local_topology(preferences.local_state());
@@ -136,6 +139,20 @@ pub fn App() -> impl IntoElement {
             .collect::<Vec<_>>();
         copy.with(|i18n| i18n.borrow_mut().tr(id, &args))
     }));
+    let ready = settings.local_ready();
+    let activate = settings.clone();
+    effect(move || {
+        if ready.get() {
+            let activate = activate.clone();
+            let local_ready = local_ready.clone();
+            // Wait for the next answer commit, not just a timer/mailbox turn:
+            // local effects and queued theme tokens must reach the surface first.
+            nsh_core::element::after_answer(move || {
+                activate.activate_preferences();
+                local_ready.store(true, std::sync::atomic::Ordering::Release);
+            });
+        }
+    });
     let settings_open = settings.is_open();
     let settings_lease = octarium_ui_theme::occlusion::Lease::new();
     effect(move || settings_lease.set(settings_open.get()));
