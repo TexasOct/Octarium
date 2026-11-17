@@ -29,6 +29,112 @@ fn next(worker: &Preferences) -> Update {
     }
 }
 #[test]
+fn offline_settings_are_consumed_before_any_online_opener_and_keep_early_choices() {
+    use std::sync::atomic::AtomicUsize;
+    let opens = Arc::new(AtomicUsize::new(0));
+    let opened = opens.clone();
+    let local = SettingsPreferences {
+        appearance: AppearancePreference::Dark,
+        theme_preset: ThemePreset::Amber,
+        locale_override: Some("zh-CN".into()),
+        ..Default::default()
+    };
+    let expected = local.clone();
+    let worker = Preferences::start_with_local(
+        move || Ok(local),
+        move || {
+            opened.fetch_add(1, Ordering::SeqCst);
+            Err("daemon offline".into())
+        },
+    )
+    .unwrap();
+    let mut selection = Selection::default();
+    selection.apply(next(&worker), Some(&worker));
+    assert_eq!(selection.state.preferences(), &expected);
+    assert!(selection.local_loaded);
+    assert!(!selection.loaded, "offline hydration must not admit writes");
+    assert!(worker.local_state().document().is_none());
+    thread::sleep(Duration::from_millis(30));
+    assert_eq!(opens.load(Ordering::SeqCst), 0);
+    selection.select(AppearancePreference::System, Some(&worker));
+    assert!(selection.feedback(Category::Appearance).unsaved);
+    assert!(selection.feedback(Category::Appearance).error.is_none());
+    worker.activate();
+    selection.apply(next(&worker), Some(&worker));
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        selection.state.preferences().appearance,
+        AppearancePreference::System
+    );
+    assert_eq!(
+        selection.state.preferences().theme_preset,
+        ThemePreset::Amber
+    );
+    assert_eq!(selection.surface_error().as_deref(), Some("daemon offline"));
+}
+
+#[test]
+fn staged_online_hydration_persists_early_choice_without_replacing_local_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir.path().join("client-state-v4.json"));
+    store
+        .apply(&ClientPreferences::new(
+            AppearancePreference::Dark,
+            ThemePreset::Amber,
+            Some("en-US".into()),
+        ))
+        .unwrap();
+    let before = store.load_document().unwrap();
+    let original = store.clone();
+    let worker = Preferences::start_with_local(
+        || {
+            Ok(SettingsPreferences {
+                appearance: AppearancePreference::Dark,
+                theme_preset: ThemePreset::Amber,
+                locale_override: Some("en-US".into()),
+                ..Default::default()
+            })
+        },
+        move || Ok(original),
+    )
+    .unwrap();
+    let mut selection = Selection::default();
+    // A choice made before the local read completes must survive both phases.
+    selection.select(AppearancePreference::System, Some(&worker));
+    selection.apply(next(&worker), Some(&worker));
+    assert!(selection.local_loaded && !selection.loaded);
+    assert_eq!(
+        selection.state.preferences().appearance,
+        AppearancePreference::System
+    );
+    assert_eq!(store.load_document().unwrap(), before);
+    worker.activate();
+    selection.apply(next(&worker), Some(&worker));
+    assert!(selection.loaded && selection.feedback(Category::Appearance).unsaved);
+    assert_eq!(
+        selection.state.preferences().appearance,
+        AppearancePreference::System
+    );
+    selection.apply(next(&worker), Some(&worker));
+    assert!(!selection.feedback(Category::Appearance).unsaved);
+    let mut expected = before;
+    expected.appearance = AppearancePreference::System;
+    assert_eq!(store.load_document().unwrap(), expected);
+    worker.shutdown_handle().wait().unwrap();
+}
+
+#[test]
+fn closing_before_local_activation_never_opens_the_daemon() {
+    let worker = Preferences::start_with_local(
+        || Ok(SettingsPreferences::default()),
+        || panic!("an unactivated preference worker must not connect"),
+    )
+    .unwrap();
+    assert!(matches!(next(&worker), Update::LocalLoaded(Ok(_))));
+    worker.shutdown_handle().wait().unwrap();
+}
+
+#[test]
 fn local_hydration_does_not_consume_settings_update() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir.path().join("client-state-v4.json"));
@@ -291,6 +397,7 @@ fn full_command_queue_keeps_latest_explicit_intent_and_rejects_stale_success() {
             theme_preset: document.theme_preset,
             locale_override: document.locale_override,
             fonts: document.fonts,
+            materials: document.materials,
             syntax: document.syntax_themes,
         }),
         None,

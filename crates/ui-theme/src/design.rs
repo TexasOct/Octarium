@@ -325,8 +325,8 @@ pub mod typography {
         line_height: 18.0,
     };
     pub const SETTINGS_TITLE: TypeRole = TypeRole {
-        size: 14.25,
-        line_height: 20.0,
+        size: 14.0,
+        line_height: 21.0,
     };
     pub const SETTINGS_NAV: TypeRole = TypeRole {
         size: 13.5,
@@ -337,16 +337,20 @@ pub mod typography {
         line_height: 16.0,
     };
     pub const SETTINGS_INTRO: TypeRole = TypeRole {
-        size: 13.5,
-        line_height: 24.3,
+        size: 12.0,
+        line_height: 19.8,
     };
     pub const SETTINGS_ROW: TypeRole = TypeRole {
-        size: 13.5,
-        line_height: 21.6,
+        size: 12.0,
+        line_height: 18.0,
     };
     pub const SETTINGS_NOTE: TypeRole = TypeRole {
-        size: 12.0,
-        line_height: 21.6,
+        size: 11.0,
+        line_height: 18.7,
+    };
+    pub const SETTINGS_SWATCH_LABEL: TypeRole = TypeRole {
+        size: 10.0,
+        line_height: 16.0,
     };
     pub const SIDEBAR_HEADING_TRACKING: f32 = 0.945;
     pub const READING_H1_TRACKING: f32 = -0.495;
@@ -484,7 +488,7 @@ pub mod dimension {
     pub const ACTIVITY_ICON: f32 = 15.0;
     pub const TOOL_ROW_MIN: f32 = 31.0;
     pub const AGENT_STEP_ICON: f32 = 13.5;
-    pub const SETTINGS_MODE_PREVIEW: f32 = 69.0;
+    pub const SETTINGS_MODE_PREVIEW: f32 = 48.0;
     pub const COMPOSER_POPUP_MAX: f32 = 225.0;
     pub const COMPOSER_POPUP_MAX_HEIGHT: f32 = 240.0;
     pub const COMPOSER_POPUP_HEIGHT_FRACTION: f32 = 0.34;
@@ -557,33 +561,43 @@ pub mod dimension {
     pub const AGENT_FACT_INSET_Y: f32 = 6.0;
     pub const AGENT_STEP_GAP: f32 = 9.75;
     pub const AGENT_STEP_INSET_Y: f32 = 6.75;
-    pub const SETTINGS_READING: f32 = 720.0;
-    pub const SETTINGS_INSET_X: f32 = 37.5;
-    pub const SETTINGS_INSET_Y: f32 = 45.0;
-    pub const SETTINGS_INSET_DENSE_X: f32 = 22.5;
-    pub const SETTINGS_INSET_DENSE_Y: f32 = 30.0;
+    /// Settings is a form, not a prose reading column. The wider measure keeps
+    /// labels and controls aligned while compact windows stack the same nodes.
+    pub const SETTINGS_READING: f32 = 1120.0;
+    pub const SETTINGS_INSET_X: f32 = 40.0;
+    pub const SETTINGS_INSET_Y: f32 = 24.0;
+    pub const SETTINGS_INSET_DENSE_X: f32 = 24.0;
+    pub const SETTINGS_INSET_DENSE_Y: f32 = 24.0;
     pub const SETTINGS_INSET_COMPACT_X: f32 = 18.0;
-    pub const SETTINGS_INSET_COMPACT_Y: f32 = 22.5;
+    pub const SETTINGS_INSET_COMPACT_Y: f32 = 20.0;
     pub const SETTINGS_NAV_INSET_X: f32 = 10.5;
     pub const SETTINGS_NAV_INSET_Y: f32 = 7.5;
-    pub const SETTINGS_NAV_ROW_INSET_X: f32 = 16.5;
-    pub const SETTINGS_NAV_ROW_INSET_Y: f32 = 11.25;
+    pub const SETTINGS_NAV_ROW_INSET_X: f32 = 12.0;
+    pub const SETTINGS_NAV_ROW_INSET_Y: f32 = 8.0;
     pub const SETTINGS_NAV_ROW_GAP: f32 = 3.75;
     pub const SETTINGS_SEARCH_MARGIN_TOP: f32 = 5.25;
     pub const SETTINGS_SEARCH_MARGIN_X: f32 = 13.5;
     pub const SETTINGS_SEARCH_MARGIN_BOTTOM: f32 = 7.5;
-    pub const SETTINGS_SEARCH_INSET: f32 = 9.0;
+    pub const SETTINGS_SEARCH_INSET: f32 = 8.0;
     pub const SETTINGS_SEARCH_GAP: f32 = 7.5;
-    pub const SETTINGS_GROUP_GAP: f32 = 37.5;
-    pub const SETTINGS_SECTION_GAP: f32 = 15.0;
-    pub const SETTINGS_PARAGRAPH_GAP: f32 = 30.0;
-    pub const SETTINGS_ROW_INSET_Y: f32 = 15.0;
-    pub const SETTINGS_ROW_GAP: f32 = 22.5;
-    pub const SETTINGS_FONT_ROW_INSET_Y: f32 = 18.0;
-    pub const SETTINGS_FONT_SELECT: f32 = 195.0;
-    pub const SETTINGS_FONT_SELECT_INSET_Y: f32 = 8.25;
-    pub const SETTINGS_FONT_SELECT_INSET_X: f32 = 11.25;
-    pub const SETTINGS_RESET_INSET_TOP: f32 = 18.0;
+    pub const SETTINGS_GROUP_GAP: f32 = 24.0;
+    pub const SETTINGS_SECTION_GAP: f32 = 12.0;
+    pub const SETTINGS_PARAGRAPH_GAP: f32 = 20.0;
+    pub const SETTINGS_ROW_INSET_Y: f32 = 16.0;
+    pub const SETTINGS_ROW_GAP: f32 = 24.0;
+    pub const SETTINGS_FONT_ROW_INSET_Y: f32 = 16.0;
+    pub const SETTINGS_FONT_SELECT: f32 = 244.0;
+    pub const SETTINGS_FONT_SELECT_INSET_Y: f32 = 8.0;
+    pub const SETTINGS_FONT_SELECT_INSET_X: f32 = 12.0;
+    pub const SETTINGS_PICKER_POPUP: f32 = 280.0;
+    pub const SETTINGS_PICKER_LIST_MAX: f32 = 240.0;
+    pub const SETTINGS_SWATCH: f32 = 27.0;
+    pub const SETTINGS_SWATCH_OPTION: f32 = 40.0;
+    pub const SETTINGS_CHOICES: f32 = 440.0;
+    pub const SETTINGS_LABEL_MIN: f32 = 180.0;
+    /// Includes the sidebar and form insets; below this budget use stacked rows.
+    pub const SETTINGS_STACK_WINDOW: f32 = 900.0;
+    pub const SETTINGS_RESET_INSET_TOP: f32 = 16.0;
     pub const NAVIGATION: f32 = 240.0;
     /// A readable native line plus the textarea's vertical inset. Long content
     /// remains scrollable rather than collapsing the input to zero height.

@@ -3,6 +3,68 @@ use octarium_domain::settings::{fonts::FontTarget, locale::LocalePreference};
 use super::*;
 
 #[test]
+fn material_choices_use_category_receipts_and_reload_the_saved_toggle_and_intensity() {
+    use octarium_domain::settings::material::{MaterialIntensity, MaterialPreferences};
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir.path().join("preferences.json"));
+    store
+        .apply_materials(MaterialPreferences {
+            enabled: true,
+            intensity: MaterialIntensity::new(88).unwrap(),
+        })
+        .unwrap();
+    let original = store.clone();
+    let worker = Preferences::start(move || Ok(original)).unwrap();
+    let mut selection = Selection::default();
+    selection.select_material_enabled(false, Some(&worker));
+    selection.apply(next(&worker), Some(&worker));
+    assert_eq!(
+        selection.state.preferences().materials,
+        MaterialPreferences {
+            enabled: false,
+            intensity: MaterialIntensity::new(88).unwrap()
+        }
+    );
+    selection.apply(next(&worker), Some(&worker));
+    assert!(!selection.feedback(Category::Materials).unsaved);
+    selection.select_material_intensity(MaterialIntensity::new(52).unwrap(), None);
+    assert!(selection.feedback(Category::Materials).unsaved);
+    assert!(selection.feedback(Category::Materials).error.is_some());
+    selection.select(AppearancePreference::Dark, Some(&worker));
+    selection.apply(next(&worker), Some(&worker));
+    assert!(
+        selection.feedback(Category::Materials).unsaved,
+        "appearance cannot acknowledge materials"
+    );
+    selection.retry(Category::Materials, Some(&worker));
+    selection.apply(next(&worker), Some(&worker));
+    assert!(!selection.feedback(Category::Materials).unsaved);
+    let expected = MaterialPreferences {
+        enabled: false,
+        intensity: MaterialIntensity::new(52).unwrap(),
+    };
+    assert_eq!(store.load_materials().unwrap(), expected);
+    let shutdown = worker.shutdown_handle();
+    drop(worker);
+    shutdown.wait().unwrap();
+    let worker = Preferences::start(move || Ok(store)).unwrap();
+    let mut selection = Selection::default();
+    selection.apply(next(&worker), Some(&worker));
+    assert_eq!(selection.state.preferences().materials, expected);
+    assert_eq!(
+        selection.state.preferences().appearance,
+        AppearancePreference::Dark
+    );
+    selection.reset_materials(Some(&worker));
+    selection.apply(next(&worker), Some(&worker));
+    assert_eq!(
+        selection.state.preferences().materials,
+        MaterialPreferences::default()
+    );
+    assert!(!selection.feedback(Category::Materials).unsaved);
+}
+
+#[test]
 fn early_explicit_none_font_reset_and_locale_wait_for_validated_load() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir.path().join("preferences.json"));

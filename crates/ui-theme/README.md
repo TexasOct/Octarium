@@ -85,6 +85,15 @@ into `COMPACT=560`, `SINGLE_PANE=800`, `INSPECTOR_OVERLAY=1080`, `DENSE=1250`.
 
 - `ModernStyled::{modern_card, modern_overlay_card}(self) -> Self`: outer surface
   card with clipping, or an opaque inset overlay; do not nest card skins.
+- `ModernStyled::modern_value_field(self) -> Self`: Settings value-field frame
+  for native Select triggers and retained family-name inputs. Uses semantic
+  Chrome/Border/Body roles and shared control metrics; editable search fields use
+  the stronger InputBorder role. The host still owns focus, selection, disabled
+  state and input behavior.
+- `settings_select() -> nsh_base::SelectElement`: bounded Settings selector and
+  popup geometry with edge-safe end alignment, quiet option focus, and a reserved
+  checkmark slot for the selected option. Features supply the
+  live catalog, controlled value, accessible name, search and selection callbacks.
 - `tab()`, `tab_close()`, `send_action()`, `stop_action()` return native
   `nsh_base::ButtonElement`; `segmented_option(icon: &str)` does too.
 - `disclosure_action(name: &str) -> View` keeps one real button-role, focusable

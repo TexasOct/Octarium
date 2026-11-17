@@ -120,6 +120,21 @@ pub trait ModernStyled: Styled + Sized {
             .rounded(px(shape::CONTROL))
     }
 
+    /// Settings value fields share one frame for native Select triggers and
+    /// retained custom-family inputs. Focus/expanded state stays on the host.
+    fn modern_value_field(self) -> Self {
+        self.min_w(px(0.0))
+            .min_h(px(38.0))
+            .px(px(dimension::SETTINGS_FONT_SELECT_INSET_X))
+            .py(px(dimension::SETTINGS_FONT_SELECT_INSET_Y))
+            .modern_type(typography::SETTINGS_ROW)
+            .text_color(color(ColorRole::Body))
+            .bg(color(ColorRole::Chrome))
+            .border(px(dimension::BORDER))
+            .border_color(color(ColorRole::Border))
+            .rounded(px(shape::CONTROL))
+    }
+
     /// Supporting copy: secondary size in the muted role.
     fn modern_secondary(self) -> Self {
         self.modern_type(typography::SECONDARY)
@@ -254,13 +269,16 @@ pub fn agent_row() -> View {
         })
         .selected(|style| style.bg(color(ColorRole::Chrome)))
 }
-/// Text-only Settings navigation; selection wins even under hover.
+/// Settings category navigation; icons have an explicit gap and selection
+/// stays neutral, distinct from the accent-colored value selection.
 pub fn settings_nav() -> nsh_base::ButtonElement {
     quiet_button()
         .justify_start()
         .w_full()
         .h(auto())
         .modern_type(typography::SETTINGS_NAV)
+        .gap(px(space::SM))
+        .rounded(px(shape::CONTROL))
         .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
         .py(px(dimension::SETTINGS_NAV_ROW_INSET_Y))
         .hover(|style| {
@@ -269,17 +287,69 @@ pub fn settings_nav() -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::Text))
                 .selected(|style| {
                     style
-                        .bg(color(ColorRole::Selection))
-                        .text_color(color(ColorRole::Accent))
+                        .bg(color(ColorRole::Raised))
+                        .text_color(color(ColorRole::Text))
                 })
         })
         .selected_style(|style| {
             style
-                .bg(color(ColorRole::Selection))
-                .text_color(color(ColorRole::Accent))
+                .bg(color(ColorRole::Raised))
+                .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
 }
+/// Settings selectors share popup geometry and focus/selection treatment.
+/// The feature still supplies its catalog, value and all event ownership.
+pub fn settings_select() -> nsh_base::SelectElement {
+    nsh_base::select()
+        .w(px(dimension::SETTINGS_FONT_SELECT))
+        .max_w(percentage(1.0))
+        .min_w(px(0.0))
+        .align(Align::End)
+        .placement(Placement::Bottom)
+        .offset(px(space::XS))
+        .margin(px(space::MD))
+        .style_when(
+            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+            |s| s.w_full(),
+        )
+        .popup_style(|s| {
+            s.w(px(dimension::SETTINGS_PICKER_POPUP))
+                .max_w(percentage(0.9))
+                .bg(color(ColorRole::Overlay))
+                .border(px(dimension::BORDER))
+                .border_color(color(ColorRole::Border))
+                .rounded(px(shape::CONTROL))
+                .p(px(space::SM))
+                .gap(px(space::SM))
+        })
+        .list_style(|s| s.max_h(px(dimension::SETTINGS_PICKER_LIST_MAX)))
+        .item_style(|s| {
+            s.px(px(space::MD))
+                .py(px(space::SM))
+                .rounded(px(shape::CONTROL))
+                .modern_type(typography::SETTINGS_ROW)
+                .text_color(color(ColorRole::Body))
+        })
+        .item_class(
+            "group focus:bg-[var(--secondary)] selected:bg-[var(--accent)] selected:font-medium",
+        )
+        .render_item(|entry: &nsh_base::SelectEntry| {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::SM))
+                .w_full()
+                .child(text(entry.title.clone()).flex_1().min_w(px(0.0)))
+                .child(
+                    view()
+                        .flex_none()
+                        .app_class(Some("opacity-0 group-selected:opacity-100".into()))
+                        .child(icon("check").text_color(color(ColorRole::Accent))),
+                )
+        })
+}
+
 /// One product icon from [`crate::icons`], drawn in the current text color at
 /// the control icon size. The name is the drawing's file stem
 /// (`"panel-left-close"`); an unknown name draws nothing rather than a

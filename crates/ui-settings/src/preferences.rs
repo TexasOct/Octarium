@@ -17,7 +17,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_domain::settings::{fonts::FontPreferences, syntax::SyntaxThemePatch};
+use octarium_domain::settings::{
+    fonts::FontPreferences, material::MaterialPreferences, syntax::SyntaxThemePatch,
+};
 use octarium_store::persistence::{
     ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceStore, ClientPreferences,
     PersistenceEvent,
@@ -37,16 +39,18 @@ pub enum Category {
     Preset,
     Locale,
     Fonts,
+    Materials,
     SyntaxLight,
     SyntaxDark,
 }
 
 impl Category {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Preset,
         Self::Locale,
         Self::Fonts,
+        Self::Materials,
         Self::SyntaxLight,
         Self::SyntaxDark,
     ];
@@ -59,11 +63,15 @@ impl Category {
             Self::Fonts => 3,
             Self::SyntaxLight => 4,
             Self::SyntaxDark => 5,
+            Self::Materials => 6,
         }
     }
 }
 
 pub enum Update {
+    /// Read-only local projection, before daemon access. Failure keeps the
+    /// original bytes intact; it does not authorize a default document write.
+    LocalLoaded(Result<SettingsPreferences, String>),
     Loaded(SettingsPreferences),
     Saved {
         category: Category,
@@ -106,6 +114,10 @@ enum Command {
         category: Category,
         submission: u64,
         preferences: ClientPreferences,
+    },
+    SaveMaterials {
+        submission: u64,
+        materials: MaterialPreferences,
     },
     SaveFonts {
         submission: u64,
@@ -258,6 +270,7 @@ pub struct Preferences {
     commands: SyncSender<Command>,
     latest: Arc<Mutex<VecDeque<Update>>>,
     shutdown: PreferenceShutdown,
+    activated: Arc<AtomicBool>,
 }
 
 impl Preferences {
@@ -267,6 +280,30 @@ impl Preferences {
     pub fn start(
         open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
     ) -> Result<Self, String> {
+        Self::start_inner(None, open)
+    }
+
+    /// Read all client-global preferences on the worker before opening any
+    /// daemon connection. The caller must apply `LocalLoaded` and explicitly
+    /// activate the online phase once its local consumers have settled.
+    pub fn start_with_local(
+        load: impl FnOnce() -> Result<SettingsPreferences, String> + Send + 'static,
+        open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::start_inner(Some(Box::new(load)), open)
+    }
+
+    /// Release the online store opener. Idempotent; never performs IO here.
+    pub fn activate(&self) {
+        self.activated.store(true, Ordering::Release);
+    }
+
+    fn start_inner(
+        load: Option<Box<dyn FnOnce() -> Result<SettingsPreferences, String> + Send>>,
+        open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        let activated = Arc::new(AtomicBool::new(load.is_none()));
+        let activation = activated.clone();
         let (commands, receiver) = mpsc::sync_channel(8);
         let local = LocalStateHandle {
             commands: commands.clone(),
@@ -343,6 +380,22 @@ impl Preferences {
                     });
                     updates.push_back(update);
                 };
+                if let Some(load) = load {
+                    publish(Update::LocalLoaded(load()));
+                    // Mailbox consumption alone is not application: the UI
+                    // acknowledges only after its reactive projections settle.
+                    while !activation.load(Ordering::Acquire) {
+                        if stopped.load(Ordering::Acquire) {
+                            completion.result = Ok(());
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(4));
+                    }
+                    if stopped.load(Ordering::Acquire) {
+                        completion.result = Ok(());
+                        return;
+                    }
+                }
                 let store = match open() {
                     Ok(store) => store,
                     Err(error) => {
@@ -380,6 +433,7 @@ impl Preferences {
                     theme_preset: document.theme_preset,
                     locale_override: document.locale_override,
                     fonts: document.fonts,
+                    materials: document.materials,
                     syntax: document.syntax_themes,
                 }));
                 // Do not overwrite hydration with later events before the UI consumes it.
@@ -446,6 +500,18 @@ impl Preferences {
                                 error,
                             }),
                         },
+                        Ok(Command::SaveMaterials { submission, materials }) => {
+                            match writer.schedule_materials(materials) {
+                                Ok(revision) => {
+                                    pending[Category::Materials.index()] = Some((revision, submission));
+                                }
+                                Err(error) => publish(Update::Rejected {
+                                    category: Category::Materials,
+                                    submission,
+                                    error,
+                                }),
+                            }
+                        }
                         Ok(Command::SaveFonts { submission, fonts }) => {
                             match writer.schedule_fonts(fonts) {
                                 Ok(revision) => {
@@ -605,6 +671,7 @@ impl Preferences {
             commands,
             latest,
             shutdown,
+            activated,
         })
     }
     pub fn shutdown_handle(&self) -> PreferenceShutdown {
@@ -659,6 +726,18 @@ impl Preferences {
                 category,
                 submission,
                 patch,
+            })
+            .map_err(|e| e.to_string())
+    }
+    pub fn save_materials(
+        &self,
+        submission: u64,
+        materials: MaterialPreferences,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::SaveMaterials {
+                submission,
+                materials,
             })
             .map_err(|e| e.to_string())
     }

@@ -48,6 +48,7 @@ fn observe_feedback<K: PartialEq + 'static>(
 pub mod copy;
 mod fonts;
 mod locale;
+mod material;
 mod navigation;
 pub mod panel;
 mod preset;

@@ -7,6 +7,7 @@ use octarium_domain::settings::{
     appearance::{AppearancePreference, ThemePreset},
     fonts::FontTarget,
     locale::LocalePreference,
+    material::MaterialIntensity,
     syntax::SyntaxThemePatch,
 };
 
@@ -40,11 +41,15 @@ pub struct CategoryFeedback {
 #[derive(Default)]
 pub struct Selection {
     pub state: SettingsState,
+    /// Local projection is usable, but grants no online write authority.
+    pub local_loaded: bool,
+    /// The registry-validated store is ready to accept writes.
     pub loaded: bool,
     appearance: Custody,
     preset: Custody,
     locale: Custody,
     fonts: Custody,
+    materials: Custody,
     syntax_light: Custody,
     syntax_dark: Custody,
 }
@@ -56,6 +61,7 @@ impl Selection {
             Category::Preset => &mut self.preset,
             Category::Locale => &mut self.locale,
             Category::Fonts => &mut self.fonts,
+            Category::Materials => &mut self.materials,
             Category::SyntaxLight => &mut self.syntax_light,
             Category::SyntaxDark => &mut self.syntax_dark,
         }
@@ -67,6 +73,7 @@ impl Selection {
             Category::Preset => &self.preset,
             Category::Locale => &self.locale,
             Category::Fonts => &self.fonts,
+            Category::Materials => &self.materials,
             Category::SyntaxLight => &self.syntax_light,
             Category::SyntaxDark => &self.syntax_dark,
         }
@@ -108,6 +115,22 @@ impl Selection {
         worker: Option<&Preferences>,
     ) {
         self.submit(SettingsIntent::Font(target, family), worker);
+    }
+
+    pub fn select_material_enabled(&mut self, enabled: bool, worker: Option<&Preferences>) {
+        self.submit(SettingsIntent::MaterialEnabled(enabled), worker);
+    }
+
+    pub fn select_material_intensity(
+        &mut self,
+        intensity: MaterialIntensity,
+        worker: Option<&Preferences>,
+    ) {
+        self.submit(SettingsIntent::MaterialIntensity(intensity), worker);
+    }
+
+    pub fn reset_materials(&mut self, worker: Option<&Preferences>) {
+        self.submit(SettingsIntent::ResetMaterials, worker);
     }
 
     pub fn reset_fonts(&mut self, worker: Option<&Preferences>) {
@@ -156,6 +179,9 @@ impl Selection {
             .and_then(|worker| match category {
                 Category::Appearance | Category::Preset | Category::Locale => {
                     worker.save(category, submission, self.state.preferences())
+                }
+                Category::Materials => {
+                    worker.save_materials(submission, self.state.preferences().materials)
                 }
                 Category::Fonts => {
                     worker.save_fonts(submission, self.state.preferences().fonts.clone())
@@ -209,6 +235,13 @@ impl Selection {
 
     pub fn apply(&mut self, update: Update, worker: Option<&Preferences>) {
         match update {
+            Update::LocalLoaded(result) => {
+                match result {
+                    Ok(local) => self.state.adopt(local),
+                    Err(error) => self.state.save_failed(error),
+                }
+                self.local_loaded = true;
+            }
             Update::Loaded(loaded) => {
                 self.state.adopt(loaded);
                 self.loaded = true;
@@ -319,6 +352,9 @@ fn category_of(intent: &SettingsIntent) -> Category {
     match intent {
         SettingsIntent::Appearance(_) => Category::Appearance,
         SettingsIntent::ThemePreset(_) => Category::Preset,
+        SettingsIntent::MaterialEnabled(_)
+        | SettingsIntent::MaterialIntensity(_)
+        | SettingsIntent::ResetMaterials => Category::Materials,
         SettingsIntent::Font(..) | SettingsIntent::ResetFonts => Category::Fonts,
         SettingsIntent::Locale(_) => Category::Locale,
         SettingsIntent::SyntaxTheme { dark: true, .. } => Category::SyntaxDark,
@@ -336,6 +372,6 @@ fn refusal(category: Category) -> Option<&'static str> {
         Category::SyntaxLight | Category::SyntaxDark => {
             Some("A theme ID must be at most 4096 bytes without control characters.")
         }
-        Category::Appearance | Category::Preset | Category::Locale => None,
+        Category::Appearance | Category::Preset | Category::Locale | Category::Materials => None,
     }
 }

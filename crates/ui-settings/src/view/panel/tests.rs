@@ -8,6 +8,9 @@ use octarium_store::persistence::{ClientPreferenceStore, ClientPreferences};
 
 use super::*;
 
+mod continuous;
+mod geometry;
+
 thread_local! {
     static TOASTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static SAVED: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
@@ -135,7 +138,9 @@ struct Ui {
     texts: HashMap<NodeId, String>,
     inputs: HashMap<NodeId, String>,
     styles: HashMap<NodeId, nsh_core::ViewStyle>,
+    props: HashMap<NodeId, nsh_core::ViewProps>,
     parents: HashMap<NodeId, NodeId>,
+    scroll_commands: Vec<(NodeId, nsh_core::Point<Points>, bool)>,
 }
 impl Ui {
     fn new(worker: Result<Preferences, String>) -> Self {
@@ -161,7 +166,9 @@ impl Ui {
             texts: HashMap::new(),
             inputs: HashMap::new(),
             styles: HashMap::new(),
+            props: HashMap::new(),
             parents: HashMap::new(),
+            scroll_commands: Vec::new(),
         };
         ui.commit();
         ui
@@ -171,6 +178,7 @@ impl Ui {
             for item in batch.items {
                 match item {
                     MountItem::ViewProps { id, props } => {
+                        self.props.insert(id, (*props).clone());
                         if let Some(label) = props.accessibility.label {
                             self.labels.insert(id, label.to_string());
                         }
@@ -193,17 +201,104 @@ impl Ui {
                     MountItem::Insert { parent, child, .. } => {
                         self.parents.insert(child, parent);
                     }
+                    MountItem::Command {
+                        id,
+                        command: nsh_core::Command::ScrollTo { x, y, .. },
+                    } => {
+                        self.scroll_commands
+                            .push((id, nsh_core::Point::new(x, y), false));
+                    }
+                    MountItem::ScrollBy { id, dx, dy } => {
+                        self.scroll_commands
+                            .push((id, nsh_core::Point::new(dx, dy), true));
+                    }
                     MountItem::Delete { id } => {
                         self.labels.remove(&id);
                         self.texts.remove(&id);
                         self.inputs.remove(&id);
                         self.styles.remove(&id);
+                        self.props.remove(&id);
                         self.parents.remove(&id);
                     }
                     _ => {}
                 }
             }
         }
+    }
+    fn settle_slider(&mut self) {
+        for _ in 0..8 {
+            let mut events = Vec::new();
+            self.core.take_events(&mut events);
+            for event in events {
+                match event {
+                    nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                        self.core.component_event(id, kind, &payload);
+                    }
+                    nsh_core::element::JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        self.core.component_layout(host, id, &listener, frame);
+                    }
+                    _ => {}
+                }
+            }
+            self.core.run_component_tasks();
+            self.commit();
+        }
+    }
+    /// Observe the controlled value while the pointer is still down.
+    fn drag_intensity(&mut self, percent: u8, before_release: impl FnOnce(&mut Self)) {
+        use nsh_core::{PointerType, TouchEvent, TouchPhase, TouchPoint};
+        self.settle_slider();
+        let thumb = self.target("Frosted intensity");
+        let indicator = self.parents[&thumb];
+        let width = self.core.measure(indicator).unwrap().frame.size.width.0;
+        assert!(width > 0.0);
+        let from = self.engine(|panel| panel.material_preferences().get().intensity.percent());
+        let frame = self.core.measure(thumb).unwrap();
+        let local = nsh_core::Point::new(Points(8.0), Points(8.0));
+        let start = nsh_core::Point::new(frame.page.x + local.x, frame.page.y + local.y);
+        let dx = (f32::from(percent) - f32::from(from)) * width / 100.0;
+        let touch = |ui: &mut Self, phase, timestamp, delta| {
+            ui.core.component_event(
+                nsh_core::ROOT_ID,
+                EventKind::Touch,
+                &EventPayload::Touch(Box::new(TouchEvent {
+                    phase,
+                    timestamp,
+                    activated: None,
+                    points: vec![TouchPoint {
+                        id: 1,
+                        target: thumb,
+                        path: vec![thumb],
+                        page: nsh_core::Point::new(start.x + Points(delta), start.y),
+                        location: nsh_core::Point::new(local.x + Points(delta), local.y),
+                        changed: true,
+                        pointer_type: PointerType::Mouse,
+                    }],
+                })),
+            );
+            ui.settle_slider();
+        };
+        touch(self, TouchPhase::Start, 1.0, 0.0);
+        touch(self, TouchPhase::Move, 17.0, dx);
+        before_release(self);
+        touch(self, TouchPhase::End, 33.0, dx);
+    }
+    fn adjust_intensity(&mut self) {
+        let thumb = self.target("Frosted intensity");
+        self.core.component_event(
+            thumb,
+            EventKind::AccessibilityAction,
+            &EventPayload::Map(vec![(
+                "actionName",
+                nsh_core::PayloadValue::Str("increment".into()),
+            )]),
+        );
+        self.commit();
     }
     fn target(&self, name: &str) -> NodeId {
         let mut matches: Vec<NodeId> = self
@@ -312,7 +407,8 @@ fn mounted_early_system_late_hydration_original_save_and_reopen_preserve_sibling
     let mut ui = Ui::new(Ok(worker));
     ui.press("Settings");
     ui.press("System");
-    assert!(ui.has("System ✓"));
+    assert!(ui.props[&ui.target("System")].accessibility.state.selected);
+    assert!(!ui.props[&ui.target("Dark")].accessibility.state.selected);
     assert!(!ui.has("Loading Appearance preferences"));
     release.send(()).unwrap();
     ui.poll_until(|view| view.loaded && !view.appearance.unsaved);
@@ -450,9 +546,85 @@ fn refused_bootstrap_retains_explicit_choice_without_saving_defaults() {
                 .any(|text| text.contains("backend identity refused"))
         )
     });
-    assert!(ui.has("Dark ✓"));
+    assert!(ui.props[&ui.target("Dark")].accessibility.state.selected);
+    assert!(!ui.props[&ui.target("System")].accessibility.state.selected);
     ui.engine(|panel| panel.apply(Update::Loaded(SettingsPreferences::default())));
     assert!(ui.engine(|panel| panel.feedback.get().surface.is_some()));
+}
+
+#[test]
+fn every_local_projection_is_available_while_daemon_opener_is_still_blocked() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use octarium_domain::settings::{
+        fonts::FontPreferences,
+        material::{MaterialIntensity, MaterialPreferences},
+        syntax::SyntaxThemePreferences,
+    };
+    let opened = Arc::new(AtomicBool::new(false));
+    let opening = opened.clone();
+    let local = SettingsPreferences {
+        appearance: AppearancePreference::Dark,
+        theme_preset: ThemePreset::Amber,
+        locale_override: Some("zh-CN".into()),
+        fonts: FontPreferences {
+            unified: Some("Local Family".into()),
+            ..Default::default()
+        },
+        materials: MaterialPreferences {
+            enabled: false,
+            intensity: MaterialIntensity::new(35).unwrap(),
+        },
+        syntax: SyntaxThemePreferences {
+            light: Some("local-light".into()),
+            dark: Some("local-dark".into()),
+        },
+    };
+    let expected = local.clone();
+    let worker = Preferences::start_with_local(
+        move || Ok(local),
+        move || {
+            opening.store(true, Ordering::Release);
+            Err("daemon offline".into())
+        },
+    )
+    .unwrap();
+    let mut ui = Ui::new(Ok(worker));
+    ui.poll_until(|feedback| feedback.local_loaded);
+    assert!(!opened.load(Ordering::Acquire));
+    ui.engine(move |panel| {
+        assert!(panel.local_ready().get());
+        assert!(!panel.feedback.get().loaded);
+        assert_eq!(panel.feedback.get().preferences, expected);
+        assert_eq!(panel.theme_preset().get(), ThemePreset::Amber);
+        assert_eq!(
+            panel.locale_preference().get(),
+            Some(LocalePreference::from_persisted(Some("zh-CN")))
+        );
+        for target in [FontTarget::Ui, FontTarget::File, FontTarget::Terminal] {
+            let fallback = if target == FontTarget::Ui {
+                "system-ui"
+            } else {
+                "monospace"
+            };
+            assert_eq!(
+                panel.font_family(target).get(),
+                format!("Local Family, {fallback}")
+            );
+        }
+        assert_eq!(panel.material_preferences().get(), expected.materials);
+        assert_eq!(panel.syntax_themes().get(), expected.syntax);
+        panel.activate_preferences();
+    });
+    ui.poll_until(|feedback| feedback.surface.is_some());
+    assert!(opened.load(Ordering::Acquire));
+    assert_eq!(
+        ui.engine(|panel| panel.theme_preset().get()),
+        ThemePreset::Amber
+    );
 }
 
 #[test]
@@ -564,6 +736,24 @@ fn font_page_uses_one_primary_selector_and_retains_custom_entry_on_request() {
             .measure(input)
             .is_some_and(|measurement| measurement.frame.size.height > Points(0.0))
     );
+    let selector = ui.target(&picker);
+    for (window_width, content_width) in [(1440.0, 1120.0), (560.0, 524.0), (320.0, 284.0)] {
+        ui.core.set_environment(nsh_core::element::Environment {
+            window: nsh_core::Size::new(Points(window_width), Points(1800.0)),
+            ..Default::default()
+        });
+        ui.core
+            .set_viewport(nsh_core::Size::new(Points(content_width), Points(1800.0)));
+        ui.commit();
+        let field = ui.core.measure(input).unwrap();
+        let trigger = ui.core.measure(selector).unwrap();
+        assert!(
+            (field.page.x.0 - trigger.page.x.0).abs() < 0.1
+                && (field.frame.size.width.0 - trigger.frame.size.width.0).abs() < 0.1,
+            "custom field must align beneath its selector at {window_width}: {field:?} / {trigger:?}"
+        );
+        assert!(field.page.y.0 >= trigger.page.y.0 + trigger.frame.size.height.0);
+    }
     assert!(ui.core.component_event(
         input,
         EventKind::ChangeText,
@@ -646,7 +836,10 @@ fn injected_font_catalog_is_searchable_without_mutating_saved_overrides() {
     let sidebar_search = ui.target("Find a settings category");
     let sidebar_style = &ui.styles[&ui.parents[&sidebar_search]];
     let field_style = &ui.styles[&search];
-    assert_eq!(field_style.background_color, sidebar_style.background_color);
+    assert_ne!(
+        field_style.background_color, sidebar_style.background_color,
+        "the popup search must read as an inset editable field, not menu chrome"
+    );
     assert_eq!(field_style.border_radius, sidebar_style.border_radius);
     assert!(field_style.borders.is_visible());
     assert!(ui.core.component_event(
@@ -827,11 +1020,84 @@ fn split_navigation_search_and_resize_keep_one_input_and_workspace() {
 }
 
 #[test]
+fn material_controls_save_live_choices_and_disabling_retains_strength_and_sibling() {
+    use octarium_domain::settings::material::{MaterialIntensity, MaterialPreferences};
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir.path().join("client-state-v4.json"));
+    let original = store.clone();
+    let mut ui = Ui::split(Preferences::start(move || Ok(original)));
+    ui.poll_until(|feedback| feedback.loaded);
+    ui.press("Settings");
+    assert!(ui.has("Frosted intensity"));
+    ui.drag_intensity(88, |ui| {
+        assert_eq!(
+            ui.engine(|panel| panel.material_preferences().get().intensity.percent()),
+            88,
+            "updates before pointer release"
+        );
+        assert!(ui.has("88%"));
+    });
+    ui.poll_until(|feedback| !feedback.materials.unsaved);
+    assert_eq!(
+        store.load_materials().unwrap().intensity,
+        MaterialIntensity::new(88).unwrap()
+    );
+    ui.press("Transparent shell");
+    ui.poll_until(|feedback| !feedback.materials.unsaved);
+    let expected = MaterialPreferences {
+        enabled: false,
+        intensity: MaterialIntensity::new(88).unwrap(),
+    };
+    assert_eq!(store.load_materials().unwrap(), expected);
+    ui.drag_intensity(52, |_| {});
+    assert_eq!(
+        ui.engine(|panel| panel.material_preferences().get()),
+        expected,
+        "disabled controls cannot change intensity"
+    );
+    ui.press("Transparent shell");
+    ui.poll_until(|feedback| !feedback.materials.unsaved);
+    assert_eq!(
+        store.load_materials().unwrap(),
+        MaterialPreferences {
+            enabled: true,
+            ..expected
+        }
+    );
+    ui.drag_intensity(37, |ui| {
+        assert_eq!(
+            ui.engine(|panel| panel.material_preferences().get().intensity.percent()),
+            37,
+            "continuous percentage, not tiers"
+        );
+    });
+    ui.poll_until(|feedback| !feedback.materials.unsaved);
+    assert_eq!(store.load_materials().unwrap().intensity.percent(), 37);
+    ui.press("Return to workspace");
+    ui.press("Settings");
+    assert_eq!(
+        ui.engine(|panel| panel.material_preferences().get().intensity.percent()),
+        37
+    );
+    SIBLING.with(|counts| assert_eq!(*counts.borrow(), (1, 0)));
+    ui.press("Reset group · Appearance");
+    ui.poll_until(|feedback| {
+        !feedback.appearance.unsaved && !feedback.preset.unsaved && !feedback.materials.unsaved
+    });
+    assert_eq!(
+        store.load_materials().unwrap(),
+        MaterialPreferences::default()
+    );
+}
+
+#[test]
 fn per_page_reset_uses_existing_custody_without_clearing_other_categories() {
     let mut ui = Ui::split(Err("offline fixture".into()));
     ui.engine(|panel| {
         panel.choose(AppearancePreference::Dark);
         panel.choose_preset(ThemePreset::Amber);
+        panel.choose_material_enabled(false);
+        panel.choose_material_intensity(MaterialIntensity::new(88).unwrap());
         panel.choose_font(FontTarget::Unified, Some("Retained Font".into()));
         panel.choose_locale(LocalePreference::Explicit(
             octarium_domain::settings::locale::SupportedLocale::ZhCn,
@@ -839,7 +1105,7 @@ fn per_page_reset_uses_existing_custody_without_clearing_other_categories() {
         panel.choose_syntax_theme(false, Some("real-light-id".into()));
         panel.choose_syntax_theme(true, Some("real-dark-id".into()));
     });
-    ui.press("Reset this page");
+    ui.press("Reset group · Appearance");
     let feedback = ui.engine(|panel| panel.feedback.get());
     assert_eq!(
         feedback.preferences.appearance,
@@ -858,9 +1124,13 @@ fn per_page_reset_uses_existing_custody_without_clearing_other_categories() {
         feedback.preferences.syntax.light.as_deref(),
         Some("real-light-id")
     );
-    assert!(feedback.appearance.unsaved && feedback.preset.unsaved);
+    assert!(feedback.appearance.unsaved && feedback.preset.unsaved && feedback.materials.unsaved);
+    assert_eq!(
+        feedback.preferences.materials,
+        MaterialPreferences::default()
+    );
     ui.press("Code highlighting");
-    ui.press("Reset this page");
+    ui.press("Reset group · Code highlighting");
     let feedback = ui.engine(|panel| panel.feedback.get());
     assert_eq!(
         feedback.preferences.syntax,
@@ -872,13 +1142,13 @@ fn per_page_reset_uses_existing_custody_without_clearing_other_categories() {
         Some("Retained Font")
     );
     ui.press("Fonts");
-    ui.press("Reset this page");
+    ui.press("Reset group · Fonts");
     assert_eq!(
         ui.engine(|panel| panel.feedback.get().preferences.fonts),
         octarium_domain::settings::fonts::FontPreferences::default()
     );
     ui.press("Language");
-    ui.press("Reset this page");
+    ui.press("Reset group · Language");
     assert_eq!(
         ui.engine(|panel| panel.feedback.get().preferences.locale_override),
         None
@@ -903,9 +1173,19 @@ fn search_marked_text_blocks_navigation_close_reset_and_titlebar_toggle() {
     );
     ui.commit();
     ui.press("Fonts");
-    ui.press("Reset this page");
+    ui.press("Reset group · Appearance");
     ui.press("Dark");
-    ui.press("System default");
+    let locale = ui.target("Choose the language used in the Octarium interface.");
+    assert!(ui.props[&locale].accessibility.state.disabled);
+    assert!(
+        !ui.props[&locale]
+            .accessibility
+            .state
+            .expanded
+            .unwrap_or(false)
+    );
+    ui.press("Transparent shell");
+    ui.adjust_intensity();
     ui.press("Return to workspace");
     ui.press("Settings");
     ui.engine(|panel| panel.toggle_dark());
@@ -916,6 +1196,11 @@ fn search_marked_text_blocks_navigation_close_reset_and_titlebar_toggle() {
     assert!(ui.engine(|panel| panel.open.get()));
     assert!(!ui.engine(|panel| panel.feedback.get().appearance.unsaved));
     assert!(!ui.engine(|panel| panel.feedback.get().locale.unsaved));
+    assert_eq!(
+        ui.engine(|panel| panel.material_preferences().get()),
+        MaterialPreferences::default()
+    );
+    assert!(!ui.engine(|panel| panel.feedback.get().materials.unsaved));
     assert!(
         ui.core
             .component_event(search, EventKind::CompositionChange, &composition(false))

@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn early_material_choices_merge_per_field_and_reset_wins_over_late_hydration() {
+    let saved = SettingsPreferences {
+        materials: MaterialPreferences {
+            enabled: true,
+            intensity: MaterialIntensity::new(88).unwrap(),
+        },
+        ..Default::default()
+    };
+    let mut state = SettingsState::default();
+    state
+        .select(SettingsIntent::MaterialEnabled(false))
+        .unwrap();
+    state.adopt(saved.clone());
+    assert_eq!(
+        state.preferences().materials,
+        MaterialPreferences {
+            enabled: false,
+            intensity: MaterialIntensity::new(88).unwrap()
+        }
+    );
+    let mut state = SettingsState::default();
+    state
+        .select(SettingsIntent::MaterialIntensity(
+            MaterialIntensity::new(52).unwrap(),
+        ))
+        .unwrap();
+    let mut disabled = saved.clone();
+    disabled.materials.enabled = false;
+    state.adopt(disabled);
+    assert!(!state.preferences().materials.enabled);
+    assert_eq!(
+        state.preferences().materials.intensity,
+        MaterialIntensity::new(52).unwrap()
+    );
+    state.select(SettingsIntent::ResetMaterials).unwrap();
+    state.adopt(saved);
+    assert_eq!(
+        state.preferences().materials,
+        MaterialPreferences::default()
+    );
+    state.set_closing(true);
+    assert!(
+        state
+            .select(SettingsIntent::MaterialEnabled(false))
+            .is_none()
+    );
+}
+
+#[test]
 fn startup_adopts_saved_fonts_but_preserves_explicit_inherit_and_early_selection() {
     let mut state = SettingsState::default();
     state.select(SettingsIntent::Font(FontTarget::Ui, None));

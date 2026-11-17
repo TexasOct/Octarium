@@ -1,5 +1,4 @@
-//! Full-window Settings projections. Pages, native inputs and their drafts stay
-//! mounted; category/filter/breakpoint changes affect visibility only.
+//! One retained Settings document, with a directory that reveals stable anchors.
 use nsh_core::{
     element::{Composition, input},
     prelude::*,
@@ -13,6 +12,9 @@ use super::{
     copy::{Copy, MessageId as T},
     panel::SettingsPanel,
 };
+
+pub(super) mod document;
+use document::Section;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Page {
@@ -37,7 +39,20 @@ fn compact() -> bool {
     window().width.0 <= breakpoint::COMPACT
 }
 fn matches(copy: Copy, page: Page, query: &str) -> bool {
-    matches_caption(&copy.text(page.caption()), query)
+    Section::ALL
+        .into_iter()
+        .filter(|section| section.page() == page)
+        .any(|section| section_matches(copy, section, query))
+}
+fn section_matches(copy: Copy, section: Section, query: &str) -> bool {
+    matches_caption(
+        &format!(
+            "{} {}",
+            copy.text(section.page().caption()),
+            copy.text(section.caption())
+        ),
+        query,
+    )
 }
 fn matches_caption(caption: &str, query: &str) -> bool {
     caption
@@ -171,9 +186,9 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
 fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoElement {
     let copy = panel.copy;
     let search = panel.search;
-    let page = panel.page;
-    let detail = panel.detail;
     let blocked = panel.interaction_blocked();
+    let document = panel.document;
+    let detail = panel.detail;
     let mut group = view()
         .flex_col()
         .style_when(
@@ -190,38 +205,151 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                 .pb(px(space::SM)),
         );
     for &item in items {
-        group = group.child(
-            style::settings_nav()
-                .w_full()
-                .justify_start()
-                .modern_type(typography::SETTINGS_NAV)
-                .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
-                .py(px(dimension::SETTINGS_NAV_ROW_INSET_Y))
-                .mb(px(dimension::SETTINGS_NAV_ROW_GAP))
-                .selected(move || page.get() == item)
-                .style_when(move || !matches(copy, item, &search.get()), |s| s.hidden())
-                .disabled(move || blocked.get())
-                .accessibility_label(move || Some(copy.text(item.caption()).into()))
-                .on_press(move || {
-                    if !blocked.get() {
-                        page.set(item);
-                        detail.set(true);
-                    }
-                })
-                .child(text(move || copy.text(item.caption()))),
-        );
+        let mut category = view()
+            .flex_col()
+            .style_when(move || !matches(copy, item, &search.get()), |s| s.hidden())
+            .child(
+                style::settings_nav()
+                    .w_full()
+                    .justify_start()
+                    .modern_type(typography::SETTINGS_NAV)
+                    .font_weight(weight::MEDIUM)
+                    .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
+                    .py(px(dimension::SETTINGS_NAV_ROW_INSET_Y))
+                    .disabled(move || blocked.get())
+                    .accessibility_label(move || Some(copy.text(item.caption()).into()))
+                    .on_press(move || {
+                        if !blocked.get() {
+                            document.jump(Section::first(item));
+                            detail.set(true);
+                        }
+                    })
+                    .child(style::icon(match item {
+                        Page::Appearance => "palette",
+                        Page::Fonts => "case-sensitive",
+                        Page::Syntax => "code",
+                        Page::Language => "globe",
+                    }))
+                    .child(text(move || copy.text(item.caption())).min_w(px(0.0))),
+            );
+        for section in Section::ALL
+            .into_iter()
+            .filter(|section| section.page() == item)
+        {
+            category = category.child(
+                style::settings_nav()
+                    .justify_start()
+                    .ml(px(space::MD))
+                    .pl(px(space::MD))
+                    .pr(px(space::SM))
+                    .py(px(space::SM))
+                    .modern_type(typography::SETTINGS_NOTE)
+                    .selected(move || document.active.get() == section)
+                    .disabled(move || blocked.get())
+                    .style_when(
+                        move || !section_matches(copy, section, &search.get()),
+                        |s| s.hidden(),
+                    )
+                    .accessibility_label(move || {
+                        Some(
+                            format!(
+                                "{} · {}",
+                                copy.text(item.caption()),
+                                copy.text(section.caption())
+                            )
+                            .into(),
+                        )
+                    })
+                    .on_press(move || {
+                        if !blocked.get() {
+                            document.jump(section);
+                            detail.set(true);
+                        }
+                    })
+                    .child(text(move || copy.text(section.caption())).min_w(px(0.0))),
+            );
+        }
+        group = group.child(category);
     }
     group
 }
 
-pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
-    let page = panel.page;
-    let feedback = panel.feedback;
+/// Direct children of the content column: layout origins are content-relative.
+pub(super) fn anchor(
+    panel: &SettingsPanel,
+    section: Section,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    let document = panel.document;
+    view()
+        .flex_col()
+        .min_w(px(0.0))
+        .test_id(section.id())
+        .on_layout(move |bounds: &Bounds<Points>| document.anchor(section, bounds))
+        .child({
+            let mut body = view().flex_col().min_w(px(0.0));
+            if section == Section::first(section.page()) {
+                body = body.child(category_heading(panel, section.page()));
+            }
+            body.child(content)
+        })
+}
+
+fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
     let copy = panel.copy;
+    let blocked = panel.interaction_blocked();
     let reset = panel.clone();
+    view()
+        .flex_row()
+        .items_center()
+        .flex_wrap()
+        .gap(px(space::SM))
+        .pt(px(dimension::SETTINGS_GROUP_GAP))
+        .pb(px(space::SM))
+        .child(
+            text(move || copy.text(page.caption()))
+                .modern_type(typography::SETTINGS_TITLE)
+                .font_weight(weight::STRONG)
+                .flex_1()
+                .min_w(px(0.0)),
+        )
+        .child(
+            style::label_action("undo-2")
+                .disabled(move || blocked.get())
+                .accessibility_label(move || {
+                    Some(
+                        format!(
+                            "{} · {}",
+                            copy.text(T::SettingsResetGroup),
+                            copy.text(page.caption())
+                        )
+                        .into(),
+                    )
+                })
+                .on_press(move || {
+                    if !blocked.get() {
+                        reset.reset_category(page);
+                    }
+                })
+                .child(
+                    text(move || copy.text(T::SettingsResetGroup))
+                        .modern_type(typography::SETTINGS_NOTE),
+                ),
+        )
+}
+
+pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
+    let feedback = panel.feedback;
+    let document = panel.document;
+    let copy = panel.copy;
     let save = panel.clone();
     let blocked = panel.interaction_blocked();
     octarium_ui_theme::style::quiet_scroll()
+        .test_id("settings-document")
+        .element_ref(&document.viewport)
+        .on_layout(move |bounds: &Bounds<Points>| document.viewport_layout(bounds))
+        .on_scroll(move |event: &nsh_core::element::ScrollEvent| document.scrolled(event))
+        .on_scroll_drag_start(move |_: &Point<Points>| document.drag_started())
         .flex_1()
         .min_h(px(0.0))
         .min_w(px(0.0))
@@ -230,6 +358,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
         .child(
             view()
                 .flex_col()
+                .on_layout(move |bounds: &Bounds<Points>| document.content_layout(bounds))
                 .w_full()
                 .max_w(px(dimension::SETTINGS_READING))
                 .mx(auto())
@@ -246,42 +375,70 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     s.px(px(dimension::SETTINGS_INSET_COMPACT_X))
                         .py(px(dimension::SETTINGS_INSET_COMPACT_Y))
                 })
-                .child(
-                    view()
-                        .flex_col()
-                        .style_when(move || page.get() != Page::Appearance, |s| s.hidden())
-                        .child(panel.appearance())
-                        .child(
-                            view()
-                                .flex_col()
-                                .mt(px(dimension::SETTINGS_GROUP_GAP))
-                                .child(
-                                    text(move || copy.text(T::SettingsThemeColors))
-                                        .modern_type(typography::SETTINGS_TITLE)
-                                        .font_weight(weight::EMPHASIS)
-                                        .mb(px(dimension::SETTINGS_SECTION_GAP)),
-                                )
-                                .child(super::preset::category(panel.clone())),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_col()
-                        .style_when(move || page.get() != Page::Fonts, |s| s.hidden())
-                        .child(super::fonts::category(panel.clone())),
-                )
-                .child(
-                    view()
-                        .flex_col()
-                        .style_when(move || page.get() != Page::Syntax, |s| s.hidden())
-                        .child(super::syntax::category(panel.clone())),
-                )
-                .child(
-                    view()
-                        .flex_col()
-                        .style_when(move || page.get() != Page::Language, |s| s.hidden())
-                        .child(super::locale::category(panel)),
-                )
+                .child(anchor(&panel, Section::Theme, panel.theme()))
+                .child(anchor(
+                    &panel,
+                    Section::Accent,
+                    super::preset::category(panel.clone()),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::Material,
+                    super::material::controls(panel.clone()),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::UnifiedFont,
+                    super::fonts::row(
+                        panel.clone(),
+                        octarium_domain::settings::fonts::FontTarget::Unified,
+                    ),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::UiFont,
+                    super::fonts::row(
+                        panel.clone(),
+                        octarium_domain::settings::fonts::FontTarget::Ui,
+                    ),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::FileFont,
+                    super::fonts::row(
+                        panel.clone(),
+                        octarium_domain::settings::fonts::FontTarget::File,
+                    ),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::TerminalFont,
+                    super::fonts::row(
+                        panel.clone(),
+                        octarium_domain::settings::fonts::FontTarget::Terminal,
+                    ),
+                ))
+                .child(text(move || copy.text(T::SettingsFontEntryHint)).modern_secondary())
+                .child(anchor(
+                    &panel,
+                    Section::SyntaxLight,
+                    super::syntax::row(panel.clone(), false),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::SyntaxDark,
+                    super::syntax::row(panel.clone(), true),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::Resources,
+                    super::syntax::resource_section(panel.clone()),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::Language,
+                    super::locale::category(panel.clone()),
+                ))
                 .child(
                     view()
                         .flex_row()
@@ -290,25 +447,14 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         .gap(px(space::SM))
                         .mt(px(dimension::SETTINGS_GROUP_GAP))
                         .pt(px(dimension::SETTINGS_RESET_INSET_TOP))
+                        .border_t(px(dimension::BORDER))
+                        .border_color(style::color(ColorRole::SoftBorder))
                         .child(
                             text(move || copy.text(T::SettingsImmediate))
                                 .modern_type(typography::SETTINGS_NOTE)
                                 .text_color(style::color(ColorRole::Muted))
                                 .flex_1()
                                 .min_w(px(dimension::CONTROL_HEIGHT * 3.0)),
-                        )
-                        .child(
-                            style::label_action("undo-2")
-                                .accessibility_label(move || {
-                                    Some(copy.text(T::SettingsReset).into())
-                                })
-                                .disabled(move || blocked.get())
-                                .on_press(move || {
-                                    if !blocked.get() {
-                                        reset.reset_page();
-                                    }
-                                })
-                                .child(text(move || copy.text(T::SettingsReset))),
                         )
                         .child(
                             style::label_action("check")

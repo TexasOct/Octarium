@@ -5,6 +5,7 @@
 //! fabricated list of selectable resources.
 use std::{future::Future, pin::Pin, rc::Rc};
 
+use nsh_base::{SelectItem, SelectValue};
 use nsh_core::prelude::*;
 use octarium_domain::settings::syntax::SyntaxThemePreferences;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
@@ -540,6 +541,7 @@ impl SyntaxResourceState {
     }
 }
 
+#[cfg(test)]
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     let catalog = panel.catalog;
     let actions = panel.actions;
@@ -557,7 +559,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         .child(resources(panel, catalog, actions))
 }
 
-fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
+pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
     let feedback = panel.feedback;
     let catalog = panel.catalog;
     let copy = panel.copy;
@@ -571,13 +573,40 @@ fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
         .flex_col()
         .modern_type(style::typography::SETTINGS_ROW)
         .py(px(dimension::SETTINGS_ROW_INSET_Y))
-        .child(text(move || copy.text(title)))
+        .when(dark, |s| {
+            s.border_t(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder))
+        })
         .child(
-            text(move || stored_text(copy, &feedback.get(), catalog.get().as_ref(), dark))
-                .modern_secondary()
-                .mt(px(space::XS)),
+            view()
+                .flex_row()
+                .items_start()
+                .gap(px(dimension::SETTINGS_ROW_GAP))
+                .style_when(
+                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+                    |s| s.flex_col().items_stretch(),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            text(move || copy.text(title))
+                                .modern_type(style::typography::SETTINGS_TITLE)
+                                .font_weight(style::weight::EMPHASIS),
+                        )
+                        .child(
+                            text(move || {
+                                stored_text(copy, &feedback.get(), catalog.get().as_ref(), dark)
+                            })
+                            .modern_type(style::typography::SETTINGS_NOTE)
+                            .text_color(style::color(ColorRole::Muted))
+                            .mt(px(space::XS)),
+                        ),
+                )
+                .child(options(panel, dark)),
         )
-        .child(options(panel, dark))
         .child(dynamic(move || {
             preview.get().map_or_else(
                 || view().into_element(),
@@ -586,7 +615,11 @@ fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
                         .flex_col()
                         .gap(px(space::SM))
                         .mt(px(space::MD))
-                        .child(text(move || copy.text(T::SettingsSyntaxPreview)).modern_secondary())
+                        .child(
+                            text(move || copy.text(T::SettingsSyntaxPreview))
+                                .modern_type(style::typography::SETTINGS_NOTE)
+                                .text_color(style::color(ColorRole::Muted)),
+                        )
                         .child(render(dark))
                         .into_element()
                 },
@@ -595,101 +628,110 @@ fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
 }
 
 fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
-    let default = panel.clone();
+    let feedback = panel.feedback;
     let catalog = panel.catalog;
     let copy = panel.copy;
-    let listed = panel;
-    view()
-        .flex_row()
-        .flex_wrap()
-        .gap(px(space::SM))
-        .mt(px(space::SM))
-        .child(option(default, dark, None, move || {
-            copy.text(T::SyntaxDefault)
-        }))
-        .child(each(
-            move || catalog.get().map(|view| view.themes).unwrap_or_default(),
-            |theme| theme.id.clone(),
-            move |theme, _| {
-                // The row is keyed by the stable ID but reads its name through the
-                // item signal, so a renamed resource repaints in place.
-                let caption = theme;
-                let id = theme.get().id;
-                option(listed.clone(), dark, Some(id), move || caption.get().name)
-            },
-        ))
-}
-
-fn option(
-    panel: SettingsPanel,
-    dark: bool,
-    id: Option<String>,
-    caption: impl Fn() -> String + 'static,
-) -> impl IntoElement {
-    let feedback = panel.feedback;
-    let checked_id = id.clone();
-    let pressed_id = id.clone();
-    let caption_id = id;
-    let copy = panel.copy;
-    let composing = panel.interaction_blocked();
-    let appearance = if dark {
+    let composing = panel.composing;
+    let search_composing = panel.search_composing;
+    let picker_open = panel.font_picker_open;
+    let expanded = signal(false);
+    let import_picker_open = panel.syntax_picker_open;
+    // Keep selection inside the popup available while navigation is pinned.
+    let blocked =
+        computed(move || composing.get() || search_composing.get() || import_picker_open.get());
+    let title = if dark {
         T::SyntaxDarkTheme
     } else {
         T::SyntaxLightTheme
     };
-    let label: Rc<dyn Fn() -> String> = Rc::new(caption);
-    let accessible = label.clone();
-    let visible = label;
-    style::label_action("code")
-        .disabled(move || composing.get())
-        // Wrap from the full caption width, not flex:1's zero basis. A bounded
-        // flexible caption can still wrap within a narrow reading column.
-        .flex_auto()
-        .min_w(px(0.0))
-        .max_w(percentage(1.0))
-        .py(px(space::XS))
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::Border))
-        .text_color(style::color(ColorRole::Muted))
-        .selected(move || {
-            stored_id(&feedback.get().preferences.syntax, dark).as_deref() == checked_id.as_deref()
+    style::settings_select()
+        .items(move || {
+            let mut items = vec![SelectItem::new("default", copy.text(T::SyntaxDefault))];
+            if let Some(view) = catalog.get() {
+                items.extend(
+                    view.themes
+                        .into_iter()
+                        .map(|theme| SelectItem::new(format!("theme:{}", theme.id), theme.name)),
+                );
+            }
+            items
         })
-        .selected_style(|s| {
-            s.bg(style::color(ColorRole::Selection))
-                .text_color(style::color(ColorRole::Accent))
-                .border_color(style::color(ColorRole::SelectionBorder))
+        .value(move || {
+            SelectValue::Controlled(Some(
+                stored_id(&feedback.get().preferences.syntax, dark)
+                    .map_or_else(|| "default".into(), |id| format!("theme:{id}"))
+                    .into(),
+            ))
         })
-        .accessibility_label(move || {
-            Some(
-                copy.format(
-                    T::SettingsSyntaxOption,
-                    &[("name", accessible()), ("state", copy.text(appearance))],
-                )
-                .into(),
-            )
-        })
-        .on_press(move || {
-            if !composing.get() {
-                panel.choose_syntax_theme(dark, pressed_id.clone());
+        .disabled(move || blocked.get())
+        .accessibility_label(move || Some(copy.text(title).into()))
+        .on_open_change(move |event: &nsh_base::SelectEvent| {
+            if let nsh_base::SelectEvent::OpenChange(open, _) = event {
+                expanded.set(*open);
+                picker_open.set(*open);
             }
         })
-        .child(
-            text(move || {
-                format!(
-                    "{}{}",
-                    visible(),
-                    if stored_id(&feedback.get().preferences.syntax, dark).as_deref()
-                        == caption_id.as_deref()
+        .on_change(move |value: &Option<SharedString>| {
+            if blocked.get() {
+                return;
+            }
+            match value.as_deref() {
+                Some("default") => panel.choose_syntax_theme(dark, None),
+                Some(value) => {
+                    if let Some(id) = value.strip_prefix("theme:")
+                        && catalog.with(|view| {
+                            view.as_ref()
+                                .is_some_and(|view| view.themes.iter().any(|theme| theme.id == id))
+                        })
                     {
-                        " ✓"
-                    } else {
-                        ""
+                        panel.choose_syntax_theme(dark, Some(id.to_owned()));
                     }
+                }
+                None => {}
+            }
+        })
+        .trigger(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::SM))
+                .w_full()
+                .modern_value_field()
+                .hover(|s| s.border_color(style::color(ColorRole::Muted)))
+                .focus(|s| s.border_color(style::color(ColorRole::Focus)))
+                .style_when(
+                    move || expanded.get(),
+                    |s| {
+                        s.bg(style::color(ColorRole::Selection))
+                            .border_color(style::color(ColorRole::Accent))
+                    },
                 )
-            })
-            .flex_auto()
-            .min_w(px(0.0)),
+                .child(style::icon("code").text_color(style::color(ColorRole::Quiet)))
+                .child(
+                    text(move || {
+                        let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {
+                            return copy.text(T::SyntaxDefault);
+                        };
+                        catalog
+                            .get()
+                            .and_then(|view| {
+                                view.themes
+                                    .into_iter()
+                                    .find(|theme| theme.id == id)
+                                    .map(|theme| theme.name)
+                            })
+                            .unwrap_or(id)
+                    })
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate(),
+                )
+                .child(style::icon("chevron-down")),
         )
+}
+
+pub(super) fn resource_section(panel: SettingsPanel) -> impl IntoElement {
+    resources(panel.clone(), panel.catalog, panel.actions)
 }
 
 fn resources(
@@ -701,6 +743,9 @@ fn resources(
     view()
         .flex_col()
         .mt(px(dimension::SETTINGS_GROUP_GAP))
+        .pt(px(dimension::SETTINGS_ROW_INSET_Y))
+        .border_t(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
         .child(
             text(move || match catalog.get() {
                 None => copy.text(T::SettingsSyntaxResourcesNone),
@@ -713,7 +758,7 @@ fn resources(
                     ],
                 ),
             })
-            .modern_secondary()
+            .modern_type(style::typography::SETTINGS_NOTE)
             .text_color(style::color(ColorRole::Muted)),
         )
         .child(when(
@@ -753,6 +798,9 @@ fn action_buttons(
         .mt(px(space::SM))
         .child(
             style::label_action("refresh-cw")
+                .modern_value_field()
+                .hover(|s| s.border_color(style::color(ColorRole::Muted)))
+                .focus(|s| s.border_color(style::color(ColorRole::Focus)))
                 .accessibility_label(move || Some(copy.text(T::SettingsSyntaxReload).into()))
                 .disabled(move || composing.get() || reload_busy.get().is_busy())
                 .on_press(move || {
@@ -779,6 +827,11 @@ fn action_buttons(
             move || {
                 let import_panel = import_panel.clone();
                 style::label_action("import")
+                    .modern_value_field()
+                    .bg(style::color(ColorRole::Selection))
+                    .border_color(style::color(ColorRole::SelectionBorder))
+                    .hover(|s| s.border_color(style::color(ColorRole::Accent)))
+                    .focus(|s| s.border_color(style::color(ColorRole::Focus)))
                     .accessibility_label(move || Some(copy.text(T::SettingsSyntaxImport).into()))
                     .disabled(move || composing.get() || import_busy.get().is_busy())
                     .on_press(move || {
@@ -820,7 +873,7 @@ fn action_buttons(
                             }
                         });
                     })
-                    .text_color(style::color(ColorRole::Muted))
+                    .text_color(style::color(ColorRole::Accent))
                     .disabled_style(|s| s.opacity(0.4))
                     .child(text(move || copy.text(T::SettingsSyntaxImport)))
             },

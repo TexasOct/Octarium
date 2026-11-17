@@ -7,6 +7,7 @@ use octarium_domain::settings::{
     appearance::{AppearancePreference, ThemePreset},
     fonts::FontTarget,
     locale::LocalePreference,
+    material::{MaterialIntensity, MaterialPreferences},
     syntax::SyntaxThemePreferences,
 };
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space};
@@ -30,9 +31,11 @@ pub(super) struct Feedback {
     /// The neutral snapshot every category renders from.
     pub(super) preferences: SettingsPreferences,
     pub(super) loaded: bool,
+    pub(super) local_loaded: bool,
     pub(super) appearance: CategoryFeedback,
     pub(super) preset: CategoryFeedback,
     pub(super) fonts: CategoryFeedback,
+    pub(super) materials: CategoryFeedback,
     pub(super) locale: CategoryFeedback,
     pub(super) syntax_light: CategoryFeedback,
     pub(super) syntax_dark: CategoryFeedback,
@@ -46,9 +49,11 @@ impl Feedback {
         Self {
             preferences: selection.state.preferences().clone(),
             loaded: selection.loaded,
+            local_loaded: selection.local_loaded,
             appearance: selection.feedback(Category::Appearance),
             preset: selection.feedback(Category::Preset),
             fonts: selection.feedback(Category::Fonts),
+            materials: selection.feedback(Category::Materials),
             locale: selection.feedback(Category::Locale),
             syntax_light: selection.feedback(Category::SyntaxLight),
             syntax_dark: selection.feedback(Category::SyntaxDark),
@@ -62,6 +67,7 @@ impl Feedback {
                 &self.appearance,
                 &self.preset,
                 &self.fonts,
+                &self.materials,
                 &self.locale,
                 &self.syntax_light,
                 &self.syntax_dark,
@@ -75,12 +81,13 @@ impl Feedback {
 pub struct SettingsPanel {
     open: Signal<bool>,
     pub(super) page: Signal<Page>,
+    pub(super) document: super::navigation::document::Document,
     pub(super) detail: Signal<bool>,
     pub(super) composing: Signal<bool>,
     pub(super) search: Signal<String>,
     pub(super) search_composing: Signal<bool>,
-    /// Native Select owns its search IME; conservatively pin navigation while
-    /// its popup is open because NSH does not export its composition signal.
+    /// Settings Selects share the popup navigation pin. Font search IME is
+    /// framework-owned, so pin for the whole popup lifetime.
     pub(super) font_picker_open: Signal<bool>,
     pub(super) syntax_picker_open: Signal<bool>,
     pub(super) syntax_preview: Signal<Option<SyntaxPreview>>,
@@ -118,6 +125,7 @@ impl SettingsPanel {
             syntax_picker_open: signal(false),
             syntax_preview: signal_with(None, SignalEquals::Never),
             page: signal(Page::Appearance),
+            document: super::navigation::document::Document::new(),
             detail: signal(false),
             composing: signal(false),
             copy: Copy::new(),
@@ -130,6 +138,9 @@ impl SettingsPanel {
             syntax: signal(SyntaxResourceState::default()),
             worker,
         };
+        let page = panel.page;
+        let active = panel.document.active;
+        effect(move || page.set(active.get().page()));
         let feedback = panel.feedback;
         let copy = panel.copy;
         super::observe_feedback(move || {
@@ -140,6 +151,7 @@ impl SettingsPanel {
                     all.appearance.error.clone(),
                     all.preset.error.clone(),
                     all.fonts.error.clone(),
+                    all.materials.error.clone(),
                     all.locale.error.clone(),
                     all.syntax_light.error.clone(),
                     all.syntax_dark.error.clone(),
@@ -150,6 +162,7 @@ impl SettingsPanel {
                 (&all.appearance, T::SettingsAppearance),
                 (&all.preset, T::SettingsThemeColors),
                 (&all.fonts, T::SettingsFonts),
+                (&all.materials, T::SettingsMaterial),
                 (&all.locale, T::LocaleAccessibility),
                 (&all.syntax_light, T::SyntaxLightTheme),
                 (&all.syntax_dark, T::SyntaxDarkTheme),
@@ -238,8 +251,8 @@ impl SettingsPanel {
         let feedback = self.selection.with(|selection| Feedback::of(selection));
         // Before validated hydration, do not replace the OS choice with defaults.
         let previous = self.feedback.get_untracked();
-        if (feedback.loaded || feedback.appearance.unsaved)
-            && ((!previous.loaded && !previous.appearance.unsaved)
+        if (feedback.loaded || feedback.local_loaded || feedback.appearance.unsaved)
+            && ((!previous.loaded && !previous.local_loaded && !previous.appearance.unsaved)
                 || feedback.preferences.appearance != previous.preferences.appearance)
         {
             set_color_scheme(match feedback.preferences.appearance {
@@ -249,6 +262,18 @@ impl SettingsPanel {
             });
         }
         self.feedback.update(|current| *current = feedback);
+    }
+    /// Local decoding completed (successfully or with a surfaced failure). The
+    /// app uses this barrier to release connections after consumers settle.
+    pub fn local_ready(&self) -> Memo<bool> {
+        let feedback = self.feedback;
+        let unavailable = self.worker.is_none();
+        computed(move || unavailable || feedback.get().local_loaded)
+    }
+    pub fn activate_preferences(&self) {
+        if let Some(worker) = &self.worker {
+            worker.activate();
+        }
     }
     fn apply(&self, update: Update) {
         self.selection
@@ -264,6 +289,21 @@ impl SettingsPanel {
         self.selection
             .with(|selection| selection.select_preset(value, self.worker.as_deref()));
         self.publish();
+    }
+    pub(super) fn choose_material_enabled(&self, enabled: bool) {
+        self.selection
+            .with(|selection| selection.select_material_enabled(enabled, self.worker.as_deref()));
+        self.publish();
+    }
+    pub(super) fn choose_material_intensity(&self, intensity: MaterialIntensity) {
+        self.selection.with(|selection| {
+            selection.select_material_intensity(intensity, self.worker.as_deref())
+        });
+        self.publish();
+    }
+    pub fn material_preferences(&self) -> Memo<MaterialPreferences> {
+        let feedback = self.feedback;
+        computed(move || feedback.get().preferences.materials)
     }
     pub(super) fn choose_locale(&self, value: LocalePreference) {
         self.selection
@@ -295,13 +335,13 @@ impl SettingsPanel {
         let feedback = self.feedback;
         computed(move || feedback.get().preferences.theme_preset)
     }
-    /// None until validated hydration; other category intents are not locale authority.
+    /// None until local or online hydration; other intents are not locale authority.
     /// Persisted language interpretation stays with the existing typed locale policy.
     pub fn locale_preference(&self) -> Memo<Option<LocalePreference>> {
         let feedback = self.feedback;
         computed(move || {
             let feedback = feedback.get();
-            feedback.loaded.then(|| {
+            (feedback.local_loaded || feedback.loaded).then(|| {
                 LocalePreference::from_persisted(feedback.preferences.locale_override.as_deref())
             })
         })
@@ -311,11 +351,11 @@ impl SettingsPanel {
         let feedback = self.feedback;
         computed(move || feedback.get().preferences.syntax.clone())
     }
-    /// Preview work is useful only while this destination and category are visible.
+    /// Both previews belong to the retained continuous document, not the
+    /// currently highlighted directory entry. Release work when Settings closes.
     pub fn syntax_preview_active(&self) -> Memo<bool> {
         let open = self.open;
-        let page = self.page;
-        computed(move || open.get() && page.get() == Page::Syntax)
+        computed(move || open.get())
     }
     /// Attach the syntax resource owner's catalog/status and actions. Until it is
     /// attached, the category shows only the persisted IDs, never an invented
@@ -440,6 +480,12 @@ impl SettingsPanel {
     pub fn page(&self) -> impl IntoElement + use<> {
         super::navigation::page(self.clone())
     }
+    /// Explicit directory-activation revision. The shell may dismiss its compact
+    /// drawer without making this feature own global navigation layout.
+    pub fn navigation_requests(&self) -> Memo<u64> {
+        let requests = self.document.requests;
+        computed(move || requests.get())
+    }
     /// Typed category title; the shell renders it through its current locale.
     pub fn title(&self) -> Memo<octarium_i18n::message::MessageId> {
         let page = self.page;
@@ -471,11 +517,14 @@ impl SettingsPanel {
             AppearancePreference::Dark
         });
     }
-    pub(super) fn reset_page(&self) {
-        match self.page.get() {
+    pub(super) fn reset_category(&self, category: Page) {
+        match category {
             Page::Appearance => {
                 self.choose(AppearancePreference::default());
                 self.choose_preset(ThemePreset::default());
+                self.selection
+                    .with(|selection| selection.reset_materials(self.worker.as_deref()));
+                self.publish();
             }
             Page::Fonts => self.reset_fonts(),
             Page::Syntax => {
@@ -485,31 +534,59 @@ impl SettingsPanel {
             Page::Language => self.choose_locale(LocalePreference::System),
         }
     }
+    #[cfg(test)]
     pub(super) fn appearance(&self) -> impl IntoElement {
-        let copy = self.copy;
         view()
             .flex_col()
-            .child(
-                text(move || copy.text(T::SettingsAppearanceHint))
-                    .modern_type(style::typography::SETTINGS_INTRO)
-                    .text_color(style::color(ColorRole::Muted))
-                    .mb(px(dimension::SETTINGS_PARAGRAPH_GAP)),
-            )
-            .child(
-                text(move || copy.text(T::SettingsTheme))
-                    .modern_type(style::typography::SETTINGS_TITLE)
-                    .font_weight(octarium_ui_theme::design::weight::EMPHASIS)
-                    .mb(px(dimension::SETTINGS_SECTION_GAP)),
-            )
-            .child(
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(space::SM))
-                    .child(self.option(AppearancePreference::Light, T::AppearanceLight))
-                    .child(self.option(AppearancePreference::Dark, T::AppearanceDark))
-                    .child(self.option(AppearancePreference::System, T::AppearanceSystem)),
-            )
+            .child(self.theme())
+            .child(super::preset::category(self.clone()))
+            .child(super::material::controls(self.clone()))
+    }
+    pub(super) fn theme(&self) -> impl IntoElement {
+        let copy = self.copy;
+        view().flex_col().child(
+            view()
+                .flex_row()
+                .items_start()
+                .py(px(dimension::SETTINGS_ROW_INSET_Y))
+                .gap(px(dimension::SETTINGS_ROW_GAP))
+                .style_when(
+                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+                    |s| s.flex_col().items_stretch(),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            text(move || copy.text(T::SettingsTheme))
+                                .modern_type(style::typography::SETTINGS_TITLE)
+                                .font_weight(octarium_ui_theme::design::weight::EMPHASIS),
+                        )
+                        .child(
+                            text(move || copy.text(T::SettingsAppearanceHint))
+                                .modern_type(style::typography::SETTINGS_INTRO)
+                                .text_color(style::color(ColorRole::Muted))
+                                .mt(px(space::XS)),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .w(px(dimension::SETTINGS_CHOICES))
+                        .max_w(percentage(1.0))
+                        .gap(px(10.0))
+                        .style_when(
+                            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+                            |s| s.w_full(),
+                        )
+                        .child(self.option(AppearancePreference::Light, T::AppearanceLight))
+                        .child(self.option(AppearancePreference::Dark, T::AppearanceDark))
+                        .child(self.option(AppearancePreference::System, T::AppearanceSystem)),
+                ),
+        )
     }
     fn option(&self, value: AppearancePreference, label: T) -> impl IntoElement {
         let feedback = self.feedback;
@@ -517,12 +594,17 @@ impl SettingsPanel {
         let choose = self.clone();
         let composing = self.interaction_blocked();
         style::selectable_card()
+            .min_w(px(0.0))
+            .bg(style::color(ColorRole::Chrome))
+            .px(px(6.0))
+            .py(px(6.0))
+            .modern_type(style::typography::SETTINGS_ROW)
             .disabled(move || composing.get())
             .selected(move || feedback.get().preferences.appearance == value)
             .selected_style(|s| {
-                s.bg(style::color(ColorRole::Selection))
-                    .text_color(style::color(ColorRole::Accent))
-                    .border_color(style::color(ColorRole::SelectionBorder))
+                s.bg(style::color(ColorRole::Chrome))
+                    .text_color(style::color(ColorRole::Text))
+                    .border_color(style::color(ColorRole::Accent))
             })
             .accessibility_label(move || Some(copy.text(label).into()))
             .on_press(move || {
@@ -531,21 +613,27 @@ impl SettingsPanel {
                 }
             })
             .child(
-                view()
-                    .flex_col()
-                    .w_full()
-                    .child(miniature(value))
-                    .child(text(move || {
-                        format!(
-                            "{}{}",
-                            copy.text(label),
-                            if feedback.get().preferences.appearance == value {
-                                " ✓"
-                            } else {
-                                ""
-                            }
-                        )
-                    })),
+                view().flex_col().w_full().child(miniature(value)).child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(space::XS))
+                        .child(text(move || copy.text(label)).flex_1().min_w(px(0.0)))
+                        .child(
+                            text("✓")
+                                .w(px(16.0))
+                                .h(px(16.0))
+                                .text_center()
+                                .rounded(px(16.0))
+                                .bg(style::color(ColorRole::Accent))
+                                .text_color(style::color(ColorRole::OnAccent))
+                                .style_when(
+                                    move || feedback.get().preferences.appearance != value,
+                                    |s| s.opacity(0.0),
+                                ),
+                        ),
+                ),
             )
     }
 }

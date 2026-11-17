@@ -107,7 +107,14 @@ fn modern_geometry_and_compatibility_names_are_explicit() {
     assert_eq!(dimension::NAVIGATION_OVERLAY, 255.0);
     assert_eq!(dimension::COMPOSER_POPUP_MAX, 225.0);
     assert_eq!(dimension::COMPOSER_THINKING_POPUP, 165.0);
-    assert_eq!(dimension::SETTINGS_FONT_SELECT, 195.0);
+    assert_eq!(dimension::SETTINGS_READING, 1120.0);
+    assert_eq!(dimension::SETTINGS_MODE_PREVIEW, 48.0);
+    assert_eq!(dimension::SETTINGS_FONT_SELECT, 244.0);
+    assert_eq!(dimension::SETTINGS_PICKER_POPUP, 280.0);
+    assert_eq!(dimension::SETTINGS_SWATCH, 27.0);
+    assert_eq!(dimension::SETTINGS_SWATCH_OPTION, 40.0);
+    assert_eq!(dimension::SETTINGS_ROW_INSET_Y, 16.0);
+    assert_eq!(dimension::SETTINGS_NAV_ROW_INSET_Y, 8.0);
     assert_eq!(shape::CARD, 12.0);
     assert_eq!(shape::TAB, 6.0);
     assert_eq!(shape::COMPOSER, 13.5);

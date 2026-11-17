@@ -1,17 +1,18 @@
 //! Searchable platform catalog plus explicit custom-family fallback.
-use nsh_base::{SelectItem, SelectValue, select};
+use nsh_base::{SelectItem, SelectValue};
 use nsh_core::{
     element::{Composition, input},
     prelude::*,
 };
 use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, weight};
 
 use super::{
     copy::{Copy, MessageId as T},
     panel::SettingsPanel,
 };
 
+#[cfg(test)]
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     view()
@@ -24,8 +25,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         )
         .child(row(panel.clone(), FontTarget::Unified))
         .child(row(panel.clone(), FontTarget::Ui))
-        .child(row(panel.clone(), FontTarget::Terminal))
         .child(row(panel.clone(), FontTarget::File))
+        .child(row(panel.clone(), FontTarget::Terminal))
         .child(
             text(move || copy.text(T::SettingsFontEntryHint))
                 .modern_secondary()
@@ -33,15 +34,18 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         )
 }
 
-fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
+pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
     let feedback = panel.feedback;
     let copy = panel.copy;
     let composing = panel.composing;
     let interaction_blocked = panel.interaction_blocked();
     let search_composing = panel.search_composing;
     let picker_open = panel.font_picker_open;
+    let expanded = signal(false);
+    let import_picker_open = panel.syntax_picker_open;
     // Selection is permitted inside the popup; other page actions remain pinned.
-    let blocked = computed(move || composing.get() || search_composing.get());
+    let blocked =
+        computed(move || composing.get() || search_composing.get() || import_picker_open.get());
     let draft = signal(String::new());
     let custom = signal(false);
     let choose = panel.clone();
@@ -66,165 +70,193 @@ fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
             view()
                 .flex_row()
                 .flex_wrap()
-                .items_center()
-                .gap(px(dimension::SETTINGS_ROW_GAP))
+                .items_start()
+                .gap(px(dimension::SETTINGS_SECTION_GAP))
+                .style_when(
+                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+                    |s| s.flex_col().items_stretch(),
+                )
                 .child(
                     view()
                         .flex_col()
                         .flex_1()
-                        .min_w(px(dimension::CONTROL_HEIGHT * 4.0))
-                        .child(text(move || copy.text(title)))
+                        .min_w(px(dimension::SETTINGS_LABEL_MIN))
+                        .max_w(percentage(1.0))
                         .child(
-                            text(move || {
-                                resolution(copy, &feedback.get().preferences.fonts, target)
-                            })
-                            .modern_secondary()
-                            .mt(px(space::XS)),
+                            text(move || copy.text(title))
+                                .modern_type(style::typography::SETTINGS_TITLE)
+                                .font_weight(weight::EMPHASIS),
                         ),
                 )
                 .child(
-                    select()
-                        .items(move || {
-                            let mut items = vec![
-                                SelectItem::new("inherit", copy.text(inherit)),
-                                SelectItem::new("custom", copy.text(T::SettingsFontEntry)),
-                            ];
-                            inventory.with(|inventory| {
-                                items.extend(inventory.iter().flatten().map(|name| {
-                                    SelectItem::new(
-                                        format!("family:{name}"),
-                                        SharedString::from(std::sync::Arc::<str>::from(
-                                            name.as_str(),
-                                        )),
-                                    )
-                                }));
-                            });
-                            items
-                        })
-                        .value(move || {
-                            SelectValue::Controlled(
-                                feedback
-                                    .get()
-                                    .preferences
-                                    .fonts
-                                    .get(target)
-                                    .map(|name| SharedString::from(format!("family:{name}")))
-                                    .or_else(|| Some(SharedString::from("inherit"))),
-                            )
-                        })
-                        .searchable(true)
-                        .on_open_change(move |event: &nsh_base::SelectEvent| {
-                            if let nsh_base::SelectEvent::OpenChange(open, _) = event {
-                                picker_open.set(*open);
-                            }
-                        })
-                        .search_placeholder(move || {
-                            SharedString::from(copy.text(T::SettingsFontSearch))
-                        })
-                        .search_accessibility_label(move || {
-                            Some(copy.text(T::SettingsFontSearch).into())
-                        })
-                        .search_test_id(format!("font-search-{target:?}"))
-                        .accessibility_label(move || {
-                            Some(
-                                format!(
-                                    "{}: {}",
-                                    copy.text(title),
-                                    copy.text(T::SettingsFontSearch)
-                                )
-                                .into(),
-                            )
-                        })
-                        .disabled(move || blocked.get())
-                        .popup_style(|s| {
-                            s.w(px(dimension::SETTINGS_FONT_SELECT))
-                                .max_w(percentage(0.9))
-                                .bg(style::color(ColorRole::Overlay))
-                                .border(px(dimension::BORDER))
-                                .border_color(style::color(ColorRole::Border))
-                                .rounded(px(shape::CONTROL))
-                                .p(px(space::SM))
-                                .gap(px(space::SM))
-                        })
-                        .search_style(|s| s.modern_search_field())
-                        .search_class("focus:!border-[var(--ring)]")
-                        .list_style(|s| s.max_h(px(240.0)))
-                        .item_style(|s| {
-                            s.p(px(space::SM)).text_color(style::color(ColorRole::Body))
-                        })
-                        .item_class("focus:bg-[var(--hover)] selected:bg-[var(--selection)]")
-                        .empty(text(move || copy.text(T::SettingsSearchEmpty)).p(px(space::SM)))
-                        .on_change(move |value: &Option<SharedString>| {
-                            if blocked.get() {
-                                return;
-                            }
-                            match value.as_ref().map(AsRef::as_ref) {
-                                Some("custom") => custom.set(true),
-                                Some("inherit") => {
-                                    choose.choose_font(target, None);
-                                    custom.set(false);
-                                }
-                                Some(value) => {
-                                    if let Some(name) = value.strip_prefix("family:")
-                                        && inventory.with(|v| {
-                                            v.as_ref()
-                                                .is_ok_and(|names| names.iter().any(|n| n == name))
-                                        })
-                                    {
-                                        choose.choose_font(target, Some(name.to_owned()));
-                                        custom.set(false);
-                                    }
-                                }
-                                None => {}
-                            }
-                        })
-                        .trigger(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(space::SM))
-                                .w(px(dimension::SETTINGS_FONT_SELECT))
-                                .max_w(percentage(1.0))
-                                .px(px(dimension::SETTINGS_FONT_SELECT_INSET_X))
-                                .py(px(dimension::SETTINGS_FONT_SELECT_INSET_Y))
-                                .bg(style::color(ColorRole::Chrome))
-                                .border(px(dimension::BORDER))
-                                .border_color(style::color(ColorRole::Border))
-                                .rounded(px(shape::CONTROL))
-                                .child(
-                                    text(move || {
+                    view()
+                        .flex_col()
+                        .w(px(dimension::SETTINGS_FONT_SELECT))
+                        .max_w(percentage(1.0))
+                        .min_w(px(0.0))
+                        .gap(px(space::SM))
+                        .style_when(
+                            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+                            |s| s.w_full(),
+                        )
+                        .child(
+                            style::settings_select()
+                                .items(move || {
+                                    let mut items = vec![
+                                        SelectItem::new("inherit", copy.text(inherit)),
+                                        SelectItem::new("custom", copy.text(T::SettingsFontEntry)),
+                                    ];
+                                    inventory.with(|inventory| {
+                                        items.extend(inventory.iter().flatten().map(|name| {
+                                            SelectItem::new(
+                                                format!("family:{name}"),
+                                                SharedString::from(std::sync::Arc::<str>::from(
+                                                    name.as_str(),
+                                                )),
+                                            )
+                                        }));
+                                    });
+                                    items
+                                })
+                                .value(move || {
+                                    SelectValue::Controlled(
                                         feedback
                                             .get()
                                             .preferences
                                             .fonts
                                             .get(target)
-                                            .map_or_else(|| copy.text(inherit), str::to_owned)
-                                    })
-                                    .min_w(px(0.0))
-                                    .flex_1()
-                                    .truncate(),
+                                            .map(|name| {
+                                                SharedString::from(format!("family:{name}"))
+                                            })
+                                            .or_else(|| Some(SharedString::from("inherit"))),
+                                    )
+                                })
+                                .searchable(true)
+                                .on_open_change(move |event: &nsh_base::SelectEvent| {
+                                    if let nsh_base::SelectEvent::OpenChange(open, _) = event {
+                                        expanded.set(*open);
+                                        picker_open.set(*open);
+                                    }
+                                })
+                                .search_placeholder(move || {
+                                    SharedString::from(copy.text(T::SettingsFontSearch))
+                                })
+                                .search_accessibility_label(move || {
+                                    Some(copy.text(T::SettingsFontSearch).into())
+                                })
+                                .search_test_id(format!("font-search-{target:?}"))
+                                .accessibility_label(move || {
+                                    Some(
+                                        format!(
+                                            "{}: {}",
+                                            copy.text(title),
+                                            copy.text(T::SettingsFontSearch)
+                                        )
+                                        .into(),
+                                    )
+                                })
+                                .disabled(move || blocked.get())
+                                .search_style(|s| {
+                                    s.modern_search_field()
+                                        .bg(style::color(ColorRole::Inset))
+                                        .border_color(style::color(ColorRole::InputBorder))
+                                })
+                                .search_class("focus:!border-[var(--ring)]")
+                                .empty(
+                                    text(move || copy.text(T::SettingsSearchEmpty))
+                                        .p(px(space::SM)),
                                 )
-                                .child(style::icon("chevron-down")),
+                                .on_change(move |value: &Option<SharedString>| {
+                                    if blocked.get() {
+                                        return;
+                                    }
+                                    match value.as_ref().map(AsRef::as_ref) {
+                                        Some("custom") => custom.set(true),
+                                        Some("inherit") => {
+                                            choose.choose_font(target, None);
+                                            custom.set(false);
+                                        }
+                                        Some(value) => {
+                                            if let Some(name) = value.strip_prefix("family:")
+                                                && inventory.with(|v| {
+                                                    v.as_ref().is_ok_and(|names| {
+                                                        names.iter().any(|n| n == name)
+                                                    })
+                                                })
+                                            {
+                                                choose.choose_font(target, Some(name.to_owned()));
+                                                custom.set(false);
+                                            }
+                                        }
+                                        None => {}
+                                    }
+                                })
+                                .trigger(
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(space::SM))
+                                        .w_full()
+                                        .modern_value_field()
+                                        .hover(|s| s.border_color(style::color(ColorRole::Muted)))
+                                        .active(|s| s.bg(style::color(ColorRole::Inset)))
+                                        .focus(|s| s.border_color(style::color(ColorRole::Focus)))
+                                        .style_when(
+                                            move || expanded.get(),
+                                            |s| {
+                                                s.bg(style::color(ColorRole::Selection))
+                                                    .border_color(style::color(ColorRole::Accent))
+                                            },
+                                        )
+                                        .child(
+                                            style::icon("case-sensitive")
+                                                .text_color(style::color(ColorRole::Quiet)),
+                                        )
+                                        .child(
+                                            text(move || {
+                                                feedback
+                                                    .get()
+                                                    .preferences
+                                                    .fonts
+                                                    .get(target)
+                                                    .map_or_else(
+                                                        || copy.text(inherit),
+                                                        str::to_owned,
+                                                    )
+                                            })
+                                            .min_w(px(0.0))
+                                            .flex_1()
+                                            .truncate(),
+                                        )
+                                        .child(style::icon("chevron-down")),
+                                ),
+                        )
+                        .child(
+                            input()
+                                .style_when(move || !custom.get(), |s| s.hidden())
+                                .label(move || copy.text(title))
+                                .placeholder(move || copy.text(T::SettingsFontEntry))
+                                .value(move || draft.get())
+                                .disabled(move || {
+                                    search_composing.get()
+                                        || picker_open.get()
+                                        || import_picker_open.get()
+                                })
+                                .on_change(move |value: &str| {
+                                    if !search_composing.get()
+                                        && !picker_open.get()
+                                        && !import_picker_open.get()
+                                    {
+                                        draft.set(value.to_owned());
+                                    }
+                                })
+                                .on_composition_change(move |event: &Composition| {
+                                    composing.set(event.composing)
+                                })
+                                .w_full()
+                                .modern_value_field()
+                                .focus(|s| s.border_color(style::color(ColorRole::Accent))),
                         ),
-                )
-                .child(
-                    input()
-                        .style_when(move || !custom.get(), |s| s.hidden())
-                        .label(move || copy.text(title))
-                        .placeholder(move || copy.text(T::SettingsFontEntry))
-                        .value(move || draft.get())
-                        .disabled(move || search_composing.get() || picker_open.get())
-                        .on_change(move |value: &str| draft.set(value.to_owned()))
-                        .on_composition_change(move |event: &Composition| {
-                            composing.set(event.composing)
-                        })
-                        .w(px(dimension::NAVIGATION))
-                        .max_w(percentage(1.0))
-                        .p(px(space::SM))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::Border))
-                        .rounded(px(shape::INPUT))
-                        .focus(|s| s.border_color(style::color(ColorRole::Accent))),
                 ),
         )
         .child(
@@ -264,9 +296,30 @@ fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
                 ),
         )
         .child(
-            text(move || copy.text(T::SettingsFontSample))
-                .font_family(move || family.get())
-                .mt(px(space::LG)),
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(space::MD))
+                .mt(px(space::SM))
+                .style_when(
+                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+                    |s| s.flex_col().items_start().gap(px(space::XS)),
+                )
+                .child(
+                    text(move || resolution(copy, &feedback.get().preferences.fonts, target))
+                        .max_w(percentage(1.0))
+                        .min_w(px(0.0))
+                        .modern_type(style::typography::SETTINGS_NOTE)
+                        .text_color(style::color(ColorRole::Muted)),
+                )
+                .child(
+                    text(move || copy.text(T::SettingsFontSample))
+                        .max_w(percentage(1.0))
+                        .font_family(move || family.get())
+                        .modern_type(style::typography::SETTINGS_ROW)
+                        .text_color(style::color(ColorRole::Body)),
+                ),
         )
         .when(target == FontTarget::Terminal, |s| {
             s.child(

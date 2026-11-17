@@ -1,79 +1,115 @@
-//! Accent preset category. Swatches are the preset's own domain theme data
-//! (`ThemePreset::palette`), never a second palette owned by this view.
+//! Accent choices project the domain palette, never a second view-owned table.
 use nsh_core::prelude::*;
-use octarium_domain::settings::appearance::{PresetPalette, ThemePreset};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space};
+use octarium_domain::settings::appearance::ThemePreset;
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
-use super::{
-    copy::{Copy, MessageId as T},
-    panel::SettingsPanel,
-};
+use super::{copy::MessageId as T, panel::SettingsPanel};
 
 pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
-    let feedback = panel.feedback;
     let copy = panel.copy;
-    let mut options = view().flex_row().flex_wrap().gap(px(space::SM));
+    let mut options = view()
+        .flex_row()
+        .flex_wrap()
+        .w(px(dimension::SETTINGS_CHOICES))
+        .max_w(percentage(1.0))
+        .gap(px(10.0));
     for preset in ThemePreset::ALL {
         options = options.child(option(panel.clone(), preset));
     }
     view()
-        .flex_col()
+        .flex_row()
+        .items_start()
+        .gap(px(dimension::SETTINGS_ROW_GAP))
+        .py(px(dimension::SETTINGS_ROW_INSET_Y))
+        .border_t(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
+        .style_when(
+            || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+            |s| s.flex_col().items_stretch(),
+        )
         .child(
-            text(move || copy.text(T::SettingsPresetHint))
-                .modern_secondary()
-                .mb(px(space::LG)),
+            view()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(
+                    text(move || copy.text(T::SettingsThemeColors))
+                        .modern_type(style::typography::SETTINGS_TITLE)
+                        .font_weight(style::weight::EMPHASIS),
+                )
+                .child(
+                    text(move || copy.text(T::SettingsPresetHint))
+                        .modern_type(style::typography::SETTINGS_INTRO)
+                        .text_color(style::color(ColorRole::Muted))
+                        .mt(px(space::XS)),
+                ),
         )
         .child(options)
-        .child(preview_pane(feedback, copy))
 }
 
 fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
     let feedback = panel.feedback;
     let copy = panel.copy;
-    let composing = panel.interaction_blocked();
-    let choose = panel;
+    let blocked = panel.interaction_blocked();
     let label = caption(value);
     style::selectable_card()
-        .disabled(move || composing.get())
+        // NSH flex_none preserves the previous zero basis; reset it first.
+        .flex_auto()
+        .flex_none()
+        .w(px(dimension::SETTINGS_SWATCH_OPTION))
+        .min_w(px(dimension::SETTINGS_SWATCH_OPTION))
+        .px(px(0.0))
+        .py(px(space::XS))
+        // A swatch is a circular choice, not a rectangular selectable card.
+        .border(px(0.0))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .border_color(AdaptiveColor::TRANSPARENT)
+        .hover(|s| s.bg(style::color(ColorRole::Hover)))
+        .disabled(move || blocked.get())
         .selected(move || feedback.get().preferences.theme_preset == value)
         .selected_style(|s| {
-            s.bg(style::color(ColorRole::Selection))
-                .text_color(style::color(ColorRole::Accent))
-                .border_color(style::color(ColorRole::SelectionBorder))
+            s.bg(AdaptiveColor::TRANSPARENT)
+                .text_color(style::color(ColorRole::Text))
+                .border_color(AdaptiveColor::TRANSPARENT)
         })
         .accessibility_label(move || Some(copy.text(label).into()))
         .on_press(move || {
-            if !composing.get() {
-                choose.choose_preset(value);
+            if !blocked.get() {
+                panel.choose_preset(value);
             }
         })
         .child(
             view()
                 .flex_col()
+                .items_center()
                 .w_full()
                 .child(
                     view()
-                        .w_full()
-                        .h(px(space::XL))
-                        .rounded(px(shape::CODE))
+                        .w(px(dimension::SETTINGS_SWATCH))
+                        .h(px(dimension::SETTINGS_SWATCH))
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(dimension::SETTINGS_SWATCH))
                         .border(px(dimension::BORDER))
                         .border_color(style::color(ColorRole::SoftBorder))
-                        .bg(pair(value.palette().light[0], value.palette().dark[0])),
+                        .bg(pair(value.palette().light[0], value.palette().dark[0]))
+                        .child(
+                            text("✓")
+                                .modern_type(style::typography::SETTINGS_ROW)
+                                .font_weight(style::weight::EMPHASIS)
+                                .text_color(style::color(ColorRole::OnAccent))
+                                .style_when(
+                                    move || feedback.get().preferences.theme_preset != value,
+                                    |s| s.opacity(0.0),
+                                ),
+                        ),
                 )
                 .child(
-                    text(move || {
-                        format!(
-                            "{}{}",
-                            copy.text(label),
-                            if feedback.get().preferences.theme_preset == value {
-                                " ✓"
-                            } else {
-                                ""
-                            }
-                        )
-                    })
-                    .modern_secondary()
-                    .mt(px(space::XS)),
+                    text(move || copy.text(label))
+                        .modern_type(style::typography::SETTINGS_SWATCH_LABEL)
+                        .text_center()
+                        .mt(px(space::XS)),
                 ),
         )
 }
@@ -91,75 +127,6 @@ fn caption(value: ThemePreset) -> T {
     }
 }
 
-/// The selected preset's accent, container and on-container values, so the
-/// stored choice is visible even before the token owner repaints the shell.
-fn preview_pane(feedback: Signal<super::panel::Feedback>, copy: Copy) -> impl IntoElement {
-    view()
-        .flex_col()
-        .mt(px(space::LG))
-        .child(
-            text(move || {
-                copy.format(
-                    T::SettingsSelectedAccent,
-                    &[(
-                        "name",
-                        copy.text(caption(feedback.get().preferences.theme_preset)),
-                    )],
-                )
-            })
-            .modern_secondary()
-            .text_color(style::color(ColorRole::Muted)),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::SM))
-                .mt(px(space::XS))
-                .child(
-                    view()
-                        .w(px(dimension::CONTROL_HEIGHT))
-                        .h(px(space::LG))
-                        .rounded(px(shape::CODE))
-                        .bg(move || {
-                            selected(feedback, |palette| pair(palette.light[0], palette.dark[0]))
-                        }),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .h(px(space::LG))
-                        .rounded(px(shape::CODE))
-                        .border(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
-                        .bg(move || {
-                            selected(feedback, |palette| pair(palette.light[3], palette.dark[4]))
-                        })
-                        .child(
-                            text(move || copy.text(T::SettingsFontSample))
-                                .ml(px(space::XS))
-                                .modern_secondary()
-                                .text_color(move || {
-                                    selected(feedback, |palette| {
-                                        pair(palette.light[4], palette.dark[5])
-                                    })
-                                }),
-                        ),
-                ),
-        )
-}
-
-/// Read through the live signal inside the style binding, so hydration and every
-/// later choice repaint the preview instead of freezing the construction value.
-fn selected(
-    feedback: Signal<super::panel::Feedback>,
-    value: fn(&PresetPalette) -> AdaptiveColor,
-) -> AdaptiveColor {
-    value(feedback.get().preferences.theme_preset.palette())
-}
-
-/// One anatomical colour pair from the domain palette table. The hexadecimal
-/// strings are the theme data itself, not a value chosen by this view.
 fn pair(light: &'static str, dark: &'static str) -> AdaptiveColor {
     AdaptiveColor::rgb(rgb(light), rgb(dark))
 }

@@ -2,6 +2,7 @@ use octarium_domain::settings::{
     appearance::{AppearancePreference, ThemePreset},
     fonts::{FontPreferences, FontTarget},
     locale::LocalePreference,
+    material::{MaterialIntensity, MaterialPreferences},
     syntax::SyntaxThemePreferences,
 };
 
@@ -10,6 +11,7 @@ pub struct SettingsPreferences {
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
     pub fonts: FontPreferences,
+    pub materials: MaterialPreferences,
     pub locale_override: Option<String>,
     pub syntax: SyntaxThemePreferences,
 }
@@ -20,6 +22,9 @@ pub enum SettingsIntent {
     ThemePreset(ThemePreset),
     Font(FontTarget, Option<String>),
     ResetFonts,
+    MaterialEnabled(bool),
+    MaterialIntensity(MaterialIntensity),
+    ResetMaterials,
     Locale(LocalePreference),
     SyntaxTheme { dark: bool, id: Option<String> },
 }
@@ -86,6 +91,8 @@ struct PendingOverrides {
     appearance: Option<AppearancePreference>,
     preset: Option<ThemePreset>,
     fonts: [Option<Option<String>>; 4],
+    material_enabled: Option<bool>,
+    material_intensity: Option<MaterialIntensity>,
     locale: Option<Option<String>>,
     syntax: [Option<Option<String>>; 2],
 }
@@ -100,6 +107,12 @@ impl PendingOverrides {
                     Some(preferences.fonts.get(*target).map(str::to_owned));
             }
             SettingsIntent::ResetFonts => self.fonts = std::array::from_fn(|_| Some(None)),
+            SettingsIntent::MaterialEnabled(value) => self.material_enabled = Some(*value),
+            SettingsIntent::MaterialIntensity(value) => self.material_intensity = Some(*value),
+            SettingsIntent::ResetMaterials => {
+                self.material_enabled = Some(preferences.materials.enabled);
+                self.material_intensity = Some(preferences.materials.intensity);
+            }
             SettingsIntent::Locale(_) => self.locale = Some(preferences.locale_override.clone()),
             SettingsIntent::SyntaxTheme { dark, id } => {
                 self.syntax[usize::from(*dark)] = Some(id.clone())
@@ -113,6 +126,12 @@ impl PendingOverrides {
         }
         if let Some(value) = self.preset {
             preferences.theme_preset = value;
+        }
+        if let Some(value) = self.material_enabled {
+            preferences.materials.enabled = value;
+        }
+        if let Some(value) = self.material_intensity {
+            preferences.materials.intensity = value;
         }
         for target in FontTarget::ALL {
             if let Some(value) = &self.fonts[target.index()] {
@@ -137,6 +156,9 @@ fn apply(preferences: &mut SettingsPreferences, intent: &SettingsIntent) {
         SettingsIntent::ThemePreset(value) => preferences.theme_preset = *value,
         SettingsIntent::Font(target, family) => preferences.fonts.set(*target, family.clone()),
         SettingsIntent::ResetFonts => preferences.fonts = FontPreferences::default(),
+        SettingsIntent::MaterialEnabled(value) => preferences.materials.enabled = *value,
+        SettingsIntent::MaterialIntensity(value) => preferences.materials.intensity = *value,
+        SettingsIntent::ResetMaterials => preferences.materials = MaterialPreferences::default(),
         SettingsIntent::Locale(value) => {
             preferences.locale_override = value.persisted_override().map(str::to_owned);
         }
