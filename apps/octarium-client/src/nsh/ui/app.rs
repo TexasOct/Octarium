@@ -96,6 +96,7 @@ pub fn App() -> impl IntoElement {
         });
     }
     let settings = SettingsPanel::new(preferences);
+    style::install_preset(settings.theme_preset());
     crate::nsh::ui::fonts::inject(settings.clone());
     let preference = settings.locale_preference();
     let locale_connection = state.connection.clone();

@@ -341,7 +341,7 @@ fn selector<M: ComposerModel>(
                     .rounded(px(style::shape::CONTROL))
                     .bg(move || {
                         if open.get() {
-                            style::color(ColorRole::Hover)
+                            style::color(ColorRole::Hover).into()
                         } else {
                             AdaptiveColor::TRANSPARENT
                         }

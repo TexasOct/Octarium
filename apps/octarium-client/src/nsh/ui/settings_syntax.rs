@@ -118,7 +118,7 @@ fn attach(panel: SettingsPanel, service: SyntaxService, copy: ReadSignal<Rc<RefC
             .p(px(space::MD))
             .bg(move || {
                 selected.get().background.map_or_else(
-                    || style::color(ColorRole::Inset),
+                    || AdaptiveColor::from(style::color(ColorRole::Inset)),
                     |color| color_value(color).into(),
                 )
             })

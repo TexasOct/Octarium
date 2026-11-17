@@ -1,3 +1,4 @@
+mod presets;
 mod scroll;
 
 use std::collections::HashMap;
@@ -427,6 +428,8 @@ fn every_new_recipe_has_the_published_additive_signature() {
 
 #[test]
 fn card_recipes_use_one_surface_border_and_silhouette() {
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
     assert_eq!(
         StyleRefinement::default().modern_card(),
         StyleRefinement::default()
@@ -450,6 +453,8 @@ fn card_recipes_use_one_surface_border_and_silhouette() {
 
 #[test]
 fn focus_feedback_is_an_outline_not_a_layout_changing_border() {
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
     assert_eq!(
         focus_ring(StyleRefinement::default()),
         StyleRefinement::default()
@@ -461,6 +466,8 @@ fn focus_feedback_is_an_outline_not_a_layout_changing_border() {
 
 #[test]
 fn adapter_preserves_preview_colors_without_a_second_palette() {
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
     for role in [
         ColorRole::SuccessSurface,
         ColorRole::DangerSurface,
@@ -470,6 +477,9 @@ fn adapter_preserves_preview_colors_without_a_second_palette() {
         ColorRole::UserMessage,
     ] {
         let pair = crate::design::color(role);
-        assert_eq!(color(role), AdaptiveColor::rgb(pair.light, pair.dark));
+        assert_eq!(
+            AdaptiveColor::from(color(role)),
+            AdaptiveColor::rgb(pair.light, pair.dark)
+        );
     }
 }

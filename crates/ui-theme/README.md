@@ -56,12 +56,18 @@ sizes, the reading-family substitution or the icon family.
 
 ## Boundaries
 
-- Values are data. Nothing here reads a framework theme, resolves a preference or
-  persists a choice; adapters and application composition own that.
+- Design values are data; nothing here loads or persists preferences.
+  `style::install_preset(Memo<ThemePreset>)` projects the shell-supplied choice
+  through owner-scoped `RoleColor` bindings and surface-wide NSH tokens.
+  `style::color`/`tint` remain semantic setters (including closure setters), not
+  snapshots; palette switches repaint existing nodes without remounting editors.
+  Accent, hover, selection, selection border, focus and on-accent use the domain
+  palette; neutral/status roles retain the Modern design table. Uninstalled
+  previews retain the default Modern palette.
 - Deleting the GPUI renderer removed this crate's `apply`/`palette`/`preset`
   projection, `MaterialTokens` role view, the icon asset source and the font
-  global. The numbers and hex values they projected are still here, so a future
-  adapter — or the restored legacy views — can derive the same appearance.
+  global. The numbers and hex values they projected are still here; the NSH
+  accent adapter is independent of that deleted framework projection.
 - Quiet geometry was deliberately not copied into a second numeric owner: Modern
   owns geometry in `design.rs`, and mirroring it would drift, not preserve.
 

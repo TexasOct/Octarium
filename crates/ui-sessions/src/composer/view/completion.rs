@@ -109,7 +109,7 @@ pub(super) fn panel<M: ComposerModel>(
                                             })
                                             .bg(move || {
                                                 if selected.completion_selected(&intent.get()) {
-                                                    style::color(ColorRole::Hover)
+                                                    style::color(ColorRole::Hover).into()
                                                 } else {
                                                     AdaptiveColor::TRANSPARENT
                                                 }

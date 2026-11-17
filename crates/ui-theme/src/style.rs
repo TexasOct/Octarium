@@ -1,16 +1,18 @@
 //! Modern NSH style adapter: the single place NSH colour, type and radii come from.
 //!
-//! Every value is the Modern contract in [`crate::design`]; this module only maps
-//! it into NSH theme tokens, style extensions and the recipes shared by more than
-//! one feature view. There is no second palette, and no value here is hand-picked:
-//! change the design table instead. App page geometry and window material stay
-//! with the application shell.
+//! Neutral/status values come from [`crate::design`]; selected accent values
+//! come from the domain preset palette. This module projects those owners into
+//! reactive roles, NSH tokens and shared recipes without a second color table.
+//! App page geometry and window material stay with the application shell.
+
+mod preset;
 
 use nsh_core::{
     AccessibilityRole,
     element::{ImageSrc, StyleRefinement, Svg, Tokens, svg},
     prelude::*,
 };
+pub use preset::{RoleColor, install_preset};
 
 pub use crate::design::{
     ColorRole, TypeRole, dimension, material, shape, space, typography, weight,
@@ -37,14 +39,13 @@ fn disabled_opacity() -> impl Fn() -> f32 {
     }
 }
 
-/// One Modern role as NSH's adaptive colour.
-pub fn color(role: ColorRole) -> AdaptiveColor {
-    let pair = crate::design::color(role);
-    AdaptiveColor::rgb(pair.light, pair.dark)
+/// One Modern role, reactively projected through the shell's accent preset.
+pub fn color(role: ColorRole) -> RoleColor {
+    RoleColor::new(role)
 }
 
 /// One Modern role with its alpha reduced (material tints only, never foreground).
-pub fn tint(role: ColorRole, opacity: f32) -> AdaptiveColor {
+pub fn tint(role: ColorRole, opacity: f32) -> RoleColor {
     color(role).opacity(opacity)
 }
 
@@ -53,6 +54,10 @@ pub fn tint(role: ColorRole, opacity: f32) -> AdaptiveColor {
 /// Components read these names (`background`, `primary`, `muted-foreground`, …)
 /// so a Kit or NSH control inherits the product look without a second table.
 pub fn tokens() -> Tokens {
+    tokens_for_preset(None)
+}
+
+fn tokens_for_preset(preset: Option<octarium_domain::settings::appearance::ThemePreset>) -> Tokens {
     let mut theme = nsh_base::Theme::default();
     for (name, role) in [
         ("background", ColorRole::Shell),
@@ -84,7 +89,8 @@ pub fn tokens() -> Tokens {
         ("sidebar-border", ColorRole::SoftBorder),
         ("sidebar-ring", ColorRole::Focus),
     ] {
-        theme.set_color(name, color(role));
+        let pair = preset::pair(role, preset);
+        theme.set_color(name, AdaptiveColor::rgb(pair.light, pair.dark));
     }
     theme.set_number("radius", shape::CONTROL);
     theme.into_tokens()
