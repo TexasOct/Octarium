@@ -476,12 +476,13 @@ impl ViewState {
                 .update(|revision| *revision += 1);
             self.placements.set(placements);
             self.topology.set(topology);
+            if matches!(item, PaneItem::Terminal(_)) {
+                // An explicit move/split activates the terminal. Finish before
+                // this batch flushes: removing the source tab can dispose the
+                // running drag listener's owner, invalidating new Pane memos.
+                Pane::new(&destination).select(item.clone());
+            }
         });
-        if matches!(item, PaneItem::Terminal(_)) {
-            // An explicit move/split reveals the destination just like a tab
-            // activation. It is not a passive layout restoration.
-            Pane::new(&destination).select(item.clone());
-        }
         Some(next)
     }
 }

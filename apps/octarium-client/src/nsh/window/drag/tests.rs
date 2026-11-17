@@ -1,5 +1,6 @@
 //! Placement regressions; physical pointer/IME acceptance is separate.
 
+mod owner_lifetime;
 mod transfer;
 
 use nsh_core::element::reactive::{Runtime, create_root};
