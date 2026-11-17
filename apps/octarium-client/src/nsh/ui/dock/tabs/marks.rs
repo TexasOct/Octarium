@@ -62,7 +62,19 @@ pub(super) fn leading(row: ReadSignal<TabRow>) -> impl IntoElement {
         .flex_none()
         .accessibility_elements_hidden(true)
         .child(dynamic(move || match row.with(|row| row.item.clone()) {
-            PaneItem::File(_) => style::icon("file-text").into_element(),
+            PaneItem::File(file) => {
+                // The Files tree's own artwork for this name, at the tree's size.
+                let name = file
+                    .as_path()
+                    .file_name()
+                    .unwrap_or(file.as_path().as_os_str())
+                    .to_string_lossy()
+                    .into_owned();
+                nsh_core::element::svg(move || octarium_ui_files::view::files::file_source(&name))
+                    .size(px(dimension::FILE_TREE_ICON))
+                    .flex_none()
+                    .into_element()
+            }
             PaneItem::Session(_) => view()
                 .flex_row()
                 .items_center()

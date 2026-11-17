@@ -8,6 +8,7 @@ mod icons;
 
 use std::rc::Rc;
 
+pub use icons::file_source;
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space};
@@ -352,7 +353,7 @@ fn tree_row<M: FilesModel>(
                 })
                 .bg(move || {
                     if selected.get() {
-                        style::color(ColorRole::Inset)
+                        style::color(ColorRole::Inset).into()
                     } else {
                         AdaptiveColor::TRANSPARENT
                     }

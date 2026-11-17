@@ -1,7 +1,9 @@
-//! Bounded original Atom Material file artwork, copied byte-for-byte with MIT
-//! notices. Folders use the existing product outline SVGs/current theme color.
+//! Bounded Catppuccin Icons file and folder artwork (MIT, see
+//! `resources/catppuccin-icons/`), one Latte and one Mocha copy each, selected by
+//! the current appearance. The Files tree and the dock's file tab draw the same
+//! [`file_source`]. Links and semantic states keep the bounded Atom core glyphs.
 //! No generated theme loader, filesystem lookup or invented Git-state coloring.
-use nsh_core::element::ImageSrc;
+use nsh_core::element::{ImageSrc, dark};
 
 use crate::navigator::projection::TreeProjectionKind;
 
@@ -59,40 +61,87 @@ fn file_artwork(name: &str) -> Artwork {
     }
 }
 
-fn markup(artwork: Artwork) -> &'static str {
+fn same(svg: &'static str) -> (&'static str, &'static str) {
+    (svg, svg)
+}
+
+/// The Latte (light) and Mocha (dark) markup for one artwork.
+fn flavors(artwork: Artwork) -> (&'static str, &'static str) {
     match artwork {
-        Artwork::Folder | Artwork::FolderOpen => {
-            let path = if artwork == Artwork::FolderOpen {
-                "icons/folder-open.svg"
-            } else {
-                "icons/folder.svg"
-            };
-            std::str::from_utf8(
-                octarium_ui_theme::icons::drawing(path).expect("checked folder SVG"),
-            )
-            .expect("UTF-8 product artwork")
-        }
-        Artwork::File => include_str!("../../../resources/atom-material-icons/core/file.svg"),
-        Artwork::Rust => include_str!("../../../resources/atom-material-icons/files/rust.svg"),
-        Artwork::Toml => include_str!("../../../resources/atom-material-icons/files/toml.svg"),
-        Artwork::Markdown => {
-            include_str!("../../../resources/atom-material-icons/files/markdown.svg")
-        }
-        Artwork::Json => include_str!("../../../resources/atom-material-icons/files/json.svg"),
-        Artwork::JavaScript => include_str!("../../../resources/atom-material-icons/files/js.svg"),
-        Artwork::TypeScript => {
-            include_str!("../../../resources/atom-material-icons/files/typeScript.svg")
-        }
-        Artwork::Python => include_str!("../../../resources/atom-material-icons/files/python.svg"),
-        Artwork::Yaml => include_str!("../../../resources/atom-material-icons/files/yaml.svg"),
-        Artwork::Shell => include_str!("../../../resources/atom-material-icons/files/shell.svg"),
-        Artwork::Html => include_str!("../../../resources/atom-material-icons/files/html.svg"),
-        Artwork::Css => include_str!("../../../resources/atom-material-icons/files/css.svg"),
-        Artwork::Link => include_str!("../../../resources/atom-material-icons/core/link.svg"),
-        Artwork::Loading => include_str!("../../../resources/atom-material-icons/core/loading.svg"),
-        Artwork::Warning => include_str!("../../../resources/atom-material-icons/core/warning.svg"),
-        Artwork::Error => include_str!("../../../resources/atom-material-icons/core/error.svg"),
+        Artwork::Folder => (
+            include_str!("../../../resources/catppuccin-icons/latte/_folder.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/_folder.svg"),
+        ),
+        Artwork::FolderOpen => (
+            include_str!("../../../resources/catppuccin-icons/latte/_folder_open.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/_folder_open.svg"),
+        ),
+        Artwork::File => (
+            include_str!("../../../resources/catppuccin-icons/latte/_file.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/_file.svg"),
+        ),
+        Artwork::Rust => (
+            include_str!("../../../resources/catppuccin-icons/latte/rust.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/rust.svg"),
+        ),
+        Artwork::Toml => (
+            include_str!("../../../resources/catppuccin-icons/latte/toml.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/toml.svg"),
+        ),
+        Artwork::Markdown => (
+            include_str!("../../../resources/catppuccin-icons/latte/markdown.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/markdown.svg"),
+        ),
+        Artwork::Json => (
+            include_str!("../../../resources/catppuccin-icons/latte/json.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/json.svg"),
+        ),
+        Artwork::JavaScript => (
+            include_str!("../../../resources/catppuccin-icons/latte/javascript.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/javascript.svg"),
+        ),
+        Artwork::TypeScript => (
+            include_str!("../../../resources/catppuccin-icons/latte/typescript.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/typescript.svg"),
+        ),
+        Artwork::Python => (
+            include_str!("../../../resources/catppuccin-icons/latte/python.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/python.svg"),
+        ),
+        Artwork::Yaml => (
+            include_str!("../../../resources/catppuccin-icons/latte/yaml.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/yaml.svg"),
+        ),
+        Artwork::Shell => (
+            include_str!("../../../resources/catppuccin-icons/latte/bash.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/bash.svg"),
+        ),
+        Artwork::Html => (
+            include_str!("../../../resources/catppuccin-icons/latte/html.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/html.svg"),
+        ),
+        Artwork::Css => (
+            include_str!("../../../resources/catppuccin-icons/latte/css.svg"),
+            include_str!("../../../resources/catppuccin-icons/mocha/css.svg"),
+        ),
+        Artwork::Link => same(include_str!(
+            "../../../resources/atom-material-icons/core/link.svg"
+        )),
+        Artwork::Loading => same(include_str!(
+            "../../../resources/atom-material-icons/core/loading.svg"
+        )),
+        Artwork::Warning => same(include_str!(
+            "../../../resources/atom-material-icons/core/warning.svg"
+        )),
+        Artwork::Error => same(include_str!(
+            "../../../resources/atom-material-icons/core/error.svg"
+        )),
     }
+}
+
+fn markup(artwork: Artwork, dark: bool) -> &'static str {
+    let (latte, mocha) = flavors(artwork);
+    if dark { mocha } else { latte }
 }
 
 pub(super) fn source(
@@ -101,7 +150,13 @@ pub(super) fn source(
     expanded: bool,
     symlink: bool,
 ) -> ImageSrc {
-    ImageSrc::svg_markup(markup(artwork(kind, name, expanded, symlink)))
+    ImageSrc::svg_markup(markup(artwork(kind, name, expanded, symlink), dark()))
+}
+
+/// The artwork of a plain file named `name`: the dock's file tab draws exactly
+/// what the Files tree draws for that file.
+pub fn file_source(name: &str) -> ImageSrc {
+    source(&TreeProjectionKind::File, name, false, false)
 }
 
 #[cfg(test)]
@@ -109,7 +164,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn original_type_artwork_is_bounded_and_unknown_names_keep_fallback() {
+    fn catppuccin_file_artwork_is_bounded_and_unknown_names_keep_fallback() {
         for (name, expected) in [
             ("lib.rs", Artwork::Rust),
             ("Cargo.toml", Artwork::Toml),
@@ -130,18 +185,19 @@ mod tests {
                 artwork(&TreeProjectionKind::File, name, false, false),
                 expected
             );
-            let svg = markup(expected);
-            assert!(svg.contains("<svg"));
-            assert!(
-                !svg.contains("currentColor"),
-                "original type fills are not templates"
-            );
-            if expected != Artwork::File {
+            for dark in [false, true] {
+                let svg = markup(expected, dark);
+                assert!(svg.contains("<svg"));
                 assert!(
-                    svg.contains("MIT License"),
-                    "embedded original copyright stays intact"
+                    !svg.contains("currentColor"),
+                    "Catppuccin fills are fixed per flavor, not templates"
                 );
             }
+            assert_ne!(
+                markup(expected, false),
+                markup(expected, true),
+                "Latte and Mocha are distinct drawings"
+            );
         }
     }
 
@@ -177,9 +233,15 @@ mod tests {
             assert_eq!(artwork(&kind, "lib.rs", expanded, symlink), expected);
         }
         for folder in [Artwork::Folder, Artwork::FolderOpen] {
-            let svg = markup(folder);
-            assert!(svg.contains("fill=\"none\""));
-            assert!(svg.contains("stroke=\"currentColor\""));
+            for dark in [false, true] {
+                let svg = markup(folder, dark);
+                assert!(svg.contains("<svg"));
+                assert!(
+                    !svg.contains("currentColor"),
+                    "Catppuccin folders are fixed per flavor, not templates"
+                );
+            }
+            assert_ne!(markup(folder, false), markup(folder, true));
         }
     }
 }

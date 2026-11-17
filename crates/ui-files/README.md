@@ -106,11 +106,11 @@ Folders use closed/open artwork without a separate disclosure arrow. Empty folde
 only change their artwork and expanded accessibility state, adding no child row.
 Adjacent expanded rows continue the subtle current-theme guides.
 Selected + hover/pressed retain the selected fill; focus and disabled states
-remain independent. Existing product outline folders use the current palette;
-a bounded set of eleven original Atom Material file-type SVGs is embedded with
-MIT notices (Rust, TOML, Markdown, JSON, JavaScript, TypeScript, Python, YAML,
-shell, HTML, CSS). Symlink/loading/error/unsupported-name precedence is preserved;
-unknown names use the original fallback. No Git ignored/modified coloring is
+remain independent. A bounded set of Catppuccin Icons folder and file-type SVGs
+(Latte for light, Mocha for dark, MIT notice in `resources/catppuccin-icons/`)
+serves folders (closed/open) and files (Rust, TOML, Markdown, JSON, JavaScript,
+TypeScript, Python, YAML, shell, HTML, CSS). Symlink/loading/error/unsupported-name
+precedence is preserved; unknown names use the Catppuccin fallback. No Git ignored/modified coloring is
 inferred from filenames, and no full generated icon-theme loader is restored.
 
 Tree content is retained behind an equality boundary containing the full
@@ -173,9 +173,11 @@ it cannot conclusively distinguish a non-repository from unsupported Git.
 - The GPUI navigator view, editor, preview, Git views, image tabs and panel
   registry were deleted with the renderer (2026-11-09); their invariants are in
   the [migration records](../../docs/plans/11-06-nsh-ui-migration/history/records.md).
-  The git symbol table still has no code consumer. Seven original core tree
-  assets from `resources/atom-material-icons/` now serve the NSH Files rows;
-  the historical full theme association loader remains retired.
+  The git symbol table still has no code consumer. Four original Atom core
+  glyphs in `resources/atom-material-icons/` serve link and status rows; folder
+  and file rows and the dock's file tab draw the Catppuccin artwork in
+  `resources/catppuccin-icons/` (Latte or Mocha by appearance). The historical
+  full theme association loader remains retired.
 
 ## Tests and scoped checks
 
