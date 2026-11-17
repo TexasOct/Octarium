@@ -8,6 +8,7 @@
 | [index.html](index.html) | 历史 Quiet 工作区，只读视觉参考 |
 | [modern.html](modern.html) | 当前 Modern 视觉参考：紧凑标题栏、面板卡片、不透明／透明／背景模糊三档；原生接入以 NSH README 为准 |
 | [modern-components.md](modern-components.md) | C01–C70 组件映射与验收边界 |
+| [settings-redesign-prototype.html](settings-redesign-prototype.html) | 设置重设计提案：常驻分组目录＋连续设置页，支持锚点跳转、滚动同步、设置搜索与语言选择器；仅内存演示，不修改真实偏好 |
 | [task-planning.md](task-planning.md) | 规划与导入的事项模型、来源和边界 |
 
 被替代的旧预览（`workspace-m3*`、Graphite／Paper／Studio 方案切换台、
@@ -25,6 +26,29 @@ python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 访问 <http://127.0.0.1:4186/>。`?theme=light|dark|system` 指定初始外观（默认浅色），
 `modern.html?material=opaque|transparent|blurred` 选材质（旧 `glass` 兼容为 `blurred`）。
 设置只写入浏览器偏好。
+
+设置重设计原型也可直接双击 `settings-redesign-prototype.html` 打开，无外部依赖。
+使用 `?theme=dark|light|system` 指定初始外观，
+`?page=appearance|fonts|syntax|language` 定位分组起点，或通过
+`#interface-theme`、`#editor-font`、`#syntax-dark` 等锚点直接定位设置。
+外框沿用现有 App：紧凑窗口标题栏、常规宽度的侧栏，以及留出 6px 间隙的圆角内容面板；
+窄屏取消面板外框，目录切换为覆盖页。窗口按钮只是浏览器装饰，不执行原生窗口操作。
+左侧分组目录始终展开，不显示分组序号或设置数量；目录项跳转到右侧同一文档，
+手动滚动同步高亮位置。紧凑行式布局将选项与说明对齐，字体示例行内展示，
+代码预览默认收起、按需展开。字体、主题与语言选择器使用统一的图标和边界样式；
+主题与语言保留原生 select 语义；字体使用带搜索输入框的非模态下拉菜单。
+字体菜单顶部是真实的输入框，打开即聚焦，输入后筛选候选字体；方向键移动、Enter 选中，
+Esc 或点击外部关闭，未选中不更改原值。搜索无结果时仍保留「自定义字体…」入口。
+字体选中后即时预览，无需弹窗或应用／取消；保留系统默认、继承统一字体，
+选择「自定义字体…」时在当前行展开名称输入。界面语言即时切换，保留内容原文。
+资源入口区分安静的「重新载入」和强调的「导入资源」；导入弹窗只用示例演示
+`.tmTheme`／`.sublime-syntax` 的选择与确认，不打开本地文件，也不向主题列表添加假资源。
+搜索同时过滤目录与设置，按 Enter 跳到首个结果；
+`⌘ K`／`Ctrl K` 聚焦搜索，Esc 清除搜索或关闭窄屏目录。
+此原型默认深色、蓝色强调以便比较截图，不代表产品默认值；
+「恢复默认」仅重置所在分组，按对应产品默认值演示。
+所有更改只在内存中生效，刷新即重置；代码配色和字体列表均为示例，
+不读取系统字体、真实会话或本地语法资源，不模拟原生桌面模糊。
 
 ## 模拟到什么程度
 
