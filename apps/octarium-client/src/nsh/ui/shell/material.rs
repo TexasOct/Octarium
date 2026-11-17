@@ -1,26 +1,96 @@
-//! Native window material: the app-local BehindWindow surface plus its solid
-//! fallback. Foreground content is never faded; only the background is tinted.
-//!
-//! Rebuild status: the AppKit `NSVisualEffectView` host is not installed yet, so
-//! this slice draws the Modern shell tint as an opaque background. Wiring the native
-//! view (and its live Reduce Transparency fallback) is the next step of this file;
-//! callers keep the same `register`/`mount` contract either way.
+//! One native BehindWindow material under the entire shell. Content cards and
+//! controls keep their opaque fills; only this background receives the tint.
+//! Full screen, unknown window state and Reduce Transparency use a solid shell.
 
-use nsh_core::prelude::*;
+use std::time::Duration;
+
+use nsh_core::{
+    desktop::{Backdrop, WindowAttributes, WindowMode},
+    element::{desktop as window, run_on_main_thread, timer},
+    prelude::*,
+};
+use octarium_domain::settings::material::MaterialPreferences;
 use octarium_ui_theme::style::{self, ColorRole, material as tokens};
 
-/// Registers the native material host. The adapter does it at the executable
-/// boundary; a host without it simply draws the solid fallback.
-pub(crate) fn register(_components: &nsh_platform_macos::Components) {
-    // TODO(material): install the BehindWindow `NSVisualEffectView` and restore the
-    // host backing when Reduce Transparency is off.
+fn material_enabled(mode: Option<WindowMode>, reduce_transparency: bool, requested: bool) -> bool {
+    requested
+        && !reduce_transparency
+        && matches!(mode, Some(WindowMode::Normal | WindowMode::Maximized))
 }
 
-/// The window's background layer, behind every pane.
-pub(crate) fn mount() -> impl IntoElement {
-    view()
-        .absolute()
-        .w_full()
-        .h_full()
-        .bg(style::tint(ColorRole::Shell, tokens::SHELL_TINT))
+fn attributes(enabled: bool) -> WindowAttributes {
+    // Incremental attributes leave titlebar, traffic lights and geometry alone.
+    let mut attributes = WindowAttributes::default();
+    attributes.transparent = Some(enabled);
+    attributes.backdrop = Some(if enabled {
+        Backdrop::Window
+    } else {
+        Backdrop::None
+    });
+    attributes
 }
+
+fn install(
+    reduce_transparency: ReadSignal<bool>,
+    preferences: Memo<MaterialPreferences>,
+) -> Memo<bool> {
+    let native_window = window::current_window();
+    let observed_window = native_window.clone();
+    let enabled = computed(move || {
+        material_enabled(
+            observed_window.state().map(|state| state.mode),
+            reduce_transparency.get(),
+            preferences.get().enabled,
+        )
+    });
+    // NSH owns installing/removing the autoresizing native effect view and
+    // clearing/restoring the window and host backgrounds on both macOS hosts.
+    effect(move || native_window.set(attributes(enabled.get())));
+    enabled
+}
+
+fn surface(enabled: Memo<bool>, preferences: Memo<MaterialPreferences>) -> View {
+    view().absolute().inset(px(0.0)).bg(move || {
+        if enabled.get() {
+            style::tint(
+                ColorRole::Shell,
+                tokens::shell_tint(preferences.get().intensity),
+            )
+        } else {
+            style::color(ColorRole::Shell)
+        }
+    })
+}
+
+/// The window's background layer, also covering full-screen safe-area margins.
+pub(crate) fn mount(preferences: Memo<MaterialPreferences>) -> impl IntoElement {
+    // Fail closed until AppKit has supplied its accessibility setting. NSH's
+    // environment exposes Reduce Motion, but not Reduce Transparency yet.
+    let reduce_transparency = signal(true);
+    spawn(async move {
+        loop {
+            let reduce = run_on_main_thread(|| {
+                use nsh_platform_macos::{objc2::MainThreadMarker, objc2_app_kit::NSWorkspace};
+                if MainThreadMarker::new().is_none() {
+                    return true;
+                }
+                NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+            })
+            .await
+            .unwrap_or(true);
+            if reduce_transparency.get() != reduce {
+                reduce_transparency.set(reduce);
+            }
+            // Owner-scoped polling covers both AppKit and the opt-in GPUI host;
+            // only a bool crosses threads, and disposal cancels the task/timer.
+            timer(Duration::from_millis(500)).await;
+        }
+    });
+    surface(
+        install(reduce_transparency.read_only(), preferences),
+        preferences,
+    )
+}
+
+#[cfg(test)]
+mod tests;

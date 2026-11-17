@@ -19,6 +19,22 @@ fn feedback_levels_use_distinct_available_icons_and_semantic_colors() {
 }
 
 #[test]
+fn material_intensity_maps_percentage_to_background_only_tint() {
+    use octarium_domain::settings::material::MaterialIntensity;
+    assert_eq!(
+        super::material::shell_tint(MaterialIntensity::default()),
+        super::material::SHELL_TINT
+    );
+    let mut previous = -1.0;
+    for percent in 0..=100 {
+        let tint = super::material::shell_tint(MaterialIntensity::new(percent).unwrap());
+        assert!((0.0..=1.0).contains(&tint));
+        assert!(tint > previous);
+        previous = tint;
+    }
+}
+
+#[test]
 fn space_steps_stay_on_the_base_grid() {
     // The grid is what keeps independently authored insets visually related.
     let steps = [

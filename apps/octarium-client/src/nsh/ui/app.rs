@@ -189,6 +189,7 @@ pub fn App() -> impl IntoElement {
     let terminal_family = settings.font_family(FontTarget::Terminal);
     let gap = layout.gap;
     view()
+        .relative()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
@@ -197,7 +198,7 @@ pub fn App() -> impl IntoElement {
         .modern_type(typography::UI)
         .font_family(move || ui_family.get())
         .p_safe_area()
-        .child(material::mount())
+        .child(material::mount(settings.material_preferences()))
         .child(
             view()
                 .flex_1()

@@ -21,7 +21,6 @@ mod window;
 pub use ui::app::App;
 #[cfg(target_os = "macos")]
 pub(crate) fn register_components(components: &nsh_platform_macos::Components) {
-    ui::shell::material::register(components);
     octarium_ui_sessions::composer::macos::register(components);
     octarium_ui_terminal::view::register(components);
 }

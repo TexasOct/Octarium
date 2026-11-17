@@ -121,10 +121,18 @@ pub const fn color(role: ColorRole) -> ColorPair {
     ColorPair { light, dark }
 }
 
-/// Modern background tint over real native BehindWindow material. Accessibility
-/// fallback is supplied by the app-local native material, underneath all fills.
+/// Modern shell tint over native BehindWindow material. The app shell replaces
+/// this translucent fill with the opaque Shell role for accessibility/full screen.
 pub mod material {
     pub const SHELL_TINT: f32 = 0.72;
+
+    /// Stronger frosting covers more of the native material with the shell tint;
+    /// it does not claim control of the platform-owned blur radius.
+    pub const fn shell_tint(
+        intensity: octarium_domain::settings::material::MaterialIntensity,
+    ) -> f32 {
+        intensity.percent() as f32 / 100.0
+    }
 }
 
 pub mod space {
