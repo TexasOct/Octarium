@@ -33,13 +33,19 @@ fn Fixture() -> impl IntoElement {
         SignalEquals::Never,
     );
     attach(panel.clone(), service, copy.read_only());
-    view().flex_col().child(panel.trigger()).child(
-        view()
-            .flex_row()
-            .flex_1()
-            .child(panel.sidebar())
-            .child(panel.page()),
-    )
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(panel.trigger())
+        .child(
+            view()
+                .flex_row()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(view().w(px(195.0)).flex_none().child(panel.sidebar()))
+                .child(panel.page()),
+        )
 }
 
 struct Ui {
@@ -50,6 +56,9 @@ struct Ui {
     parents: HashMap<NodeId, NodeId>,
     markers: HashMap<String, NodeId>,
     requests: Vec<u32>,
+    keys: nsh_core::keymap::Keymap,
+    focused: Option<NodeId>,
+    scrolls: HashMap<NodeId, (nsh_core::Point<Points>, u32)>,
 }
 impl Ui {
     fn new(service: SyntaxService, store: ClientPreferenceStore, clock: Clock) -> Self {
@@ -73,6 +82,9 @@ impl Ui {
             parents: HashMap::new(),
             markers: HashMap::new(),
             requests: vec![],
+            keys: Default::default(),
+            focused: None,
+            scrolls: HashMap::new(),
         };
         ui.collect();
         ui
@@ -106,6 +118,36 @@ impl Ui {
                         self.texts.remove(&id);
                         self.parents.remove(&id);
                         self.markers.retain(|_, value| *value != id);
+                        self.scrolls.remove(&id);
+                        if self.focused == Some(id) {
+                            self.focused = None;
+                        }
+                    }
+                    MountItem::Keymap(keys) => self.keys = (*keys).clone(),
+                    MountItem::Command {
+                        id,
+                        command: Command::Focus,
+                    } => self.focus(id),
+                    MountItem::Command {
+                        id,
+                        command: Command::Blur,
+                    } => {
+                        if self.focused == Some(id) {
+                            self.focused = None;
+                            self.core.set_states(id, 0);
+                            self.core
+                                .component_event(id, EventKind::Blur, &EventPayload::None);
+                        }
+                    }
+                    MountItem::ScrollBy { id, dx, dy } => {
+                        let before = self.scrolls.get(&id).map_or_else(Default::default, |s| s.0);
+                        self.scroll(id, nsh_core::Point::new(before.x + dx, before.y + dy));
+                    }
+                    MountItem::Command {
+                        id,
+                        command: Command::ScrollTo { x, y, .. },
+                    } => {
+                        self.scroll(id, nsh_core::Point::new(x, y));
                     }
                     MountItem::Command {
                         command: Command::FileRequest { id, .. },
@@ -116,13 +158,90 @@ impl Ui {
             }
         }
     }
+    fn focus(&mut self, id: NodeId) {
+        if let Some(previous) = self.focused.replace(id) {
+            if previous == id {
+                return;
+            }
+            self.core.set_states(previous, 0);
+            self.core
+                .component_event(previous, EventKind::Blur, &EventPayload::None);
+        }
+        self.core.set_states(id, nsh_core::tailwind::state::FOCUSED);
+        self.core
+            .component_event(id, EventKind::Focus, &EventPayload::None);
+    }
+    fn scroll(&mut self, id: NodeId, requested: nsh_core::Point<Points>) {
+        // Retired virtualized hosts ignore stale commands. Live hosts report
+        // cumulative acknowledgements for both ScrollTo and anchoring ScrollBy.
+        let Some((_, content, viewport, _)) = self.core.scroll_listener(id) else {
+            return;
+        };
+        let offset = nsh_core::Point::new(
+            px(requested
+                .x
+                .0
+                .clamp(0.0, (content.width.0 - viewport.width.0).max(0.0))),
+            px(requested
+                .y
+                .0
+                .clamp(0.0, (content.height.0 - viewport.height.0).max(0.0))),
+        );
+        let applied = self.scrolls.get(&id).map_or(1, |state| state.1 + 1);
+        self.scrolls.insert(id, (offset, applied));
+        self.core.set_scroll_offset(id, offset, applied);
+        self.core
+            .component_event(id, EventKind::Scroll, &EventPayload::Scroll(offset));
+    }
+    fn settle(&mut self) {
+        for _ in 0..12 {
+            let mut events = Vec::new();
+            self.core.take_events(&mut events);
+            for event in events {
+                match event {
+                    nsh_core::element::JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        self.core.component_layout(host, id, &listener, frame);
+                    }
+                    nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                        self.core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+            self.core.run_component_tasks();
+            self.collect();
+        }
+    }
+    fn key(&mut self, key: &str) {
+        let binding = self
+            .keys
+            .find(
+                nsh_core::keymap::Keystroke::parse_with(key, true).unwrap(),
+                false,
+                false,
+            )
+            .fired()
+            .expect("open selector key binding");
+        assert!(self.core.component_event(
+            ROOT_ID,
+            EventKind::KeyCommand,
+            &EventPayload::Value(nsh_core::PayloadValue::Number(binding as f64)),
+        ));
+        self.settle();
+    }
     fn tick(&mut self) {
         self.core.run_component_tasks();
         self.clock
             .advance_to(self.clock.now() + Duration::from_millis(50));
         self.core.run_component_tasks();
-        self.collect();
+        self.settle();
     }
+    #[track_caller]
     fn until(&mut self, ready: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(8);
         while !ready(self) {
@@ -141,11 +260,12 @@ impl Ui {
             .iter()
             .find_map(|(id, value)| (value == label).then_some(*id))
             .unwrap_or_else(|| panic!("missing {label}: {:?}", self.labels));
+        self.focus(id);
         assert!(
             self.core
                 .component_event(id, EventKind::Press, &EventPayload::None)
         );
-        self.collect();
+        self.settle();
     }
     fn preview(&self, dark: bool) -> Option<&AttributedText> {
         let root = self.markers.get(if dark {
@@ -212,7 +332,18 @@ fn mounted_theme_selection_persists_and_native_import_reload_preserve_preview_so
     let light = ui.preview(false).unwrap().clone();
     assert_ne!(light.spans, dark.spans);
     assert_eq!(light.text, preview::SOURCE);
-    ui.press(&format!("{} · Light highlight theme", theme.name));
+    ui.press("Light highlight theme");
+    ui.key("home");
+    let index = initial_catalog
+        .themes()
+        .iter()
+        .position(|item| item.id == theme.id)
+        .unwrap();
+    for _ in 0..=index {
+        ui.key("down");
+    }
+    assert!(ui.labels.values().any(|label| label == &theme.name));
+    ui.key("enter");
     ui.until(|ui| {
         ui.preview(false)
             .is_some_and(|text| text.spans != light.spans)
@@ -236,16 +367,56 @@ fn mounted_theme_selection_persists_and_native_import_reload_preserve_preview_so
     std::fs::write(&imported, r##"<plist version="1.0"><dict><key>name</key><string>Fixture Theme</string><key>settings</key><array><dict><key>settings</key><dict><key>foreground</key><string>#112233</string></dict></dict><dict><key>scope</key><string>keyword</string><key>settings</key><dict><key>foreground</key><string>#445566</string></dict></dict></array></dict></plist>"##).unwrap();
     ui.press("Import resources");
     ui.answer(vec![imported]);
-    ui.until(|ui| {
-        ui.labels
-            .values()
-            .any(|label| label == "Fixture Theme · Light highlight theme")
-            && TOASTS.with(|slot| {
-                slot.borrow()
-                    .iter()
-                    .any(|text| text.contains("Import resources completed (request"))
-            })
+    ui.until(|_| {
+        TOASTS.with(|slot| {
+            slot.borrow()
+                .iter()
+                .any(|text| text.contains("Import resources completed (request"))
+        })
     });
+    // A receipt and the panel's catalog projection are independent asynchronous
+    // publications. Wait for the accepted revision to reach the mounted page
+    // before testing its virtualized options, not just the service snapshot.
+    let imported_catalog = catalog(&service);
+    let count = imported_catalog.themes().len().to_string();
+    let grammar = imported_catalog.status().syntax_revision.to_string();
+    let revision = imported_catalog.status().theme_revision.to_string();
+    let resources = I18n::new(SupportedLocale::EnUs).tr(
+        octarium_i18n::message::MessageId::SettingsSyntaxResourcesCount,
+        &[
+            ("count", octarium_i18n::message::UiValue::Text(count)),
+            ("used", octarium_i18n::message::UiValue::Text(grammar)),
+            ("window", octarium_i18n::message::UiValue::Text(revision)),
+        ],
+    );
+    ui.until(|ui| ui.texts.values().any(|text| text.text == resources));
+    // Reveal the imported option with the same keyboard path as a native host.
+    ui.press("Light highlight theme");
+    ui.key("home");
+    let imported_index = imported_catalog
+        .themes()
+        .iter()
+        .position(|theme| theme.name == "Fixture Theme")
+        .unwrap();
+    for _ in 0..=imported_index {
+        ui.key("down");
+    }
+    assert!(
+        ui.labels.values().any(|label| label == "Fixture Theme"),
+        "imported index={imported_index}; mounted={:?}; scrolls={:?}",
+        ui.labels,
+        ui.scrolls
+    );
+    ui.key("escape");
+    assert_eq!(
+        store
+            .load_document()
+            .unwrap()
+            .syntax_themes
+            .light
+            .as_deref(),
+        Some(theme.id.as_str())
+    );
     let accepted = catalog(&service);
     assert_eq!(accepted.generation(), initial_catalog.generation());
     assert!(accepted.status().theme_revision > initial_catalog.status().theme_revision);
@@ -279,7 +450,13 @@ fn mounted_theme_selection_persists_and_native_import_reload_preserve_preview_so
     assert_eq!(service.live_bindings(), 1);
 
     ui.press("Appearance");
-    ui.until(|_| service.live_bindings() == 0 && service.retained_source() == 0);
+    ui.tick();
+    assert_eq!(
+        service.live_bindings(),
+        1,
+        "scrolling to Appearance retains the continuous document preview"
+    );
+    assert!(service.retained_source() > 0);
     ui.press("Code highlighting");
     ui.until(|ui| ui.preview(false).is_some());
     assert_eq!(service.live_bindings(), 1);
