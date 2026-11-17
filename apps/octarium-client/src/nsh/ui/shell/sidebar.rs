@@ -170,6 +170,7 @@ pub(crate) fn navigation(
                         let project = matches!(captured.target, Target::Project(_));
                         let select = state.clone();
                         let guarded = state.clone();
+                        let workspace_layout = layout.clone();
                         let binding = binding.clone();
                         view()
                             .flex_col()
@@ -258,6 +259,7 @@ pub(crate) fn navigation(
                                             }
                                             Target::Workspace(_, key) => {
                                                 select.select_workspace(key.clone());
+                                                workspace_layout.open_session(&select);
                                                 overlay_open.set(false);
                                             }
                                         }

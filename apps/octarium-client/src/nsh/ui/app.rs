@@ -15,7 +15,11 @@ use crate::nsh::{
         conversation::conversation,
         dock::pane::Pane,
         hosts::terminal as terminal_hosts,
-        shell::{inspector, layout::Layout, material, sidebar, titlebar},
+        shell::{
+            inspector,
+            layout::{CompactPage, Layout},
+            material, sidebar, titlebar,
+        },
     },
     window::ViewState,
 };
@@ -297,7 +301,12 @@ pub fn App() -> impl IntoElement {
                                     copy,
                                 )),
                         )
-                        .child(workspace_landing(panel_state.clone(), settings_open, copy))
+                        .child(workspace_landing(
+                            panel_state.clone(),
+                            panel_layout.clone(),
+                            settings_open,
+                            copy,
+                        ))
                         .child(
                             workspace_area(&panel_state, &panel_layout, settings_open).child({
                                 let syntax = syntax.clone();
@@ -362,6 +371,7 @@ fn bind_settings_navigation(settings: &SettingsPanel, layout: &Layout) {
 
 fn workspace_landing(
     state: ViewState,
+    layout: Layout,
     settings_open: Signal<bool>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -395,8 +405,12 @@ fn workspace_landing(
                     |row| row.key.clone(),
                     move |row, _| {
                         let select = select.clone();
+                        let workspace_layout = layout.clone();
                         style::label_action("folder")
-                            .on_press(move || select.select_workspace(row.get_untracked().key))
+                            .on_press(move || {
+                                select.select_workspace(row.get_untracked().key);
+                                workspace_layout.open_session(&select);
+                            })
                             .child(text(move || row.get().title))
                     },
                 ))
@@ -629,6 +643,9 @@ fn pane_card(
     });
     focus.on_focus_in(move || activate.activate());
     let layout = layout.for_pane(&state, &pane);
+    let back_layout = layout.clone();
+    let back_state = state.clone();
+    let back_copy = copy.clone();
     view()
         .focusable(true)
         .element_ref(&focus)
@@ -639,12 +656,50 @@ fn pane_card(
         .h_full()
         .bg(style::color(ColorRole::Pane))
         .overflow_hidden()
-        .child(crate::nsh::ui::dock::tabs::tabs(
-            state.clone(),
-            layout.clone(),
-            pane,
-            copy,
-        ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .flex_none()
+                .child(when(
+                    move || {
+                        back_layout.compact.get()
+                            && back_layout.compact_page.get() == CompactPage::Session
+                    },
+                    move || {
+                        let state = back_state.clone();
+                        let disabled = state.clone();
+                        let layout = back_layout.clone();
+                        style::icon_action("chevron-left")
+                            .accessibility_label(move || {
+                                Some(
+                                    back_copy
+                                        .with(|i18n| {
+                                            i18n.borrow_mut().tr(
+                                                octarium_i18n::message::MessageId::ShellBack,
+                                                &[],
+                                            )
+                                        })
+                                        .into(),
+                                )
+                            })
+                            .disabled(move || disabled.navigation_blocked())
+                            .on_press(move || layout.back(&state))
+                    },
+                ))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(crate::nsh::ui::dock::tabs::tabs(
+                            state.clone(),
+                            layout.clone(),
+                            pane,
+                            copy,
+                        )),
+                ),
+        )
         .child({
             let selected = state.clone();
             view()

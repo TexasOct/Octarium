@@ -7,12 +7,15 @@ use crate::nsh::ui::shell::layout::{AuxiliaryPage, Drawer, Layout, escape_admitt
 
 thread_local! {
     static TEST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
+    static PANIC: std::cell::RefCell<Option<Box<dyn std::any::Any + Send>>> = Default::default();
 }
 
 #[component]
 fn LayoutFixture() -> impl IntoElement {
     if let Some(test) = TEST.with(|slot| slot.borrow_mut().take()) {
-        test();
+        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test)) {
+            PANIC.with(|slot| *slot.borrow_mut() = Some(payload));
+        }
     }
     nsh_core::prelude::view()
 }
@@ -23,6 +26,14 @@ fn run(test: impl FnOnce() + 'static) {
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<LayoutFixture>(|| ()));
     core.commit();
+    // Component panic isolation must not turn an assertion failure into a pass.
+    if let Some(payload) = PANIC.with(|slot| slot.borrow_mut().take()) {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn run_checked(test: impl FnOnce() + 'static) {
+    run(test);
 }
 
 fn fixture(width: f32) -> (crate::nsh::ui::shell::layout::ViewState, Layout) {
@@ -193,7 +204,9 @@ fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
             assert!(!layout.escape_enabled(&state));
             pin.set(false);
         }
-        assert!(include_str!("../titlebar.rs").contains("state.navigation_blocked()"));
+        let titlebar = include_str!("../titlebar.rs");
+        assert!(titlebar.contains("computed(move || guarded.navigation_blocked())"));
+        assert!(titlebar.contains("if !blocked.get()"));
         layout.toggle_navigation(&state);
         assert!(layout.navigation_visible.get());
     });
@@ -239,5 +252,98 @@ fn narrowing_only_projects_saved_drawer_widths() {
         layout.size.set((1600.0, 900.0));
         assert_eq!(layout.navigation_width.get(), 350.0);
         assert_eq!(layout.inspector_width.get(), 460.0);
+    });
+}
+
+#[test]
+fn compact_back_returns_directly_to_workspace_without_closing_the_session() {
+    run_checked(|| {
+        let (state, layout) = fixture(500.0);
+        let workspace = octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("list-tests").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+        };
+        state
+            .model
+            .update(|model| model.selected = Some(workspace.clone()));
+        state.selected.set(Some(octarium_api::SessionKey {
+            workspace: workspace.clone(),
+            session: octarium_domain::SessionId::new("session"),
+        }));
+        assert_eq!(
+            layout.compact_page.get(),
+            crate::nsh::ui::shell::layout::CompactPage::Workspaces
+        );
+        layout.open_session(&state);
+        assert_eq!(
+            layout.compact_page.get(),
+            crate::nsh::ui::shell::layout::CompactPage::Session
+        );
+        layout.back(&state);
+        assert_eq!(
+            layout.compact_page.get(),
+            crate::nsh::ui::shell::layout::CompactPage::Workspaces
+        );
+        assert!(layout.navigation_overlay_open.get());
+        assert!(
+            state.selected.get().is_some(),
+            "Back never closes the session"
+        );
+    });
+}
+
+#[test]
+fn entering_compact_projects_the_current_session_without_closing_it() {
+    run_checked(|| {
+        let (state, layout) = fixture(1600.0);
+        let workspace = octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("list-tests").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+        };
+        let key = octarium_api::SessionKey {
+            workspace: workspace.clone(),
+            session: octarium_domain::SessionId::new("session"),
+        };
+        state.model.update(|model| model.selected = Some(workspace));
+        state.active().selected.set(Some(key.clone()));
+        let bounds = |width| {
+            nsh_core::Bounds::new(
+                nsh_core::Point {
+                    x: Points(0.0),
+                    y: Points(0.0),
+                },
+                Size::new(Points(width), Points(900.0)),
+            )
+        };
+        layout.measured(&bounds(500.0));
+        assert_eq!(layout.compact_page.get(), super::CompactPage::Session);
+        assert_eq!(state.active().selected.get(), Some(key));
+        layout.back(&state);
+        assert_eq!(layout.compact_page.get(), super::CompactPage::Workspaces);
+        assert!(layout.navigation_overlay_open.get());
+        // Measurements within Compact must preserve the user's Back navigation.
+        layout.measured(&bounds(480.0));
+        assert_eq!(layout.compact_page.get(), super::CompactPage::Workspaces);
+    });
+}
+
+#[test]
+fn composition_blocks_workspace_and_session_navigation() {
+    run_checked(|| {
+        let (state, layout) = fixture(500.0);
+        let composer = crate::nsh::window::session::hosts::tests::fixture_session(
+            &state,
+            crate::nsh::ui::dock::tree::LeafId(1),
+        )
+        .composer;
+        layout.open_session(&state);
+        let page = layout.compact_page.get_untracked();
+        composer.composing().set(true);
+        layout.open_session(&state);
+        layout.back(&state);
+        assert_eq!(layout.compact_page.get_untracked(), page);
+        composer.composing().set(false);
+        layout.back(&state);
+        assert_ne!(layout.compact_page.get_untracked(), page);
     });
 }

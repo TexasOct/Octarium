@@ -24,6 +24,14 @@ use crate::nsh::{
     window::ViewState,
 };
 
+/// Compact navigation switches between the workspace drawer and the existing
+/// workspace/session surface without closing its retained bodies.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CompactPage {
+    Workspaces,
+    Session,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum AuxiliaryPage {
     Files,
@@ -44,6 +52,8 @@ pub(crate) struct Layout {
     last_auxiliary: Signal<AuxiliaryPage>,
     pub(crate) navigation_collapsed: Signal<bool>,
     pub(crate) navigation_overlay_open: Signal<bool>,
+    pub(crate) compact_page: Signal<CompactPage>,
+    compact_entry_page: Memo<CompactPage>,
     pub(crate) inspector_overlay: Memo<bool>,
     inspector_overlay_open: Signal<bool>,
     pub(crate) navigation_width: Memo<f32>,
@@ -74,6 +84,19 @@ impl Layout {
         let size = signal((width, height));
         let geometry = computed(move || project_layout(size.get().0));
         let compact = computed(move || geometry.get().compact);
+        let model = state.model;
+        let compact_entry_page = computed(move || {
+            if model.with(|model| model.selected.is_some()) {
+                CompactPage::Session
+            } else {
+                CompactPage::Workspaces
+            }
+        });
+        let compact_page = signal(if compact.get_untracked() {
+            compact_entry_page.get_untracked()
+        } else {
+            CompactPage::Workspaces
+        });
         let inspector_overlay = computed(move || geometry.get().inspector_overlay);
         let navigation_collapsed = signal(false);
         let navigation_overlay_open = signal(false);
@@ -119,6 +142,8 @@ impl Layout {
             last_auxiliary: signal(AuxiliaryPage::Files),
             navigation_collapsed,
             navigation_overlay_open,
+            compact_page,
+            compact_entry_page,
             inspector_overlay,
             inspector_overlay_open,
             navigation_width: computed(move || widths.get().0),
@@ -159,7 +184,17 @@ impl Layout {
     }
 
     pub(crate) fn measured(&self, bounds: &Bounds<Points>) {
+        let entering_compact =
+            !self.compact.get_untracked() && project_layout(bounds.size.width.0).compact;
         self.size.set((bounds.size.width.0, bounds.size.height.0));
+        if entering_compact {
+            // A desktop page has no compact Back-stack state. Project the
+            // current selection once on entry, not on every narrow measure.
+            let page = self.compact_entry_page.get_untracked();
+            self.compact_page.set(page);
+            self.navigation_overlay_open
+                .set(page == CompactPage::Workspaces);
+        }
     }
     pub(crate) fn inspector_open(&self) -> Memo<bool> {
         let auxiliary = self.auxiliary;
@@ -213,6 +248,28 @@ impl Layout {
                 .update(|collapsed| *collapsed = !*collapsed);
         }
     }
+    /// Workspace selection returns directly to its existing dock/session
+    /// surface. The paused Sessions list is not an intermediate page.
+    pub(crate) fn open_session(&self, state: &ViewState) {
+        if state.navigation_blocked() {
+            return;
+        }
+        if self.compact.get_untracked() {
+            self.navigation_overlay_open.set(false);
+            self.compact_page.set(CompactPage::Session);
+        }
+    }
+    /// Compact Back opens the workspace drawer without closing the session.
+    pub(crate) fn back(&self, state: &ViewState) {
+        if state.navigation_blocked() || !self.compact.get_untracked() {
+            return;
+        }
+        if self.compact_page.get_untracked() == CompactPage::Session {
+            self.compact_page.set(CompactPage::Workspaces);
+            self.navigation_overlay_open.set(true);
+        }
+    }
+
     /// Install editable-focus Escape only while it has work. A feature decision
     /// and every marked-text pin have priority over the shell.
     pub(crate) fn escape_enabled(&self, state: &ViewState) -> bool {

@@ -614,6 +614,7 @@ terminal-receipt-rejected = { $operation } request { $request } · generation { 
 
 shell-hide-sidebar = Hide sidebar
 shell-show-sidebar = Show sidebar
+shell-back = Back
 shell-select-workspace-prompt = Select or add a workspace to begin
 shell-workspace-unavailable = Workspace is unavailable
 shell-create-session = Create session

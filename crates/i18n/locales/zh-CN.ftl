@@ -587,6 +587,7 @@ terminal-receipt-rejected = { $operation }请求 { $request } · 代次 { $gener
 
 shell-hide-sidebar = 隐藏侧边栏
 shell-show-sidebar = 显示侧边栏
+shell-back = 返回
 shell-select-workspace-prompt = 选择或添加工作区以开始
 shell-workspace-unavailable = 工作区不可用
 shell-create-session = 创建会话

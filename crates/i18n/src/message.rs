@@ -648,6 +648,7 @@ messages! {
     // Shell
     ShellHideSidebar,
     ShellShowSidebar,
+    ShellBack,
     ShellSelectWorkspacePrompt,
     ShellWorkspaceUnavailable,
     ShellCreateSession,
