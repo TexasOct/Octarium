@@ -16,6 +16,7 @@ use nsh_platform_macos::{
 
 mod coverage;
 mod edit;
+mod handoff;
 mod keyboard;
 pub(super) mod lifecycle;
 pub(super) mod placement;
@@ -45,6 +46,7 @@ struct Surface {
 impl Host {
     pub(super) fn new(host: Box<dyn AppKitComponent>) -> Self {
         record(Event::HostCreated);
+        handoff::mounted(host.view());
         Self {
             host,
             surface: None,
@@ -297,13 +299,29 @@ impl NativeComponent for Host {
     }
 }
 
+/// A menu opened over a native editor takes the keyboard from it (see
+/// [`octarium_ui_theme::occlusion::KeyboardRelease`]). The manual edit harness
+/// compiles this module without the presentation that installs it.
+#[allow(dead_code)]
+pub(super) fn release_keyboard() {
+    handoff::release_on_main();
+}
+
+/// The counterpart of [`release_keyboard`], run when the overlay closes.
+#[allow(dead_code)]
+pub(super) fn give_back_keyboard() {
+    handoff::give_back_on_main();
+}
+
 impl Drop for Host {
     fn drop(&mut self) {
         record(Event::HostDropped);
         // Detach our view before releasing GPUI's parent. Terminal's own Drop
         // still runs and emits Dispose through the original frame protocol.
         self.keyboard.take();
-        self.host.view().removeFromSuperview();
+        let view = self.host.view();
+        handoff::unmounted(&view);
+        view.removeFromSuperview();
     }
 }
 

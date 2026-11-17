@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 
 use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size, element::Root,
@@ -6,9 +6,22 @@ use nsh_core::{
 
 use super::*;
 
+thread_local! {
+    static HANDOFFS: Cell<usize> = const { Cell::new(0) };
+    static GIVEBACKS: Cell<usize> = const { Cell::new(0) };
+}
+
 #[component]
 fn Fixture() -> impl IntoElement {
     let owner = Occlusion::install();
+    provide_context(KeyboardRelease {
+        take: std::rc::Rc::new(|| {
+            HANDOFFS.with(|count| count.set(count.get() + 1));
+        }),
+        give_back: std::rc::Rc::new(|| {
+            GIVEBACKS.with(|count| count.set(count.get() + 1));
+        }),
+    });
     let open = signal(false);
     let mounted = signal(true);
     let modal_open = signal(false);
@@ -138,6 +151,26 @@ fn actual_menu_content_acquires_before_open_and_releases_on_owner_unmount() {
     app.press("open");
     assert!(app.blocked);
     app.press("unmount");
+    assert!(!app.blocked);
+}
+#[test]
+fn menu_open_hands_the_keyboard_back_from_native_editors() {
+    let mut app = Harness::new();
+    assert_eq!(HANDOFFS.with(Cell::get), 0);
+    app.press("open");
+    assert_eq!(HANDOFFS.with(Cell::get), 1);
+}
+#[test]
+fn menu_close_gives_the_keyboard_back_only_when_nothing_else_covers() {
+    let mut app = Harness::new();
+    app.press("open");
+    app.press("modal open");
+    assert_eq!(GIVEBACKS.with(Cell::get), 0);
+    // The menu's content is gone, but the modal still covers the surface.
+    app.press("unmount");
+    assert_eq!(GIVEBACKS.with(Cell::get), 0);
+    app.press("modal close");
+    assert_eq!(GIVEBACKS.with(Cell::get), 1);
     assert!(!app.blocked);
 }
 #[test]

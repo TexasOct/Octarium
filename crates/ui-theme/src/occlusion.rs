@@ -168,12 +168,31 @@ impl nsh_core::element::IntoTooltip for TooltipContent {
     }
 }
 
+/// Backend hook for keyboard custody over native editors. `take` moves the
+/// keyboard from a native editor to the surface when an overlay opens, so a
+/// field inside it receives keys; `give_back` returns it when the overlay
+/// closes and nothing else took it. Absent on hosts without native editors.
+#[derive(Clone)]
+pub struct KeyboardRelease {
+    pub take: Rc<dyn Fn()>,
+    pub give_back: Rc<dyn Fn()>,
+}
+
+/// Whether a give-back may run now: no other cover is still open.
+fn nothing_else_covers(occlusion: Option<Occlusion>) -> bool {
+    !occlusion.is_some_and(Occlusion::blocked)
+}
+
 /// FIRST child inside Menu's lazy popup content, never beside its trigger.
 /// The framework binds this owner before inserting the overlay, retains it
 /// through exit/reopen, and disposes it even when lifecycle Open was canceled.
+/// Each open hands the keyboard back from a native editor (see [`KeyboardRelease`]).
 pub fn menu() -> nsh_base::MenuElement {
     let lease = Lease::make(use_context::<CoverageObserver>(), false);
     let positioned = lease.clone();
+    let hand_off = use_context::<KeyboardRelease>();
+    let placed_hand_off = hand_off.clone();
+    let occlusion = use_context::<Occlusion>();
     nsh_base::menu()
         .on_position(move |event: &nsh_base::MenuEvent| {
             if let nsh_base::MenuEvent::Position(_, bounds, _) = event {
@@ -183,22 +202,57 @@ pub fn menu() -> nsh_base::MenuElement {
                     bounds.size.width.0,
                     bounds.size.height.0,
                 ]));
+                // Every placement, not only mount: a reopen during exit reuses the
+                // retained content but is placed again.
+                if let Some(hand_off) = &placed_hand_off {
+                    (hand_off.take)();
+                }
             }
         })
         .child(when(
             || true,
             move || {
                 lease.set(true);
+                // Content mount precedes the first placement, where the field
+                // inside the popup would otherwise receive keys in the editor.
+                if let Some(hand_off) = &hand_off {
+                    (hand_off.take)();
+                }
+                // The popup's content ends after its exit, the one point where
+                // its own cover is gone and the keyboard can return.
                 let release = lease.clone();
-                cleanup(move || release.set(false));
+                let give_back = hand_off.clone();
+                cleanup(move || {
+                    release.set(false);
+                    if let Some(hand_off) = &give_back
+                        && nothing_else_covers(occlusion)
+                    {
+                        (hand_off.give_back)();
+                    }
+                });
             },
         ))
 }
 
-/// Held for the mounted modal owner's complete lifetime.
+/// Held for the mounted modal owner's complete lifetime. Like a menu, it takes
+/// the keyboard from a native editor and gives it back once it is gone.
 pub fn modal() {
     let lease = Lease::new();
     lease.set(true);
+    let hand_off = use_context::<KeyboardRelease>();
+    let occlusion = use_context::<Occlusion>();
+    if let Some(hand_off) = &hand_off {
+        (hand_off.take)();
+    }
+    cleanup(move || {
+        // Released before the check, so the modal does not count as covering.
+        lease.set(false);
+        if let Some(hand_off) = hand_off
+            && nothing_else_covers(occlusion)
+        {
+            (hand_off.give_back)();
+        }
+    });
 }
 
 #[cfg(test)]

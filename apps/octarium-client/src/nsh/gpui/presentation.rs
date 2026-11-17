@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, rc::Rc, time::Duration};
 use nsh_core::prelude::*;
 use octarium_ui_theme::{
     native::{ClipScope, Presentation},
-    occlusion::CoverageObserver,
+    occlusion::{CoverageObserver, KeyboardRelease},
 };
 
 #[derive(Clone, Default)]
@@ -73,6 +73,10 @@ pub(in crate::nsh) fn install() {
             }
         });
     })));
+    provide_context(KeyboardRelease {
+        take: Rc::new(super::native::release_keyboard),
+        give_back: Rc::new(super::native::give_back_keyboard),
+    });
     provide_context(ClipScope(Rc::new(|element, radius, child| {
         let inherited = use_context::<Clips>().unwrap_or_default();
         let bounds = measured(element);
