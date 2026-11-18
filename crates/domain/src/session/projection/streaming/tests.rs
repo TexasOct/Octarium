@@ -6,7 +6,7 @@ use crate::session::{
     conversation::TimelineItem,
     event::SessionEvent,
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-    projection::{ConversationState, StreamingMessage},
+    projection::{ConversationState, StreamingBlock, StreamingMessage},
     tool::ToolPresentation,
 };
 
@@ -89,11 +89,11 @@ fn text_and_thinking_append_utf8_and_repeat_identical_tokens() {
     );
     assert_eq!(
         draft.blocks.get(&0),
-        Some(&ContentBlock::Text("你好🙂你".into()))
+        Some(&StreamingBlock::Text("你好🙂你".into()))
     );
     assert_eq!(
         draft.blocks.get(&1),
-        Some(&ContentBlock::Thinking("思".into()))
+        Some(&StreamingBlock::Thinking("思".into()))
     );
 }
 
@@ -134,9 +134,12 @@ fn text_and_thinking_accept_either_existing_text_like_variant() {
     );
     assert_eq!(
         draft.blocks.get(&2),
-        Some(&ContentBlock::Thinking("ab".into()))
+        Some(&StreamingBlock::Thinking("ab".into()))
     );
-    assert_eq!(draft.blocks.get(&3), Some(&ContentBlock::Text("cd".into())));
+    assert_eq!(
+        draft.blocks.get(&3),
+        Some(&StreamingBlock::Text("cd".into()))
+    );
 }
 
 #[test]
@@ -180,11 +183,11 @@ fn sparse_high_slots_and_out_of_order_blocks_keep_exact_positions() {
     );
     assert_eq!(
         draft.blocks.get(&7),
-        Some(&ContentBlock::Text("seven".into()))
+        Some(&StreamingBlock::Text("seven".into()))
     );
     assert_eq!(
         draft.blocks.get(&8),
-        Some(&ContentBlock::Unknown(json!({"slot":"after-seven"})))
+        Some(&StreamingBlock::Unknown(json!({"slot":"after-seven"})))
     );
 }
 
@@ -216,7 +219,10 @@ fn wrong_block_target_does_not_rewrite_or_create() {
             delta: "orphan".into(),
         },
     );
-    assert_eq!(draft.blocks.get(&0), Some(&seed));
+    assert_eq!(
+        draft.blocks.get(&0).map(StreamingBlock::to_content_block),
+        Some(seed)
+    );
     assert!(!draft.blocks.contains_key(&1));
 
     apply_both(
@@ -237,7 +243,7 @@ fn wrong_block_target_does_not_rewrite_or_create() {
     );
     assert_eq!(
         draft.blocks.get(&1),
-        Some(&ContentBlock::Text("text".into()))
+        Some(&StreamingBlock::Text("text".into()))
     );
 }
 
@@ -278,11 +284,11 @@ fn authoritative_ends_replace_assembled_blocks() {
     );
     assert_eq!(
         draft.blocks.get(&0),
-        Some(&ContentBlock::Text("authoritative".into()))
+        Some(&StreamingBlock::Text("authoritative".into()))
     );
     assert_eq!(
         draft.blocks.get(&1),
-        Some(&ContentBlock::Thinking("final plan".into()))
+        Some(&StreamingBlock::Thinking("final plan".into()))
     );
 }
 
@@ -316,7 +322,7 @@ fn tool_arguments_buffer_then_final_tool_end_replaces() {
     );
     assert_eq!(
         draft.blocks.get(&3),
-        Some(&ContentBlock::ToolCall {
+        Some(&StreamingBlock::ToolCall {
             id: "call-3".into(),
             name: "bash".into(),
             arguments: json!({}),
@@ -337,7 +343,10 @@ fn tool_arguments_buffer_then_final_tool_end_replaces() {
             block: final_block.clone(),
         },
     );
-    assert_eq!(draft.blocks.get(&3), Some(&final_block));
+    assert_eq!(
+        draft.blocks.get(&3).map(StreamingBlock::to_content_block),
+        Some(final_block)
+    );
 }
 
 #[test]
@@ -353,7 +362,7 @@ fn unknown_slot_creation_and_exhaustion_keep_evidence() {
     );
     assert_eq!(
         draft.blocks.get(&1),
-        Some(&ContentBlock::Unknown(json!({"empty":true})))
+        Some(&StreamingBlock::Unknown(json!({"empty":true})))
     );
     assert!(!draft.blocks.contains_key(&0));
 
@@ -383,7 +392,7 @@ fn unknown_slot_creation_and_exhaustion_keep_evidence() {
     );
     assert_eq!(
         draft.blocks.get(&usize::MAX),
-        Some(&ContentBlock::Unknown(json!({"explicit":"max"})))
+        Some(&StreamingBlock::Unknown(json!({"explicit":"max"})))
     );
     assert_eq!(draft.blocks.len(), 2);
     let retained = state
@@ -459,15 +468,15 @@ fn every_delta_variant_and_source_order_match_production() {
     assert_eq!(draft.tool_presentations, presentations);
     assert_eq!(
         draft.blocks.get(&0),
-        Some(&ContentBlock::Text("final".into()))
+        Some(&StreamingBlock::Text("final".into()))
     );
     assert_eq!(
         draft.blocks.get(&1),
-        Some(&ContentBlock::Thinking("final thought".into()))
+        Some(&StreamingBlock::Thinking("final thought".into()))
     );
     assert_eq!(
         draft.blocks.get(&2),
-        Some(&ContentBlock::ToolCall {
+        Some(&StreamingBlock::ToolCall {
             id: "call-2".into(),
             name: "bash".into(),
             arguments: json!({"command":"ls"}),
@@ -476,7 +485,7 @@ fn every_delta_variant_and_source_order_match_production() {
     );
     assert_eq!(
         draft.blocks.get(&3),
-        Some(&ContentBlock::Unknown(json!({"opaque":1})))
+        Some(&StreamingBlock::Unknown(json!({"opaque":1})))
     );
 
     // Batch children are applied in source order; a later replacement wins.
@@ -493,7 +502,7 @@ fn every_delta_variant_and_source_order_match_production() {
     apply_both(&mut draft, &mut state, ordered);
     assert_eq!(
         draft.blocks.get(&5),
-        Some(&ContentBlock::Text("laterappend".into()))
+        Some(&StreamingBlock::Text("laterappend".into()))
     );
 }
 

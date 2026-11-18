@@ -1,5 +1,4 @@
 use super::*;
-use crate::sessions::resource::ClosePhase;
 
 /// Owns the worker thread and the exclusive mutable state.
 pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
@@ -173,9 +172,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .services
             .runtime
             .tick_startups(std::time::Instant::now());
-        self.state.services.runtime.drain(budget);
+        let drain = self.state.services.runtime.drain(budget);
         self.collect_prompt_delivery();
         let mut changed = self.sync_session_runtimes();
+        if drain.received_events {
+            // One poll batch at a time replaces the whole map, so quota moves
+            // and repeated pumps cannot refresh a captured receipt.
+            let scopes = self
+                .state
+                .sessions
+                .sessions
+                .iter()
+                .filter_map(|(id, resource)| {
+                    crate::backend::preview::PreviewReceiptScope::capture(resource)
+                        .map(|scope| (id.clone(), scope))
+                })
+                .collect();
+            self.state.history.preview_receipt_scopes = scopes;
+        }
         // Reuse the existing worker tick, not a separate catalog poller. All
         // resident scopes share this in-memory durable registry authority.
         if self.state.services.runtime.agent_directory().is_some()
@@ -425,6 +439,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 crate::sessions::service::RoutedExecutionEvent::Rejected => {}
             }
         }
+        if self.state.services.runtime.queued_events() == 0 {
+            // No retained batch can resume, so its receipt ends here.
+            self.state.history.preview_receipt_scopes.clear();
+        }
         self.finish_queue_response_drains();
         if self.state.queue.queue_reconciliation.reclaim_withdrawn() {
             let _ = self.publish_queue_recoveries();
@@ -544,17 +562,33 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
         let result = {
             let pressure = &mut self.state.history.preview_pressure;
+            let receipt_scopes = &self.state.history.preview_receipt_scopes;
             let sessions = &self.state.sessions;
             self.state.services.runtime.try_take_event(|event| {
                 let Some(resource) = sessions.get(&event.session_id) else {
                     pressure.take();
                     return Ok(());
                 };
-                if !matches!(resource.close_phase(), ClosePhase::Open)
-                    || resource.runtime_generation() != Some(event.generation)
-                {
+                if !resource.requires_preview_admission(event) {
                     pressure.take();
                     return Ok(());
+                }
+                if !receipt_scopes
+                    .get(&event.session_id)
+                    .is_some_and(|scope| scope.matches(resource))
+                {
+                    // This receipt no longer names the resource's current
+                    // source (or the batch that carried this head is gone). The
+                    // exact envelope and every suffix stay in FIFO order.
+                    match pressure.as_mut().filter(|blocked| blocked.matches_head(event)) {
+                        Some(blocked) => blocked.source_changed(),
+                        None => {
+                            *pressure = Some(crate::backend::preview::PreviewPressure::capture(
+                                event, resource, None,
+                            ));
+                        }
+                    }
+                    return Err(());
                 }
                 if let Some(blocked) = pressure.as_mut()
                     && blocked.matches_head(event)
@@ -581,7 +615,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     Ok(()) => Ok(()),
                     Err(required) => {
                         *pressure = Some(crate::backend::preview::PreviewPressure::capture(
-                            event, resource, required,
+                            event,
+                            resource,
+                            Some(required),
                         ));
                         Err(())
                     }

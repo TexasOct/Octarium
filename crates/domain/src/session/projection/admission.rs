@@ -9,8 +9,7 @@
 
 use crate::session::{
     event::SessionEvent,
-    message::ContentBlock,
-    projection::{ConversationState, StreamingMessage},
+    projection::{ConversationState, StreamingBlock, StreamingMessage},
 };
 
 /// Explicit conservative ceiling for total current plus suspended previews.
@@ -133,7 +132,7 @@ fn preview_payload_bytes(draft: &StreamingMessage) -> usize {
     draft
         .blocks
         .values()
-        .map(ContentBlock::payload_bytes)
+        .map(StreamingBlock::payload_bytes)
         .fold(0, usize::saturating_add)
 }
 

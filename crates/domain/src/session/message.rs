@@ -207,15 +207,18 @@ impl MessageRole {
     }
 }
 
+pub type ContentBlock = MessageBlock<String>;
+
+/// Block shape shared by canonical messages and sparse streaming drafts.
 #[derive(Clone, Debug, PartialEq)]
-pub enum ContentBlock {
-    Text(String),
-    Thinking(String),
+pub enum MessageBlock<T> {
+    Text(T),
+    Thinking(T),
     ToolCall {
         id: String,
         name: String,
         arguments: Value,
-        argument_buffer: String,
+        argument_buffer: T,
     },
     Image {
         mime_type: Option<String>,
@@ -231,8 +234,14 @@ pub enum ContentBlock {
 impl ContentBlock {
     /// Retained payload bytes for admission and bounded pending-event accounting.
     pub fn payload_bytes(&self) -> usize {
+        self.payload_bytes_with(String::len)
+    }
+}
+
+impl<T> MessageBlock<T> {
+    pub(super) fn payload_bytes_with(&self, text_len: impl Fn(&T) -> usize) -> usize {
         match self {
-            Self::Text(text) | Self::Thinking(text) => text.len(),
+            Self::Text(text) | Self::Thinking(text) => text_len(text),
             Self::ToolCall {
                 id,
                 name,
@@ -242,12 +251,32 @@ impl ContentBlock {
                 .len()
                 .saturating_add(name.len())
                 .saturating_add(arguments.to_string().len())
-                .saturating_add(argument_buffer.len()),
+                .saturating_add(text_len(argument_buffer)),
             Self::Image { mime_type, data } => data
                 .as_ref()
                 .map_or(0, String::len)
                 .saturating_add(mime_type.as_ref().map_or(0, String::len)),
             Self::Unknown(value) => value.to_string().len(),
+        }
+    }
+
+    pub(super) fn map_text<U>(self, map: impl FnOnce(T) -> U) -> MessageBlock<U> {
+        match self {
+            Self::Text(text) => MessageBlock::Text(map(text)),
+            Self::Thinking(text) => MessageBlock::Thinking(map(text)),
+            Self::ToolCall {
+                id,
+                name,
+                arguments,
+                argument_buffer,
+            } => MessageBlock::ToolCall {
+                id,
+                name,
+                arguments,
+                argument_buffer: map(argument_buffer),
+            },
+            Self::Image { mime_type, data } => MessageBlock::Image { mime_type, data },
+            Self::Unknown(value) => MessageBlock::Unknown(value),
         }
     }
 }

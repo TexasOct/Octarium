@@ -832,7 +832,8 @@ fn settled_preview_state() -> (ConversationState, StreamEpoch) {
     state.timeline_sequences = vec![Some(7)];
     state.streaming = Some(StreamingMessage {
         message: Some(preview),
-        blocks: std::collections::BTreeMap::from([(2, ContentBlock::Text("settled".into()))]),
+        blocks: std::collections::BTreeMap::from([(2, ContentBlock::Text("settled".into()))])
+            .into(),
         ..Default::default()
     });
     state.phase = ConversationPhase::Streaming;
@@ -887,7 +888,8 @@ fn mixed_consumed_and_ongoing_native_previews_project_the_ongoing_one() {
     ongoing.observation_sequence = Some(9);
     state.suspended_streams = vec![StreamingMessage {
         message: Some(ongoing),
-        blocks: std::collections::BTreeMap::from([(0, ContentBlock::Text("ongoing".into()))]),
+        blocks: std::collections::BTreeMap::from([(0, ContentBlock::Text("ongoing".into()))])
+            .into(),
         ..Default::default()
     }];
     let mut presentation = Presentation::default();
@@ -914,7 +916,7 @@ fn unsequenced_native_preview_without_a_producer_stays_visible() {
     let mut state = ConversationState::default();
     state.streaming = Some(StreamingMessage {
         message: Some(legacy),
-        blocks: std::collections::BTreeMap::from([(0, ContentBlock::Text("legacy".into()))]),
+        blocks: std::collections::BTreeMap::from([(0, ContentBlock::Text("legacy".into()))]).into(),
         ..Default::default()
     });
     state.phase = ConversationPhase::Streaming;

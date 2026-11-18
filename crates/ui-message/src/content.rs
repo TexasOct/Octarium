@@ -98,8 +98,8 @@ impl Content {
             image: None,
         }
     }
-    pub(crate) fn text(text: impl Into<String>) -> Self {
-        Self::new(ContentKind::Text, SharedString::from(text.into()))
+    pub(crate) fn text(text: impl Into<SharedString>) -> Self {
+        Self::new(ContentKind::Text, text.into())
     }
     /// Adapter-designated fenced input: render only the code, retain the exact
     /// fenced source for section Copy and source revalidation.
@@ -205,12 +205,9 @@ impl Content {
         } else if serde_json::from_str::<Value>(buffer).is_ok_and(|parsed| &parsed == value) {
             // The parsed value proves completeness, not identical source spelling.
             // Keep original whitespace/number/escape lexemes for selection/Copy.
-            Self::new(ContentKind::Json, SharedString::from(buffer.to_owned()))
+            Self::new(ContentKind::Json, SharedString::from(buffer))
         } else {
-            Self::new(
-                ContentKind::IncompleteJson,
-                SharedString::from(buffer.to_owned()),
-            )
+            Self::new(ContentKind::IncompleteJson, SharedString::from(buffer))
         }
     }
     pub(crate) fn blocks(blocks: &[ContentBlock], terminal: bool) -> Vec<Self> {

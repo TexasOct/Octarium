@@ -8,6 +8,7 @@ use std::{
 
 use octarium_domain::session::{
     activity::{ActivityTiming, ObservedToolTiming},
+    projection::StreamingBlock,
     provenance::BlockIdentity,
     tool::{ToolCategory, ToolPresentation},
 };
@@ -467,6 +468,9 @@ fn equivalent(a: &TimelineItem, b: &TimelineItem) -> bool {
     }
 }
 fn fingerprint(item: &TimelineItem) -> u64 {
+    #[cfg(test)]
+    tests::FINGERPRINT_CALLS.with(|calls| calls.set(calls.get() + 1));
+
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     // Stream Debug directly into the hasher: constructing a String here used
     // to duplicate entire tool payloads (including base64) just to match rows.
@@ -708,7 +712,7 @@ impl Presentation {
                     } else {
                         tool_summary::bounded(text)
                     },
-                    vec![Content::text(text.clone())],
+                    vec![Content::text(text.as_str())],
                     SectionKind::Detail,
                     true,
                 ),
@@ -1485,27 +1489,36 @@ impl Presentation {
             suffix += 1;
         }
         let mut candidates: HashMap<u64, Vec<usize>> = HashMap::new();
-        for (i, item) in old.iter().enumerate().take(old.len() - suffix).skip(prefix) {
-            candidates
-                .entry(fingerprint(&item.value))
-                .or_default()
-                .push(i);
-        }
         let mut new_counts: HashMap<u64, usize> = HashMap::new();
-        for item in &timeline[prefix..timeline.len() - suffix] {
-            *new_counts.entry(fingerprint(item)).or_default() += 1;
+        let old_middle = &old[prefix..old.len() - suffix];
+        let new_middle = &timeline[prefix..timeline.len() - suffix];
+        let mut new_fingerprints = Vec::new();
+        if !old_middle.is_empty() && !new_middle.is_empty() {
+            for (offset, item) in old_middle.iter().enumerate() {
+                candidates
+                    .entry(fingerprint(&item.value))
+                    .or_default()
+                    .push(prefix + offset);
+            }
+            new_fingerprints.reserve(new_middle.len());
+            for item in new_middle {
+                let hash = fingerprint(item);
+                new_fingerprints.push(hash);
+                *new_counts.entry(hash).or_default() += 1;
+            }
         }
         for (index, item) in timeline.iter().enumerate() {
             let matching = if index < prefix {
                 Some(index)
             } else if index >= timeline.len() - suffix {
                 Some(old.len() - (timeline.len() - index))
-            } else {
-                let hash = fingerprint(item);
+            } else if let Some(hash) = new_fingerprints.get(index - prefix) {
                 candidates
-                    .get(&hash)
-                    .filter(|v| v.len() == 1 && new_counts.get(&hash) == Some(&1))
+                    .get(hash)
+                    .filter(|v| v.len() == 1 && new_counts.get(hash) == Some(&1))
                     .and_then(|v| equivalent(&old[v[0]].value, item).then_some(v[0]))
+            } else {
+                None
             };
             let mut atoms = if let Some(matching) = matching {
                 old[matching].atoms.clone()
@@ -1895,13 +1908,21 @@ impl Presentation {
             {
                 let mut message = if let Some(notice) = notice {
                     let mut message = notice.clone();
-                    message.blocks = stream.blocks.values().cloned().collect();
+                    message.blocks = stream
+                        .blocks
+                        .values()
+                        .map(StreamingBlock::to_content_block)
+                        .collect();
                     message
                 } else {
                     let active = semantics.unwrap();
                     let mut message = NormalizedMessage::new(
                         role.clone(),
-                        stream.blocks.values().cloned().collect(),
+                        stream
+                            .blocks
+                            .values()
+                            .map(StreamingBlock::to_content_block)
+                            .collect(),
                         serde_json::Value::Null,
                     );
                     message.tool_call_id = active.tool_call_id.clone();
@@ -1955,7 +1976,8 @@ impl Presentation {
                 self.stream_revision = Some(revision.stream.retain());
                 return;
             }
-            for (position, block) in &stream.blocks {
+            for (position, live_block) in stream.blocks.iter() {
+                let block = &live_block.to_content_block();
                 let mut atom = self.block(
                     block,
                     &role,
@@ -1990,7 +2012,7 @@ impl Presentation {
                     atom.operation = Operation::Boundary;
                 }
                 let unique = match &atom.identity {
-                    BlockIdentity::Tool(id) => !id.trim().is_empty() && self.call_counts.get(id).copied().unwrap_or_default() == 0 && self.result_counts.get(id).copied().unwrap_or_default() <= 1 && stream.blocks.values().filter(|b| matches!(b, ContentBlock::ToolCall { id: other, .. } if other == id)).count() == 1,
+                    BlockIdentity::Tool(id) => !id.trim().is_empty() && self.call_counts.get(id).copied().unwrap_or_default() == 0 && self.result_counts.get(id).copied().unwrap_or_default() <= 1 && stream.blocks.values().filter(|b| matches!(b, StreamingBlock::ToolCall { id: other, .. } if other == id)).count() == 1,
                     _ => true,
                 };
                 if epoch.is_some()
@@ -2250,16 +2272,20 @@ impl Presentation {
             .filter(|_| !conversation.streaming_hidden)
             .into_iter()
             .flat_map(|stream| stream.blocks.values())
-            .chain(
-                self.live
-                    .iter()
-                    .flat_map(|(live, _)| live.message.blocks.iter()),
-            )
             .filter_map(|block| match block {
-                ContentBlock::ToolCall { id, .. } => Some(id.clone()),
+                StreamingBlock::ToolCall { id, .. } => Some(id.clone()),
                 _ => None,
             })
             .collect();
+        stream_call_ids.extend(
+            self.live
+                .iter()
+                .flat_map(|(live, _)| &live.message.blocks)
+                .filter_map(|block| match block {
+                    ContentBlock::ToolCall { id, .. } => Some(id.clone()),
+                    _ => None,
+                }),
+        );
         let mut activity_call_ids: Vec<_> = self
             .activity_calls
             .keys()
@@ -2854,7 +2880,9 @@ impl Presentation {
                         .iter()
                         .filter(|(position, _)| **position > source.block_index)
                         .filter_map(|(_, block)| match block {
-                            ContentBlock::ToolCall { id, .. } => stream.tool_presentations.get(id),
+                            StreamingBlock::ToolCall { id, .. } => {
+                                stream.tool_presentations.get(id)
+                            }
                             _ => None,
                         })
                         .flat_map(|facts| facts.execution_sources.iter().cloned()),

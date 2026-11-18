@@ -19,7 +19,8 @@ fn anonymous_result_uses_earliest_contributing_sequence_not_last_block() {
         draft.blocks = BTreeMap::from([
             (2, ContentBlock::Text("early output".into())),
             (8, ContentBlock::Text("later output".into())),
-        ]);
+        ])
+        .into();
         state.apply(SessionEvent::ToolStart {
             tool_call_id: "independent".into(),
             tool_name: "read".into(),

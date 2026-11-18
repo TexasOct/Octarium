@@ -28,7 +28,7 @@ fn native_stream_switch_and_completion_keep_only_exact_producer_keys() {
     let mut keys = vec![];
     for (sequence, owner) in [&a, &b, &a].into_iter().enumerate() {
         let stream = StreamingMessage {
-            blocks: BTreeMap::from([(0, ContentBlock::Thinking("same".into()))]),
+            blocks: BTreeMap::from([(0, ContentBlock::Thinking("same".into()))]).into(),
             ..Default::default()
         };
         let mut input = read(&[], &activities);
@@ -72,7 +72,8 @@ fn stream_only_producer_eviction_also_releases_derived_keys_and_bodies() {
             blocks: BTreeMap::from([(
                 0,
                 ContentBlock::Text("before <think>reason</think> after".into()),
-            )]),
+            )])
+            .into(),
             ..Default::default()
         };
         let mut input = read(&[], &activities);
@@ -98,7 +99,7 @@ fn conflicting_producer_cannot_inherit_keys_from_an_equal_epoch_handoff() {
     let activities = BTreeMap::new();
     let owner = epoch("a", 1);
     let stream = StreamingMessage {
-        blocks: BTreeMap::from([(0, ContentBlock::Thinking("same".into()))]),
+        blocks: BTreeMap::from([(0, ContentBlock::Thinking("same".into()))]).into(),
         ..Default::default()
     };
     let mut p = Presentation::default();
@@ -256,7 +257,7 @@ fn native_child_change_cannot_reuse_equal_producer_or_epoch() {
     let activities = BTreeMap::new();
     let owner = epoch("same", 1);
     let stream = StreamingMessage {
-        blocks: BTreeMap::from([(0, ContentBlock::Thinking("same".into()))]),
+        blocks: BTreeMap::from([(0, ContentBlock::Thinking("same".into()))]).into(),
         ..Default::default()
     };
     let mut p = Presentation::default();

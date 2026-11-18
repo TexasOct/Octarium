@@ -308,7 +308,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
             "octarium-ui-theme",
             &["nsh-base", "nsh-core", "octarium-domain"],
         ),
-        ("octarium-domain", &["serde", "serde_json"]),
+        // Ropey shares immutable UTF-8 prefixes across published stream drafts.
+        ("octarium-domain", &["ropey", "serde", "serde_json"]),
         // `nsh-base` only adapts the editor highlighter; `octarium-sync`
         // supplies neutral lock-poison recovery for accepted registry snapshots.
         (
@@ -347,6 +348,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "nsh-core",
                 "nsh-platform-macos",
                 "objc2",
+                "octarium-ui-text",
                 "octarium-ui-theme",
                 "serde",
                 "serde_json",

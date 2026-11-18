@@ -124,9 +124,9 @@ impl ConversationState {
                 .blocks
                 .values()
                 .map(|block| match block {
-                    ContentBlock::Text(text) | ContentBlock::Thinking(text) => text.len(),
-                    ContentBlock::Image { data, .. } => data.as_ref().map_or(0, String::len),
-                    ContentBlock::ToolCall {
+                    StreamingBlock::Text(text) | StreamingBlock::Thinking(text) => text.len(),
+                    StreamingBlock::Image { data, .. } => data.as_ref().map_or(0, String::len),
+                    StreamingBlock::ToolCall {
                         arguments,
                         argument_buffer,
                         ..
@@ -134,7 +134,7 @@ impl ConversationState {
                         .to_string()
                         .len()
                         .saturating_add(argument_buffer.len()),
-                    ContentBlock::Unknown(value) => value.to_string().len(),
+                    StreamingBlock::Unknown(value) => value.to_string().len(),
                 })
                 .sum::<usize>()
         };

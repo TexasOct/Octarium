@@ -60,6 +60,39 @@ impl PreviewPressureReason {
     }
 }
 
+/// Exact receipt facts of the one runtime poll batch a queued preview arrived
+/// in. `HistorySource` is a receipt fence here: a queued preview belongs to the
+/// source that produced its batch, not to a source adopted afterwards.
+#[derive(Clone, Debug)]
+pub(in crate::backend) struct PreviewReceiptScope {
+    generation: u64,
+    owner: RetainedOwner,
+    source: HistorySource,
+}
+
+impl PreviewReceiptScope {
+    /// Captures the receipt of one attached retained resource.
+    pub(in crate::backend) fn capture(resource: &SessionResource) -> Option<Self> {
+        Some(Self {
+            generation: resource.runtime_generation()?,
+            owner: resource.retained_owner(),
+            source: resource.history_source(),
+        })
+    }
+
+    pub(in crate::backend) fn matches(&self, resource: &SessionResource) -> bool {
+        resource.runtime_generation() == Some(self.generation)
+            && self.owner.same_owner(&resource.retained_owner())
+            && self.source.same_source(&resource.history_source())
+    }
+
+    /// Moves only this receipt's source onto the source a validated same-file
+    /// projection just adopted. Generation and owner stay exact.
+    pub(in crate::backend) fn refine(&mut self, source: HistorySource) {
+        self.source = source;
+    }
+}
+
 /// The one blocked FIFO head. Cheap identity/metadata only; never a body,
 /// delta, raw source entry or event copy.
 #[derive(Debug)]
@@ -74,18 +107,28 @@ pub(in crate::backend) struct PreviewPressure {
     resource_generation: Option<u64>,
     open: bool,
     workspace_prepared: bool,
-    pub(in crate::backend) required: PreviewUsage,
+    /// Measured demand, absent when the receipt fence refused this head before
+    /// any preview was measured. Such a warning omits both usage fields instead
+    /// of reporting a fabricated zero demand.
+    pub(in crate::backend) required: Option<PreviewUsage>,
     reason: PreviewPressureReason,
     announced: Option<PreviewPressureReason>,
 }
 
 impl PreviewPressure {
+    /// Captures the exact head. A measured demand starts as budget pressure; a
+    /// head refused by the receipt fence has no measurement and starts as a
+    /// source change, sticky for this exact head.
     pub(in crate::backend) fn capture(
         event: &RuntimeEvent,
         resource: &SessionResource,
-        required: PreviewUsage,
+        required: Option<PreviewUsage>,
     ) -> Self {
         let revision = resource.transcript_revision();
+        let reason = match required {
+            Some(_) => PreviewPressureReason::Budget,
+            None => PreviewPressureReason::SourceChanged,
+        };
         Self {
             session_id: event.session_id.clone(),
             generation: event.generation,
@@ -98,7 +141,7 @@ impl PreviewPressure {
             open: matches!(resource.close_phase(), ClosePhase::Open),
             workspace_prepared: resource.workspace_switch_prepared(),
             required,
-            reason: PreviewPressureReason::Budget,
+            reason,
             announced: None,
         }
     }
@@ -146,7 +189,7 @@ impl PreviewPressure {
         self.resource_generation = resource.runtime_generation();
         self.open = matches!(resource.close_phase(), ClosePhase::Open);
         self.workspace_prepared = resource.workspace_switch_prepared();
-        self.required = required;
+        self.required = Some(required);
     }
 
     /// Returns true only for a new head/reason transition, so repeated pumps do
@@ -170,9 +213,11 @@ impl PreviewPressure {
         let budget = PreviewBudget::default();
         logger.emit(&ADMISSION_BLOCKED, &context, |fields| {
             fields.label("reason", self.reason.label());
-            fields.unsigned("required_previews", self.required.previews as u64);
+            if let Some(required) = self.required {
+                fields.unsigned("required_previews", required.previews as u64);
+                fields.unsigned("required_payload_bytes", required.payload_bytes as u64);
+            }
             fields.unsigned("budget_previews", budget.max_previews as u64);
-            fields.unsigned("required_payload_bytes", self.required.payload_bytes as u64);
             fields.unsigned("budget_payload_bytes", budget.max_payload_bytes as u64);
             fields.unsigned("queued_events", queued_events as u64);
         });

@@ -22,7 +22,7 @@ Pi/runtime events
 | 中断预览 | 切换消息时，已有正文的匿名预览保留为非流式 Interrupted；有 observation sequence 时使用呈现局部 key | 不是 native／producer 身份或完整 custody；legacy reducer 的 128 条／8 MiB 淘汰仍在，生产增长事件现由副作用前预检阻止越界，B5 未关闭 |
 | canonical 补读 | Applied `MessageEnd` 进入原有单读＋合并位；空结果保留 ended body；settled 不触发读或重置 idle 权威 | 最后一次空读之后没有新事件时不保证追上迟到持久化；未加入定时重试 |
 | source 身份 | `HistorySource` 在 native/file 实际变化或有效 observation 替换时轮换；accepted／deferred history 绑定发送前的 lease、retained owner 和 source，完成前消费精确 request scope | 不是 producer/native handoff 或 durable custody；source 失效时拒绝旧回执，不自动发起替代读取 |
-| preview admission | 共享只读预检、opt-in `try_apply`、资源层 `try_route_runtime_event` 及 borrowed `check_runtime_event_admission` 已合入；生产 worker 在任何路由副作用前调用 `try_take_event`，拒绝的原 envelope 及全部后缀留在 FIFO，不再经 barrier／超限强制走 legacy。仅保存一个 metadata-only pressure record，同源 revision 变化后重检，owner／source ABA 保持 fail-closed；真实 pump 的 count／byte sole-body 回归和 WARN／INFO 隐私测试通过 | 主线 sessions＋service 766／766；这不是完整背压：此前已 poll 的 batch 无字节／RSS 上限，阻塞队首之后的响应无法推进，source fence 仅覆盖受阻 head 而非所有 suffix，canonical 释放及 B5 仍开放 |
+| preview admission | 共享只读预检、opt-in `try_apply`、资源层 `try_route_runtime_event` 及 borrowed `check_runtime_event_admission` 已合入；生产 worker 在任何路由副作用前调用 `try_take_event`，拒绝的原 envelope 及全部后缀留在 FIFO，不再经 barrier／超限强制走 legacy。仅保存一个 metadata-only pressure record，同源 revision 变化后重检，owner／source ABA 保持 fail-closed；真实 pump 的 count／byte sole-body 回归和 WARN／INFO 隐私测试通过 | 主线 sessions＋service 766／766；接收时的 source fence 已覆盖同批 head 与 suffix，但不证明 adapter 逐条 native 来源。生产仍走旧 poll；阻塞队首之后的响应、全流程内存上限、canonical 释放及 B5 仍开放 |
 | Pi 接收额度 | raw `poll_bounded`、可选中立 `BoundedPoll` 及显式 `BoundedPollBatch` 已合入；过期记录消耗额度，工具事件对整体交付；Directory 全局额度及 Boxed／Reserved 转发保留 conservative drained 证明 | partial-empty 不能证明排空；drained 只是本轮源队列观察，不是 producer join／consumer custody／commit。sessions 默认关闭的有界调度已合入，维护轮次及异步 readiness 均有回归；生产未启用 bounded poll，原 FIFO 留存也不建立字节或端到端背压 |
 | service 发布 | 仍以 `SessionSnapshot` 为权威 | 消除 token 更新中不必要的历史扫描；未提交 payload 的可证明回收 |
 | 字段补丁 | `WireConversationPatch` 已合入；schema 后续已到 19 | 专用 stream delta、缺口恢复与端到端等价证明 |
@@ -32,6 +32,11 @@ Pi/runtime events
 
 首次审计与各批次实际命令、失败及限制见 [records.md](records.md)。旧审计数字
 不是当前性能保证；不得把 Arc 重用计作已消除全量计算。
+
+批次接收处的来源围栏已覆盖 head 和 suffix。当前分别验证接收预算与 canonical 交接。
+服务回归已证明：仅有匹配的历史回执不会释放 current／suspended 草稿，也不减少计费。
+控制回执按实际投递路径验收，物理停止回执单独取证。生产有界拉取的启用与
+`StreamDelta` 的前置条件见 [P1 执行顺序](implement.md#p1-执行顺序)。
 
 ## 2. 流式状态与身份不变量
 

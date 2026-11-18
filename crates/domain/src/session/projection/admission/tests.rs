@@ -6,7 +6,7 @@ use crate::session::{
     conversation::{ConversationPhase, TimelineItem},
     event::SessionEvent,
     message::{ContentBlock, MessageDelta, MessageRole, MessageVisibility, NormalizedMessage},
-    projection::{ConversationSnapshot, ConversationState},
+    projection::{ConversationSnapshot, ConversationState, StreamingBlock},
 };
 
 const GENEROUS: PreviewBudget = PreviewBudget {
@@ -92,8 +92,8 @@ fn count_budget_rejects_third_start_atomically_and_retry_applies_once() {
     let first = &state.suspended_streams[0];
     assert_eq!(producer(first), Some("a"));
     assert_eq!(first.blocks.len(), 2);
-    assert!(matches!(first.blocks.get(&0), Some(ContentBlock::Text(text)) if text == "body-a"));
-    assert!(matches!(first.blocks.get(&3), Some(ContentBlock::Text(text)) if text == "sparse-a"));
+    assert!(matches!(first.blocks.get(&0), Some(StreamingBlock::Text(text)) if text == "body-a"));
+    assert!(matches!(first.blocks.get(&3), Some(StreamingBlock::Text(text)) if text == "sparse-a"));
     let first_sequences = first.message.as_ref().unwrap().block_sequences.clone();
     assert_eq!(first_sequences.len(), 2);
 
@@ -252,8 +252,8 @@ fn batch_admission_is_atomic_and_retries_every_child_once() {
     };
     state.try_apply(event.clone(), retry).unwrap();
     let draft = state.streaming.as_ref().unwrap();
-    assert!(matches!(draft.blocks.get(&0), Some(ContentBlock::Text(text)) if text == "fit"));
-    assert!(matches!(draft.blocks.get(&1), Some(ContentBlock::Thinking(text)) if text == "over"));
+    assert!(matches!(draft.blocks.get(&0), Some(StreamingBlock::Text(text)) if text == "fit"));
+    assert!(matches!(draft.blocks.get(&1), Some(StreamingBlock::Thinking(text)) if text == "over"));
 
     let duplicate = PreviewBudget {
         max_previews: 1,
@@ -261,9 +261,9 @@ fn batch_admission_is_atomic_and_retries_every_child_once() {
     };
     state.try_apply(event, duplicate).unwrap();
     let draft = state.streaming.as_ref().unwrap();
-    assert!(matches!(draft.blocks.get(&0), Some(ContentBlock::Text(text)) if text == "fitfit"));
+    assert!(matches!(draft.blocks.get(&0), Some(StreamingBlock::Text(text)) if text == "fitfit"));
     assert!(
-        matches!(draft.blocks.get(&1), Some(ContentBlock::Thinking(text)) if text == "overover"),
+        matches!(draft.blocks.get(&1), Some(StreamingBlock::Thinking(text)) if text == "overover"),
         "unsequenced duplicate chunks still append twice"
     );
 }
@@ -350,9 +350,9 @@ fn identified_resume_preserves_sparse_blocks_and_anonymous_previews_stay_distinc
     assert_eq!(
         resumed.blocks,
         [
-            (0, ContentBlock::Text("a-body".into())),
-            (1, ContentBlock::Thinking("a-thought".into())),
-            (3, ContentBlock::Text("a-tail".into())),
+            (0, StreamingBlock::Text("a-body".into())),
+            (1, StreamingBlock::Thinking("a-thought".into())),
+            (3, StreamingBlock::Text("a-tail".into())),
         ]
         .into_iter()
         .collect()
@@ -406,7 +406,7 @@ fn identified_resume_preserves_sparse_blocks_and_anonymous_previews_stay_distinc
     assert_eq!(current_metadata.source_entry_id, None);
     assert!(matches!(
         anonymous.streaming.as_ref().unwrap().blocks.get(&0),
-        Some(ContentBlock::Text(text)) if text == "same"
+        Some(StreamingBlock::Text(text)) if text == "same"
     ));
 }
 
@@ -463,7 +463,7 @@ fn message_end_releases_the_current_preview_without_reclassifying_commit() {
     );
     assert!(matches!(
         state.suspended_streams[0].blocks.get(&0),
-        Some(ContentBlock::Text(text)) if text == "a-body"
+        Some(StreamingBlock::Text(text)) if text == "a-body"
     ));
     assert_eq!(state.phase, ConversationPhase::Streaming);
     assert!(matches!(

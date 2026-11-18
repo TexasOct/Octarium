@@ -1,7 +1,7 @@
 //! Transient transcript revisions and verified stream-to-history correspondence.
 use std::collections::BTreeMap;
 
-use super::message::{ContentBlock, MessageRole};
+use super::message::{MessageBlock, MessageRole};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockIdentity {
@@ -12,13 +12,13 @@ pub enum BlockIdentity {
     Unknown,
 }
 impl BlockIdentity {
-    pub fn of(block: &ContentBlock) -> Self {
+    pub fn of<T>(block: &MessageBlock<T>) -> Self {
         match block {
-            ContentBlock::Text(_) => Self::Text,
-            ContentBlock::Thinking(_) => Self::Thinking,
-            ContentBlock::ToolCall { id, .. } => Self::Tool(id.clone()),
-            ContentBlock::Image { .. } => Self::Image,
-            ContentBlock::Unknown(_) => Self::Unknown,
+            MessageBlock::Text(_) => Self::Text,
+            MessageBlock::Thinking(_) => Self::Thinking,
+            MessageBlock::ToolCall { id, .. } => Self::Tool(id.clone()),
+            MessageBlock::Image { .. } => Self::Image,
+            MessageBlock::Unknown(_) => Self::Unknown,
         }
     }
 }

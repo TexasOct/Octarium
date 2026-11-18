@@ -8,6 +8,7 @@ use octarium_agent_protocol::{
 
 use super::*;
 
+mod canonical_retention;
 mod first_input;
 
 fn deliver_neutral(h: &mut Harness, events: Vec<AgentEnvelope>) {

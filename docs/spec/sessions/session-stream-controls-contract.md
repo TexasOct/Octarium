@@ -286,10 +286,14 @@ changes, reinstall retained renderer inputs and invalidate inner/outer measureme
 on height-only resize. These current fixed ceiling values do not establish full
 application zoom acceptance. Wheel input scrolls the innermost eligible
 region and hands off to its parent at an edge. Hide scrollbar chrome while
-preserving scrolling and independent offsets across collapse/reopen and appended actions. Original rows'
-their payload disclosures, shared documents, exact source bytes, Copy and file
-actions remain owned by the original rows. Closing the outer chain does not clear
-child disclosure. User expansion preserves the outer reading position, including
+preserving scrolling and independent offsets across collapse/reopen and appended actions.
+Original rows own their payload disclosures, shared documents, exact source bytes,
+Copy and file actions. Closing the outer chain does not clear
+child disclosure. A recognized Node.js unhandled-error report split over consecutive
+diagnostic records is one native disclosure with the exception in its header and
+one literal, copyable stack trace. Keep the first record's disclosure identity, map
+all contributing source records to this child, and leave counts and history
+unchanged. User expansion preserves the outer reading position, including
 when the header was at the live edge; Jump latest addresses the outer stream.
 
 Scroller indexes and geometry revisions address visible rows. Canonical source

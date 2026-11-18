@@ -29,7 +29,7 @@ struct StreamReplyProps {
 fn StreamReply(props: StreamReplyProps, _: Scope<NoEvent>) -> impl IntoElement {
     let activities = BTreeMap::new();
     let stream = StreamingMessage {
-        blocks: BTreeMap::from([(0, ContentBlock::Text(props.source.clone()))]),
+        blocks: BTreeMap::from([(0, ContentBlock::Text(props.source.clone()))]).into(),
         ..Default::default()
     };
     let timeline = [crate::domain::TimelineItem::HistoryMessage(
@@ -109,7 +109,7 @@ fn cumulative_stream_markdown_has_one_reply_copy_with_exact_source_at_every_stag
     {
         source.push_str(delta);
         let stream = StreamingMessage {
-            blocks: BTreeMap::from([(0, ContentBlock::Text(source.clone()))]),
+            blocks: BTreeMap::from([(0, ContentBlock::Text(source.clone()))]).into(),
             ..Default::default()
         };
         let input = TranscriptRead::new(

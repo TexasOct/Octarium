@@ -98,7 +98,7 @@ fn cumulative_stream_fences_remain_markdown_through_canonical_history() {
             {
                 text.push_str(&delta);
                 let stream = StreamingMessage {
-                    blocks: BTreeMap::from([(4, ContentBlock::Text(text.clone()))]),
+                    blocks: BTreeMap::from([(4, ContentBlock::Text(text.clone()))]).into(),
                     ..Default::default()
                 };
                 let live = [LiveMessage::new(

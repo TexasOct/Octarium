@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::StreamingMessage;
+use super::{StreamingBlock, StreamingMessage, StreamingText};
 use crate::session::message::{ContentBlock, MessageDelta};
 
 impl StreamingMessage {
@@ -58,10 +58,11 @@ impl StreamingMessage {
                 Vec::new()
             }
             MessageDelta::ToolArguments { index, delta } => {
-                if let Some(ContentBlock::ToolCall {
+                if let Some(StreamingBlock::ToolCall {
                     argument_buffer, ..
-                }) = self.blocks.get_mut(&index)
-                {
+                }) = self.blocks.edit_if(index, |block| {
+                    !delta.is_empty() && matches!(block, StreamingBlock::ToolCall { .. })
+                }) {
                     argument_buffer.push_str(&delta);
                 }
                 Vec::new()
@@ -90,16 +91,21 @@ impl StreamingMessage {
     }
 
     fn append_text(&mut self, index: usize, delta: &str, thinking: bool) {
-        let block = self.blocks.entry(index).or_insert_with(|| {
-            if thinking {
-                ContentBlock::Thinking(String::new())
+        if let Some(StreamingBlock::Text(text) | StreamingBlock::Thinking(text)) =
+            self.blocks.edit_if(index, |block| {
+                !delta.is_empty()
+                    && matches!(block, StreamingBlock::Text(_) | StreamingBlock::Thinking(_))
+            })
+        {
+            text.push_str(delta);
+        } else if !self.blocks.contains_key(&index) {
+            let text = StreamingText::from(delta);
+            let block = if thinking {
+                StreamingBlock::Thinking(text)
             } else {
-                ContentBlock::Text(String::new())
-            }
-        });
-        match block {
-            ContentBlock::Text(text) | ContentBlock::Thinking(text) => text.push_str(delta),
-            _ => {}
+                StreamingBlock::Text(text)
+            };
+            self.blocks.insert_streaming(index, block);
         }
     }
 }

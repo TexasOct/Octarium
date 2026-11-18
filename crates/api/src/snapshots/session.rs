@@ -170,17 +170,23 @@ impl SessionSnapshot {
             .skip(start)
             .copied()
             .collect();
-        let mut transcript = self.transcript.clone();
-        transcript.completed = transcript
-            .completed
-            .iter()
-            .filter(|handoff| handoff.timeline_index >= start)
-            .map(|handoff| {
-                let mut retained = handoff.clone();
-                retained.timeline_index -= start;
-                retained
-            })
-            .collect();
+        let transcript = octarium_domain::session::provenance::TranscriptSnapshot {
+            sources: self.transcript.sources,
+            stream: self.transcript.stream,
+            active: self.transcript.active.clone(),
+            retained: self.transcript.retained.clone(),
+            completed: self
+                .transcript
+                .completed
+                .iter()
+                .filter(|handoff| handoff.timeline_index >= start)
+                .map(|handoff| {
+                    let mut retained = handoff.clone();
+                    retained.timeline_index -= start;
+                    retained
+                })
+                .collect(),
+        };
         // Metadata for retained entries only; native append-order pages remain separate.
         let ids: std::collections::HashSet<_> = body
             .timeline
@@ -208,6 +214,22 @@ impl SessionSnapshot {
             .collect();
         // Completed activities stay only while referenced by the retained suffix;
         // their outputs are not byte-truncated. Live work stays observable.
+        let mut tool_ids = std::collections::HashSet::new();
+        for item in &body.timeline {
+            if let octarium_domain::TimelineItem::Message(message)
+            | octarium_domain::TimelineItem::HistoryMessage(message) = item
+            {
+                tool_ids.extend(message.tool_call_id.as_deref());
+                for block in &message.blocks {
+                    if let octarium_domain::session::message::ContentBlock::ToolCall {
+                        id, ..
+                    } = block
+                    {
+                        tool_ids.insert(id.as_str());
+                    }
+                }
+            }
+        }
         for (id, activity) in &source.activities {
             let live = matches!(
                 activity.state,
@@ -215,17 +237,7 @@ impl SessionSnapshot {
                     | octarium_domain::session::activity::ActivityState::Running
                     | octarium_domain::session::activity::ActivityState::WaitingForInput
             );
-            let referenced = body.timeline.iter().any(|item| match item {
-                octarium_domain::TimelineItem::Message(message)
-                | octarium_domain::TimelineItem::HistoryMessage(message) => {
-                    message.tool_call_id.as_ref() == Some(id)
-                        || message.blocks.iter().any(|block| {
-                            matches!(block, octarium_domain::session::message::ContentBlock::ToolCall { id: call, .. } if call == id)
-                        })
-                }
-                _ => false,
-            });
-            if !live && !referenced {
+            if !live && !tool_ids.contains(id.as_str()) {
                 continue;
             }
             body.activities.insert(id.clone(), activity.clone());
@@ -241,14 +253,32 @@ impl SessionSnapshot {
             .len()
             .saturating_sub(body.history_entries.len())
             .saturating_add(source.hidden_history_entries.len());
+        // Do not use `..self.clone()`: that also clones the full conversation
+        // and transcript only to discard them after constructing this window.
         Self {
+            key: self.key.clone(),
+            summary: self.summary.clone(),
+            opening: self.opening.clone(),
+            generation: self.generation,
+            input_capabilities: self.input_capabilities,
+            permissions: self.permissions.clone(),
+            permission_timeout: self.permission_timeout.clone(),
+            commands: self.commands.clone(),
+            transition_prepared: self.transition_prepared,
+            extension_request_version: self.extension_request_version,
+            editor_text: self.editor_text.clone(),
+            revision: self.revision,
             conversation: body,
             transcript,
             reading_window: Some(ReadingWindow {
                 timeline_start: start as u64,
                 omitted_entries: omitted as u64,
             }),
-            ..self.clone()
+            read_state: self.read_state.clone(),
+            settings: self.settings.clone(),
+            runtime: self.runtime.clone(),
+            queue: self.queue.clone(),
+            queue_state: self.queue_state,
         }
     }
 }

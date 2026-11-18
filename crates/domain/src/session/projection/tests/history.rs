@@ -202,8 +202,8 @@ fn switched_anonymous_preview_keeps_blocks_as_interrupted_display_evidence() {
     let old = &state.suspended_streams[0];
     assert!(old.closed);
     assert_eq!(old.state, Some(ActivityState::Interrupted));
-    assert!(matches!(old.blocks.get(&0), Some(ContentBlock::Text(text)) if text == "first"));
-    assert!(matches!(old.blocks.get(&3), Some(ContentBlock::Thinking(text)) if text == "tail"));
+    assert!(matches!(old.blocks.get(&0), Some(StreamingBlock::Text(text)) if text == "first"));
+    assert!(matches!(old.blocks.get(&3), Some(StreamingBlock::Thinking(text)) if text == "tail"));
     let metadata = old.message.as_ref().unwrap();
     assert!(metadata.producer_message_id.is_none());
     assert_eq!(metadata.observation_sequence, Some(first));
@@ -276,7 +276,7 @@ fn whitespace_producer_stays_anonymous_and_never_resumes() {
     let current = state.streaming.as_ref().unwrap();
     assert!(!current.closed);
     assert_eq!(current.blocks.len(), 1);
-    assert!(matches!(current.blocks.get(&0), Some(ContentBlock::Text(text)) if text == "first"));
+    assert!(matches!(current.blocks.get(&0), Some(StreamingBlock::Text(text)) if text == "first"));
     assert!(
         current
             .message
@@ -318,7 +318,7 @@ fn adopted_snapshot_and_full_history_keep_switched_anonymous_preview() {
         old.message.as_ref().unwrap().observation_sequence,
         Some(first)
     );
-    assert!(matches!(old.blocks.get(&0), Some(ContentBlock::Text(text)) if text == "first"));
+    assert!(matches!(old.blocks.get(&0), Some(StreamingBlock::Text(text)) if text == "first"));
 }
 
 #[test]
@@ -414,7 +414,7 @@ fn metadata_only_resume_preserves_sparse_source_but_retirement_prevents_reuse() 
     });
     state.apply(SessionEvent::MessageStart { message: a.clone() });
     let draft = state.streaming.as_ref().unwrap();
-    assert!(matches!(&draft.blocks[&7], ContentBlock::Thinking(text) if text == "partial"));
+    assert!(matches!(&draft.blocks[&7], StreamingBlock::Thinking(text) if text == "partial"));
     assert_eq!(
         draft.message.as_ref().unwrap().block_sequences[&7],
         position
@@ -439,7 +439,7 @@ fn metadata_only_resume_preserves_sparse_source_but_retirement_prevents_reuse() 
             > position
     );
     assert!(state.suspended_streams.iter().all(|draft| draft.closed));
-    assert!(state.suspended_streams.iter().any(|draft| matches!(draft.blocks.get(&7), Some(ContentBlock::Thinking(text)) if text == "partial")));
+    assert!(state.suspended_streams.iter().any(|draft| matches!(draft.blocks.get(&7), Some(StreamingBlock::Thinking(text)) if text == "partial")));
 }
 
 #[test]

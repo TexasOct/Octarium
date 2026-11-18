@@ -27,9 +27,11 @@ mod canonical_branch;
 mod compaction;
 mod order;
 mod read;
+mod stream_blocks;
 mod streaming;
 
 pub use admission::{PreviewAdmissionError, PreviewBudget, PreviewUsage};
+pub use stream_blocks::{StreamingBlock, StreamingBlocks, StreamingText};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StreamingMessage {
@@ -38,7 +40,7 @@ pub struct StreamingMessage {
     /// Retained partial evidence after confirmed loss of runtime authority.
     pub closed: bool,
     pub state: Option<ActivityState>,
-    pub blocks: BTreeMap<usize, ContentBlock>,
+    pub blocks: StreamingBlocks,
     pub tool_presentations: BTreeMap<String, super::tool::ToolPresentation>,
     pub result_presentation: Option<super::tool::ToolPresentation>,
 }
@@ -418,6 +420,10 @@ impl ConversationState {
         // Append observations may skip ordinary messages. Re-register their
         // metadata in response order, retaining timeline positions as anchors.
         let pending = self.take_appended_entries();
+        // A response that carries both an exact row and a stale decoration of
+        // the same ID is ambiguous for that ID. Keep the original observation
+        // pending rather than letting an earlier exact row retire it.
+        let conflicting_pending = appended::conflicting_pending_ids(&pending, &batch.entries);
         let live_projection = if mode == HistoryApplyMode::Full {
             // Unconfirmed rows are observations newer than the last history
             // response, not old authoritative history to be discarded.
@@ -474,6 +480,14 @@ impl ConversationState {
         let mut response_ids = HashSet::<String>::new();
 
         for mut entry in batch.entries {
+            if entry
+                .meta
+                .id
+                .as_deref()
+                .is_some_and(|id| conflicting_pending.contains(id))
+            {
+                continue;
+            }
             entry.meta.canonical_kind = entry.kind.canonical_kind();
             let Some(id) = entry
                 .meta

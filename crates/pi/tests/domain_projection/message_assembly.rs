@@ -2,7 +2,7 @@ use octarium_domain::session::{
     activity::ActivityState,
     conversation::ConversationPhase,
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-    projection::*,
+    projection::{StreamingBlock, *},
 };
 use octarium_pi::protocol::PiEvent;
 use serde_json::json;
@@ -33,7 +33,7 @@ fn reducer_assembles_content_by_index_and_accepts_authoritative_end() {
     });
     assert_eq!(
         state.streaming.as_ref().unwrap().blocks.get(&0),
-        Some(&ContentBlock::Text("Hello".into()))
+        Some(&StreamingBlock::Text("Hello".into()))
     );
 
     state.apply(PiEvent::MessageEnd {
@@ -93,7 +93,7 @@ fn block_end_replaces_the_assembled_delta() {
     });
     assert_eq!(
         state.streaming.unwrap().blocks.get(&0),
-        Some(&ContentBlock::Text("authoritative".into()))
+        Some(&StreamingBlock::Text("authoritative".into()))
     );
 }
 

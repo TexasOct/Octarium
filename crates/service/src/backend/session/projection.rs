@@ -635,39 +635,84 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                     _ => true,
                 };
+            let projected_file = self
+                .state
+                .sessions
+                .sessions
+                .get(id)
+                .and_then(|resource| resource.summary().session_file.clone());
             let source = if !files_agree {
                 Err("Agent returned conflicting native session locators".to_owned())
             } else if let Some(path) = typed_file.as_ref().or(metadata_file.as_ref()) {
                 self.state
                     .services
                     .runtime
-                    .confirm_native_source(id, generation, path)
+                    .confirm_native_source_continuity(id, generation, path, projected_file.as_deref())
             } else {
-                Ok(())
+                Ok(false)
             };
-            if let Err(detail) = source {
-                self.state.services.runtime.quarantine(id, generation);
-                self.fail_settings_projection(id, detail.clone());
-                self.apply_settings_diagnostic(id, detail);
-                self.state
-                    .services
-                    .runtime
-                    .stop_generation(id.clone(), generation);
-                return true;
-            }
-            let resource = self.state.sessions.get_mut(id).expect("retained");
-            if let ResponsePayload::Selection(Ok(snapshot)) = &response.payload {
-                resource.set_name(snapshot.session_name.clone());
-                if let Some(path) = &snapshot.session_file {
-                    resource.set_session_file(Some(std::path::PathBuf::from(path)));
+            let continuity = match source {
+                Ok(continuity) => continuity,
+                Err(detail) => {
+                    self.state.services.runtime.quarantine(id, generation);
+                    self.fail_settings_projection(id, detail.clone());
+                    self.apply_settings_diagnostic(id, detail);
+                    self.state
+                        .services
+                        .runtime
+                        .stop_generation(id.clone(), generation);
+                    return true;
                 }
-            } else if let Some(metadata) = &response.selection_metadata {
-                if let Some(name) = &metadata.name {
-                    resource.set_name(name.clone());
+            };
+            let (name, file) = if let ResponsePayload::Selection(Ok(snapshot)) = &response.payload {
+                (
+                    Some(snapshot.session_name.clone()),
+                    snapshot
+                        .session_file
+                        .as_ref()
+                        .map(std::path::PathBuf::from),
+                )
+            } else {
+                let metadata = response.selection_metadata.as_ref();
+                (
+                    metadata.and_then(|metadata| metadata.name.clone()),
+                    metadata.and_then(|metadata| metadata.file.clone()),
+                )
+            };
+            // A projection keeps its normal name/file update in every case.
+            // Only a receipt that already matched this resource's source before
+            // the update follows the source the projection rotates to here; a
+            // pre-existing mismatch stays fenced on its original source.
+            let receipt_matched = continuity
+                && self
+                    .state
+                    .history
+                    .preview_receipt_scopes
+                    .get(id)
+                    .is_some_and(|scope| {
+                        self.state
+                            .sessions
+                            .sessions
+                            .get(id)
+                            .is_some_and(|resource| scope.matches(resource))
+                    });
+            let rotated = {
+                let resource = self.state.sessions.get_mut(id).expect("retained");
+                if let Some(name) = name {
+                    resource.set_name(name);
                 }
-                if let Some(path) = &metadata.file {
-                    resource.set_session_file(Some(path.clone()));
-                }
+                file.and_then(|path| {
+                    let before = resource.history_source();
+                    resource.set_session_file(Some(path));
+                    let after = resource.history_source();
+                    (!before.same_source(&after)).then_some(after)
+                })
+            };
+            if receipt_matched
+                && let Some(source) = rotated
+                && let Some(scope) = self.state.history.preview_receipt_scopes.get_mut(id)
+            {
+                scope.refine(source);
             }
         }
         if kind == "get_entries" {

@@ -1,5 +1,5 @@
 //! Committed entry observations share projection, but not history receipt authority.
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{
     ConversationState, HistoryEffect, MessageVisibility, NormalizedMessage, SessionEntry,
@@ -29,6 +29,63 @@ pub(super) fn same_projection(history: &TimelineItem, candidate: &TimelineItem) 
             left.id == right.id
         }
         _ => history.replaces_live_projection(candidate),
+    }
+}
+
+/// Native IDs whose pending observation this response contradicts.
+///
+/// One receipt can carry both an exact row and a stale decoration of the same
+/// native ID. Retaining the pending observation for the whole response stops
+/// the exact row from retiring it before the ambiguity is visible.
+pub(super) fn conflicting_pending_ids<'a>(
+    pending: &'a [SessionEntry],
+    incoming: &[SessionEntry],
+) -> HashSet<&'a str> {
+    if pending.is_empty() {
+        return HashSet::new();
+    }
+    let pending_by_id = pending
+        .iter()
+        .filter_map(|entry| {
+            let id = entry
+                .meta
+                .id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty())?;
+            Some((id, (id, entry)))
+        })
+        .collect::<HashMap<_, _>>();
+    let mut conflicts = HashSet::new();
+    for entry in incoming {
+        let Some(id) = entry.meta.id.as_deref() else {
+            continue;
+        };
+        let Some((pending_id, observed)) = pending_by_id.get(id).copied() else {
+            continue;
+        };
+        if !confirms_pending(observed, entry) {
+            conflicts.insert(pending_id);
+        }
+    }
+    conflicts
+}
+
+/// Exact confirmation ignores only the outer envelope bytes and the derived
+/// canonical class. A typed message carries its whole payload, including its
+/// own raw value, so it needs no outer-envelope equality. Every other kind may
+/// not carry the whole payload and keeps the existing exact comparison.
+fn confirms_pending(pending: &SessionEntry, incoming: &SessionEntry) -> bool {
+    let same_identity = pending.meta.id == incoming.meta.id
+        && pending.meta.parent_id == incoming.meta.parent_id
+        && pending.meta.timestamp == incoming.meta.timestamp;
+    if !same_identity {
+        return false;
+    }
+    match (&pending.kind, &incoming.kind) {
+        (SessionEntryKind::Message(_), SessionEntryKind::Message(_)) => {
+            pending.kind == incoming.kind
+        }
+        _ => pending.same_unclassified(incoming),
     }
 }
 

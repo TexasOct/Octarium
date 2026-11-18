@@ -658,3 +658,251 @@ fn message_end_observation_is_fenced_by_preparation_release_and_generation() {
         "a stale-generation terminal event never observes history"
     );
 }
+
+/// A body saved after its own read went empty is not re-observed on settle or
+/// start. Only a later applied `MessageEnd` observes again, from the unchanged
+/// confirmed cursor, and adopts the whole saved suffix.
+#[test]
+fn late_canonical_after_empty_read_waits_for_the_next_applied_message_end() {
+    let (mut h, key, generation) = started_for_projection();
+    let startup = startup_history(&mut h, &key, generation);
+    deliver(
+        &mut h,
+        vec![response(
+            &key,
+            generation,
+            &startup,
+            "get_entries",
+            true,
+            Some(history(
+                serde_json::json!([entry("seed", "seed canonical")]),
+                "seed",
+            )),
+            None,
+        )],
+    );
+    assert_eq!(
+        public_snapshot(&mut h, &key)
+            .conversation
+            .last_entry_id
+            .as_deref(),
+        Some("seed")
+    );
+    assert_eq!(
+        body_rows(&h, &key),
+        vec![("seed canonical".into(), Some("seed".into()))],
+        "the completed bootstrap receipt retains one canonical body"
+    );
+    let reads = h.command_count("get_entries");
+    assert_eq!(reads, 1, "bootstrap issued one history read");
+
+    deliver(
+        &mut h,
+        vec![message_event(
+            &key,
+            generation,
+            "message_end",
+            &ended_message("late saved body"),
+        )],
+    );
+    assert_eq!(
+        h.command_count("get_entries"),
+        reads + 1,
+        "the ended message observes once from the confirmed cursor"
+    );
+    let command = last_entries_command(&h);
+    assert_eq!(command["type"], "get_entries");
+    assert_eq!(
+        command.get("since").and_then(Value::as_str),
+        Some("seed"),
+        "the observation anchors on the confirmed cursor"
+    );
+    let first_read = h.issued("get_entries");
+    assert!(
+        h.worker
+            .state
+            .services
+            .runtime
+            .history_pending(&key.session),
+        "the ended-message observation is in flight"
+    );
+
+    deliver(
+        &mut h,
+        vec![response(
+            &key,
+            generation,
+            &first_read,
+            "get_entries",
+            true,
+            Some(empty_entries()),
+            None,
+        )],
+    );
+    assert_eq!(
+        public_snapshot(&mut h, &key)
+            .conversation
+            .last_entry_id
+            .as_deref(),
+        Some("seed"),
+        "an empty receipt leaves the confirmed cursor untouched"
+    );
+    assert_eq!(
+        body_rows(&h, &key),
+        vec![
+            ("seed canonical".into(), Some("seed".into())),
+            ("late saved body".into(), None),
+        ],
+        "the ended body stays readable without identity"
+    );
+    assert_eq!(h.command_count("get_entries"), reads + 1);
+    assert!(
+        !h.worker
+            .state
+            .services
+            .runtime
+            .history_pending(&key.session),
+        "the empty receipt releases the observation"
+    );
+
+    // The saved entry exists offline from here on; no producer event announces it.
+    let mut late = entry("late", "late saved body");
+    late["parentId"] = "seed".into();
+
+    deliver(
+        &mut h,
+        vec![
+            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
+            event(&key, generation, crate::pi::protocol::PiEvent::AgentSettled),
+        ],
+    );
+    assert_eq!(
+        h.command_count("get_entries"),
+        reads + 1,
+        "settlement is not a saved-entry wake"
+    );
+    assert!(
+        !h.worker
+            .state
+            .services
+            .runtime
+            .history_pending(&key.session)
+    );
+    assert_eq!(
+        body_rows(&h, &key),
+        vec![
+            ("seed canonical".into(), Some("seed".into())),
+            ("late saved body".into(), None),
+        ],
+        "settlement never rewrites the readable ended body"
+    );
+
+    deliver(
+        &mut h,
+        vec![event(
+            &key,
+            generation,
+            crate::pi::protocol::PiEvent::AgentStart,
+        )],
+    );
+    assert_eq!(
+        h.command_count("get_entries"),
+        reads + 1,
+        "a start for later work does not re-observe the earlier body"
+    );
+    assert!(
+        !h.worker
+            .state
+            .services
+            .runtime
+            .history_pending(&key.session)
+    );
+    assert_eq!(
+        public_snapshot(&mut h, &key)
+            .conversation
+            .last_entry_id
+            .as_deref(),
+        Some("seed")
+    );
+
+    deliver(
+        &mut h,
+        vec![message_event(
+            &key,
+            generation,
+            "message_end",
+            &ended_message("next ended body"),
+        )],
+    );
+    assert_eq!(
+        h.command_count("get_entries"),
+        reads + 2,
+        "only a new applied MessageEnd wakes history again"
+    );
+    let second_command = last_entries_command(&h);
+    assert_eq!(
+        second_command.get("since").and_then(Value::as_str),
+        Some("seed"),
+        "the second observation starts from the unchanged confirmed cursor"
+    );
+    let second_read = h.issued("get_entries");
+    assert_ne!(
+        second_read, first_read,
+        "the second observation is a distinct request"
+    );
+    assert!(
+        h.worker
+            .state
+            .services
+            .runtime
+            .history_pending(&key.session)
+    );
+    assert_eq!(
+        body_rows(&h, &key),
+        vec![
+            ("seed canonical".into(), Some("seed".into())),
+            ("late saved body".into(), None),
+            ("next ended body".into(), None),
+        ],
+        "readable bodies stay ordered and uncatalogued bodies stay uncatalogued"
+    );
+
+    let mut next = entry("next", "next ended body");
+    next["parentId"] = "late".into();
+    deliver(
+        &mut h,
+        vec![response(
+            &key,
+            generation,
+            &second_read,
+            "get_entries",
+            true,
+            Some(history(serde_json::json!([late, next]), "next")),
+            None,
+        )],
+    );
+    assert_eq!(
+        h.command_count("get_entries"),
+        reads + 2,
+        "an authoritative receipt needs no further read"
+    );
+    assert!(
+        !h.worker
+            .state
+            .services
+            .runtime
+            .history_pending(&key.session)
+    );
+    let settled = public_snapshot(&mut h, &key);
+    assert_eq!(settled.conversation.last_entry_id.as_deref(), Some("next"));
+    assert_eq!(settled.conversation.leaf_id.as_deref(), Some("next"));
+    assert_eq!(
+        body_rows(&h, &key),
+        vec![
+            ("seed canonical".into(), Some("seed".into())),
+            ("late saved body".into(), Some("late".into())),
+            ("next ended body".into(), Some("next".into())),
+        ],
+        "each body has exactly one canonical row"
+    );
+}

@@ -5,6 +5,7 @@ use octarium_domain::{
     ActivityItem, ActivityKind, ActivityState, ConversationPhase, StreamingMessage, TimelineItem,
     session::{
         message::{ContentBlock, MessageRole, NormalizedMessage},
+        projection::StreamingBlock,
         provenance::StreamEpoch,
     },
 };
@@ -794,7 +795,7 @@ fn activity_only_tools_are_visible_during_reasoning_and_reconcile_once() {
     assert!(!output(&p).contains("partial"));
     assert!(
         state.streaming.as_ref().unwrap().blocks.values().any(
-            |block| matches!(block, ContentBlock::Thinking(text) if text == "still reasoning")
+            |block| matches!(block, StreamingBlock::Thinking(text) if text == "still reasoning")
         )
     );
 }

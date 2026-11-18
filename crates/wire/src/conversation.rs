@@ -1,6 +1,6 @@
 //! Owned mirrors for conversation, transcript, history and activity payloads.
 //!
-//! These types are the wire vocabulary. They never embed a domain type: raw
+//! These types define the wire vocabulary independently of the domain. Raw
 //! producer JSON stays a [`serde_json::Value`], while clocks are represented as
 //! bounded elapsed/remaining milliseconds relative to the encoding instant.
 
@@ -8,8 +8,9 @@ use std::{collections::BTreeMap, time::Instant};
 
 use octarium_domain::session::{
     activity as domain_activity, conversation as domain_conversation, history as domain_history,
-    hook as domain_hook, message as domain_message, plan as domain_plan, tool as domain_tool,
-    usage as domain_usage,
+    hook as domain_hook, message as domain_message, plan as domain_plan,
+    projection::{StreamingBlock, StreamingText},
+    tool as domain_tool, usage as domain_usage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -387,14 +388,14 @@ impl From<WireCompactionBoundary> for domain_message::CompactionBoundary {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum WireContentBlock {
-    Text(String),
-    Thinking(String),
+pub enum WireContentBlock<T = String> {
+    Text(T),
+    Thinking(T),
     ToolCall {
         id: String,
         name: String,
         arguments: Value,
-        argument_buffer: String,
+        argument_buffer: T,
     },
     Image {
         mime_type: Option<String>,
@@ -403,12 +404,34 @@ pub enum WireContentBlock {
     Unknown(Value),
 }
 
-impl From<&domain_message::ContentBlock> for WireContentBlock {
-    fn from(value: &domain_message::ContentBlock) -> Self {
+impl<T> WireContentBlock<T> {
+    fn map_text<U>(self, map: impl FnOnce(T) -> U) -> WireContentBlock<U> {
+        match self {
+            Self::Text(text) => WireContentBlock::Text(map(text)),
+            Self::Thinking(text) => WireContentBlock::Thinking(map(text)),
+            Self::ToolCall {
+                id,
+                name,
+                arguments,
+                argument_buffer,
+            } => WireContentBlock::ToolCall {
+                id,
+                name,
+                arguments,
+                argument_buffer: map(argument_buffer),
+            },
+            Self::Image { mime_type, data } => WireContentBlock::Image { mime_type, data },
+            Self::Unknown(value) => WireContentBlock::Unknown(value),
+        }
+    }
+}
+
+impl<T: Clone> From<&domain_message::MessageBlock<T>> for WireContentBlock<T> {
+    fn from(value: &domain_message::MessageBlock<T>) -> Self {
         match value {
-            domain_message::ContentBlock::Text(text) => Self::Text(text.clone()),
-            domain_message::ContentBlock::Thinking(text) => Self::Thinking(text.clone()),
-            domain_message::ContentBlock::ToolCall {
+            domain_message::MessageBlock::Text(text) => Self::Text(text.clone()),
+            domain_message::MessageBlock::Thinking(text) => Self::Thinking(text.clone()),
+            domain_message::MessageBlock::ToolCall {
                 id,
                 name,
                 arguments,
@@ -419,17 +442,17 @@ impl From<&domain_message::ContentBlock> for WireContentBlock {
                 arguments: arguments.clone(),
                 argument_buffer: argument_buffer.clone(),
             },
-            domain_message::ContentBlock::Image { mime_type, data } => Self::Image {
+            domain_message::MessageBlock::Image { mime_type, data } => Self::Image {
                 mime_type: mime_type.clone(),
                 data: data.clone(),
             },
-            domain_message::ContentBlock::Unknown(value) => Self::Unknown(value.clone()),
+            domain_message::MessageBlock::Unknown(value) => Self::Unknown(value.clone()),
         }
     }
 }
 
-impl From<WireContentBlock> for domain_message::ContentBlock {
-    fn from(value: WireContentBlock) -> Self {
+impl<T> From<WireContentBlock<T>> for domain_message::MessageBlock<T> {
+    fn from(value: WireContentBlock<T>) -> Self {
         match value {
             WireContentBlock::Text(text) => Self::Text(text),
             WireContentBlock::Thinking(text) => Self::Thinking(text),
@@ -951,9 +974,43 @@ pub struct WireStreamingMessage {
     pub closed: bool,
     pub state: Option<WireActivityState>,
     #[serde(with = "crate::numeric_map")]
-    pub blocks: BTreeMap<usize, WireContentBlock>,
+    pub blocks: BTreeMap<usize, WireContentBlock<WireStreamingText>>,
     pub tool_presentations: BTreeMap<String, WireToolPresentation>,
     pub result_presentation: Option<WireToolPresentation>,
+}
+
+/// Shared live text serialized with the same JSON string shape as canonical text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WireStreamingText(StreamingText);
+
+impl Serialize for WireStreamingText {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for WireStreamingText {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TextVisitor;
+
+        impl serde::de::Visitor<'_> for TextVisitor {
+            type Value = WireStreamingText;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(WireStreamingText(value.into()))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(WireStreamingText(value.into()))
+            }
+        }
+
+        deserializer.deserialize_str(TextVisitor)
+    }
 }
 
 impl From<&octarium_domain::session::projection::StreamingMessage> for WireStreamingMessage {
@@ -965,7 +1022,12 @@ impl From<&octarium_domain::session::projection::StreamingMessage> for WireStrea
             blocks: value
                 .blocks
                 .iter()
-                .map(|(index, block)| (*index, block.into()))
+                .map(|(index, block)| {
+                    (
+                        *index,
+                        WireContentBlock::from(block).map_text(WireStreamingText),
+                    )
+                })
                 .collect(),
             tool_presentations: value
                 .tool_presentations
@@ -986,7 +1048,7 @@ impl From<WireStreamingMessage> for octarium_domain::session::projection::Stream
             blocks: value
                 .blocks
                 .into_iter()
-                .map(|(index, block)| (index, block.into()))
+                .map(|(index, block)| (index, StreamingBlock::from(block.map_text(|text| text.0))))
                 .collect(),
             tool_presentations: value
                 .tool_presentations
@@ -2207,6 +2269,51 @@ impl From<WireHistoryBatch> for domain_history::HistoryBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_blocks_keep_schema_19_json_bytes() {
+        let payload = "你好🙂\r\n\t\0\"\\".repeat(500);
+        let escaped = serde_json::to_string(&payload).unwrap();
+        let mut stream = octarium_domain::session::projection::StreamingMessage::default();
+        stream.blocks.extend([
+            (2, domain_message::ContentBlock::Text(payload.clone())),
+            (5, domain_message::ContentBlock::Thinking(payload.clone())),
+            (
+                12,
+                domain_message::ContentBlock::ToolCall {
+                    id: "id".into(),
+                    name: "tool".into(),
+                    arguments: serde_json::json!({"known":true}),
+                    argument_buffer: payload,
+                },
+            ),
+            (
+                18,
+                domain_message::ContentBlock::Image {
+                    mime_type: Some("image/png".into()),
+                    data: None,
+                },
+            ),
+            (
+                25,
+                domain_message::ContentBlock::Unknown(serde_json::json!([false, 17])),
+            ),
+        ]);
+        let expected = [
+            r#"{"message":null,"closed":false,"state":null,"blocks":{"2":{"Text":"#,
+            &escaped, r#"},"5":{"Thinking":"#, &escaped,
+            r#"},"12":{"ToolCall":{"id":"id","name":"tool","arguments":{"known":true},"argument_buffer":"#,
+            &escaped, r#"}},"18":{"Image":{"mime_type":"image/png","data":null}},"25":{"Unknown":[false,17]}},"tool_presentations":{},"result_presentation":null}"#,
+        ].concat();
+        let wire = WireStreamingMessage::from(&stream);
+        assert_eq!(serde_json::to_vec(&wire).unwrap(), expected.as_bytes());
+        let decoded: WireStreamingMessage = serde_json::from_slice(expected.as_bytes()).unwrap();
+        assert_eq!(decoded, wire);
+        assert_eq!(
+            octarium_domain::session::projection::StreamingMessage::from(decoded),
+            stream
+        );
+    }
 
     #[test]
     fn transcript_roundtrips_through_owned_types() {

@@ -173,7 +173,8 @@ fn missing_reconnect_boundary_keeps_the_last_verified_message_window() {
     snapshot.conversation.phase = octarium_domain::ConversationPhase::Streaming;
     snapshot.conversation.streaming =
         Some(octarium_domain::session::projection::StreamingMessage {
-            blocks: std::collections::BTreeMap::from([(0, ContentBlock::Text("token-1".into()))]),
+            blocks: std::collections::BTreeMap::from([(0, ContentBlock::Text("token-1".into()))])
+                .into(),
             ..Default::default()
         });
     snapshot.transcript.active = Some(octarium_domain::session::provenance::StreamEpoch {

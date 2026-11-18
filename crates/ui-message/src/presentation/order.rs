@@ -74,7 +74,13 @@ impl Presentation {
                 if let Some(canonical) = canonical
                     && matching.next().is_none()
                 {
-                    if canonical.blocks == draft.blocks.values().cloned().collect::<Vec<_>>() {
+                    if canonical.blocks.len() == draft.blocks.len()
+                        && draft
+                            .blocks
+                            .values()
+                            .zip(&canonical.blocks)
+                            .all(|(live, saved)| live.matches_content(saved))
+                    {
                         (None, true)
                     } else {
                         (Some(canonical), false)
@@ -142,7 +148,11 @@ impl Presentation {
                 MessageRole::ToolResult | MessageRole::BashExecution
             ) {
                 let mut message = metadata.clone();
-                message.blocks = draft.blocks.values().cloned().collect();
+                message.blocks = draft
+                    .blocks
+                    .values()
+                    .map(|block| block.to_content_block())
+                    .collect();
                 message.state = state;
                 message.result_presentation = draft.result_presentation.clone();
                 let mut live = LiveMessage::new(format!("native:{owner}:result"), message)
@@ -162,17 +172,22 @@ impl Presentation {
                     draft
                         .blocks
                         .iter()
-                        .filter(|(index, block)| canonical.blocks.get(**index) == Some(*block))
+                        .filter(|(index, block)| {
+                            canonical
+                                .blocks
+                                .get(**index)
+                                .is_some_and(|saved| block.matches_content(saved))
+                        })
                         .map(|(index, _)| *index)
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            for (index, block) in &draft.blocks {
+            for (index, block) in draft.blocks.iter() {
                 if covered.contains(index) {
                     continue;
                 }
                 let mut message = metadata.clone();
-                message.blocks = vec![block.clone()];
+                message.blocks = vec![block.to_content_block()];
                 message.state = state;
                 message.tool_presentations = draft.tool_presentations.clone();
                 message.result_presentation = draft.result_presentation.clone();

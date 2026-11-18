@@ -11,9 +11,19 @@ use std::{
     time::Duration,
 };
 
-use octarium_domain::session::{conversation::TimelineItem, projection::StreamingMessage};
+use octarium_agent_protocol::{
+    AgentResponse, AvailableModel, ResponsePayload, SessionIntent, SessionOperation,
+    SessionSelection, ThinkingLevel,
+};
+use octarium_api::SessionKey;
+use octarium_domain::session::{
+    conversation::TimelineItem,
+    projection::{StreamingBlock, StreamingMessage},
+};
 
 use super::*;
+
+mod rpc_suffix;
 
 const START_COUNT: usize = 130;
 const PREVIEW_COUNT_LIMIT: usize = 128;
@@ -68,14 +78,14 @@ fn preview_count(h: &Harness, key: &octarium_api::SessionKey) -> usize {
 /// sufficed previews retain the original envelope in the service FIFO. Ordinary
 /// timeline messages are included because a completed or history-owned body is
 /// also a real holder.
-fn text_owners<'a>(h: &'a Harness, key: &octarium_api::SessionKey) -> HashMap<&'a str, usize> {
-    fn count_message<'a>(
-        owners: &mut HashMap<&'a str, usize>,
-        message: &'a octarium_domain::session::message::NormalizedMessage,
+fn text_owners(h: &Harness, key: &octarium_api::SessionKey) -> HashMap<String, usize> {
+    fn count_message(
+        owners: &mut HashMap<String, usize>,
+        message: &octarium_domain::session::message::NormalizedMessage,
     ) {
         for block in &message.blocks {
             if let ContentBlock::Text(text) = block {
-                *owners.entry(text.as_str()).or_insert(0) += 1;
+                *owners.entry(text.clone()).or_insert(0) += 1;
             }
         }
     }
@@ -88,8 +98,8 @@ fn text_owners<'a>(h: &'a Harness, key: &octarium_api::SessionKey) -> HashMap<&'
         .chain(conversation.suspended_streams.iter())
     {
         for block in draft.blocks.values() {
-            if let ContentBlock::Text(text) = block {
-                *owners.entry(text.as_str()).or_insert(0) += 1;
+            if let StreamingBlock::Text(text) = block {
+                *owners.entry(text.to_string()).or_insert(0) += 1;
             }
         }
     }
@@ -114,7 +124,7 @@ fn text_owners<'a>(h: &'a Harness, key: &octarium_api::SessionKey) -> HashMap<&'
     owners
 }
 
-fn assert_each_body_owned_once(bodies: &[String], owners: &HashMap<&str, usize>) {
+fn assert_each_body_owned_once(bodies: &[String], owners: &HashMap<String, usize>) {
     let mut mismatched = Vec::new();
     for (index, body) in bodies.iter().enumerate() {
         let actual = owners.get(body.as_str()).copied().unwrap_or(0);
@@ -219,10 +229,367 @@ fn draft_fingerprint(draft: &StreamingMessage) -> DraftFingerprint {
             .map(|message| message.block_sequences.clone())
             .unwrap_or_default(),
         text: draft.blocks.values().find_map(|block| match block {
-            ContentBlock::Text(text) => Some(text.clone()),
+            StreamingBlock::Text(text) => Some(text.to_string()),
             _ => None,
         }),
     }
+}
+
+fn text_body(message: &NormalizedMessage) -> String {
+    message
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            ContentBlock::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+        .expect("a test preview start carries one text body")
+}
+
+/// One original envelope still owned by the runtime service queue, in FIFO
+/// order. Every retained event in these tests is a `MessageStart`.
+#[derive(Debug, PartialEq)]
+struct RetainedStart {
+    session: SessionId,
+    generation: u64,
+    observation: AgentObservation,
+    producer: Option<String>,
+    body: String,
+}
+
+fn retained_starts(h: &Harness) -> Vec<RetainedStart> {
+    h.worker
+        .state
+        .services
+        .runtime
+        .test_retained_events()
+        .map(|event| {
+            let crate::runtime::RuntimeEventKind::Session(SessionEvent::MessageStart { message }) =
+                &event.kind
+            else {
+                panic!("unexpected retained event for {}", event.session_id.0);
+            };
+            RetainedStart {
+                session: event.session_id.clone(),
+                generation: event.generation,
+                observation: event.observation.clone(),
+                producer: message.producer_message_id.clone(),
+                body: text_body(message),
+            }
+        })
+        .collect()
+}
+
+/// Admitted projection only. Unlike `text_owners` it never reads the service
+/// FIFO, so queue custody and projection custody are asserted separately.
+#[derive(Debug, PartialEq)]
+struct ProjectionPreview {
+    producer: Option<String>,
+    body: String,
+}
+
+fn projection_previews(h: &Harness, key: &SessionKey) -> Vec<ProjectionPreview> {
+    let conversation = h.worker.state.sessions.sessions[&key.session].conversation();
+    conversation
+        .streaming
+        .iter()
+        .chain(conversation.suspended_streams.iter())
+        .map(|draft| ProjectionPreview {
+            producer: draft
+                .message
+                .as_ref()
+                .and_then(|message| message.producer_message_id.clone()),
+            body: draft
+                .blocks
+                .values()
+                .find_map(|block| match block {
+                    StreamingBlock::Text(text) => Some(text.to_string()),
+                    _ => None,
+                })
+                .expect("an admitted preview draft carries a text body"),
+        })
+        .collect()
+}
+
+fn sorted_projection_previews(h: &Harness, key: &SessionKey) -> Vec<ProjectionPreview> {
+    let mut previews = projection_previews(h, key);
+    previews.sort_by(|left, right| left.producer.cmp(&right.producer));
+    previews
+}
+
+/// Fills the head session's preview budget, queues two suffix starts behind
+/// its blocked FIFO head, then releases exactly one head slot through the
+/// production pump. `rotate` repeats the suffix session's native identity
+/// A -> B -> A before the release, leaving the same owner and attachment
+/// generation with a newly allocated history source.
+fn exercise_fifo_suffix_source(rotate: bool) -> (Vec<ProjectionPreview>, Vec<RetainedStart>) {
+    let mut h = harness();
+    let head = open_and_attach(&mut h, "fifo-head");
+    let suffix = open_and_attach(&mut h, "suffix-source-a");
+    let head_generation = h.worker.attached_generation(&head).unwrap();
+    let suffix_generation = h.worker.attached_generation(&suffix).unwrap();
+
+    let (original_owner, original_source) = {
+        let resource = h.worker.state.sessions.get_mut(&suffix.session).unwrap();
+        resource.adopt_native_session_id(SessionId::new("suffix-source-a"));
+        (resource.retained_owner(), resource.history_source())
+    };
+
+    let head_bodies: Vec<String> = (0..START_COUNT - 1)
+        .map(|index| format!("fifo-head-{index}"))
+        .collect();
+    push_starts(&mut h, &head, head_generation, &head_bodies);
+    let head_suffix_observation = h
+        .trace
+        .lock()
+        .unwrap()
+        .neutral_events
+        .last()
+        .expect("the head pressure batch has a blocked start")
+        .observation
+        .clone();
+
+    let mut suffix_envelopes = Vec::with_capacity(2);
+    let mut expected_suffix = Vec::with_capacity(2);
+    for index in 0..2 {
+        let envelope = start_envelope(&suffix, suffix_generation, index, "same suffix body".into());
+        let octarium_agent_protocol::AgentEvent::Session(SessionEvent::MessageStart { message }) =
+            &envelope.kind
+        else {
+            panic!("a suffix fixture start must carry a message start");
+        };
+        expected_suffix.push(RetainedStart {
+            session: suffix.session.clone(),
+            generation: suffix_generation,
+            observation: envelope.observation.clone(),
+            producer: message.producer_message_id.clone(),
+            body: text_body(message),
+        });
+        suffix_envelopes.push(envelope);
+    }
+    h.trace
+        .lock()
+        .unwrap()
+        .neutral_events
+        .extend(suffix_envelopes);
+
+    h.drain_runtime();
+    assert_eq!(
+        preview_count(&h, &head),
+        PREVIEW_COUNT_LIMIT,
+        "the head session admits its count bound"
+    );
+    assert_eq!(
+        preview_count(&h, &suffix),
+        0,
+        "the blocked head keeps the suffix starts out of the projection"
+    );
+    let retained_after_pressure = retained_starts(&h);
+    assert_eq!(
+        retained_after_pressure.len(),
+        1 + expected_suffix.len(),
+        "exactly the blocked head start and both suffix starts stay queued"
+    );
+    assert_eq!(
+        retained_after_pressure[0],
+        RetainedStart {
+            session: head.session.clone(),
+            generation: head_generation,
+            observation: head_suffix_observation,
+            producer: Some(format!("producer-{}", START_COUNT - 2)),
+            body: head_bodies[START_COUNT - 2].clone(),
+        },
+        "the blocked head start is the queue head"
+    );
+    assert_eq!(
+        &retained_after_pressure[1..],
+        expected_suffix.as_slice(),
+        "the suffix starts keep their original FIFO envelopes"
+    );
+
+    {
+        let resource = h.worker.state.sessions.get_mut(&suffix.session).unwrap();
+        assert!(
+            original_owner.same_owner(&resource.retained_owner()),
+            "the suffix resource keeps its retained owner"
+        );
+        assert_eq!(
+            resource.runtime_generation(),
+            Some(suffix_generation),
+            "the suffix attachment generation is unchanged"
+        );
+        if rotate {
+            resource.adopt_native_session_id(SessionId::new("suffix-source-b"));
+            let middle_source = resource.history_source();
+            resource.adopt_native_session_id(SessionId::new("suffix-source-a"));
+            assert!(
+                original_owner.same_owner(&resource.retained_owner()),
+                "the A -> B -> A transition keeps the retained owner"
+            );
+            assert_eq!(
+                resource.runtime_generation(),
+                Some(suffix_generation),
+                "the A -> B -> A transition keeps the attachment generation"
+            );
+            assert!(
+                !original_source.same_source(&resource.history_source()),
+                "returning to the observed native id allocates a new history source"
+            );
+            assert!(
+                !middle_source.same_source(&resource.history_source()),
+                "the intermediate history source never matches the final one"
+            );
+        } else {
+            assert!(
+                original_source.same_source(&resource.history_source()),
+                "the same-source control keeps its original history source"
+            );
+        }
+    }
+    assert_eq!(
+        retained_starts(&h),
+        retained_after_pressure,
+        "the source transition does not move or rebuild queued starts"
+    );
+    assert_eq!(
+        preview_count(&h, &suffix),
+        0,
+        "the source transition admits no suffix preview by itself"
+    );
+
+    // Controlled prerequisite only: free one head preview slot outside this
+    // FIFO so the production pump can make queue progress.
+    let mut released = message(&head_bodies[0]);
+    released.producer_message_id = Some("producer-0".into());
+    let released = preview_envelope(
+        &head,
+        head_generation,
+        SessionEvent::MessageEnd { message: released },
+    );
+    assert_eq!(
+        h.worker
+            .state
+            .sessions
+            .get_mut(&head.session)
+            .unwrap()
+            .route_runtime_event(released),
+        crate::sessions::resource::RoutedEvent::Applied
+    );
+
+    h.drain_runtime();
+    assert_eq!(
+        text_owners(&h, &head).get(head_bodies[START_COUNT - 2].as_str()),
+        Some(&1),
+        "the blocked head start is admitted exactly once after capacity returns"
+    );
+    assert!(
+        retained_starts(&h)
+            .iter()
+            .all(|start| start.session != head.session),
+        "no head original envelope remains retained"
+    );
+
+    let retained = retained_starts(&h);
+    if rotate {
+        assert_eq!(
+            retained, expected_suffix,
+            "the original suffix stays in FIFO order"
+        );
+    }
+    (sorted_projection_previews(&h, &suffix), retained)
+}
+
+#[test]
+fn same_source_fifo_suffix_preserves_distinct_producers() {
+    let (previews, retained) = exercise_fifo_suffix_source(false);
+    assert_eq!(
+        previews,
+        vec![
+            ProjectionPreview {
+                producer: Some("producer-0".into()),
+                body: "same suffix body".into(),
+            },
+            ProjectionPreview {
+                producer: Some("producer-1".into()),
+                body: "same suffix body".into(),
+            },
+        ],
+        "an unchanged history source admits each suffix producer as its own preview"
+    );
+    assert!(
+        retained.is_empty(),
+        "both suffix originals leave the retained FIFO; retained = {retained:?}"
+    );
+}
+
+#[test]
+fn source_aba_does_not_apply_fifo_suffix_to_replaced_source() {
+    let (previews, retained) = exercise_fifo_suffix_source(true);
+    assert!(
+        previews.is_empty(),
+        "a replaced history source must not inherit queued suffix previews; \
+         previews = {previews:?}, retained_count = {}, retained = {retained:?}",
+        retained.len()
+    );
+}
+
+#[test]
+fn same_batch_confirmed_file_refinement_admits_the_following_preview() {
+    let mut h = harness();
+    let file = "/memory/typed-history";
+    h.trace.lock().unwrap().native_file = Some(PathBuf::from(file));
+    let key = open_and_attach(&mut h, "same-batch");
+    let generation = h.worker.attached_generation(&key).unwrap();
+    let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
+    resource.set_session_file(None);
+    let source_before = resource.history_source();
+    let runtime = &mut h.worker.state.services.runtime;
+    let native = runtime.native_session_id(&key.session).unwrap().0.clone();
+    let request = runtime
+        .send_command(&key.session, SessionIntent::ReadSelection)
+        .unwrap();
+    let state = AgentEnvelope {
+        session_id: key.session.clone(),
+        generation,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::Response(Box::new(AgentResponse {
+            id: Some(request),
+            command: Some(SessionOperation::ReadSelection),
+            success: true,
+            error: None,
+            payload: ResponsePayload::Selection(Ok(SessionSelection {
+                session_id: native,
+                session_file: Some(file.into()),
+                model: Some(AvailableModel {
+                    provider: "p".into(),
+                    id: "m".into(),
+                    name: "Model".into(),
+                    reasoning: true,
+                    metadata: Default::default(),
+                }),
+                thinking_level: Some(ThinkingLevel::High),
+                is_streaming: Some(false),
+                is_compacting: Some(false),
+                ..Default::default()
+            })),
+            selection_metadata: None,
+            output: None,
+        })),
+    };
+    h.trace.lock().unwrap().neutral_events.extend([
+        state,
+        start_envelope(&key, generation, 0, "same-batch preview".into()),
+    ]);
+    h.drain_runtime();
+
+    let resource = &h.worker.state.sessions.sessions[&key.session];
+    assert_eq!(
+        resource.summary().session_file.as_deref(),
+        Some(std::path::Path::new(file))
+    );
+    assert!(!source_before.same_source(&resource.history_source()));
+    assert_eq!(text_owners(&h, &key).get("same-batch preview"), Some(&1));
+    assert_eq!(h.worker.state.services.runtime.queued_events(), 0);
 }
 
 #[test]

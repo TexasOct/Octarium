@@ -13,7 +13,7 @@ mod thinking;
 mod tool_facts;
 mod tool_outputs;
 
-use std::collections::BTreeMap;
+use std::{cell::Cell, collections::BTreeMap};
 
 use serde_json::json;
 
@@ -25,6 +25,10 @@ use crate::{
     },
     transcript_input::{TranscriptRead, TranscriptRevision},
 };
+
+thread_local! {
+    pub(super) static FINGERPRINT_CALLS: Cell<usize> = const { Cell::new(0) };
+}
 
 fn read<'a>(
     timeline: &'a [TimelineItem],
@@ -48,6 +52,52 @@ fn read<'a>(
         completed: &[],
         work_started_at: None,
     }
+}
+
+#[test]
+fn committed_matching_only_fingerprints_items_with_a_candidate_middle() {
+    let item = |label: &str| {
+        TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text(label.into())],
+            json!({"payload": label.repeat(4096)}),
+        ))
+    };
+    let (a, b, c) = (item("first"), item("second"), item("third"));
+    let d = item("fourth");
+    let activities = BTreeMap::new();
+    let mut presentation = Presentation::default();
+    let mut apply = |revision, timeline: &[TimelineItem]| {
+        FINGERPRINT_CALLS.set(0);
+        let mut input = read(timeline, &activities);
+        input.sources = TranscriptRevision::Canonical(revision);
+        presentation.update_read(input, |_, _| true);
+        let keys: Vec<_> = presentation
+            .committed
+            .iter()
+            .map(|item| item.atoms[0].row.key)
+            .collect();
+        (FINGERPRINT_CALLS.get(), keys)
+    };
+
+    let (initial_calls, initial_keys) = apply(0, &[a.clone(), b.clone()]);
+    let (append_calls, appended_keys) = apply(1, &[a.clone(), b.clone(), c.clone()]);
+    let (reorder_calls, reordered_keys) = apply(2, &[b.clone(), a.clone(), c.clone()]);
+    let (duplicate_calls, duplicate_keys) = apply(3, &[a.clone(), a, d, c]);
+
+    assert_eq!(appended_keys[..2], initial_keys);
+    assert_eq!(
+        reordered_keys,
+        [appended_keys[1], appended_keys[0], appended_keys[2]]
+    );
+    assert!(!reordered_keys[..2].contains(&duplicate_keys[0]));
+    assert!(!reordered_keys[..2].contains(&duplicate_keys[1]));
+    assert_ne!(duplicate_keys[0], duplicate_keys[1]);
+    assert_eq!(duplicate_keys[3], reordered_keys[2]);
+    assert_eq!(
+        (initial_calls, append_calls, reorder_calls, duplicate_calls),
+        (0, 0, 4, 5)
+    );
 }
 
 #[test]

@@ -10,7 +10,7 @@ with their adapters.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | `octarium-domain`; serde and serde_json dependencies |
+| [Cargo.toml](Cargo.toml) | `octarium-domain` dependencies on serde, serde_json and ropey |
 | [src/lib.rs](src/lib.rs) | Public branches and selected conversation/catalog/identity exports |
 | [session facade](src/session.rs) | Session module declarations and prompt value exports |
 | [workspace facade](src/workspace.rs) | Selected exports from private workspace modules |
@@ -23,6 +23,7 @@ with their adapters.
 | [message](src/session/message.rs), [coverage](src/session/message/coverage.rs), [event](src/session/event.rs), [history](src/session/history.rs) | Normalized content/events, adapter-proved source coverage and history entries independent of RPC envelopes | [Pi/domain boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [conversation](src/session/conversation.rs), [projection](src/session/projection.rs), [projection/read](src/session/projection/read.rs) | Timeline, phase, draft state, reducer/snapshots and shared immutable predicates | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | [projection/streaming](src/session/projection/streaming.rs) | Pure sparse block merge for adapter-normalized `MessageDelta`s; the caller owns envelope scope/sequence and retention of unplaced unknown evidence | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [projection/stream_blocks](src/session/projection/stream_blocks.rs) | Shared immutable versions of sparse draft blocks and UTF-8 prefixes | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [projection/admission](src/session/projection/admission.rs) | Opt-in read-only preflight plus atomic admission for total current and suspended sparse preview payloads; non-growth events bypass the budget and legacy `apply` keeps its historical bounded eviction | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [tool](src/session/tool.rs) | Source-owned tool presentation categories, invocation summaries, targets and exact command/fence presentation facts; no execution authority | [Agent boundary](../agent-protocol/README.md#composition-and-evidence) |
 | [usage](src/session/usage.rs), [plan](src/session/plan.rs) | Absolute token snapshots, provider-normalized context occupancy and reported plan steps; no billing or execution authority | [Session settings](../../docs/spec/sessions/session-settings-contract.md) |
@@ -51,6 +52,10 @@ observations do not change. Reducer semantics, raw payloads and saved wire data
 remain intact. This avoids cross-version copies, not content deduplication of
 independently decoded equivalent records. The sharing/isolation regression lives
 in `src/session/projection/tests/sharing.rs`.
+
+Streaming snapshots also share their sparse block index. Appending copies the
+touched block when it is shared, and large text uses Ropey to share unchanged
+UTF-8 prefixes. The wire adapter serializes this text as the same JSON string.
 
 Message semantics never come from native JSON keys. `title_eligible` separates
 real user content from adapter fallback summaries; typed User constructors are

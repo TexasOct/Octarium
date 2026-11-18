@@ -399,6 +399,88 @@ fn off_branch_provisional_observation_does_not_change_confirmed_branch() {
 }
 
 #[test]
+fn ambiguous_same_id_receipt_retains_pending_observation_in_either_order() {
+    for mode in [HistoryApplyMode::Full, HistoryApplyMode::Incremental] {
+        for conflicting_first in [false, true] {
+            let mut state = ConversationState::default();
+            apply(&mut state, vec![message_entry("root", None)], Some("root"));
+            let pending = message_entry("answer", Some("root"));
+            state.apply_appended_entry(pending.clone());
+
+            let mut conflicting = message_entry("answer", Some("root"));
+            let SessionEntryKind::Message(message) = &mut conflicting.kind else {
+                unreachable!("message_entry builds a message")
+            };
+            message.blocks = vec![ContentBlock::Thinking("stale".into())];
+            assert_eq!(
+                conflicting.meta.raw, pending.meta.raw,
+                "the ambiguity is in the typed payload, not the outer envelope"
+            );
+
+            let entries = if conflicting_first {
+                vec![message_entry("root", None), conflicting, pending.clone()]
+            } else {
+                vec![message_entry("root", None), pending.clone(), conflicting]
+            };
+            state.apply_history_batch(
+                HistoryBatch {
+                    entries,
+                    leaf_id: Some("answer".into()),
+                    usage: None,
+                    hooks: Vec::new(),
+                    hook_retention: None,
+                },
+                mode,
+            );
+
+            let snapshot = ConversationSnapshot::from(&state);
+            assert_eq!(
+                snapshot.pending_appended_entries,
+                vec![pending.clone()],
+                "{mode:?} must retain the exact original observation"
+            );
+            let rows = snapshot
+                .history_entries
+                .iter()
+                .filter(|meta| meta.id.as_deref() == Some("answer"))
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 1, "{mode:?} keeps one metadata row");
+            assert_eq!(rows[0].canonical_kind, CanonicalEntryKind::Unknown);
+            assert_eq!(
+                snapshot.canonical_branch_messages(),
+                None,
+                "{mode:?} cannot prove a branch through an ambiguous pending ID"
+            );
+
+            let entries = vec![message_entry("root", None), pending.clone()];
+            state.apply_history_batch(
+                HistoryBatch {
+                    entries,
+                    leaf_id: Some("answer".into()),
+                    usage: None,
+                    hooks: Vec::new(),
+                    hook_retention: None,
+                },
+                mode,
+            );
+            let snapshot = ConversationSnapshot::from(&state);
+            assert!(snapshot.pending_appended_entries.is_empty());
+            let rows = snapshot
+                .history_entries
+                .iter()
+                .filter(|meta| meta.id.as_deref() == Some("answer"))
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].canonical_kind, CanonicalEntryKind::Message);
+            assert_eq!(
+                snapshot.canonical_branch_messages(),
+                Some(vec!["root".into(), "answer".into()])
+            );
+        }
+    }
+}
+
+#[test]
 fn typed_confirmation_retires_unclassified_pending_update() {
     let mut state = ConversationState::default();
     let mut update = message_entry("leaf", Some("root"));

@@ -30,22 +30,15 @@ fn event(key: &octarium_api::SessionKey, generation: u64, event: PiEvent) -> Run
     }
 }
 
-/// Measure real intake, then let the actual Backend pump correlate and project.
-fn deliver(h: &mut Harness, events: Vec<RuntimeEvent>) -> crate::sessions::service::DrainResult {
+/// Let the Backend pump claim the poll result, correlate it, and project it.
+fn deliver(h: &mut Harness, events: Vec<RuntimeEvent>) {
     // Saved opening can finish a preexisting empty poll. Claim it before
     // scheduling this transport batch, so a missed poll cannot hide the batch.
     h.worker.inner.pump();
     h.trace.lock().unwrap().events.extend(events);
     h.worker.state.services.runtime.request_poll();
     h.run_jobs();
-    let intake = h
-        .worker
-        .state
-        .services
-        .runtime
-        .drain(Duration::from_secs(10));
     h.worker.inner.pump();
-    intake
 }
 
 fn response(
@@ -542,7 +535,7 @@ fn metadata_titles_update_inactive_owner_and_reject_quarantined_generation() {
 fn get_entries_projects_full_then_incremental_history_and_applies_the_session_name() {
     let (mut h, key, runtime_generation) = attached();
     let full = startup_history(&mut h, &key, runtime_generation);
-    let result = deliver(
+    deliver(
         &mut h,
         vec![response(
             &key,
@@ -562,7 +555,6 @@ fn get_entries_projects_full_then_incremental_history_and_applies_the_session_na
             None,
         )],
     );
-    assert_eq!(result.processed, 1);
     let resource = &h.worker.state.sessions.sessions[&key.session];
     assert_eq!(
         resource.summary().name.clone(),
@@ -677,7 +669,7 @@ fn non_cursor_get_entries_failure_keeps_history_without_replay() {
 #[test]
 fn information_stream_and_activity_events_reach_the_domain_reducer() {
     let (mut h, key, runtime_generation) = attached();
-    let result = deliver(
+    deliver(
         &mut h,
         vec![
             event(
@@ -710,7 +702,6 @@ fn information_stream_and_activity_events_reach_the_domain_reducer() {
             ),
         ],
     );
-    assert_eq!(result.processed, 3);
     let resource = &h.worker.state.sessions.sessions[&key.session];
     assert_eq!(
         resource.conversation().activities["call-1"].state,

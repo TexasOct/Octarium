@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use octarium_domain::session::{
     conversation::HistoryApplyMode,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-    projection::StreamingMessage,
+    projection::{StreamingBlock, StreamingMessage},
 };
 
 use super::*;
@@ -123,7 +123,7 @@ fn run_preview_payload_case(mode: HistoryApplyMode, suspended: bool) {
         .unwrap_or_else(|| panic!("{mode:?} suspended={suspended}: sparse block sequence"));
     assert_eq!(
         retained.blocks.get(&3),
-        Some(&ContentBlock::Thinking(THINKING.into())),
+        Some(&StreamingBlock::Thinking(THINKING.into())),
         "{mode:?} suspended={suspended}: sparse thinking evidence"
     );
     let thinking = row_by_text(&presentation, THINKING)

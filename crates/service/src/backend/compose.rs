@@ -103,6 +103,7 @@ impl LocalBackend {
                 deferred_history_reads: HashMap::new(),
                 accepted_history_reads: HashMap::new(),
                 preview_pressure: None,
+                preview_receipt_scopes: HashMap::new(),
             },
             interaction: InteractionState {
                 extensions: session::ExtensionState::default(),

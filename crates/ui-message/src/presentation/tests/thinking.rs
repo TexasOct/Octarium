@@ -369,7 +369,7 @@ fn native_completion_and_observed_history_keep_each_derived_disclosure() {
     let mut committed = NormalizedMessage::new(MessageRole::Assistant, blocks, json!({}));
     let epoch = epoch();
     let stream = StreamingMessage {
-        blocks: BTreeMap::from([(4, ContentBlock::Text(text.into()))]),
+        blocks: BTreeMap::from([(4, ContentBlock::Text(text.into()))]).into(),
         ..Default::default()
     };
     let mut p = Presentation::default();

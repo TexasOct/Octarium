@@ -50,7 +50,7 @@ fn admission_announcements_are_per_reason_transition_not_per_pump() {
         previews: 129,
         payload_bytes: 19,
     };
-    let mut pressure = PreviewPressure::capture(&event, &resource, required);
+    let mut pressure = PreviewPressure::capture(&event, &resource, Some(required));
     assert!(pressure.should_announce());
     assert!(!pressure.should_announce(), "repeated pumps stay quiet");
     pressure.source_changed();
@@ -93,7 +93,7 @@ fn recheck_records_same_owner_scalar_facts_without_reopening_the_source_fence() 
         previews: 129,
         payload_bytes: 19,
     };
-    let mut pressure = PreviewPressure::capture(&event, &resource, required);
+    let mut pressure = PreviewPressure::capture(&event, &resource, Some(required));
     assert!(pressure.facts_match(&resource));
     assert!(pressure.source_matches(&resource));
     assert!(
@@ -119,7 +119,7 @@ fn recheck_records_same_owner_scalar_facts_without_reopening_the_source_fence() 
     );
     assert!(pressure.facts_match(&resource));
     assert!(pressure.facts_match(&resource));
-    assert_eq!(pressure.required, rechecked);
+    assert_eq!(pressure.required, Some(rechecked));
     assert!(
         pressure.source_matches(&resource),
         "recheck keeps the retained owner and history source"

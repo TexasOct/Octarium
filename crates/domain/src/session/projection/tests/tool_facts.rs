@@ -144,7 +144,7 @@ fn nested_delta_batch_keeps_content_and_source_facts_in_order() {
     });
     let draft = state.streaming.as_ref().unwrap();
     assert!(
-        matches!(&draft.blocks[&3], ContentBlock::ToolCall {id,argument_buffer,..} if id=="call" && argument_buffer=="original bytes")
+        matches!(&draft.blocks[&3], StreamingBlock::ToolCall {id,argument_buffer,..} if id=="call" && argument_buffer=="original bytes")
     );
     assert_eq!(draft.tool_presentations["call"], facts());
     assert!(
