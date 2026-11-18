@@ -10,10 +10,16 @@ use octarium_wire::{error::WireBackendError, lifecycle::WireSubscriptionEventBod
 
 use super::subscription::wire_event;
 
+/// Observation policy owned by the daemon's windowed subscription: a
+/// contiguous timeline suffix, never a byte truncation.
+pub(super) const OBSERVER_TIMELINE_ITEMS: usize = 300;
+
 #[derive(Default)]
 pub(super) struct SubscriptionPatchState {
     revision: u64,
     sessions: HashMap<SessionKey, Arc<SessionSnapshot>>,
+    metadata: bool,
+    windowed: bool,
 }
 #[cfg(test)]
 mod tests;
@@ -22,12 +28,58 @@ impl SubscriptionPatchState {
     pub(super) fn new(snapshot: &BackendSnapshot) -> Self {
         Self {
             revision: snapshot.cursor.revision,
+            metadata: false,
+            windowed: false,
             sessions: snapshot
                 .sessions
                 .iter()
                 .map(|session| (session.key.clone(), session.clone()))
                 .collect(),
         }
+    }
+    pub(super) fn metadata(revision: u64) -> Self {
+        Self {
+            revision,
+            metadata: true,
+            windowed: false,
+            sessions: HashMap::new(),
+        }
+    }
+    /// Window before both wire conversion and baseline retention. The original full
+    /// backend history is neither mutated nor retained by this subscription.
+    pub(super) fn windowed(snapshot: &BackendSnapshot) -> Result<Self, WireBackendError> {
+        let mut state = Self {
+            revision: snapshot.cursor.revision,
+            windowed: true,
+            ..Self::default()
+        };
+        for session in &snapshot.sessions {
+            let view = octarium_wire::session::WireSessionSnapshot::windowed(
+                session,
+                OBSERVER_TIMELINE_ITEMS,
+            )?;
+            state
+                .sessions
+                .insert(session.key.clone(), Arc::new(view.try_into()?));
+        }
+        Ok(state)
+    }
+
+    pub(super) fn prepare(&self, event: BackendEvent) -> Result<BackendEvent, WireBackendError> {
+        if self.windowed
+            && let BackendEvent::SessionChanged(session) = event
+        {
+            let view = octarium_wire::session::WireSessionSnapshot::windowed(&session, OBSERVER_TIMELINE_ITEMS)?;
+            return Ok(BackendEvent::SessionChanged(Arc::new(view.try_into()?)));
+        }
+        Ok(event)
+    }
+
+    /// Omitted metadata-mode events must not advance the delivered baseline.
+    pub(super) fn observes(&self, event: &BackendEvent) -> bool {
+        !self.metadata || matches!(event,
+            BackendEvent::SessionChanged(_) | BackendEvent::SessionRemoved(_)
+            | BackendEvent::SessionReleased(_) | BackendEvent::WorkspaceReleased(_))
     }
     /// The revision this subscription has delivered; patches never cross it.
     pub(super) const fn revision(&self) -> u64 {
@@ -37,6 +89,15 @@ impl SubscriptionPatchState {
         &self,
         event: &BackendEvent,
     ) -> Result<WireSubscriptionEventBody, WireBackendError> {
+        if self.metadata {
+            return match event {
+                BackendEvent::SessionChanged(next) => Ok(WireSubscriptionEventBody::SessionMetadataChanged {
+                    session: Box::new(octarium_wire::session::WireSessionMetadata::from(next.as_ref())),
+                }),
+                _ if self.observes(event) => wire_event(event.clone()),
+                _ => Err(WireBackendError::invalid("event is not part of metadata observation")),
+            };
+        }
         if let BackendEvent::SessionChanged(next) = event
             && let Some(before) = self.sessions.get(&next.key)
         {
@@ -51,6 +112,10 @@ impl SubscriptionPatchState {
         wire_event(event.clone())
     }
     pub(super) fn commit(&mut self, event: BackendEvent, revision: u64) {
+        if self.metadata {
+            self.revision = revision;
+            return;
+        }
         match event {
             BackendEvent::SessionChanged(session) => {
                 self.sessions.insert(session.key.clone(), session);

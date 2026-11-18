@@ -583,7 +583,12 @@ impl From<WireQueueState> for octarium_domain::session::queue::QueueState {
     }
 }
 
-/// Complete observable session state at one revision.
+mod reading;
+mod window;
+pub use reading::{WireMessageKey, WireSessionReadState, WireUnreadCount};
+pub use window::WireReadingWindow;
+
+/// Observable session state at one revision, with explicit historical coverage.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WireSessionSnapshot {
     pub key: WireSessionKey,
@@ -600,6 +605,8 @@ pub struct WireSessionSnapshot {
     pub revision: u64,
     pub transcript: WireTranscriptSnapshot,
     pub conversation: WireConversationSnapshot,
+    pub reading_window: Option<WireReadingWindow>,
+    pub read_state: WireSessionReadState,
     pub settings: crate::lifecycle::WireSettingsSnapshot,
     pub runtime: WireRuntimeState,
     pub queue: Vec<WireQueueItemSnapshot>,
@@ -610,9 +617,19 @@ impl TryFrom<&api::snapshots::SessionSnapshot> for WireSessionSnapshot {
     type Error = WireBackendError;
 
     fn try_from(value: &api::snapshots::SessionSnapshot) -> Result<Self, Self::Error> {
+        Self::with_reading(value, WireConversationSnapshot::try_from(&value.conversation)?,
+            WireTranscriptSnapshot::from(&value.transcript), value.reading_window.map(Into::into),
+            WireSessionSummary::from(&value.summary))
+    }
+}
+
+impl WireSessionSnapshot {
+    fn with_reading(value: &api::snapshots::SessionSnapshot, conversation: WireConversationSnapshot,
+        transcript: WireTranscriptSnapshot, reading_window: Option<WireReadingWindow>,
+        summary: WireSessionSummary) -> Result<Self, WireBackendError> {
         Ok(Self {
             key: WireSessionKey::from(&value.key),
-            summary: WireSessionSummary::from(&value.summary),
+            summary,
             opening: value.opening.as_ref().map(|opening| WireOpeningSnapshot {
                 incarnation: opening.incarnation,
                 history_loading: opening.history_loading,
@@ -652,8 +669,10 @@ impl TryFrom<&api::snapshots::SessionSnapshot> for WireSessionSnapshot {
                     text: editor.text.clone(),
                 }),
             revision: value.revision,
-            transcript: WireTranscriptSnapshot::from(&value.transcript),
-            conversation: WireConversationSnapshot::try_from(&value.conversation)?,
+            transcript,
+            conversation,
+            reading_window,
+            read_state: WireSessionReadState::from(&value.read_state),
             settings: crate::lifecycle::WireSettingsSnapshot::from(&value.settings),
             runtime: WireRuntimeState::from(&value.runtime),
             queue: value
@@ -730,6 +749,8 @@ impl TryFrom<WireSessionSnapshot> for api::snapshots::SessionSnapshot {
             revision: value.revision,
             transcript: value.transcript.into(),
             conversation: value.conversation.try_into()?,
+            reading_window: value.reading_window.map(Into::into),
+            read_state: value.read_state.try_into()?,
             settings: value.settings.to_api()?,
             runtime: RuntimeState::from(&value.runtime),
             queue: value
@@ -1279,8 +1300,10 @@ impl WirePreparedOpening {
     }
 }
 
+mod metadata;
 mod patch;
 
+pub use metadata::WireSessionMetadata;
 pub use patch::*;
 
 #[cfg(test)]

@@ -43,15 +43,23 @@ use error::{WireBackendError, WireErrorCode};
 
 /// Lowest payload schema this build can decode.
 ///
-/// Schema 13 requires subscription-local session field updates. Older peers
-/// cannot merge them; keep the paired client/daemon upgrade explicit.
-pub const MIN_WIRE_SCHEMA_VERSION: u32 = 13;
+/// Schema 19 carries service-persisted read state and mark-read commands;
+/// schema 18 carries typed canonical entry classification with history
+/// metadata; schema 17 added field-level conversation patches with an exact
+/// timeline tail anchor. Earlier peers are refused rather than receiving
+/// unnamed fields. Keep the paired client/daemon upgrade explicit.
+pub const MIN_WIRE_SCHEMA_VERSION: u32 = 19;
 
 /// Highest payload schema this build can decode.
 ///
+/// Version 19 adds typed service-persisted session read state and its command.
+/// Version 18 preserves typed canonical entry classification in entry metadata.
+/// Version 17 patches conversation fields independently and lets the timeline
+/// extend only the exactly delivered tail.
+/// Version 15 adds explicit windowed subscriptions and history coverage.
+/// Version 14 adds bounded read-only history page queries/results.
 /// Version 13 separates settings, slash inventory and history event payloads.
-/// Version 12 added optional notice display metadata.
-pub const WIRE_SCHEMA_VERSION: u32 = 13;
+pub const WIRE_SCHEMA_VERSION: u32 = 19;
 
 /// Whether this build accepts `schema` as a payload schema.
 pub const fn schema_is_supported(schema: u32) -> bool {
@@ -114,6 +122,18 @@ mod tests {
                 .code,
             WireErrorCode::Unsupported
         );
+    }
+
+    #[test]
+    fn schema_window_refuses_older_peers() {
+        assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (19, 19));
+        for previous in [14, 15, 16, 17, 18] {
+            assert_eq!(
+                check_schema(previous).unwrap_err().code,
+                WireErrorCode::Unsupported
+            );
+        }
+        assert!(check_schema(19).is_ok());
     }
 
     #[test]

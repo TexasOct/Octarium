@@ -24,16 +24,16 @@ use crate::{
         WirePreview, WireSaveTarget,
     },
     ids::{
-        WireFileKey, WirePath, WirePreparationToken, WireRequestId, WireSessionKey,
+        WireFileKey, WirePath, WirePreparationToken, WireRequestId, WireServiceId, WireSessionKey,
         WireTerminalAgentSnapshot, WireWorkspaceFileId, WireWorkspaceKey,
     },
     lifecycle::{
         WireProjectAgentSettings, WireRetainedOutcome, WireRuntimeLease, WireSettingsSnapshot,
     },
     session::{
-        WireDeliveryReceipt, WireExtensionAnswer, WirePermissionDecision, WirePromptMode,
-        WireQueueItemAction, WireQueueItemId, WireQueueRecoveryKey, WireReleasePreparation,
-        WireSessionSnapshot,
+        WireDeliveryReceipt, WireExtensionAnswer, WireMessageKey, WirePermissionDecision,
+        WirePromptMode, WireQueueItemAction, WireQueueItemId, WireQueueRecoveryKey,
+        WireReleasePreparation, WireSessionSnapshot,
     },
 };
 
@@ -176,6 +176,12 @@ pub enum WireQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<String>,
     },
+    SessionHistoryPage {
+        session: WireSessionKey,
+        before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<String>,
+    },
     PreviewSessionHistory {
         session: WireSessionKey,
         source: WirePath,
@@ -246,6 +252,15 @@ impl TryFrom<WireQuery> for Query {
             WireQuery::History { session, since } => Query::History {
                 session: session.to_api()?,
                 since,
+            },
+            WireQuery::SessionHistoryPage {
+                session,
+                before,
+                anchor,
+            } => Query::SessionHistoryPage {
+                session: session.to_api()?,
+                before,
+                anchor,
             },
             WireQuery::PreviewSessionHistory { session, source } => Query::PreviewSessionHistory {
                 session: session.to_api()?,
@@ -319,6 +334,15 @@ impl TryFrom<&Query> for WireQuery {
                 session: WireSessionKey::from(session),
                 since: since.clone(),
             },
+            Query::SessionHistoryPage {
+                session,
+                before,
+                anchor,
+            } => Self::SessionHistoryPage {
+                session: session.into(),
+                before: before.clone(),
+                anchor: anchor.clone(),
+            },
             Query::PreviewSessionHistory { session, source } => {
                 Self::PreviewSessionHistory {
                     session: WireSessionKey::from(session),
@@ -370,6 +394,7 @@ pub enum WireQueryResult {
     Session(Box<WireSessionSnapshot>),
     History(crate::conversation::WireHistoryBatch),
     SessionHistoryPreview(crate::conversation::WireSessionHistoryPreview),
+    SessionHistoryPage(crate::conversation::WireSessionHistoryPage),
     Settings(WireSettingsSnapshot),
     ReleaseValidated(WireReleasePreparation),
     ReleaseProgress(crate::session::WireReleaseProgress),
@@ -418,6 +443,7 @@ impl TryFrom<&QueryResult> for WireQueryResult {
                 Self::Session(Box::new(WireSessionSnapshot::try_from(snapshot.as_ref())?))
             }
             QueryResult::History(batch) => Self::History(batch.into()),
+            QueryResult::SessionHistoryPage(page) => Self::SessionHistoryPage(page.as_ref().into()),
             QueryResult::SessionHistoryPreview(preview) => {
                 Self::SessionHistoryPreview(preview.as_ref().try_into()?)
             }
@@ -492,6 +518,9 @@ impl TryFrom<WireQueryResult> for QueryResult {
                 api::snapshots::SessionSnapshot::try_from(*snapshot)?,
             )),
             WireQueryResult::History(batch) => QueryResult::History(batch.into()),
+            WireQueryResult::SessionHistoryPage(page) => {
+                QueryResult::SessionHistoryPage(Arc::new(page.try_into()?))
+            }
             WireQueryResult::SessionHistoryPreview(preview) => {
                 QueryResult::SessionHistoryPreview(Arc::new(preview.try_into()?))
             }
@@ -781,6 +810,12 @@ pub struct WireSessionSummary {
 
 impl From<&SessionSummary> for WireSessionSummary {
     fn from(value: &SessionSummary) -> Self {
+        Self::with_preview_limit(value, usize::MAX)
+    }
+}
+
+impl WireSessionSummary {
+    pub(crate) fn with_preview_limit(value: &SessionSummary, limit: usize) -> Self {
         Self {
             id: value.id.0.clone(),
             session_file: value.session_file.as_deref().map(|path| {
@@ -790,7 +825,11 @@ impl From<&SessionSummary> for WireSessionSummary {
                 .expect("non-empty path"),
             name: value.name.clone(),
             name_display: value.name_display.as_deref().map(str::to_owned),
-            first_message: value.first_message.as_deref().map(str::to_owned),
+            first_message: value.first_message.as_deref().map(|text| {
+                let mut end = text.len().min(limit);
+                while !text.is_char_boundary(end) { end -= 1; }
+                text[..end].to_owned()
+            }),
             last_activity: value.last_activity,
             runtime_state: WireRuntimeState::from(&value.runtime_state),
             unread_activity: value.unread_activity,
@@ -856,6 +895,11 @@ pub enum WireCommand {
         session: WireSessionKey,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+    },
+    /// Persists the service-owned read position, not client-local UI progress.
+    MarkRead {
+        service: WireServiceId,
+        through: WireMessageKey,
     },
     ArchiveSession {
         session: WireSessionKey,
@@ -1037,6 +1081,7 @@ impl WireCommand {
             Self::CreateSession { .. } => "create_session",
             Self::RenameSession { .. } => "rename_session",
             Self::SetSessionTitle { .. } => "set_session_title",
+            Self::MarkRead { .. } => "mark_read",
             Self::ArchiveSession { .. } => "archive_session",
             Self::RestoreSession { .. } => "restore_session",
             Self::SaveFile { .. } => "save_file",
@@ -1107,6 +1152,10 @@ impl TryFrom<WireCommand> for api::Command {
             WireCommand::SetSessionTitle { session, name } => api::Command::SetSessionTitle {
                 session: session.to_api()?,
                 name,
+            },
+            WireCommand::MarkRead { service, through } => api::Command::MarkRead {
+                service: service.to_api()?,
+                through: through.to_api()?,
             },
             WireCommand::ArchiveSession {
                 session,
@@ -1387,6 +1436,10 @@ impl TryFrom<&api::Command> for WireCommand {
             api::Command::SetSessionTitle { session, name } => Self::SetSessionTitle {
                 session: WireSessionKey::from(session),
                 name: name.clone(),
+            },
+            api::Command::MarkRead { service, through } => Self::MarkRead {
+                service: WireServiceId::from(service),
+                through: WireMessageKey::from(through),
             },
             api::Command::ArchiveSession {
                 session,
@@ -2226,6 +2279,7 @@ pub const QUERY_CATALOG: &[&str] = &[
     "discover_sessions",
     "session",
     "history",
+    "session_history_page",
     "preview_session_history",
     "settings",
     "resolve_file",
@@ -2254,6 +2308,7 @@ pub const COMMAND_CATALOG: &[&str] = &[
     "prompt_with_images",
     "rename_session",
     "set_session_title",
+    "mark_read",
     "settings",
     "compact_session",
     "decide_permission",
@@ -2472,6 +2527,11 @@ mod tests {
         let file = sample_file();
         let token = sample_token();
         let queries = [
+            Query::SessionHistoryPage {
+                session: session.clone(),
+                before: Some("opaque-token".into()),
+                anchor: None,
+            },
             Query::TerminalAgents {
                 workspace: workspace.clone(),
             },
@@ -2679,6 +2739,15 @@ mod tests {
             WireCommand::SetSessionTitle {
                 session: session.clone(),
                 name: Some("Titled session".into()),
+            },
+            WireCommand::MarkRead {
+                service: wire_service(),
+                through: crate::session::WireMessageKey {
+                    session: session.clone(),
+                    source_epoch: 3,
+                    native_session: "native-1".into(),
+                    entry_id: "entry-1".into(),
+                },
             },
             WireCommand::ArchiveSession {
                 session: session.clone(),
@@ -2929,6 +2998,11 @@ mod tests {
         let file = sample_file();
         let token = sample_token();
         let queries = [
+            Query::SessionHistoryPage {
+                session: session.clone(),
+                before: Some("opaque-token".into()),
+                anchor: None,
+            },
             Query::TerminalAgents {
                 workspace: workspace.clone(),
             },

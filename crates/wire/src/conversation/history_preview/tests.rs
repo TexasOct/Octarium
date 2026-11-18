@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn history_preview_source_and_selection_roundtrip() {
-    let source = api::history_preview::SessionHistoryPreviewSource {
+    let source = api::SessionHistoryPreviewSource {
         path: std::path::PathBuf::from("/tmp/session.jsonl"),
         fingerprint: octarium_domain::files::FileFingerprint {
             size: 12,
@@ -19,16 +19,16 @@ fn history_preview_source_and_selection_roundtrip() {
     let json = serde_json::to_value(&wire).unwrap();
     assert_eq!(json["format_version"], 1);
     assert_eq!(json["path"], "/tmp/session.jsonl");
-    let restored: api::history_preview::SessionHistoryPreviewSource = wire.try_into().unwrap();
+    let restored: api::SessionHistoryPreviewSource = wire.try_into().unwrap();
     assert_eq!(restored, source);
 
-    let recorded = api::history_preview::RecordedHistorySelection {
+    let recorded = api::RecordedHistorySelection {
         model: Some(api::commands::ModelChoice::new("provider", "model")),
         thinking: Some(api::commands::ThinkingChoice("high".into())),
         preceding_model_change: None,
         has_messages: true,
     };
     let wire = WireRecordedHistorySelection::from(&recorded);
-    let restored: api::history_preview::RecordedHistorySelection = wire.into();
+    let restored: api::RecordedHistorySelection = wire.into();
     assert_eq!(restored, recorded);
 }

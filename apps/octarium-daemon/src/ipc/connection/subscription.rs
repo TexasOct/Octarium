@@ -26,11 +26,12 @@ use octarium_wire::{
         WireResync, WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult,
         WireSubscriptionEvent, WireSubscriptionEventBody, WireSubscriptionResource,
         WireSubscriptionSnapshot, WireUnsubscribeRequest, WireUnsubscribed,
+        WireSubscriptionMode, WireMetadataSubscriptionSnapshot,
     },
 };
 
 use super::{
-    subscription_patch::SubscriptionPatchState,
+    subscription_patch::{OBSERVER_TIMELINE_ITEMS, SubscriptionPatchState},
     writer::{CloseReason, RESULT_DELIVERY_TIMEOUT, Writer},
 };
 use crate::{backend::state::DaemonState, ipc::dispatch};
@@ -106,8 +107,33 @@ pub(super) fn subscribe(
     subscribed
         .subscription
         .set_filter(move |event| backend_event_requested(&filter_resources, event));
-    let updates = SubscriptionPatchState::new(&subscribed.snapshot);
-    let snapshot = &subscribed.snapshot;
+    let mut scoped_snapshot;
+    let snapshot = if payload.mode == WireSubscriptionMode::Windowed {
+        scoped_snapshot = subscribed.snapshot.clone();
+        scoped_snapshot.sessions.retain(|session| backend_event_requested(
+            &payload.resources, &BackendEvent::SessionChanged(session.clone())));
+        &scoped_snapshot
+    } else { &subscribed.snapshot };
+    let (updates, result) = if payload.mode == WireSubscriptionMode::Metadata {
+        let sessions = snapshot.sessions.iter().filter(|session| {
+            backend_event_requested(&payload.resources, &BackendEvent::SessionChanged((*session).clone()))
+        }).map(|session| octarium_wire::session::WireSessionMetadata::from(session.as_ref())).collect();
+        (SubscriptionPatchState::metadata(snapshot.cursor.revision), WireSubscribeResult::MetadataSnapshot {
+            snapshot: Box::new(WireMetadataSubscriptionSnapshot {
+                subscription: payload.subscription,
+                workspace: payload.workspace.clone(),
+                service: WireServiceId::from(&snapshot.cursor.service),
+                revision: snapshot.cursor.revision,
+                sessions,
+            }),
+        })
+    } else {
+    let updates = if payload.mode == WireSubscriptionMode::Windowed {
+        match SubscriptionPatchState::windowed(snapshot) {
+            Ok(state) => state,
+            Err(error) => return writer.send_failed(id, error),
+        }
+    } else { SubscriptionPatchState::new(snapshot) };
     let terminal_agents = match snapshot
         .terminal_agents
         .iter()
@@ -137,13 +163,21 @@ pub(super) fn subscribe(
         sessions: {
             let mut encoded = Vec::with_capacity(snapshot.sessions.len());
             for session in &snapshot.sessions {
-                match octarium_wire::session::WireSessionSnapshot::try_from(session.as_ref()) {
+                let encoded_session = if payload.mode == WireSubscriptionMode::Windowed {
+                    octarium_wire::session::WireSessionSnapshot::windowed(
+                        session,
+                        OBSERVER_TIMELINE_ITEMS,
+                    )
+                } else { octarium_wire::session::WireSessionSnapshot::try_from(session.as_ref()) };
+                match encoded_session {
                     Ok(session) => encoded.push(session),
                     Err(error) => return writer.send_failed(id, error),
                 }
             }
             encoded
         },
+    };
+    (updates, WireSubscribeResult::Snapshot { snapshot: Box::new(snapshot) })
     };
     // The wire DTO owns its data. Do not pin the original snapshot collection
     // throughout serialization or a slow client's chunk/queue waits.
@@ -157,9 +191,7 @@ pub(super) fn subscribe(
         id,
         WireSubscribeReply {
             subscription: subscription_id,
-            result: WireSubscribeResult::Snapshot {
-                snapshot: Box::new(snapshot),
-            },
+            result,
         },
     ) {
         return;
@@ -286,8 +318,20 @@ fn poll_subscription_updates(
                 }
                 thread::sleep(SUBSCRIPTION_POLL);
             }
-            SubscriptionPoll::Event(event) => {
+            SubscriptionPoll::Event(mut event) => {
                 let revision = event.cursor.revision;
+                event.value = match updates.prepare(event.value) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        if wait_for_resync(&writer, id, last_delivered, "reading window cannot be represented", &stop) == ResyncDelivery::Failed {
+                            writer.close(CloseReason::SubscriptionLoss);
+                        }
+                        return;
+                    }
+                };
+                if !updates.observes(&event.value) {
+                    continue;
+                }
                 let body = match updates.encode(&event.value) {
                     Ok(body) => body,
                     Err(_) => {
@@ -443,6 +487,13 @@ pub(super) fn event_requested(
         }
         WireSubscriptionEventBody::QueueRecoveriesChanged => {
             resources.contains(&WireSubscriptionResource::QueueRecoveries)
+        }
+        WireSubscriptionEventBody::SessionMetadataChanged { session } => {
+            resources.iter().any(|resource| match resource {
+                WireSubscriptionResource::Workspace(workspace) => workspace == &session.key.workspace,
+                WireSubscriptionResource::Session(key) => key == &session.key,
+                _ => false,
+            })
         }
         WireSubscriptionEventBody::SessionChanged { session } => {
             resources.iter().any(|resource| match resource {

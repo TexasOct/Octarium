@@ -101,3 +101,67 @@ fn test_lease() -> api::identity::RuntimeLease {
         generation: 3,
     }
 }
+
+fn read_key() -> WireMessageKey {
+    let session = api::SessionKey {
+        workspace: api::WorkspaceKey {
+            backend: api::BackendId::parse("local").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        },
+        session: octarium_domain::SessionId::new("read-session"),
+    };
+    WireMessageKey {
+        session: WireSessionKey::from(&session),
+        source_epoch: 4,
+        native_session: "native-read".into(),
+        entry_id: "entry-read".into(),
+    }
+}
+
+#[test]
+fn typed_read_state_roundtrips_and_rejects_empty_identity() {
+    let key = read_key();
+    let decoded: WireMessageKey =
+        serde_json::from_slice(&serde_json::to_vec(&key).unwrap()).unwrap();
+    assert_eq!(decoded, key);
+    let api_key = decoded.to_api().unwrap();
+    assert_eq!(api_key.source_epoch, 4);
+    assert_eq!(api_key.native_session.0, "native-read");
+    assert_eq!(api_key.entry_id, "entry-read");
+
+    let mut empty = key.clone();
+    empty.native_session.clear();
+    assert!(empty.to_api().is_err());
+    let mut empty = key.clone();
+    empty.entry_id.clear();
+    assert!(empty.to_api().is_err());
+    let mut zero_epoch = key.clone();
+    zero_epoch.source_epoch = 0;
+    assert!(zero_epoch.to_api().is_err());
+    let mut overlong = key;
+    overlong.entry_id = "é".repeat(257);
+    assert!(overlong.to_api().is_err());
+    let mut boundary = read_key();
+    boundary.entry_id = "é".repeat(256);
+    assert_eq!(boundary.to_api().unwrap().entry_id.encode_utf16().count(), 256);
+
+    for state in [
+        WireSessionReadState::default(),
+        WireSessionReadState {
+            read_through: Some(read_key()),
+            unread: WireUnreadCount::Count(2),
+            latest: Some(read_key()),
+        },
+        WireSessionReadState {
+            read_through: None,
+            unread: WireUnreadCount::AtLeast(u32::MAX),
+            latest: Some(read_key()),
+        },
+    ] {
+        let decoded: WireSessionReadState =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(decoded, state);
+        let api_state: api::SessionReadState = decoded.try_into().unwrap();
+        assert_eq!(WireSessionReadState::from(&api_state), state);
+    }
+}

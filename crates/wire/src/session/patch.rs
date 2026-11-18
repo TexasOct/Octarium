@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     catalog::{WireAgentOption, WireRuntimeState, WireSessionCommand, WireSessionSummary},
-    conversation::{WireConversationSnapshot, WireTranscriptSnapshot},
+    conversation::{WireConversationPatch, WireTranscriptSnapshot},
     error::WireBackendError,
     ids::{WirePath, WireSessionKey},
     lifecycle::{
@@ -19,7 +19,7 @@ use crate::{
     session::{
         WireEditorTextObservation, WireInputCapabilities, WireOpeningSnapshot,
         WirePermissionRequest, WireQueueItemSnapshot, WireQueueState, WireSessionCommandInventory,
-        WireSettingsIntent,
+        WireSessionReadState, WireSettingsIntent,
     },
 };
 
@@ -284,6 +284,9 @@ session_fields! {
         lease: editor.lease.to_api()?, version: octarium_api::identity::EditorTextVersion::new(std::num::NonZeroU64::new(editor.version)
             .ok_or_else(|| WireBackendError::invalid("editor version must be non-zero"))?), text: editor.text,
     })).transpose();
+    reading_window: Option<super::WireReadingWindow> => |value| Ok(value.map(Into::into)), |value| Ok(value.map(Into::into));
+    read_state: WireSessionReadState => |value| Ok(WireSessionReadState::from(value)),
+        |value| value.try_into();
     revision: u64 => |value| Ok(*value), |value| Ok(value);
     runtime: WireRuntimeState => |value| Ok(WireRuntimeState::from(value)), |value| Ok(octarium_domain::RuntimeState::from(&value));
     queue: Vec<WireQueueItemSnapshot> => |value| value.iter().map(WireQueueItemSnapshot::try_from).collect(),
@@ -301,7 +304,7 @@ pub struct WireSessionUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript: Option<WireTranscriptSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub conversation: Option<WireConversationSnapshot>,
+    pub conversation: Option<WireConversationPatch>,
 }
 
 impl WireSessionUpdate {
@@ -326,7 +329,10 @@ impl WireSessionUpdate {
             transcript: (before.transcript != after.transcript)
                 .then(|| WireTranscriptSnapshot::from(&after.transcript)),
             conversation: if before.conversation != after.conversation {
-                Some(WireConversationSnapshot::try_from(&after.conversation)?)
+                Some(WireConversationPatch::between(
+                    &before.conversation,
+                    &after.conversation,
+                )?)
             } else {
                 None
             },
@@ -352,7 +358,7 @@ impl WireSessionUpdate {
             .map(Into::into)
             .unwrap_or_else(|| before.transcript.clone());
         next.conversation = match self.conversation {
-            Some(conversation) => conversation.try_into()?,
+            Some(conversation) => conversation.apply(&before.conversation)?,
             None => before.conversation.clone(),
         };
         Ok(next)

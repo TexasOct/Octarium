@@ -323,6 +323,17 @@ pub enum WireSubscriptionResource {
     Session(crate::ids::WireSessionKey),
 }
 
+/// Metadata is a distinct observation lane, never a partial canonical snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireSubscriptionMode {
+    #[default]
+    Full,
+    /// Complete control facts and an explicitly bounded historical reading.
+    Windowed,
+    Metadata,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireSubscribeRequest {
     #[serde(default = "current_schema")]
@@ -331,6 +342,8 @@ pub struct WireSubscribeRequest {
     /// Client-chosen identity for this subscription on this connection.
     pub subscription: u64,
     pub resources: Vec<WireSubscriptionResource>,
+    #[serde(default)]
+    pub mode: WireSubscriptionMode,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -342,12 +355,26 @@ pub struct WireSubscribeReply {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireSubscribeResult {
+    MetadataSnapshot {
+        snapshot: Box<WireMetadataSubscriptionSnapshot>,
+    },
     Snapshot {
         snapshot: Box<WireSubscriptionSnapshot>,
     },
     Failed {
         error: WireBackendError,
     },
+}
+
+/// Session metadata only. Missing body is unobserved, not an empty conversation.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireMetadataSubscriptionSnapshot {
+    pub subscription: u64,
+    pub workspace: WireWorkspaceKey,
+    pub service: WireServiceId,
+    pub revision: u64,
+    pub sessions: Vec<crate::session::WireSessionMetadata>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -407,6 +434,10 @@ pub struct WireSubscriptionEvent {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireSubscriptionEventBody {
+    /// Observation facts only; grants no body coverage or operation authority.
+    SessionMetadataChanged {
+        session: Box<crate::session::WireSessionMetadata>,
+    },
     RegistryChanged {
         registry: WireRegistrySnapshot,
     },

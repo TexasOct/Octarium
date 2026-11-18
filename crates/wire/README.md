@@ -7,11 +7,11 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 | --- | --- |
 | [src/lib.rs](src/lib.rs) | `WireEnvelope` and the schema window (`MIN_WIRE_SCHEMA_VERSION`, `WIRE_SCHEMA_VERSION`, `schema_is_supported`, `check_schema`); module routes and nothing else |
 | [src/catalog.rs](src/catalog.rs) | Query/command/result DTOs, capabilities, bootstrap and workspace lifecycle |
-| [src/conversation.rs](src/conversation.rs) | Owned transcript, timeline, activity and conversation snapshot DTOs; [src/conversation/notice.rs](src/conversation/notice.rs) message notices |
+| [src/conversation.rs](src/conversation.rs) | Owned transcript, timeline, activity and conversation snapshot DTOs; [src/conversation/patch.rs](src/conversation/patch.rs) conversation field and exact-tail timeline patches; [src/conversation/notice.rs](src/conversation/notice.rs) message notices |
 | [src/conversation/history_preview.rs](src/conversation/history_preview.rs) | Owned saved-session preview source, recorded selections and preview |
 | [src/subagents.rs](src/subagents.rs) | Owned subagent observations, inspections and requests |
 | [src/lifecycle.rs](src/lifecycle.rs) | Retained outcomes, cancellation, permissions, models, settings controls and subscriptions; [src/lifecycle/controls.rs](src/lifecycle/controls.rs) advertised controls |
-| [src/session.rs](src/session.rs) | Session snapshots, openings, settings intents and queue payloads; [src/session/patch.rs](src/session/patch.rs) cursor-fenced subscription-local field replacements |
+| [src/session.rs](src/session.rs) | Session snapshots, openings, settings intents and queue payloads; [src/session/patch.rs](src/session/patch.rs) cursor-fenced subscription-local field replacements; [src/session/reading.rs](src/session/reading.rs) service-persisted message keys, read state and unread counts |
 | [src/files.rs](src/files.rs) | File preview, save targets, fingerprints and loaded/stat answers; [src/files/access.rs](src/files/access.rs) editor/image access and directory watches |
 | [src/git.rs](src/git.rs) | Git jobs, observations and mutation receipts |
 | [src/pty.rs](src/pty.rs) | PTY mappings, redacted output grants and terminal snapshots |
@@ -33,12 +33,45 @@ Child modules are private implementation files re-exported by their owner, so
 the owner path above is canonical and the file name still names the module.
 
 ## Rules
-- Current schema/min is 13/13: upgrade client and daemon together.
+- Current schema/min is 19/19: upgrade client and daemon together.
+- Schema 19 carries `WireSessionReadState` in snapshots and field patches plus
+  the typed `mark_read` command. This is a service read-state batch, not the
+  complete S1b reading/cursor product: read state is persisted by the service,
+  not client-local, and unread `unknown` stays distinct from zero.
+- Schema 18 preserves the typed `WireCanonicalEntryKind` (`unknown`, `message`,
+  `other`) on `WireEntryMetadata`; older metadata input defaults to `unknown`.
+  This is serialization preservation only: the wire class is not server-side
+  branch authority, and the full S1b reading/cursor work is not complete.
+- Schema 17 adds `WireConversationPatch`: conversation fields are independently
+  `Unchanged`/`Set`, while the timeline is `Unchanged`, an exact-tail `Append`
+  (last delivered identity and sequence), or a full `Replace`. Unprovable tail
+  changes, duplicate baseline identities, and window slides replace the
+  timeline rather than guessing; patches
+  still require the exact delivered cursor and are never bootstrap data.
+- Schema 16 permits larger bounded history pages: 512 source entries, 512 KiB
+  returned source bytes and 2 MiB scan work. Schema-15 clients are refused rather
+  than receiving pages beyond their older validation limits.
+- Schema 15 adds `windowed` and `metadata` subscription modes. Desktop startup and
+  resynchronization request `windowed`: historical reading is an explicitly partial
+  recent suffix selected by the daemon's observation policy (currently at most 300
+  timeline items), with no historical-payload byte cutoff. Wire only encodes the
+  window selected by `SessionSnapshot::windowed`; it does not choose its size. Completed activities are retained when referenced by that suffix;
+  live activities remain independent. Coverage is carried through snapshots and
+  field patches. Transport object limits still apply; the item cap is not a byte
+  or heap bound. Runtime, permissions and retained operation custody remain
+  independent. Native saved-history pages are fetched separately on user demand;
+  they are not current-branch snapshots.
+  The legacy `full` mode remains explicit, not a fallback for an expired page view.
+- Schema 14 adds `SessionHistoryPage`: bounded native saved-history reads with
+  service/incarnation fences and opaque reader-local continuations. Expired or
+  changed views require a new tail read; they are not silently exhausted. This
+  does not change bootstrap snapshots into paged subscriptions.
 - Schema 13 adds `SessionUpdated`: only changed session fields are transmitted.
   Model/thinking selections, choices and controls are independently replaceable;
   catalog and history updates omit unchanged settings/history/catalog data.
-  Bootstrap/new sessions and explicit resync still use full snapshots. Each
-  patch names its subscription's last delivered cursor; the daemon advances its
+  In `full` mode, bootstrap/new sessions and explicit resync use full snapshots;
+  `windowed` projects both the initial snapshot and later events before retaining
+  a subscription-local baseline. Each patch names its last delivered cursor; the daemon advances its
   baseline only after delivery. Missing baselines request a fresh subscription,
   and a loss barrier terminates the old patch stream. Client merges are atomic
   and cannot cross service lifetimes or rewind the cursor.

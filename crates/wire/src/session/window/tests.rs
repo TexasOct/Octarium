@@ -1,0 +1,350 @@
+use octarium_api::{BackendId, SessionKey, WorkspaceKey};
+use octarium_domain::{
+    SessionId, TimelineItem,
+    session::{
+        history::EntryMeta,
+        message::{ContentBlock, MessageRole, NormalizedMessage},
+        projection::ConversationState,
+    },
+    workspace::WorkspaceId,
+};
+
+use super::*;
+use crate::session::WireSessionReadState;
+
+fn snapshot() -> SessionSnapshot {
+    let key = SessionKey {
+        workspace: WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::new(),
+        },
+        session: SessionId::new("window-test"),
+    };
+    SessionSnapshot {
+        summary: octarium_domain::SessionSummary {
+            id: key.session.clone(),
+            session_file: None,
+            workspace_root: "/tmp/window-test".into(),
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: octarium_domain::RuntimeState::Idle,
+            unread_activity: false,
+        },
+        key,
+        opening: None,
+        generation: Some(7),
+        input_capabilities: None,
+        permissions: vec![],
+        permission_timeout: None,
+        commands: None,
+        transition_prepared: false,
+        extension_request_version: None,
+        editor_text: None,
+        revision: 9,
+        transcript: Default::default(),
+        conversation: (&ConversationState::default()).into(),
+        reading_window: None,
+        read_state: Default::default(),
+        settings: Default::default(),
+        runtime: octarium_domain::RuntimeState::Idle,
+        queue: vec![],
+        queue_state: None,
+    }
+}
+fn message(id: &str, text: String) -> TimelineItem {
+    let mut message = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text(text)],
+        serde_json::Value::Null,
+    );
+    message.source_entry_id = Some(id.into());
+    TimelineItem::Message(message)
+}
+
+#[test]
+fn large_retained_payloads_are_not_byte_truncated_and_metadata_stays_scoped() {
+    let mut source = snapshot();
+    source.summary.first_message = Some(std::sync::Arc::from("大".repeat(1024 * 1024)));
+    source.conversation.timeline = vec![
+        message("old", "x".repeat(4 * 1024 * 1024)),
+        message("new", "recent".into()),
+    ];
+    source.conversation.timeline_sequences = vec![Some(10), Some(11)];
+    source.conversation.history_entries = vec![
+        EntryMeta::new(
+            Some("old".into()),
+            None,
+            None,
+            serde_json::json!({"payload": "a".repeat(4 * 1024 * 1024)}),
+        ),
+        EntryMeta::new(
+            Some("new".into()),
+            Some("old".into()),
+            None,
+            serde_json::json!({"payload": "b".repeat(4 * 1024 * 1024)}),
+        ),
+    ];
+    source
+        .conversation
+        .hidden_history_entries
+        .push(serde_json::json!({"hidden": "c".repeat(4 * 1024 * 1024)}));
+    let encoded = WireSessionSnapshot::windowed(&source, 300).unwrap();
+    assert!(serde_json::to_vec(&encoded).unwrap().len() > 4 * 1024 * 1024);
+    let view: SessionSnapshot = encoded.try_into().unwrap();
+    assert_eq!(
+        view.reading_window,
+        Some(ReadingWindow {
+            timeline_start: 0,
+            omitted_entries: 1
+        })
+    );
+    assert_eq!(view.conversation.timeline, source.conversation.timeline);
+    assert_eq!(
+        view.conversation.timeline_sequences,
+        vec![Some(10), Some(11)]
+    );
+    assert_eq!(view.conversation.history_entries.len(), 2);
+    assert!(
+        view.conversation
+            .history_entries
+            .iter()
+            .all(|meta| meta.raw.is_null())
+    );
+    assert!(view.conversation.hidden_history_entries.is_empty());
+    assert_eq!(view.generation, source.generation);
+    assert!(view.summary.first_message.as_deref().unwrap().len() <= 1024);
+    assert_eq!(source.conversation.timeline.len(), 2);
+    assert!(
+        !source.conversation.history_entries[1].raw.is_null(),
+        "source is not evicted or mutated"
+    );
+}
+
+#[test]
+fn a_large_newest_entry_does_not_drop_itself_or_older_retained_content() {
+    let mut source = snapshot();
+    source.conversation.timeline = vec![
+        message("old", "small".into()),
+        message("new", "x".repeat(4 * 1024 * 1024)),
+    ];
+    let view: SessionSnapshot = WireSessionSnapshot::windowed(&source, 300)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(view.conversation.timeline, source.conversation.timeline);
+    assert_eq!(view.reading_window.unwrap().timeline_start, 0);
+    assert_eq!(source.conversation.timeline.len(), 2);
+}
+
+#[test]
+fn count_window_keeps_up_to_300_items_including_empty_and_exact_boundary() {
+    for count in [0usize, 1, 64, 299, 300, 301] {
+        let mut source = snapshot();
+        source.conversation.timeline = (0..count)
+            .map(|index| message(&index.to_string(), "text".into()))
+            .collect();
+        let view: SessionSnapshot = WireSessionSnapshot::windowed(&source, 300)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let start = count.saturating_sub(300);
+        assert_eq!(
+            view.conversation.timeline,
+            source.conversation.timeline[start..]
+        );
+        assert_eq!(view.reading_window.unwrap().timeline_start, start as u64);
+        assert_eq!(source.conversation.timeline.len(), count);
+    }
+}
+
+#[test]
+fn count_window_rebases_only_retained_completion_handoffs_and_preserves_controls() {
+    use octarium_domain::session::provenance::{CompletionHandoff, StreamEpoch};
+    let mut source = snapshot();
+    source.conversation.timeline = (0..400)
+        .map(|i| message(&i.to_string(), "text".into()))
+        .collect();
+    source.transition_prepared = true;
+    source.permission_timeout = Some((7, "request".into()));
+    let stream = StreamEpoch {
+        epoch: 1,
+        generation: Some(7),
+        producer_message_id: None,
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    };
+    source.transcript.completed = [0, 100, 399]
+        .into_iter()
+        .map(|timeline_index| CompletionHandoff {
+            stream: stream.clone(),
+            timeline_index,
+            blocks: Default::default(),
+        })
+        .collect();
+    let view: SessionSnapshot = WireSessionSnapshot::windowed(&source, 300)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(view.conversation.timeline.len(), 300);
+    assert_eq!(
+        view.conversation.timeline,
+        source.conversation.timeline[100..]
+    );
+    assert_eq!(view.reading_window.unwrap().timeline_start, 100);
+    assert_eq!(view.transcript.completed.len(), 2);
+    assert_eq!(view.transcript.completed[0].timeline_index, 0);
+    assert_eq!(view.transcript.completed[1].timeline_index, 299);
+    assert!(view.transition_prepared);
+    assert_eq!(view.permission_timeout, source.permission_timeout);
+    assert_eq!(source.transcript.completed.len(), 3);
+}
+
+#[test]
+fn referenced_completed_output_is_retained_without_a_byte_limit() {
+    use octarium_domain::session::activity::{ActivityItem, ActivityKind, ActivityState};
+    let mut source = snapshot();
+    let call = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "finished".into(),
+            name: "read".into(),
+            arguments: serde_json::json!({}),
+            argument_buffer: String::new(),
+        }],
+        serde_json::Value::Null,
+    );
+    source.conversation.timeline = vec![TimelineItem::Message(call)];
+    let mut completed = ActivityItem::new(
+        "finished".into(),
+        "read".into(),
+        ActivityKind::Tool,
+        ActivityState::Succeeded,
+        None,
+    );
+    completed.output = Some(vec![ContentBlock::Text("x".repeat(4 * 1024 * 1024))]);
+    source
+        .conversation
+        .activities
+        .insert("finished".into(), completed);
+    source.conversation.activities.insert(
+        "live".into(),
+        ActivityItem::new(
+            "live".into(),
+            "waiting".into(),
+            ActivityKind::Tool,
+            ActivityState::WaitingForInput,
+            None,
+        ),
+    );
+    source.conversation.activities.insert(
+        "unreferenced".into(),
+        ActivityItem::new(
+            "unreferenced".into(),
+            "read".into(),
+            ActivityKind::Tool,
+            ActivityState::Succeeded,
+            None,
+        ),
+    );
+    let encoded = WireSessionSnapshot::windowed(&source, 300).unwrap();
+    assert!(serde_json::to_vec(&encoded).unwrap().len() > 4 * 1024 * 1024);
+    let view: SessionSnapshot = encoded.try_into().unwrap();
+    assert_eq!(view.conversation.timeline.len(), 1);
+    assert_eq!(
+        view.conversation.activities["finished"],
+        source.conversation.activities["finished"]
+    );
+    assert!(view.conversation.activities.contains_key("live"));
+    assert!(!view.conversation.activities.contains_key("unreferenced"));
+    assert!(source.conversation.activities["finished"].output.is_some());
+}
+
+#[test]
+fn history_windowing_preserves_exact_input_queue_occurrences_and_controls() {
+    use std::num::NonZeroU64;
+
+    use octarium_api::{
+        ServiceId,
+        commands::PromptMode,
+        identity::{QueueItemId, RuntimeLease},
+        snapshots::{InputCapabilities, QueueItemSnapshot},
+    };
+    use octarium_domain::session::queue::{QueuePauseReason, QueueState};
+
+    let mut source = snapshot();
+    let lease = RuntimeLease {
+        service: ServiceId {
+            backend: source.key.workspace.backend.clone(),
+            epoch: 1,
+        },
+        session: source.key.clone(),
+        generation: 7,
+    };
+    source.queue = [(1, 2, true), (2, 3, false)]
+        .into_iter()
+        .map(|(sequence, image_count, mutable)| QueueItemSnapshot {
+            item: QueueItemId::new(lease.clone(), NonZeroU64::new(sequence).unwrap()),
+            mode: PromptMode::FollowUp,
+            text: "same input".into(),
+            image_count,
+            mutable,
+        })
+        .collect();
+    source.queue_state = Some(QueueState::new(Some(QueuePauseReason::Stopped)));
+    source.input_capabilities =
+        Some(InputCapabilities::new(true, true, false).with_queue_resume(true));
+    // Entries omitted by the count window cannot acknowledge, deduplicate or
+    // withdraw input queue custody.
+    source.conversation.timeline = (0..301)
+        .map(|index| message(&index.to_string(), "x".repeat(4096)))
+        .collect();
+    let view: SessionSnapshot = WireSessionSnapshot::windowed(&source, 300)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(view.conversation.timeline.len(), 300);
+    assert_eq!(view.reading_window.unwrap().timeline_start, 1);
+    assert_eq!(view.queue, source.queue);
+    assert_ne!(view.queue[0].item, view.queue[1].item);
+    assert_eq!(view.input_capabilities, source.input_capabilities);
+    assert_eq!(view.queue_state, source.queue_state);
+    assert_eq!(source.queue.len(), 2);
+}
+
+#[test]
+fn window_and_full_snapshot_preserve_service_read_state() {
+    let mut source = snapshot();
+    let latest = octarium_api::MessageKey {
+        session: source.key.clone(),
+        source_epoch: 4,
+        native_session: SessionId::new("native-window"),
+        entry_id: "entry-window".into(),
+    };
+    source.read_state = octarium_api::SessionReadState {
+        read_through: Some(latest.clone()),
+        unread: octarium_api::UnreadCount::Count(2),
+        latest: Some(latest),
+    };
+    source.conversation.timeline = vec![message("entry-window", "read".into())];
+
+    let full = WireSessionSnapshot::try_from(&source).unwrap();
+    assert_eq!(
+        full.read_state,
+        WireSessionReadState::from(&source.read_state)
+    );
+    let back: SessionSnapshot = full.try_into().unwrap();
+    assert_eq!(back.read_state, source.read_state);
+
+    let encoded = WireSessionSnapshot::windowed(&source, 300).unwrap();
+    assert_eq!(
+        encoded.read_state,
+        WireSessionReadState::from(&source.read_state)
+    );
+    let view: SessionSnapshot = encoded.try_into().unwrap();
+    assert_eq!(view.read_state, source.read_state);
+    assert_eq!(view.conversation.timeline.len(), 1);
+}

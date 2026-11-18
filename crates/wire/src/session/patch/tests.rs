@@ -16,6 +16,8 @@ fn snapshot() -> SessionSnapshot {
         session: SessionId::new("session"),
     };
     SessionSnapshot {
+        reading_window: None,
+        read_state: Default::default(),
         summary: octarium_domain::SessionSummary {
             id: key.session.clone(),
             session_file: None,
@@ -159,6 +161,15 @@ fn history_update_preserves_settings_and_slash_inventory() {
 }
 
 #[test]
+fn historical_coverage_is_patched_and_can_be_cleared_explicitly() {
+    let before = snapshot();
+    let mut after = before.clone();
+    after.reading_window = Some(octarium_api::snapshots::ReadingWindow { timeline_start: 40, omitted_entries: 60 });
+    roundtrip(&before, &after);
+    roundtrip(&after, &before);
+}
+
+#[test]
 fn mismatched_identity_and_missing_nested_baseline_are_rejected() {
     let before = snapshot();
     let mut after = before.clone();
@@ -173,4 +184,32 @@ fn mismatched_identity_and_missing_nested_baseline_are_rejected() {
     changed.settings.confirmed.as_mut().unwrap().thinking = Some(ThinkingChoice("high".into()));
     let update = WireSessionUpdate::between(&populated, &changed, 7).unwrap();
     assert!(update.apply(&before).is_err());
+}
+
+#[test]
+fn read_state_only_patch_roundtrips_without_timeline_or_settings() {
+    let before = snapshot();
+    let mut after = before.clone();
+    let latest = octarium_api::MessageKey {
+        session: before.key.clone(),
+        source_epoch: 3,
+        native_session: SessionId::new("native-patch"),
+        entry_id: "entry-2".into(),
+    };
+    after.read_state = octarium_api::SessionReadState {
+        read_through: Some(latest.clone()),
+        unread: octarium_api::UnreadCount::Count(1),
+        latest: Some(latest),
+    };
+    let encoded = roundtrip(&before, &after);
+    assert!(encoded.get("settings").is_none());
+    assert!(encoded.get("conversation").is_none());
+    assert!(encoded.get("transcript").is_none());
+    let fields = encoded["fields"].as_object().unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(
+        fields["read_state"]["value"]["read_through"]["entry_id"],
+        "entry-2"
+    );
+    roundtrip(&after, &before);
 }

@@ -20,6 +20,8 @@ use crate::{
     subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot},
 };
 
+mod history_page;
+pub use history_page::*;
 mod history_preview;
 
 pub use history_preview::*;
@@ -50,6 +52,8 @@ macro_rules! unit_enum_conversions {
 
 mod notice;
 pub use notice::*;
+mod patch;
+pub use patch::*;
 
 /// An image attached to a prompt, steer or follow-up draft.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1984,6 +1988,36 @@ impl TryFrom<WireConversationSnapshot>
     }
 }
 
+/// Proven transcript classification carried beside the original entry bytes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireCanonicalEntryKind {
+    #[default]
+    Unknown,
+    Message,
+    Other,
+}
+
+impl From<domain_history::CanonicalEntryKind> for WireCanonicalEntryKind {
+    fn from(value: domain_history::CanonicalEntryKind) -> Self {
+        match value {
+            domain_history::CanonicalEntryKind::Unknown => Self::Unknown,
+            domain_history::CanonicalEntryKind::Message => Self::Message,
+            domain_history::CanonicalEntryKind::Other => Self::Other,
+        }
+    }
+}
+
+impl From<WireCanonicalEntryKind> for domain_history::CanonicalEntryKind {
+    fn from(value: WireCanonicalEntryKind) -> Self {
+        match value {
+            WireCanonicalEntryKind::Unknown => Self::Unknown,
+            WireCanonicalEntryKind::Message => Self::Message,
+            WireCanonicalEntryKind::Other => Self::Other,
+        }
+    }
+}
+
 /// Metadata of one original session entry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireEntryMetadata {
@@ -1991,6 +2025,9 @@ pub struct WireEntryMetadata {
     pub parent_id: Option<String>,
     pub timestamp: Option<String>,
     pub raw: Value,
+    /// Advisory to API clients; the store/service remain the authority.
+    #[serde(default)]
+    pub canonical_kind: WireCanonicalEntryKind,
 }
 
 impl From<&domain_history::EntryMeta> for WireEntryMetadata {
@@ -2000,13 +2037,17 @@ impl From<&domain_history::EntryMeta> for WireEntryMetadata {
             parent_id: value.parent_id.clone(),
             timestamp: value.timestamp.clone(),
             raw: value.raw.clone(),
+            canonical_kind: value.canonical_kind.into(),
         }
     }
 }
 
 impl From<WireEntryMetadata> for domain_history::EntryMeta {
     fn from(value: WireEntryMetadata) -> Self {
-        domain_history::EntryMeta::new(value.id, value.parent_id, value.timestamp, value.raw)
+        let mut meta =
+            domain_history::EntryMeta::new(value.id, value.parent_id, value.timestamp, value.raw);
+        meta.canonical_kind = value.canonical_kind.into();
+        meta
     }
 }
 
@@ -2189,9 +2230,8 @@ mod tests {
         assert_eq!(wire.active.as_ref().unwrap().epoch, 4);
     }
 
-    #[test]
-    fn conversation_clock_fields_name_their_reference() {
-        let mut value = serde_json::to_value(WireConversationSnapshot {
+    fn snapshot_with_history(history_entries: Vec<WireEntryMetadata>) -> WireConversationSnapshot {
+        WireConversationSnapshot {
             timeline: Vec::new(),
             timeline_sequences: Vec::new(),
             suspended_streams: Vec::new(),
@@ -2222,14 +2262,70 @@ mod tests {
             current_thinking_level: None,
             context_tokens: None,
             usage: None,
-            history_entries: Vec::new(),
+            history_entries,
             hidden_history_entries: Vec::new(),
             hidden_live_messages: Vec::new(),
             pending_appended_entries: Vec::new(),
             pending_history_updates: Vec::new(),
             observation_watermark: 0,
-        })
+        }
+    }
+
+    #[test]
+    fn canonical_entry_kind_survives_full_snapshot_roundtrip() {
+        let mut meta = octarium_domain::session::history::EntryMeta::new(
+            Some("entry".into()),
+            None,
+            None,
+            serde_json::json!({"raw": true}),
+        );
+        meta.canonical_kind = octarium_domain::session::history::CanonicalEntryKind::Message;
+        let snapshot = snapshot_with_history(vec![WireEntryMetadata::from(&meta)]);
+        let json = serde_json::to_string(&snapshot).unwrap();
+        let decoded: WireConversationSnapshot = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            decoded.history_entries[0].canonical_kind,
+            WireCanonicalEntryKind::Message
+        );
+        let domain: octarium_domain::session::projection::ConversationSnapshot =
+            decoded.try_into().unwrap();
+        assert_eq!(
+            domain.history_entries[0].canonical_kind,
+            octarium_domain::session::history::CanonicalEntryKind::Message
+        );
+    }
+
+    #[test]
+    fn legacy_entry_metadata_defaults_to_unknown_classification() {
+        let legacy: WireEntryMetadata = serde_json::from_value(serde_json::json!({
+            "id": "entry",
+            "parent_id": null,
+            "timestamp": null,
+            "raw": null
+        }))
         .unwrap();
+        assert_eq!(legacy.canonical_kind, WireCanonicalEntryKind::Unknown);
+        let domain: octarium_domain::session::history::EntryMeta = legacy.into();
+        assert_eq!(
+            domain.canonical_kind,
+            octarium_domain::session::history::CanonicalEntryKind::Unknown
+        );
+        let other = WireEntryMetadata {
+            id: Some("other".into()),
+            parent_id: None,
+            timestamp: None,
+            raw: serde_json::Value::Null,
+            canonical_kind: WireCanonicalEntryKind::Other,
+        };
+        assert_eq!(
+            serde_json::to_value(other).unwrap()["canonical_kind"],
+            "other"
+        );
+    }
+
+    #[test]
+    fn conversation_clock_fields_name_their_reference() {
+        let mut value = serde_json::to_value(snapshot_with_history(Vec::new())).unwrap();
         assert_eq!(value["work_elapsed_ms"], 1_500);
         assert_eq!(value["extension_deadline_remaining_ms"], 2_500);
         assert!(value.get("work_started_at").is_none());

@@ -23,13 +23,13 @@ pub struct WireSessionHistoryPreviewSource {
     pub format_version: u32,
 }
 
-impl TryFrom<&api::history_preview::SessionHistoryPreviewSource>
+impl TryFrom<&api::SessionHistoryPreviewSource>
     for WireSessionHistoryPreviewSource
 {
     type Error = WireBackendError;
 
     fn try_from(
-        value: &api::history_preview::SessionHistoryPreviewSource,
+        value: &api::SessionHistoryPreviewSource,
     ) -> Result<Self, Self::Error> {
         Ok(Self {
             path: WirePath::from_path(&value.path)?,
@@ -41,7 +41,7 @@ impl TryFrom<&api::history_preview::SessionHistoryPreviewSource>
 }
 
 impl TryFrom<WireSessionHistoryPreviewSource>
-    for api::history_preview::SessionHistoryPreviewSource
+    for api::SessionHistoryPreviewSource
 {
     type Error = WireBackendError;
 
@@ -63,8 +63,8 @@ pub struct WireRecordedHistorySelection {
     pub has_messages: bool,
 }
 
-impl From<&api::history_preview::RecordedHistorySelection> for WireRecordedHistorySelection {
-    fn from(value: &api::history_preview::RecordedHistorySelection) -> Self {
+impl From<&api::RecordedHistorySelection> for WireRecordedHistorySelection {
+    fn from(value: &api::RecordedHistorySelection) -> Self {
         Self {
             model: value.model.as_ref().map(Into::into),
             thinking: value.thinking.as_ref().map(Into::into),
@@ -74,7 +74,7 @@ impl From<&api::history_preview::RecordedHistorySelection> for WireRecordedHisto
     }
 }
 
-impl From<WireRecordedHistorySelection> for api::history_preview::RecordedHistorySelection {
+impl From<WireRecordedHistorySelection> for api::RecordedHistorySelection {
     fn from(value: WireRecordedHistorySelection) -> Self {
         Self {
             model: value
@@ -101,10 +101,10 @@ pub struct WireSessionHistoryPreview {
     pub observation: Box<WireRetainedObservation>,
 }
 
-impl TryFrom<&api::history_preview::SessionHistoryPreview> for WireSessionHistoryPreview {
+impl TryFrom<&api::SessionHistoryPreview> for WireSessionHistoryPreview {
     type Error = WireBackendError;
 
-    fn try_from(value: &api::history_preview::SessionHistoryPreview) -> Result<Self, Self::Error> {
+    fn try_from(value: &api::SessionHistoryPreview) -> Result<Self, Self::Error> {
         Ok(Self {
             session: (&value.session).into(),
             source: (&value.source).try_into()?,
@@ -116,7 +116,7 @@ impl TryFrom<&api::history_preview::SessionHistoryPreview> for WireSessionHistor
     }
 }
 
-impl TryFrom<WireSessionHistoryPreview> for api::history_preview::SessionHistoryPreview {
+impl TryFrom<WireSessionHistoryPreview> for api::SessionHistoryPreview {
     type Error = WireBackendError;
 
     fn try_from(value: WireSessionHistoryPreview) -> Result<Self, Self::Error> {
