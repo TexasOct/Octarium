@@ -508,6 +508,14 @@ impl std::fmt::Debug for Logger {
 }
 
 impl Logger {
+    /// Nonblocking, point-in-time filter hint for optional observation work.
+    /// False also means closed or diagnostic-control contention. This does not
+    /// validate the schema, change health counters or guarantee sink admission;
+    /// callers must never gate business effects on it. Emission rechecks policy.
+    pub fn is_enabled(&self, spec: &EventSpec) -> bool {
+        !self.shared.closed.load(Ordering::Acquire) && self.shared.enabled(spec) == Some(true)
+    }
+
     pub fn emit(
         &self,
         spec: &'static EventSpec,

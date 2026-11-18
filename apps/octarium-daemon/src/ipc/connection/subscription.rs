@@ -14,8 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{ErrorCode, SubscriptionPoll, events::BackendEvent};
-use octarium_protocol::{FrameKind, Limits, OperationRequest, OperationResult};
+use octarium_api::{ErrorCode, SnapshotSubscription, SubscriptionPoll, events::BackendEvent};
+use octarium_protocol::{FrameKind, Limits, OperationRequest, OperationResult, RequestId};
 use octarium_sync::PoisonExt;
 use octarium_wire::{
     MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
@@ -110,23 +110,41 @@ pub(super) fn subscribe(
         Ok(subscribed) => subscribed,
         Err(error) => return writer.send_failed(id, WireBackendError::from(&error)),
     };
+    let observer = SubscriptionLog::new(
+        crate::logging::logger().cloned(),
+        &subscribed.snapshot.cursor.service,
+        &workspace,
+        origin,
+        payload.subscription,
+    );
+    start_subscription(
+        subscribed,
+        payload,
+        id,
+        observer,
+        writer,
+        limits,
+        subscriptions,
+    );
+}
+
+/// Deliver an acquired bootstrap before registering its event poller. Keeping
+/// this boundary separate from workspace acquisition lets transport failures
+/// release the original listener without admitting an unseen subscription.
+fn start_subscription(
+    subscribed: SnapshotSubscription,
+    payload: WireSubscribeRequest,
+    id: RequestId,
+    observer: SubscriptionLog,
+    writer: &Writer,
+    limits: &Limits,
+    subscriptions: &Subscriptions,
+) {
     let filter_resources = payload.resources.clone();
     subscribed
         .subscription
         .set_filter(move |event| backend_event_requested(&filter_resources, event));
-    let mut scoped_snapshot;
-    let snapshot = if payload.mode == WireSubscriptionMode::Windowed {
-        scoped_snapshot = subscribed.snapshot.clone();
-        scoped_snapshot.sessions.retain(|session| {
-            backend_event_requested(
-                &payload.resources,
-                &BackendEvent::SessionChanged(session.clone()),
-            )
-        });
-        &scoped_snapshot
-    } else {
-        &subscribed.snapshot
-    };
+    let snapshot = &subscribed.snapshot;
     let (updates, result) = if payload.mode == WireSubscriptionMode::Metadata {
         let sessions = snapshot
             .sessions
@@ -152,14 +170,6 @@ pub(super) fn subscribe(
             },
         )
     } else {
-        let updates = if payload.mode == WireSubscriptionMode::Windowed {
-            match SubscriptionPatchState::windowed(snapshot) {
-                Ok(state) => state,
-                Err(error) => return writer.send_failed(id, error),
-            }
-        } else {
-            SubscriptionPatchState::new(snapshot)
-        };
         let terminal_agents = match snapshot
             .terminal_agents
             .iter()
@@ -189,6 +199,14 @@ pub(super) fn subscribe(
             sessions: {
                 let mut encoded = Vec::with_capacity(snapshot.sessions.len());
                 for session in &snapshot.sessions {
+                    if payload.mode == WireSubscriptionMode::Windowed
+                        && !backend_event_requested(
+                            &payload.resources,
+                            &BackendEvent::SessionChanged(session.clone()),
+                        )
+                    {
+                        continue;
+                    }
                     let encoded_session = if payload.mode == WireSubscriptionMode::Windowed {
                         octarium_wire::session::WireSessionSnapshot::windowed(
                             session,
@@ -205,6 +223,14 @@ pub(super) fn subscribe(
                 encoded
             },
         };
+        let updates = if payload.mode == WireSubscriptionMode::Windowed {
+            match SubscriptionPatchState::windowed(snapshot.revision, &snapshot.sessions) {
+                Ok(state) => state,
+                Err(error) => return writer.send_failed(id, error),
+            }
+        } else {
+            SubscriptionPatchState::new(&subscribed.snapshot)
+        };
         (
             updates,
             WireSubscribeResult::Snapshot {
@@ -214,7 +240,6 @@ pub(super) fn subscribe(
     };
     let mode = SubscriptionMode::from(payload.mode);
     let revision = snapshot.cursor.revision;
-    let service = snapshot.cursor.service.clone();
     // Report the sessions actually encoded in the reply, not every backend
     // session the filters removed from a metadata or windowed snapshot.
     let session_count = match &result {
@@ -224,13 +249,6 @@ pub(super) fn subscribe(
             unreachable!("subscribe only builds snapshot replies")
         }
     };
-    let observer = SubscriptionLog::new(
-        crate::logging::logger().cloned(),
-        &service,
-        &workspace,
-        origin,
-        payload.subscription,
-    );
     // The wire DTO owns its data. Do not pin the original snapshot collection
     // throughout serialization or a slow client's chunk/queue waits.
     drop(subscribed.snapshot);
@@ -343,6 +361,11 @@ fn poll_subscription_updates(
 ) {
     let mut last_delivered = updates.revision();
     while !stop.load(Ordering::Acquire) {
+        if observer.queue_observation_due()
+            && let Ok(stats) = subscription.try_queue_stats()
+        {
+            observer.queue_observed(stats);
+        }
         let polled = match subscription.try_poll() {
             Ok(polled) => polled,
             Err(error) if error.code == ErrorCode::Busy => {
@@ -440,6 +463,13 @@ fn poll_subscription_updates(
                 }
             }
             SubscriptionPoll::ResyncRequired { cursor } => {
+                // Capture a short-lived overflow even if the periodic sample
+                // preceded it. Observation failure never changes recovery.
+                if observer.queue_observation_enabled()
+                    && let Ok(stats) = subscription.try_queue_stats()
+                {
+                    observer.queue_observed(stats);
+                }
                 resync_or_close(
                     &writer,
                     id,

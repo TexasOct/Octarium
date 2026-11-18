@@ -2,14 +2,16 @@
 //!
 //! Subscription records describe lifecycle and delivery outcomes only. Event
 //! bodies, paths, raw errors, cursors and payloads never enter this vocabulary.
-//! Updates are sampled by the poller so a busy subscription keeps one debug
-//! record per second with a cumulative count.
+//! Updates and count-only queue observations are sampled independently, at
+//! most once per second each. A lagged queue gets one final observation before
+//! its poller exits, unless that same state was just reported.
 
 use std::time::{Duration, Instant};
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::{ServiceId, WorkspaceKey, events::SubscriptionQueueStats};
 use octarium_logging::{
-    EventFields, EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger,
+    EmitOutcome, EventFields, EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext,
+    Logger,
 };
 use octarium_wire::lifecycle::{WireSubscriptionEventBody, WireSubscriptionMode};
 
@@ -64,6 +66,19 @@ static UPDATE_DELIVERED: EventSpec = EventSpec::new(
         FieldSpec::new("kind", FieldKind::Label(UPDATE_KIND_LABELS)),
     ],
 );
+static QUEUE_OBSERVED: EventSpec = EventSpec::new(
+    TARGET,
+    Level::Debug,
+    "daemon.subscription.queue.observed",
+    "Subscription queue observed",
+    &[
+        FieldSpec::new("depth", FieldKind::Unsigned),
+        FieldSpec::new("capacity", FieldKind::Unsigned),
+        FieldSpec::new("high_water", FieldKind::Unsigned),
+        FieldSpec::new("overflows", FieldKind::Unsigned),
+        FieldSpec::new("lagged", FieldKind::Boolean),
+    ],
+);
 static RESYNC_REQUESTED: EventSpec = EventSpec::new(
     TARGET,
     Level::Warn,
@@ -109,6 +124,7 @@ pub(crate) static INVENTORY: &[&EventSpec] = &[
     &OPENED,
     &SNAPSHOT_FAILED,
     &UPDATE_DELIVERED,
+    &QUEUE_OBSERVED,
     &RESYNC_REQUESTED,
     &RESYNC_DELIVERED,
     &RESYNC_CANCELLED,
@@ -212,6 +228,8 @@ pub(crate) struct SubscriptionLog {
     logger: Option<Logger>,
     context: LogContext,
     last_update_log: Option<Instant>,
+    last_queue_attempt: Option<Instant>,
+    last_queue_stats: Option<SubscriptionQueueStats>,
     updates: u64,
 }
 
@@ -267,6 +285,8 @@ impl SubscriptionLog {
             logger,
             context,
             last_update_log: None,
+            last_queue_attempt: None,
+            last_queue_stats: None,
             updates: 0,
         }
     }
@@ -277,6 +297,8 @@ impl SubscriptionLog {
             logger: None,
             context: LogContext::new(),
             last_update_log: None,
+            last_queue_attempt: None,
+            last_queue_stats: None,
             updates: 0,
         }
     }
@@ -317,6 +339,48 @@ impl SubscriptionLog {
         });
     }
 
+    /// Gate the nonblocking stats lock too, not just the eventual log write.
+    /// A contended attempt is skipped until the next interval.
+    pub(crate) fn queue_observation_due(&mut self) -> bool {
+        self.queue_observation_due_at(Instant::now())
+    }
+
+    pub(crate) fn queue_observation_due_at(&mut self, at: Instant) -> bool {
+        if self.logger.is_none()
+            || self.last_queue_attempt.is_some_and(|last| {
+                at.checked_duration_since(last).unwrap_or_default() < UPDATE_LOG_INTERVAL
+            })
+        {
+            return false;
+        }
+        self.last_queue_attempt = Some(at);
+        self.queue_observation_enabled()
+    }
+
+    pub(crate) fn queue_observation_enabled(&self) -> bool {
+        self.logger
+            .as_ref()
+            .is_some_and(|logger| logger.is_enabled(&QUEUE_OBSERVED))
+    }
+
+    pub(crate) fn queue_observed(&mut self, stats: SubscriptionQueueStats) {
+        // The final lag observation may follow a periodic one immediately.
+        if stats.lagged && self.last_queue_stats == Some(stats) {
+            return;
+        }
+        let outcome = self.emit(&QUEUE_OBSERVED, |fields| {
+            fields
+                .unsigned("depth", stats.depth as u64)
+                .unsigned("capacity", stats.capacity as u64)
+                .unsigned("high_water", stats.high_water as u64)
+                .unsigned("overflows", stats.overflows)
+                .boolean("lagged", stats.lagged);
+        });
+        if outcome == EmitOutcome::Submitted {
+            self.last_queue_stats = Some(stats);
+        }
+    }
+
     pub(crate) fn resync_requested(&self, revision: u64, reason: ResyncReason) {
         self.emit(&RESYNC_REQUESTED, |fields| {
             fields
@@ -349,10 +413,12 @@ impl SubscriptionLog {
         });
     }
 
-    fn emit(&self, spec: &'static EventSpec, fields: impl FnOnce(&mut EventFields)) {
-        if let Some(logger) = &self.logger {
-            logger.emit(spec, &self.context, fields);
-        }
+    fn emit(&self, spec: &'static EventSpec, fields: impl FnOnce(&mut EventFields)) -> EmitOutcome {
+        self.logger
+            .as_ref()
+            .map_or(EmitOutcome::NotAccepted, |logger| {
+                logger.emit(spec, &self.context, fields)
+            })
     }
 }
 

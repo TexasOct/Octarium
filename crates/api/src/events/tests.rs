@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use super::{EventHub, SubscriptionPoll};
+use super::{EventHub, SubscriptionPoll, SubscriptionQueueStats, SubscriptionSource};
 use crate::{BackendId, ErrorCode, ServiceId, identity::EventCursor};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -291,6 +291,81 @@ fn deferred_source_notifications_allow_reentrant_bootstrap_after_commit() {
         notifications.notify();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
+}
+
+#[test]
+fn queue_stats_cover_hub_and_source_without_changing_delivery() {
+    for from_source in [false, true] {
+        let hub = hub();
+        let initial = hub.snapshot_subscribe(capacity(2), None).unwrap();
+        let source = SubscriptionSource::new(initial.cursor.clone());
+        let reader = if from_source {
+            source.subscribe(capacity(2), None).unwrap()
+        } else {
+            initial.subscription
+        };
+        reader.set_filter(|value| *value != 0);
+        let publish = |value| {
+            let cursor = hub.publish(|_| value).unwrap();
+            if from_source {
+                source.publish(cursor, value).unwrap();
+            }
+        };
+        let expected = |depth, high_water, overflows, lagged| SubscriptionQueueStats {
+            depth,
+            capacity: 2,
+            high_water,
+            overflows,
+            lagged,
+        };
+        assert_eq!(reader.try_queue_stats().unwrap(), expected(0, 0, 0, false));
+        publish(0);
+        assert_eq!(reader.try_queue_stats().unwrap(), expected(0, 0, 0, false));
+        publish(1);
+        publish(2);
+        assert_eq!(reader.try_queue_stats().unwrap(), expected(2, 2, 0, false));
+        assert!(
+            matches!(reader.try_poll().unwrap(), SubscriptionPoll::Event(event) if event.value == 1)
+        );
+        assert_eq!(reader.try_queue_stats().unwrap(), expected(1, 2, 0, false));
+        publish(3);
+        publish(4);
+        assert_eq!(reader.try_queue_stats().unwrap(), expected(0, 2, 1, true));
+        publish(5);
+        assert_eq!(reader.try_queue_stats().unwrap(), expected(0, 2, 1, true));
+        assert!(
+            matches!(reader.try_poll().unwrap(), SubscriptionPoll::ResyncRequired { cursor } if cursor.revision == 6)
+        );
+        assert_eq!(reader.try_queue_stats().unwrap(), expected(0, 2, 1, true));
+    }
+}
+
+#[test]
+fn queue_stats_do_not_count_explicit_resync_as_overflow_or_acquire_the_hub() {
+    let hub = hub();
+    let initial = hub.snapshot_subscribe(capacity(2), None).unwrap();
+    let source = SubscriptionSource::<u8>::new(initial.cursor.clone());
+    let reader = source.subscribe(capacity(2), None).unwrap();
+    hub.publish(|_| 1).unwrap();
+    hub.replace_snapshot_and_require_resync(|_| Snapshot {
+        installed_at: None,
+        entries: vec![],
+    })
+    .unwrap();
+    source.require_resync(initial.cursor).unwrap();
+    for reader in [&initial.subscription, &reader] {
+        let stats = reader.try_queue_stats().unwrap();
+        assert!(stats.lagged);
+        assert_eq!(stats.depth, 0);
+        assert_eq!(stats.overflows, 0);
+        let _busy = reader.listener.lock().unwrap();
+        assert_eq!(reader.try_queue_stats().unwrap_err().code, ErrorCode::Busy);
+    }
+    let _hub_lock = hub.inner.lock().unwrap();
+    assert_eq!(
+        initial.subscription.try_queue_stats().unwrap().high_water,
+        1
+    );
 }
 
 #[test]

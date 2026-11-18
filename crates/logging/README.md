@@ -75,6 +75,12 @@ suppressed and closed events do not call the field-construction closure.
 Caller code inside that closure is responsible for remaining bounded and free
 of side effects/I/O.
 
+Use `logger.is_enabled(&SPEC)` before optional observation work that cannot
+fit inside the field closure. It is a nonblocking, side-effect-free policy
+hint: closed, filtered or contended diagnostic control returns false. It
+does not validate schemas or guarantee output admission; `emit` rechecks
+policy. Never gate business effects on this hint.
+
 ### Safe schemas and context
 
 Serde derives handle typed records and enum configuration decoding; existing

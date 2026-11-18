@@ -64,6 +64,7 @@ static PAGE_REQUESTED: EventSpec = EventSpec::new(
         FieldSpec::new("pages", FieldKind::Unsigned),
         FieldSpec::new("entries", FieldKind::Unsigned),
         FieldSpec::new("revision", FieldKind::Unsigned),
+        FieldSpec::new("retry", FieldKind::Boolean),
     ],
 );
 
@@ -231,6 +232,7 @@ pub(super) fn page_requested(
     pages: u64,
     entries: u64,
     revision: u64,
+    retry: bool,
 ) {
     emit(
         logger,
@@ -243,7 +245,8 @@ pub(super) fn page_requested(
                 .label("direction", direction)
                 .unsigned("pages", pages)
                 .unsigned("entries", entries)
-                .unsigned("revision", revision);
+                .unsigned("revision", revision)
+                .boolean("retry", retry);
         },
     );
 }

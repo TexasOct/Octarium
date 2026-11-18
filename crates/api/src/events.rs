@@ -61,10 +61,46 @@ type EventFilter<T> = Arc<dyn Fn(&T) -> bool + Send + Sync>;
 struct Listener<T> {
     queue: VecDeque<Event<T>>,
     capacity: usize,
+    high_water: usize,
+    overflows: u64,
     lagged: bool,
     wake: Option<Wake>,
     filter: Option<EventFilter<T>>,
 }
+impl<T: Clone> Listener<T> {
+    fn enqueue(&mut self, cursor: &EventCursor, value: &T) -> bool {
+        if self.filter.as_ref().is_some_and(|filter| !filter(value)) {
+            return false;
+        }
+        if !self.lagged {
+            if self.queue.len() == self.capacity {
+                self.queue.clear();
+                self.lagged = true;
+                self.overflows = self.overflows.saturating_add(1);
+            } else {
+                self.queue.push_back(Event {
+                    cursor: cursor.clone(),
+                    value: value.clone(),
+                });
+                self.high_water = self.high_water.max(self.queue.len());
+            }
+        }
+        true
+    }
+}
+
+/// Count-only observation of one listener. Not a payload-byte or heap estimate.
+/// High-water and overflow counts cover this listener's lifetime; explicit
+/// resync barriers do not count as capacity overflows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SubscriptionQueueStats {
+    pub depth: usize,
+    pub capacity: usize,
+    pub high_water: usize,
+    pub overflows: u64,
+    pub lagged: bool,
+}
+
 struct Hub<S, T> {
     snapshot: S,
     cursor: EventCursor,
@@ -134,6 +170,8 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
         let listener = Arc::new(Mutex::new(Listener {
             queue: VecDeque::new(),
             capacity: capacity.get(),
+            high_water: 0,
+            overflows: 0,
             lagged: false,
             wake,
             filter: None,
@@ -181,23 +219,8 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
         let mut wakes = Vec::new();
         for listener in hub.listeners.values() {
             let mut listener = listener.lock().map_err(|_| failed())?;
-            if listener
-                .filter
-                .as_ref()
-                .is_some_and(|filter| !filter(&value))
-            {
+            if !listener.enqueue(&cursor, &value) {
                 continue;
-            }
-            if !listener.lagged {
-                if listener.queue.len() == listener.capacity {
-                    listener.queue.clear();
-                    listener.lagged = true;
-                } else {
-                    listener.queue.push_back(Event {
-                        cursor: cursor.clone(),
-                        value: value.clone(),
-                    });
-                }
             }
             if let Some(wake) = &listener.wake {
                 wakes.push(wake.clone());
@@ -277,6 +300,19 @@ fn unregister<S, T>(hub: Weak<Mutex<Hub<S, T>>>, id: u64) {
     }
 }
 impl<T> Subscription<T> {
+    /// Observe counters without blocking or inspecting/cloning queued events.
+    /// This takes only the listener lock and never acquires the hub lock.
+    pub fn try_queue_stats(&self) -> Result<SubscriptionQueueStats, BackendError> {
+        let listener = self.listener.try_lock().map_err(lock_error)?;
+        Ok(SubscriptionQueueStats {
+            depth: listener.queue.len(),
+            capacity: listener.capacity,
+            high_water: listener.high_water,
+            overflows: listener.overflows,
+            lagged: listener.lagged,
+        })
+    }
+
     pub fn try_poll(&self) -> Result<SubscriptionPoll<T>, BackendError> {
         // Acquire hub before listener, matching publisher lock order.
         let (cursor, closed) = (self.status)()?;
@@ -353,6 +389,8 @@ impl<T: Clone + Send + 'static> SubscriptionSource<T> {
         let listener = Arc::new(Mutex::new(Listener {
             queue: VecDeque::new(),
             capacity: capacity.get(),
+            high_water: 0,
+            overflows: 0,
             lagged: false,
             wake,
             filter: None,
@@ -405,23 +443,8 @@ impl<T: Clone + Send + 'static> SubscriptionSource<T> {
         let mut wakes = Vec::new();
         for listener in source.listeners.values() {
             let mut listener = listener.lock().map_err(|_| failed())?;
-            if listener
-                .filter
-                .as_ref()
-                .is_some_and(|filter| !filter(&value))
-            {
+            if !listener.enqueue(&cursor, &value) {
                 continue;
-            }
-            if !listener.lagged {
-                if listener.queue.len() == listener.capacity {
-                    listener.queue.clear();
-                    listener.lagged = true;
-                } else {
-                    listener.queue.push_back(Event {
-                        cursor: cursor.clone(),
-                        value: value.clone(),
-                    });
-                }
             }
             if let Some(wake) = &listener.wake {
                 wakes.push(wake.clone());

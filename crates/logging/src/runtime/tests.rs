@@ -334,6 +334,54 @@ fn identical_diagnostic_restart_crossing_expiry_at_start_lock_advances_generatio
 }
 
 #[test]
+fn enablement_probe_is_nonblocking_side_effect_free_and_honors_diagnostics_and_close() {
+    static BASE: EventSpec = EventSpec::new(
+        "octarium::app",
+        Level::Info,
+        "fixture.probe.base",
+        "Base probe",
+        &[],
+    );
+    static DEBUG: EventSpec = EventSpec::new(
+        "octarium::app",
+        Level::Debug,
+        "fixture.probe.debug",
+        "Debug probe",
+        &[],
+    );
+    let guard = start_with_stderr(
+        LoggingOptions::new().with_files(false).with_stderr(false),
+        io::sink(),
+    )
+    .unwrap();
+    let logger = guard.logger().clone();
+    let filtered = logger.health().filtered();
+    let dropped = logger.health().control_dropped();
+    assert!(logger.is_enabled(&BASE));
+    assert!(!logger.is_enabled(&DEBUG));
+    logger
+        .start_diagnostic(DiagnosticOptions::new(&[crate::DiagnosticScope::Startup]).unwrap())
+        .unwrap();
+    assert!(logger.is_enabled(&DEBUG));
+    let lock = logger.shared.control.lock().unwrap();
+    assert!(
+        logger.is_enabled(&BASE),
+        "base policy requires no diagnostic lock"
+    );
+    assert!(
+        !logger.is_enabled(&DEBUG),
+        "contention must not block optional work"
+    );
+    drop(lock);
+    logger.end_diagnostic();
+    assert!(!logger.is_enabled(&DEBUG));
+    assert_eq!(logger.health().filtered(), filtered);
+    assert_eq!(logger.health().control_dropped(), dropped);
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    assert!(!logger.is_enabled(&BASE));
+}
+
+#[test]
 fn forced_diagnostic_control_contention_reports_loss_without_replaying_attempt() {
     static SNAPSHOT: EventSpec = EventSpec::new(
         "octarium::app",

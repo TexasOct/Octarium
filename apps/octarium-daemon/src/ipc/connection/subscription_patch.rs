@@ -45,22 +45,21 @@ impl SubscriptionPatchState {
             sessions: HashMap::new(),
         }
     }
-    /// Window before both wire conversion and baseline retention. The original full
-    /// backend history is neither mutated nor retained by this subscription.
-    pub(super) fn windowed(snapshot: &BackendSnapshot) -> Result<Self, WireBackendError> {
+    /// Reuse the reply's already-windowed DTOs. Decoding is still required:
+    /// wire conversion normalizes previews/times and validates observer state.
+    /// No full backend history is retained by this subscription.
+    pub(super) fn windowed(
+        revision: u64,
+        sessions: &[octarium_wire::session::WireSessionSnapshot],
+    ) -> Result<Self, WireBackendError> {
         let mut state = Self {
-            revision: snapshot.cursor.revision,
+            revision,
             windowed: true,
             ..Self::default()
         };
-        for session in &snapshot.sessions {
-            let view = octarium_wire::session::WireSessionSnapshot::windowed(
-                session,
-                OBSERVER_TIMELINE_ITEMS,
-            )?;
-            state
-                .sessions
-                .insert(session.key.clone(), Arc::new(view.try_into()?));
+        for session in sessions {
+            let view: SessionSnapshot = session.clone().try_into()?;
+            state.sessions.insert(view.key.clone(), Arc::new(view));
         }
         Ok(state)
     }
@@ -69,7 +68,10 @@ impl SubscriptionPatchState {
         if self.windowed
             && let BackendEvent::SessionChanged(session) = event
         {
-            let view = octarium_wire::session::WireSessionSnapshot::windowed(&session, OBSERVER_TIMELINE_ITEMS)?;
+            let view = octarium_wire::session::WireSessionSnapshot::windowed(
+                &session,
+                OBSERVER_TIMELINE_ITEMS,
+            )?;
             return Ok(BackendEvent::SessionChanged(Arc::new(view.try_into()?)));
         }
         Ok(event)
@@ -77,9 +79,14 @@ impl SubscriptionPatchState {
 
     /// Omitted metadata-mode events must not advance the delivered baseline.
     pub(super) fn observes(&self, event: &BackendEvent) -> bool {
-        !self.metadata || matches!(event,
-            BackendEvent::SessionChanged(_) | BackendEvent::SessionRemoved(_)
-            | BackendEvent::SessionReleased(_) | BackendEvent::WorkspaceReleased(_))
+        !self.metadata
+            || matches!(
+                event,
+                BackendEvent::SessionChanged(_)
+                    | BackendEvent::SessionRemoved(_)
+                    | BackendEvent::SessionReleased(_)
+                    | BackendEvent::WorkspaceReleased(_)
+            )
     }
     /// The revision this subscription has delivered; patches never cross it.
     pub(super) const fn revision(&self) -> u64 {
@@ -91,11 +98,17 @@ impl SubscriptionPatchState {
     ) -> Result<WireSubscriptionEventBody, WireBackendError> {
         if self.metadata {
             return match event {
-                BackendEvent::SessionChanged(next) => Ok(WireSubscriptionEventBody::SessionMetadataChanged {
-                    session: Box::new(octarium_wire::session::WireSessionMetadata::from(next.as_ref())),
-                }),
+                BackendEvent::SessionChanged(next) => {
+                    Ok(WireSubscriptionEventBody::SessionMetadataChanged {
+                        session: Box::new(octarium_wire::session::WireSessionMetadata::from(
+                            next.as_ref(),
+                        )),
+                    })
+                }
                 _ if self.observes(event) => wire_event(event.clone()),
-                _ => Err(WireBackendError::invalid("event is not part of metadata observation")),
+                _ => Err(WireBackendError::invalid(
+                    "event is not part of metadata observation",
+                )),
             };
         }
         if let BackendEvent::SessionChanged(next) = event

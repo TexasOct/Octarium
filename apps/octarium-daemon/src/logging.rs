@@ -144,8 +144,17 @@ pub(crate) static CLIENT_FAILED: EventSpec = EventSpec::new(
         ),
         FieldSpec::new(
             "transport",
-            FieldKind::Label(&["none", "closed", "backpressure", "io", "timeout"]),
+            FieldKind::Label(&[
+                "none",
+                "closed",
+                "backpressure",
+                "io",
+                "timeout",
+                "write_timeout",
+            ]),
         ),
+        FieldSpec::new("written_bytes", FieldKind::Unsigned),
+        FieldSpec::new("frame_bytes", FieldKind::Unsigned),
     ],
 );
 static HEARTBEAT_DELAYED: EventSpec = EventSpec::new(
@@ -189,26 +198,144 @@ pub(crate) static HANDSHAKE_FAILED: EventSpec = EventSpec::new(
     Level::Warn,
     "daemon.client.handshake_failed",
     "Client handshake failed",
-    &[FieldSpec::new(
-        "reason",
-        FieldKind::Label(&[
-            "timeout",
-            "closed",
-            "backpressure",
-            "io",
-            "protocol",
-            "unexpected_frame",
-            "version_mismatch",
-            "unauthorized",
-            "busy",
-            "shutting_down",
-            "invalid_request",
-        ]),
-    )],
+    &[
+        FieldSpec::new(
+            "reason",
+            FieldKind::Label(&[
+                "timeout",
+                "write_timeout",
+                "closed",
+                "backpressure",
+                "io",
+                "protocol",
+                "unexpected_frame",
+                "version_mismatch",
+                "unauthorized",
+                "busy",
+                "shutting_down",
+                "invalid_request",
+            ]),
+        ),
+        FieldSpec::new("written_bytes", FieldKind::Unsigned),
+        FieldSpec::new("frame_bytes", FieldKind::Unsigned),
+    ],
 )
 .with_advisory_limit();
 
+static HISTORY_QUERY: EventSpec = EventSpec::new(
+    "octarium::daemon::history",
+    Level::Info,
+    "daemon.history.query",
+    "History query dispatched by the daemon",
+    &[
+        FieldSpec::new("request_sequence", FieldKind::Unsigned),
+        FieldSpec::new("backend_sequence", FieldKind::Unsigned),
+        FieldSpec::new(
+            "stage",
+            FieldKind::Label(&[
+                "decode",
+                "schema",
+                "workspace",
+                "admit",
+                "await",
+                "encode",
+                "complete",
+            ]),
+        ),
+        FieldSpec::new(
+            "error_code",
+            FieldKind::Label(&[
+                "none",
+                "cancelled",
+                "invalid_input",
+                "unsupported",
+                "not_found",
+                "denied",
+                "closed",
+                "busy",
+                "queue_full",
+                "backpressure",
+                "oversized",
+                "read_failed",
+                "stale_revision",
+                "stale_service",
+                "deadline_exceeded",
+                "worker_failed",
+                "encode_failed",
+                "other",
+            ]),
+        ),
+        FieldSpec::new("duration_ms", FieldKind::Unsigned),
+    ],
+);
+
+pub(crate) fn history_query(
+    sequence: u64,
+    backend_sequence: Option<u64>,
+    stage: &'static str,
+    outcome: Option<&octarium_protocol::Outcome>,
+    duration: Duration,
+) {
+    let Some(logger) = logger() else { return };
+    use octarium_protocol::Outcome;
+    let error_code = match outcome {
+        None | Some(Outcome::Completed { .. }) => "none",
+        Some(Outcome::Cancelled) => "cancelled",
+        Some(Outcome::Failed { error }) => match error.code.as_str() {
+            code @ ("invalid_input" | "unsupported" | "not_found" | "denied" | "closed"
+            | "busy" | "queue_full" | "backpressure" | "oversized" | "read_failed"
+            | "stale_revision" | "stale_service" | "deadline_exceeded"
+            | "worker_failed" | "encode_failed") => code,
+            _ => "other",
+        },
+        Some(Outcome::Unknown { .. }) => "other",
+    };
+    logger.emit(&HISTORY_QUERY, &LogContext::new(), |fields| {
+        fields
+            .unsigned("request_sequence", sequence)
+            .label(
+                "stage",
+                if error_code == "none" {
+                    "complete"
+                } else {
+                    stage
+                },
+            )
+            .label("error_code", error_code)
+            .unsigned("duration_ms", duration.as_millis() as u64);
+        if let Some(sequence) = backend_sequence {
+            fields.unsigned("backend_sequence", sequence);
+        }
+    });
+}
+
+static HISTORY_DELIVERY: EventSpec = EventSpec::new(
+    "octarium::daemon::history",
+    Level::Info,
+    "daemon.history.delivery",
+    "History reply framing and queue result",
+    &[
+        FieldSpec::new("request_sequence", FieldKind::Unsigned),
+        FieldSpec::new("status", FieldKind::Label(&["queued", "failed"])),
+        FieldSpec::new("queued_payload_bytes", FieldKind::Unsigned),
+        FieldSpec::new("duration_ms", FieldKind::Unsigned),
+    ],
+);
+
+pub(crate) fn history_delivery(sequence: u64, sent: bool, bytes: u64, duration: Duration) {
+    let Some(logger) = logger() else { return };
+    logger.emit(&HISTORY_DELIVERY, &LogContext::new(), |fields| {
+        fields
+            .unsigned("request_sequence", sequence)
+            .label("status", if sent { "queued" } else { "failed" })
+            .unsigned("queued_payload_bytes", bytes)
+            .unsigned("duration_ms", duration.as_millis() as u64);
+    });
+}
+
 pub(crate) static INVENTORY: &[&EventSpec] = &[
+    &HISTORY_QUERY,
+    &HISTORY_DELIVERY,
     &DAEMON_STARTED,
     &DAEMON_LISTENING,
     &DAEMON_SHUTDOWN_STARTED,
@@ -358,16 +485,13 @@ pub(crate) fn client_disconnected(lane: Lane, reason: &'static str) {
     });
 }
 
-pub(crate) fn client_failed(lane: Lane) {
-    connection_failed(lane, "output", None);
-}
-
 pub(crate) fn connection_failed(lane: Lane, reason: &'static str, error: Option<&TransportError>) {
     emit(&CLIENT_FAILED, |fields| {
         fields
             .label("lane", lane.label())
             .label("reason", reason)
             .label("transport", error.map(transport_reason).unwrap_or("none"));
+        write_progress(fields, error);
     });
 }
 
@@ -388,6 +512,10 @@ pub(crate) fn connection_refused(active: usize, limit: usize) {
 }
 
 pub(crate) fn handshake_failed(error: &HandshakeError) {
+    if let HandshakeError::Transport(error) = error {
+        transport_failed(error);
+        return;
+    }
     let reason = handshake_reason(error);
     emit(&HANDSHAKE_FAILED, |fields| {
         fields.label("reason", reason);
@@ -404,7 +532,16 @@ pub(crate) fn transport_failed(error: &TransportError) {
     let reason = transport_reason(error);
     emit(&HANDSHAKE_FAILED, |fields| {
         fields.label("reason", reason);
+        write_progress(fields, Some(error));
     });
+}
+
+fn write_progress(fields: &mut octarium_logging::EventFields, error: Option<&TransportError>) {
+    if let Some(TransportError::WriteTimeout { written, total }) = error {
+        fields
+            .unsigned("written_bytes", *written as u64)
+            .unsigned("frame_bytes", *total as u64);
+    }
 }
 
 pub(crate) fn output_refused(reason: OutputErrorCode) {
@@ -451,6 +588,7 @@ fn transport_reason(error: &TransportError) -> &'static str {
         TransportError::Backpressure => "backpressure",
         TransportError::Io(_) => "io",
         TransportError::Timeout => "timeout",
+        TransportError::WriteTimeout { .. } => "write_timeout",
     }
 }
 
@@ -483,8 +621,14 @@ mod tests {
         client_connected(Lane::PtyOutput);
         client_disconnected(Lane::Business, "end_of_stream");
         client_disconnected(Lane::PtyOutput, "end_of_stream");
-        client_failed(Lane::Business);
-        client_failed(Lane::PtyOutput);
+        connection_failed(
+            Lane::PtyOutput,
+            "output",
+            Some(&TransportError::WriteTimeout {
+                written: 4096,
+                total: 8192,
+            }),
+        );
         for reason in [
             "setup",
             "output",
@@ -518,6 +662,10 @@ mod tests {
         let logger = test_logger();
         let errors = [
             HandshakeError::Transport(TransportError::Timeout),
+            HandshakeError::Transport(TransportError::WriteTimeout {
+                written: 12,
+                total: 24,
+            }),
             HandshakeError::Transport(TransportError::Backpressure),
             HandshakeError::Protocol(octarium_protocol::CodecError::UnknownKind(255)),
             HandshakeError::UnexpectedFrame {

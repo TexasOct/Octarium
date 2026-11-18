@@ -213,7 +213,54 @@ pub(crate) fn message_window(
     });
 }
 
+static HISTORY_QUERY: EventSpec = EventSpec::new(
+    "octarium::client::history",
+    Level::Info,
+    "client.history.query",
+    "History query reached an IPC outcome",
+    &[
+        FieldSpec::new("request_sequence", FieldKind::Unsigned),
+        FieldSpec::new("older", FieldKind::Boolean),
+        FieldSpec::new("anchored", FieldKind::Boolean),
+        FieldSpec::new(
+            "stage",
+            FieldKind::Label(&[
+                "encode",
+                "transport",
+                "daemon_reply",
+                "timeout",
+                "decode",
+                "complete",
+            ]),
+        ),
+        FieldSpec::new("error_code", FieldKind::Label(API_CODES)),
+        FieldSpec::new("duration_ms", FieldKind::Unsigned),
+    ],
+);
+
+pub(crate) fn history_query(
+    sequence: u64,
+    older: bool,
+    anchored: bool,
+    stage: &'static str,
+    code: Option<octarium_api::ErrorCode>,
+    duration: Duration,
+) {
+    if let Some(logger) = logger() {
+        logger.emit(&HISTORY_QUERY, &LogContext::new(), |fields| {
+            fields
+                .unsigned("request_sequence", sequence)
+                .boolean("older", older)
+                .boolean("anchored", anchored)
+                .label("stage", stage)
+                .label("error_code", code.map(api_code_label).unwrap_or("none"))
+                .unsigned("duration_ms", duration.as_millis() as u64);
+        });
+    }
+}
+
 static INVENTORY: &[&EventSpec] = &[
+    &HISTORY_QUERY,
     &MESSAGE_WINDOW,
     &UI_FEEDBACK,
     &CLIENT_STARTED,

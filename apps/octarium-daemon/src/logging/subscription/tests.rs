@@ -163,6 +163,13 @@ fn subscription_events_have_exhaustive_levels_and_bounded_fields() {
     log.opened(SubscriptionMode::Full, 10, 2);
     log.snapshot_failed();
     log.update_delivered(11, UpdateKind::SessionUpdated);
+    log.queue_observed(octarium_api::events::SubscriptionQueueStats {
+        depth: 2,
+        capacity: 256,
+        high_water: 8,
+        overflows: 0,
+        lagged: false,
+    });
     log.resync_requested(12, ResyncReason::HubLagged);
     log.resync_delivered(12, ResyncReason::HubLagged);
     log.resync_cancelled(12, ResyncReason::HubLagged);
@@ -185,6 +192,11 @@ fn subscription_events_have_exhaustive_levels_and_bounded_fields() {
             "daemon.subscription.update.delivered",
             "DEBUG",
             BTreeSet::from(["kind", "revision", "updates"]),
+        ),
+        (
+            "daemon.subscription.queue.observed",
+            "DEBUG",
+            BTreeSet::from(["capacity", "depth", "high_water", "lagged", "overflows"]),
         ),
         (
             "daemon.subscription.resync.requested",
@@ -221,7 +233,7 @@ fn subscription_events_have_exhaustive_levels_and_bounded_fields() {
             .as_str()
             .is_some_and(|event| event.starts_with("daemon.subscription."))
     });
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 8);
     for record in &all {
         for forbidden in ["error", "cursor", "payload", "path", "token", "detail"] {
             assert!(
@@ -280,6 +292,100 @@ fn update_logging_is_sampled_with_a_cumulative_count() {
     assert_eq!(update[1]["fields"]["updates"], 3);
     assert_eq!(update[1]["fields"]["revision"], 12);
     assert_eq!(update[1]["fields"]["kind"], "session_metadata");
+}
+
+#[test]
+fn queue_logging_is_sampled_and_reports_the_final_lag_once() {
+    let root = tempfile::tempdir().unwrap();
+    let guard = start(root.path());
+    let logger = guard.logger().clone();
+    let directory = logger.directory().expect("file logger").to_owned();
+    let mut log = SubscriptionLog::new(Some(logger.clone()), &service(), &workspace(), 7, 9);
+    let stats = octarium_api::events::SubscriptionQueueStats {
+        depth: 2,
+        capacity: 256,
+        high_water: 8,
+        overflows: 0,
+        lagged: false,
+    };
+    let started = Instant::now();
+    assert!(log.queue_observation_due_at(started));
+    log.queue_observed(stats);
+    assert!(!log.queue_observation_due_at(started + Duration::from_millis(999)));
+    assert!(log.queue_observation_due_at(started + Duration::from_secs(1)));
+    log.queue_observed(stats);
+    let lagged = octarium_api::events::SubscriptionQueueStats {
+        depth: 0,
+        high_water: 256,
+        overflows: 1,
+        lagged: true,
+        ..stats
+    };
+    log.queue_observed(lagged);
+    log.queue_observed(lagged);
+    assert!(!SubscriptionLog::disabled().queue_observation_due_at(started));
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(guard.shutdown(Duration::from_secs(2)).is_completed());
+    let observed = records(&directory, "daemon.subscription.queue.observed");
+    assert_eq!(observed.len(), 3);
+    assert_eq!(observed[0]["fields"]["depth"], 2);
+    assert_eq!(observed[2]["fields"]["depth"], 0);
+    assert_eq!(observed[2]["fields"]["high_water"], 256);
+    assert_eq!(observed[2]["fields"]["overflows"], 1);
+    assert_eq!(observed[2]["fields"]["lagged"], true);
+    assert!(!all_text(&directory).contains("SECRET"));
+}
+
+#[test]
+fn rejected_queue_sample_does_not_suppress_the_final_accepted_lag() {
+    let root = tempfile::tempdir().unwrap();
+    let rejected_guard = octarium_logging::start(
+        LoggingOptions::new()
+            .with_files(false)
+            .with_stderr(false)
+            .with_filter("octarium=debug")
+            .unwrap(),
+    )
+    .unwrap();
+    let mut log = SubscriptionLog::new(
+        Some(rejected_guard.logger().clone()),
+        &service(),
+        &workspace(),
+        7,
+        9,
+    );
+    assert!(log.queue_observation_enabled());
+    let guard = start(root.path());
+    let logger = guard.logger().clone();
+    let directory = logger.directory().unwrap().to_owned();
+    let stats = octarium_api::events::SubscriptionQueueStats {
+        depth: 0,
+        capacity: 2,
+        high_water: 2,
+        overflows: 1,
+        lagged: true,
+    };
+    log.queue_observed(stats);
+    assert!(
+        log.last_queue_stats.is_none(),
+        "an enabled sample with no output sink was not submitted"
+    );
+    // Replace the rejecting sink with a working sink, preserving poller state.
+    log.logger = Some(logger);
+    assert!(log.queue_observation_enabled());
+    log.queue_observed(stats);
+    log.queue_observed(stats);
+    assert_eq!(log.last_queue_stats, Some(stats));
+    assert!(
+        rejected_guard
+            .shutdown(Duration::from_secs(2))
+            .is_completed()
+    );
+    assert!(guard.shutdown(Duration::from_secs(2)).is_completed());
+    assert_eq!(
+        records(&directory, "daemon.subscription.queue.observed").len(),
+        1
+    );
 }
 
 #[test]

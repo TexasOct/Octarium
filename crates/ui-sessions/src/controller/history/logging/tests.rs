@@ -1,10 +1,11 @@
 use std::{
+    collections::HashMap,
     num::NonZeroUsize,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{
@@ -13,6 +14,7 @@ use octarium_api::{
     SessionHistoryPage, SessionKey, SnapshotSubscription, Wake,
     identity::ResourceKey,
     requests::{AdmittedRequest, RequestQueue, RequestReceiver},
+    snapshots::SessionSnapshot,
 };
 use octarium_domain::{
     SessionId,
@@ -29,7 +31,10 @@ use octarium_ui_message::{
 };
 use serde_json::{Value, json};
 
-use super::{super::HistoryPager, *};
+use super::{
+    super::{HistoryPager, ReadState, paging_snapshot},
+    *,
+};
 
 fn test_logger() -> (tempfile::TempDir, LoggingGuard, Logger) {
     test_logger_with_filter("octarium=debug")
@@ -139,6 +144,7 @@ struct TestBackend {
     queue: RequestQueue<Query, QueryResult>,
     receiver: Mutex<RequestReceiver<Query, QueryResult>>,
     refuse: AtomicBool,
+    refusal: Mutex<Option<ErrorCode>>,
 }
 
 impl TestBackend {
@@ -150,11 +156,19 @@ impl TestBackend {
             queue,
             receiver: Mutex::new(receiver),
             refuse: AtomicBool::new(false),
+            refusal: Mutex::new(None),
         })
     }
 
     fn refuse(&self, refuse: bool) {
         self.refuse.store(refuse, Ordering::SeqCst);
+        if !refuse {
+            *self.refusal.lock().unwrap() = None;
+        }
+    }
+
+    fn refuse_with(&self, code: ErrorCode) {
+        *self.refusal.lock().unwrap() = Some(code);
     }
 
     fn answer(&self, result: Result<QueryResult, BackendError>) {
@@ -192,6 +206,9 @@ impl Backend for TestBackend {
     }
 
     fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError> {
+        if let Some(code) = *self.refusal.lock().unwrap() {
+            return Err(BackendError::new(code, "SECRET-error-request"));
+        }
         if self.refuse.load(Ordering::SeqCst) {
             return Err(BackendError::new(
                 ErrorCode::ReadFailed,
@@ -227,7 +244,69 @@ fn request(
     service: &ServiceId,
     incarnation: u64,
 ) -> Result<(), BackendError> {
-    pager.request(backend, key, service, Some(incarnation))
+    let mut snapshot = paging_snapshot(key);
+    snapshot.opening.as_mut().unwrap().incarnation = incarnation;
+    pager.request(backend, service, &snapshot, 1)
+}
+
+#[test]
+fn complete_visible_root_does_not_read_hidden_or_other_branch_records() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let mut pager = HistoryPager::default();
+    let mut snapshot = paging_snapshot(&key);
+    snapshot.reading_window.as_mut().unwrap().timeline_start = 0;
+    let root = entry("visible-root", None);
+    let SessionEntryKind::Message(message) = root.kind else {
+        unreachable!();
+    };
+    snapshot.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+    snapshot.conversation.history_entries = vec![root.meta];
+    snapshot.conversation.leaf_id = Some("visible-root".into());
+
+    pager.project(&key, &service, &snapshot).unwrap();
+    let handle: BackendHandle = backend.clone();
+    pager.request(&handle, &service, &snapshot, 1).unwrap();
+
+    assert!(!pager.view(&key).unwrap().has_older);
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+}
+
+#[test]
+fn truncated_window_requests_history_before_the_oldest_visible_native_record() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let mut pager = HistoryPager::default();
+    let mut snapshot = paging_snapshot(&key);
+    let oldest = entry("first-retained", Some("older-parent"));
+    let SessionEntryKind::Message(message) = oldest.kind else {
+        unreachable!();
+    };
+    snapshot.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+    snapshot.conversation.history_entries = vec![oldest.meta];
+    snapshot.conversation.leaf_id = Some("first-retained".into());
+
+    let handle: BackendHandle = backend.clone();
+    pager.request(&handle, &service, &snapshot, 1).unwrap();
+
+    let request = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(
+        matches!(request.payload, Query::SessionHistoryPage { before: None, anchor: Some(anchor), .. } if anchor == "first-retained")
+    );
+}
+
+fn snapshots(key: &SessionKey) -> HashMap<SessionKey, Arc<SessionSnapshot>> {
+    HashMap::from([(key.clone(), Arc::new(paging_snapshot(key)))])
+}
+
+fn install_clock(pager: &mut HistoryPager) -> Arc<AtomicU64> {
+    let base = Instant::now();
+    let ticks = Arc::new(AtomicU64::new(0));
+    pager.set_clock({
+        let ticks = ticks.clone();
+        move || base + Duration::from_millis(ticks.load(Ordering::SeqCst))
+    });
+    ticks
 }
 
 #[test]
@@ -447,6 +526,646 @@ fn paging_diagnostics_are_bounded_scoped_and_never_serialize_source_data() {
         failed[0]["fields"]["error_code"], "read_failed",
         "request refusal maps its finite code"
     );
+}
+
+#[test]
+fn observation_busy_keeps_the_original_receipt_until_the_next_poll() {
+    let (_root, guard, logger) = test_logger();
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+    let ticks = install_clock(&mut pager);
+    let snapshots = snapshots(&key);
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    let receipt = match &pager.sessions.get(&key).unwrap().read {
+        ReadState::InFlight {
+            request,
+            generation,
+            retry_spent,
+        } => {
+            assert_eq!(*generation, 1);
+            assert!(!retry_spent);
+            request.id().clone()
+        }
+        other => panic!(
+            "expected an in-flight read, got loading={}",
+            other.loading()
+        ),
+    };
+    let before = pager.view(&key).unwrap();
+    assert!(before.loading);
+    assert_eq!(before.pages, 0);
+    assert_eq!(before.error, None);
+    assert_eq!(pager.pending(), vec![key.clone()]);
+
+    // One injected outer Busy is observation lock contention on the actual
+    // stored handle. Nothing about the admitted request may change.
+    let mut injected = 0;
+    assert!(!pager.poll_with(&key, |request| {
+        injected += 1;
+        assert_eq!(request.id(), &receipt);
+        Err(BackendError::new(
+            ErrorCode::Busy,
+            "SECRET-observation-busy",
+        ))
+    }));
+    assert_eq!(injected, 1);
+
+    let session = pager.sessions.get(&key).unwrap();
+    match &session.read {
+        ReadState::InFlight {
+            request,
+            generation,
+            retry_spent,
+        } => {
+            assert_eq!(request.id(), &receipt);
+            assert_eq!(*generation, 1);
+            assert!(!retry_spent);
+        }
+        other => panic!(
+            "outer Busy replaced the receipt; loading={}",
+            other.loading()
+        ),
+    }
+    assert_eq!(session.error, None);
+    assert!(session.entries.is_empty());
+    assert_eq!(session.pages, 0);
+    assert_eq!(session.next_older, None);
+    assert_eq!(session.revision, 0);
+    assert_eq!(session.view, None);
+    assert!(session.rows.is_empty());
+    assert_eq!(session.summary, None);
+    assert_eq!(session.navigation, NavigationView::default());
+    assert_eq!(pager.view(&key).unwrap(), before);
+    assert_eq!(pager.pending(), vec![key.clone()]);
+
+    // The retained receipt is still loading, so a repeated load admits nothing.
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+
+    // The same original request completes and installs on an ordinary poll.
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "view",
+        vec![entry("one", Some("zero")), entry("two", Some("one"))],
+        Some("SECRET-cursor"),
+    )))));
+    assert!(pager.poll(&key));
+    assert!(
+        backend.receiver.lock().unwrap().try_recv().is_err(),
+        "the observation Busy must not admit a second query"
+    );
+    let session = pager.sessions.get(&key).unwrap();
+    assert!(matches!(session.read, ReadState::Idle));
+    assert_eq!(session.entries.len(), 2);
+    assert_eq!(session.pages, 1);
+    assert_eq!(session.next_older.as_deref(), Some("SECRET-cursor"));
+    assert_eq!(session.revision, 1);
+
+    // In contrast, a terminal `Ready(Err(Busy))` belongs to this operation:
+    // one retry is scheduled without publishing an error. A receipt Busy is
+    // never confused with observation Busy above.
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Err(BackendError::new(
+        ErrorCode::Busy,
+        "SECRET-terminal-busy",
+    )));
+    assert!(pager.poll(&key));
+    let session = pager.sessions.get(&key).unwrap();
+    match &session.read {
+        ReadState::Waiting { due, generation } => {
+            assert_eq!(*due, pager.clock.now() + Duration::from_millis(150));
+            assert_eq!(*generation, 1);
+        }
+        other => panic!(
+            "expected a scheduled retry, got loading={}",
+            other.loading()
+        ),
+    }
+    assert_eq!(session.error, None);
+    assert!(pager.view(&key).unwrap().loading);
+    assert_eq!(pager.view(&key).unwrap().error, None);
+    assert!(pager.pending().is_empty());
+    assert!(
+        backend.receiver.lock().unwrap().try_recv().is_err(),
+        "a scheduled retry is not admitted before its due instant"
+    );
+
+    ticks.store(149, Ordering::SeqCst);
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+    ticks.store(150, Ordering::SeqCst);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
+    let admitted = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(
+        &admitted.payload,
+        Query::SessionHistoryPage { session, before, anchor }
+            if session == &key && before.as_deref() == Some("SECRET-cursor") && anchor.is_none()
+    ));
+    assert!(admitted.completion.begin_execution().unwrap());
+    admitted
+        .completion
+        .complete(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+            &key,
+            &service,
+            1,
+            "view",
+            vec![entry("zero", None)],
+            None,
+        )))))
+        .unwrap();
+    assert!(pager.poll(&key));
+    let session = pager.sessions.get(&key).unwrap();
+    assert!(matches!(session.read, ReadState::Idle));
+    assert_eq!(session.error, None);
+    assert_eq!(session.pages, 2);
+    assert_eq!(session.entries.len(), 3);
+    assert_eq!(session.next_older, None);
+    assert_eq!(pager.view(&key).unwrap().error, None);
+
+    let (json, text) = finish(guard, &logger);
+    assert!(!json.contains("SECRET"));
+    assert!(!text.contains("SECRET"));
+    assert_eq!(records(&json, "ui.history.page.requested").len(), 3);
+    assert_eq!(records(&json, "ui.history.page.installed").len(), 2);
+    assert_eq!(
+        records(&json, "ui.history.page.failed").len(),
+        0,
+        "the retried Busy attempt must not publish a page failure"
+    );
+}
+
+#[test]
+fn queue_full_refusal_before_a_receipt_retries_once_then_installs() {
+    let (_root, guard, logger) = test_logger();
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+    let ticks = install_clock(&mut pager);
+    let snapshots = snapshots(&key);
+
+    backend.refuse_with(ErrorCode::QueueFull);
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    let view = pager.view(&key).unwrap();
+    assert!(view.loading);
+    assert_eq!(view.pages, 0);
+    assert_eq!(view.error, None);
+    assert!(pager.pending().is_empty());
+    assert!(matches!(
+        pager.sessions.get(&key).unwrap().read,
+        ReadState::Waiting { .. }
+    ));
+
+    ticks.store(149, Ordering::SeqCst);
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    backend.refuse(false);
+    ticks.store(150, Ordering::SeqCst);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "view",
+        vec![entry("zero", None), entry("one", Some("zero"))],
+        None,
+    )))));
+    assert!(pager.poll(&key));
+    let view = pager.view(&key).unwrap();
+    assert!(!view.loading);
+    assert_eq!(view.pages, 1);
+    assert_eq!(view.error, None);
+    assert_eq!(pager.sessions[&key].entries.len(), 2);
+
+    let (json, text) = finish(guard, &logger);
+    assert!(!json.contains("SECRET"));
+    assert!(!text.contains("SECRET"));
+    assert_eq!(
+        records(&json, "ui.history.page.requested").len(),
+        1,
+        "only the admitted retry logs a query"
+    );
+    assert_eq!(records(&json, "ui.history.page.failed").len(), 0);
+}
+
+#[test]
+fn terminal_busy_retries_once_then_publishes_and_explicit_demand_reopens() {
+    let (_root, guard, logger) = test_logger();
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+    let ticks = install_clock(&mut pager);
+    let snapshots = snapshots(&key);
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Err(BackendError::new(
+        ErrorCode::Busy,
+        "SECRET-terminal-busy",
+    )));
+    assert!(pager.poll(&key));
+    assert!(pager.view(&key).unwrap().loading);
+    assert_eq!(pager.view(&key).unwrap().error, None);
+    assert!(pager.pending().is_empty());
+
+    ticks.store(149, Ordering::SeqCst);
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    ticks.store(150, Ordering::SeqCst);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
+    backend.answer(Err(BackendError::new(
+        ErrorCode::Busy,
+        "SECRET-terminal-busy-again",
+    )));
+    assert!(pager.poll(&key));
+    let view = pager.view(&key).unwrap();
+    assert!(!view.loading);
+    assert_eq!(view.error, Some(ErrorCode::Busy));
+    assert_eq!(view.pages, 0);
+    assert!(pager.pending().is_empty());
+
+    // The one retry is spent: another due advance neither publishes nor
+    // resubmits, and no second failure log is emitted.
+    ticks.store(300, Ordering::SeqCst);
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    // An explicit load after the episode is a new, independent admission.
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    let view = pager.view(&key).unwrap();
+    assert!(view.loading);
+    assert_eq!(view.error, None);
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "view",
+        vec![entry("zero", None), entry("one", Some("zero"))],
+        None,
+    )))));
+    assert!(pager.poll(&key));
+    let view = pager.view(&key).unwrap();
+    assert!(!view.loading);
+    assert_eq!(view.error, None);
+    assert_eq!(view.pages, 1);
+    assert_eq!(pager.sessions[&key].entries.len(), 2);
+
+    let (json, text) = finish(guard, &logger);
+    assert!(!json.contains("SECRET"));
+    assert!(!text.contains("SECRET"));
+    assert_eq!(records(&json, "ui.history.page.requested").len(), 3);
+    assert_eq!(records(&json, "ui.history.page.installed").len(), 1);
+    let failed = records(&json, "ui.history.page.failed");
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["fields"]["stage"], "poll");
+    assert_eq!(failed[0]["fields"]["error_code"], "busy");
+}
+
+#[test]
+fn busy_retry_preserves_the_cursor_and_never_duplicates_an_admission() {
+    let (_root, guard, logger) = test_logger();
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+    let ticks = install_clock(&mut pager);
+    let snapshots = snapshots(&key);
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    let tail = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(
+        &tail.payload,
+        Query::SessionHistoryPage { session, before, anchor }
+            if session == &key && before.is_none() && anchor.is_none()
+    ));
+    assert!(tail.completion.begin_execution().unwrap());
+    tail.completion
+        .complete(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+            &key,
+            &service,
+            1,
+            "view",
+            vec![entry("one", Some("zero")), entry("two", Some("one"))],
+            Some("SECRET-cursor"),
+        )))))
+        .unwrap();
+    assert!(pager.poll(&key));
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    let older = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(
+        &older.payload,
+        Query::SessionHistoryPage { session, before, anchor }
+            if session == &key && before.as_deref() == Some("SECRET-cursor") && anchor.is_none()
+    ));
+    assert!(older.completion.begin_execution().unwrap());
+    older
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::Busy,
+            "SECRET-registry-busy",
+        )))
+        .unwrap();
+    assert!(pager.poll(&key));
+
+    // Repeated demand while a retry is waiting is ignored.
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    ticks.store(150, Ordering::SeqCst);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
+    let retried = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(
+        &retried.payload,
+        Query::SessionHistoryPage { session, before, anchor }
+            if session == &key && before.as_deref() == Some("SECRET-cursor") && anchor.is_none()
+    ));
+    assert!(retried.completion.begin_execution().unwrap());
+    // A retry is already in flight, so the same tick cannot admit it again.
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+    retried
+        .completion
+        .complete(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+            &key,
+            &service,
+            1,
+            "view",
+            vec![entry("zero", None), entry("two", Some("one"))],
+            None,
+        )))))
+        .unwrap();
+    assert!(pager.poll(&key));
+    let session = pager.sessions.get(&key).unwrap();
+    let ids = session
+        .entries
+        .iter()
+        .map(|entry| entry.meta.id.as_deref().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["zero", "two", "one"]);
+    assert_eq!(session.pages, 2);
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    let (json, _) = finish(guard, &logger);
+    let requested = records(&json, "ui.history.page.requested");
+    assert_eq!(requested.len(), 3);
+    assert_eq!(requested[0]["fields"]["retry"], false);
+    assert_eq!(requested[1]["fields"]["retry"], false);
+    assert_eq!(requested[2]["fields"]["retry"], true);
+    assert_eq!(records(&json, "ui.history.page.installed").len(), 2);
+    assert_eq!(records(&json, "ui.history.page.failed").len(), 0);
+}
+
+#[test]
+fn a_changed_retry_scope_discards_the_waiting_episode_without_an_error() {
+    let (_root, guard, logger) = test_logger();
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+    let ticks = install_clock(&mut pager);
+    let valid = snapshots(&key);
+
+    let wait = |pager: &mut HistoryPager, generation: u64| {
+        pager
+            .request(&handle, &service, &valid[&key], generation)
+            .unwrap();
+        backend.answer(Err(BackendError::new(ErrorCode::Busy, "SECRET-wait-busy")));
+        assert!(pager.poll(&key));
+        assert!(matches!(
+            pager.sessions.get(&key).unwrap().read,
+            ReadState::Waiting { .. }
+        ));
+    };
+
+    wait(&mut pager, 1);
+    ticks.store(150, Ordering::SeqCst);
+    assert_eq!(
+        pager.advance_retries(2, 2, Some(&handle), &valid),
+        vec![key.clone()]
+    );
+    assert!(matches!(
+        pager.sessions.get(&key).unwrap().read,
+        ReadState::Idle
+    ));
+    assert_eq!(pager.view(&key).unwrap().error, None);
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    wait(&mut pager, 2);
+    let other_service = ServiceId {
+        epoch: 2,
+        ..service.clone()
+    };
+    let other_backend = TestBackend::start(&other_service);
+    let other_handle: BackendHandle = other_backend.clone();
+    assert_eq!(
+        pager.advance_retries(2, 2, Some(&other_handle), &valid),
+        vec![key.clone()]
+    );
+    assert!(matches!(
+        pager.sessions.get(&key).unwrap().read,
+        ReadState::Idle
+    ));
+    assert_eq!(pager.view(&key).unwrap().error, None);
+
+    wait(&mut pager, 2);
+    let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+    snapshot.opening.as_mut().unwrap().incarnation = 2;
+    let wrong_incarnation = HashMap::from([(key.clone(), Arc::new(snapshot))]);
+    assert_eq!(
+        pager.advance_retries(2, 2, Some(&handle), &wrong_incarnation),
+        vec![key.clone()]
+    );
+    assert!(matches!(
+        pager.sessions.get(&key).unwrap().read,
+        ReadState::Idle
+    ));
+    assert_eq!(pager.view(&key).unwrap().error, None);
+
+    wait(&mut pager, 2);
+    assert_eq!(
+        pager.advance_retries(2, 3, Some(&handle), &valid),
+        vec![key.clone()]
+    );
+    assert!(matches!(
+        pager.sessions.get(&key).unwrap().read,
+        ReadState::Idle
+    ));
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    let (json, text) = finish(guard, &logger);
+    assert!(!json.contains("SECRET"));
+    assert!(!text.contains("SECRET"));
+    assert_eq!(records(&json, "ui.history.page.failed").len(), 0);
+}
+
+#[test]
+fn jump_latest_cancels_a_waiting_retry() {
+    let (_root, guard, logger) = test_logger();
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+    let ticks = install_clock(&mut pager);
+    let snapshots = snapshots(&key);
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Err(BackendError::new(
+        ErrorCode::QueueFull,
+        "SECRET-queue-full",
+    )));
+    assert!(pager.poll(&key));
+
+    let jump = NavigationIntent {
+        namespace: 0,
+        sequence: 1,
+        action: Navigation::JumpLatest,
+    };
+    assert!(pager.navigate(&key, jump).unwrap());
+    ticks.store(150, Ordering::SeqCst);
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+    let view = pager.view(&key).unwrap();
+    assert!(!view.loading);
+    assert_eq!(view.pages, 0);
+    assert_eq!(view.error, None);
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    let (json, _) = finish(guard, &logger);
+    assert_eq!(records(&json, "ui.history.page.requested").len(), 1);
+    assert_eq!(records(&json, "ui.history.page.failed").len(), 0);
+}
+
+#[test]
+fn non_retriable_and_unexpected_results_are_terminal() {
+    let (_root, guard, logger) = test_logger();
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+    let ticks = install_clock(&mut pager);
+    let snapshots = snapshots(&key);
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Err(BackendError::new(
+        ErrorCode::ReadFailed,
+        "SECRET-read-failed",
+    )));
+    assert!(pager.poll(&key));
+    assert_eq!(pager.view(&key).unwrap().error, Some(ErrorCode::ReadFailed));
+    ticks.store(150, Ordering::SeqCst);
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Ok(QueryResult::Sessions(Vec::new())));
+    assert!(pager.poll(&key));
+    assert_eq!(pager.view(&key).unwrap().error, Some(ErrorCode::ReadFailed));
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+    assert!(backend.receiver.lock().unwrap().try_recv().is_err());
+
+    let (json, _) = finish(guard, &logger);
+    assert_eq!(records(&json, "ui.history.page.requested").len(), 2);
+    let failed = records(&json, "ui.history.page.failed");
+    assert_eq!(failed.len(), 2);
+    assert_eq!(failed[0]["fields"]["stage"], "poll");
+    assert_eq!(failed[1]["fields"]["stage"], "unexpected_result");
+}
+
+#[test]
+fn one_dispatch_admits_at_most_four_due_retries() {
+    let (_root, guard, logger) = test_logger();
+    let (service, base) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default().with_logger(Some(logger.clone()));
+    let ticks = install_clock(&mut pager);
+    let keys = (0..6)
+        .map(|index| SessionKey {
+            workspace: base.workspace.clone(),
+            session: SessionId(format!("session-{index}")),
+        })
+        .collect::<Vec<_>>();
+    let snapshots = keys
+        .iter()
+        .map(|key| (key.clone(), Arc::new(paging_snapshot(key))))
+        .collect::<HashMap<_, _>>();
+
+    backend.refuse_with(ErrorCode::QueueFull);
+    for key in &keys {
+        pager
+            .request(&handle, &service, &snapshots[key], 1)
+            .unwrap();
+    }
+    backend.refuse(false);
+    ticks.store(150, Ordering::SeqCst);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots).len(),
+        4
+    );
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots).len(),
+        2
+    );
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+    for key in &keys {
+        assert!(pager.view(key).unwrap().loading);
+        assert_eq!(pager.view(key).unwrap().error, None);
+    }
+
+    let (json, _) = finish(guard, &logger);
+    assert_eq!(records(&json, "ui.history.page.requested").len(), 6);
 }
 
 #[test]

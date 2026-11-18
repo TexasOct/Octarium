@@ -59,6 +59,18 @@ fn snapshot() -> SessionSnapshot {
     }
 }
 
+fn windowed(snapshot: &BackendSnapshot) -> SubscriptionPatchState {
+    let sessions = snapshot
+        .sessions
+        .iter()
+        .map(|session| {
+            octarium_wire::session::WireSessionSnapshot::windowed(session, OBSERVER_TIMELINE_ITEMS)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    SubscriptionPatchState::windowed(snapshot.cursor.revision, &sessions).unwrap()
+}
+
 fn backend(session: SessionSnapshot) -> BackendSnapshot {
     BackendSnapshot {
         cursor: EventCursor {
@@ -73,6 +85,36 @@ fn backend(session: SessionSnapshot) -> BackendSnapshot {
         terminal_agents: vec![],
         queue_recoveries: vec![],
     }
+}
+
+#[test]
+fn windowed_bootstrap_reuses_reply_values_but_preserves_wire_validation() {
+    let mut before = snapshot();
+    before.summary.first_message = Some(Arc::from("大".repeat(1024)));
+    let reply =
+        octarium_wire::session::WireSessionSnapshot::windowed(&before, OBSERVER_TIMELINE_ITEMS)
+            .unwrap();
+    let expected: SessionSnapshot = reply.clone().try_into().unwrap();
+    let state = SubscriptionPatchState::windowed(42, std::slice::from_ref(&reply)).unwrap();
+    assert_eq!(state.revision(), 42);
+    assert_eq!(state.sessions[&before.key].as_ref(), &expected);
+    assert!(expected.summary.first_message.as_deref().unwrap().len() <= 1024);
+    assert!(before.summary.first_message.as_deref().unwrap().len() > 1024);
+    let decoded_reply: SessionSnapshot = reply.clone().try_into().unwrap();
+    assert_eq!(
+        decoded_reply, expected,
+        "building a baseline leaves the reply unchanged"
+    );
+
+    let mut invalid = reply;
+    invalid.extension_request_version = Some(0);
+    assert!(
+        SubscriptionPatchState::windowed(42, &[invalid]).is_err(),
+        "reuse must not bypass observer validation"
+    );
+    let empty = SubscriptionPatchState::windowed(42, &[]).unwrap();
+    assert!(empty.sessions.is_empty());
+    assert!(empty.windowed);
 }
 
 #[test]
@@ -164,11 +206,12 @@ fn windowed_scalar_updates_do_not_expand_the_delivered_history_baseline() {
         })
         .collect();
     let initial = backend(before.clone());
-    let mut state = SubscriptionPatchState::windowed(&initial).unwrap();
-    let baseline: SessionSnapshot = octarium_wire::session::WireSessionSnapshot::windowed(&before, OBSERVER_TIMELINE_ITEMS)
-        .unwrap()
-        .try_into()
-        .unwrap();
+    let mut state = windowed(&initial);
+    let baseline: SessionSnapshot =
+        octarium_wire::session::WireSessionSnapshot::windowed(&before, OBSERVER_TIMELINE_ITEMS)
+            .unwrap()
+            .try_into()
+            .unwrap();
     assert_eq!(baseline.conversation.timeline.len(), 300);
     assert_eq!(baseline.reading_window.unwrap().timeline_start, 100);
     assert_eq!(
@@ -218,7 +261,7 @@ fn windowed_updates_slide_at_300_items_without_dropping_large_payloads() {
             TimelineItem::Message(message)
         })
         .collect();
-    let mut state = SubscriptionPatchState::windowed(&backend(before.clone())).unwrap();
+    let mut state = windowed(&backend(before.clone()));
     let baseline: SessionSnapshot = WireSessionSnapshot::windowed(&before, OBSERVER_TIMELINE_ITEMS)
         .unwrap()
         .try_into()

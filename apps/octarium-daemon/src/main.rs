@@ -173,7 +173,11 @@ fn serve(path: PathBuf) -> Result<()> {
                     Err(error) => Err(error),
                 };
                 if let Err(error) = result {
-                    logging::client_failed(logging::Lane::PtyOutput);
+                    logging::connection_failed(
+                        logging::Lane::PtyOutput,
+                        "output",
+                        error.downcast_ref::<octarium_transport::TransportError>(),
+                    );
                     eprintln!("PTY output connection ended: {error:#}");
                 }
                 return;
