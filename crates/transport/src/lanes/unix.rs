@@ -30,6 +30,8 @@ use crate::{DuplexTransport, FrameLane, Transport, TransportError};
 pub struct UnixTransport {
     stream: UnixStream,
     read_buffer: Vec<u8>,
+    split: bool,
+    write_timeout: Option<Duration>,
 }
 
 impl UnixTransport {
@@ -38,16 +40,23 @@ impl UnixTransport {
         Self {
             stream,
             read_buffer: Vec::new(),
+            split: false,
+            write_timeout: None,
         }
     }
 }
 
 impl DuplexTransport for UnixTransport {
-    fn into_lane(self, write_timeout: Duration) -> Result<FrameLane, TransportError> {
+    fn into_lane(mut self, write_timeout: Duration) -> Result<FrameLane, TransportError> {
         // Only the reader retains buffered input, including bytes received with
-        // the handshake. Socket duplication is a Unix implementation detail.
-        let writer = Self::from_stream(self.stream.try_clone()?);
-        writer.stream.set_write_timeout(Some(write_timeout))?;
+        // the handshake. O_NONBLOCK is shared by the duplicated descriptors.
+        // Darwin may wait after accepting a partial send with MSG_DONTWAIT
+        // alone, so set the socket mode and let both halves poll explicitly.
+        self.stream.set_nonblocking(true)?;
+        self.split = true;
+        let mut writer = Self::from_stream(self.stream.try_clone()?);
+        writer.split = true;
+        writer.write_timeout = Some(write_timeout);
         let cancel = Self::from_stream(self.stream.try_clone()?);
         Ok(FrameLane {
             reader: Box::new(self),
@@ -67,6 +76,10 @@ impl std::fmt::Debug for UnixTransport {
 
 impl Transport for UnixTransport {
     fn send(&mut self, frame: &[u8]) -> Result<(), TransportError> {
+        if self.split {
+            let timeout = self.write_timeout.unwrap_or(Duration::MAX);
+            return crate::send_frame(self, frame, timeout);
+        }
         self.stream.write_all(frame)?;
         self.stream.flush()?;
         Ok(())
@@ -90,7 +103,7 @@ impl Transport for UnixTransport {
                     self.stream.as_raw_fd(),
                     frame[offset..].as_ptr().cast(),
                     frame.len() - offset,
-                    libc::MSG_DONTWAIT,
+                    libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
                 )
             };
             if written > 0 {
@@ -113,25 +126,8 @@ impl Transport for UnixTransport {
     }
 
     fn wait_writable(&mut self, timeout: Duration) -> Result<(), TransportError> {
-        let milliseconds = timeout.as_millis().min(i32::MAX as u128) as i32;
-        let mut descriptor = libc::pollfd {
-            fd: self.stream.as_raw_fd(),
-            events: libc::POLLOUT,
-            revents: 0,
-        };
-        // SAFETY: one valid pollfd and a bounded millisecond value.
-        let ready = unsafe { libc::poll(&mut descriptor, 1, milliseconds) };
-        if ready == 0 {
-            return Err(TransportError::Timeout);
-        }
-        if ready < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() == io::ErrorKind::Interrupted {
-                return Ok(());
-            }
-            return Err(TransportError::Io(error));
-        }
-        if descriptor.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+        let ready = self.poll(libc::POLLOUT, Some(timeout))?;
+        if ready & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
             return Err(TransportError::Closed);
         }
         Ok(())
@@ -143,7 +139,11 @@ impl Transport for UnixTransport {
     }
 
     fn set_write_timeout(&mut self, timeout: Option<Duration>) -> Result<(), TransportError> {
-        self.stream.set_write_timeout(timeout)?;
+        if self.split {
+            self.write_timeout = timeout;
+        } else {
+            self.stream.set_write_timeout(timeout)?;
+        }
         Ok(())
     }
 
@@ -157,6 +157,34 @@ impl Transport for UnixTransport {
 }
 
 impl UnixTransport {
+    fn poll(
+        &self,
+        events: libc::c_short,
+        timeout: Option<Duration>,
+    ) -> Result<libc::c_short, TransportError> {
+        let milliseconds = timeout.map_or(-1, |timeout| {
+            timeout.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
+        });
+        let mut descriptor = libc::pollfd {
+            fd: self.stream.as_raw_fd(),
+            events,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd and a bounded millisecond value.
+        match unsafe { libc::poll(&mut descriptor, 1, milliseconds) } {
+            0 => Err(TransportError::Timeout),
+            -1 => {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    // Recheck the deadline in the outer read or write loop.
+                    return Ok(0);
+                }
+                Err(error.into())
+            }
+            _ => Ok(descriptor.revents),
+        }
+    }
+
     /// Read the next complete frame. When `deadline` is set, wait at most that
     /// long; bytes already read stay buffered, so a timeout never consumes a
     /// partial frame or loses it for the next call.
@@ -167,35 +195,16 @@ impl UnixTransport {
             {
                 return Ok(self.read_buffer.drain(..expected).collect());
             }
-            let wait = match deadline {
-                Some(deadline) => {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
-                        return Err(TransportError::Timeout);
-                    }
-                    let milliseconds = remaining.as_millis().min(i32::MAX as u128) as i32;
-                    let mut descriptor = libc::pollfd {
-                        fd: self.stream.as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    };
-                    // SAFETY: one valid pollfd and a bounded millisecond value.
-                    let ready = unsafe { libc::poll(&mut descriptor, 1, milliseconds) };
-                    if ready == 0 {
-                        return Err(TransportError::Timeout);
-                    }
-                    if ready < 0 {
-                        let error = io::Error::last_os_error();
-                        if error.kind() == io::ErrorKind::Interrupted {
-                            continue;
-                        }
-                        return Err(error.into());
-                    }
-                    true
+            if self.split || deadline.is_some() {
+                let remaining =
+                    deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+                if remaining == Some(Duration::ZERO) {
+                    return Err(TransportError::Timeout);
                 }
-                None => false,
-            };
-            let _ = wait;
+                if self.poll(libc::POLLIN, remaining)? == 0 {
+                    continue;
+                }
+            }
             let mut chunk = [0_u8; 8192];
             match self.stream.read(&mut chunk) {
                 Ok(0) if self.read_buffer.is_empty() => return Err(TransportError::Closed),
@@ -207,6 +216,7 @@ impl UnixTransport {
                 }
                 Ok(count) => self.read_buffer.extend_from_slice(&chunk[..count]),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if self.split && error.kind() == io::ErrorKind::WouldBlock => continue,
                 Err(error) => return Err(TransportError::Io(error)),
             }
         }

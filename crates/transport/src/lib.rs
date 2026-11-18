@@ -29,4 +29,6 @@ pub use output::{OutputConnector, OutputLane, OutputSignal, UnixOutputConnector}
 pub use session::{
     HandshakeError, Session, accept, accept_first_frame, accept_with, connect, connect_with,
 };
-pub use transport::{Transport, TransportError, send_frame};
+pub use transport::{
+    FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame, send_frame_interruptible,
+};

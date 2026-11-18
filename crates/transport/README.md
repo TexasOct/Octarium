@@ -47,13 +47,17 @@ network stack. The local endpoint profile, socket path and token are owned by
   This is one lane, not a universal stream/multiplexing framework.
 - One frame per call. A transport never splits a header from its payload, so the
   caller's buffer equals the frame the peer encoded.
-- In-memory `send` reports `Backpressure`; Unix `send` performs blocking write/flush.
+- In-memory `send` reports `Backpressure`. Unsplit Unix setup uses blocking
+  write/flush. Split Unix lanes use nonblocking sockets with readiness polling.
   Production business/output writers use `send_frame`: it asks `send_from` for
   nonblocking progress, waits on `wait_writable` for `Backpressure`, and resumes at
-  the exact byte offset. A temporary full socket buffer is not a terminal IO error.
-  Linux/macOS Unix lanes implement `MSG_DONTWAIT` + `poll(POLLOUT)`; cancellation
-  through `shutdown` wakes the wait. Default trait hooks do not guarantee
-  cancellation: each new adapter must implement its actual I/O guarantees.
+  the exact byte offset. Each frame has one 10-second deadline, including time
+  spent waiting for the peer. `WriteTimeout` records the written prefix length
+  and requires lane closure because the peer may already hold a partial frame.
+  Unix lanes poll `POLLOUT` during backpressure. Cancellation through `shutdown`
+  wakes the wait. `send_frame_interruptible` also checks the caller's authority
+  flag during backpressure in readiness waits capped at 25 ms. Adapters implement
+  their own I/O guarantees for the optional timeout and cancellation hooks.
 - `receive` blocks: the caller owns the thread it waits on. Callers run these
   paths off the UI thread and report progress through their own channels.
 - [output](src/output.rs) provides an explicitly injected `OutputConnector` and

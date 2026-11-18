@@ -212,8 +212,7 @@ fn native_splitting_installs_a_real_write_deadline() {
     let result = lane.writer.send(&[0_u8; 64 << 10]);
     assert!(matches!(
         result,
-        Err(crate::TransportError::Io(error))
-            if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+        Err(crate::TransportError::WriteTimeout { written: 0, .. })
     ));
     assert!(started.elapsed() < std::time::Duration::from_secs(2));
     lane.cancel.shutdown().unwrap();
@@ -286,6 +285,67 @@ fn nonblocking_send_reports_backpressure_without_a_timeout_error() {
 }
 
 #[test]
+fn send_frame_times_out_with_the_partial_write_offset() {
+    use std::time::{Duration, Instant};
+
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    let mut lane = UnixTransport::from_stream(stream)
+        .into_lane(Duration::from_secs(5))
+        .unwrap();
+    let frame = vec![7_u8; 8 << 20];
+    let started = Instant::now();
+    let result = crate::send_frame(lane.writer.as_mut(), &frame, Duration::from_millis(50));
+    let Err(crate::TransportError::WriteTimeout { written, total }) = result else {
+        panic!("expected a write timeout, got {result:?}");
+    };
+    assert_eq!(total, frame.len());
+    assert!(written > 0 && written < total);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    lane.cancel.shutdown().unwrap();
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).unwrap();
+    assert_eq!(received, frame[..written]);
+}
+
+#[test]
+fn interrupted_frame_stops_at_its_written_prefix() {
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::{Duration, Instant},
+    };
+
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    let mut lane = UnixTransport::from_stream(stream)
+        .into_lane(Duration::from_secs(5))
+        .unwrap();
+    let frame = vec![7_u8; 8 << 20];
+    let cancelled = AtomicBool::new(false);
+    let started = Instant::now();
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            let mut first = [0_u8];
+            peer.read_exact(&mut first).unwrap();
+            cancelled.store(true, Ordering::Release);
+            first[0]
+        });
+        let result = crate::send_frame_interruptible(
+            lane.writer.as_mut(),
+            &frame,
+            Duration::from_secs(5),
+            || cancelled.load(Ordering::Acquire),
+        );
+        lane.cancel.shutdown().unwrap();
+        assert!(matches!(result, Err(crate::TransportError::Closed)));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(reader.join().unwrap(), frame[0]);
+    });
+    let mut rest = Vec::new();
+    peer.read_to_end(&mut rest).unwrap();
+    assert!(rest.len() + 1 < frame.len());
+    assert_eq!(rest, frame[1..=rest.len()]);
+}
+
+#[test]
 fn send_frame_resumes_a_partially_written_frame() {
     let (mut peer, stream) = UnixStream::pair().unwrap();
     let mut lane = UnixTransport::from_stream(stream)
@@ -294,6 +354,7 @@ fn send_frame_resumes_a_partially_written_frame() {
     let frame = vec![7_u8; 256 << 10];
     let expected = frame.clone();
     let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(30));
         let mut received = vec![0_u8; expected.len()];
         peer.read_exact(&mut received).unwrap();
         assert_eq!(received, expected);
@@ -301,7 +362,7 @@ fn send_frame_resumes_a_partially_written_frame() {
     crate::send_frame(
         lane.writer.as_mut(),
         &frame,
-        std::time::Duration::from_millis(5),
+        std::time::Duration::from_secs(2),
     )
     .expect("the complete frame");
     reader.join().unwrap();
