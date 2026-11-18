@@ -1117,7 +1117,10 @@ fn final_frame_without_runtime_is_republished_after_display_hide_show() {
             fresh = update.frame.or(fresh);
         }
         fresh.is_some_and(|notice| super::super::mailbox::resolve(notice).is_some())
-            && leaf.controller.latest().unwrap().sequence > final_sequence
+            && leaf
+                .controller
+                .latest()
+                .is_some_and(|value| value.sequence > final_sequence)
     });
     assert!(leaf.controller.latest().unwrap().sequence > final_sequence);
     assert_eq!(leaf.controller.generation(), generation);
