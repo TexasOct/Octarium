@@ -53,27 +53,41 @@ impl SessionResource {
     /// [`PreviewBudget`]; every other event is `Ok(())`. This is a local
     /// borrowed check and never mutates the resource or an envelope.
     pub fn check_runtime_event_admission(&self, event: &RuntimeEvent) -> Result<(), PreviewUsage> {
+        match self.admitted_preview_event(event) {
+            Some(session_event) => self
+                .conversation
+                .check_preview_admission(session_event, PreviewBudget::default()),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether this exact envelope is preview growth that must pass admission
+    /// before routing. Uses the same identity, close phase, generation and
+    /// foreign native owner facts as [`Self::check_runtime_event_admission`].
+    pub fn requires_preview_admission(&self, event: &RuntimeEvent) -> bool {
+        self.admitted_preview_event(event).is_some()
+    }
+
+    /// The eligible `MessageStart` or `MessageUpdate` behind both preview entry
+    /// points; `None` lets ordinary routing own the envelope.
+    fn admitted_preview_event<'a>(&self, event: &'a RuntimeEvent) -> Option<&'a SessionEvent> {
         if self
             .rejection_for(&event.session_id, event.generation)
             .is_some()
         {
-            return Ok(());
+            return None;
         }
-        if matches!(
-            &event.kind,
-            RuntimeEventKind::Session(session_event) if self.foreign_native_owner(session_event)
-        ) {
-            return Ok(());
+        let RuntimeEventKind::Session(session_event) = &event.kind else {
+            return None;
+        };
+        if self.foreign_native_owner(session_event) {
+            return None;
         }
-        match &event.kind {
-            RuntimeEventKind::Session(
-                session_event @ (SessionEvent::MessageStart { .. }
-                | SessionEvent::MessageUpdate { .. }),
-            ) => self
-                .conversation
-                .check_preview_admission(session_event, PreviewBudget::default()),
-            _ => Ok(()),
-        }
+        matches!(
+            session_event,
+            SessionEvent::MessageStart { .. } | SessionEvent::MessageUpdate { .. }
+        )
+        .then_some(session_event)
     }
 
     /// Routes one normalized runtime event to its owner resource.

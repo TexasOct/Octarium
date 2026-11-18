@@ -158,6 +158,134 @@ pub struct BoundedPollBatch {
     pub drained: bool,
 }
 
+/// Opt-in partial drain bounded by source records examined and source bytes
+/// admitted.
+///
+/// This port is independent of [`BoundedPoll`]: a capability returned by
+/// [`AgentRuntimeHost::accounted_poll`] describes exactly this polling contract,
+/// and neither port implies the other.
+///
+/// [`Self::max_envelopes_per_record`] carries the same conservative meaning as
+/// [`BoundedPoll::max_envelopes_per_record`], and a whole source normalization
+/// fanout is returned in one batch: an odd spare envelope slot cannot admit
+/// another source record or split a pair. Callers reserve
+/// `max_records.saturating_mul(max_envelopes_per_record())` envelope slots.
+///
+/// Every removed source record consumes one `max_records` unit and the original
+/// admission bytes its producer measured against `max_source_bytes`, before any
+/// stale or generation filtering. Locally synthesized completion diagnostics
+/// charge the retained string bytes they carry. The charge bounds admitted
+/// source bytes and says nothing about decoded heap size.
+///
+/// Either zero allowance is a strict no-op: the call returns the default batch
+/// before reaping, correlation, normalization or any other mutation. A byte
+/// refusal preserves the head and its charge for a later call, so the refusal
+/// cannot establish exhaustion; an allowance smaller than the maximum record may
+/// likewise leave a head pending. Reaching an exact quota before observing
+/// empty also cannot establish exhaustion.
+///
+/// `drained` is a point-in-time observation that this call saw the current
+/// source queues empty and retained completion output drained. It is separate
+/// from the actual producer join and downstream custody, which it never proves.
+///
+/// A byte comparison that leaves a whole source head queued may report that
+/// head's producer charge in [`AccountedPollBatch::refused_head_source_bytes`].
+/// The witness is optional and local to the turn: it is neither a deficit nor
+/// proof that no head remains pending, and it never establishes exhaustion.
+///
+/// Availability and `max_envelopes_per_record` stay stable throughout the
+/// exclusive borrow returned by [`AgentRuntimeHost::accounted_poll`], including
+/// repeated polls and runtime liveness changes caused by those polls. Wrappers
+/// may rely on that stability while forwarding. After other host operations,
+/// callers reacquire the port and its multiplier; neither may be cached across
+/// lifecycle mutations such as a multiplexer creating another child host.
+pub trait AccountedPoll {
+    /// Conservative envelope count one examined source record can produce.
+    fn max_envelopes_per_record(&self) -> usize;
+
+    /// Examine at most `max_records` source records and at most
+    /// `max_source_bytes` producer-charged source bytes. See the trait contract
+    /// for the zero, refusal and exhaustion rules.
+    fn poll_accounted(&mut self, max_records: usize, max_source_bytes: usize)
+    -> AccountedPollBatch;
+}
+
+/// Result of one accounted drain with exact examined totals.
+///
+/// The examined scalars report the records and producer-charged source bytes
+/// this call removed, including stale inputs and drained completion diagnostics.
+/// They are not decoded heap usage. [`Self::drained`] is true only when this call
+/// observed the port's current source queues empty and any retained completion
+/// output drained; it never implies producer join or custody.
+///
+/// [`Self::contract_violation`] is set by a composing adapter that received an
+/// invalid child batch: requested bounds were exceeded, the child marked
+/// itself, or aggregate usage could not be represented. Every returned envelope
+/// stays in its original sequence on a marked batch. A marked batch always
+/// reports `drained: false`, and its totals may be saturated.
+#[derive(Debug, Default)]
+pub struct AccountedPollBatch {
+    pub envelopes: Vec<AgentEnvelope>,
+    pub examined_records: usize,
+    pub examined_source_bytes: usize,
+    pub drained: bool,
+    pub contract_violation: bool,
+    /// The maximum full producer charge of a source queue head that this turn
+    /// left queued because that whole charge did not fit the remaining
+    /// per-turn source-byte allowance.
+    ///
+    /// Pi reports the witness of its one source. A composing port reports at
+    /// most one scalar for the batches it composes: the maximum witness among
+    /// valid queried children, or `None` when no valid child actually refused
+    /// a head or the aggregate is marked as a contract violation. A witness is
+    /// neither a deficit nor a charge this turn examined. It is not a claim
+    /// about sources the port skipped, and it does not establish durability of
+    /// the queued head. `None` is not proof that no head remains pending: a
+    /// source may stop before a byte comparison for record, envelope or child
+    /// quota reasons.
+    pub refused_head_source_bytes: Option<usize>,
+}
+
+impl AccountedPollBatch {
+    /// Whether this batch is a valid result for the allowances that produced
+    /// it and the declared envelope fanout of the queried port.
+    ///
+    /// A composing adapter marks a child batch invalid rather than forwarding
+    /// it as trustworthy. Callers handle zero allowances before polling, so a
+    /// zero `max_envelopes_per_record` is always invalid here. A positive
+    /// source-byte charge always belongs to at least one examined record, so a
+    /// batch that charges bytes without reporting a record is invalid too.
+    ///
+    /// A refusal witness is valid only for positive input allowances and a
+    /// still-undrained batch, and its charge must not fit the remaining source
+    /// byte allowance after the examined bytes:
+    /// `charge > max_source_bytes.saturating_sub(examined_source_bytes)`.
+    /// Zero charges, charges that still fit, and a witness on a drained batch
+    /// are all invalid.
+    pub fn respects_limits(
+        &self,
+        max_records: usize,
+        max_source_bytes: usize,
+        max_envelopes_per_record: usize,
+    ) -> bool {
+        !self.contract_violation
+            && max_envelopes_per_record != 0
+            && self.examined_records <= max_records
+            && self.examined_source_bytes <= max_source_bytes
+            && (self.examined_records != 0 || self.examined_source_bytes == 0)
+            && self.envelopes.len()
+                <= self
+                    .examined_records
+                    .saturating_mul(max_envelopes_per_record)
+            && self.refused_head_source_bytes.is_none_or(|charge| {
+                max_records != 0
+                    && max_source_bytes != 0
+                    && !self.drained
+                    && charge > max_source_bytes.saturating_sub(self.examined_source_bytes)
+            })
+    }
+}
+
 /// Ownership and transport for a set of live sessions.
 pub trait AgentRuntimeHost: Send {
     /// Optional safe logger. Bounded emission only; never raw protocol bytes.
@@ -223,6 +351,15 @@ pub trait AgentRuntimeHost: Send {
     /// must not silently fall back to unbounded [`Self::poll`] while claiming
     /// bounded operation.
     fn bounded_poll(&mut self) -> Option<&mut dyn BoundedPoll> {
+        None
+    }
+
+    /// Optional accounted neutral drain, when the implementation can honor the
+    /// [`AccountedPoll`] source-record and source-byte quotas. Independent of
+    /// [`Self::bounded_poll`]. `None` means unsupported; callers must not
+    /// silently fall back to unbounded [`Self::poll`] while claiming accounted
+    /// operation.
+    fn accounted_poll(&mut self) -> Option<&mut dyn AccountedPoll> {
         None
     }
 

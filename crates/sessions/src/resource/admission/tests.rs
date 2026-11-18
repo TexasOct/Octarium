@@ -8,7 +8,7 @@ use octarium_domain::{
     session::{
         event::SessionEvent,
         message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-        projection::{ConversationSnapshot, PreviewBudget, PreviewUsage},
+        projection::{ConversationSnapshot, PreviewBudget, PreviewUsage, StreamingBlock},
         provenance::TranscriptSnapshot,
     },
 };
@@ -127,16 +127,16 @@ fn state(
     )
 }
 
-fn text(draft: &StreamingMessage) -> Option<&str> {
+fn text(draft: &StreamingMessage) -> Option<String> {
     draft.blocks.get(&0).and_then(|block| match block {
-        ContentBlock::Text(text) => Some(text.as_str()),
+        StreamingBlock::Text(text) => Some(text.to_string()),
         _ => None,
     })
 }
 
-fn text_at(draft: &StreamingMessage, index: usize) -> Option<&str> {
+fn text_at(draft: &StreamingMessage, index: usize) -> Option<String> {
     draft.blocks.get(&index).and_then(|block| match block {
-        ContentBlock::Text(text) => Some(text.as_str()),
+        StreamingBlock::Text(text) => Some(text.to_string()),
         _ => None,
     })
 }
@@ -170,8 +170,14 @@ fn count_pressure_returns_the_exact_envelope_and_retries_after_matching_end() {
     );
     let snapshot = ConversationSnapshot::from(resource.conversation());
     assert_eq!(snapshot.suspended_streams.len(), 127);
-    assert_eq!(text(&snapshot.suspended_streams[0]), Some("body-0"));
-    assert_eq!(text(snapshot.streaming.as_ref().unwrap()), Some("body-127"));
+    assert_eq!(
+        text(&snapshot.suspended_streams[0]).as_deref(),
+        Some("body-0")
+    );
+    assert_eq!(
+        text(snapshot.streaming.as_ref().unwrap()).as_deref(),
+        Some("body-127")
+    );
     for index in 0..128 {
         let expected = sparse(index);
         assert_eq!(
@@ -179,14 +185,14 @@ fn count_pressure_returns_the_exact_envelope_and_retries_after_matching_end() {
                 .suspended_streams
                 .iter()
                 .chain(snapshot.streaming.iter())
-                .filter(|draft| text_at(draft, 3) == Some(expected.as_str()))
+                .filter(|draft| text_at(draft, 3).as_deref() == Some(expected.as_str()))
                 .count(),
             1,
             "draft {index} sparse slot 3 must occur exactly once across previews"
         );
     }
     let first = &snapshot.suspended_streams[0];
-    let first_sparse = text_at(first, 3).map(str::to_owned);
+    let first_sparse = text_at(first, 3);
     let first_sequences = first.message.as_ref().unwrap().block_sequences.clone();
     let first_observation = first.message.as_ref().unwrap().observation_sequence;
     assert_eq!(first_sparse.as_deref(), Some(sparse(0).as_str()));
@@ -232,13 +238,17 @@ fn count_pressure_returns_the_exact_envelope_and_retries_after_matching_end() {
                 .suspended_streams
                 .first()
                 .unwrap()
-        ),
+        )
+        .as_deref(),
         Some("body-0"),
         "the rejected preview must not evict the first body"
     );
     let rejected_snapshot = ConversationSnapshot::from(resource.conversation());
     let first_after_rejection = &rejected_snapshot.suspended_streams[0];
-    assert_eq!(text_at(first_after_rejection, 3), Some(sparse(0).as_str()));
+    assert_eq!(
+        text_at(first_after_rejection, 3).as_deref(),
+        Some(sparse(0).as_str())
+    );
     assert_eq!(
         first_after_rejection
             .message
@@ -286,18 +296,27 @@ fn count_pressure_returns_the_exact_envelope_and_retries_after_matching_end() {
     );
     let snapshot = ConversationSnapshot::from(resource.conversation());
     assert_eq!(snapshot.suspended_streams.len(), 127);
-    assert_eq!(text(&snapshot.suspended_streams[0]), Some("body-0"));
+    assert_eq!(
+        text(&snapshot.suspended_streams[0]).as_deref(),
+        Some("body-0")
+    );
     assert_eq!(
         snapshot
             .suspended_streams
             .iter()
-            .filter(|draft| text(draft) == Some("body-0"))
+            .filter(|draft| text(draft).as_deref() == Some("body-0"))
             .count(),
         1
     );
-    assert_eq!(text(snapshot.streaming.as_ref().unwrap()), Some("body-128"));
+    assert_eq!(
+        text(snapshot.streaming.as_ref().unwrap()).as_deref(),
+        Some("body-128")
+    );
     let first_after_retry = &snapshot.suspended_streams[0];
-    assert_eq!(text_at(first_after_retry, 3), Some(sparse(0).as_str()));
+    assert_eq!(
+        text_at(first_after_retry, 3).as_deref(),
+        Some(sparse(0).as_str())
+    );
     assert_eq!(
         first_after_retry.message.as_ref().unwrap().block_sequences,
         first_sequences
@@ -469,7 +488,7 @@ fn rejected_batch_leaves_no_first_child_token_or_sequence() {
     let snapshot = ConversationSnapshot::from(resource.conversation());
     let draft = snapshot.streaming.as_ref().unwrap();
     assert_eq!(draft.blocks.len(), 1, "the whole batch must be rejected");
-    assert_eq!(text(draft), Some(body.as_str()));
+    assert_eq!(text(draft).as_deref(), Some(body.as_str()));
     assert!(draft.blocks.get(&1).is_none());
     assert_eq!(
         draft.message.as_ref().unwrap().block_sequences,
@@ -590,7 +609,10 @@ fn unsequenced_duplicate_chunks_still_append_twice_through_admission() {
         );
     }
     let snapshot = ConversationSnapshot::from(resource.conversation());
-    assert_eq!(text(snapshot.streaming.as_ref().unwrap()), Some("abb"));
+    assert_eq!(
+        text(snapshot.streaming.as_ref().unwrap()).as_deref(),
+        Some("abb")
+    );
     assert_eq!(
         resource.conversation().preview_usage(),
         PreviewUsage {

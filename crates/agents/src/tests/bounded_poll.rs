@@ -1,9 +1,9 @@
-//! Bounded forwarding across lazily started child hosts.
+//! Bounded and accounted forwarding across lazily started child hosts.
 //!
 //! Every child is a deterministic in-memory queue. Child record groups are
 //! atomic, so quota accounting can be asserted exactly without a provider.
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -12,12 +12,12 @@ use std::{
 };
 
 use octarium_agent_protocol::{
-    AgentCapabilities, AgentCatalog, AgentCatalogError, AgentEnvelope, AgentEvent, AgentFactory,
-    AgentIdentity, AgentKey, AgentLaunchRequest, AgentProfile, AgentRegistration, AgentRuntimeHost,
-    AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome, BoundedPoll,
-    BoundedPollBatch, CapturedHistory, ExtensionReply, ModelCatalog, NativeSessionIdentity,
-    NativeSessionRef, ObservationOrigin, Receipt, SavedOpening, SavedSession, SessionIntent,
-    observation::ObservationProducer,
+    AccountedPoll, AccountedPollBatch, AgentCapabilities, AgentCatalog, AgentCatalogError,
+    AgentEnvelope, AgentEvent, AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest,
+    AgentProfile, AgentRegistration, AgentRuntimeHost, AgentStartError, AgentStartResult,
+    AgentStatus, AgentStopOutcome, BoundedPoll, BoundedPollBatch, CapturedHistory, ExtensionReply,
+    ModelCatalog, NativeSessionIdentity, NativeSessionRef, ObservationOrigin, Receipt,
+    SavedOpening, SavedSession, SessionIntent, observation::ObservationProducer,
 };
 use octarium_domain::SessionId;
 
@@ -29,14 +29,28 @@ use crate::{
 #[derive(Clone)]
 struct Record {
     envelopes: Vec<AgentEnvelope>,
+    charge: usize,
+}
+
+/// Scripted deviation for one child accounted poll. `None` fields use the
+/// deterministic queue result.
+#[derive(Default)]
+struct AccountedReply {
+    drained: Option<bool>,
+    examined_source_bytes: Option<usize>,
+    contract_violation: bool,
 }
 
 #[derive(Default)]
 struct Trace {
     factories: AtomicUsize,
     bounded: Mutex<Vec<(String, usize)>>,
+    accounted: Mutex<Vec<(String, usize, usize)>>,
     statuses: Mutex<VecDeque<bool>>,
     ordinary: Mutex<Vec<String>>,
+    accounted_unsupported: Mutex<HashSet<&'static str>>,
+    accounted_multipliers: Mutex<HashMap<&'static str, usize>>,
+    accounted_replies: Mutex<HashMap<&'static str, VecDeque<AccountedReply>>>,
 }
 
 #[derive(Clone)]
@@ -164,6 +178,18 @@ impl AgentRuntimeHost for ScriptedHost {
     fn bounded_poll(&mut self) -> Option<&mut dyn BoundedPoll> {
         if self.supported { Some(self) } else { None }
     }
+    fn accounted_poll(&mut self) -> Option<&mut dyn AccountedPoll> {
+        if self
+            .trace
+            .accounted_unsupported
+            .lock()
+            .unwrap()
+            .contains(self.key)
+        {
+            return None;
+        }
+        Some(self)
+    }
 }
 
 impl ScriptedHost {
@@ -211,6 +237,66 @@ impl BoundedPoll for ScriptedHost {
     }
 }
 
+impl AccountedPoll for ScriptedHost {
+    fn max_envelopes_per_record(&self) -> usize {
+        self.trace
+            .accounted_multipliers
+            .lock()
+            .unwrap()
+            .get(self.key)
+            .copied()
+            .unwrap_or(self.multiplier)
+    }
+
+    fn poll_accounted(
+        &mut self,
+        max_records: usize,
+        max_source_bytes: usize,
+    ) -> AccountedPollBatch {
+        if max_records == 0 || max_source_bytes == 0 {
+            return AccountedPollBatch::default();
+        }
+        self.trace
+            .accounted
+            .lock()
+            .unwrap()
+            .push((self.key.into(), max_records, max_source_bytes));
+        let reply = self
+            .trace
+            .accounted_replies
+            .lock()
+            .unwrap()
+            .get_mut(self.key)
+            .and_then(VecDeque::pop_front)
+            .unwrap_or_default();
+        let mut examined_records = 0usize;
+        let mut examined_source_bytes = 0usize;
+        let mut envelopes = Vec::new();
+        let mut refused_head_source_bytes = None;
+        for _ in 0..max_records {
+            let Some(head) = self.records.front() else {
+                break;
+            };
+            if examined_source_bytes.saturating_add(head.charge) > max_source_bytes {
+                refused_head_source_bytes = Some(head.charge);
+                break;
+            }
+            let record = self.records.pop_front().expect("front was present");
+            examined_source_bytes = examined_source_bytes.saturating_add(record.charge);
+            examined_records += 1;
+            envelopes.extend(record.envelopes);
+        }
+        AccountedPollBatch {
+            envelopes,
+            examined_records,
+            examined_source_bytes: reply.examined_source_bytes.unwrap_or(examined_source_bytes),
+            drained: reply.drained.unwrap_or_else(|| self.records.is_empty()),
+            contract_violation: reply.contract_violation,
+            refused_head_source_bytes,
+        }
+    }
+}
+
 fn registry(agents: Vec<FakeAgent>) -> octarium_agent_protocol::AgentRegistry {
     let mut registry = octarium_agent_protocol::AgentRegistry::new();
     for agent in agents {
@@ -243,6 +329,7 @@ fn single(
     (
         Record {
             envelopes: vec![envelope.clone()],
+            charge: 1,
         },
         envelope,
     )
@@ -271,9 +358,15 @@ fn pair(
     (
         Record {
             envelopes: vec![first.clone(), second.clone()],
+            charge: 2,
         },
         [first, second],
     )
+}
+
+fn charged(mut record: Record, charge: usize) -> Record {
+    record.charge = charge;
+    record
 }
 
 fn start(
@@ -296,6 +389,20 @@ fn bounded(host: &mut Box<dyn AgentRuntimeHost>, quota: usize) -> Vec<AgentEnvel
 
 fn bounded_calls(trace: &Trace) -> Vec<(String, usize)> {
     trace.bounded.lock().unwrap().clone()
+}
+
+fn accounted(
+    host: &mut Box<dyn AgentRuntimeHost>,
+    max_records: usize,
+    max_source_bytes: usize,
+) -> AccountedPollBatch {
+    host.accounted_poll()
+        .expect("supported accounted port")
+        .poll_accounted(max_records, max_source_bytes)
+}
+
+fn accounted_calls(trace: &Trace) -> Vec<(String, usize, usize)> {
+    trace.accounted.lock().unwrap().clone()
 }
 
 fn ordinary_calls(trace: &Trace) -> Vec<String> {
@@ -517,6 +624,7 @@ fn stale_only_allowance_consumes_quota_without_polling_the_next_child() {
                 records: vec![
                     Record {
                         envelopes: Vec::new(),
+                        charge: 0,
                     },
                     second,
                 ],
@@ -904,4 +1012,775 @@ fn status_positive_empty_directory_proves_exhaustion_without_hosts() {
     assert_eq!(trace.factories.load(Ordering::SeqCst), 0);
     assert!(bounded_calls(&trace).is_empty());
     assert!(ordinary_calls(&trace).is_empty());
+}
+
+#[test]
+fn accounted_empty_directory_supports_default_multiplier_without_hosts() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let directory = build_directory(
+        &f,
+        vec![FakeAgent {
+            key: "alpha",
+            supported: false,
+            multiplier: 1,
+            records: Vec::new(),
+            trace: trace.clone(),
+        }],
+    );
+    let mut host = directory.host();
+    {
+        let port = host.accounted_poll().expect("empty directory is supported");
+        assert_eq!(port.max_envelopes_per_record(), 1);
+        for batch in [port.poll_accounted(0, 10), port.poll_accounted(10, 0)] {
+            assert!(batch.envelopes.is_empty());
+            assert_eq!(batch.examined_records, 0);
+            assert_eq!(batch.examined_source_bytes, 0);
+            assert!(!batch.drained);
+            assert!(!batch.contract_violation);
+        }
+        let batch = port.poll_accounted(3, 10);
+        assert!(batch.envelopes.is_empty());
+        assert_eq!(batch.examined_records, 0);
+        assert_eq!(batch.examined_source_bytes, 0);
+        assert!(batch.drained);
+        assert!(!batch.contract_violation);
+    }
+    assert_eq!(trace.factories.load(Ordering::SeqCst), 0);
+    assert!(accounted_calls(&trace).is_empty());
+}
+
+#[test]
+fn accounted_pair_delivery_records_exact_allowances_and_usage() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    trace
+        .accounted_multipliers
+        .lock()
+        .unwrap()
+        .insert("beta", 2);
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let (pair_record, pair_envelopes) = pair(&producer, &beta_session, 2, "beta-1a", "beta-1b");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: Vec::new(),
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: vec![charged(pair_record, 4)],
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+    assert_eq!(
+        host.accounted_poll()
+            .expect("both children support accounted polling")
+            .max_envelopes_per_record(),
+        2,
+        "the bound is the conservative maximum across children"
+    );
+
+    let batch = accounted(&mut host, 3, 10);
+    assert_eq!(
+        batch.envelopes,
+        pair_envelopes.to_vec(),
+        "the pair is delivered whole and in order"
+    );
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, 4);
+    assert!(batch.drained);
+    assert!(!batch.contract_violation);
+    assert!(batch.respects_limits(3, 10, 2));
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![("alpha".into(), 2, 10), ("beta".into(), 1, 10)],
+        "each positive share receives the whole remaining byte allowance"
+    );
+
+    assert!(
+        accounted(&mut host, 3, 10).drained,
+        "the next positive call observes exhausted children"
+    );
+}
+
+#[test]
+fn accounted_zero_allowances_return_defaults_without_advancing_or_polling() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let (alpha_record, alpha_envelope) = single(&producer, &alpha_session, 3, "alpha-1");
+    let (beta_record, _) = single(&producer, &beta_session, 3, "beta-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![alpha_record],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: vec![beta_record],
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+
+    for batch in [accounted(&mut host, 0, 50), accounted(&mut host, 50, 0)] {
+        assert!(batch.envelopes.is_empty());
+        assert_eq!(batch.examined_records, 0);
+        assert_eq!(batch.examined_source_bytes, 0);
+        assert!(!batch.drained);
+        assert!(!batch.contract_violation);
+    }
+    assert!(
+        accounted_calls(&trace).is_empty(),
+        "zero allowances reach no child"
+    );
+
+    let first = accounted(&mut host, 1, 50);
+    assert_eq!(first.envelopes, vec![alpha_envelope]);
+    assert!(!first.drained, "beta was not queried");
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![("alpha".into(), 1, 50)],
+        "a zero call does not advance the cursor"
+    );
+}
+
+#[test]
+fn accounted_unsupported_instantiated_child_refuses_before_any_poll() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    trace.accounted_unsupported.lock().unwrap().insert("beta");
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let (alpha_record, _) = single(&producer, &alpha_session, 1, "alpha-1");
+    let (beta_record, _) = single(&producer, &beta_session, 1, "beta-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![alpha_record],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: vec![beta_record],
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+
+    assert!(
+        host.bounded_poll().is_some(),
+        "count-only availability stays independent"
+    );
+    assert!(
+        host.accounted_poll().is_none(),
+        "an unsupported instantiated child refuses the multiplexer"
+    );
+    assert!(accounted_calls(&trace).is_empty());
+    assert!(ordinary_calls(&trace).is_empty());
+    assert_eq!(host.poll().len(), 2, "the legacy port stays available");
+}
+
+#[test]
+fn accounted_zero_child_multiplier_is_unsupported_before_any_poll() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let (alpha_record, _) = single(&producer, &alpha_session, 1, "alpha-1");
+    let (beta_record, _) = single(&producer, &beta_session, 1, "beta-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![alpha_record],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 0,
+                records: vec![beta_record],
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+
+    assert!(host.accounted_poll().is_none());
+    assert!(accounted_calls(&trace).is_empty());
+}
+
+#[test]
+fn accounted_shared_byte_budget_residual_rotates_without_redistribution() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let (alpha_record, alpha_envelope) = single(&producer, &alpha_session, 4, "alpha-1");
+    let (beta_record, beta_envelope) = single(&producer, &beta_session, 4, "beta-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![charged(alpha_record, 9)],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: vec![charged(beta_record, 9)],
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+
+    let first = accounted(&mut host, 2, 9);
+    assert_eq!(first.envelopes, vec![alpha_envelope]);
+    assert_eq!(first.examined_records, 1);
+    assert_eq!(first.examined_source_bytes, 9);
+    assert!(!first.drained, "beta had no remaining byte budget");
+    assert_eq!(
+        first.refused_head_source_bytes, None,
+        "a skipped child is not a byte refusal witness"
+    );
+    assert_eq!(accounted_calls(&trace), vec![("alpha".into(), 1, 9)]);
+
+    let second = accounted(&mut host, 2, 9);
+    assert_eq!(
+        second.envelopes,
+        vec![beta_envelope],
+        "the rotated child receives the whole byte budget again"
+    );
+    assert_eq!(second.examined_records, 1);
+    assert_eq!(second.examined_source_bytes, 9);
+    assert!(!second.drained, "alpha was not queried");
+    assert_eq!(
+        second.refused_head_source_bytes, None,
+        "a skipped child is not a byte refusal witness"
+    );
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![("alpha".into(), 1, 9), ("beta".into(), 1, 9)]
+    );
+}
+
+#[test]
+fn accounted_refusal_witness_uses_the_remaining_budget_and_moves_with_the_head() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let (alpha_record, alpha_envelope) = single(&producer, &alpha_session, 1, "alpha-1");
+    let (beta_record, beta_envelope) = single(&producer, &beta_session, 1, "beta-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![charged(alpha_record, 4)],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: vec![charged(beta_record, 8)],
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+
+    let first = accounted(&mut host, 2, 10);
+    assert_eq!(first.envelopes, vec![alpha_envelope]);
+    assert_eq!(first.examined_records, 1);
+    assert_eq!(first.examined_source_bytes, 4);
+    assert_eq!(
+        first.refused_head_source_bytes,
+        Some(8),
+        "beta's whole head did not fit the six-byte residual"
+    );
+    assert!(!first.drained);
+    assert!(!first.contract_violation);
+    assert!(first.respects_limits(2, 10, 1));
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![("alpha".into(), 1, 10), ("beta".into(), 1, 6)]
+    );
+
+    let second = accounted(&mut host, 2, 10);
+    assert_eq!(second.envelopes, vec![beta_envelope]);
+    assert_eq!(second.examined_records, 1);
+    assert_eq!(second.examined_source_bytes, 8);
+    assert_eq!(
+        second.refused_head_source_bytes, None,
+        "the rotated first child admitted its eight-byte head"
+    );
+    assert!(second.drained);
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![
+            ("alpha".into(), 1, 10),
+            ("beta".into(), 1, 6),
+            ("beta".into(), 1, 10),
+            ("alpha".into(), 1, 2),
+        ]
+    );
+}
+
+#[test]
+fn accounted_child_refusal_witnesses_keep_the_larger_charge() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let gamma_session = SessionId::new("gamma-session");
+    let (alpha_prefix, alpha_envelope) = single(&producer, &alpha_session, 1, "alpha-1");
+    let (alpha_head, _) = single(&producer, &alpha_session, 1, "alpha-2");
+    let (beta_record, _) = single(&producer, &beta_session, 1, "beta-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![charged(alpha_prefix, 12), charged(alpha_head, 10)],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: vec![charged(beta_record, 9)],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "gamma",
+                supported: true,
+                multiplier: 1,
+                records: Vec::new(),
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+    start(&mut host, &directory, &f, &gamma_session, "gamma");
+
+    let batch = accounted(&mut host, 6, 20);
+    assert_eq!(batch.envelopes, vec![alpha_envelope]);
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, 12);
+    assert_eq!(
+        batch.refused_head_source_bytes,
+        Some(10),
+        "the larger first refusal wins over beta's later nine-byte refusal"
+    );
+    assert!(!batch.drained);
+    assert!(!batch.contract_violation);
+    assert!(batch.respects_limits(6, 20, 1));
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![
+            ("alpha".into(), 2, 20),
+            ("beta".into(), 2, 8),
+            ("gamma".into(), 2, 8),
+        ]
+    );
+}
+
+#[test]
+fn accounted_marked_child_witness_is_not_trusted_and_keeps_originals() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    trace
+        .accounted_replies
+        .lock()
+        .unwrap()
+        .entry("beta")
+        .or_default()
+        .push_back(AccountedReply {
+            contract_violation: true,
+            ..AccountedReply::default()
+        });
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let gamma_session = SessionId::new("gamma-session");
+    let (alpha_prefix, alpha_envelope) = single(&producer, &alpha_session, 1, "alpha-1");
+    let (alpha_head, _) = single(&producer, &alpha_session, 1, "alpha-2");
+    let (beta_prefix, beta_envelope) = single(&producer, &beta_session, 1, "beta-1");
+    let (beta_head, _) = single(&producer, &beta_session, 1, "beta-2");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![charged(alpha_prefix, 12), charged(alpha_head, 10)],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: vec![charged(beta_prefix, 2), charged(beta_head, 9)],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "gamma",
+                supported: true,
+                multiplier: 1,
+                records: Vec::new(),
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+    start(&mut host, &directory, &f, &gamma_session, "gamma");
+
+    let batch = accounted(&mut host, 6, 20);
+    assert_eq!(
+        batch.envelopes,
+        vec![alpha_envelope, beta_envelope],
+        "the accepted prefix and the marked child's originals stay in order"
+    );
+    assert_eq!(batch.examined_records, 2);
+    assert_eq!(batch.examined_source_bytes, 14);
+    assert_eq!(
+        batch.refused_head_source_bytes, None,
+        "a marked child's refusal witness is untrusted"
+    );
+    assert!(batch.contract_violation);
+    assert!(!batch.drained);
+    assert!(!batch.respects_limits(6, 20, 1));
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![("alpha".into(), 2, 20), ("beta".into(), 2, 8)],
+        "the marked child stops the round before gamma"
+    );
+}
+
+#[test]
+fn accounted_child_over_its_record_share_marks_violation_and_stops_after_prefix() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let (pair_record, pair_envelopes) = pair(&producer, &alpha_session, 5, "alpha-1a", "alpha-1b");
+    let (beta_record, beta_envelope) = single(&producer, &beta_session, 5, "beta-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![pair_record],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: vec![beta_record],
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+
+    let batch = accounted(&mut host, 2, 100);
+    assert_eq!(
+        batch.envelopes,
+        pair_envelopes.to_vec(),
+        "an invalid suffix stays whole and ordered"
+    );
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, 2);
+    assert!(batch.contract_violation);
+    assert!(!batch.drained);
+    assert!(!batch.respects_limits(2, 100, 1));
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![("alpha".into(), 1, 100)],
+        "a child over its own record share stops the call"
+    );
+
+    let next = accounted(&mut host, 2, 100);
+    assert_eq!(next.envelopes, vec![beta_envelope]);
+    assert!(!next.contract_violation);
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![
+            ("alpha".into(), 1, 100),
+            ("beta".into(), 1, 100),
+            ("alpha".into(), 1, 99)
+        ]
+    );
+}
+
+#[test]
+fn accounted_already_marked_child_batch_keeps_ordered_prefix_and_stops() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    trace
+        .accounted_replies
+        .lock()
+        .unwrap()
+        .entry("beta")
+        .or_default()
+        .push_back(AccountedReply {
+            contract_violation: true,
+            ..AccountedReply::default()
+        });
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let gamma_session = SessionId::new("gamma-session");
+    let (alpha_record, alpha_envelope) = single(&producer, &alpha_session, 6, "alpha-1");
+    let (beta_record, beta_envelope) = single(&producer, &beta_session, 6, "beta-1");
+    let (gamma_record, gamma_envelope) = single(&producer, &gamma_session, 6, "gamma-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![alpha_record],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: vec![beta_record],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "gamma",
+                supported: true,
+                multiplier: 1,
+                records: vec![gamma_record],
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+    start(&mut host, &directory, &f, &gamma_session, "gamma");
+
+    let batch = accounted(&mut host, 3, 100);
+    assert_eq!(
+        batch.envelopes,
+        vec![alpha_envelope, beta_envelope],
+        "the valid prefix and the marked suffix stay in order"
+    );
+    assert_eq!(batch.examined_records, 2);
+    assert_eq!(batch.examined_source_bytes, 2);
+    assert!(batch.contract_violation);
+    assert!(!batch.drained);
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![("alpha".into(), 1, 100), ("beta".into(), 1, 99)],
+        "gamma is not polled after the marked batch"
+    );
+
+    let next = accounted(&mut host, 3, 100);
+    assert_eq!(
+        next.envelopes,
+        vec![gamma_envelope],
+        "the cursor advanced exactly one child"
+    );
+    assert!(!next.contract_violation);
+}
+
+#[test]
+fn accounted_positive_charge_without_records_marks_and_stops_after_prefix() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    trace
+        .accounted_replies
+        .lock()
+        .unwrap()
+        .entry("beta")
+        .or_default()
+        .push_back(AccountedReply {
+            examined_source_bytes: Some(1),
+            ..AccountedReply::default()
+        });
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let gamma_session = SessionId::new("gamma-session");
+    let (alpha_record, alpha_envelope) = single(&producer, &alpha_session, 7, "alpha-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![alpha_record],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: Vec::new(),
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "gamma",
+                supported: true,
+                multiplier: 1,
+                records: vec![single(&producer, &gamma_session, 7, "gamma-1").0],
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+    start(&mut host, &directory, &f, &gamma_session, "gamma");
+
+    let batch = accounted(&mut host, 3, 100);
+    assert_eq!(
+        batch.envelopes,
+        vec![alpha_envelope],
+        "the queried child's output survives the marked child"
+    );
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, 2);
+    assert!(batch.contract_violation);
+    assert!(!batch.drained);
+    assert!(!batch.respects_limits(3, 100, 1));
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![("alpha".into(), 1, 100), ("beta".into(), 1, 99)],
+        "a charged batch without an examined record stops before gamma"
+    );
+}
+
+#[test]
+fn accounted_invalid_child_saturates_reported_source_bytes() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    trace
+        .accounted_replies
+        .lock()
+        .unwrap()
+        .entry("beta")
+        .or_default()
+        .push_back(AccountedReply {
+            examined_source_bytes: Some(usize::MAX),
+            ..AccountedReply::default()
+        });
+    let producer = ObservationProducer::default();
+    let alpha_session = SessionId::new("alpha-session");
+    let beta_session = SessionId::new("beta-session");
+    let (alpha_record, alpha_envelope) = single(&producer, &alpha_session, 8, "alpha-1");
+    let directory = build_directory(
+        &f,
+        vec![
+            FakeAgent {
+                key: "alpha",
+                supported: true,
+                multiplier: 1,
+                records: vec![alpha_record],
+                trace: trace.clone(),
+            },
+            FakeAgent {
+                key: "beta",
+                supported: true,
+                multiplier: 1,
+                records: Vec::new(),
+                trace: trace.clone(),
+            },
+        ],
+    );
+    let mut host = directory.host();
+    start(&mut host, &directory, &f, &alpha_session, "alpha");
+    start(&mut host, &directory, &f, &beta_session, "beta");
+
+    let batch = accounted(&mut host, 2, usize::MAX);
+    assert_eq!(batch.envelopes, vec![alpha_envelope]);
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, usize::MAX);
+    assert!(batch.contract_violation);
+    assert!(!batch.drained);
+    assert_eq!(
+        accounted_calls(&trace),
+        vec![
+            ("alpha".into(), 1, usize::MAX),
+            ("beta".into(), 1, usize::MAX - 1)
+        ]
+    );
 }

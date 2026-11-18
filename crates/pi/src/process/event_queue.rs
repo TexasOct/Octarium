@@ -10,6 +10,10 @@
 //!
 //! The public shape mirrors `std::sync::mpsc` (`try_send`/`send`/`try_recv`
 //! results), so the supervisor's contract does not change.
+//!
+//! Besides the item count, every queued item carries an explicit byte charge so
+//! one large record cannot occupy the shared receiver's residency budget behind
+//! a bounded number of small diagnostics.
 
 use std::{
     collections::VecDeque,
@@ -29,17 +33,54 @@ pub(super) struct EventQueue<T> {
 }
 
 struct State<T> {
-    items: VecDeque<T>,
+    items: VecDeque<(T, usize)>,
+    /// Sum of the charges of the resident items.
+    bytes: usize,
     capacity: usize,
+    byte_capacity: usize,
     closed: bool,
 }
 
+impl<T> State<T> {
+    /// Remove the oldest item and debit exactly the charge it was admitted with.
+    ///
+    /// The charge travels with the item so a consumer that parks it elsewhere can
+    /// keep the same residency accounting as the queue did.
+    fn pop(&mut self) -> Option<(T, usize)> {
+        let (item, bytes) = self.items.pop_front()?;
+        self.bytes -= bytes;
+        Some((item, bytes))
+    }
+
+    /// A refused admission changes neither the count nor the byte residency.
+    fn fits(&self, bytes: usize) -> bool {
+        self.items.len() < self.capacity && bytes <= self.byte_capacity - self.bytes
+    }
+}
+
 impl<T> EventQueue<T> {
-    pub(super) fn new(capacity: usize) -> Self {
+    /// Pop the borrowed head only when `admit` accepts it under this lock.
+    ///
+    /// A refusal returns `None` and leaves the head, its charge and the suffix
+    /// exactly as the producers left them.
+    fn admit_front(
+        state: &mut State<T>,
+        admit: impl FnOnce(&T, usize) -> bool,
+    ) -> Option<(T, usize)> {
+        let (head, bytes) = state.items.front()?;
+        if !admit(head, *bytes) {
+            return None;
+        }
+        state.pop()
+    }
+
+    pub(super) fn new(capacity: usize, byte_capacity: usize) -> Self {
         Self {
             state: Mutex::new(State {
                 items: VecDeque::with_capacity(capacity.min(64)),
+                bytes: 0,
                 capacity,
+                byte_capacity,
                 closed: false,
             }),
             space: Condvar::new(),
@@ -52,15 +93,18 @@ impl<T> EventQueue<T> {
     }
 
     /// Enqueue without blocking. Never invokes client code under the lock.
-    pub(super) fn try_send(&self, item: T) -> Result<(), TrySendError<T>> {
+    /// An item that cannot fit the byte budget is refused exactly like one that
+    /// finds no free slot; `bytes` is the caller's measured source charge.
+    pub(super) fn try_send(&self, item: T, bytes: usize) -> Result<(), TrySendError<T>> {
         let mut state = self.lock();
         if state.closed {
             return Err(TrySendError::Disconnected(item));
         }
-        if state.items.len() >= state.capacity {
+        if !state.fits(bytes) {
             return Err(TrySendError::Full(item));
         }
-        state.items.push_back(item);
+        state.items.push_back((item, bytes));
+        state.bytes += bytes;
         self.ready.notify_one();
         Ok(())
     }
@@ -73,6 +117,7 @@ impl<T> EventQueue<T> {
     pub(super) fn send_blocking(
         &self,
         item: T,
+        bytes: usize,
         mut abort: impl FnMut(&T) -> bool,
     ) -> Result<(), SendError<T>> {
         let mut state = self.lock();
@@ -80,8 +125,14 @@ impl<T> EventQueue<T> {
             if state.closed {
                 return Err(SendError(item));
             }
-            if state.items.len() < state.capacity {
-                state.items.push_back(item);
+            // No pop can ever admit an item larger than the whole budget, so
+            // waiting for space would never succeed.
+            if bytes > state.byte_capacity {
+                return Err(SendError(item));
+            }
+            if state.fits(bytes) {
+                state.items.push_back((item, bytes));
+                state.bytes += bytes;
                 self.ready.notify_one();
                 return Ok(());
             }
@@ -95,10 +146,18 @@ impl<T> EventQueue<T> {
         }
     }
 
-    /// Dequeue without blocking. Frees one slot and releases one producer.
+    /// Dequeue without blocking. Frees one slot and releases every producer.
+    ///
+    /// A wake can select a producer whose larger item still cannot fit while a
+    /// smaller one could, so the freed space is announced to all of them; each
+    /// re-evaluates its own charge under the lock.
+    ///
+    /// Retained for the queue's direct tests; the supervisor drains through the
+    /// charged admission path instead.
+    #[cfg(test)]
     pub(super) fn try_recv(&self) -> Result<T, TryRecvError> {
         let mut state = self.lock();
-        let Some(item) = state.items.pop_front() else {
+        let Some((item, _bytes)) = state.pop() else {
             return if state.closed {
                 Err(TryRecvError::Disconnected)
             } else {
@@ -106,8 +165,41 @@ impl<T> EventQueue<T> {
             };
         };
         drop(state);
-        self.space.notify_one();
+        self.space.notify_all();
         Ok(item)
+    }
+
+    /// Dequeue without blocking only when `admit` accepts the borrowed head.
+    ///
+    /// `admit` inspects only the head and the charge it was admitted with; it
+    /// must be a bounded, non-reentrant comparison that never waits, scans the
+    /// queue, copies the payload or calls back into external code. A refusal
+    /// returns `Ok(None)` and changes neither the head, its suffix, the count,
+    /// the byte residency nor the producers' notification.
+    pub(super) fn try_recv_if(
+        &self,
+        admit: impl FnOnce(&T, usize) -> bool,
+    ) -> Result<Option<(T, usize)>, TryRecvError> {
+        let mut state = self.lock();
+        if state.items.is_empty() {
+            return if state.closed {
+                Err(TryRecvError::Disconnected)
+            } else {
+                Err(TryRecvError::Empty)
+            };
+        }
+        let admitted = Self::admit_front(&mut state, admit);
+        drop(state);
+        if admitted.is_some() {
+            self.space.notify_all();
+        }
+        Ok(admitted)
+    }
+
+    /// Test-only scalar residency view; no payload is copied or exposed.
+    #[cfg(test)]
+    pub(crate) fn queued_bytes(&self) -> usize {
+        self.lock().bytes
     }
 
     /// Release every waiting producer so it can re-evaluate its abort predicate.
@@ -139,14 +231,36 @@ impl<T> EventReceiver<T> {
         Self { queue }
     }
 
+    /// Test-only unbounded receive, the counterpart of [`Self::try_recv_if`]
+    /// without an admission decision.
+    #[cfg(test)]
     pub(super) fn try_recv(&self) -> Result<T, TryRecvError> {
         self.queue.try_recv()
     }
 
-    pub(super) fn recv_timeout(
+    /// The nonblocking counterpart of [`Self::recv_timeout_if`]: decide about
+    /// the borrowed head without waiting, and keep it in place on a refusal.
+    pub(super) fn try_recv_if(
+        &self,
+        admit: impl FnOnce(&T, usize) -> bool,
+    ) -> Result<Option<(T, usize)>, TryRecvError> {
+        self.queue.try_recv_if(admit)
+    }
+
+    /// Wait up to `timeout` for a receivable head, then decide while locked.
+    ///
+    /// The returned tuple carries the item with the charge it was admitted under,
+    /// unchanged from the producer's measurement. `admit` inspects only the
+    /// borrowed head and that charge; it must be a bounded, non-reentrant
+    /// comparison that never waits, scans the queue, copies the payload or calls
+    /// back into external code. A refusal returns `Ok(None)` and leaves the head,
+    /// its suffix, the count, the byte residency and the producers' notification
+    /// untouched, so an unadmitted head is still exactly the same pending receive.
+    pub(super) fn recv_timeout_if(
         &self,
         timeout: std::time::Duration,
-    ) -> Result<T, std::sync::mpsc::RecvTimeoutError> {
+        admit: impl FnOnce(&T, usize) -> bool,
+    ) -> Result<Option<(T, usize)>, std::sync::mpsc::RecvTimeoutError> {
         let state = self.queue.lock();
         let (mut state, _) = self
             .queue
@@ -155,14 +269,24 @@ impl<T> EventReceiver<T> {
                 state.items.is_empty() && !state.closed
             })
             .unwrap_or_else(PoisonError::into_inner);
-        let item = state.items.pop_front().ok_or(if state.closed {
-            std::sync::mpsc::RecvTimeoutError::Disconnected
-        } else {
-            std::sync::mpsc::RecvTimeoutError::Timeout
-        })?;
+        if state.items.is_empty() {
+            return if state.closed {
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            } else {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            };
+        }
+        let admitted = EventQueue::admit_front(&mut state, admit);
         drop(state);
-        self.queue.space.notify_one();
-        Ok(item)
+        if admitted.is_some() {
+            self.queue.space.notify_all();
+        }
+        Ok(admitted)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queued_bytes(&self) -> usize {
+        self.queue.queued_bytes()
     }
     pub(super) fn close(&self) {
         self.queue.close();

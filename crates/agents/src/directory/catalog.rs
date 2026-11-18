@@ -32,8 +32,41 @@ impl AgentDirectory {
             .transpose()?;
         Ok(Arc::new(DirectoryCatalog(self.clone(), Some(key), epoch)))
     }
+    /// Capture the exact native owner without blocking the service coordinator.
+    pub fn history_catalog(
+        &self,
+        id: &SessionId,
+    ) -> Result<(Arc<dyn AgentCatalog>, NativeSessionIdentity), AgentCatalogError> {
+        let (epoch, binding) = self.history_binding(id)?;
+        let catalog =
+            DirectoryCatalog(self.clone(), Some(binding.agent), Some((id.clone(), epoch)));
+        Ok((Arc::new(catalog), binding.native))
+    }
+
+    fn history_binding(
+        &self,
+        id: &SessionId,
+    ) -> Result<(u64, octarium_store::persistence::SessionBinding), AgentCatalogError> {
+        let (registry, workspace) = self.scope.as_ref().ok_or(AgentCatalogError::Unsupported)?;
+        registry
+            .try_history_binding(&workspace.workspace, id)
+            .map_err(|error| match error.code {
+                ErrorCode::Busy => AgentCatalogError::RegistryBusy,
+                _ => AgentCatalogError::Io {
+                    detail: error.detail,
+                },
+            })?
+            .ok_or_else(history_scope_changed)
+    }
+
     pub fn composite_catalog(&self) -> Arc<dyn AgentCatalog> {
         Arc::new(DirectoryCatalog(self.clone(), None, None))
+    }
+}
+
+fn history_scope_changed() -> AgentCatalogError {
+    AgentCatalogError::Conflict {
+        detail: "History source no longer matches captured session ownership".into(),
     }
 }
 
@@ -66,23 +99,9 @@ impl AgentCatalog for DirectoryCatalog {
         // port. Never guess an adapter from an opaque native session ID.
         let owner = self.1.as_ref().ok_or(AgentCatalogError::Unsupported)?;
         let (local, epoch) = self.2.as_ref().ok_or(AgentCatalogError::Unsupported)?;
-        {
-            let current = self
-                .0
-                .scope
-                .as_ref()
-                .and_then(|(registry, _)| registry.capture_current_authority().ok());
-            if current
-                .as_ref()
-                .map(|authority| authority.session_epochs.get(local).copied().unwrap_or(0))
-                != Some(*epoch)
-                || self.0.native_identity(local).as_ref() != Some(identity)
-                || self.0.key(local).ok().as_ref() != Some(owner)
-            {
-                return Err(AgentCatalogError::Conflict {
-                    detail: "History source no longer matches captured session ownership".into(),
-                });
-            }
+        let (current_epoch, binding) = self.0.history_binding(local)?;
+        if current_epoch != *epoch || &binding.native != identity || &binding.agent != owner {
+            return Err(history_scope_changed());
         }
         Ok(())
     }

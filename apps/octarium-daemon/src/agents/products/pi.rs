@@ -114,6 +114,8 @@ fn availability_from(
 mod tests;
 
 pub(crate) fn registration() -> AgentRegistration {
-    AgentRegistration::new(Arc::new(PiProfile), Arc::new(PiProfile))
-        .with_catalog(Arc::new(octarium_pi::agent::catalog::PiCatalog::default()))
+    AgentRegistration::new(Arc::new(PiProfile), Arc::new(PiProfile)).with_catalog(Arc::new(
+        octarium_pi::agent::catalog::PiCatalog::default()
+            .with_logger(crate::logging::logger().cloned()),
+    ))
 }

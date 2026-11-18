@@ -31,10 +31,28 @@ fn os_error(error: nix::errno::Errno) -> io::Error {
 /// The wait is on the queue itself: as soon as the consumer frees a slot the
 /// producer is woken, so delivery no longer costs a fixed retry interval. The
 /// abort predicate keeps the post-reap guarantee that a reader cannot hang.
+/// Events without a retained wire payload are charged by the diagnostic text
+/// they carry; stdout frames use [`send_charged_until_reaped`] with the source
+/// size their producer measured.
 pub(super) fn send_until_reaped(
     sender: &EventSender,
     reaped: &AtomicBool,
     event: RuntimeEvent,
+) -> bool {
+    let bytes = event.diagnostic_bytes();
+    send_charged_until_reaped(sender, reaped, event, bytes)
+}
+
+/// Enqueue `event` with an explicit residency charge.
+///
+/// A record's charge is the wire size that produced it, which can exceed the
+/// retained payload; the diagnostic bytes of an oversized record are charged as
+/// the notice that is actually queued.
+pub(super) fn send_charged_until_reaped(
+    sender: &EventSender,
+    reaped: &AtomicBool,
+    event: RuntimeEvent,
+    bytes: usize,
 ) -> bool {
     event.observation.trace(
         sender.logger(),
@@ -48,7 +66,7 @@ pub(super) fn send_until_reaped(
         "received",
         ("unknown", "unknown"),
     );
-    sender.send_blocking(event, |event| {
+    sender.send_blocking(event, bytes, |event| {
         reaped.load(Ordering::Acquire) && !sender.protects_response(event)
     })
 }

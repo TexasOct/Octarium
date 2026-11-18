@@ -21,7 +21,7 @@ fn a_late_event_wakes_after_a_confirmed_empty_poll_without_a_new_request() {
 #[test]
 fn callback_runs_only_after_the_event_is_receivable() {
     let session = SessionId::new("a");
-    let queue = Arc::new(EventQueue::new(1));
+    let queue = Arc::new(EventQueue::new(1, usize::MAX));
     let expected = stderr_event(&session, 1, "queued");
     let observed = expected.clone();
     let probe = Arc::clone(&queue);
@@ -118,7 +118,7 @@ fn disconnected_sender_and_removed_or_replaced_wakes_are_safe() {
     assert_eq!(second.try_recv(), Ok(()));
     assert_eq!(supervisor.poll().len(), 0); // No live generation.
 
-    let closed = Arc::new(EventQueue::new(1));
+    let closed = Arc::new(EventQueue::new(1, usize::MAX));
     closed.close();
     let disconnected = EventSender {
         producer: Default::default(),

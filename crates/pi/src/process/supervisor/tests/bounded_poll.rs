@@ -1,6 +1,8 @@
 //! Additive bounded raw Pi poll: examined quota, conservative empty proof and
 //! completion ownership. Channel-backed controls only; no subprocess/provider.
 
+use std::path::Path;
+
 use octarium_agent_protocol::QueueCustody as _;
 
 use super::*;
@@ -32,6 +34,56 @@ fn response_event(session: &SessionId, generation: u64, request: &str) -> Runtim
     }
 }
 
+/// Park one received event with an explicit charge, mirroring the handshake.
+fn defer(supervisor: &mut RuntimeSupervisor, event: &RuntimeEvent) {
+    let bytes = event.diagnostic_bytes();
+    supervisor.defer_runtime_event(event.clone(), bytes);
+}
+
+/// The deferred events in delivery order, without their charges.
+fn deferred(supervisor: &RuntimeSupervisor) -> Vec<RuntimeEvent> {
+    supervisor
+        .deferred_events
+        .iter()
+        .map(|(event, _)| event.clone())
+        .collect()
+}
+
+/// The charges the deferred events were admitted with, in delivery order.
+fn deferred_charges(supervisor: &RuntimeSupervisor) -> Vec<usize> {
+    supervisor
+        .deferred_events
+        .iter()
+        .map(|(_, bytes)| *bytes)
+        .collect()
+}
+
+/// A successful `get_state` reply carrying the native identity Pi reported.
+fn get_state_event(
+    session: &SessionId,
+    generation: u64,
+    request: &str,
+    native_id: &str,
+    session_file: &Path,
+) -> RuntimeEvent {
+    RuntimeEvent {
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        session_id: session.clone(),
+        generation,
+        kind: RuntimeEventKind::Record(DecodedRecord::Response(crate::pi::protocol::RpcResponse {
+            id: Some(request.to_owned()),
+            command: Some("get_state".into()),
+            success: true,
+            data: Some(json!({
+                "sessionId": native_id,
+                "sessionFile": session_file,
+            })),
+            error: None,
+            raw: json!({"type":"response"}),
+        })),
+    }
+}
+
 #[test]
 fn bounded_poll_delivers_deferred_prefix_then_receiver_fifo_without_loss() {
     let (mut supervisor, session, _commands) = supervisor_with_runtime(1, 2);
@@ -48,7 +100,7 @@ fn bounded_poll_delivers_deferred_prefix_then_receiver_fifo_without_loss() {
         supervisor.event_tx.try_send(event.clone()).unwrap();
     }
     for event in &deferred {
-        supervisor.deferred_events.push_back(event.clone());
+        defer(&mut supervisor, event);
     }
 
     assert!(supervisor.poll_bounded(0).is_empty());
@@ -61,6 +113,126 @@ fn bounded_poll_delivers_deferred_prefix_then_receiver_fifo_without_loss() {
         "the final event is not duplicated or lost"
     );
     assert!(supervisor.poll_bounded(2).is_empty());
+}
+
+#[test]
+fn confirm_native_start_rejects_a_full_deferred_queue_before_sending() {
+    let cap = super::super::CHANNEL_CAPACITY;
+    let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
+    let prefix: Vec<_> = (0..cap)
+        .map(|index| event(&session, 1, &format!("deferred-prefix-{index}")))
+        .collect();
+    for event in &prefix {
+        defer(&mut supervisor, event);
+    }
+    let original = response_event(&session, 1, "unmatched-request");
+    supervisor.event_tx.try_send(original.clone()).unwrap();
+
+    let first = supervisor
+        .confirm_native_start(&session, 1, None)
+        .unwrap_err();
+    assert_eq!(
+        first.to_string(),
+        "Pi native identity handshake event capacity exceeded"
+    );
+    assert_eq!(
+        supervisor.deferred_events.len(),
+        cap,
+        "a full deferred queue is rejected before any event is appended"
+    );
+
+    let second = supervisor
+        .confirm_native_start(&session, 1, None)
+        .unwrap_err();
+    assert_eq!(
+        second.to_string(),
+        "Pi native identity handshake event capacity exceeded"
+    );
+    assert_eq!(
+        supervisor
+            .deferred_events
+            .iter()
+            .map(|(event, _)| event.clone())
+            .collect::<Vec<_>>(),
+        prefix
+    );
+    assert!(matches!(
+        commands.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    assert!(supervisor.pending.is_empty());
+    assert_eq!(supervisor.event_rx.try_recv().unwrap(), original);
+    assert!(matches!(
+        supervisor.event_rx.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+}
+
+#[test]
+fn confirm_native_start_fills_the_last_deferred_slot_then_rejects() {
+    let cap = super::super::CHANNEL_CAPACITY;
+    let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
+    let prefix: Vec<_> = (0..cap - 1)
+        .map(|index| event(&session, 1, &format!("deferred-prefix-{index}")))
+        .collect();
+    for event in &prefix {
+        defer(&mut supervisor, event);
+    }
+    let first = response_event(&session, 1, "unmatched-first");
+    let second = response_event(&session, 1, "unmatched-second");
+    supervisor.event_tx.try_send(first.clone()).unwrap();
+    supervisor.event_tx.try_send(second.clone()).unwrap();
+
+    let error = supervisor
+        .confirm_native_start(&session, 1, None)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Pi native identity handshake event capacity exceeded"
+    );
+    let command = commands.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(command["type"], "get_state");
+    assert!(matches!(
+        commands.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    let mut expected = prefix;
+    expected.push(first);
+    assert_eq!(deferred(&supervisor), expected);
+    assert_eq!(supervisor.event_rx.try_recv().unwrap(), second);
+    assert!(matches!(
+        supervisor.event_rx.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+}
+
+#[test]
+fn cached_native_identity_skips_the_deferred_capacity_check() {
+    let cap = super::super::CHANNEL_CAPACITY;
+    let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
+    for index in 0..cap {
+        defer(
+            &mut supervisor,
+            &event(&session, 1, &format!("deferred-prefix-{index}")),
+        );
+    }
+    let native = octarium_agent_protocol::NativeSessionIdentity::new(
+        SessionId::new("cached-native"),
+        octarium_agent_protocol::NativeSessionRef::opaque("test", "cached"),
+    );
+    supervisor
+        .native_sessions
+        .insert((session.clone(), 1), native.clone());
+
+    assert_eq!(
+        supervisor.confirm_native_start(&session, 1, None).unwrap(),
+        native
+    );
+    assert_eq!(supervisor.deferred_events.len(), cap);
+    assert!(matches!(
+        commands.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
 }
 
 #[test]
@@ -78,19 +250,25 @@ fn zero_budget_preserves_pending_deferred_queue_completions_and_custody() {
     supervisor
         .queue_response_custody
         .insert((session.clone(), 1), false);
-    supervisor.deferred_events.push_back(deferred.clone());
+    supervisor.defer_runtime_event(deferred.clone(), deferred.diagnostic_bytes());
     supervisor.event_tx.try_send(receiver.clone()).unwrap();
 
     let pending_before = supervisor.pending.clone();
     let completions_before = supervisor.completions.clone();
     let custody_before = supervisor.queue_response_custody.clone();
+    let deferred_bytes_before = supervisor.deferred_event_bytes;
     assert!(supervisor.poll_bounded(0).is_empty());
     assert_eq!(supervisor.deferred_events.len(), 1);
+    assert_eq!(supervisor.deferred_event_bytes, deferred_bytes_before);
     assert_eq!(supervisor.pending, pending_before);
     assert_eq!(supervisor.completions, completions_before);
     assert_eq!(supervisor.queue_response_custody, custody_before);
 
     assert_eq!(supervisor.poll_bounded(1), vec![deferred]);
+    assert_eq!(
+        supervisor.deferred_event_bytes, 0,
+        "the exact deferred pop returns its original charge"
+    );
     assert_eq!(
         supervisor.completions, completions_before,
         "an exact-quota call is not an empty-queue proof"
@@ -392,20 +570,598 @@ fn status_rejects_proof_when_the_final_reap_joins_a_generation() {
     handle.worker.report = Some(ExitReport::Exited { code: Some(0) });
     supervisor.runtimes.insert(session.clone(), handle);
 
-    let (events, drained) = supervisor.poll_bounded_with_status(1);
+    let batch = supervisor.poll_accounted_raw(1, 64);
     assert_eq!(
-        events.len(),
+        batch.events.len(),
         1,
         "the newly joined generation's exit delivered"
     );
-    assert!(matches!(events[0].kind, RuntimeEventKind::Exited { .. }));
+    assert!(matches!(
+        batch.events[0].kind,
+        RuntimeEventKind::Exited { .. }
+    ));
     assert!(
-        !drained,
+        !batch.drained,
         "a generation joined by the final reap may have queued a record late"
+    );
+    assert_eq!(
+        batch.refused_head_source_bytes, None,
+        "late reaping alone is no byte refusal"
     );
     assert!(supervisor.stopping.is_empty());
 
-    let (events, drained) = supervisor.poll_bounded_with_status(1);
+    let batch = supervisor.poll_accounted_raw(1, 64);
+    assert!(batch.events.is_empty());
+    assert!(batch.drained, "only a later empty call observes exhaustion");
+    assert_eq!(batch.examined_records, 0);
+    assert_eq!(batch.examined_source_bytes, 0);
+    assert_eq!(batch.refused_head_source_bytes, None);
+}
+
+#[test]
+fn confirm_native_start_refuses_at_the_deferred_byte_allowance_until_an_exact_pop_reopens_it() {
+    let cap = super::super::DEFERRED_EVENT_BYTES;
+    let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
+    let prefix_a = event(&session, 1, "deferred-prefix-a");
+    let prefix_b = event(&session, 1, "deferred-prefix-b");
+    supervisor.defer_runtime_event(prefix_a.clone(), cap - 8);
+    supervisor.defer_runtime_event(prefix_b.clone(), 4);
+    assert_eq!(supervisor.deferred_event_bytes, cap - 4);
+
+    let first = event(&session, 1, "receiver-first");
+    let second = event(&session, 1, "receiver-second");
+    supervisor
+        .event_tx
+        .queue
+        .try_send(first.clone(), 4)
+        .unwrap();
+    supervisor
+        .event_tx
+        .queue
+        .try_send(second.clone(), 1)
+        .unwrap();
+    assert_eq!(supervisor.event_rx.queued_bytes(), 5);
+
+    let error = supervisor
+        .confirm_native_start(&session, 1, None)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Pi native identity handshake deferred byte capacity exceeded"
+    );
+    let command = commands.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(command["type"], "get_state");
+    assert_eq!(
+        supervisor.deferred_event_bytes, cap,
+        "the admission moved the first receiver event with its original charge"
+    );
+    assert_eq!(
+        deferred(&supervisor),
+        vec![prefix_a.clone(), prefix_b.clone(), first.clone()]
+    );
+    assert_eq!(deferred_charges(&supervisor), vec![cap - 8, 4, 4]);
+    assert_eq!(
+        supervisor
+            .event_rx
+            .recv_timeout_if(Duration::ZERO, |event, bytes| {
+                assert_eq!(event, &second);
+                assert_eq!(bytes, 1);
+                false
+            }),
+        Ok(None),
+        "the refused head is untouched"
+    );
+    assert_eq!(supervisor.event_rx.queued_bytes(), 1);
+
+    let error = supervisor
+        .confirm_native_start(&session, 1, None)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Pi native identity handshake deferred byte capacity exceeded"
+    );
+    assert!(matches!(
+        commands.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    assert_eq!(supervisor.deferred_event_bytes, cap);
+    assert_eq!(supervisor.deferred_events.len(), 3);
+
+    assert!(supervisor.poll_bounded(0).is_empty());
+    assert_eq!(supervisor.deferred_events.len(), 3);
+    assert_eq!(supervisor.deferred_event_bytes, cap);
+    assert_eq!(supervisor.event_rx.queued_bytes(), 1);
+
+    assert_eq!(supervisor.poll_bounded(1), vec![prefix_a.clone()]);
+    assert_eq!(supervisor.deferred_event_bytes, 8);
+    assert_eq!(supervisor.poll_bounded(1), vec![prefix_b.clone()]);
+    assert_eq!(supervisor.deferred_event_bytes, 4);
+    assert_eq!(supervisor.poll_bounded(1), vec![first.clone()]);
+    assert_eq!(supervisor.deferred_event_bytes, 0);
+    assert_eq!(supervisor.poll_bounded(1), vec![second.clone()]);
+    assert_eq!(supervisor.event_rx.queued_bytes(), 0);
+
+    let reopened = event(&session, 1, "reopened");
+    supervisor.defer_runtime_event(reopened.clone(), cap - 8);
+    assert_eq!(
+        supervisor.pop_deferred_runtime_event(),
+        Some((reopened, cap - 8))
+    );
+    assert_eq!(
+        supervisor.deferred_event_bytes, 0,
+        "the pop released exactly its original charge"
+    );
+    let refill = event(&session, 1, "refill");
+    supervisor.defer_runtime_event(refill.clone(), cap);
+    assert_eq!(supervisor.deferred_event_bytes, cap);
+    assert_eq!(supervisor.pop_deferred_runtime_event(), Some((refill, cap)));
+    assert_eq!(supervisor.deferred_event_bytes, 0);
+}
+
+#[test]
+fn matching_identity_reply_is_admitted_beyond_the_deferred_byte_allowance() {
+    let cap = super::super::DEFERRED_EVENT_BYTES;
+    let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
+    let resolved = std::env::temp_dir().join("native.jsonl");
+    let prefix = event(&session, 1, "deferred-prefix");
+    supervisor.defer_runtime_event(prefix.clone(), cap - 4);
+    let unrelated = event(&session, 1, "unrelated-before-reply");
+    supervisor
+        .event_tx
+        .queue
+        .try_send(unrelated.clone(), 4)
+        .unwrap();
+    supervisor
+        .pending
+        .insert((session.clone(), "held".into()), "prompt".into());
+
+    // The emitted request id is only known once the command leaves, so a
+    // responder rendezvous answers that command on the same receiver.
+    let queue = Arc::clone(&supervisor.event_tx.queue);
+    let reply_session = session.clone();
+    let reply_path = resolved.clone();
+    let responder = std::thread::spawn(move || {
+        let command = commands.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(command["type"], "get_state");
+        let request = command["id"].as_str().expect("the command carries an id");
+        let reply = get_state_event(&reply_session, 1, request, "native-identity", &reply_path);
+        queue
+            .try_send(reply, 1024)
+            .expect("the receiver budget admits the matching reply");
+    });
+
+    let native = supervisor.confirm_native_start(&session, 1, None).unwrap();
+    responder.join().unwrap();
+
+    assert_eq!(native.session_id, SessionId::new("native-identity"));
+    assert_eq!(
+        native.locator,
+        octarium_agent_protocol::NativeSessionRef::file(resolved.clone())
+    );
+    assert_eq!(
+        supervisor.event_rx.queued_bytes(),
+        0,
+        "the matching reply was consumed instead of parked"
+    );
+    assert_eq!(
+        supervisor.deferred_event_bytes, cap,
+        "the unrelated head kept its original charge"
+    );
+    assert_eq!(
+        deferred(&supervisor),
+        vec![prefix.clone(), unrelated.clone()]
+    );
+    assert_eq!(deferred_charges(&supervisor), vec![cap - 4, 4]);
+    assert_eq!(
+        supervisor.pending.len(),
+        1,
+        "only the correlated request was cleaned up"
+    );
+    assert!(
+        supervisor
+            .pending
+            .contains_key(&(session.clone(), "held".into()))
+    );
+
+    assert_eq!(supervisor.poll_bounded(1), vec![prefix.clone()]);
+    assert_eq!(supervisor.deferred_event_bytes, 4);
+    assert_eq!(supervisor.poll_bounded(1), vec![unrelated.clone()]);
+    assert_eq!(supervisor.deferred_event_bytes, 0);
+    assert!(supervisor.poll_bounded(1).is_empty());
+}
+
+#[test]
+fn a_mismatched_identity_reply_gets_no_deferred_byte_exemption() {
+    let cap = super::super::DEFERRED_EVENT_BYTES;
+    let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
+    let prefix = event(&session, 1, "deferred-prefix");
+    supervisor.defer_runtime_event(prefix.clone(), cap - 4);
+    let unrelated = event(&session, 1, "unrelated-before-mismatch");
+    supervisor
+        .event_tx
+        .queue
+        .try_send(unrelated.clone(), 4)
+        .unwrap();
+    let mismatched = get_state_event(
+        &session,
+        1,
+        "not-the-emitted-request",
+        "native-identity",
+        &std::env::temp_dir().join("native.jsonl"),
+    );
+    supervisor
+        .event_tx
+        .queue
+        .try_send(mismatched.clone(), 1)
+        .unwrap();
+
+    let error = supervisor
+        .confirm_native_start(&session, 1, None)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Pi native identity handshake deferred byte capacity exceeded"
+    );
+    let command = commands.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(command["type"], "get_state");
+    assert!(matches!(
+        commands.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    assert_eq!(supervisor.deferred_event_bytes, cap);
+    assert_eq!(deferred(&supervisor), vec![prefix, unrelated]);
+    assert_eq!(
+        supervisor.event_rx.queued_bytes(),
+        1,
+        "the mismatched reply keeps its source charge"
+    );
+    assert_eq!(
+        supervisor
+            .event_rx
+            .recv_timeout_if(Duration::ZERO, |event, bytes| {
+                assert_eq!(event, &mismatched);
+                assert_eq!(bytes, 1);
+                false
+            }),
+        Ok(None)
+    );
+    assert_eq!(
+        supervisor.pending.len(),
+        1,
+        "a capacity error leaves the pending request in place"
+    );
+    assert_eq!(
+        supervisor.pending.values().next().map(String::as_str),
+        Some("get_state")
+    );
+}
+
+#[test]
+fn zero_count_or_byte_budget_is_a_strict_no_op_with_queued_originals() {
+    let (mut supervisor, session, _commands) = supervisor_with_runtime(1, 2);
+    let parked = event(&session, 1, "parked");
+    let first = event(&session, 1, "queued-first");
+    let second = event(&session, 1, "queued-second");
+    supervisor.defer_runtime_event(parked.clone(), 2);
+    supervisor
+        .event_tx
+        .queue
+        .try_send(first.clone(), 3)
+        .unwrap();
+    supervisor
+        .event_tx
+        .queue
+        .try_send(second.clone(), 5)
+        .unwrap();
+    let deferred_bytes_before = supervisor.deferred_event_bytes;
+
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(0, 64);
     assert!(events.is_empty());
-    assert!(drained, "only a later empty call observes exhaustion");
+    assert!(!drained);
+    assert_eq!(bytes, 0);
+    let batch = supervisor.poll_accounted_raw(0, 64);
+    assert!(batch.events.is_empty());
+    assert!(!batch.drained);
+    assert_eq!(batch.examined_records, 0);
+    assert_eq!(batch.examined_source_bytes, 0);
+    assert_eq!(
+        batch.refused_head_source_bytes, None,
+        "an inert zero count is not a byte refusal"
+    );
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(4, 0);
+    assert!(events.is_empty());
+    assert!(!drained);
+    assert_eq!(bytes, 0);
+    let batch = supervisor.poll_accounted_raw(4, 0);
+    assert!(batch.events.is_empty());
+    assert!(!batch.drained);
+    assert_eq!(batch.examined_records, 0);
+    assert_eq!(batch.examined_source_bytes, 0);
+    assert_eq!(
+        batch.refused_head_source_bytes, None,
+        "an inert zero byte allowance inspects no head"
+    );
+    assert_eq!(supervisor.deferred_events.len(), 1);
+    assert_eq!(supervisor.deferred_event_bytes, deferred_bytes_before);
+    assert_eq!(supervisor.event_rx.queued_bytes(), 8);
+
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(4, 10);
+    assert_eq!(events, vec![parked, first, second]);
+    assert_eq!(bytes, 10, "the reported charge is the producers' original");
+    assert!(
+        !drained,
+        "an exact byte allowance ending at the tail is not proof"
+    );
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(1, 1);
+    assert!(events.is_empty());
+    assert!(drained);
+    assert_eq!(bytes, 0);
+}
+
+#[test]
+fn exact_byte_depletion_at_the_tail_is_not_an_empty_observation() {
+    let (mut supervisor, session, _commands) = supervisor_with_runtime(1, 2);
+    let first = event(&session, 1, "first");
+    let second = event(&session, 1, "second");
+    supervisor
+        .event_tx
+        .queue
+        .try_send(first.clone(), 4)
+        .unwrap();
+    supervisor
+        .event_tx
+        .queue
+        .try_send(second.clone(), 6)
+        .unwrap();
+
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(8, 4);
+    assert_eq!(events, vec![first]);
+    assert!(!drained);
+    assert_eq!(bytes, 4);
+    assert_eq!(supervisor.event_rx.queued_bytes(), 6);
+
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(8, 6);
+    assert_eq!(events, vec![second]);
+    assert!(
+        !drained,
+        "an exact final byte batch is not proof the receiver is empty"
+    );
+    assert_eq!(bytes, 6);
+    assert_eq!(supervisor.event_rx.queued_bytes(), 0);
+
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(8, 1);
+    assert!(events.is_empty());
+    assert!(drained);
+    assert_eq!(bytes, 0);
+}
+
+#[test]
+fn receiver_head_byte_refusal_preserves_bytes_and_pending_then_a_larger_budget_drains() {
+    let (mut supervisor, session, commands) = supervisor_with_runtime(1, 2);
+    let request = supervisor
+        .send_command(&session, json!({"type":"prompt","message":"held"}))
+        .unwrap();
+    commands.recv_timeout(Duration::from_secs(1)).unwrap();
+    let response = response_event(&session, 1, &request);
+    supervisor
+        .event_tx
+        .queue
+        .try_send(response.clone(), 12)
+        .unwrap();
+    let pending_before = supervisor.pending.clone();
+
+    let batch = supervisor.poll_accounted_raw(4, 11);
+    assert!(batch.events.is_empty());
+    assert!(!batch.drained);
+    assert_eq!(batch.examined_records, 0, "a refused head is not examined");
+    assert_eq!(
+        batch.examined_source_bytes, 0,
+        "a refused head is not examined"
+    );
+    assert_eq!(batch.refused_head_source_bytes, Some(12));
+    assert_eq!(
+        supervisor.event_rx.queued_bytes(),
+        12,
+        "the refused head keeps its charge"
+    );
+    assert_eq!(supervisor.pending, pending_before);
+    assert_eq!(
+        supervisor.pending_command(&session, &request),
+        Some("prompt")
+    );
+
+    let batch = supervisor.poll_accounted_raw(4, 12);
+    assert_eq!(batch.events, vec![response]);
+    assert!(!batch.drained);
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, 12);
+    assert_eq!(
+        batch.refused_head_source_bytes, None,
+        "positive delivery at the exact byte quota is no refusal"
+    );
+    assert_eq!(supervisor.event_rx.queued_bytes(), 0);
+    assert_eq!(supervisor.pending_command(&session, &request), None);
+
+    let batch = supervisor.poll_accounted_raw(4, 12);
+    assert!(batch.events.is_empty());
+    assert!(batch.drained, "an actual empty receive is exhaustion proof");
+    assert_eq!(batch.examined_records, 0);
+    assert_eq!(batch.examined_source_bytes, 0);
+    assert_eq!(batch.refused_head_source_bytes, None);
+}
+
+#[test]
+fn partial_progress_reports_the_refused_head_charge_not_the_deficit() {
+    let (mut supervisor, session, _commands) = supervisor_with_runtime(1, 2);
+    let first = event(&session, 1, "first");
+    let second = event(&session, 1, "second");
+    supervisor
+        .event_tx
+        .queue
+        .try_send(first.clone(), 4)
+        .unwrap();
+    supervisor
+        .event_tx
+        .queue
+        .try_send(second.clone(), 6)
+        .unwrap();
+
+    let batch = supervisor.poll_accounted_raw(8, 9);
+    assert_eq!(batch.events, vec![first]);
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, 4);
+    assert_eq!(
+        batch.refused_head_source_bytes,
+        Some(6),
+        "the witness is the refused head's charge, not the 1-byte deficit"
+    );
+    assert!(!batch.drained);
+    assert_eq!(
+        supervisor.event_rx.queued_bytes(),
+        6,
+        "the original next head stays retained"
+    );
+
+    let batch = supervisor.poll_accounted_raw(8, 6);
+    assert_eq!(batch.events, vec![second]);
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, 6);
+    assert_eq!(batch.refused_head_source_bytes, None);
+    assert!(!batch.drained);
+    assert_eq!(supervisor.event_rx.queued_bytes(), 0);
+}
+
+#[test]
+fn refused_deferred_head_stops_before_the_receiver_can_be_bypassed() {
+    let (mut supervisor, session, _commands) = supervisor_with_runtime(1, 2);
+    let parked = event(&session, 1, "parked-large");
+    let receiver = event(&session, 1, "receiver-small");
+    supervisor.defer_runtime_event(parked.clone(), 9);
+    supervisor
+        .event_tx
+        .queue
+        .try_send(receiver.clone(), 1)
+        .unwrap();
+
+    let batch = supervisor.poll_accounted_raw(4, 8);
+    assert!(batch.events.is_empty());
+    assert!(!batch.drained);
+    assert_eq!(batch.examined_records, 0);
+    assert_eq!(batch.examined_source_bytes, 0);
+    assert_eq!(batch.refused_head_source_bytes, Some(9));
+    assert_eq!(deferred(&supervisor), vec![parked.clone()]);
+    assert_eq!(supervisor.deferred_event_bytes, 9);
+    assert_eq!(
+        supervisor.event_rx.queued_bytes(),
+        1,
+        "the receiver head is not examined past a refused deferred front"
+    );
+
+    let batch = supervisor.poll_accounted_raw(4, 10);
+    assert_eq!(batch.events, vec![parked, receiver]);
+    assert_eq!(batch.examined_records, 2);
+    assert_eq!(batch.examined_source_bytes, 10);
+    assert_eq!(
+        batch.refused_head_source_bytes, None,
+        "restoring the deferred charge is no refusal"
+    );
+    assert!(
+        !batch.drained,
+        "restoring the deferred charge does not prove the receiver empty"
+    );
+    assert_eq!(supervisor.deferred_event_bytes, 0);
+    assert_eq!(supervisor.event_rx.queued_bytes(), 0);
+}
+
+#[test]
+fn stale_head_charge_is_examined_before_generation_filtering() {
+    let (mut supervisor, session, _commands) = supervisor_with_runtime(1, 2);
+    let stale = event(&session, 9, "stale");
+    let live = event(&session, 1, "live");
+    supervisor.event_tx.queue.try_send(stale, 7).unwrap();
+    supervisor.event_tx.queue.try_send(live.clone(), 3).unwrap();
+
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(8, 7);
+    assert!(
+        events.is_empty(),
+        "the stale head is rejected after charging"
+    );
+    assert!(!drained);
+    assert_eq!(bytes, 7, "the stale input spent its producer's charge");
+    assert_eq!(supervisor.event_rx.queued_bytes(), 3);
+
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(8, 3);
+    assert_eq!(events, vec![live]);
+    assert!(!drained);
+    assert_eq!(bytes, 3);
+
+    let (events, drained, bytes) = supervisor.poll_bounded_with_bytes(8, 1);
+    assert!(events.is_empty());
+    assert!(drained);
+    assert_eq!(bytes, 0);
+}
+
+#[test]
+fn completion_diagnostic_byte_refusal_keeps_the_exit_suffix_and_status_semantics() {
+    let mut supervisor = RuntimeSupervisor::new("pi");
+    let session = SessionId::new("completion-bytes");
+    let diagnostic = event(&session, 3, "diagnostic");
+    let exit = exit_event(&session, 3, 0);
+    let charge = diagnostic.diagnostic_bytes();
+    supervisor
+        .completions
+        .insert(session.clone(), vec![diagnostic.clone(), exit.clone()]);
+    supervisor
+        .queue_response_custody
+        .insert((session.clone(), 3), false);
+
+    let batch = supervisor.poll_accounted_raw(4, charge - 1);
+    assert!(batch.events.is_empty());
+    assert!(
+        !batch.drained,
+        "a refused completion withholds the exhaustion proof"
+    );
+    assert_eq!(
+        batch.examined_records, 0,
+        "the refused completion is not examined"
+    );
+    assert_eq!(batch.examined_source_bytes, 0);
+    assert_eq!(batch.refused_head_source_bytes, Some(charge));
+    assert_eq!(
+        supervisor.completions[&session],
+        vec![diagnostic.clone(), exit.clone()],
+        "the diagnostic and its per-session suffix stay in place"
+    );
+    assert!(!supervisor.drained(&session, 3));
+
+    let batch = supervisor.poll_accounted_raw(4, charge);
+    assert_eq!(batch.events, vec![diagnostic]);
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, charge);
+    assert_eq!(
+        batch.refused_head_source_bytes, None,
+        "exact depletion with a suffix is no byte refusal"
+    );
+    assert!(
+        !batch.drained,
+        "the exit suffix remains even at an exact completion byte allowance"
+    );
+    assert_eq!(supervisor.completions[&session], vec![exit.clone()]);
+    assert!(!supervisor.drained(&session, 3));
+
+    let batch = supervisor.poll_accounted_raw(4, 1);
+    assert_eq!(
+        batch.events,
+        vec![exit],
+        "the retained suffix keeps its order"
+    );
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(
+        batch.examined_source_bytes, 0,
+        "an exit notice retains no diagnostic bytes"
+    );
+    assert_eq!(batch.refused_head_source_bytes, None);
+    assert!(batch.drained);
+    assert!(supervisor.completions.is_empty());
+    assert!(supervisor.drained(&session, 3));
 }

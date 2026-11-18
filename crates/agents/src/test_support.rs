@@ -51,6 +51,7 @@ impl AgentProfile for Fake {
         AgentCapabilities::none()
             .with(Capability::SavedHistory)
             .with(Capability::OfflineModelCatalog)
+            .with(Capability::ThinkingLevels)
     }
 }
 impl AgentFactory for Fake {
@@ -142,16 +143,31 @@ impl AgentCatalog for Fake {
     }
     fn model_catalog(&self, _: &Path) -> Result<ModelCatalog, AgentCatalogError> {
         self.trace.catalog_reads.fetch_add(1, Ordering::SeqCst);
+        let model = AvailableModel {
+            provider: self.key.into(),
+            id: format!("{}-model", self.key),
+            name: self.key.into(),
+            reasoning: true,
+            metadata: Default::default(),
+        };
+        let thinking = if self.key == "first" {
+            ThinkingLevel::Low
+        } else {
+            ThinkingLevel::High
+        };
         Ok(ModelCatalog {
-            models: vec![AvailableModel {
-                provider: self.key.into(),
-                id: format!("{}-model", self.key),
-                name: self.key.into(),
-                reasoning: false,
-                metadata: Default::default(),
+            capabilities: vec![ModelCapabilities {
+                model: model.identity(),
+                levels: vec![ThinkingLevel::Off, thinking.clone()],
+                default_thinking: thinking.clone(),
+                continuation_thinking: thinking.clone(),
+                virtual_model: false,
             }],
-            capabilities: vec![],
-            default: Default::default(),
+            default: ModelDefaults {
+                model: Some(model.identity()),
+                thinking: Some(thinking),
+            },
+            models: vec![model],
         })
     }
     fn open_saved(

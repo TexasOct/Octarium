@@ -3,9 +3,9 @@
 use std::time::Duration;
 
 use octarium_agent_protocol::{
-    AgentCommandError, AgentEnvelope, AgentEvent, AgentResponse, AgentRuntimeHost, AgentStartError,
-    AgentStatus, AgentStopOutcome, BoundedPollBatch, ExtensionReply, ResponsePayload,
-    SessionIntent, intent::ExtensionAnswer,
+    AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentEvent, AgentResponse,
+    AgentRuntimeHost, AgentStartError, AgentStatus, AgentStopOutcome, BoundedPollBatch,
+    ExtensionReply, ResponsePayload, SessionIntent, intent::ExtensionAnswer,
 };
 use octarium_domain::SessionId;
 
@@ -445,6 +445,9 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     fn bounded_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::BoundedPoll> {
         Some(self)
     }
+    fn accounted_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::AccountedPoll> {
+        Some(self)
+    }
     fn subagents(&mut self) -> Option<&mut dyn octarium_agent_protocol::SubagentObserver> {
         Some(self)
     }
@@ -470,6 +473,33 @@ impl octarium_agent_protocol::BoundedPoll for RuntimeSupervisor {
         BoundedPollBatch {
             envelopes: self.normalize_polled_events(events),
             drained,
+        }
+    }
+}
+
+impl octarium_agent_protocol::AccountedPoll for RuntimeSupervisor {
+    fn max_envelopes_per_record(&self) -> usize {
+        <Self as octarium_agent_protocol::BoundedPoll>::max_envelopes_per_record(self)
+    }
+
+    fn poll_accounted(
+        &mut self,
+        max_records: usize,
+        max_source_bytes: usize,
+    ) -> AccountedPollBatch {
+        // Either zero allowance must not reach normalization: its correlation
+        // bookkeeping is state, even with an empty raw batch.
+        if max_records == 0 || max_source_bytes == 0 {
+            return AccountedPollBatch::default();
+        }
+        let batch = self.poll_accounted_raw(max_records, max_source_bytes);
+        AccountedPollBatch {
+            envelopes: self.normalize_polled_events(batch.events),
+            examined_records: batch.examined_records,
+            examined_source_bytes: batch.examined_source_bytes,
+            drained: batch.drained,
+            contract_violation: false,
+            refused_head_source_bytes: batch.refused_head_source_bytes,
         }
     }
 }

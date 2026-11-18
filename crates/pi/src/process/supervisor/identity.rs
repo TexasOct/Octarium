@@ -5,8 +5,41 @@ use std::{
 
 use anyhow::Result;
 
-use super::{CHANNEL_CAPACITY, RuntimeEventKind, RuntimeSupervisor};
-use crate::{domain::SessionId, pi::protocol::DecodedRecord};
+use super::{
+    CHANNEL_CAPACITY, DEFERRED_EVENT_BYTES, RuntimeEvent, RuntimeEventKind, RuntimeSupervisor,
+};
+use crate::{
+    domain::SessionId,
+    pi::protocol::{DecodedRecord, RpcResponse},
+};
+
+/// The identity reply the handshake is waiting for, when `event` is exactly it.
+///
+/// Matching keeps the original session, generation, response ID and optional
+/// `get_state` command checks. Only the borrowed event is inspected, so a reply
+/// can be recognized even when its charge exceeds the deferred byte allowance.
+fn identity_response<'a>(
+    event: &'a RuntimeEvent,
+    id: &SessionId,
+    generation: u64,
+    request: &str,
+) -> Option<&'a RpcResponse> {
+    if event.session_id != *id || event.generation != generation {
+        return None;
+    }
+    let RuntimeEventKind::Record(DecodedRecord::Response(response)) = &event.kind else {
+        return None;
+    };
+    if response.id.as_deref() != Some(request)
+        || response
+            .command
+            .as_deref()
+            .is_some_and(|command| command != "get_state")
+    {
+        return None;
+    }
+    Some(response)
+}
 
 impl RuntimeSupervisor {
     pub(crate) fn confirm_native_start(
@@ -18,6 +51,15 @@ impl RuntimeSupervisor {
         if let Some(native) = self.native_sessions.get(&(id.clone(), generation)) {
             return Ok(native.clone());
         }
+        if self.deferred_events.len() >= CHANNEL_CAPACITY {
+            anyhow::bail!("Pi native identity handshake event capacity exceeded");
+        }
+        // A deferred allowance that is already full cannot park even the
+        // smallest unrelated record, so the handshake is refused before the
+        // command that would have to wait for it.
+        if self.deferred_event_bytes >= DEFERRED_EVENT_BYTES {
+            anyhow::bail!("Pi native identity handshake deferred byte capacity exceeded");
+        }
         let request = self.send_command(id, serde_json::json!({"type":"get_state"}))?;
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
@@ -25,19 +67,23 @@ impl RuntimeSupervisor {
             if remaining.is_zero() {
                 anyhow::bail!("Pi native identity handshake timed out");
             }
-            let event = self
+            // Only the matching reply may be taken without byte room: it is
+            // consumed here and never parked. Any other head must still fit the
+            // deferred allowance, or it stays at the receiver's head with its
+            // original charge.
+            let remaining_bytes = DEFERRED_EVENT_BYTES - self.deferred_event_bytes;
+            let admitted = self
                 .event_rx
-                .recv_timeout(remaining)
-                .map_err(|error| anyhow::anyhow!("Pi identity handshake: {error}"))?;
-            if event.session_id == *id
-                && event.generation == generation
-                && let RuntimeEventKind::Record(DecodedRecord::Response(response)) = &event.kind
-                && response.id.as_deref() == Some(request.as_str())
-                && response
-                    .command
-                    .as_deref()
-                    .is_none_or(|command| command == "get_state")
-            {
+                .recv_timeout_if(remaining, |event, bytes| {
+                    identity_response(event, id, generation, &request).is_some()
+                        || bytes <= remaining_bytes
+                })
+                .map_err(|error| anyhow::anyhow!("Pi identity handshake: {error}"))?
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Pi native identity handshake deferred byte capacity exceeded")
+                })?;
+            let (event, bytes) = admitted;
+            if let Some(response) = identity_response(&event, id, generation, &request) {
                 self.pending.remove(&(id.clone(), request));
                 if !response.success {
                     anyhow::bail!("Pi rejected native identity handshake");
@@ -79,7 +125,7 @@ impl RuntimeSupervisor {
             let exited = event.session_id == *id
                 && event.generation == generation
                 && matches!(event.kind, RuntimeEventKind::Exited { .. });
-            self.deferred_events.push_back(event);
+            self.defer_runtime_event(event, bytes);
             if exited {
                 anyhow::bail!("Pi exited before native identity confirmation");
             }

@@ -67,6 +67,7 @@ pub use profile::{
 pub use registry::{AgentFactory, AgentRegistration, AgentRegistry, RegistryError};
 pub use response::{AgentResponse, ClearedQueue, ResponsePayload, SessionOperation};
 pub use runtime::{
-    AgentRuntimeHost, AgentStartResult, AgentStatus, AgentWake, BoundedPoll, BoundedPollBatch,
+    AccountedPoll, AccountedPollBatch, AgentRuntimeHost, AgentStartResult, AgentStatus, AgentWake,
+    BoundedPoll, BoundedPollBatch,
 };
 pub use subagents::{SubagentAction, SubagentCapabilities, SubagentObserver};

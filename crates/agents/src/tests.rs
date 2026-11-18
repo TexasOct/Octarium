@@ -340,7 +340,8 @@ fn history_pages_route_captured_native_owner_and_refuse_stale_identity() {
         compatibility.open_history_pages(&f.root, &native, HistoryOpenLimits::default()),
         Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported))
     ));
-    let catalog = directory.bound_catalog(&local).unwrap();
+    let (catalog, captured) = directory.history_catalog(&local).unwrap();
+    assert_eq!(captured, native);
     catalog.validate_history_identity(&native).unwrap();
     catalog
         .open_history_pages(&f.root, &native, HistoryOpenLimits::default())
@@ -356,6 +357,7 @@ fn history_pages_route_captured_native_owner_and_refuse_stale_identity() {
             AgentCatalogError::Conflict { .. }
         ))
     ));
+    let binding = f.registry.session_binding(&local).unwrap();
     let mut definition = f
         .registry
         .snapshot()
@@ -371,17 +373,23 @@ fn history_pages_route_captured_native_owner_and_refuse_stale_identity() {
             AgentCatalogError::Conflict { .. }
         ))
     ));
-    assert!(catalog.validate_history_identity(&native).is_err());
-    let mut definition = f
-        .registry
-        .snapshot()
-        .workspaces
-        .into_iter()
-        .find(|w| w.id == f.workspace.workspace)
+    assert!(matches!(
+        catalog.validate_history_identity(&native),
+        Err(AgentCatalogError::Conflict { .. })
+    ));
+    f.registry
+        .admit_native_sessions(
+            &binding.workspace_id,
+            vec![(binding.session_id, binding.agent, binding.native)],
+        )
         .unwrap();
-    definition.session_ids.push(local.clone());
-    f.registry.update_workspace(definition).unwrap();
-    // Re-adding the same local/native ID cannot revive the original captured epoch.
-    assert!(catalog.validate_history_identity(&native).is_err());
+    // Re-adding the exact same binding cannot revive the original captured epoch.
+    let (fresh, identity) = directory.history_catalog(&local).unwrap();
+    assert_eq!(identity, native);
+    fresh.validate_history_identity(&native).unwrap();
+    assert!(matches!(
+        catalog.validate_history_identity(&native),
+        Err(AgentCatalogError::Conflict { .. })
+    ));
     assert_eq!(trace.history_reads.lock().unwrap().len(), 1);
 }

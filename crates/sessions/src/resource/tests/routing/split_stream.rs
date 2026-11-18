@@ -1,7 +1,8 @@
 //! Canonical routing half of the original AppView split-stream case.
 //! UI observation waits separately exercise composition; they do not prove Applied.
-use octarium_domain::session::message::{
-    ContentBlock, MessageDelta, MessageRole, NormalizedMessage,
+use octarium_domain::session::{
+    message::{MessageDelta, MessageRole, NormalizedMessage},
+    projection::StreamingBlock,
 };
 
 use super::{DecodedRecord, PiEvent, RoutedEvent, resource};
@@ -77,7 +78,9 @@ fn original_split_stream_sequence_requires_each_canonical_applied_disposition() 
                 .unwrap()
                 .blocks
                 .get(&0),
-            Some(&ContentBlock::Text(format!("stream {index}: first + next")))
+            Some(&StreamingBlock::Text(
+                format!("stream {index}: first + next").into()
+            ))
         );
     }
 }

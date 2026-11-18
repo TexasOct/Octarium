@@ -5,7 +5,7 @@
 //! by `start` so a reader can fence on it.
 use std::time::Duration;
 
-use octarium_agent_protocol::BoundedPollBatch;
+use octarium_agent_protocol::{AccountedPollBatch, BoundedPollBatch};
 
 use super::*;
 
@@ -21,6 +21,9 @@ impl AgentDirectory {
             bounded_keys: Vec::new(),
             bounded_multiplier: 1,
             bounded_cursor: 0,
+            accounted_children: Vec::new(),
+            accounted_multiplier: 1,
+            accounted_cursor: 0,
         })
     }
 }
@@ -35,6 +38,9 @@ struct DirectoryHost {
     bounded_keys: Vec<AgentKey>,
     bounded_multiplier: usize,
     bounded_cursor: usize,
+    accounted_children: Vec<(AgentKey, usize)>,
+    accounted_multiplier: usize,
+    accounted_cursor: usize,
 }
 impl DirectoryHost {
     fn selected(
@@ -220,6 +226,22 @@ impl AgentRuntimeHost for DirectoryHost {
         self.bounded_multiplier = multiplier;
         Some(self)
     }
+    fn accounted_poll(&mut self) -> Option<&mut dyn AccountedPoll> {
+        let mut children = Vec::with_capacity(self.hosts.len());
+        let mut multiplier = 1usize;
+        for (key, host) in self.hosts.iter_mut() {
+            let declared = host.accounted_poll()?.max_envelopes_per_record();
+            if declared == 0 {
+                return None;
+            }
+            multiplier = multiplier.max(declared);
+            children.push((key.clone(), declared));
+        }
+        children.sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
+        self.accounted_children = children;
+        self.accounted_multiplier = multiplier;
+        Some(self)
+    }
     fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
         Some(self)
     }
@@ -273,6 +295,89 @@ impl BoundedPoll for DirectoryHost {
         // children that received the extra record, so small quotas reach all.
         self.bounded_cursor = (start + if extra == 0 { 1 } else { extra }) % count;
         BoundedPollBatch { envelopes, drained }
+    }
+}
+impl AccountedPoll for DirectoryHost {
+    fn max_envelopes_per_record(&self) -> usize {
+        self.accounted_multiplier
+    }
+
+    fn poll_accounted(
+        &mut self,
+        max_records: usize,
+        max_source_bytes: usize,
+    ) -> AccountedPollBatch {
+        if max_records == 0 || max_source_bytes == 0 {
+            return AccountedPollBatch::default();
+        }
+        let count = self.accounted_children.len();
+        if count == 0 {
+            return AccountedPollBatch {
+                drained: true,
+                ..AccountedPollBatch::default()
+            };
+        }
+        let start = self.accounted_cursor % count;
+        let quota = max_records / count;
+        let extra = max_records % count;
+        let mut envelopes = Vec::new();
+        let mut examined_records = 0usize;
+        let mut examined_source_bytes = 0usize;
+        let mut drained = true;
+        let mut contract_violation = false;
+        let mut refused_head_source_bytes = None;
+        for offset in 0..count {
+            let child_quota = quota + usize::from(offset < extra);
+            let remaining_bytes = max_source_bytes.saturating_sub(examined_source_bytes);
+            if child_quota == 0 || remaining_bytes == 0 {
+                // A child this call did not query cannot support exhaustion.
+                drained = false;
+                continue;
+            }
+            let (key, child_multiplier) = &self.accounted_children[(start + offset) % count];
+            let host = self
+                .hosts
+                .get_mut(key)
+                .expect("accounted child host exists for the exclusive borrow");
+            let port = host
+                .accounted_poll()
+                .expect("accounted availability is stable across the exclusive borrow");
+            let batch = port.poll_accounted(child_quota, remaining_bytes);
+            let valid = batch.respects_limits(child_quota, remaining_bytes, *child_multiplier);
+            envelopes.extend(batch.envelopes);
+            // The previously accepted prefix is valid, so a real overflow here
+            // already implies this child's own limit check fails below.
+            examined_records = examined_records.saturating_add(batch.examined_records);
+            examined_source_bytes =
+                examined_source_bytes.saturating_add(batch.examined_source_bytes);
+            if !valid {
+                contract_violation = true;
+                drained = false;
+                break;
+            }
+            drained &= batch.drained;
+            if let Some(charge) = batch.refused_head_source_bytes {
+                refused_head_source_bytes = Some(
+                    refused_head_source_bytes.map_or(charge, |maximum: usize| maximum.max(charge)),
+                );
+            }
+        }
+        // A positive call rotates exactly one child, independent of the
+        // quotient, remainder or an invalid child, and never redistributes
+        // record shares or the shared byte budget.
+        self.accounted_cursor = (start + 1) % count;
+        AccountedPollBatch {
+            envelopes,
+            examined_records,
+            examined_source_bytes,
+            drained: drained && !contract_violation,
+            contract_violation,
+            refused_head_source_bytes: if contract_violation {
+                None
+            } else {
+                refused_head_source_bytes
+            },
+        }
     }
 }
 impl QueueCustody for DirectoryHost {

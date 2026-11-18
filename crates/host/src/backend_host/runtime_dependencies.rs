@@ -319,6 +319,9 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
     fn bounded_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::BoundedPoll> {
         self.0.bounded_poll()
     }
+    fn accounted_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::AccountedPoll> {
+        self.0.accounted_poll()
+    }
 
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         self.0.set_event_ready_wake(wake);

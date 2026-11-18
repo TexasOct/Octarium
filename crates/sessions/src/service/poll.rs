@@ -16,12 +16,14 @@ use super::{
 use crate::runtime::{EventReadyWake, RuntimeEvent, RuntimeEventKind};
 
 /// Result of one worker-owned poll turn. The legacy shape stays byte-identical
-/// to the previous channel payload; bounded results retain the adapter's batch
-/// exactly and carry a typed refusal when ownership cannot continue.
+/// to the previous channel payload; bounded results retain the adapter's
+/// envelope stream in order and carry a typed refusal when ownership cannot
+/// continue.
 pub(super) enum PollOutcome {
     Legacy(Vec<RuntimeEvent>),
     Bounded {
-        batch: octarium_agent_protocol::BoundedPollBatch,
+        envelopes: Vec<RuntimeEvent>,
+        drained: bool,
         failure: Option<BoundedPollFailure>,
     },
     Blocked(BoundedPollFailure),
@@ -200,8 +202,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let tx = self.poll_tx.clone();
         let wake = self.worker_wake.clone();
         let polled_epoch = self.event_wake_epoch.load(Ordering::SeqCst);
-        let bounded_capacity = self.bounded_poll.as_ref().map(|state| state.capacity);
-        if bounded_capacity.is_some()
+        let poll_limits = self.bounded_poll.as_ref().map(|state| state.limits);
+        if poll_limits.is_some()
             && let Some(state) = self.bounded_poll.as_mut()
         {
             // The in-flight job owns this readiness reason. A hook that arrives
@@ -213,11 +215,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let after_submit = self.poll_after_submit.take();
         self.workers.spawn(Box::new(move || {
             let outcome = match runtime.lock() {
-                Ok(mut runtime) => match bounded_capacity {
-                    Some(capacity) => run_bounded_poll(&mut *runtime, capacity),
+                Ok(mut runtime) => match poll_limits {
+                    Some(limits) => run_bounded_poll(&mut *runtime, limits),
                     None => PollOutcome::Legacy(runtime.poll()),
                 },
-                Err(_) => bounded_capacity.map_or_else(
+                Err(_) => poll_limits.map_or_else(
                     || PollOutcome::Legacy(Vec::new()),
                     |_| PollOutcome::Blocked(BoundedPollFailure::RuntimePoisoned),
                 ),
@@ -300,24 +302,26 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 self.drained_event_epoch = polled_epoch;
                 self.poll_batch = batch.into();
             }
-            PollOutcome::Bounded { batch, failure } => {
+            PollOutcome::Bounded {
+                envelopes,
+                drained,
+                failure,
+            } => {
+                // The worker returns the adapter's envelope stream whole; only
+                // this receiver moves it, and an invalid drain proof never
+                // advances the drained epoch. A nonempty stream still signals a
+                // receipt to the next frame even when limits were violated.
+                self.poll_batch = envelopes.into();
                 if failure.is_none() {
-                    let drained = batch.drained;
-                    self.poll_batch = batch.envelopes.into();
                     if let Some(state) = self.bounded_poll.as_mut() {
                         state.unresolved |= !drained;
                     }
                     if drained {
                         self.drained_event_epoch = polled_epoch;
                     }
-                } else {
-                    // An overproduced batch is retained whole, in adapter order;
-                    // its drain verdict is never accepted.
-                    self.poll_batch = batch.envelopes.into();
-                    if let Some(state) = self.bounded_poll.as_mut() {
-                        state.failure = failure;
-                        state.unresolved = true;
-                    }
+                } else if let Some(state) = self.bounded_poll.as_mut() {
+                    state.failure = failure;
+                    state.unresolved = true;
                 }
             }
             PollOutcome::Blocked(failure) => {
@@ -412,6 +416,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let started = now();
         let lifecycle_ready = self.receive_lifecycle(budget);
         let received_poll = self.receive_poll_batch();
+        // One nonempty batch per receipt, captured before the quota moves any
+        // event out of it.
+        let received_events = received_poll.is_some() && !self.poll_batch.is_empty();
         let mut moved = 0;
         while moved < EVENT_QUOTA && !self.poll_batch.is_empty() {
             if moved > 0 && now().duration_since(started) >= budget {
@@ -465,6 +472,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         DrainResult {
             processed: moved,
             deferred,
+            received_events,
             poll_scheduled: self.poll_in_flight,
             needs_frame: deferred > 0
                 || maintenance_frame

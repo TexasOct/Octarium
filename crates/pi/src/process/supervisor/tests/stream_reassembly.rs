@@ -300,3 +300,122 @@ fn stderr_partial_lines_survive_would_block_and_flush_on_reap() {
         vec![(generation, "first-second"), (generation, "last-part")]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn stderr_oversized_lines_collapse_to_one_bounded_diagnostic() {
+    const MAX_STDERR_LINE_BYTES: usize = 65_536;
+    const OVERSIZED: &str = "Pi RPC stderr line exceeded 65536 bytes";
+    let directory = tempfile::tempdir().unwrap();
+    let script = fake_process::oversized_stderr_script(directory.path());
+    let mut supervisor = RuntimeSupervisor::new(script);
+    let session = SessionId::new("oversized-stderr");
+    let generation = fake_process::start(&mut supervisor, directory.path(), &session);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut events = Vec::new();
+    while !events
+        .iter()
+        .any(|event: &RuntimeEvent| matches!(event.kind, RuntimeEventKind::Exited { .. }))
+    {
+        events.extend(supervisor.poll());
+        assert!(Instant::now() < deadline, "stderr drain did not finish");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let stderr: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            RuntimeEventKind::Stderr(line) => Some((event.generation, line)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        stderr.len(),
+        4,
+        "one bounded record per physical stderr line"
+    );
+    assert!(
+        stderr
+            .iter()
+            .all(|(line_generation, _)| *line_generation == generation),
+        "all records belong to the started generation"
+    );
+    let exact = "a".repeat(MAX_STDERR_LINE_BYTES);
+    assert_eq!(stderr[0].1.len(), MAX_STDERR_LINE_BYTES);
+    assert!(stderr[0].1 == &exact, "exact-size line must survive intact");
+    assert_eq!(stderr[1].1.len(), OVERSIZED.len());
+    assert!(stderr[1].1 == OVERSIZED, "oversized line must be replaced");
+    assert_eq!(stderr[2].1, "crlf-line");
+    assert_eq!(stderr[3].1.len(), OVERSIZED.len());
+    assert!(stderr[3].1 == OVERSIZED, "oversized tail must be replaced");
+    assert_eq!(events.len(), 5, "no extra runtime records");
+    assert!(matches!(
+        events[4].kind,
+        RuntimeEventKind::Exited { code: Some(0) }
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn stdout_charges_exact_wire_bytes_until_the_consumer_polls() {
+    // The CR belongs to the first record's source size; the LF separator does
+    // not. The tail is valid JSON with no final LF until EOF synthesizes one.
+    const FIRST: &str = "{\"type\":\"response\",\"id\":\"charged-first\",\"command\":\"get_state\",\"success\":true}\r";
+    const TAIL: &str = "{\"type\":\"response\",\"id\":\"charged-tail\",\"command\":\"get_state\",\"success\":true}";
+    let directory = tempfile::tempdir().unwrap();
+    let script = fake_process::charged_stdout_script(directory.path());
+    let mut supervisor = RuntimeSupervisor::new(script);
+    let session = SessionId::new("charged-stdout");
+    let wake = coalescing_wake(&mut supervisor);
+    let generation = fake_process::start(&mut supervisor, directory.path(), &session);
+
+    // The process is still alive, so the unterminated tail cannot have been
+    // charged yet: the queued residency is exactly the first record.
+    wake.recv_timeout(Duration::from_secs(5))
+        .expect("the CRLF record must become receivable while Pi runs");
+    assert_eq!(supervisor.event_rx.queued_bytes(), FIRST.len());
+    let delivered = supervisor.poll();
+    assert_eq!(delivered.len(), 1, "one event per wake before the tail");
+    assert_eq!(delivered[0].generation, generation);
+    assert!(matches!(
+        &delivered[0].kind,
+        RuntimeEventKind::Record(DecodedRecord::Response(response))
+            if response.id.as_deref() == Some("charged-first")
+    ));
+    assert_eq!(
+        supervisor.event_rx.queued_bytes(),
+        0,
+        "a poll debits the delivered charge"
+    );
+
+    std::fs::write(directory.path().join("continue"), "go").unwrap();
+    // EOF flushes the buffered record through the charged path; only its own
+    // bytes are charged, and it is receivable before the exit notice.
+    wake.recv_timeout(Duration::from_secs(5))
+        .expect("the unterminated tail must be flushed on EOF");
+    assert_eq!(supervisor.event_rx.queued_bytes(), TAIL.len());
+    let delivered = supervisor.poll_bounded(1);
+    assert_eq!(delivered.len(), 1, "the tail precedes the exit notice");
+    assert_eq!(delivered[0].generation, generation);
+    assert!(matches!(
+        &delivered[0].kind,
+        RuntimeEventKind::Record(DecodedRecord::Response(response))
+            if response.id.as_deref() == Some("charged-tail")
+    ));
+    assert_eq!(supervisor.event_rx.queued_bytes(), 0);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let exited = supervisor.poll();
+        if let Some(event) = exited.first() {
+            assert_eq!(exited.len(), 1);
+            assert_eq!(event.generation, generation);
+            assert!(matches!(
+                event.kind,
+                RuntimeEventKind::Exited { code: Some(0) }
+            ));
+            break;
+        }
+        assert!(Instant::now() < deadline, "exit was not delivered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

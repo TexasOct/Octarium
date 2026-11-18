@@ -51,6 +51,12 @@ than cached across lifecycle mutations. No `RuntimeService` or worker caller is
 migrated to this port yet; the port contract lives in the
 [agent protocol](../agent-protocol/README.md).
 
+The boxed adapter also delegates `accounted_poll` directly. The reserved
+adapter captures its fanout independently of the count-only port and returns
+the default batch on either zero allowance. On a positive call it forwards
+both allowances and the whole result, including any `contract_violation`.
+It then releases claims once based on the inner runtime's `NotRunning` status.
+
 ## Rules
 
 `octarium-host` must not depend on `octarium-backend`, `octarium-ui-*`, the apps or
@@ -79,7 +85,7 @@ A moved module is not re-exported from `crates/backend`. Callers import
 | [runtime dependency tests](src/backend_host/binding/tests/runtime_dependencies.rs), [lazy policy](src/backend_host/runtime_dependencies/tests.rs) | Captured adapter/offline-reader policy and its lazy construction |
 | [owner tests](src/backend_host/owner/tests.rs), [neutral cases](src/backend_host/owner/tests/neutral.rs) | Workspace slots, admission tokens and shutdown polling |
 | [execution tests](src/backend_host/execution/tests.rs) | Shared execution admission across retained workspaces |
-| [bounded poll tests](src/backend_host/runtime_dependencies/tests/bounded_poll.rs), [reserved bounded poll](src/backend_host/execution/tests/bounded_poll.rs) | Boxed forwarding, fanout capture, zero guard and release parity through the actual wrappers |
+| [bounded and accounted poll tests](src/backend_host/runtime_dependencies/tests/bounded_poll.rs), [reserved runtime poll tests](src/backend_host/execution/tests/bounded_poll.rs) | Boxed forwarding, fanout capture, zero guard and release parity through the actual wrappers |
 | [reservation tests](src/execution_reservations/tests.rs), [startup](src/execution_reservations/tests/startup.rs) | Claims surviving handle drop and failed startup |
 | [services tests](src/services/tests.rs), [configured](src/services/tests/configured.rs), [runtime dependencies](src/services/tests/runtime_dependencies.rs) | Store/service composition and configured runtime capture |
 | [test support](src/test_support.rs) | Deterministic `RuntimeAdapter`, event injection and the isolated split store the cases start from |

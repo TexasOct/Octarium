@@ -8,9 +8,10 @@ use std::sync::{
 };
 
 use octarium_agent_protocol::{
-    AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentObservation,
-    AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus, AgentStopOutcome,
-    BoundedPoll, ExtensionReply, NativeSessionIdentity, NativeSessionRef, Receipt, SessionIntent,
+    AccountedPollBatch, AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest,
+    AgentObservation, AgentRuntimeHost, AgentStartError, AgentStartResult, AgentStatus,
+    AgentStopOutcome, BoundedPoll, ExtensionReply, NativeSessionIdentity, NativeSessionRef,
+    Receipt, SessionIntent,
 };
 use octarium_domain::session::{
     event::SessionEvent, message::ContentBlock, subagents::SessionLiveness,
@@ -35,6 +36,16 @@ fn observed(
 
 fn bounded(supervisor: &mut RuntimeSupervisor, quota: usize) -> Vec<AgentEnvelope> {
     <RuntimeSupervisor as BoundedPoll>::poll(supervisor, quota)
+}
+
+fn accounted(
+    supervisor: &mut RuntimeSupervisor,
+    max_records: usize,
+    max_source_bytes: usize,
+) -> AccountedPollBatch {
+    AgentRuntimeHost::accounted_poll(supervisor)
+        .expect("Pi supports accounted poll")
+        .poll_accounted(max_records, max_source_bytes)
 }
 
 fn stderr_envelope(
@@ -121,6 +132,10 @@ fn bounded_capability_is_explicitly_absent_by_default_and_pi_declares_two() {
         AgentRuntimeHost::bounded_poll(&mut host).is_none(),
         "the default is unsupported, not an unbounded fallback"
     );
+    assert!(
+        AgentRuntimeHost::accounted_poll(&mut host).is_none(),
+        "the independent accounted port also defaults to unsupported"
+    );
     assert_eq!(polls.load(Ordering::SeqCst), 0);
 
     let (mut supervisor, _, _commands) = supervisor_with_runtime(1, 2);
@@ -130,6 +145,13 @@ fn bounded_capability_is_explicitly_absent_by_default_and_pi_declares_two() {
             .max_envelopes_per_record(),
         2,
         "one tool source record fans out to its event and annotation"
+    );
+    assert_eq!(
+        AgentRuntimeHost::accounted_poll(&mut supervisor)
+            .expect("Pi supports the optional accounted port")
+            .max_envelopes_per_record(),
+        2,
+        "the accounted port forwards the same conservative bound"
     );
     assert!(bounded(&mut supervisor, 0).is_empty());
 }
@@ -164,7 +186,7 @@ fn zero_quota_is_a_strict_no_op_and_delivers_originals_once_later() {
     supervisor
         .agent_pending
         .insert((session.clone(), 2, "agent-held".into()), "prompt".into());
-    supervisor.deferred_events.push_back(deferred.clone());
+    supervisor.defer_runtime_event(deferred.clone(), deferred.diagnostic_bytes());
     supervisor.event_tx.try_send(receiver.clone()).unwrap();
     supervisor
         .completions
@@ -175,6 +197,7 @@ fn zero_quota_is_a_strict_no_op_and_delivers_originals_once_later() {
 
     let before = (
         supervisor.deferred_events.clone(),
+        supervisor.deferred_event_bytes,
         supervisor.pending.clone(),
         supervisor.agent_pending.clone(),
         supervisor.completions.clone(),
@@ -185,6 +208,7 @@ fn zero_quota_is_a_strict_no_op_and_delivers_originals_once_later() {
         before,
         (
             supervisor.deferred_events.clone(),
+            supervisor.deferred_event_bytes,
             supervisor.pending.clone(),
             supervisor.agent_pending.clone(),
             supervisor.completions.clone(),
@@ -413,6 +437,101 @@ fn tool_records_emit_their_pair_together_in_normalized_order() {
         vec![stderr_envelope(&session, 1, &after_observation, "after")],
         "the next unrelated record stayed queued"
     );
+}
+
+#[test]
+fn accounted_poll_reports_exact_examined_totals_and_delivers_the_pair_once() {
+    let (mut supervisor, session, _commands) = supervisor_with_runtime(1, 2);
+    let observation = AgentObservation::synthetic();
+    let record = observed(
+        pi_record(PiEvent::ToolStart {
+            tool_call_id: "call-1".into(),
+            tool_name: "bash".into(),
+            args: json!({"command": "echo hi"}),
+        }),
+        &session,
+        1,
+        &observation,
+    );
+    let charge = 9;
+    supervisor.event_tx.queue.try_send(record, charge).unwrap();
+
+    let insufficient = accounted(&mut supervisor, 4, charge - 1);
+    assert!(insufficient.envelopes.is_empty());
+    assert_eq!(insufficient.examined_records, 0);
+    assert_eq!(insufficient.examined_source_bytes, 0);
+    assert!(!insufficient.drained);
+    assert_eq!(
+        insufficient.refused_head_source_bytes,
+        Some(charge),
+        "the whole refused head charge is the witness"
+    );
+    assert_eq!(
+        supervisor.event_rx.queued_bytes(),
+        charge,
+        "the refused head keeps its original charge pending"
+    );
+
+    for (max_records, max_source_bytes) in [(0, charge), (4, 0)] {
+        let zero = accounted(&mut supervisor, max_records, max_source_bytes);
+        assert!(zero.envelopes.is_empty());
+        assert_eq!(zero.examined_records, 0);
+        assert_eq!(zero.examined_source_bytes, 0);
+        assert!(!zero.drained);
+        assert_eq!(zero.refused_head_source_bytes, None);
+        assert_eq!(supervisor.event_rx.queued_bytes(), charge);
+    }
+
+    let delivered = accounted(&mut supervisor, 1, charge);
+    assert_eq!(
+        delivered.envelopes.len(),
+        2,
+        "one record, one complete pair"
+    );
+    assert!(matches!(
+        &delivered.envelopes[0].kind,
+        AgentEvent::Session(SessionEvent::ToolStart { tool_call_id, tool_name, .. })
+            if tool_call_id == "call-1" && tool_name == "bash"
+    ));
+    assert!(matches!(
+        &delivered.envelopes[1].kind,
+        AgentEvent::Session(SessionEvent::ToolPresentationUpdated {
+            tool_call_id,
+            tool_name,
+            ..
+        }) if tool_call_id == "call-1" && tool_name == "bash"
+    ));
+    for envelope in &delivered.envelopes {
+        assert_eq!(envelope.session_id, session);
+        assert_eq!(envelope.generation, 1);
+        assert_eq!(envelope.observation, observation);
+    }
+    assert_eq!(
+        delivered.examined_records, 1,
+        "one source record was examined"
+    );
+    assert_eq!(
+        delivered.examined_source_bytes, charge,
+        "the producer's original charge is reported exactly"
+    );
+    assert!(
+        !delivered.drained,
+        "an exact quota reached before observing empty is not exhaustion proof"
+    );
+    assert_eq!(
+        delivered.refused_head_source_bytes, None,
+        "an admitted head is not a refusal witness"
+    );
+
+    let empty = accounted(&mut supervisor, 1, charge);
+    assert!(empty.envelopes.is_empty(), "the pair is never duplicated");
+    assert_eq!(empty.examined_records, 0);
+    assert_eq!(empty.examined_source_bytes, 0);
+    assert!(
+        empty.drained,
+        "the subsequent call observes the drained source"
+    );
+    assert_eq!(empty.refused_head_source_bytes, None);
 }
 
 fn seeded_response(

@@ -1,4 +1,4 @@
-use octarium_domain::session::projection::ConversationState;
+use octarium_domain::session::projection::{ConversationState, StreamingBlock};
 use serde_json::json;
 
 use super::*;
@@ -58,7 +58,7 @@ fn public_partial_toolcall_preserves_identity_arguments_and_evolving_facts() {
         "type":"toolcall_start","contentIndex":0,"partial":{"role":"assistant","content":[first]}}}),
     );
     assert!(
-        matches!(&state.streaming.as_ref().unwrap().blocks[&0], ContentBlock::ToolCall {id,name,..}
+        matches!(&state.streaming.as_ref().unwrap().blocks[&0], StreamingBlock::ToolCall {id,name,..}
         if id=="native-call" && name=="read")
     );
     let complete = call(json!({"path":"src/你好.rs","offset":12}));
@@ -76,7 +76,7 @@ fn public_partial_toolcall_preserves_identity_arguments_and_evolving_facts() {
         Some("src/你好.rs")
     );
     assert!(
-        matches!(&streaming.blocks[&0], ContentBlock::ToolCall {argument_buffer,..} if argument_buffer.contains("你好"))
+        matches!(&streaming.blocks[&0], StreamingBlock::ToolCall {argument_buffer,..} if argument_buffer.to_string().contains("你好"))
     );
     apply_wire(
         &mut state,
@@ -85,7 +85,7 @@ fn public_partial_toolcall_preserves_identity_arguments_and_evolving_facts() {
     );
     let streaming = state.streaming.as_ref().unwrap();
     assert!(
-        matches!(&streaming.blocks[&0], ContentBlock::ToolCall {arguments,..} if arguments["offset"]==12)
+        matches!(&streaming.blocks[&0], StreamingBlock::ToolCall {arguments,..} if arguments["offset"]==12)
     );
     let canonical =
         crate::protocol::normalize_message(json!({"role":"assistant","content":[complete]}));

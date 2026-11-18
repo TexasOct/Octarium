@@ -29,7 +29,10 @@ use super::{
     lifecycle::{RuntimeStartError, RuntimeStopOutcome},
     transport::{count_stderr_records, send_until_reaped},
 };
-use crate::{domain::SessionId, pi::protocol::DecodedRecord};
+use crate::{
+    domain::SessionId,
+    pi::protocol::{DecodedRecord, MAX_IMAGE_RPC_RECORD_BYTES},
+};
 
 mod commands;
 mod custody;
@@ -43,6 +46,12 @@ mod worker;
 /// Bounded capacity of one runtime's UI-to-process command queue.
 const CHANNEL_CAPACITY: usize = 256;
 const MAX_RUNTIME_SLOTS: usize = 256;
+
+/// Separate residency allowance for events deferred by the identity handshake.
+///
+/// Parking an event must not spend the receiver's budget, and a large record
+/// parked here still cannot exceed the size of one admitted record.
+const DEFERRED_EVENT_BYTES: usize = MAX_IMAGE_RPC_RECORD_BYTES;
 
 /// Grace period between closing Pi's command input and forcing a kill.
 pub const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(750);
@@ -70,6 +79,23 @@ pub struct RuntimeEvent {
     pub session_id: SessionId,
     pub generation: u64,
     pub kind: RuntimeEventKind,
+}
+
+impl RuntimeEvent {
+    /// The residency this event charges against the shared receiver budget.
+    ///
+    /// Raw wire payloads are not retained here, so only the diagnostic text an
+    /// event actually carries is charged. Records and exit notices defer to the
+    /// producer that measured their source bytes.
+    pub(super) fn diagnostic_bytes(&self) -> usize {
+        match &self.kind {
+            RuntimeEventKind::Stderr(line) => line.len(),
+            RuntimeEventKind::MalformedRecord { line, error } => {
+                line.len().saturating_add(error.len())
+            }
+            RuntimeEventKind::Record(_) | RuntimeEventKind::Exited { .. } => 0,
+        }
+    }
 }
 
 /// Wake a consumer after an event enters the bounded queue. Implementations
@@ -156,8 +182,9 @@ impl EventSender {
         &self,
         event: RuntimeEvent,
     ) -> std::result::Result<(), Box<std::sync::mpsc::SendError<RuntimeEvent>>> {
+        let bytes = event.diagnostic_bytes();
         self.queue
-            .send_blocking(event, |_| false)
+            .send_blocking(event, bytes, |_| false)
             .map_err(Box::new)?;
         self.notify();
         Ok(())
@@ -167,21 +194,24 @@ impl EventSender {
         &self,
         event: RuntimeEvent,
     ) -> std::result::Result<(), Box<TrySendError<RuntimeEvent>>> {
-        self.queue.try_send(event).map_err(Box::new)?;
+        let bytes = event.diagnostic_bytes();
+        self.queue.try_send(event, bytes).map_err(Box::new)?;
         self.notify();
         Ok(())
     }
 
     /// Enqueue once the consumer makes space, waiting on the queue instead of a
-    /// timer. `abort` is re-evaluated whenever a slot frees or the process is
-    /// reaped; unlike [`Self::try_send`] this path may block, so it is only used
-    /// by producers (pipe readers) and never by a caller on a UI thread.
+    /// timer. `bytes` is the charge the caller measured for this event; `abort`
+    /// is re-evaluated whenever space frees or the process is reaped. Unlike
+    /// [`Self::try_send`] this path may block, so it is only used by producers
+    /// (pipe readers) and never by a caller on a UI thread.
     pub(super) fn send_blocking(
         &self,
         event: RuntimeEvent,
+        bytes: usize,
         abort: impl FnMut(&RuntimeEvent) -> bool,
     ) -> bool {
-        if self.queue.send_blocking(event, abort).is_err() {
+        if self.queue.send_blocking(event, bytes, abort).is_err() {
             return false;
         }
         self.notify();
@@ -314,7 +344,10 @@ pub struct RuntimeSupervisor {
     pub(crate) agent_pending: HashMap<(SessionId, u64, String), String>,
     pub(crate) native_sessions:
         HashMap<(SessionId, u64), octarium_agent_protocol::NativeSessionIdentity>,
-    deferred_events: std::collections::VecDeque<RuntimeEvent>,
+    deferred_events: std::collections::VecDeque<(RuntimeEvent, usize)>,
+    /// Sum of the charges of the deferred events; kept in step with the deque by
+    /// `defer_runtime_event` and `pop_deferred_runtime_event`.
+    deferred_event_bytes: usize,
     next_request_id: u64,
     event_tx: EventSender,
     event_rx: EventReceiver<RuntimeEvent>,
@@ -332,7 +365,10 @@ pub struct RuntimeSupervisor {
 
 impl RuntimeSupervisor {
     pub fn new(pi_path: impl Into<PathBuf>) -> Self {
-        let queue = Arc::new(EventQueue::new(CHANNEL_CAPACITY));
+        let queue = Arc::new(EventQueue::new(
+            CHANNEL_CAPACITY,
+            MAX_IMAGE_RPC_RECORD_BYTES,
+        ));
         Self {
             pi_path: pi_path.into(),
             shared_runtime: false,
@@ -346,6 +382,7 @@ impl RuntimeSupervisor {
             agent_pending: HashMap::new(),
             native_sessions: HashMap::new(),
             deferred_events: Default::default(),
+            deferred_event_bytes: 0,
             next_request_id: 1,
             event_tx: EventSender {
                 producer_owner_alive: Arc::new(AtomicBool::new(true)),
@@ -395,6 +432,31 @@ impl RuntimeSupervisor {
             .map(|h| &h.events)
             .or_else(|| self.stopping.get(id).map(|h| &h.events))
             .unwrap_or(&self.event_tx)
+    }
+
+    /// Park one received event with the charge its producer admitted it under.
+    ///
+    /// The receiver hands over only an event the caller already admitted against
+    /// both allowances, so a violation here is a caller bug rather than input.
+    fn defer_runtime_event(&mut self, event: RuntimeEvent, bytes: usize) {
+        assert!(
+            self.deferred_events.len() < CHANNEL_CAPACITY,
+            "a deferred event must be admitted by the caller's count allowance"
+        );
+        assert!(
+            bytes <= DEFERRED_EVENT_BYTES - self.deferred_event_bytes,
+            "a deferred event must be admitted by the caller's byte allowance"
+        );
+        self.deferred_events.push_back((event, bytes));
+        self.deferred_event_bytes += bytes;
+    }
+
+    /// Remove the oldest deferred event with the charge it was admitted under,
+    /// debiting exactly that charge once.
+    fn pop_deferred_runtime_event(&mut self) -> Option<(RuntimeEvent, usize)> {
+        let (event, bytes) = self.deferred_events.pop_front()?;
+        self.deferred_event_bytes -= bytes;
+        Some((event, bytes))
     }
 
     pub fn default_pi_path() -> PathBuf {

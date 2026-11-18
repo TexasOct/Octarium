@@ -154,8 +154,9 @@ fn both_interleave_completion_orders_preserve_the_other_preview_and_exact_histor
             state
                 .streaming
                 .as_ref()
-                .and_then(|stream| stream.blocks.get(&0)),
-            Some(&remaining),
+                .and_then(|stream| stream.blocks.get(&0))
+                .map(|block| block.to_content_block()),
+            Some(remaining),
             "the other native item is still active: first={first}"
         );
         notify(&mut p, &mut state, "item/completed", "turn", second_item);
@@ -201,7 +202,7 @@ fn completion_without_start_does_not_restart_unrelated_preview() {
         SessionEvent::MessageStart { .. } | SessionEvent::MessageEnd { .. }
     )));
     assert_eq!(
-        state.streaming.as_ref().unwrap().blocks[&0],
+        state.streaming.as_ref().unwrap().blocks[&0].to_content_block(),
         ContentBlock::Text("active".into())
     );
 }

@@ -4,7 +4,7 @@ use super::{decode::decode_record, event::PiEvent};
 
 pub const MAX_RPC_RECORD_BYTES: usize = 16 * 1024 * 1024;
 // Twelve 20 MiB sources occupy about 320 MiB after base64 encoding.
-const MAX_IMAGE_RPC_RECORD_BYTES: usize = 384 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_RPC_RECORD_BYTES: usize = 384 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DecodedRecord {
@@ -68,6 +68,25 @@ impl JsonlDecoder {
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Vec<FrameResult> {
+        self.push_with(chunk, |frame, _| frame)
+    }
+
+    /// Decode while reporting the original wire size of each emitted record.
+    ///
+    /// The charge is counted before the trailing CR is stripped and excludes
+    /// the LF separator, so it is the exact number of source bytes the record
+    /// occupied. `Oversized` carries the zero sentinel: the decoder no longer
+    /// knows the discarded length, so its reader charges the diagnostic it
+    /// emits instead.
+    pub(crate) fn push_charged(&mut self, chunk: &[u8]) -> Vec<(FrameResult, usize)> {
+        self.push_with(chunk, |frame, source_bytes| (frame, source_bytes))
+    }
+
+    fn push_with<T>(
+        &mut self,
+        chunk: &[u8],
+        mut project: impl FnMut(FrameResult, usize) -> T,
+    ) -> Vec<T> {
         let mut results = Vec::new();
         for &byte in chunk {
             if self.discarding {
@@ -79,6 +98,7 @@ impl JsonlDecoder {
 
             if byte == b'\n' {
                 let mut line = std::mem::take(&mut self.buffer);
+                let source_bytes = line.len();
                 if line.last() == Some(&b'\r') {
                     line.pop();
                 }
@@ -88,26 +108,45 @@ impl JsonlDecoder {
                 let raw_bytes = line.len();
                 match String::from_utf8(line) {
                     Ok(text) => match serde_json::from_str::<Value>(&text) {
-                        Ok(value) => results.push(FrameResult::Record(decode_record(value))),
-                        Err(error) => results.push(FrameResult::Malformed {
-                            line: text,
-                            error: error.to_string(),
-                            raw_bytes,
-                        }),
+                        Ok(value) => results.push(project(
+                            FrameResult::Record(decode_record(value)),
+                            source_bytes,
+                        )),
+                        Err(error) => results.push(project(
+                            FrameResult::Malformed {
+                                line: text,
+                                error: error.to_string(),
+                                raw_bytes,
+                            },
+                            source_bytes,
+                        )),
                     },
-                    Err(error) => results.push(FrameResult::Malformed {
-                        line: String::from_utf8_lossy(error.as_bytes()).into_owned(),
-                        error: "record is not valid UTF-8".into(),
-                        raw_bytes,
-                    }),
+                    Err(error) => results.push(project(
+                        FrameResult::Malformed {
+                            line: String::from_utf8_lossy(error.as_bytes()).into_owned(),
+                            error: "record is not valid UTF-8".into(),
+                            raw_bytes,
+                        },
+                        source_bytes,
+                    )),
                 }
+            } else if self.buffer.len() == self.max_record_bytes {
+                self.buffer = Vec::new();
+                self.discarding = true;
+                results.push(project(FrameResult::Oversized, 0));
             } else {
-                self.buffer.push(byte);
-                if self.buffer.len() > self.max_record_bytes {
-                    self.buffer.clear();
-                    self.discarding = true;
-                    results.push(FrameResult::Oversized);
+                if self.buffer.len() == self.buffer.capacity() {
+                    // Clamp the growth request so implicit Vec rounding cannot
+                    // reserve past a non-power-of-two record limit.
+                    let target = self
+                        .buffer
+                        .capacity()
+                        .saturating_mul(2)
+                        .max(8)
+                        .min(self.max_record_bytes);
+                    self.buffer.reserve_exact(target - self.buffer.len());
                 }
+                self.buffer.push(byte);
             }
         }
         results

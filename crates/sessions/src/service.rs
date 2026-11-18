@@ -227,6 +227,10 @@ pub struct DrainResult {
     pub processed: usize,
     /// Events still queued for projection or retained in a poll batch.
     pub deferred: usize,
+    /// This call claimed one nonempty runtime poll-result batch. Empty and
+    /// refused intake does not count, and later quota moves from a retained
+    /// batch are not a new receipt.
+    pub received_events: bool,
     /// A runtime poll is in flight; its batch arrives on a later drain.
     pub poll_scheduled: bool,
     /// Deferred intake, projection or lifecycle work still needs another call.
@@ -649,6 +653,30 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         match &self.agents {
             Some(agents) => agents.bound_catalog(id),
             None => Ok(self.agent_catalog.clone()),
+        }
+    }
+
+    pub fn history_catalog(
+        &self,
+        id: &SessionId,
+    ) -> Result<
+        (
+            Arc<dyn octarium_agent_protocol::AgentCatalog>,
+            octarium_agent_protocol::NativeSessionIdentity,
+        ),
+        octarium_agent_protocol::AgentCatalogError,
+    > {
+        match &self.agents {
+            Some(agents) => agents.history_catalog(id),
+            None => {
+                let catalog = self.agent_catalog.clone();
+                let native = catalog.confirmed_identity(id).ok_or_else(|| {
+                    octarium_agent_protocol::AgentCatalogError::Conflict {
+                        detail: "History native identity is unavailable".into(),
+                    }
+                })?;
+                Ok((catalog, native))
+            }
         }
     }
 

@@ -16,8 +16,8 @@ use std::{
 };
 
 use octarium_agent_protocol::{
-    AgentLaunchRequest, AgentStartError, AgentStartResult, BoundedPoll, BoundedPollBatch,
-    ExtensionReply, Receipt, SessionIntent,
+    AccountedPoll, AccountedPollBatch, AgentLaunchRequest, AgentStartError, AgentStartResult,
+    BoundedPoll, BoundedPollBatch, ExtensionReply, Receipt, SessionIntent,
 };
 use octarium_api::{
     BackendError, ErrorCode,
@@ -36,6 +36,7 @@ use crate::{
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
+mod accounted;
 mod queued_admission;
 
 struct BoundedScript {
@@ -74,8 +75,43 @@ impl BoundedPoll for BoundedScript {
     }
 }
 
+struct AccountedScript {
+    multiplier: usize,
+    batches: VecDeque<AccountedPollBatch>,
+    observed_allowances: Vec<(usize, usize)>,
+}
+
+impl AccountedScript {
+    fn new(multiplier: usize, batches: Vec<AccountedPollBatch>) -> Self {
+        Self {
+            multiplier,
+            batches: batches.into(),
+            observed_allowances: Vec::new(),
+        }
+    }
+}
+
+impl AccountedPoll for AccountedScript {
+    fn max_envelopes_per_record(&self) -> usize {
+        self.multiplier
+    }
+
+    fn poll_accounted(
+        &mut self,
+        max_records: usize,
+        max_source_bytes: usize,
+    ) -> AccountedPollBatch {
+        self.observed_allowances
+            .push((max_records, max_source_bytes));
+        self.batches
+            .pop_front()
+            .expect("test script has an accounted batch for this poll")
+    }
+}
+
 struct BoundedRuntime {
     source: Option<BoundedScript>,
+    accounted: Option<AccountedScript>,
     legacy_polls: Arc<AtomicUsize>,
     wake_slot: Arc<Mutex<Option<EventReadyWake>>>,
     sends: usize,
@@ -127,6 +163,12 @@ impl RuntimeAdapter for BoundedRuntime {
             .as_mut()
             .map(|source| source as &mut dyn BoundedPoll)
     }
+
+    fn accounted_poll(&mut self) -> Option<&mut dyn AccountedPoll> {
+        self.accounted
+            .as_mut()
+            .map(|source| source as &mut dyn AccountedPoll)
+    }
 }
 
 struct BoundedHarness {
@@ -139,12 +181,20 @@ struct BoundedHarness {
 
 impl BoundedHarness {
     fn new(script: Option<BoundedScript>) -> Self {
+        Self::new_with_accounted(script, None)
+    }
+
+    fn new_with_accounted(
+        script: Option<BoundedScript>,
+        accounted: Option<AccountedScript>,
+    ) -> Self {
         let jobs: JobQueue = Arc::new(Mutex::new(VecDeque::new()));
         let legacy_polls = Arc::new(AtomicUsize::new(0));
         let wake_slot = Arc::new(Mutex::new(None));
         let root = tempfile::tempdir().expect("session root");
         let runtime = BoundedRuntime {
             source: script,
+            accounted,
             legacy_polls: Arc::clone(&legacy_polls),
             wake_slot: Arc::clone(&wake_slot),
             sends: 0,
@@ -183,6 +233,19 @@ impl BoundedHarness {
     fn enable(&mut self, capacity: usize) -> Result<(), BackendError> {
         self.service
             .enable_bounded_poll(NonZeroUsize::new(capacity).unwrap())
+    }
+
+    fn enable_accounted(
+        &mut self,
+        capacity: usize,
+        max_records: usize,
+        max_source_bytes: usize,
+    ) -> Result<(), BackendError> {
+        self.service.enable_accounted_poll(
+            NonZeroUsize::new(capacity).unwrap(),
+            NonZeroUsize::new(max_records).unwrap(),
+            NonZeroUsize::new(max_source_bytes).unwrap(),
+        )
     }
 
     fn request(&mut self) -> bool {
@@ -234,6 +297,54 @@ fn status(envelopes: Vec<RuntimeEvent>, drained: bool) -> BoundedPollBatch {
     BoundedPollBatch { envelopes, drained }
 }
 
+fn accounted_script(multiplier: usize, batches: Vec<AccountedPollBatch>) -> AccountedScript {
+    AccountedScript::new(multiplier, batches)
+}
+
+fn accounted(
+    envelopes: Vec<RuntimeEvent>,
+    examined_records: usize,
+    examined_source_bytes: usize,
+    drained: bool,
+) -> AccountedPollBatch {
+    accounted_with_refused_head(
+        envelopes,
+        examined_records,
+        examined_source_bytes,
+        drained,
+        None,
+    )
+}
+
+fn accounted_with_refused_head(
+    envelopes: Vec<RuntimeEvent>,
+    examined_records: usize,
+    examined_source_bytes: usize,
+    drained: bool,
+    refused_head_source_bytes: Option<usize>,
+) -> AccountedPollBatch {
+    AccountedPollBatch {
+        envelopes,
+        examined_records,
+        examined_source_bytes,
+        drained,
+        contract_violation: false,
+        refused_head_source_bytes,
+    }
+}
+
+fn marked(
+    envelopes: Vec<RuntimeEvent>,
+    examined_records: usize,
+    examined_source_bytes: usize,
+    drained: bool,
+) -> AccountedPollBatch {
+    AccountedPollBatch {
+        contract_violation: true,
+        ..accounted(envelopes, examined_records, examined_source_bytes, drained)
+    }
+}
+
 fn event(tag: &str) -> RuntimeEvent {
     RuntimeEvent {
         observation: octarium_agent_protocol::AgentObservation::synthetic(),
@@ -264,10 +375,13 @@ fn failure(h: &mut BoundedHarness) -> BoundedPollFailure {
 }
 
 fn bounded_state(h: &BoundedHarness) -> Option<(usize, bool, Option<BoundedPollFailure>)> {
-    h.service
-        .bounded_poll
-        .as_ref()
-        .map(|state| (state.capacity, state.unresolved, state.failure.clone()))
+    h.service.bounded_poll.as_ref().map(|state| {
+        (
+            state.limits.capacity(),
+            state.unresolved,
+            state.failure.clone(),
+        )
+    })
 }
 
 /// Delivers a real start outcome through the same child-private channel the
@@ -908,7 +1022,10 @@ fn bounded_failure_is_observable_without_destroying_the_legacy_path() {
         h.service.bounded_poll_failure(),
         Some(&BoundedPollFailure::Unsupported)
     );
-    assert_eq!(h.service.bounded_poll.as_ref().unwrap().capacity, 1);
+    assert_eq!(
+        h.service.bounded_poll.as_ref().unwrap().limits.capacity(),
+        1
+    );
     assert!(h.service.bounded_poll.as_ref().unwrap().unresolved);
 }
 

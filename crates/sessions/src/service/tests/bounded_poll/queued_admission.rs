@@ -13,7 +13,7 @@ use octarium_domain::{
     session::{
         event::SessionEvent,
         message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-        projection::{ConversationSnapshot, PreviewUsage},
+        projection::{ConversationSnapshot, PreviewUsage, StreamingBlock},
         provenance::TranscriptSnapshot,
     },
 };
@@ -172,16 +172,16 @@ fn resource_state(resource: &SessionResource) -> ResourceState {
     }
 }
 
-fn text(draft: &StreamingMessage) -> Option<&str> {
+fn text(draft: &StreamingMessage) -> Option<String> {
     draft.blocks.get(&0).and_then(|block| match block {
-        ContentBlock::Text(text) => Some(text.as_str()),
+        StreamingBlock::Text(text) => Some(text.to_string()),
         _ => None,
     })
 }
 
-fn text_at(draft: &StreamingMessage, index: usize) -> Option<&str> {
+fn text_at(draft: &StreamingMessage, index: usize) -> Option<String> {
     draft.blocks.get(&index).and_then(|block| match block {
-        ContentBlock::Text(text) => Some(text.as_str()),
+        StreamingBlock::Text(text) => Some(text.to_string()),
         _ => None,
     })
 }
@@ -363,11 +363,11 @@ fn count_pressure_keeps_the_whole_batch_and_retries_after_outside_release() {
     assert_eq!(resource.conversation().preview_usage().previews, 128);
     let applied = ConversationSnapshot::from(resource.conversation());
     assert_eq!(
-        text(applied.streaming.as_ref().unwrap()),
+        text(applied.streaming.as_ref().unwrap()).as_deref(),
         Some("blocked-body")
     );
     assert_eq!(
-        text_at(&applied.suspended_streams[0], 3),
+        text_at(&applied.suspended_streams[0], 3).as_deref(),
         Some("sparse-0"),
         "old sparse owner metadata survives the retry"
     );

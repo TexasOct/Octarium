@@ -153,6 +153,160 @@ fn neutral_host_correlates_commandless_process_responses_and_wakes_after_enqueue
     assert!(host.agent_pending.is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn neutral_host_preserves_stdout_observations_across_native_start_confirmation() {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        sync::{Arc, mpsc},
+        time::Instant,
+    };
+
+    use octarium_domain::session::{event::SessionEvent, message::ContentBlock};
+
+    let directory = tempfile::tempdir().unwrap();
+    let session_file = directory.path().join("native.jsonl");
+    let script = directory.path().join("runtime");
+    // One response payload serves both receipts; only the id differs per command.
+    let source = r#"#!/usr/bin/env python3
+import json, sys
+response = {
+    "type": "response",
+    "success": True,
+    "data": {
+        "sessionId": "fixture-native",
+        "sessionFile": %SESSION_FILE%,
+        "model": {"provider": "p", "id": "m", "name": "M", "reasoning": False},
+        "thinkingLevel": "off",
+        "isStreaming": False,
+    },
+}
+seen = 0
+for line in sys.stdin:
+    command = json.loads(line)
+    if command.get("type") != "get_state":
+        continue
+    seen += 1
+    text = "fixture-pre-confirmation" if seen == 1 else "fixture-post-confirmation"
+    print(json.dumps({"type": "message_start", "message": {
+        "role": "user",
+        "content": [{"type": "text", "text": text}],
+        "timestamp": 1,
+    }}), flush=True)
+    response["id"] = command["id"]
+    print(json.dumps(response), flush=True)
+"#;
+    std::fs::write(
+        &script,
+        source.replace(
+            "%SESSION_FILE%",
+            &json!(session_file.to_str().unwrap()).to_string(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut host = RuntimeSupervisor::new(script);
+    let (wake, ready) = mpsc::channel();
+    AgentRuntimeHost::set_event_ready_wake(
+        &mut host,
+        Some(Arc::new(move || {
+            let _ = wake.send(());
+        })),
+    );
+    let owner = SessionId::new("owner");
+    let mut launch = AgentLaunchRequest::new(owner.clone(), directory.path());
+    launch.storage_root = Some(directory.path().join("sessions"));
+    let started = AgentRuntimeHost::start(&mut host, launch).unwrap();
+    assert_eq!(started.native.session_id.0, "fixture-native");
+    assert_eq!(
+        started.native.locator.as_file(),
+        Some(session_file.as_path())
+    );
+    // Sent only after startup consumed its own get_state reply from the same pipe.
+    let receipt = AgentRuntimeHost::send(&mut host, &owner, SessionIntent::ReadSelection).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut envelopes = Vec::new();
+    loop {
+        ready
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        let mut batch = AgentRuntimeHost::poll(&mut host);
+        let received = batch.iter().any(|envelope| {
+            matches!(&envelope.kind,
+                AgentEvent::Response(response)
+                    if response.id.as_deref() == Some(receipt.as_str()))
+        });
+        envelopes.append(&mut batch);
+        if received {
+            break;
+        }
+    }
+    let mut starts = Vec::new();
+    let mut responses = Vec::new();
+    for envelope in envelopes {
+        match envelope.kind {
+            AgentEvent::Session(SessionEvent::MessageStart { message }) => starts.push((
+                envelope.session_id,
+                envelope.generation,
+                envelope.observation,
+                message,
+            )),
+            AgentEvent::Response(response) => {
+                responses.push((envelope.session_id, envelope.generation, response))
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        responses.len(),
+        1,
+        "the startup handshake reply must not reach the neutral stream"
+    );
+    let (response_session, response_generation, response) = &responses[0];
+    assert_eq!(response_session, &owner);
+    assert_eq!(*response_generation, started.generation);
+    assert_eq!(response.id.as_deref(), Some(receipt.as_str()));
+    assert!(response.command.is_none());
+    assert!(matches!(
+        &response.payload,
+        ResponsePayload::Selection(Ok(_))
+    ));
+    assert_eq!(
+        starts.len(),
+        2,
+        "each stdout message_start must be delivered exactly once"
+    );
+    let texts: Vec<_> = starts
+        .iter()
+        .map(|(_, _, _, message)| match message.content_blocks() {
+            [ContentBlock::Text(text)] => text.clone(),
+            blocks => panic!("fixture text observation became {blocks:?}"),
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        ["fixture-pre-confirmation", "fixture-post-confirmation"]
+    );
+    for (session, generation, observation, message) in &starts {
+        assert_eq!(session, &owner);
+        assert_eq!(*generation, started.generation);
+        assert!(observation.is_stdout());
+        assert!(message.producer_message_id.is_none());
+    }
+    assert_ne!(
+        starts[0].2, starts[1].2,
+        "the two stdout records must keep distinct observations"
+    );
+    assert!(
+        AgentRuntimeHost::poll(&mut host).is_empty(),
+        "polling after the receipt must not duplicate stdout observations"
+    );
+    let outcome = AgentRuntimeHost::stop(&mut host, &owner, Duration::from_millis(50));
+    assert!(outcome.is_terminal());
+    let _ = AgentRuntimeHost::poll(&mut host);
+    assert!(host.agent_pending.is_empty());
+}
+
 #[test]
 fn canonical_pi_start_refuses_foreign_native_reference_before_process_start() {
     let directory = tempfile::tempdir().unwrap();

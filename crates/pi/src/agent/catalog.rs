@@ -13,6 +13,7 @@ use octarium_domain::SessionId;
 #[derive(Clone)]
 pub struct PiCatalog {
     models: ModelCatalogReader,
+    logger: Option<octarium_logging::Logger>,
 }
 impl Default for PiCatalog {
     fn default() -> Self {
@@ -24,7 +25,15 @@ impl Default for PiCatalog {
 impl PiCatalog {
     /// Injection preserves the native saved-history owner without invoking SDK discovery.
     pub fn with_model_reader(models: ModelCatalogReader) -> Self {
-        Self { models }
+        Self {
+            models,
+            logger: None,
+        }
+    }
+
+    pub fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
+        self.logger = logger;
+        self
     }
 }
 fn corrupt(error: impl std::fmt::Display) -> AgentCatalogError {
@@ -94,6 +103,7 @@ impl AgentCatalog for PiCatalog {
             &identity.session_id,
             workspace,
             limits,
+            self.logger.clone(),
         )
     }
     fn validate_identity(

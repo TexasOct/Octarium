@@ -69,6 +69,17 @@ is not cached across calls. Empty directories report multiplier 1. Ordinary
 `poll`, queue custody and dispatch are unchanged, and callers must reacquire
 the port after lifecycle mutations.
 
+The independent accounted port requires positive fanout and an accounted port on
+every instantiated child. It partitions the record allowance and passes each
+queried child the remaining global source-byte allowance. Its starting child
+advances by one on each positive call, so each child can receive the full byte
+allowance on its turn. A skipped or undrained child prevents exhaustion, and
+either zero allowance returns the default result without moving the cursor.
+The directory checks each child against that child's allowances and fanout. On
+a violation it stops, preserves the envelopes already returned in order and
+marks the batch undrained with `contract_violation`. Capability on an empty
+directory says nothing about hosts created by a later start.
+
 The fakes live behind `test-support` because the owner test that composes them
 through `LocalBackendOwner` sits one layer up in `octarium-backend`; that
 dependency disappears once the owner moves to its own crate.
@@ -78,7 +89,7 @@ dependency disappears once the owner moves to its own crate.
 | File | Cases | Covers |
 | --- | --- | --- |
 | [src/tests.rs](src/tests.rs) | 6 | Native adoption, injected directories, project preference restart, atomic discovery, dispatch/validation, captured history paging |
-| [src/tests/bounded_poll.rs](src/tests/bounded_poll.rs) | 10 | Empty/unsupported refusal, quota rotation and group integrity, stale-only allowances, dynamic child starts, bounded-prefix plus ordinary drain, explicit exhaustion status |
+| [src/tests/bounded_poll.rs](src/tests/bounded_poll.rs) | 20 | Bounded and accounted capability, source quota rotation, complete fanout, child violations, explicit exhaustion |
 | [src/tests/discovery_scope.rs](src/tests/discovery_scope.rs) | 3 | Foreign-owned sessions, empty foreign catalogs, coincident local keys |
 | [src/tests/legacy_opening.rs](src/tests/legacy_opening.rs) | 2 | Legacy opening after admission, FIFO refusal |
 

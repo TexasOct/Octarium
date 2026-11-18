@@ -28,6 +28,17 @@ pub trait SessionAgentDirectory: Send + Sync {
     fn session_root(&self, id: &SessionId, workspace: &Path) -> Result<PathBuf, AgentCatalogError>;
     /// The catalog of the agent bound to `id`.
     fn bound_catalog(&self, id: &SessionId) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError>;
+    /// Capture the confirmed history owner and identity together.
+    fn history_catalog(
+        &self,
+        id: &SessionId,
+    ) -> Result<
+        (
+            Arc<dyn AgentCatalog>,
+            octarium_agent_protocol::NativeSessionIdentity,
+        ),
+        AgentCatalogError,
+    >;
     /// The agent `id` would bind, resolving provenance before any durable write.
     fn candidate_key(
         &self,
@@ -97,6 +108,19 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
 
     fn bound_catalog(&self, id: &SessionId) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
         octarium_agents::AgentDirectory::bound_catalog(self, id)
+    }
+
+    fn history_catalog(
+        &self,
+        id: &SessionId,
+    ) -> Result<
+        (
+            Arc<dyn AgentCatalog>,
+            octarium_agent_protocol::NativeSessionIdentity,
+        ),
+        AgentCatalogError,
+    > {
+        octarium_agents::AgentDirectory::history_catalog(self, id)
     }
 
     fn candidate_key(

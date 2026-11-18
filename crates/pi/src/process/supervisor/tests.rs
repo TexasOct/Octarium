@@ -179,11 +179,34 @@ mod fake_process {
         )
     }
 
+    /// Emit an exact-cap stderr line, an oversized line, a CRLF line and an
+    /// oversized unterminated tail.
+    pub fn oversized_stderr_script(directory: &Path) -> PathBuf {
+        let exact = "a".repeat(65_536);
+        let oversized = format!("oversized-marker|{}", "b".repeat(70_000));
+        let tail = format!("tail-marker|{}", "c".repeat(70_000));
+        write_script(
+            directory,
+            &format!(
+                "#!/bin/sh\nprintf '%s\n' '{exact}' >&2\nprintf '%s\n' '{oversized}' >&2\nprintf 'crlf-line\r\n' >&2\nprintf '%s' '{tail}' >&2\n"
+            ),
+        )
+    }
+
     /// Wait for the test to fill the event queue, then emit stderr records.
     pub fn queued_stderr_script(directory: &Path) -> PathBuf {
         write_script(
             directory,
             "#!/bin/sh\ndir=$(dirname \"$0\")\nprintf ready > \"$dir/fake-pi-ready\"\nwhile [ ! -f \"$dir/continue\" ]; do sleep 0.01; done\nprintf 'first\\nsecond\\nthird\\ntrailing' >&2\n",
+        )
+    }
+
+    /// Emit a CRLF record and a valid unterminated record, then stay alive
+    /// until the test releases the EOF that flushes the tail.
+    pub fn charged_stdout_script(directory: &Path) -> PathBuf {
+        write_script(
+            directory,
+            "#!/bin/sh\ndir=${0%/*}\nprintf '%s\\r\\n' '{\"type\":\"response\",\"id\":\"charged-first\",\"command\":\"get_state\",\"success\":true}'\nprintf '%s' '{\"type\":\"response\",\"id\":\"charged-tail\",\"command\":\"get_state\",\"success\":true}'\nprintf ready > \"$dir/ready\"\nwhile [ ! -f \"$dir/continue\" ]; do sleep 0.01; done\nprintf done > \"$dir/fake-pi-exited\"\n",
         )
     }
 

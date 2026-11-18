@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_agent_protocol::{AgentEvent, AgentObservation, BoundedPoll};
+use octarium_agent_protocol::{AccountedPoll, AgentEvent, AgentObservation, BoundedPoll};
 
 use super::*;
 
@@ -20,8 +20,12 @@ struct Trace {
     status_calls: usize,
     bounded_acquires: usize,
     bounded_polls: usize,
+    accounted_acquires: usize,
+    accounted_polls: usize,
     ordinary_polls: usize,
     max_records: Vec<usize>,
+    accounted_max_records: Vec<usize>,
+    accounted_max_bytes: Vec<usize>,
     set_not_running_on_bounded: bool,
     drained: bool,
     frames: VecDeque<crate::runtime::RuntimeEvent>,
@@ -41,8 +45,12 @@ impl Trace {
             status_calls: 0,
             bounded_acquires: 0,
             bounded_polls: 0,
+            accounted_acquires: 0,
+            accounted_polls: 0,
             ordinary_polls: 0,
             max_records: Vec::new(),
+            accounted_max_records: Vec::new(),
+            accounted_max_bytes: Vec::new(),
             set_not_running_on_bounded: false,
             drained: false,
             frames: frames.into(),
@@ -119,6 +127,14 @@ impl RuntimeAdapter for BoundedRuntime {
         };
         if available { Some(self) } else { None }
     }
+    fn accounted_poll(&mut self) -> Option<&mut dyn AccountedPoll> {
+        let available = {
+            let mut trace = self.0.lock().unwrap();
+            trace.accounted_acquires += 1;
+            trace.available
+        };
+        if available { Some(self) } else { None }
+    }
 }
 
 impl BoundedPoll for BoundedRuntime {
@@ -147,6 +163,35 @@ impl BoundedPoll for BoundedRuntime {
         octarium_agent_protocol::BoundedPollBatch {
             envelopes: trace.frames.drain(..take).collect(),
             drained: trace.drained,
+        }
+    }
+}
+
+impl AccountedPoll for BoundedRuntime {
+    fn max_envelopes_per_record(&self) -> usize {
+        self.0.lock().unwrap().max_envelopes
+    }
+
+    fn poll_accounted(
+        &mut self,
+        max_records: usize,
+        max_source_bytes: usize,
+    ) -> octarium_agent_protocol::AccountedPollBatch {
+        let mut trace = self.0.lock().unwrap();
+        trace.accounted_polls += 1;
+        trace.accounted_max_records.push(max_records);
+        trace.accounted_max_bytes.push(max_source_bytes);
+        assert!(
+            max_records > 0 && max_source_bytes > 0,
+            "the wrapper owns the zero guard"
+        );
+        octarium_agent_protocol::AccountedPollBatch {
+            envelopes: trace.frames.drain(..).collect(),
+            examined_records: 1,
+            examined_source_bytes: 9,
+            drained: trace.drained,
+            contract_violation: false,
+            refused_head_source_bytes: None,
         }
     }
 }
@@ -406,6 +451,90 @@ fn explicit_status_is_forwarded_and_zero_never_touches_the_inner_port() {
     assert_eq!(batch.envelopes.len(), 2);
     assert!(batch.drained, "the inner explicit status is forwarded");
     assert_eq!(trace.lock().unwrap().status_calls, status_calls + 1);
+    assert!(reservations.0.lock().unwrap().claims.is_empty());
+    assert!(runtime.claims.is_empty());
+}
+
+#[test]
+fn accounted_zero_guards_keep_claims_and_frames_then_positive_releases_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let session = SessionId::new("accounted-release");
+    let frames = vec![
+        BoundedRuntime::envelope(&session, 41, advisory("first")),
+        BoundedRuntime::envelope(&session, 41, advisory("second")),
+    ];
+    let reservations = ExecutionReservations::default();
+    let trace = Arc::new(Mutex::new(Trace::new(true, 2, frames.clone())));
+    let mut runtime = reserved(&reservations, Arc::clone(&trace));
+    runtime.start(request(&session, directory.path())).unwrap();
+    trace.lock().unwrap().status = RuntimeStatus::NotRunning;
+    let status_calls = trace.lock().unwrap().status_calls;
+
+    {
+        let port = runtime.accounted_poll().expect("supported accounted port");
+        assert_eq!(port.max_envelopes_per_record(), 2);
+        for (max_records, max_source_bytes) in [(0, 9), (1, 0)] {
+            let batch = port.poll_accounted(max_records, max_source_bytes);
+            assert!(batch.envelopes.is_empty());
+            assert_eq!(batch.examined_records, 0);
+            assert_eq!(batch.examined_source_bytes, 0);
+            assert!(!batch.drained);
+            assert!(!batch.contract_violation);
+        }
+    }
+    {
+        let trace = trace.lock().unwrap();
+        assert_eq!(
+            trace.status_calls, status_calls,
+            "zero guards never inspect status"
+        );
+        assert_eq!(
+            trace.accounted_polls, 0,
+            "zero guards never reach the inner accounted port"
+        );
+        assert_eq!(trace.bounded_polls, 0);
+        assert_eq!(trace.ordinary_polls, 0);
+        assert_eq!(trace.frames.len(), 2, "zero guards consumed no frames");
+    }
+    assert_eq!(
+        reservations.0.lock().unwrap().claims.len(),
+        1,
+        "zero guards released no reservation"
+    );
+    assert_eq!(runtime.claims.len(), 1);
+
+    let batch = runtime
+        .accounted_poll()
+        .expect("reacquired accounted port")
+        .poll_accounted(1, 9);
+    assert_eq!(
+        batch.envelopes, frames,
+        "the original ordered frames are forwarded unchanged"
+    );
+    assert_eq!(batch.examined_records, 1);
+    assert_eq!(batch.examined_source_bytes, 9);
+    assert!(!batch.drained, "the explicit drain marker is forwarded");
+    assert!(!batch.contract_violation);
+    {
+        let trace = trace.lock().unwrap();
+        assert_eq!(
+            trace.accounted_max_records,
+            vec![1],
+            "exact record allowance"
+        );
+        assert_eq!(trace.accounted_max_bytes, vec![9], "exact byte allowance");
+        assert_eq!(trace.ordinary_polls, 0, "no unbounded fallback");
+        assert_eq!(trace.bounded_polls, 0, "the count-only port is untouched");
+        assert_eq!(
+            trace.bounded_acquires, 0,
+            "the count-only accessor is never acquired"
+        );
+        assert_eq!(
+            trace.status_calls,
+            status_calls + 1,
+            "one cleanup status call releases the stopped claim"
+        );
+    }
     assert!(reservations.0.lock().unwrap().claims.is_empty());
     assert!(runtime.claims.is_empty());
 }

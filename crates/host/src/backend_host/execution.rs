@@ -285,6 +285,7 @@ pub(super) struct ReservedRuntime {
     service: ServiceId,
     claims: HashMap<SessionId, Claim>,
     max_envelopes_per_record: usize,
+    max_accounted_envelopes_per_record: usize,
 }
 
 impl ReservedRuntime {
@@ -299,6 +300,7 @@ impl ReservedRuntime {
             service,
             claims: HashMap::new(),
             max_envelopes_per_record: 1,
+            max_accounted_envelopes_per_record: 1,
         }
     }
 
@@ -351,6 +353,16 @@ impl RuntimeAdapter for ReservedRuntime {
             return None;
         }
         self.max_envelopes_per_record = max_envelopes_per_record;
+        Some(self)
+    }
+    fn accounted_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::AccountedPoll> {
+        // Availability and byte/record fanout are independent of the count-only
+        // port and equally stable across the returned exclusive borrow.
+        let max_envelopes_per_record = self.runtime.accounted_poll()?.max_envelopes_per_record();
+        if max_envelopes_per_record == 0 {
+            return None;
+        }
+        self.max_accounted_envelopes_per_record = max_envelopes_per_record;
         Some(self)
     }
 
@@ -530,6 +542,32 @@ impl octarium_agent_protocol::BoundedPoll for ReservedRuntime {
             .expect("bounded poll availability is stable across the returned borrow")
             .poll_with_status(max_records);
         // Ordinary poll releases drained reservations the same way.
+        self.release_drained();
+        batch
+    }
+}
+
+impl octarium_agent_protocol::AccountedPoll for ReservedRuntime {
+    fn max_envelopes_per_record(&self) -> usize {
+        self.max_accounted_envelopes_per_record
+    }
+
+    fn poll_accounted(
+        &mut self,
+        max_records: usize,
+        max_source_bytes: usize,
+    ) -> octarium_agent_protocol::AccountedPollBatch {
+        if max_records == 0 || max_source_bytes == 0 {
+            return octarium_agent_protocol::AccountedPollBatch::default();
+        }
+        let batch = self
+            .runtime
+            .accounted_poll()
+            .expect("accounted poll availability is stable across the returned borrow")
+            .poll_accounted(max_records, max_source_bytes);
+        // Forward the child's exact allowances and marker, then release stopped
+        // reservations once. The release follows runtime status, not the batch
+        // marker or its drain observation.
         self.release_drained();
         batch
     }

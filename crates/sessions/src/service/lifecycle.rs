@@ -164,6 +164,24 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         generation: u64,
         path: &Path,
     ) -> Result<(), String> {
+        self.confirm_native_source_continuity(id, generation, path, None)
+            .map(|_| ())
+    }
+
+    /// Confirms an adapter-reported locator against the retained native source
+    /// and reports whether it continues the previously projected file.
+    ///
+    /// The result is `true` only for an existing file locator whose previously
+    /// projected file was absent or resolves to that bound file. A first-ever
+    /// runtime locator binding and an existing non-file locator still succeed
+    /// but return `false`; failures keep their existing text and behavior.
+    pub fn confirm_native_source_continuity(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        path: &Path,
+        projected_file: Option<&Path>,
+    ) -> Result<bool, String> {
         let catalog = self
             .session_catalog(id)
             .map_err(|error| error.to_string())?;
@@ -177,21 +195,20 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let native = catalog
             .native_ref(&owned.workspace_root, path)
             .ok_or("adapter cannot interpret the confirmed native locator")?;
-        if let Some(current) = &owned.native {
-            if current == &native {
-                return Ok(());
-            }
-            if let (Some(current), Some(reported)) = (current.as_file(), native.as_file())
-                && let (Ok(current), Ok(reported)) =
-                    (current.canonicalize(), reported.canonicalize())
-                && current == reported
-            {
-                return Ok(());
-            }
+        let Some(current) = &owned.native else {
+            owned.native = Some(native);
+            return Ok(false);
+        };
+        if current != &native && !same_file(current.as_file(), native.as_file()) {
             return Err("adapter changed the retained native session source".into());
         }
-        owned.native = Some(native);
-        Ok(())
+        let Some(bound) = current.as_file() else {
+            return Ok(false);
+        };
+        Ok(match projected_file {
+            None => true,
+            Some(projected) => same_file(Some(projected), Some(bound)),
+        })
     }
 
     /// Invalidates event delivery for this generation until its stop ack or
@@ -235,4 +252,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
         }
     }
+}
+
+/// Exact or canonical equality of two native file locators. A missing locator
+/// never matches, so a source without a file has no file continuity.
+fn same_file(left: Option<&Path>, right: Option<&Path>) -> bool {
+    let (Some(left), Some(right)) = (left, right) else {
+        return false;
+    };
+    left == right
+        || matches!(
+            (left.canonicalize(), right.canonicalize()),
+            (Ok(left), Ok(right)) if left == right
+        )
 }

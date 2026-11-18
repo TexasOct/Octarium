@@ -1,5 +1,6 @@
 #![cfg(unix)]
 //! Actual public Backend composition using a test-only Codex registration.
+use octarium_domain::session::projection::StreamingBlock;
 #[path = "support/registration.rs"]
 mod registration;
 use std::{
@@ -162,7 +163,7 @@ fn assert_backend_first_send(mode: &str) {
                 if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
                     && snapshot.settings.operation.is_none()
                     && snapshot.conversation.streaming.as_ref().is_some_and(|stream| stream.blocks.values().any(|block|
-                        matches!(block, octarium_domain::session::message::ContentBlock::Text(text) if text == "Codex fixture reply")))
+                        matches!(block, StreamingBlock::Text(text) if text == "Codex fixture reply")))
                     && let Some(lease) = snapshot.settings.confirmed_lease.clone()
                 {
                     break lease;
@@ -292,20 +293,45 @@ fn assert_backend_first_send(mode: &str) {
             });
             let result = query.wait_timeout(Duration::from_secs(2)).unwrap();
             if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &result
-                && snapshot.conversation.usage.as_ref().is_some_and(|usage| usage.last.total == 28)
+                && snapshot
+                    .conversation
+                    .usage
+                    .as_ref()
+                    .is_some_and(|usage| usage.last.total == 28)
                 && snapshot.conversation.plan.is_some()
-                && snapshot.conversation.streaming.as_ref().is_some_and(|stream| stream.blocks.values().any(|block|
-                    matches!(block, octarium_domain::session::message::ContentBlock::Text(text) if text=="Codex fixture reply")))
+                && snapshot
+                    .conversation
+                    .streaming
+                    .as_ref()
+                    .is_some_and(|stream| {
+                        stream.blocks.values().any(|block|
+                    matches!(block, StreamingBlock::Text(text) if text=="Codex fixture reply"))
+                    })
             {
                 if mode == "rich-startup-warning" {
                     assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row,
                         octarium_domain::TimelineItem::Diagnostic { message, .. } if message.contains("fixture startup warning"))), "startup stderr must remain visible");
                 }
-                assert!(snapshot.conversation.activities.values().any(|activity|
-                    activity.kind==octarium_domain::ActivityKind::Tool && activity.state==octarium_domain::ActivityState::Succeeded));
+                assert!(
+                    snapshot
+                        .conversation
+                        .activities
+                        .values()
+                        .any(
+                            |activity| activity.kind == octarium_domain::ActivityKind::Tool
+                                && activity.state == octarium_domain::ActivityState::Succeeded
+                        )
+                );
                 assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row, octarium_domain::TimelineItem::HistoryMessage(message)
                     if message.blocks.iter().any(|block| matches!(block, octarium_domain::session::message::ContentBlock::Thinking(text) if text=="Inspect the fixture")))));
-                assert!(!snapshot.conversation.timeline.iter().any(|row| matches!(row, octarium_domain::TimelineItem::Unknown(_))), "known Codex notifications leaked into transcript");
+                assert!(
+                    !snapshot
+                        .conversation
+                        .timeline
+                        .iter()
+                        .any(|row| matches!(row, octarium_domain::TimelineItem::Unknown(_))),
+                    "known Codex notifications leaked into transcript"
+                );
                 let usage = snapshot.conversation.usage.as_ref().unwrap();
                 assert_eq!(snapshot.conversation.context_tokens, Some(28));
                 assert_eq!(usage.total.total, 28);
@@ -314,7 +340,10 @@ fn assert_backend_first_send(mode: &str) {
                 assert_eq!(usage.last.reasoning_output, 3);
                 let plan = snapshot.conversation.plan.as_ref().unwrap();
                 assert_eq!(plan.steps.len(), 2);
-                assert_eq!(plan.steps[1].status, octarium_domain::session::plan::PlanStepStatus::Running);
+                assert_eq!(
+                    plan.steps[1].status,
+                    octarium_domain::session::plan::PlanStepStatus::Running
+                );
                 assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row,
                     octarium_domain::TimelineItem::Compaction(item) if item.summary.is_none() && item.state == octarium_domain::ActivityState::Succeeded)));
                 break;

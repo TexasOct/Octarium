@@ -9,6 +9,9 @@ use std::{
 
 use super::*;
 
+mod accounted_directory;
+#[cfg(unix)]
+mod accounted_process;
 mod bounded_poll;
 use crate::pi::{
     process::{RuntimeEvent, RuntimeEventKind},

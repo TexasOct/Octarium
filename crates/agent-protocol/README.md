@@ -29,7 +29,7 @@ facts remain ordinary session events. Desktop injects registrations; Backend's
 | [profile](src/profile.rs) | `AgentProfile`, capability/availability probe, tool presentation profile | [Agent adapter contract](../../docs/plans/10-29-agent-adapter/design.md) |
 | [catalog](src/catalog.rs) | `AgentCatalog`: saved sessions, read-only openings, runtime-required history policy and offline model catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [history](src/history.rs) | Optional bounded tail/older page source, opaque reader-bound continuations and input/work budgets | [Paging contract and Pi evidence](../../docs/plans/11-14-scroll-memory/pi-history-pages.md) |
-| [runtime](src/runtime.rs) | `AgentRuntimeHost`: start/send/stop/poll, status, wake, optional custody and bounded poll | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [runtime](src/runtime.rs) | `AgentRuntimeHost`: start/send/stop/poll, status, wake, optional custody and bounded/accounted poll | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [custody](src/custody.rs) | Optional queue-response custody; absence keeps the conservative barrier | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [subagents](src/subagents.rs) | Optional `SubagentObserver` for agents declaring subagent support | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [registry](src/registry.rs) | `AgentRegistry`/`AgentFactory`: which implementations this build has | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
@@ -45,6 +45,7 @@ that must be absent for agents that do not have them.
 | `AgentCatalog` | read-only, `Send + Sync`, worker threads | opening saved sessions, session list, model picker |
 | `AgentRuntimeHost` | mutable, single writer, `Send` | session service: start/send/stop/poll |
 | `BoundedPoll` | optional, reached through the host | opt-in source-record partial drain |
+| `AccountedPoll` | optional, reached through the host, independent of `BoundedPoll` | opt-in source-record and source-byte partial drain with exact examined totals |
 | `QueueCustody` | optional, reached through the host | queue-control drain proof |
 | `SubagentObserver` | optional, reached through the host | fresh typed discovery, exact observation inspection, refresh and steering/probes |
 
@@ -100,6 +101,23 @@ contract. `None` means unsupported, never a silent fallback to unbounded poll
 while claiming bounded operation. No production caller uses this port yet, and it
 provides no byte/RSS limit, backpressure, progress guarantee or whole-queue
 custody proof.
+
+`AgentRuntimeHost::accounted_poll` is an independent optional port.
+`AccountedPoll` bounds both the source records examined and the source bytes
+admitted. Every removed record, including stale or rejected ones, consumes one
+record unit and the original admission bytes its producer measured; locally
+synthesized completion diagnostics charge the retained string bytes they carry.
+A record's whole normalization fanout is returned as one batch within the
+declared per-record envelope bound. An allowance smaller than the next record's
+charge leaves it pending for a later call. Either zero allowance is a strict
+no-op before reaping, correlation or normalization. `drained` requires an
+actual empty observation, so refusal or exact depletion alone is insufficient.
+`drained` stays a point-in-time observation; the actual producer join and
+downstream custody remain separate. The byte charge bounds admitted source bytes
+and says nothing about decoded heap size. The examined totals report exactly what
+this call removed. Like `BoundedPoll`, `None` means unsupported, never a silent
+fallback to unbounded poll, and the port provides no backpressure or progress
+guarantee.
 
 Queue custody has one entrypoint, `AgentRuntimeHost::queue_custody`. Pi and ACP
 expose `Some`, while hosts without response protection return `None`. Backend requires

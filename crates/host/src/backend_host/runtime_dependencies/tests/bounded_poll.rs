@@ -8,7 +8,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_agent_protocol::{AgentEvent, AgentObservation, BoundedPoll};
+use octarium_agent_protocol::{
+    AccountedPoll, AccountedPollBatch, AgentEvent, AgentObservation, BoundedPoll,
+};
 
 use super::*;
 
@@ -22,6 +24,16 @@ struct Trace {
     max_records: Vec<usize>,
     drained: bool,
     frames: VecDeque<crate::runtime::RuntimeEvent>,
+    accounted_available: bool,
+    accounted_max_envelopes: usize,
+    accounted_acquires: usize,
+    accounted_polls: usize,
+    accounted_zero_polls: usize,
+    accounted_usage: Vec<(usize, usize)>,
+    accounted_examined_records: usize,
+    accounted_source_bytes: usize,
+    accounted_drained: bool,
+    accounted_violation: bool,
 }
 
 impl Trace {
@@ -40,6 +52,16 @@ impl Trace {
             max_records: Vec::new(),
             drained: false,
             frames: frames.into(),
+            accounted_available: true,
+            accounted_max_envelopes: 1,
+            accounted_acquires: 0,
+            accounted_polls: 0,
+            accounted_zero_polls: 0,
+            accounted_usage: Vec::new(),
+            accounted_examined_records: 1,
+            accounted_source_bytes: 5,
+            accounted_drained: false,
+            accounted_violation: false,
         }
     }
 }
@@ -105,6 +127,14 @@ impl crate::sessions::RuntimeAdapter for BoundedRuntime {
         };
         if available { Some(self) } else { None }
     }
+    fn accounted_poll(&mut self) -> Option<&mut dyn AccountedPoll> {
+        let available = {
+            let mut trace = self.0.lock().unwrap();
+            trace.accounted_acquires += 1;
+            trace.accounted_available
+        };
+        if available { Some(self) } else { None }
+    }
 }
 
 impl BoundedPoll for BoundedRuntime {
@@ -133,6 +163,37 @@ impl BoundedPoll for BoundedRuntime {
         octarium_agent_protocol::BoundedPollBatch {
             envelopes: trace.frames.drain(..take).collect(),
             drained: trace.drained,
+        }
+    }
+}
+
+impl AccountedPoll for BoundedRuntime {
+    fn max_envelopes_per_record(&self) -> usize {
+        self.0.lock().unwrap().accounted_max_envelopes
+    }
+
+    fn poll_accounted(
+        &mut self,
+        max_records: usize,
+        max_source_bytes: usize,
+    ) -> AccountedPollBatch {
+        let mut trace = self.0.lock().unwrap();
+        trace.accounted_polls += 1;
+        trace.accounted_usage.push((max_records, max_source_bytes));
+        if max_records == 0 || max_source_bytes == 0 {
+            trace.accounted_zero_polls += 1;
+            return AccountedPollBatch::default();
+        }
+        let take = max_records
+            .saturating_mul(trace.accounted_max_envelopes)
+            .min(trace.frames.len());
+        AccountedPollBatch {
+            envelopes: trace.frames.drain(..take).collect(),
+            examined_records: trace.accounted_examined_records,
+            examined_source_bytes: trace.accounted_source_bytes,
+            drained: trace.accounted_drained,
+            contract_violation: trace.accounted_violation,
+            refused_head_source_bytes: None,
         }
     }
 }
@@ -322,4 +383,147 @@ fn boxed_adapter_forwards_explicit_status_rather_than_output_shape() {
         !batch.drained,
         "a nonempty batch does not imply exhaustion proof"
     );
+}
+
+#[test]
+fn boxed_adapter_forwards_accounted_allowances_result_and_reacquires_capability() {
+    let session = SessionId::new("boxed-accounted");
+    let original = advisories(&session, 41);
+    let trace = Arc::new(Mutex::new(Trace::new(true, 2, original.clone())));
+    {
+        let mut trace = trace.lock().unwrap();
+        trace.accounted_max_envelopes = 3;
+        trace.accounted_examined_records = 2;
+        trace.accounted_source_bytes = 9;
+        trace.accounted_drained = true;
+    }
+    let constructions = Arc::new(Mutex::new(0));
+    let mut runtime = dependencies(&trace, &constructions).runtime();
+
+    let batch = runtime
+        .accounted_poll()
+        .expect("supported accounted port")
+        .poll_accounted(2, 11);
+    assert_eq!(
+        batch.envelopes, original,
+        "envelopes pass through unchanged"
+    );
+    assert_eq!(batch.examined_records, 2);
+    assert_eq!(batch.examined_source_bytes, 9);
+    assert!(batch.drained);
+    assert!(!batch.contract_violation);
+    {
+        let trace = trace.lock().unwrap();
+        assert_eq!(trace.accounted_usage, vec![(2, 11)], "exact allowances");
+        assert_eq!(trace.accounted_polls, 1);
+        assert_eq!(trace.accounted_zero_polls, 0);
+        assert_eq!(trace.ordinary_polls, 0, "no unbounded fallback");
+    }
+
+    let zero_records = runtime
+        .accounted_poll()
+        .expect("supported accounted port")
+        .poll_accounted(0, 11);
+    let zero_bytes = runtime
+        .accounted_poll()
+        .expect("supported accounted port")
+        .poll_accounted(2, 0);
+    for zero in [zero_records, zero_bytes] {
+        assert!(zero.envelopes.is_empty());
+        assert_eq!(zero.examined_records, 0);
+        assert_eq!(zero.examined_source_bytes, 0);
+        assert!(!zero.drained);
+        assert!(!zero.contract_violation);
+    }
+    assert_eq!(
+        trace.lock().unwrap().accounted_zero_polls,
+        2,
+        "the boxed adapter forwards zero allowances directly"
+    );
+    assert_eq!(*constructions.lock().unwrap(), 1);
+
+    trace.lock().unwrap().accounted_available = false;
+    assert!(
+        runtime.accounted_poll().is_none(),
+        "unsupported source propagates None"
+    );
+    assert_eq!(trace.lock().unwrap().accounted_polls, 3);
+
+    {
+        let mut trace = trace.lock().unwrap();
+        trace.accounted_available = true;
+        trace.accounted_max_envelopes = 4;
+        trace.accounted_violation = true;
+        trace.accounted_drained = false;
+    }
+    let port = runtime.accounted_poll().expect("reacquired accounted port");
+    assert_eq!(
+        port.max_envelopes_per_record(),
+        4,
+        "reacquisition reflects the new accounted multiplier"
+    );
+    let marked = port.poll_accounted(1, 12);
+    assert!(
+        marked.contract_violation,
+        "the marker crosses the boxed adapter"
+    );
+    assert!(!marked.drained);
+    assert_eq!(marked.examined_records, 2);
+    assert_eq!(marked.examined_source_bytes, 9);
+    assert_eq!(trace.lock().unwrap().accounted_usage.last(), Some(&(1, 12)));
+}
+
+#[test]
+fn reserved_runtime_forwards_accounted_multiplier_result_and_refuses_absence_or_zero() {
+    let session = SessionId::new("reserved-accounted");
+    let original = advisories(&session, 41);
+    let trace = Arc::new(Mutex::new(Trace::new(true, 2, original.clone())));
+    {
+        let mut trace = trace.lock().unwrap();
+        trace.accounted_max_envelopes = 3;
+        trace.accounted_examined_records = 2;
+        trace.accounted_source_bytes = 7;
+        trace.accounted_drained = true;
+    }
+    let constructions = Arc::new(Mutex::new(0));
+    let dependencies = dependencies(&trace, &constructions)
+        .with_reservations(crate::backend_host::execution::ExecutionReservations::default());
+    let service = crate::backend::try_allocate_service_id(
+        octarium_api::BackendId::parse("accounted-composition").unwrap(),
+    )
+    .unwrap();
+    let mut runtime = dependencies.scoped_runtime(service);
+    assert_eq!(
+        runtime
+            .bounded_poll()
+            .expect("count-only availability stays independent")
+            .max_envelopes_per_record(),
+        2
+    );
+
+    trace.lock().unwrap().accounted_available = false;
+    assert!(runtime.accounted_poll().is_none());
+    {
+        let mut trace = trace.lock().unwrap();
+        trace.accounted_available = true;
+        trace.accounted_max_envelopes = 0;
+    }
+    assert!(
+        runtime.accounted_poll().is_none(),
+        "zero fanout refuses the reserved port"
+    );
+    assert_eq!(trace.lock().unwrap().accounted_polls, 0);
+
+    trace.lock().unwrap().accounted_max_envelopes = 3;
+    let batch = runtime
+        .accounted_poll()
+        .expect("reacquired reserved accounted port")
+        .poll_accounted(2, 11);
+    assert_eq!(batch.envelopes, original);
+    assert_eq!(batch.examined_records, 2);
+    assert_eq!(batch.examined_source_bytes, 7);
+    assert!(batch.drained);
+    assert!(!batch.contract_violation);
+    assert_eq!(trace.lock().unwrap().accounted_usage, vec![(2, 11)]);
+    assert_eq!(*constructions.lock().unwrap(), 1);
 }

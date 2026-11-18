@@ -89,7 +89,9 @@ pub trait AgentCatalog: Send + Sync {
     /// Revalidate the captured history owner's authority without source IO or
     /// runtime activation. Callers keep the original catalog for continuations
     /// and completion adoption, rather than recapturing today's ownership.
-    /// Unsupported is conservative; this is not merely native locator syntax.
+    /// Return `RegistryBusy` when the authority cannot be sampled without
+    /// waiting, not `Conflict`. Unsupported is conservative; this is not
+    /// merely native locator syntax.
     fn validate_history_identity(
         &self,
         _identity: &crate::NativeSessionIdentity,

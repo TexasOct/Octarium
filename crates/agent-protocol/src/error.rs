@@ -99,6 +99,8 @@ pub enum AgentCatalogError {
     },
     /// The implementation does not expose this catalogue at all.
     Unsupported,
+    /// The history ownership registry could not be sampled without waiting.
+    RegistryBusy,
     /// The source uses a format this read-only operation cannot consume.
     UnsupportedFormat { detail: String },
     /// Reading failed (permissions, disappearing directory, transport).
@@ -185,6 +187,7 @@ impl std::fmt::Display for AgentCatalogError {
             | Self::UnsupportedFormat { detail } => f.write_str(detail),
             Self::Unavailable { reason, .. } => f.write_str(reason),
             Self::Unsupported => f.write_str("catalog operation is unsupported"),
+            Self::RegistryBusy => f.write_str("history ownership registry is busy"),
         }
     }
 }

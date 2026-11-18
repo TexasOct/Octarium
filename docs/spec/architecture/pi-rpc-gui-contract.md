@@ -93,6 +93,27 @@ widen nested implementation paths instead of adding a selected facade export.
 - Reject records larger than 16 MiB and resume after the next LF.
 - Report malformed records without stopping later records.
 - Keep stderr separate from stdout.
+- Retain at most 64 KiB of original bytes per physical stderr line, counting CR
+  and excluding LF. Replace an oversized line with one fixed diagnostic at its
+  boundary, including an unterminated line at EOF or pipe shutdown after reap.
+- The shared Pi receiver holds up to 256 events and 384 MiB of charged bytes.
+  Charge stdout records by their original size, including CR and excluding LF.
+  Charge synthetic diagnostics by their emitted string size. Dequeue releases
+  the original charge. Decoded allocations and downstream queues have separate
+  accounting requirements.
+- The native-start handshake has its own 256-event and 384 MiB deferred
+  allowance. A matching immediate `get_state` reply is consumed directly.
+  Moving any other event to the deferred queue preserves its original charge,
+  and a refused head stays pending in the shared receiver.
+- The supervisor's raw bounded poll can cap both examined records and charged
+  bytes. It charges stale records before filtering and completion diagnostics by
+  their retained string length. A refused head stays in its queue. An exhaustion
+  observation requires an empty receive and drained completion output.
+- Startup identity confirmation has a separate deferred allowance of 256 events
+  and 384 MiB. A deferred event carries its original receiver charge until it is
+  polled. When the head cannot fit the deferred allowance, it stays in the
+  receiver in order. An exact matching `get_state` reply can be consumed
+  directly by that handshake.
 
 ### Manual compaction
 
