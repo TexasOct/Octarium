@@ -9,7 +9,7 @@ mod services;
 mod sessions;
 mod terminal;
 
-pub(in crate::backend) use history::{HistoryState, PendingPreviewLane};
+pub(in crate::backend) use history::HistoryState;
 pub(in crate::backend) use interaction::InteractionState;
 pub(in crate::backend) use lifecycle::LifecycleState;
 pub(crate) use lifecycle::{SessionClosePreparation, WorkspaceReleasePreparation};

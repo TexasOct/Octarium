@@ -79,7 +79,8 @@ remain complete snapshots, so an overtaken notification may resolve to a newer
 frame. Generation/mount checks, cell/text limits, input admission epochs,
 original receipts and pointer custody remain enforced. This removes transport
 copies, not the emulator history. Native paint still scans the complete bounded
-frame; the paint reductions below do not provide dirty-cell culling. Live-window
+frame, but skips paint work outside conservative dirty-rectangle rows as described
+below. This is not frame-damage scheduling or dirty-cell transport. Live-window
 memory and latency measurements are still required.
 
 Input remains single-flight and ordered, but waiting for an original input,
@@ -143,6 +144,25 @@ light/dark appearance. Dynamic OSC color overrides remain distinct from defaults
 and win until reset; ANSI colors and truecolor cell ink are not recolored. Theme
 changes repaint an idle grid without incrementing its frame/input sequence, and
 also update the runtime's default-color query replies.
+
+Native glyph painting skips only exact empty strings; backgrounds, selection,
+cursor and decorations remain independent. ASCII spaces remain eligible because
+arbitrary installed fonts can give them visible ink. Spaces, combining strings,
+other whitespace, fallback/emoji and wide glyphs use the same whole-cell NSString
+shaping and clipping. Undecorated empty cells also skip foreground/attribute
+resolution. No text or glyph result is retained.
+
+`drawRect:` uses its current dirty rectangle to cull background and glyph work
+outside conservative rows, with a two-point decoration/antialias guard. Fractional
+edges are not snapped; rotation or invalid metrics falls back to all rows. The
+bounded frame is still scanned, and cursor and local IME painting are unchanged.
+All existing full-view invalidations remain full-view: frame adoption, theme,
+font, backing, show and composition do not depend on a prior paint. In particular,
+latest-only/coalesced mailbox adoption is not treated as a painted baseline.
+Dirty-row invalidation is deferred until actual painted-baseline and accumulated
+pending-damage correctness can be established, including hide/show and local IME.
+These changes do not address the previously observed whole-window Mat4 scene cost
+and make no native CPU, FPS or whole-window performance claim.
 
 `view::paint` streams consecutive, same-RGB, exactly adjacent background runs
 without a plan allocation. The native grid enables merging only for unrotated,
@@ -453,5 +473,11 @@ keyboard/IME, focus custody/return, accessibility, or live-window AppKit paintin
 Paint tests additionally compare the original background coverage with bounded
 runs (selection/inverse/wide/spacer, OSC/theme, scales/dirty boundaries), verify
 cache replacement/release and fixed-frame work budgets, and compare offscreen
-AppKit bitmap bytes at aligned/fractional geometry. The bitmap tests create no
+AppKit bitmap bytes at aligned/fractional geometry. Empty-glyph tests preserve
+font-dependent spaces, combining/fallback/emoji eligibility, decorations and
+background coverage; dirty-
+region tests cover fractional edges, scrollback, invalid geometry and full redraws
+across skipped/coalesced frame identities and non-row changes. Offscreen bitmap
+comparisons also exercise empty NSString elision and dirty-row background culling.
+The bitmap tests create no
 application or window and do not establish live host clipping or performance.

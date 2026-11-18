@@ -83,9 +83,27 @@ poll completeness only: it is not production-enabled, does not account bytes or
 RSS, keeps no held rejected-resource event or control bypass, and is not B5
 closure.
 
-`SessionResource::try_route_runtime_event` is an additive opt-in seam; the
-production worker and all existing callers still use `route_runtime_event`. It
-first runs the same read-only session identity, close-phase, generation and
+`SessionResource::try_route_runtime_event` is an additive opt-in seam retained
+for direct callers; the production worker consumes the original runtime FIFO
+through `RuntimeService::try_take_event` and the same borrowed preflight.
+`RuntimeService::queued_event_is_current` reports `None` for an empty FIFO or
+`Some(bool)` for the owned-generation/quarantine predicate used by normal
+routing, without taking the front. `SessionResource::check_runtime_event_admission` is the same fixed-default
+preflight borrowed read-only: invalid session/close/generation/foreign-owner
+events return `Ok` so normal routing keeps their exact rejection, and only a
+valid growing `MessageStart`/`MessageUpdate` is measured. `RuntimeService::
+try_take_event` borrows the front queued event, invokes a caller callback once
+and pops only after `Ok`, so a rejection or panic leaves the exact envelope and
+suffix queue-owned; `take_events` remains the unchanged legacy drain. Callers
+must route an admitted event before taking the next to preserve serial resource
+state; this is local borrowed admission, not a transactional callback, a copied
+rejected event or a FIFO control bypass. A blocked original stays in the
+service queue with its exact suffix; only one metadata-only pressure record may
+latch its observation, owner/source markers, transcript revisions and lifecycle
+facts. A same-source capacity change retries the original once, a source change
+(including ABA) stays fail-closed as `source_changed`, and stale/closed heads
+fall through to ordinary rejection. `try_route_runtime_event` first runs
+the same read-only session identity, close-phase, generation and
 foreign-native-owner checks, delegating invalid events to the legacy route so
 their `EventRejection` and tracing remain unchanged rather than becoming budget
 errors. A valid `Session(MessageStart)` or `Session(MessageUpdate)` is then
@@ -125,7 +143,7 @@ scheduler does not own project-preference persistence.
 | [settings tests](src/resource/settings/tests.rs), [provenance tests](src/resource/provenance/tests.rs) | Separate selection facts and transcript invalidation |
 | [host tests](src/runtime/host/tests.rs) | Accepted receipts, unsent prompts and queue receive custody |
 | [service tests](src/service/tests.rs), [cases](src/service/tests/) | Starts, exact stops, queue control, drains, readiness and controller polling |
-| [bounded poll tests](src/service/tests/bounded_poll.rs) | Opt-in default, quotas and typed failures, whole-batch overproduction, maintenance turns, newer wakes, source-change hooks and retirement cleanup |
+| [bounded poll tests](src/service/tests/bounded_poll.rs), [queued admission](src/service/tests/bounded_poll/queued_admission.rs) | Opt-in default, quotas and typed failures, whole-batch overproduction, maintenance turns, newer wakes, source-change hooks and retirement cleanup; borrowed FIFO admission retains the exact rejected/panicking front and suffix, and currentness reports empty/current/stale/quarantined fronts without taking them |
 | [logging tests](src/service/tests/logging.rs), [telemetry inventory tests](../telemetry/src/tests.rs) | Session event inventory and paired log identity |
 
 ## Checks

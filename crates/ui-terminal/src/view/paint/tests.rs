@@ -3,6 +3,14 @@ use alacritty_terminal::vte::ansi::NamedColor;
 use super::*;
 use crate::view::protocol::{Cursor, Shape};
 
+fn backgrounds(
+    frame: &Frame,
+    theme: Theme,
+    coalesce: bool,
+) -> impl Iterator<Item = BackgroundRun> + '_ {
+    super::backgrounds(frame, theme, coalesce, Rows::all())
+}
+
 fn frame(rows: u16, columns: u16) -> Frame {
     Frame {
         mount: 1,
@@ -355,5 +363,201 @@ fn fractional_or_nonfinite_backing_geometry_disables_merging() {
         (0.0, 0.0, f64::INFINITY, 1.0),
     ] {
         assert!(!aligned(geometry.0, geometry.1, geometry.2, geometry.3));
+    }
+}
+
+#[test]
+fn empty_glyph_fast_path_preserves_font_dependent_spaces_and_other_text() {
+    assert!(!glyph(""));
+    for text in [
+        " ",
+        " \u{301}",
+        "\u{301}",
+        "e\u{301}",
+        "界",
+        "😀",
+        "👩\u{200d}💻",
+        "\u{a0}",
+        "\u{2003}",
+        "\t",
+        "  ",
+        "x",
+    ] {
+        assert!(glyph(text), "must still shape {text:?}");
+    }
+    // Blank glyph decisions never suppress a decoration. These are separate
+    // operations in the native painter, including custom underline ink.
+    for flag in [
+        Flags::UNDERLINE,
+        Flags::DOUBLE_UNDERLINE,
+        Flags::UNDERCURL,
+        Flags::DOTTED_UNDERLINE,
+        Flags::DASHED_UNDERLINE,
+        Flags::STRIKEOUT,
+    ] {
+        assert!(!glyph(""));
+        assert!(glyph(" "), "a custom font can give a space visible ink");
+        assert!(decorated(flag));
+    }
+}
+
+#[test]
+fn blank_cells_keep_selected_inverse_wide_and_spacer_backgrounds() {
+    let mut frame = frame(2, 8);
+    frame.selection = Some(Selection {
+        start: (0, 1),
+        end: (1, 4),
+        block: false,
+    });
+    for (index, cell) in frame.cells.iter_mut().enumerate() {
+        cell.text = if index % 2 == 0 { "" } else { " " }.into();
+        cell.flags = [
+            Flags::INVERSE,
+            Flags::WIDE_CHAR,
+            Flags::WIDE_CHAR_SPACER,
+            Flags::LEADING_WIDE_CHAR_SPACER,
+            Flags::HIDDEN,
+            Flags::UNDERLINE,
+            Flags::STRIKEOUT,
+            Flags::empty(),
+        ][index % 8]
+            .bits();
+    }
+    assert_eq!(
+        frame.cells.iter().filter(|cell| glyph(&cell.text)).count(),
+        frame.cells.len() / 2
+    );
+    for dark in [false, true] {
+        let theme = Theme::new(dark);
+        assert_eq!(
+            backgrounds(&frame, theme, false).collect::<Vec<_>>(),
+            original(&frame, theme)
+        );
+    }
+}
+
+#[test]
+fn dirty_rows_keep_fractional_edges_decorations_and_scrollback() {
+    for scale in [1.0, 1.25, 2.0] {
+        for height in [1.0, 1.25, 15.5, 31.0] {
+            let (origin, height) = (12.25 * scale, height * scale);
+            for offset in [0, 17, 10_000] {
+                for dirty_start in [-2.0, 0.0, 0.25, 1.0, 2.75, 7.0] {
+                    for dirty_height in [0.0, 0.25, 1.0, 3.5] {
+                        let y = origin + dirty_start * height;
+                        let end = y + dirty_height * height;
+                        let rows = Rows::new(y, end - y, origin, height);
+                        for row in 0..12 {
+                            let top = origin + f64::from(row) * height;
+                            // Glyphs are clipped to their row. Decorations may
+                            // reach one point upward with a 1pt-high cell.
+                            if top - 1.0 <= end && top + height + 1.0 >= y {
+                                assert!(
+                                    rows.contains(row - offset as i32, offset),
+                                    "scale={scale} height={height} row={row} dirty=({y},{end})"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let rows = Rows::new(12.25 + 10.0 * 15.5, 15.5, 12.25, 15.5);
+    assert!(!rows.contains(0, 0));
+    assert!(rows.contains(10, 0));
+    assert!(!rows.contains(20, 0));
+}
+
+#[test]
+fn dirty_rows_invalid_geometry_falls_back_to_complete_scan() {
+    for (y, height, origin, cell_height) in [
+        (f64::NAN, 1.0, 12.0, 15.0),
+        (0.0, f64::INFINITY, 12.0, 15.0),
+        (0.0, 1.0, f64::NAN, 15.0),
+        (0.0, -1.0, 12.0, 15.0),
+        (0.0, 1.0, 12.0, 0.0),
+        (0.0, 1.0, 12.0, 0.5),
+        (f64::MAX, f64::MAX, 0.0, 1.0),
+    ] {
+        let rows = Rows::new(y, height, origin, cell_height);
+        assert!(rows.contains(-500, 0));
+        assert!(rows.contains(500, 1000));
+    }
+}
+
+#[test]
+fn dirty_background_plan_matches_full_scan_inside_region() {
+    let mut frame = frame(24, 8);
+    frame.offset = 17;
+    for (index, cell) in frame.cells.iter_mut().enumerate() {
+        cell.line -= 17;
+        cell.background = Ink::Rgb([index as u8, 42, 17]);
+        if index % 5 == 0 {
+            cell.flags = Flags::WIDE_CHAR.bits();
+        }
+    }
+    frame.selection = Some(Selection {
+        start: (-10, 1),
+        end: (0, 4),
+        block: true,
+    });
+    for dark in [false, true] {
+        let theme = Theme::new(dark);
+        let full = original(&frame, theme);
+        for height in [1.0, 15.5, 31.0] {
+            for start in [0.0, 3.25, 10.0, 22.75] {
+                let rows = Rows::new(12.25 + start * height, 1.5 * height, 12.25, height);
+                for coalesce in [false, true] {
+                    let partial: Vec<_> =
+                        super::backgrounds(&frame, theme, coalesce, rows).collect();
+                    assert!(partial.len() < full.len());
+                    for y in 0..6 {
+                        let row = start + f64::from(y) / 4.0 - frame.offset as f64;
+                        for x in 0..32 {
+                            let column = f64::from(x) / 4.0;
+                            assert_eq!(
+                                coverage(&full, row, column),
+                                coverage(&partial, row, column)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn full_invalidation_is_stateless_across_skipped_frames_and_non_row_changes() {
+    let mut latest = frame(24, 8);
+    // Model latest-only delivery: no plan for sequences 2..8 is ever painted.
+    // None of the new culling decisions depends on that missing history.
+    for sequence in [1, 9, 9, 15] {
+        latest.sequence = sequence;
+        latest.generation += 1;
+        latest.offset += 17;
+        latest.cursor.line -= 1;
+        latest.cursor.shape = Shape::Block;
+        latest.selection = Some(Selection {
+            start: (-100, 0),
+            end: (100, 3),
+            block: true,
+        });
+        latest.overrides[NamedColor::Background as usize] = Some([sequence as u8, 20, 30]);
+        for (index, cell) in latest.cells.iter_mut().enumerate() {
+            cell.line = (index / 8) as i32 - latest.offset as i32;
+        }
+        for dark in [false, true] {
+            for height in [1.0, 15.5, 31.0] {
+                // The real host continues to request full display on adoption,
+                // show, font, backing and theme changes (also on local IME).
+                let rows = Rows::new(0.0, 12.25 + 24.0 * height, 12.25, height);
+                assert_eq!(
+                    super::backgrounds(&latest, Theme::new(dark), false, rows).collect::<Vec<_>>(),
+                    original(&latest, Theme::new(dark))
+                );
+            }
+        }
     }
 }

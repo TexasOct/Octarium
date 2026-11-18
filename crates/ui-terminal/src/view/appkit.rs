@@ -374,8 +374,8 @@ define_class!(
             self.setNeedsDisplay(true);
         }
         #[unsafe(method(drawRect:))]
-        fn draw(&self, _dirty: NSRect) {
-            self.paint();
+        fn draw(&self, dirty: NSRect) {
+            self.paint(dirty);
         }
     }
 );

@@ -56,6 +56,8 @@ type LayoutCheckpoint = Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>;
 #[derive(Clone)]
 pub(crate) struct ViewState {
     pub(crate) model: Signal<Model>,
+    /// Dock navigation observes workspace changes, not transcript publications.
+    pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
     pub(crate) tab_activity: Signal<crate::nsh::tab_activity::Ledger>,
     pub(crate) tab_foreground: Signal<bool>,
     pub(crate) selected: Signal<Option<SessionKey>>,

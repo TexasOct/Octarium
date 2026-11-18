@@ -6,6 +6,9 @@
 //! additive seam: production callers still use
 //! [`SessionResource::route_runtime_event`], non-growth events are unchanged,
 //! and a rejected growth event is returned exactly as received.
+//! [`SessionResource::check_runtime_event_admission`] exposes the same fixed
+//! default preflight as a borrowed, read-only check so a queue can admit its
+//! front event without transferring it on rejection.
 
 use crate::{
     domain::session::projection::{PreviewBudget, PreviewUsage},

@@ -1,8 +1,8 @@
 //! Production worker admission of runtime preview growth.
 //!
 //! The domain rejects the 129th concurrent preview under its 128-preview
-//! budget. The worker must hold the rejected event without losing it, keep
-//! unrelated controls moving, and release the lane once budget is available.
+//! budget. The worker must keep that original event and every suffix event in
+//! the service FIFO; a later preview barrier cannot overtake or free capacity.
 
 use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
 use octarium_domain::session::{
@@ -34,7 +34,7 @@ fn preview_envelope(
 }
 
 #[test]
-fn rejected_preview_growth_is_held_and_released_by_a_barrier() {
+fn rejected_preview_growth_keeps_fifo_order_under_pressure() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "preview-lane");
     let generation = h.worker.attached_generation(&key).unwrap();
@@ -73,8 +73,39 @@ fn rejected_preview_growth_is_held_and_released_by_a_barrier() {
     h.drain_runtime();
     assert_eq!(
         h.worker.pending_preview_count(&key.session),
-        0,
-        "a barrier releases the held preview lane"
+        1,
+        "the later End stays queued behind the refused original Start"
+    );
+
+    let retained: Vec<_> = h
+        .worker
+        .state
+        .services
+        .runtime
+        .test_retained_events()
+        .filter(|event| event.session_id == key.session)
+        .map(|event| match &event.kind {
+            AgentEvent::Session(SessionEvent::MessageStart { message }) => {
+                ("start", message.producer_message_id.clone())
+            }
+            _ => ("other", None),
+        })
+        .collect();
+    assert_eq!(
+        retained,
+        vec![("start", Some("producer-128".to_owned()))],
+        "the original refused Start stays at the FIFO front"
+    );
+    assert!(
+        h.trace.lock().unwrap().neutral_events.iter().any(|event| {
+            event.session_id == key.session
+                && matches!(
+                    &event.kind,
+                    AgentEvent::Session(SessionEvent::MessageEnd { message })
+                        if message.producer_message_id.as_deref() == Some("producer-127")
+                )
+        }),
+        "the later End is still pending at the adapter and did not overtake"
     );
 
     let snapshot = public_snapshot(&mut h, &key);
@@ -86,7 +117,9 @@ fn rejected_preview_growth_is_held_and_released_by_a_barrier() {
         .and_then(|message| message.producer_message_id.as_deref());
     assert_eq!(
         streaming_producer,
-        Some("producer-128"),
-        "the held 129th preview became the active stream"
+        Some("producer-127"),
+        "the End cannot overtake the refused Start or free its capacity"
     );
 }
+
+mod custody;

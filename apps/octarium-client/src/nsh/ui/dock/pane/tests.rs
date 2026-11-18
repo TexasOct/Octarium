@@ -10,6 +10,102 @@ use crate::nsh::ui::dock::{
     tree::{Axis, LeafId},
 };
 #[test]
+fn unrelated_model_and_resource_updates_do_not_recompute_pane_navigation() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (state, pane, key, workspace)) = create_root(|| {
+        let state = ViewState::fixture_unavailable().for_leaf(0);
+        let workspace = workspace("reactive");
+        let session = row(&workspace, "session");
+        let key = session.key.clone();
+        state.model.update(|m| {
+            m.selected = Some(workspace.clone());
+            m.sessions = vec![session];
+        });
+        state.selected.set(Some(key.clone()));
+        state.session_surface.set(false);
+        state.placements.update(|p| {
+            let destination = p
+                .destinations
+                .entry((workspace.clone(), LeafId(0)))
+                .or_default();
+            destination.items = vec![PaneItem::Session(key.clone()), PaneItem::Terminal(7)];
+            destination.selected = Some(PaneItem::Terminal(7));
+        });
+        let pane = Pane::new(&state);
+        (state, pane, key, workspace)
+    });
+    let items = pane.items().get();
+    assert_eq!(pane.selected().get(), Some(PaneItem::Terminal(7)));
+    let baseline = pane.evaluations.get();
+    let publications = std::rc::Rc::new(std::cell::Cell::new(0));
+    let observed = publications.clone();
+    let model = state.model;
+    let (observer, ()) = create_root(move || {
+        effect(move || {
+            model.with(|_| ());
+            observed.set(observed.get() + 1);
+        });
+    });
+    for revision in 1..=32 {
+        // A genuine unequal row publication, simulating transcript-only frames.
+        state.model.update(|m| m.sessions[0].revision = revision);
+        // Exact receipt identity advances even when the logical tab is unchanged.
+        state.placements.update(|p| {
+            p.place_resource(
+                ResourcePlacementId {
+                    workspace: workspace.clone(),
+                    identity: ResourceIdentity::Session {
+                        authority_request: 1,
+                        key: key.clone(),
+                        service: None,
+                        incarnation: Some(1),
+                        generation: Some(1),
+                        revision,
+                    },
+                },
+                LeafId(0),
+            );
+        });
+        assert_eq!(pane.items().get(), items);
+        assert_eq!(pane.selected().get(), Some(PaneItem::Terminal(7)));
+        assert_eq!(pane.evaluations.get(), baseline);
+    }
+    assert_eq!(publications.get(), 33, "updates must not be equal no-ops");
+    state.placements.update(|p| {
+        p.destinations
+            .get_mut(&(workspace.clone(), LeafId(0)))
+            .unwrap()
+            .selected = Some(PaneItem::Session(key.clone()));
+    });
+    assert_eq!(pane.selected().get(), Some(PaneItem::Session(key.clone())));
+    state.session_surface.set(true);
+    assert_eq!(pane.selected().get(), Some(PaneItem::Session(key.clone())));
+    state.selected.set(None);
+    assert_eq!(pane.selected().get(), None);
+    state
+        .model
+        .update(|m| m.selected = Some(self::workspace("other")));
+    assert!(
+        pane.items().get().is_empty(),
+        "workspace switch must fence old tabs"
+    );
+    state.model.update(|m| m.selected = Some(workspace.clone()));
+    assert_eq!(
+        pane.items().get(),
+        items,
+        "workspace return restores destinations"
+    );
+    state.session_surface.set(false);
+    assert_eq!(pane.selected().get(), Some(PaneItem::Session(key)));
+    state.model.update(|m| m.selected = None);
+    assert!(pane.items().get().is_empty());
+    assert_eq!(pane.selected().get(), None);
+    observer.dispose();
+    owner.dispose();
+}
+
+#[test]
 fn restored_unopened_file_closes_logically_but_missing_native_owner_does_not() {
     for custody in 0..3 {
         run(|| {

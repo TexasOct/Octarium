@@ -1050,3 +1050,204 @@ namespace 投影完成前，Follow 作为 lane 级模式不再被 row namespace 
 following。硬顶恢复只在 anchor 与当前 offset 都为 0 时安装 index pin，非零
 offset 交给列表原生 splice 补偿。验证：ui-sessions 142／142、client
 conversation 9／9（projection 合计 16／16）、`cargo ck`/`ckt` 通过。
+
+### 2026-11-18 08:26：恢复窗口管理，执行分级日志方案
+
+- 用户目前暂未再复现重复后缀，要求回到窗口管理，并在 UI crate 与 daemon crate
+  确定关键日志的方法、位置和 DEBUG／INFO／WARN／ERROR 分级。重复与首条消息
+  丢失保留为回归要求，不宣称修复，也不再单独展开原生诊断或重启应用。
+- 主 session 已冻结 [日志方案](logging.md)：UI 在当前 `HistoryPager` 的分页、
+  结构投影与导航边界显式注入 Logger；daemon 在初始订阅快照、已提交的更新投递
+  与单次重同步边界发出静态 schema 事件。只记录有限标签、计数、版本和 run-local
+  HMAC 引用，不记录正文、路径、凭据、游标、条目 ID、协议 payload 或原始错误。
+- INFO 表示 lane／订阅建立与 JumpLatest 等重要转换；DEBUG 观察正常请求、安装、
+  结构投影、模式切换和有采样的成功投递；WARN 表示可恢复页面失败或需要 resync；
+  ERROR 仅对应恢复 barrier 本身失败。取消不计 ERROR，短暂 Busy 不逐次刷 WARN。
+- 两条 Flash Max 执行任务已从隔离基线
+  `e630e1960bd1eacecc92cdc4998194fc2c53ff1e` 启动，主 session 审阅、验收与合入；
+  当前尚未合入日志代码。首次派发仅参数校验失败、没有启动子任务，修正后才启动。
+- 当前未修改日志代码的主工作树基线：workspace all-target check 通过；
+  ui-sessions 142／142、daemon 87／87 通过。daemon 是 binary package，
+  `--lib` 没有目标，不算测试证据，已改为包级 nextest。workspace fmt 仍有 17 处
+  既有格式差异，其中 subscription.rs 将被此次工作触及；不批量格式化其他文件。
+- client 包装器基线运行 394 项：393 通过，terminal navigation stalled 一项失败；
+  该项单独重跑通过，不据此宣称消除了间歇性失败。架构依赖测试实际执行一项，
+  仍因既存 ui-message → octarium-wire 未审查生产依赖失败；此前带 --exact 的
+  裸函数名筛选执行零项，不算证据。以上均在日志代码合入前观察。
+- 随后的完整 workspace 包装测试中 client 394 项全部通过、3 项忽略，随后架构
+  测试 30 通过、1 项仍因上述依赖边失败。workspace clippy 仍被 Pi supervisor
+  stdio.rs:296／410 的 redundant field names 阻断。rustqual 退出 0，但相对
+  既有基线 violations 1067→1256、findings 4361→5190，不能视作质量门禁全绿。
+- 本批不改变窗口策略、历史权限、revision／namespace 判定、writer commit、
+  resync 或关闭语义；不启动 StreamDelta，不恢复会话列表工作，P1／B5 仍未关闭。
+
+### 2026-11-18 09:18：窗口与订阅分级日志合入、主线验收
+
+- 主 session 设计并审阅两路 Flash Max 的实现；首次执行 workflow 超时后先保存
+  两路补丁与新增文件，再各执行一次限界修正。修正仅涉及新增测试 fixture、
+  编码后 sessions 计数、文档和本批局部 lint，不放宽原有业务断言。随后逐文件核对
+  `e630e1960bd1eacecc92cdc4998194fc2c53ff1e` 基线，合入 UI 9 个路径、daemon
+  6 个路径；没有覆盖并行改动、提交、stage、重启进程或调用真实 provider。
+- UI 在 HistoryPager 注入可选 Logger，新增 9 个静态事件，覆盖 lane、分页、结构
+  投影、降级拼接、JumpLatest 与 Follow。daemon 新增 7 个静态事件，覆盖 snapshot、
+  commit 后采样投递和单次 resync。INFO／DEBUG／WARN／ERROR 边界遵守
+  [日志方案](logging.md)，不记录正文、路径、游标、native ID、原始错误或 payload。
+- 新测试固定 owner 事件总数与有限标签、HMAC 上下文、SECRET 隐私、stream-only
+  不刷结构日志、无 logger 与过滤关闭时分页／行／namespace／导航行为等价。
+  daemon 使用实际 EventHub＋Writer 验证成功更新与 delivered／cancelled／failed
+  恢复，保持 send → commit → last_delivered → DEBUG 的顺序。
+- 主工作区 `cargo ck`／`cargo ckt` 对 ui-sessions、client、daemon 通过。
+  首次 ckt 因工具 180 秒限界中断，后续完整重跑通过；日志为
+  `/tmp/session-window-logs-main-merged-ck.log`、
+  `/tmp/session-window-logs-main-merged-ckt-current.log`。
+- 初次不带 --lib 的联合 nextest 被 ui-sessions 自定义 composer_metrics 测试程序
+  的 discovery 输出格式拒绝（exit 104），没有普通测试结果。改用约定的 --lib：
+  ui-sessions **146／146**、daemon **97／97** 通过，日志分别为
+  `/tmp/session-window-logs-main-merged-ui-tests.log`、
+  `/tmp/session-window-logs-main-merged-daemon-tests.log`。
+- 包装 client nextest **395／396**，terminal 导航超时；单项重跑仍失败，准确错误为
+  `apps/octarium-client/src/nsh/window/tests/terminal.rs:52:13` 的
+  `terminal navigation stalled`。随后完整串行 workspace 中 client **396／396**、
+  3 项忽略。保留间歇性结果，不宣称已修复；对应日志为
+  `/tmp/session-window-logs-main-merged-client-tests.log`、
+  `/tmp/session-window-logs-main-merged-terminal-replay.log`、
+  `/tmp/session-window-logs-main-final-workspace-tests.log`。
+- workspace all-target check 通过；完整测试到架构门禁 **30／31**，仍因
+  ui-message → octarium-wire 既存未审查生产依赖失败。本批仅允许 ui-sessions
+  单向依赖 octarium-logging，没有绕开该失败。初始订阅日志 callsite 尚无完整
+  setup E2E fixture，opened／snapshot_failed 与编码后 sessions 计数是编译和源码
+  审阅证据，不与实际恢复测试混称。
+- ui-sessions 严格 lib clippy、daemon all-target clippy 通过，后者保留 Pi 两处
+  redundant-field 警告。workspace 严格 clippy 仍被 Pi stdio.rs:296／410 与并行
+  ui-terminal 的 7 处 doc-comment／needless-borrow 错误阻断。fmt 有 13 处非本批
+  文件差异；rustqual 退出 0，但 violations **1067→1259**、findings **4361→5216**，
+  不能视为整体质量门禁通过。各项日志在
+  `/tmp/session-window-logs-main-final-{check,clippy,fmt,rustqual}.log`，局部 lint 在
+  `/tmp/session-window-logs-main-final-{ui,daemon}-clippy.log`。
+- 运行进程未获得这次新代码或新过滤配置；可在后续正常启动时采用 logging.md 的
+  窄范围过滤。日志批次已交付，消息窗口计划、原生重复后缀／首消息回归、生产
+  有界 admission、完整 canonical handoff 与 P1／B5 仍未关闭。
+
+
+### 2026-11-18 09:25：队列持有者的原子准入验收
+
+- 主 session 恢复统一消息流工作，审阅此前 Flash 完成但尚未合入的 6 个路径。
+  对照 `ae50a46f7509899f8a91e2dcce437fa89138ba36` 确认四个 Rust 路径没有并行
+  改动、新测试路径不存在；README 仅应用不重叠段，保留新 source-fence 文档。
+  checkpoint 为 `/tmp/session-window-checkpoints/p1-queued-preview-admission-reviewed.patch`
+  与对应 `-reviewed-new.tar.gz`；未提交、stage、重启进程或启用生产模式。
+- `check_runtime_event_admission` 复用原有只读有效性与固定预算预检。
+  `RuntimeService::try_take_event` 只借用 FIFO front，callback 成功后才 pop；失败
+  或 panic 时不移出原始 envelope，不复制到旁路队列，不改写后缀、epoch 或资源。
+- 新增 5 项实际 RuntimeService／SessionResource 测试，覆盖 callback 次数、空队列、
+  重复拒绝与 panic、128 个 sparse previews、8 MiB＋1、原 observation／正文／
+  sparse slot 3、正常 stale／foreign／disposed 拒绝和真正的 start acknowledgement。
+  外部直接施加已知 End 只是受控容量释放，不是生产 FIFO 绕过或 canonical 释放；
+  不宣称 response 可越过被阻塞的增长事件，亦不宣称 source ABA 或工具事件整体应用。
+- 主线 ck／ckt、sessions **199／199**、service **555／555**、sessions 严格 lib
+  clippy、test-support、workspace all-target check 通过；sessions／ui-sessions
+  doctest 各 0 项通过。日志为 `/tmp/session-window-queued-main-{ck,ckt,tests,clippy,support}.log`、
+  `/tmp/session-window-queued-main-service-tests.log`、
+  `/tmp/session-window-batch-final-{check,doc}.log`。
+- 最终 wrapped workspace 本次先在 ACP connection 用例失败：
+  `crates/acp/tests/connection.rs:496:13` 的
+  `capacity failure did not close byte-flood`，该 target **20／21**。按原命令单项
+  重放 **1／1** 通过，不能以此代替全包通过或断言已修复。日志为
+  `/tmp/session-window-batch-final-workspace-tests.log` 与
+  `/tmp/session-window-batch-acp-capacity-replay.log`。
+- fmt 仍有 13 处非本批格式差异；严格 workspace clippy 仍被 Pi stdio 的两处
+  redundant-field 和并行 ui-terminal 的 7 处 doc-comment／needless-borrow 阻断。
+  rustqual 退出 0，但 violations **1067→1260**、findings **4361→5218**，未刷新
+  baseline，也不记作质量门禁全绿。日志为
+  `/tmp/session-window-batch-final-{fmt,clippy,rustqual}.log`。
+- 当时按 legacy intake 记录生产状态；09:29 重新核查发现当前已提交版本存在
+  pending-preview lane 的部分接线及 forced 绕回，下述记录修正这一判断。仅凭
+  opt-in API 通过不能证明生产安全；P1／B5、完整 canonical handoff 与原生回归保持开放。
+
+### 2026-11-18 09:44：生产 forced-preview 丢失复现，安全修正执行中
+
+- 主 session 在当前生产 `worker::pump` 发现：被拒绝增长事件进入 per-session lane，
+  MessageEnd／AgentEnd／AgentSettled／TurnEnd 或 lane 超过 4096 条／8 MiB 后，
+  会强制绕过资源准入，重新进入 legacy reducer。不是尚未接入任何生产调用；
+  此处修正先前检查点。现有 129 条测试只检查 active／pending，没有覆盖最早正文。
+- Flash Max 按主 session 冻结的三项真实 composed pump 场景，只添加测试。报告
+  `/tmp/session-window-production-admission-red.md`：**1 PASS／2 RED**。无 barrier 的
+  130 条控制保留 128 个 previews 加 2 个原始 queued starts，全部正文各有一个 owner；
+  再收 AgentSettled 后 producer-0 的 15 字节正文 owner 数变为 0，总量 129 而非 130。
+  8 MiB＋x＋y 场景同样丢失最早完整 8388608 字节正文，只余两个 owner。
+  不以 metadata.raw、虚构 history 或 native identity 充当正文 custody。
+- 本项是独立 P1／B5 生产缺陷，不是间歇原生重复截图的已证明根因。主 session
+  冻结修正：移除 forced lane，先只读准入，再从 RuntimeService 原 FIFO pop；拒绝
+  留在原处，不让后方 End／Settled／RPC 越过。只保留单个 head 的 metadata pressure
+  latch，记录一次 WARN、队列恢复 INFO；未变 head 不反复 scratch 预检。
+- Flash 仅执行 `/tmp/session-window-production-fifo-fix-brief.md`，隔离 worktree
+  `/Users/texas/Workspace/minipi-ui-production-admission-red`，当前 run
+  `f70106ca-356d-4532-95f3-60d13d91b184`，尚未验收或合入。主 session 明确授权改正
+  原 barrier 测试的不安全释放预期，但必须保留整个场景及全部正文断言。
+- 本批不启用 bounded poll、不扩大预算、不新建正文旁路队列。FIFO 后方回执可能受阻，
+  physical stop acknowledgement 仍须独立验收；已接收 adapter Vec、byte／RSS、全批
+  source stamping、canonical 释放及完整控制进展仍开放，不宣称关闭 B5。未重启进程，
+  未运行 provider，未提交或 stage。
+
+
+### 2026-11-18 10:22：FIFO 修正超时保全与主 session 复核
+
+- 原 Flash 执行达到 1200000 ms 限界，尚未合入。完整 tracked／新增文件保存在
+  `/tmp/session-window-checkpoints/production-fifo-fix-timeout.patch` 及
+  `production-fifo-fix-timeout-untracked.tar.gz`。保留的候选已经移除 forced lane，
+  三项最初的 sole-body 场景与 source／stop 回归均未删减。
+- 主 session 复核发现一项遗漏：同源 revision 变化后再次拒绝，只更新 required，
+  没有更新已检查的 scalar facts，后续 pump 会重复 scratch 预检。冻结的一次限界
+  收尾只修正 facts 记录，并添加真实 logger 的 WARN 去重、INFO 恢复、上下文与
+  正文／路径隐私断言；不刷新原 owner/source/observation，不放宽 source ABA fence。
+  执行 brief 为 `/tmp/session-window-production-fifo-recovery-brief.md`，run 为
+  `fb6deb0b-e1d7-47b2-a469-acb730a2c275`。该收尾及其候选仍待主 session 验收。
+- 未合入前的主工作区 baseline：sessions／service 联合 nextest **754／754**，
+  workspace all-target check 通过，日志为
+  `/tmp/session-window-fifo-main-premerge-packages.log`、
+  `/tmp/session-window-fifo-main-premerge-check.log`。这不是候选修正的验收结果。
+- 完整串行 workspace 中 client **396／396**、3 项忽略，随后架构 **30／31**，仍因
+  `ui-message -> octarium-wire` 既存未审查生产依赖失败。fmt 13 处非本批差异；严格
+  clippy 仍被 Pi stdio.rs:296／410 与并行 ui-terminal 的 7 处错误阻断。rustqual
+  退出 0，但 violations **1067→1260**、findings **4361→5218**，未刷新 baseline。
+  这些日志为 `/tmp/session-window-fifo-main-premerge-{workspace-tests,fmt,clippy,rustqual}.log`。
+- 不把超时或未合入的测试尾部当作生产修复；没有新建正文队列、启用 bounded poll、
+  放宽架构门禁、运行 provider、重启进程、提交或 stage。
+
+### 2026-11-18 10:32：生产 FIFO 安全修正验收及合入
+
+- 一次限界恢复由 Flash Max 完成，主 session 审阅完整生产差异和新增测试，验证
+  10 个 tracked 文件仍逐字匹配隔离基线
+  `1918321f5e08f60279cd4e9b0f0ac777e5788b93`，3 个新增文件在主线不存在后合入。
+  保全补丁为 `/tmp/session-window-checkpoints/production-fifo-reviewed.patch`；恢复报告为
+  `/tmp/session-window-production-fifo-recovery.md`。没有第二次恢复、暂存或提交。
+- 删除 pending-preview lane 及 barrier／超限 forced fallback。生产串行 FIFO 在
+  `admit_child_reply`、resource 路由及其副作用之前只读预检；拒绝时保留原始 envelope
+  与后缀，不 pop/reinsert、不复制正文、不让后方 End／Settled 越过。最初 count／byte
+  sole-body 的两个 RED 场景现在通过，原正文、producer、局部顺序及无虚构 canonical
+  的断言保留。原 barrier 测试的不安全释放预期被明确改正，场景未删。
+- 只有一个 metadata-only pressure record；同源 facts 变化才重检，重检后记录新的
+  scalar facts，未变 pump 不反复 scratch。owner／HistorySource 变化（含 ABA）保持
+  fail-closed；旧 generation／关闭资源仍走普通拒绝，不把旧正文应用到新 source。
+- 实际 harness＋logger 测试验证：budget WARN 仅一次、source_changed WARN 仅一次，
+  同源受控释放后 queue_resumed INFO 一次，原 observation/context 可关联；schema
+  字段合法且正文、session、路径 PRIVATE 哨兵不进入 JSONL 或文本。队列恢复不是
+  commit。测试中外部 resource-routed End 只用于释放容量，不证明生产 FIFO 控制进展。
+- 主 session 隔离重跑 preview／preview_lane **13／13**；合入主线后 `cargo ck`／
+  `cargo ckt -p octarium-sessions -p octarium-service` 通过，完整联合 nextest
+  **766／766**（sessions 200、service 566）通过。两包严格 lib clippy 及 doctest
+  （各 0 项）通过，workspace all-target check 通过。日志为
+  `/tmp/session-window-fifo-parent-acceptance.log`、
+  `/tmp/session-window-fifo-main-{ck,ckt,tests,scoped-clippy,doc-tests,workspace-check}.log`。
+- 最终完整串行 workspace 的 client **396／396**、3 项忽略，架构 **30／31**，仍停在
+  `/Users/texas/Workspace/minipi-ui/apps/octarium-client/tests/architecture/dependencies.rs:438:9`
+  的既存 `ui-message -> octarium-wire` 未审查生产依赖；没有放宽门禁。fmt 13 处差异
+  均不在本批路径；workspace clippy 仍有 Pi stdio 的两处 redundant-field 错误及
+  ui-terminal 的 7 处 doc-comment／needless-borrow 错误。rustqual 退出 0，但
+  violations **1067→1262**、findings **4361→5258**，未刷新 baseline，不记作全绿。
+  最终日志为 `/tmp/session-window-fifo-main-final-{workspace-tests,fmt,clippy,rustqual}.log`。
+- 仍未关闭：此前已 poll 的 batch 无 byte／RSS 上限；受阻 head 后的 RPC／Exited
+  等后缀不能推进；source fence 只覆盖受阻 head，不是所有 queued suffix；canonical
+  payload 释放／完整 handoff 尚未成立。physical stop acknowledgement 有独立回归，
+  不等于其 Exited 已投递。生产 bounded poll 未开启，B5 保持开放。
+- 仅合入工作树，未重启 client／daemon、未请求 provider、未改动其他并行文件。

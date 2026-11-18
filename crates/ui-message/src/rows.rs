@@ -14,10 +14,14 @@ use std::{
 
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_text::native::ReadingKind;
+use octarium_ui_theme::design::FeedbackLevel;
 
 use crate::{
     content::{Content, ContentKind, PreparedImage},
-    domain::{ActivityState, session::message::MessageRole},
+    domain::{
+        ActivityState,
+        session::message::{ExtensionNotificationLevel, MessageRole},
+    },
     groups::ActivityGroups,
     locale::{self, SessionLocale},
     presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind, SectionKind},
@@ -146,6 +150,9 @@ pub struct RowRecord {
     pub id: RowId,
     pub presentation: RowPresentation,
     pub activity_visual: ActivityVisual,
+    /// Folded info rows carry the tone that frames them and colors their icon.
+    /// It stays separate from `activity_visual` so groups never inherit it.
+    pub alert: Option<FeedbackLevel>,
     pub title: String,
     /// Localized diagnostics/counts retained for accessibility, even when a
     /// terminal tool outcome replaces the visible status text.
@@ -303,6 +310,7 @@ fn native_row(
         id: RowId(namespace, row.key),
         presentation: RowPresentation::Notice,
         activity_visual: ActivityVisual::Other,
+        alert: None,
         title: String::new(),
         status: String::new(),
         status_is_activity: false,
@@ -389,6 +397,18 @@ fn native_row(
                     ActivityVisual::Code
                 }
                 _ => ActivityVisual::Other,
+            };
+            native.alert = match &info.kind {
+                InformationKind::Notice(level) => Some(match level {
+                    ExtensionNotificationLevel::Info => FeedbackLevel::Info,
+                    ExtensionNotificationLevel::Warning
+                    | ExtensionNotificationLevel::Unknown(_) => FeedbackLevel::Warning,
+                    ExtensionNotificationLevel::Error => FeedbackLevel::Error,
+                }),
+                InformationKind::Diagnostic(_) | InformationKind::MessageError => {
+                    Some(FeedbackLevel::Error)
+                }
+                _ => None,
             };
             native.disclosure = info.kind.supports_disclosure();
             native.presentation = if native.disclosure {

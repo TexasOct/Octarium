@@ -378,6 +378,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "nsh-core",
                 "octarium-api",
                 "octarium-domain",
+                // Owner-local bounded history diagnostics; logging never links UI.
+                "octarium-logging",
                 // Draft/acknowledgment queues share neutral recovery.
                 "octarium-sync",
                 "octarium-ui-message",

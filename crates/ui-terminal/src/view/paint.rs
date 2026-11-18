@@ -53,38 +53,45 @@ pub(super) fn backgrounds(
     frame: &Frame,
     theme: Theme,
     coalesce: bool,
+    rows: Rows,
 ) -> impl Iterator<Item = BackgroundRun> + '_ {
-    let mut cells = frame.cells.iter().flat_map(move |cell| {
-        let flags = Flags::from_bits_retain(cell.flags);
-        let run = BackgroundRun {
-            line: cell.line,
-            column: cell.column,
-            end: u32::from(cell.column)
-                + if flags.contains(Flags::WIDE_CHAR) {
-                    2
-                } else {
-                    1
-                },
-            rgb: resolve(
-                if flags.contains(Flags::INVERSE) {
-                    cell.foreground
-                } else {
-                    cell.background
-                },
-                theme,
-                frame,
-            ),
-        };
-        [
-            Some(run),
-            selected(frame.selection.as_ref(), cell.line, cell.column).then_some(BackgroundRun {
-                rgb: theme.selection,
-                ..run
-            }),
-        ]
-        .into_iter()
-        .flatten()
-    });
+    let mut cells = frame
+        .cells
+        .iter()
+        .filter(move |cell| rows.contains(cell.line, frame.offset))
+        .flat_map(move |cell| {
+            let flags = Flags::from_bits_retain(cell.flags);
+            let run = BackgroundRun {
+                line: cell.line,
+                column: cell.column,
+                end: u32::from(cell.column)
+                    + if flags.contains(Flags::WIDE_CHAR) {
+                        2
+                    } else {
+                        1
+                    },
+                rgb: resolve(
+                    if flags.contains(Flags::INVERSE) {
+                        cell.foreground
+                    } else {
+                        cell.background
+                    },
+                    theme,
+                    frame,
+                ),
+            };
+            [
+                Some(run),
+                selected(frame.selection.as_ref(), cell.line, cell.column).then_some(
+                    BackgroundRun {
+                        rgb: theme.selection,
+                        ..run
+                    },
+                ),
+            ]
+            .into_iter()
+            .flatten()
+        });
     let mut pending: Option<BackgroundRun> = None;
     std::iter::from_fn(move || {
         let mut current = pending.take().or_else(|| cells.next())?;
@@ -122,4 +129,52 @@ pub(super) fn foreground(cell: &Cell) -> Ink {
 
 pub(super) fn decorated(flags: Flags) -> bool {
     flags.intersects(Flags::ALL_UNDERLINES | Flags::STRIKEOUT)
+}
+
+/// Only an empty string is font-independently inkless. Even an ASCII space
+/// must retain NSString shaping: an arbitrary installed font can give it ink.
+pub(super) fn glyph(text: &str) -> bool {
+    !text.is_empty()
+}
+
+/// Stateless draw-region culling, not frame damage. Full invalidation remains
+/// full invalidation; no adopted frame is mistaken for a painted baseline.
+#[derive(Clone, Copy)]
+pub(super) struct Rows {
+    first: f64,
+    last: f64,
+}
+
+impl Rows {
+    pub(super) fn all() -> Self {
+        Self {
+            first: f64::NEG_INFINITY,
+            last: f64::INFINITY,
+        }
+    }
+
+    pub(super) fn new(y: f64, height: f64, origin: f64, cell_height: f64) -> Self {
+        if ![y, height, origin, cell_height]
+            .into_iter()
+            .all(f64::is_finite)
+            || height < 0.0
+            || cell_height < 1.0
+        {
+            return Self::all();
+        }
+        // Decorations are outside the glyph's cell clip (double underline can
+        // extend upward with very short metrics). Keep a two-point guard for
+        // their ink and antialiased edges. Do not snap fractional dirty edges.
+        let first = ((y - origin - 2.0) / cell_height).floor();
+        let last = ((y + height - origin + 2.0) / cell_height).floor();
+        if !first.is_finite() || !last.is_finite() {
+            return Self::all();
+        }
+        Self { first, last }
+    }
+
+    pub(super) fn contains(self, line: i32, offset: usize) -> bool {
+        let row = f64::from(line) + offset as f64;
+        row >= self.first && row <= self.last
+    }
 }

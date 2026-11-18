@@ -102,7 +102,7 @@ impl LocalBackend {
                 history_recovery: Default::default(),
                 deferred_history_reads: HashMap::new(),
                 accepted_history_reads: HashMap::new(),
-                pending_previews: HashMap::new(),
+                preview_pressure: None,
             },
             interaction: InteractionState {
                 extensions: session::ExtensionState::default(),

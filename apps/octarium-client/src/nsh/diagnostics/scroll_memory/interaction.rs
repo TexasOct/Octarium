@@ -190,6 +190,7 @@ fn InteractionRoot() -> impl IntoElement {
                 rows,
                 disclosures: signal(HashMap::new()),
                 intents: signal(HashMap::from([(captured, false)])),
+                at_latest: signal(true),
                 transcript_ref: element_ref(),
                 list_ref: element_ref(),
                 paging: None,

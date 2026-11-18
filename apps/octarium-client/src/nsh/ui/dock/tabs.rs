@@ -4,7 +4,9 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, typography};
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, dimension, shape, space, typography,
+};
 
 use crate::nsh::{
     model::Model,
@@ -210,14 +212,20 @@ pub(crate) fn tabs(
                                     }
                                 });
                                 // Sibling buttons: close is never nested inside the tab target.
+                                // The close overlays the label instead of reserving space; a
+                                // gradient fade keeps the truncated text readable underneath.
+                                let hovered = signal(false);
                                 view()
                                     .element_ref(&tab_ref)
+                                    .relative()
+                                    .group()
                                     .flex_row()
                                     .items_center()
                                     .flex_shrink_0()
                                     .max_w(px(dimension::TAB_MAX))
-                                    .pr(px(dimension::TAB_CLOSE_INSET))
                                     .rounded(px(shape::TAB))
+                                    .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                                    .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                                     .style_when(
                                         move || selected.get().as_ref() == Some(&row.get().item),
                                         |s| s.bg(style::color(ColorRole::Raised)),
@@ -260,34 +268,94 @@ pub(crate) fn tabs(
                                                     .truncate(),
                                             ),
                                     ))
-                                    .child(when(
-                                        move || closable,
-                                        move || {
-                                            let close = close.clone();
-                                            style::tab_close()
-                                                .disabled(move || disabled.get())
-                                                .accessibility_label(move || {
-                                                    let row = row.get();
-                                                    Some(
-                                                        copy.with(|i18n| {
-                                                            i18n.borrow_mut().tr(
-                                                                MessageId::WorkspaceCloseTabNamed,
-                                                                &[(
-                                                                    "title",
-                                                                    UiValue::Text(row.title),
-                                                                )],
+                                    .child(
+                                        view()
+                                            .absolute()
+                                            .right(px(0.0))
+                                            .top(px(0.0))
+                                            .bottom(px(0.0))
+                                            .w(px(
+                                                dimension::TAB_CLOSE_TARGET
+                                                    + space::LG
+                                                    + dimension::TAB_CLOSE_INSET,
+                                            ))
+                                            .flex_row()
+                                            .items_center()
+                                            .pl(px(space::LG))
+                                            .pr(px(dimension::TAB_CLOSE_INSET))
+                                            .rounded_r(px(shape::TAB))
+                                            .bg_linear_to_r()
+                                            // Fade the tab's own surface to zero alpha rather
+                                            // than an unrelated transparent stop, so the veil
+                                            // never shifts the tab's tone.
+                                            .gradient_from(move || {
+                                                style::color(
+                                                    if selected.get().as_ref()
+                                                        == Some(&row.get().item)
+                                                    {
+                                                        ColorRole::Raised
+                                                    } else {
+                                                        ColorRole::Pane
+                                                    },
+                                                )
+                                                .opacity(0.0)
+                                            })
+                                            // Reach full opacity before the X starts:
+                                            // the close must never sit on legible text.
+                                            .gradient_to_position(percentage(0.30))
+                                            .gradient_to(move || {
+                                                style::color(
+                                                    if selected.get().as_ref()
+                                                        == Some(&row.get().item)
+                                                    {
+                                                        ColorRole::Raised
+                                                    } else {
+                                                        ColorRole::Pane
+                                                    },
+                                                )
+                                            })
+                                            .opacity(move || {
+                                                if hovered.get() { 1.0_f32 } else { 0.0_f32 }
+                                            })
+                                            .group_focus_within(|s| s.opacity(1.0_f32))
+                                            .pointer_events(move || {
+                                                if hovered.get() {
+                                                    PointerEvents::Auto
+                                                } else {
+                                                    PointerEvents::None
+                                                }
+                                            })
+                                            .child(when(
+                                                move || closable,
+                                                move || {
+                                                    let close = close.clone();
+                                                    style::tab_close()
+                                                        .disabled(move || disabled.get())
+                                                        .accessibility_label(move || {
+                                                            let row = row.get();
+                                                            Some(
+                                                                copy.with(|i18n| {
+                                                                    i18n.borrow_mut().tr(
+                                                                        MessageId::WorkspaceCloseTabNamed,
+                                                                        &[(
+                                                                            "title",
+                                                                            UiValue::Text(row.title),
+                                                                        )],
+                                                                    )
+                                                                })
+                                                                .into(),
                                                             )
                                                         })
-                                                        .into(),
-                                                    )
-                                                })
-                                                .on_press(move || {
-                                                    if !disabled.get_untracked() {
-                                                        close.close(&row.get_untracked().item);
-                                                    }
-                                                })
-                                        },
-                                    ))
+                                                        .on_press(move || {
+                                                            if !disabled.get_untracked() {
+                                                                close.close(
+                                                                    &row.get_untracked().item,
+                                                                );
+                                                            }
+                                                        })
+                                                },
+                                            )),
+                                    )
                             },
                         )),
                 ),

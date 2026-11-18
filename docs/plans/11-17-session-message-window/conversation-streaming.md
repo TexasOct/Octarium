@@ -19,11 +19,11 @@ Pi/runtime events
 | 环节 | 当前检查点 | 尚未完成 |
 | --- | --- | --- |
 | 事件合并 | `StreamingMessage::apply_delta` 已接生产入口；唯一、非空 producer 与局部观察顺序可证明时，支持 canonical 先到的受限交接 | wire/client 尚未接入；无 producer 的 Pi 反序及完整精确 handoff 未关闭 |
-| 中断预览 | 切换消息时，已有正文的匿名预览保留为非流式 Interrupted；有 observation sequence 时使用呈现局部 key | 不是 native／producer 身份或完整 custody；128 条／8 MiB 淘汰仍在，B5 未关闭 |
+| 中断预览 | 切换消息时，已有正文的匿名预览保留为非流式 Interrupted；有 observation sequence 时使用呈现局部 key | 不是 native／producer 身份或完整 custody；legacy reducer 的 128 条／8 MiB 淘汰仍在，生产增长事件现由副作用前预检阻止越界，B5 未关闭 |
 | canonical 补读 | Applied `MessageEnd` 进入原有单读＋合并位；空结果保留 ended body；settled 不触发读或重置 idle 权威 | 最后一次空读之后没有新事件时不保证追上迟到持久化；未加入定时重试 |
 | source 身份 | `HistorySource` 在 native/file 实际变化或有效 observation 替换时轮换；accepted／deferred history 绑定发送前的 lease、retained owner 和 source，完成前消费精确 request scope | 不是 producer/native handoff 或 durable custody；source 失效时拒绝旧回执，不自动发起替代读取 |
-| preview admission | 已合入共享只读预检、opt-in `try_apply` 与资源层 `try_route_runtime_event`；固定默认总量预算在任何资源副作用前拒绝，返回原始 envelope，稀疏正文及序号不变 | 生产 worker 仍走旧路，拒绝事件的有界持有及控制回执进展未接线；scratch 分配、raw／timeline／RSS 不在此预算内；不关闭 B5 |
-| Pi 接收额度 | raw `poll_bounded`、可选中立 `BoundedPoll` 及显式 `BoundedPollBatch` 已合入；过期记录消耗额度，工具事件对整体交付；Directory 全局额度及 Boxed／Reserved 转发保留 conservative drained 证明 | partial-empty 不能证明排空；drained 只是本轮源队列观察，不是 producer join／consumer custody／commit。sessions 默认关闭的有界调度已合入，维护轮次及异步 readiness 均有回归；生产 worker 未切换，不是字节或端到端背压 |
+| preview admission | 共享只读预检、opt-in `try_apply`、资源层 `try_route_runtime_event` 及 borrowed `check_runtime_event_admission` 已合入；生产 worker 在任何路由副作用前调用 `try_take_event`，拒绝的原 envelope 及全部后缀留在 FIFO，不再经 barrier／超限强制走 legacy。仅保存一个 metadata-only pressure record，同源 revision 变化后重检，owner／source ABA 保持 fail-closed；真实 pump 的 count／byte sole-body 回归和 WARN／INFO 隐私测试通过 | 主线 sessions＋service 766／766；这不是完整背压：此前已 poll 的 batch 无字节／RSS 上限，阻塞队首之后的响应无法推进，source fence 仅覆盖受阻 head 而非所有 suffix，canonical 释放及 B5 仍开放 |
+| Pi 接收额度 | raw `poll_bounded`、可选中立 `BoundedPoll` 及显式 `BoundedPollBatch` 已合入；过期记录消耗额度，工具事件对整体交付；Directory 全局额度及 Boxed／Reserved 转发保留 conservative drained 证明 | partial-empty 不能证明排空；drained 只是本轮源队列观察，不是 producer join／consumer custody／commit。sessions 默认关闭的有界调度已合入，维护轮次及异步 readiness 均有回归；生产未启用 bounded poll，原 FIFO 留存也不建立字节或端到端背压 |
 | service 发布 | 仍以 `SessionSnapshot` 为权威 | 消除 token 更新中不必要的历史扫描；未提交 payload 的可证明回收 |
 | 字段补丁 | `WireConversationPatch` 已合入；schema 后续已到 19 | 专用 stream delta、缺口恢复与端到端等价证明 |
 | 客户端发布 | Arc 会话行、版本与 latest + dirty set 已合入 | 仍有轻量 O(N) 扫描、整份 Model 克隆及全局失效回退 |

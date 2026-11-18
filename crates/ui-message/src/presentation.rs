@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     domain::{
-        ActivityKind, ActivityState, ConversationPhase, TimelineItem,
+        ActivityKind, ActivityState, ConversationPhase, MarkerKind, TimelineItem,
         session::message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
     },
     transcript_input::{StoredRevision, TranscriptRead},
@@ -118,6 +118,11 @@ impl InformationKind {
                 Self::Thinking
                     | Self::SupervisorNotice(_)
                     | Self::MessageNotice(_)
+                    // Notices and failures fold by kind: the collapsed row keeps
+                    // the tone, while the full text stays one press away.
+                    | Self::Notice(_)
+                    | Self::Diagnostic(_)
+                    | Self::MessageError
                     | Self::Compaction
                     | Self::Hook { .. }
                     | Self::ExecutionCode
@@ -833,6 +838,19 @@ impl Presentation {
     }
 
     fn item_inner(&mut self, item: &TimelineItem, index: usize) -> Vec<Atom> {
+        // Model and thinking-level changes are session receipts, not
+        // conversation content. The domain timeline keeps them for state
+        // tracking and other consumers; this stream does not render them.
+        if matches!(
+            item,
+            TimelineItem::Marker(marker)
+                if matches!(
+                    marker.kind,
+                    MarkerKind::ModelChange | MarkerKind::ThinkingLevelChange
+                )
+        ) {
+            return vec![];
+        }
         if let Some(message) = message(item) {
             if message.visibility == MessageVisibility::Hidden {
                 return vec![];
@@ -1137,8 +1155,8 @@ impl Presentation {
                 atoms.push(atom);
             }
             if message.role == MessageRole::Assistant && message.was_failed() {
-                let contents = message
-                    .failure_message()
+                let failure = message.failure_message();
+                let contents = failure
                     .map(|error| Content::text(error.to_owned()))
                     .into_iter()
                     .collect();
@@ -1151,10 +1169,10 @@ impl Presentation {
                     Self::info(
                         InformationKind::MessageError,
                         None,
-                        String::new(),
+                        tool_summary::bounded(failure.unwrap_or_default()),
                         contents,
                         SectionKind::Detail,
-                        false,
+                        true,
                     ),
                     Operation::Boundary,
                     BlockIdentity::Unknown,
@@ -1259,9 +1277,7 @@ impl Presentation {
                 tool_summary::bounded(message),
                 vec![Content::text(message.clone())],
                 SectionKind::Detail,
-                message.chars().count() > 60
-                    || message.chars().any(char::is_whitespace)
-                        && tool_summary::bounded(message) != *message,
+                true,
             ),
             TimelineItem::Diagnostic { message, origin } => Self::info(
                 InformationKind::Diagnostic(*origin),
@@ -1269,9 +1285,7 @@ impl Presentation {
                 tool_summary::bounded(message),
                 vec![Content::text(message.clone())],
                 SectionKind::Detail,
-                message.chars().count() > 60
-                    || message.chars().any(char::is_whitespace)
-                        && tool_summary::bounded(message) != *message,
+                true,
             ),
             TimelineItem::Hook(hook) => {
                 let mut body = Self::info(

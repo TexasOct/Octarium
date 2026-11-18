@@ -468,6 +468,7 @@ fn ScrollMemory() -> impl IntoElement {
                         disclosures: signal(HashMap::new()),
                         // Paused start: layout callbacks must not fight the protocol.
                         intents: signal(HashMap::from([(captured.clone(), false)])),
+                        at_latest: signal(true),
                         transcript_ref: scroll_ref,
                         list_ref: element_ref(),
                         paging: None,

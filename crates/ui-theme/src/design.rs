@@ -495,6 +495,9 @@ pub mod dimension {
     pub const TOOL_DURATION_MIN: f32 = 54.0;
     pub const ACTIVITY_ICON: f32 = 15.0;
     pub const TOOL_ROW_MIN: f32 = 31.0;
+    /// A single expanded tool detail grows to this ceiling, then scrolls.
+    /// Groups aggregate several children and get the taller ceiling below.
+    pub const TOOL_GROUP_MAX: f32 = 480.0;
     pub const AGENT_STEP_ICON: f32 = 13.5;
     pub const SETTINGS_MODE_PREVIEW: f32 = 48.0;
     pub const COMPOSER_POPUP_MAX: f32 = 225.0;

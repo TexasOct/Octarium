@@ -103,9 +103,17 @@ pub(super) fn header(
     });
     let thinking =
         computed(move || row.with(|row| row.activity_visual == ActivityVisual::Thinking));
-    let notice = computed(move || row.with(|row| row.activity_visual == ActivityVisual::Notice));
+    let notice = computed(move || {
+        row.with(|row| row.activity_visual == ActivityVisual::Notice && row.alert.is_none())
+    });
+    let alert = computed(move || row.with(|row| row.alert));
     let icon = computed(move || {
-        row.with(|row| visual_icon(row.activity_visual, open.get(), hovered.get()))
+        row.with(|row| match row.alert {
+            // A folded notice keeps its tone icon until the pointer offers the
+            // disclosure affordance; opening shows the chevron instead.
+            Some(level) if !open.get() && !hovered.get() => level.icon(),
+            _ => visual_icon(row.activity_visual, open.get(), hovered.get()),
+        })
     });
     view()
         .flex_col()
@@ -137,7 +145,7 @@ pub(super) fn header(
                 .text_color(move || {
                     style::color(if running.get() {
                         ColorRole::Accent
-                    } else if open.get() || hovered.get() {
+                    } else if open.get() || hovered.get() || alert.get().is_some() {
                         ColorRole::Body
                     } else {
                         ColorRole::Muted
@@ -183,6 +191,8 @@ pub(super) fn header(
                         .text_color(move || {
                             style::color(if running.get() {
                                 ColorRole::Accent
+                            } else if let Some(level) = alert.get() {
+                                level.color()
                             } else if row.with(|row| row.error && !row.group) {
                                 ColorRole::Danger
                             } else if thinking.get() {

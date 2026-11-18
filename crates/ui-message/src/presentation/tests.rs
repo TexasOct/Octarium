@@ -3,6 +3,7 @@ mod execution_state;
 mod groups;
 mod hooks;
 mod live;
+mod markers;
 mod order;
 mod sent_at;
 mod source_duration;
@@ -158,7 +159,8 @@ fn compaction_summary_has_stable_disclosure_and_preserves_full_text() {
     let DisplayBody::Information(notice) = &presentation.rows[1].body else {
         panic!("notification must remain informational");
     };
-    assert!(!notice.kind.supports_disclosure());
+    assert!(notice.kind.supports_disclosure());
+    assert!(notice.expandable);
     presentation.update_read(read(&timeline, &activities), |_, _| true);
     assert_eq!(presentation.rows[0].key, key);
 }

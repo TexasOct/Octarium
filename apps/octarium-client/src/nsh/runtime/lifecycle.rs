@@ -30,6 +30,10 @@ impl Connection {
         let current = request.clone();
         let stopping = stop.clone();
         let (sessions, inbox) = mailbox::channel_init();
+        let inbox = match crate::logging::logger() {
+            Some(logger) => inbox.with_logger(logger),
+            None => inbox,
+        };
         let locale = Arc::new(Mutex::new(SupportedLocale::default()));
         let worker_locale = locale.clone();
         let editors = Arc::new(Mutex::new(HashMap::new()));

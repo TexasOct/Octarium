@@ -36,6 +36,8 @@ use crate::{
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
+mod queued_admission;
+
 struct BoundedScript {
     multiplier: usize,
     statuses: VecDeque<BoundedPollBatch>,

@@ -1,6 +1,9 @@
 //! Window initialization, polling and accepted model publication.
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 fn active_file(
     model: &Model,
     connection: &Connection,
@@ -52,6 +55,7 @@ impl ViewState {
     }
     fn with_connection(start: impl FnOnce() -> std::io::Result<Connection>) -> Self {
         let model = signal(Model::connecting(1));
+        let selected_workspace = computed(move || model.with(|model| model.selected.clone()));
         let workspace_selection = signal(WorkspaceSelection::connecting(
             model.with_untracked(|model| model.request),
         ));
@@ -83,6 +87,7 @@ impl ViewState {
         cleanup(move || leaf_owner.dispose());
         let state = Self {
             model,
+            selected_workspace,
             tab_activity: signal(Default::default()),
             tab_foreground: signal(true),
             selected,
@@ -218,24 +223,28 @@ impl ViewState {
     /// Accepted worker publication, shared with in-memory lifecycle regressions.
     /// The poller performs the workspace/request acceptance check before entry.
     pub(super) fn publish_accepted_model(&self, next: Model) {
-        self.model.set(next.clone());
-        self.reconcile_session_hosts();
-        self.observe_session_hosts(next.watermarks);
-        let open = self.topology.with_untracked(Tiling::leaves);
-        for (index, leaf) in self.leaves.get_untracked().iter().enumerate() {
-            if leaf
-                .agent_awaiting
-                .get()
-                .is_some_and(|submission| next.watermarks.agent >= submission)
-            {
-                leaf.agent_awaiting.set(None);
+        self.model.set(next);
+        // Borrow the accepted publication for follow-up instead of cloning the
+        // whole model. Signal reads retain this snapshot across nested writes.
+        self.model.with_untracked(|next| {
+            self.reconcile_session_hosts();
+            self.observe_session_hosts(next.watermarks);
+            let open = self.topology.with_untracked(Tiling::leaves);
+            for (index, leaf) in self.leaves.get_untracked().iter().enumerate() {
+                if leaf
+                    .agent_awaiting
+                    .get()
+                    .is_some_and(|submission| next.watermarks.agent >= submission)
+                {
+                    leaf.agent_awaiting.set(None);
+                }
+                if !self.navigation_blocked() {
+                    reconcile_selection(next, leaf.selected, leaf.selection_revision);
+                }
+                if open.contains(&LeafId(index)) {
+                    self.for_leaf(index).follow_created_session(next);
+                }
             }
-            if !self.navigation_blocked() {
-                reconcile_selection(&next, leaf.selected, leaf.selection_revision);
-            }
-            if open.contains(&LeafId(index)) {
-                self.for_leaf(index).follow_created_session(&next);
-            }
-        }
+        });
     }
 }

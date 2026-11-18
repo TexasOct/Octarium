@@ -258,6 +258,26 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.events.len() + self.poll_batch.len()
     }
 
+    /// Reports whether the FIFO front still belongs to the current owned
+    /// generation, without taking it. `None` means the queue is empty.
+    pub fn queued_event_is_current(&self) -> Option<bool> {
+        self.events
+            .front()
+            .map(|event| self.session_event_is_current(event))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_retained_events(&self) -> impl Iterator<Item = &RuntimeEvent> {
+        self.events.iter().chain(self.poll_batch.iter())
+    }
+
+    fn session_event_is_current(&self, event: &RuntimeEvent) -> bool {
+        self.sessions.get(&event.session_id).is_some_and(|owned| {
+            owned.generation == Some(event.generation)
+                && owned.host.quarantined != Some(event.generation)
+        })
+    }
+
     /// Claims at most one poll batch. An empty result clears in-flight. A
     /// producer notification newer than the poll's start epoch requires
     /// another poll even when this batch was empty.
@@ -455,6 +475,32 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
+    /// Borrows the queued front event for local admission and takes it only
+    /// after `admit` returns `Ok`.
+    ///
+    /// An empty queue returns `Ok(None)` without invoking `admit`. On `Err` the
+    /// exact original front envelope and every suffix event remain owned by
+    /// this FIFO: no pop, reinsert, routing, trace, accounting or queue
+    /// mutation occurs. A panicking callback likewise leaves the event and
+    /// suffix in place because the front is popped only after it returns.
+    ///
+    /// The admitted event must be routed before attempting the next event so
+    /// the resource observes serial state; this local borrowed check is not a
+    /// transactional callback and retains no separate queue, clone or held
+    /// rejected event. Existing nonempty events still suppress a new poll and
+    /// hold the idle, retirement and consumer gates. Any other side effect of
+    /// `admit` is caller-owned; the contract preflight is read-only.
+    pub fn try_take_event<E>(
+        &mut self,
+        admit: impl FnOnce(&RuntimeEvent) -> Result<(), E>,
+    ) -> Result<Option<RuntimeEvent>, E> {
+        let Some(front) = self.events.front() else {
+            return Ok(None);
+        };
+        admit(front)?;
+        Ok(self.events.pop_front())
+    }
+
     /// Takes every queued event for the caller to route through
     /// [`RuntimeService::route_event`].
     pub fn take_events(&mut self) -> Vec<RuntimeEvent> {
@@ -487,13 +533,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             rejected();
             return RoutedExecutionEvent::Rejected;
         }
-        let Some(owned) = self.sessions.get(&event.session_id) else {
-            rejected();
-            return RoutedExecutionEvent::Rejected;
-        };
-        if owned.generation != Some(event.generation)
-            || owned.host.quarantined == Some(event.generation)
-        {
+        if !self.session_event_is_current(&event) {
             rejected();
             return RoutedExecutionEvent::Rejected;
         }

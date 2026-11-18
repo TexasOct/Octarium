@@ -282,6 +282,11 @@ fn install(logger: Logger) {
     let _ = LOGGER.set(logger);
 }
 
+/// The installed logger, when diagnostics were admitted at startup.
+pub(crate) fn logger() -> Option<Logger> {
+    LOGGER.get().cloned()
+}
+
 fn shutdown(guard: LoggingGuard) {
     let _ = guard.shutdown(SHUTDOWN_BUDGET);
 }

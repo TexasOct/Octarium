@@ -18,6 +18,8 @@ use octarium_transport::{HandshakeError, TransportError};
 const TARGET: &str = "octarium::daemon";
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(500);
 
+pub(crate) mod subscription;
+
 static LOGGER: OnceLock<Logger> = OnceLock::new();
 
 pub(crate) static DAEMON_STARTED: EventSpec = EventSpec::new(
@@ -232,8 +234,17 @@ pub(crate) fn start() -> Result<LoggingGuard, InitError> {
 }
 
 fn start_with(options: LoggingOptions) -> Result<LoggingGuard, InitError> {
-    debug_assert!(octarium_logging::validate_inventory(INVENTORY).is_ok());
+    debug_assert!(inventories_are_valid());
     start_logging(options)
+}
+
+fn inventories_are_valid() -> bool {
+    let combined = INVENTORY
+        .iter()
+        .copied()
+        .chain(subscription::INVENTORY.iter().copied())
+        .collect::<Vec<_>>();
+    octarium_logging::validate_inventory(&combined).is_ok()
 }
 
 fn options() -> LoggingOptions {
@@ -450,6 +461,16 @@ mod tests {
     #[test]
     fn inventory_is_valid() {
         octarium_logging::validate_inventory(INVENTORY).unwrap();
+    }
+
+    #[test]
+    fn subscription_inventory_is_valid() {
+        octarium_logging::validate_inventory(subscription::INVENTORY).unwrap();
+    }
+
+    #[test]
+    fn combined_inventory_has_unique_events() {
+        assert!(inventories_are_valid());
     }
 
     #[test]

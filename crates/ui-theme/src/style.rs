@@ -655,7 +655,19 @@ fn quiet_button() -> nsh_base::ButtonElement {
 /// A pane tab (C12). Supply the real label, stable identity, selected state and
 /// press. A close command is a sibling target, never a button nested in this.
 pub fn tab() -> nsh_base::ButtonElement {
-    quiet_button()
+    // Tabs own their surface: the selected row paints `Raised` behind the
+    // label, so the generic quiet-button hover fill would leave a lighter
+    // patch under the close affordance. Keep hover to text only.
+    nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .bg(AdaptiveColor::TRANSPARENT)
+        .font_weight(weight::REGULAR)
+        .active(|style| style.bg(color(ColorRole::Raised)))
+        .focus(focus_ring)
+        .disabled_style(|style| style.opacity(disabled_opacity()))
         .role(AccessibilityRole::Tab)
         .min_w(px(0.0))
         .max_w(px(dimension::TAB_MAX))

@@ -27,6 +27,7 @@ use octarium_api::{
     BackendHandle, ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot,
 };
 use octarium_domain::{session::DraftMode, workspace::ProjectId};
+use octarium_logging::Logger;
 use octarium_sync::PoisonExt;
 use octarium_ui_message::navigation::NavigationIntent;
 use octarium_ui_subagents::view_model::InspectionIntent;
@@ -34,6 +35,7 @@ use octarium_ui_subagents::view_model::InspectionIntent;
 use super::{
     AgentIntent, CreatedSession, DecisionIntent, DiscoveryIntent, ImportAttachments, QueueIntent,
     RemoveAttachment, SendIntent, SessionController, SessionHandle, SettingsSubmission, StopIntent,
+    history::HistoryPager,
 };
 use crate::{
     composer::{edits::EditAck, port::SessionPort},
@@ -133,6 +135,7 @@ pub struct SessionInboxInit {
     composing: Arc<AtomicBool>,
     commands: Receiver<Command>,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
+    logger: Option<Logger>,
 }
 
 const _: fn() = || {
@@ -141,6 +144,13 @@ const _: fn() = || {
 };
 
 impl SessionInboxInit {
+    /// Attach the installed diagnostics logger before the inbox moves to the
+    /// worker thread.
+    pub fn with_logger(mut self, logger: Logger) -> Self {
+        self.logger = Some(logger);
+        self
+    }
+
     pub fn into_inbox(self) -> SessionInbox {
         SessionInbox {
             edits: self.edits,
@@ -154,7 +164,7 @@ impl SessionInboxInit {
             all_dirty: false,
             restored: HashMap::new(),
             restore_queued: self.restore_queued,
-            history: Default::default(),
+            history: HistoryPager::default().with_logger(self.logger),
         }
     }
 }
@@ -186,6 +196,7 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
             composing,
             commands: received,
             restore_queued,
+            logger: None,
         },
     )
 }

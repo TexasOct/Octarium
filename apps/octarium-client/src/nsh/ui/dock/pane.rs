@@ -21,48 +21,61 @@ pub(crate) struct Pane {
     state: ViewState,
     items: Memo<Vec<PaneItem>>,
     selected: Memo<Option<PaneItem>>,
+    #[cfg(test)]
+    evaluations: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
 }
 impl Pane {
     pub(crate) fn new(state: &ViewState) -> Self {
         let placements = state.placements;
-        let model = state.model;
+        let workspace = state.selected_workspace;
         let id = state.leaf_id();
         let session = state.selected;
         let surface = state.session_surface;
+        #[cfg(test)]
+        let evaluations = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
+        #[cfg(test)]
+        let item_evaluations = evaluations.clone();
+        #[cfg(test)]
+        let selection_evaluations = evaluations.clone();
+        // Receipt revisions update resource placement without changing logical tabs.
+        let destination = computed(move || {
+            let workspace = workspace.get()?;
+            placements.with(|p| p.destinations.get(&(workspace, id)).cloned())
+        });
         let items = computed(move || {
+            #[cfg(test)]
+            {
+                let (items, selected) = item_evaluations.get();
+                item_evaluations.set((items + 1, selected));
+            }
             let selected = session.get();
-            model.with(|m| {
-                let mut items = Vec::new();
-                if let Some(workspace) = &m.selected {
-                    placements.with(|p| {
-                        if let Some(known) = p.destinations.get(&(workspace.clone(), id)) {
-                            items.extend(known.items.clone());
-                        }
-                    });
-                    if let Some(key) = selected.filter(|key| &key.workspace == workspace)
-                        && !items.contains(&PaneItem::Session(key.clone()))
-                    {
-                        items.insert(0, PaneItem::Session(key));
-                    }
-                }
-                items
-            })
+            let mut items =
+                destination.with(|d| d.as_ref().map(|d| d.items.clone()).unwrap_or_default());
+            if let Some(workspace) = workspace.get()
+                && let Some(key) = selected.filter(|key| key.workspace == workspace)
+                && !items.contains(&PaneItem::Session(key.clone()))
+            {
+                items.insert(0, PaneItem::Session(key));
+            }
+            items
         });
         let selected = computed(move || {
+            #[cfg(test)]
+            {
+                let (items, selected) = selection_evaluations.get();
+                selection_evaluations.set((items, selected + 1));
+            }
             if surface.get() {
                 return session.get().map(PaneItem::Session);
             }
-            let workspace = model.with(|m| m.selected.clone())?;
-            placements.with(|p| {
-                p.destinations
-                    .get(&(workspace, id))
-                    .and_then(|d| d.selected.clone())
-            })
+            destination.with(|d| d.as_ref().and_then(|d| d.selected.clone()))
         });
         Self {
             state: state.clone(),
             items,
             selected,
+            #[cfg(test)]
+            evaluations,
         }
     }
     pub(crate) fn items(&self) -> Memo<Vec<PaneItem>> {

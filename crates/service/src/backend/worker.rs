@@ -1,4 +1,5 @@
-use super::{state::PendingPreviewLane, *};
+use super::*;
+use crate::sessions::resource::ClosePhase;
 
 /// Owns the worker thread and the exclusive mutable state.
 pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
@@ -10,44 +11,6 @@ pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
     pub(super) retain_until_close: bool,
     #[cfg(test)]
     pub(super) settled_clock: Option<std::time::Instant>,
-}
-
-const MAX_PENDING_PREVIEW_EVENTS: usize = 4096;
-const MAX_PENDING_PREVIEW_BYTES: usize = 8 * 1024 * 1024;
-
-fn is_preview_growth(event: &crate::runtime::RuntimeEvent) -> bool {
-    matches!(
-        &event.kind,
-        crate::runtime::RuntimeEventKind::Session(
-            octarium_domain::session::event::SessionEvent::MessageStart { .. }
-                | octarium_domain::session::event::SessionEvent::MessageUpdate { .. }
-        )
-    )
-}
-
-fn is_preview_barrier(event: &crate::runtime::RuntimeEvent) -> bool {
-    matches!(
-        &event.kind,
-        crate::runtime::RuntimeEventKind::Session(
-            octarium_domain::session::event::SessionEvent::MessageEnd { .. }
-                | octarium_domain::session::event::SessionEvent::AgentEnd { .. }
-                | octarium_domain::session::event::SessionEvent::AgentSettled
-                | octarium_domain::session::event::SessionEvent::TurnEnd { .. }
-        )
-    )
-}
-
-fn preview_event_bytes(event: &crate::runtime::RuntimeEvent) -> usize {
-    match &event.kind {
-        crate::runtime::RuntimeEventKind::Session(
-            octarium_domain::session::event::SessionEvent::MessageStart { message }
-            | octarium_domain::session::event::SessionEvent::MessageEnd { message },
-        ) => message.payload_bytes(),
-        crate::runtime::RuntimeEventKind::Session(
-            octarium_domain::session::event::SessionEvent::MessageUpdate { delta },
-        ) => delta.payload_bytes(),
-        _ => 0,
-    }
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
@@ -230,43 +193,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         self.refresh_session_read_registry(std::time::Instant::now());
-        let mut events: VecDeque<(crate::runtime::RuntimeEvent, bool)> = self
-            .take_pending_previews()
-            .into_iter()
-            .map(|event| (event, false))
-            .collect();
-        events.extend(
-            self.state
-                .services
-                .runtime
-                .take_events()
-                .into_iter()
-                .map(|event| (event, false)),
-        );
-        while let Some((event, forced)) = events.pop_front() {
-            if !forced {
-                if is_preview_growth(&event)
-                    && self
-                        .state
-                        .history
-                        .pending_previews
-                        .contains_key(&event.session_id)
-                {
-                    self.hold_preview_event(event, &mut events);
-                    continue;
-                }
-                if is_preview_barrier(&event)
-                    && self
-                        .state
-                        .history
-                        .pending_previews
-                        .contains_key(&event.session_id)
-                {
-                    self.force_pending_previews(&event.session_id, &mut events);
-                    events.push_front((event, false));
-                    continue;
-                }
-            }
+        while let Some(event) = self.take_admitted_runtime_event() {
             if let crate::runtime::RuntimeEventKind::PromptDispatched { receipt } = &event.kind {
                 // A commit predating close/quarantine must retire unsent-payload
                 // custody even when its presentation event is no longer admitted.
@@ -323,7 +250,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     )
                     .then(|| self.prompt_bootstrap_source(&id, generation))
                     .flatten();
-                    let mut held = None;
                     if let Some(resource) = self.state.sessions.get_mut(&id) {
                         if matches!(
                             resource.runtime_state(),
@@ -384,17 +310,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             _ => None,
                         };
                         let observation = event.observation.clone();
-                        let routed = if forced || !is_preview_growth(&event) {
-                            Some(resource.route_runtime_event(event))
-                        } else {
-                            match resource.try_route_runtime_event(event) {
-                                Ok(routed) => Some(routed),
-                                Err(rejected) => {
-                                    held = Some(rejected.event);
-                                    None
-                                }
-                            }
-                        };
+                        let routed = Some(resource.route_runtime_event(event));
                         if let Some(routed) = routed {
                             if matches!(routed, crate::sessions::resource::RoutedEvent::Applied) {
                                 self.handoff_prompt_bootstrap_source(&id, bootstrap_source, false);
@@ -466,10 +382,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             }
                         }
                     }
-                    if let Some(event) = held {
-                        self.hold_preview_event(event, &mut events);
-                        continue;
-                    }
                 }
                 crate::sessions::service::RoutedExecutionEvent::Released {
                     observation,
@@ -483,7 +395,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .history
                         .accepted_history_reads
                         .remove(&session_id);
-                    self.state.history.pending_previews.remove(&session_id);
                     if let Some(resource) = self.state.sessions.get_mut(&session_id) {
                         let _ = code; // Exit status is transport evidence, not a new crash-classification policy.
                         resource.note_observed_exit(None, &observation);
@@ -605,59 +516,118 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         processed
     }
 
+    /// Takes the FIFO front only after the resource-local borrowed admission
+    /// check accepts it. A refusal leaves the exact original front and every
+    /// suffix event in the service queue.
+    fn take_admitted_runtime_event(&mut self) -> Option<crate::runtime::RuntimeEvent> {
+        let Some(current) = self.state.services.runtime.queued_event_is_current() else {
+            self.state.history.preview_pressure.take();
+            return None;
+        };
+        if !current {
+            // Stale ownership, a closed resource or a generation mismatch must
+            // reach ordinary rejection/disposal rather than stay pressure-latched.
+            let taken = self
+                .state
+                .services
+                .runtime
+                .try_take_event(|_| Ok::<(), ()>(()))
+                .ok()
+                .flatten();
+            if let Some(event) = &taken {
+                self.log_preview_resumed(event);
+            } else {
+                self.state.history.preview_pressure.take();
+            }
+            return taken;
+        }
+
+        let result = {
+            let pressure = &mut self.state.history.preview_pressure;
+            let sessions = &self.state.sessions;
+            self.state.services.runtime.try_take_event(|event| {
+                let Some(resource) = sessions.get(&event.session_id) else {
+                    pressure.take();
+                    return Ok(());
+                };
+                if !matches!(resource.close_phase(), ClosePhase::Open)
+                    || resource.runtime_generation() != Some(event.generation)
+                {
+                    pressure.take();
+                    return Ok(());
+                }
+                if let Some(blocked) = pressure.as_mut()
+                    && blocked.matches_head(event)
+                {
+                    if !blocked.source_matches(resource) {
+                        blocked.source_changed();
+                        return Err(());
+                    }
+                    if blocked.is_source_changed() {
+                        return Err(());
+                    }
+                    if blocked.facts_match(resource) {
+                        return Err(());
+                    }
+                    match resource.check_runtime_event_admission(event) {
+                        Ok(()) => return Ok(()),
+                        Err(required) => {
+                            blocked.record_recheck(resource, required);
+                            return Err(());
+                        }
+                    }
+                }
+                match resource.check_runtime_event_admission(event) {
+                    Ok(()) => Ok(()),
+                    Err(required) => {
+                        *pressure = Some(crate::backend::preview::PreviewPressure::capture(
+                            event, resource, required,
+                        ));
+                        Err(())
+                    }
+                }
+            })
+        };
+        match result {
+            Ok(Some(event)) => {
+                self.log_preview_resumed(&event);
+                Some(event)
+            }
+            Ok(None) => {
+                self.state.history.preview_pressure.take();
+                None
+            }
+            Err(()) => {
+                self.log_preview_blocked();
+                None
+            }
+        }
+    }
+
+    fn log_preview_blocked(&mut self) {
+        let queued_events = self.state.services.runtime.queued_events();
+        let logger = self.state.services.runtime.logger();
+        if let Some(pressure) = self.state.history.preview_pressure.as_mut()
+            && pressure.should_announce()
+        {
+            pressure.log_blocked(logger, queued_events);
+        }
+    }
+
+    fn log_preview_resumed(&mut self, event: &crate::runtime::RuntimeEvent) {
+        let Some(pressure) = self.state.history.preview_pressure.take() else {
+            return;
+        };
+        if pressure.matches_head(event) {
+            let queued_events = self.state.services.runtime.queued_events();
+            pressure.log_resumed(self.state.services.runtime.logger(), queued_events);
+        }
+    }
+
     /// Mirrors each retained resource's runtime slot onto the generation the
     /// runtime service currently owns, so the projected snapshot reports the
     /// exact generation the execution owner attached or released. The resource
     /// remains the projection owner; the service remains the authority.
-    fn take_pending_previews(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let mut events = Vec::new();
-        for (_, lane) in self.state.history.pending_previews.drain() {
-            events.extend(lane.events.into_iter().map(|(event, _)| event));
-        }
-        events
-    }
-
-    /// Hold a rejected growth event behind earlier preview events. The lane is
-    /// flushed through the legacy route when it reaches its bound or when a
-    /// preview barrier arrives, so a blocked stream always makes progress.
-    fn hold_preview_event(
-        &mut self,
-        event: crate::runtime::RuntimeEvent,
-        events: &mut VecDeque<(crate::runtime::RuntimeEvent, bool)>,
-    ) {
-        let id = event.session_id.clone();
-        let bytes = preview_event_bytes(&event);
-        let lane = self
-            .state
-            .history
-            .pending_previews
-            .entry(id.clone())
-            .or_insert_with(|| PendingPreviewLane {
-                events: VecDeque::new(),
-                bytes: 0,
-            });
-        lane.bytes = lane.bytes.saturating_add(bytes);
-        lane.events.push_back((event, bytes));
-        let over = lane.events.len() > MAX_PENDING_PREVIEW_EVENTS
-            || lane.bytes > MAX_PENDING_PREVIEW_BYTES;
-        if over {
-            self.force_pending_previews(&id, events);
-        }
-    }
-
-    fn force_pending_previews(
-        &mut self,
-        id: &SessionId,
-        events: &mut VecDeque<(crate::runtime::RuntimeEvent, bool)>,
-    ) {
-        let Some(lane) = self.state.history.pending_previews.remove(id) else {
-            return;
-        };
-        for (event, _) in lane.events.into_iter().rev() {
-            events.push_front((event, true));
-        }
-    }
-
     pub(super) fn sync_session_runtimes(&mut self) -> Vec<SessionId> {
         let mut changed = Vec::new();
         let mut attached = Vec::new();
@@ -859,10 +829,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     #[cfg(test)]
     pub(crate) fn pending_preview_count(&self, id: &SessionId) -> usize {
         self.state
-            .history
-            .pending_previews
-            .get(id)
-            .map_or(0, |lane| lane.events.len())
+            .services
+            .runtime
+            .test_retained_events()
+            .filter(|event| {
+                event.session_id == *id && crate::backend::preview::is_preview_growth(event)
+            })
+            .count()
     }
 
     #[cfg(test)]
@@ -882,49 +855,5 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         reader: octarium_agent_protocol::ModelCatalogReader,
     ) {
         self.state.services.offline_reader = reader;
-    }
-}
-
-#[cfg(test)]
-mod preview_queue_tests {
-    use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
-    use octarium_domain::session::{
-        event::SessionEvent,
-        message::{ContentBlock, MessageRole, NormalizedMessage},
-    };
-
-    use super::*;
-
-    fn preview_event(kind: SessionEvent) -> crate::runtime::RuntimeEvent {
-        AgentEnvelope {
-            session_id: SessionId::new("preview-test"),
-            generation: 1,
-            observation: AgentObservation::synthetic(),
-            kind: AgentEvent::Session(kind),
-        }
-    }
-
-    fn message(text: &str) -> NormalizedMessage {
-        NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text(text.to_owned())],
-            serde_json::Value::Null,
-        )
-    }
-
-    #[test]
-    fn preview_growth_is_classified_separately_from_barriers() {
-        let start = preview_event(SessionEvent::MessageStart {
-            message: message("hello"),
-        });
-        assert!(is_preview_growth(&start));
-        assert!(!is_preview_barrier(&start));
-        assert_eq!(preview_event_bytes(&start), 5);
-
-        let end = preview_event(SessionEvent::MessageEnd {
-            message: message("hello"),
-        });
-        assert!(!is_preview_growth(&end));
-        assert!(is_preview_barrier(&end));
     }
 }

@@ -1,5 +1,5 @@
 //! Typed tool-state controls and the actual shared session/child renderer.
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use nsh_core::{
     ApproxTextEngine, Core, Keyframes, MountItem, NodeId, Points, ViewStyle, element::Root,
@@ -175,6 +175,7 @@ struct Mounted {
     labels: HashMap<String, NodeId>,
     texts: HashMap<NodeId, String>,
     text_colors: HashMap<NodeId, nsh_core::Color>,
+    vertical_scrolls: HashSet<NodeId>,
 }
 impl Mounted {
     fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
@@ -218,6 +219,13 @@ impl Mounted {
                         }
                         self.texts.insert(id, text.text.to_string());
                     }
+                    MountItem::ScrollConfig {
+                        id,
+                        horizontal: false,
+                        ..
+                    } => {
+                        self.vertical_scrolls.insert(id);
+                    }
                     MountItem::Delete { id } => {
                         self.styles.remove(&id);
                         self.stroke_colors.remove(&id);
@@ -231,6 +239,23 @@ impl Mounted {
                 }
             }
         }
+    }
+    fn header(&self, title: &str) -> NodeId {
+        *self
+            .labels
+            .iter()
+            .find(|(label, _)| label.contains(title))
+            .unwrap()
+            .1
+    }
+    fn within(&self, mut id: NodeId, ancestor: NodeId) -> bool {
+        while let Some(&parent) = self.parents.get(&id) {
+            if parent == ancestor {
+                return true;
+            }
+            id = parent;
+        }
+        false
     }
     fn animations(&self, key: Keyframes) -> usize {
         self.styles
@@ -640,4 +665,119 @@ fn mounted_collapsed_terminal_groups_are_neutral_and_expansion_preserves_child_o
             );
         }
     }
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct GroupCeilingProps {
+    children: usize,
+}
+
+#[component]
+fn GroupCeiling(props: GroupCeilingProps, _: Scope<NoEvent>) -> impl IntoElement {
+    let mut group = tool(ActivityState::Succeeded);
+    group.group = true;
+    group.activity_visual = ActivityVisual::Group;
+    group.sections.clear();
+    group.title = "scroll group".into();
+    group.summary.clear();
+    group.status = format!("{} operations", props.children);
+    group.children = (0..props.children)
+        .map(|index| {
+            let mut child = tool(ActivityState::Succeeded);
+            child.id = row(2300, 100 + index as u64, "").id;
+            child.title = format!("child {index}");
+            child.summary.clear();
+            child
+        })
+        .collect();
+    group.id = row(2300, 99, "").id;
+    let source = signal(group);
+    let current = computed(move || vec![source.get()]);
+    let disclosures = signal(HashMap::from([(source.get_untracked().id, true)]));
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view().flex_col().w_full().child(message_row(
+        source.read_only(),
+        disclosures,
+        current,
+        RowStyle::Session,
+        copy.read_only(),
+    ))
+}
+
+#[component]
+fn TallTool() -> impl IntoElement {
+    let mut source = tool(ActivityState::Succeeded);
+    source.id = row(2400, 1, "").id;
+    source.title = "tall tool".into();
+    source.summary.clear();
+    source.disclosure = true;
+    let mut section = source.sections[0].clone();
+    section.text = "long detail line\n".repeat(400).into();
+    source.sections = vec![section];
+    let source = signal(source);
+    let current = computed(move || vec![source.get()]);
+    let disclosures = signal(HashMap::from([(source.get_untracked().id, true)]));
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view().flex_col().w_full().child(message_row(
+        source.read_only(),
+        disclosures,
+        current,
+        RowStyle::Session,
+        copy.read_only(),
+    ))
+}
+
+#[test]
+fn expanded_groups_scroll_at_a_ceiling_but_plain_bodies_flow() {
+    for (children, capped) in [(2usize, false), (30, true)] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(320.0), Points(3000.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.set_content_culling(false);
+        core.mount_root(&Root::new::<GroupCeiling>(move || GroupCeilingProps {
+            children,
+        }));
+        let mut m = Mounted::default();
+        m.collect(&mut core);
+        let child = m.header("child 0");
+        let scroll = *m
+            .vertical_scrolls
+            .iter()
+            .find(|id| m.within(child, **id))
+            .expect("group payload scroll");
+        let height = m.frames[&scroll].size.height.0;
+        if capped {
+            assert!(
+                (height - dimension::TOOL_GROUP_MAX).abs() < 1.0,
+                "30 children cap the group at {height}"
+            );
+        } else {
+            assert!(
+                height > 0.0 && height < dimension::TOOL_GROUP_MAX,
+                "two children keep the group content sized at {height}"
+            );
+        }
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(320.0), Points(3000.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.mount_root(&Root::new::<TallTool>(|| ()));
+    let mut m = Mounted::default();
+    m.collect(&mut core);
+    assert!(
+        m.vertical_scrolls.is_empty(),
+        "a standalone body flows with the page instead of becoming a window"
+    );
 }

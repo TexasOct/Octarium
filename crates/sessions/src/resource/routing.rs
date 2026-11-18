@@ -3,7 +3,8 @@ use super::{
     RuntimePreviewAdmissionError, RuntimeState, SessionEvent, SessionId, SessionResource,
 };
 use crate::domain::{
-    ActivityState, ConversationPhase, DiagnosticOrigin, session::projection::PreviewBudget,
+    ActivityState, ConversationPhase, DiagnosticOrigin,
+    session::projection::{PreviewBudget, PreviewUsage},
 };
 
 impl SessionResource {
@@ -26,36 +27,13 @@ impl SessionResource {
         &mut self,
         event: RuntimeEvent,
     ) -> Result<RoutedEvent, RuntimePreviewAdmissionError> {
-        if self
-            .rejection_for(&event.session_id, event.generation)
-            .is_some()
-        {
-            return Ok(self.route_runtime_event(event));
-        }
-        if matches!(
-            &event.kind,
-            RuntimeEventKind::Session(session_event) if self.foreign_native_owner(session_event)
-        ) {
-            return Ok(self.route_runtime_event(event));
-        }
-
         let budget = PreviewBudget::default();
         // An admitted growth event keeps total current plus suspended previews
         // at or below both fixed bounds. The legacy path bounds only the
         // suspended subset with no larger count and a byte metric no larger
         // than the measured payload, so an admitted subset cannot reach legacy
         // eviction. A rejection never enters the legacy path.
-        let required = match &event.kind {
-            RuntimeEventKind::Session(
-                session_event @ (SessionEvent::MessageStart { .. }
-                | SessionEvent::MessageUpdate { .. }),
-            ) => self
-                .conversation
-                .check_preview_admission(session_event, budget)
-                .err(),
-            _ => None,
-        };
-        if let Some(required) = required {
+        if let Err(required) = self.check_runtime_event_admission(&event) {
             return Err(RuntimePreviewAdmissionError {
                 event,
                 required,
@@ -63,6 +41,39 @@ impl SessionResource {
             });
         }
         Ok(self.route_runtime_event(event))
+    }
+
+    /// Borrowed read-only preflight for one runtime event.
+    ///
+    /// Invalid session identity, close phase, generation and foreign native
+    /// ownership return `Ok(())`: normal routing still owns their exact
+    /// rejection and tracing, and they must not stall a queue as budget
+    /// pressure. Only a valid `Session(MessageStart)` or
+    /// `Session(MessageUpdate)` is measured against the fixed default
+    /// [`PreviewBudget`]; every other event is `Ok(())`. This is a local
+    /// borrowed check and never mutates the resource or an envelope.
+    pub fn check_runtime_event_admission(&self, event: &RuntimeEvent) -> Result<(), PreviewUsage> {
+        if self
+            .rejection_for(&event.session_id, event.generation)
+            .is_some()
+        {
+            return Ok(());
+        }
+        if matches!(
+            &event.kind,
+            RuntimeEventKind::Session(session_event) if self.foreign_native_owner(session_event)
+        ) {
+            return Ok(());
+        }
+        match &event.kind {
+            RuntimeEventKind::Session(
+                session_event @ (SessionEvent::MessageStart { .. }
+                | SessionEvent::MessageUpdate { .. }),
+            ) => self
+                .conversation
+                .check_preview_admission(session_event, PreviewBudget::default()),
+            _ => Ok(()),
+        }
     }
 
     /// Routes one normalized runtime event to its owner resource.

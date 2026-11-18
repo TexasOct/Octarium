@@ -188,15 +188,17 @@ P3 的底层定位及 P4 的 preparation 可独立准备，但不得在依赖门
 | Markdown preparation（原 S0b） | section-owned 复用、随机分片等价与 release-mode 回归 | 完整 AST 分析、原生 Block 克隆、context fragments；不关闭全部 S-G2 性能目标 |
 | conversation 字段补丁（原 S1a） | 原生身份 append、原子拒绝、fallback 与 stream-only 不带 timeline；当前 schema 19 | S-G3 定向通过，不代表身份／handoff／StreamDelta 已完成 |
 | P1 纯 reducer 与回放 | 纯 `StreamingMessage::apply_delta` 已接生产入口；10 个 merge 测试与两个录制生命周期回放 | wire/client 尚未接入；未提供 seq／offset 去重或精确 producer 证明 |
-| P1 匿名中断 | 切换后保留有正文的匿名预览；domain 116／116、UI 顺序 13／13、Pi 回放 56／56 | 呈现局部 key 不是 native ID；128 条／8 MiB 淘汰未改，B5 未关闭 |
+| P1 匿名中断 | 切换后保留有正文的匿名预览；domain 116／116、UI 顺序 13／13、Pi 回放 56／56 | 呈现局部 key 不是 native ID；legacy 淘汰未改，生产增长现由固定预算预检阻止越界，B5 未关闭 |
 | P1 受限反序交接 | 唯一 producer／观察顺序／role-tool 及既有 reconciliation 同时成立时，canonical 先于 End 不再追加同一 live；domain 127／127、Pi 全包 224／224 | 不证明普通 Pi 无 producer 情形；保留 raw／授权 normalized fallback，不按正文新建身份 |
 | P1 canonical payload 覆盖 | 唯一身份对应后，只有相等 typed blocks 被显示抑制；未覆盖 sparse slot／不同正文及 ambiguous IDs 保留；tool aggregate 只整份比较；canonical 不夺走仍显示的 preview key；新增 9 项通过，client history 27／27、Pi 回放 56／56 | 主线 ui-message 213／214，既有 reactive-runtime panic 仍失败；不是 payload custody 释放，不关闭真实首消息／重复尾部及完整 handoff |
 | P1 事件补读 | 仅 Applied MessageEnd 触发原有串行读；多个 End 合并；service 542／542 | settled、quiet completion 不触发或重置 idle；最后空读后的迟到 canonical 尚无自动保证 |
 | P1 history source fence | native/file 变更轮换 token；accepted／deferred 绑定原 lease／owner／source，完成前消费精确 request；source ABA、旧 settings context、release、真实 mutex contention 均有回归；service 550／550、sessions 169／169 | source 失效即拒绝旧结果，不自动重读；不是 wire/source epoch 或 producer handoff，也不关闭完整 B4／B5 |
-| P1 原子 preview admission | 共享只读预检和 opt-in `try_apply`；资源层固定默认预算在副作用前拒绝并返还原始 envelope；128 个 sparse previews／8 MiB＋1／Batch 原子性回归；domain 137／137、sessions 176／176 | 生产 worker 尚未接入；拒绝事件持有、控制回执进展及 raw／timeline／RSS 不在此预算内；不关闭 B5 |
+| P1 原子 preview admission | 共享只读预检和 opt-in `try_apply`；资源层固定默认预算在副作用前拒绝并返还原始 envelope；128 个 sparse previews／8 MiB＋1／Batch 原子性回归；domain 137／137、sessions 176／176；生产 forced fallback 已删除，真实 count／byte sole-body RED 现通过 | 生产固定预算保护 admitted previews，不等于限制已 poll 的 batch、scratch、raw、timeline 或 RSS；legacy 直接调用仍可能淘汰，不关闭 B5 |
+| P1 队列原子准入 | borrowed `check_runtime_event_admission` 与 `try_take_event` 已接生产串行 FIFO；拒绝或 panic 保留原 front／suffix；单份 metadata pressure 对 unchanged head 不重复 scratch，source ABA 不误放行，End／Settled 不越过。真实 pump／实际日志回归通过，主线 sessions 200＋service 566＝766／766 | 测试中外部 End 仅是受控容量释放，不证明 FIFO 控制进展；physical stop acknowledgement 有回归但不等于 Exited／RPC 已交付。所有 suffix 的 source stamping、整体工具事件应用、byte／RSS 上限及 canonical 释放仍开放 |
 | P1 Pi 接收额度与中立端口 | raw `poll_bounded` 限制 examined 记录及 completion 数；可选 `BoundedPoll` 按 source record 公布 fanout、整体交付工具事件对并复用 normalization；显式 `BoundedPollBatch` 与包装层证明已合入，agent-protocol 23／23、Pi 243／243、agents 21／21、host bounded 8／8 | quota／partial-empty 不冒充 empty proof；drained 不证明 join、consumer custody 或 commit。生产 caller 未迁移；不是字节、完整内存或 B5 边界 |
 | P1 有界调度 | 默认关闭的 `enable_bounded_poll`、typed refusal、完整 batch 保留、partial 无 wake 续拉、true 后静默；显式调用不绕过维护轮次，in-flight 期间的 extension／retirement readiness 不被旧回执覆盖；隔离 sessions 192／192，主线后续 sessions 194／194，lib clippy／test-support／workspace check 通过 | 未启用生产、未持有拒绝的资源事件；count 不等于 byte／RSS 上限，没有受阻正文之后的独立控制回执进展；不关闭 B5 |
 | P1 bounded 包装层 | Directory 所有 child 能力预检、全局额度预分配与轮转；Boxed 直接转发，Reserved 保留零额度无副作用和正额度 reservation cleanup；新增 13 项定向回归通过，workspace check 通过 | host 全包仍有 teardown／idle 超时，另一次 registry contention 仅串行重放通过；不由包装层局部通过关闭 B5 或全包门禁 |
+| 窗口／历史与 daemon 分级日志 | [日志方案](logging.md) 的 owner-local 事件、HMAC 关联、结构去重、投递采样与恢复分级已合入；ui-sessions 146／146、daemon 97／97，关闭日志行为等价与隐私断言通过 | 初始订阅 callsite 尚无完整 E2E fixture；日志不证明重复问题修复、客户端恢复完成或 P1／B5 关闭，未重启运行进程 |
 
 2026-11-18 用户要求回到统一消息流；独立 JumpLatest 诊断已停止。重复尾消息与
 首条 User 消失继续作为统一流的回归要求，已有纯投影或 headless 控制不构成关闭。

@@ -6,7 +6,7 @@
 use super::*;
 
 impl Grid {
-    pub(super) fn paint(&self) {
+    pub(super) fn paint(&self, dirty: NSRect) {
         NSGraphicsContext::saveGraphicsState_class();
         // The Dock's actual ancestor clips the retained subtree, including this
         // native view. A second all-corner clip here cannot preserve its border
@@ -19,6 +19,13 @@ impl Grid {
         );
         let theme = self.ivars().theme.get();
         let (font, width, height) = self.metrics();
+        // Rotation can map a native dirty rectangle across logical rows. Keep
+        // the original complete scan there rather than infer transformed damage.
+        let rows = if self.isRotatedFromBase() {
+            paint::Rows::all()
+        } else {
+            paint::Rows::new(dirty.origin.y, dirty.size.height, content.y, height)
+        };
         // Fixed-budget reuse lasts only for this draw: no text/glyph retention,
         // and font, backing-scale, theme and OSC changes need no invalidation key.
         let mut resources = PaintResources::default();
@@ -56,7 +63,7 @@ impl Grid {
                     backing.size.width,
                     backing.size.height,
                 );
-            for run in paint::backgrounds(frame, theme, coalesce) {
+            for run in paint::backgrounds(frame, theme, coalesce, rows) {
                 let row = i64::from(run.line) + frame.offset as i64;
                 resources.color(run.rgb).setFill();
                 NSBezierPath::fillRect(NSRect::new(
@@ -83,10 +90,17 @@ impl Grid {
             }
             // Pass 2: glyphs and their decorations in exact cell positions.
             for cell in &frame.cells {
+                if !rows.contains(cell.line, frame.offset) {
+                    continue;
+                }
                 let flags = Flags::from_bits_retain(cell.flags);
                 if flags.intersects(
                     Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN,
                 ) {
+                    continue;
+                }
+                let glyph = paint::glyph(&cell.text);
+                if !glyph && !paint::decorated(flags) {
                     continue;
                 }
                 let row = i64::from(cell.line) + frame.offset as i64;
@@ -115,15 +129,17 @@ impl Grid {
                         luminance[0] * 0.2126 + luminance[1] * 0.7152 + luminance[2] * 0.0722;
                     foreground = if light > 0.179 { [0; 3] } else { [255; 3] };
                 }
-                let attributes = resources.attributes(foreground, &font);
-                NSGraphicsContext::saveGraphicsState_class();
-                NSBezierPath::clipRect(NSRect::new(point, NSSize::new(cell_width, height)));
-                // Combining scalars already travel inside the cell text, so a cell
-                // paints as one shaped string at its exact origin.
-                unsafe {
-                    let _: () = msg_send![&*NSString::from_str(&cell.text), drawAtPoint: point, withAttributes: &**attributes];
+                if glyph {
+                    let attributes = resources.attributes(foreground, &font);
+                    NSGraphicsContext::saveGraphicsState_class();
+                    NSBezierPath::clipRect(NSRect::new(point, NSSize::new(cell_width, height)));
+                    // Combining scalars already travel inside the cell text, so a cell
+                    // paints as one shaped string at its exact origin.
+                    unsafe {
+                        let _: () = msg_send![&*NSString::from_str(&cell.text), drawAtPoint: point, withAttributes: &**attributes];
+                    }
+                    NSGraphicsContext::restoreGraphicsState_class();
                 }
-                NSGraphicsContext::restoreGraphicsState_class();
                 if !paint::decorated(flags) {
                     continue;
                 }

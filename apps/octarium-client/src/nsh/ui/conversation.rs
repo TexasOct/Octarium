@@ -207,13 +207,13 @@ pub(crate) fn conversation_reading(
             );
         }
     });
-    let jump_follow = computed(move || {
-        source.get().is_none_or(|source| {
-            follow_intents.with(|states| states.get(&source).copied().unwrap_or(true))
-        })
-    });
+    // Whether the final row is actually on screen, independent of follow intent:
+    // reading back through the stream must never be answered by a control that
+    // claims the tail is visible when it is not.
+    let at_latest = signal(true);
     let jump_source = source;
     let jump_intents = follow_intents;
+    let jump_list = list_ref.clone();
     let jump_navigation = message_navigation.clone();
     let jump_copy = copy;
     // The composer anchors this content-sized action on the shared reading
@@ -222,7 +222,7 @@ pub(crate) fn conversation_reading(
         let jump_navigation = jump_navigation.clone();
         style::label_action("arrow-down")
             .style_when(
-                move || jump_follow.get() || rows.get().is_empty(),
+                move || at_latest.get() || rows.get().is_empty(),
                 |s| s.hidden(),
             )
             .h(px(dimension::COMPOSER_ACTION))
@@ -241,11 +241,14 @@ pub(crate) fn conversation_reading(
                 let Some(source) = jump_source.get_untracked() else {
                     return;
                 };
+                // Follow is a scroll policy, not a history rewrite: keep every
+                // loaded row and its disclosure so jumping cannot fold anything.
                 set_follow(jump_intents, source, true);
-                jump_navigation
-                    .generation
-                    .update(|value| *value = value.wrapping_add(1));
-                (jump_navigation.send)(crate::nsh::runtime::history::Navigation::JumpLatest);
+                // The scroll gesture that settles at the end would publish this
+                // too, but an already-following intent would suppress it. Tell
+                // the pager explicitly; following is not a history rewrite.
+                (jump_navigation.send)(crate::nsh::runtime::history::Navigation::Follow(true));
+                jump_list.scroll_to_end(false);
             })
             .child(
                 text(move || {
@@ -375,6 +378,7 @@ pub(crate) fn conversation_reading(
                         rows,
                         disclosures,
                         intents: follow_intents,
+                        at_latest,
                         transcript_ref,
                         list_ref,
                         paging: Some(paging.clone()),
@@ -478,6 +482,8 @@ pub(crate) struct TranscriptContext {
     pub(crate) rows: Memo<Vec<TranscriptRow>>,
     pub(crate) disclosures: Disclosures,
     pub(crate) intents: Signal<std::collections::HashMap<ReadingSource, bool>>,
+    /// True while the final transcript row is actually inside the viewport.
+    pub(crate) at_latest: Signal<bool>,
     pub(crate) transcript_ref: ElementRef,
     pub(crate) list_ref: ElementRef,
     pub(crate) paging: Option<HistoryPaging>,
@@ -494,6 +500,7 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
         rows,
         disclosures,
         intents,
+        at_latest,
         transcript_ref,
         list_ref,
         paging,
@@ -501,6 +508,9 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
         inset,
         copy,
     } = context;
+    // A replacement source starts at its own reading position; the first scroll
+    // event corrects this before it can hide a needed jump control.
+    at_latest.set(true);
     let reading = Reading::new(rows);
     let last_offset = signal(Point::<Points>::default());
     let last_shape = signal(None);
@@ -920,10 +930,14 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
             {
                 prefetch(false);
             }
+            let remaining = event.content_size.height.0 - event.size.height.0 - event.offset.y.0;
+            if !scroll_restoring.get() {
+                // Actual geometry, updated on size-only events too: a fold or a
+                // new row can push the tail away without any scroll offset move.
+                at_latest.set(remaining <= space::XS);
+            }
             // Size-only events during content growth must not pause follow.
             if old_offset != event.offset {
-                let remaining =
-                    event.content_size.height.0 - event.size.height.0 - event.offset.y.0;
                 let was_following = follow.get_untracked();
                 if !scroll_restoring.get() {
                     set_follow(
@@ -977,12 +991,6 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
                         .px(px(dimension::READING_INSET_X))
                         .gap(px(space::LG))
                         .pt(px(space::LG))
-                        // The floating reading controls hang over the end of the
-                        // stream, so its final inset clears them: the last row
-                        // ends above the controls instead of sliding under them.
-                        .pb(px(dimension::COMPOSER_ACTION
-                            + dimension::COMPOSER_WRAP_INSET_TOP
-                            + space::XS))
                         .child(each(
                             move || {
                                 if !rows.get().is_empty() {
@@ -1038,6 +1046,13 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
                             .keys(move || {
                                 rows.with(|rows| rows.iter().map(|row| row.id).collect::<Vec<_>>())
                             })
+                            // The floating reading controls hang over the end of
+                            // the stream. A list footer is part of the list's own
+                            // scroll extent, unlike parent padding, so the last row
+                            // (including the work footer) can clear the controls.
+                            .footer(view().h(px(dimension::COMPOSER_ACTION
+                                + dimension::COMPOSER_WRAP_INSET_TOP
+                                + space::XS)))
                             .viewport(ListViewport::Parent)
                             .estimated_item_size(px(180.0))
                             .row_gap(px(space::LG)),

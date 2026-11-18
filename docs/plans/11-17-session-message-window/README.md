@@ -21,6 +21,7 @@ Dock 和导航产品改造不在本计划内；只保留消息流更新不得破
 - [消息流身份、canonical/live 所有权与阅读窗口](design.md)
 - [消息流接收、状态合并与增量传输](conversation-streaming.md)
 - [实施顺序与测试门禁](implement.md)
+- [历史窗口与 daemon 订阅日志方案](logging.md)
 - [调研、真实 Pi 观察与已执行证据](records.md)
 
 ## 当前事实与验收边界

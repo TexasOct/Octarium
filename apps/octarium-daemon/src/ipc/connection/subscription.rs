@@ -23,10 +23,10 @@ use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
     ids::{WireServiceId, WireSessionKey, WireTerminalAgentSnapshot, WireWorkspaceKey},
     lifecycle::{
-        WireResync, WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult,
-        WireSubscriptionEvent, WireSubscriptionEventBody, WireSubscriptionResource,
-        WireSubscriptionSnapshot, WireUnsubscribeRequest, WireUnsubscribed,
-        WireSubscriptionMode, WireMetadataSubscriptionSnapshot,
+        WireMetadataSubscriptionSnapshot, WireResync, WireSubscribeReply, WireSubscribeRequest,
+        WireSubscribeResult, WireSubscriptionEvent, WireSubscriptionEventBody,
+        WireSubscriptionMode, WireSubscriptionResource, WireSubscriptionSnapshot,
+        WireUnsubscribeRequest, WireUnsubscribed,
     },
 };
 
@@ -34,12 +34,19 @@ use super::{
     subscription_patch::{OBSERVER_TIMELINE_ITEMS, SubscriptionPatchState},
     writer::{CloseReason, RESULT_DELIVERY_TIMEOUT, Writer},
 };
-use crate::{backend::state::DaemonState, ipc::dispatch};
+use crate::{
+    backend::state::DaemonState,
+    ipc::dispatch,
+    logging::subscription::{ResyncReason, SubscriptionLog, SubscriptionMode, UpdateKind},
+};
 
 /// How long a subscription poller waits between empty polls.
 const SUBSCRIPTION_POLL: Duration = Duration::from_millis(15);
 /// Subscriptions one lane may hold before the daemon reports backpressure.
 const MAX_SUBSCRIPTIONS: usize = 16;
+
+#[cfg(test)]
+mod logging_tests;
 pub(super) struct SubscriptionHandle {
     pub(super) stop: Arc<AtomicBool>,
 }
@@ -110,75 +117,120 @@ pub(super) fn subscribe(
     let mut scoped_snapshot;
     let snapshot = if payload.mode == WireSubscriptionMode::Windowed {
         scoped_snapshot = subscribed.snapshot.clone();
-        scoped_snapshot.sessions.retain(|session| backend_event_requested(
-            &payload.resources, &BackendEvent::SessionChanged(session.clone())));
+        scoped_snapshot.sessions.retain(|session| {
+            backend_event_requested(
+                &payload.resources,
+                &BackendEvent::SessionChanged(session.clone()),
+            )
+        });
         &scoped_snapshot
-    } else { &subscribed.snapshot };
-    let (updates, result) = if payload.mode == WireSubscriptionMode::Metadata {
-        let sessions = snapshot.sessions.iter().filter(|session| {
-            backend_event_requested(&payload.resources, &BackendEvent::SessionChanged((*session).clone()))
-        }).map(|session| octarium_wire::session::WireSessionMetadata::from(session.as_ref())).collect();
-        (SubscriptionPatchState::metadata(snapshot.cursor.revision), WireSubscribeResult::MetadataSnapshot {
-            snapshot: Box::new(WireMetadataSubscriptionSnapshot {
-                subscription: payload.subscription,
-                workspace: payload.workspace.clone(),
-                service: WireServiceId::from(&snapshot.cursor.service),
-                revision: snapshot.cursor.revision,
-                sessions,
-            }),
-        })
     } else {
-    let updates = if payload.mode == WireSubscriptionMode::Windowed {
-        match SubscriptionPatchState::windowed(snapshot) {
-            Ok(state) => state,
+        &subscribed.snapshot
+    };
+    let (updates, result) = if payload.mode == WireSubscriptionMode::Metadata {
+        let sessions = snapshot
+            .sessions
+            .iter()
+            .filter(|session| {
+                backend_event_requested(
+                    &payload.resources,
+                    &BackendEvent::SessionChanged((*session).clone()),
+                )
+            })
+            .map(|session| octarium_wire::session::WireSessionMetadata::from(session.as_ref()))
+            .collect();
+        (
+            SubscriptionPatchState::metadata(snapshot.cursor.revision),
+            WireSubscribeResult::MetadataSnapshot {
+                snapshot: Box::new(WireMetadataSubscriptionSnapshot {
+                    subscription: payload.subscription,
+                    workspace: payload.workspace.clone(),
+                    service: WireServiceId::from(&snapshot.cursor.service),
+                    revision: snapshot.cursor.revision,
+                    sessions,
+                }),
+            },
+        )
+    } else {
+        let updates = if payload.mode == WireSubscriptionMode::Windowed {
+            match SubscriptionPatchState::windowed(snapshot) {
+                Ok(state) => state,
+                Err(error) => return writer.send_failed(id, error),
+            }
+        } else {
+            SubscriptionPatchState::new(snapshot)
+        };
+        let terminal_agents = match snapshot
+            .terminal_agents
+            .iter()
+            .map(|agent| WireTerminalAgentSnapshot::from_api(agent))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(agents) => agents,
             Err(error) => return writer.send_failed(id, error),
+        };
+        let snapshot = WireSubscriptionSnapshot {
+            subscription: payload.subscription,
+            workspace: payload.workspace.clone(),
+            service: WireServiceId::from(&snapshot.cursor.service),
+            revision: snapshot.cursor.revision,
+            registry: WireRegistrySnapshot::from(&snapshot.registry),
+            terminal_agents,
+            queue_recoveries: {
+                let mut encoded = Vec::with_capacity(snapshot.queue_recoveries.len());
+                for recovery in &snapshot.queue_recoveries {
+                    match octarium_wire::session::WireQueueRecoverySnapshot::try_from(recovery) {
+                        Ok(recovery) => encoded.push(recovery),
+                        Err(error) => return writer.send_failed(id, error),
+                    }
+                }
+                encoded
+            },
+            sessions: {
+                let mut encoded = Vec::with_capacity(snapshot.sessions.len());
+                for session in &snapshot.sessions {
+                    let encoded_session = if payload.mode == WireSubscriptionMode::Windowed {
+                        octarium_wire::session::WireSessionSnapshot::windowed(
+                            session,
+                            OBSERVER_TIMELINE_ITEMS,
+                        )
+                    } else {
+                        octarium_wire::session::WireSessionSnapshot::try_from(session.as_ref())
+                    };
+                    match encoded_session {
+                        Ok(session) => encoded.push(session),
+                        Err(error) => return writer.send_failed(id, error),
+                    }
+                }
+                encoded
+            },
+        };
+        (
+            updates,
+            WireSubscribeResult::Snapshot {
+                snapshot: Box::new(snapshot),
+            },
+        )
+    };
+    let mode = SubscriptionMode::from(payload.mode);
+    let revision = snapshot.cursor.revision;
+    let service = snapshot.cursor.service.clone();
+    // Report the sessions actually encoded in the reply, not every backend
+    // session the filters removed from a metadata or windowed snapshot.
+    let session_count = match &result {
+        WireSubscribeResult::MetadataSnapshot { snapshot } => snapshot.sessions.len(),
+        WireSubscribeResult::Snapshot { snapshot } => snapshot.sessions.len(),
+        WireSubscribeResult::Failed { .. } => {
+            unreachable!("subscribe only builds snapshot replies")
         }
-    } else { SubscriptionPatchState::new(snapshot) };
-    let terminal_agents = match snapshot
-        .terminal_agents
-        .iter()
-        .map(|agent| WireTerminalAgentSnapshot::from_api(agent))
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(agents) => agents,
-        Err(error) => return writer.send_failed(id, error),
     };
-    let snapshot = WireSubscriptionSnapshot {
-        subscription: payload.subscription,
-        workspace: payload.workspace.clone(),
-        service: WireServiceId::from(&snapshot.cursor.service),
-        revision: snapshot.cursor.revision,
-        registry: WireRegistrySnapshot::from(&snapshot.registry),
-        terminal_agents,
-        queue_recoveries: {
-            let mut encoded = Vec::with_capacity(snapshot.queue_recoveries.len());
-            for recovery in &snapshot.queue_recoveries {
-                match octarium_wire::session::WireQueueRecoverySnapshot::try_from(recovery) {
-                    Ok(recovery) => encoded.push(recovery),
-                    Err(error) => return writer.send_failed(id, error),
-                }
-            }
-            encoded
-        },
-        sessions: {
-            let mut encoded = Vec::with_capacity(snapshot.sessions.len());
-            for session in &snapshot.sessions {
-                let encoded_session = if payload.mode == WireSubscriptionMode::Windowed {
-                    octarium_wire::session::WireSessionSnapshot::windowed(
-                        session,
-                        OBSERVER_TIMELINE_ITEMS,
-                    )
-                } else { octarium_wire::session::WireSessionSnapshot::try_from(session.as_ref()) };
-                match encoded_session {
-                    Ok(session) => encoded.push(session),
-                    Err(error) => return writer.send_failed(id, error),
-                }
-            }
-            encoded
-        },
-    };
-    (updates, WireSubscribeResult::Snapshot { snapshot: Box::new(snapshot) })
-    };
+    let observer = SubscriptionLog::new(
+        crate::logging::logger().cloned(),
+        &service,
+        &workspace,
+        origin,
+        payload.subscription,
+    );
     // The wire DTO owns its data. Do not pin the original snapshot collection
     // throughout serialization or a slow client's chunk/queue waits.
     drop(subscribed.snapshot);
@@ -194,8 +246,10 @@ pub(super) fn subscribe(
             result,
         },
     ) {
+        observer.snapshot_failed();
         return;
     }
+    observer.opened(mode, revision, session_count);
     let stop = Arc::new(AtomicBool::new(false));
     subscriptions.lock_or_recover().insert(
         payload.subscription,
@@ -211,7 +265,7 @@ pub(super) fn subscribe(
             poll_subscription_updates(
                 subscription,
                 subscription_id,
-                payload.workspace.clone(),
+                observer,
                 stop,
                 poller_writer,
                 poller_limits,
@@ -258,7 +312,7 @@ pub(super) fn unsubscribe(
 pub(super) fn poll_subscription(
     subscription: octarium_api::Subscription<BackendEvent>,
     id: u64,
-    workspace: WireWorkspaceKey,
+    _workspace: WireWorkspaceKey,
     stop: Arc<AtomicBool>,
     writer: Writer,
     limits: Limits,
@@ -267,7 +321,7 @@ pub(super) fn poll_subscription(
     poll_subscription_updates(
         subscription,
         id,
-        workspace,
+        SubscriptionLog::disabled(),
         stop,
         writer,
         limits,
@@ -280,7 +334,7 @@ pub(super) fn poll_subscription(
 fn poll_subscription_updates(
     subscription: octarium_api::Subscription<BackendEvent>,
     id: u64,
-    _workspace: WireWorkspaceKey,
+    mut observer: SubscriptionLog,
     stop: Arc<AtomicBool>,
     writer: Writer,
     _limits: Limits,
@@ -303,11 +357,15 @@ fn poll_subscription_updates(
                 // the loss explicit. Keep retrying the barrier for the same
                 // bounded window as a result write before ending the poller.
                 let reason = format!("the subscription cannot be read: {error}");
-                if wait_for_resync(&writer, id, last_delivered, &reason, &stop)
-                    == ResyncDelivery::Failed
-                {
-                    writer.close(CloseReason::SubscriptionLoss);
-                }
+                resync_or_close(
+                    &writer,
+                    id,
+                    last_delivered,
+                    ResyncReason::PollFailed,
+                    &reason,
+                    &stop,
+                    &observer,
+                );
                 return;
             }
         };
@@ -323,9 +381,15 @@ fn poll_subscription_updates(
                 event.value = match updates.prepare(event.value) {
                     Ok(value) => value,
                     Err(_) => {
-                        if wait_for_resync(&writer, id, last_delivered, "reading window cannot be represented", &stop) == ResyncDelivery::Failed {
-                            writer.close(CloseReason::SubscriptionLoss);
-                        }
+                        resync_or_close(
+                            &writer,
+                            id,
+                            last_delivered,
+                            ResyncReason::WindowUnrepresentable,
+                            "reading window cannot be represented",
+                            &stop,
+                            &observer,
+                        );
                         return;
                     }
                 };
@@ -336,22 +400,22 @@ fn poll_subscription_updates(
                     Ok(body) => body,
                     Err(_) => {
                         // Never patch across an unrepresentable state.
-                        if wait_for_resync(
+                        resync_or_close(
                             &writer,
                             id,
                             last_delivered,
+                            ResyncReason::UpdateUnrepresentable,
                             "session update cannot be represented",
                             &stop,
-                        ) == ResyncDelivery::Failed
-                        {
-                            writer.close(CloseReason::SubscriptionLoss);
-                        }
+                            &observer,
+                        );
                         return;
                     }
                 };
                 if !event_requested(&resources, &body) {
                     continue;
                 }
+                let kind = UpdateKind::of(&body);
                 let wire = WireSubscriptionEvent {
                     subscription: id,
                     revision,
@@ -360,28 +424,31 @@ fn poll_subscription_updates(
                 if writer.send_event(wire) {
                     updates.commit(event.value, revision);
                     last_delivered = revision;
+                    observer.update_delivered(revision, kind);
                 } else {
                     // Never resume a delta stream across a dropped event.
-                    if wait_for_resync(
+                    resync_or_close(
                         &writer,
                         id,
                         last_delivered,
+                        ResyncReason::DeliveryLost,
                         "subscription delivery lost; caller must resnapshot",
                         &stop,
-                    ) == ResyncDelivery::Failed
-                    {
-                        writer.close(CloseReason::SubscriptionLoss);
-                    }
+                        &observer,
+                    );
                     return;
                 }
             }
             SubscriptionPoll::ResyncRequired { cursor } => {
-                let reason = "the daemon subscription lagged; caller must resnapshot";
-                if wait_for_resync(&writer, id, cursor.revision, reason, &stop)
-                    == ResyncDelivery::Failed
-                {
-                    writer.close(CloseReason::SubscriptionLoss);
-                }
+                resync_or_close(
+                    &writer,
+                    id,
+                    cursor.revision,
+                    ResyncReason::HubLagged,
+                    "the daemon subscription lagged; caller must resnapshot",
+                    &stop,
+                    &observer,
+                );
                 // Hub overflow is sticky: this subscription cannot deliver
                 // events again. One barrier hands recovery to the client's
                 // atomic resubscribe; dropping it releases the old listener.
@@ -474,6 +541,26 @@ pub(super) fn wait_for_resync(
     }
 }
 
+fn resync_or_close(
+    writer: &Writer,
+    id: u64,
+    revision: u64,
+    reason: ResyncReason,
+    wire_reason: &str,
+    stop: &AtomicBool,
+    observer: &SubscriptionLog,
+) {
+    observer.resync_requested(revision, reason);
+    match wait_for_resync(writer, id, revision, wire_reason, stop) {
+        ResyncDelivery::Delivered => observer.resync_delivered(revision, reason),
+        ResyncDelivery::Cancelled => observer.resync_cancelled(revision, reason),
+        ResyncDelivery::Failed => {
+            observer.resync_failed(revision, reason);
+            writer.close(CloseReason::SubscriptionLoss);
+        }
+    }
+}
+
 pub(super) fn event_requested(
     resources: &[WireSubscriptionResource],
     body: &WireSubscriptionEventBody,
@@ -490,7 +577,9 @@ pub(super) fn event_requested(
         }
         WireSubscriptionEventBody::SessionMetadataChanged { session } => {
             resources.iter().any(|resource| match resource {
-                WireSubscriptionResource::Workspace(workspace) => workspace == &session.key.workspace,
+                WireSubscriptionResource::Workspace(workspace) => {
+                    workspace == &session.key.workspace
+                }
                 WireSubscriptionResource::Session(key) => key == &session.key,
                 _ => false,
             })

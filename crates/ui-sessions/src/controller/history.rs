@@ -14,6 +14,7 @@ use octarium_api::{
     ServiceId, SessionHistoryPage, SessionKey, snapshots::SessionSnapshot,
 };
 use octarium_domain::session::history::SessionEntry;
+use octarium_logging::Logger;
 use octarium_ui_message::{
     navigation::{Navigation, NavigationIntent, NavigationView},
     rows::TranscriptRow,
@@ -21,8 +22,19 @@ use octarium_ui_message::{
     window::{AdmissionError, MAX_WINDOW_ENTRIES, checked_entries},
 };
 
+mod logging;
 #[cfg(test)]
 mod tests;
+
+/// Structural projection metadata used only to suppress duplicate diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProjectionSummary {
+    namespace: u64,
+    pages: u64,
+    entries: u64,
+    rows: u64,
+    join: HistoryJoin,
+}
 
 /// One saved-history lane. `next_older` is a service-issued continuation; it
 /// is never interpreted locally and never survives a service/incarnation swap.
@@ -52,6 +64,7 @@ struct PagedSession {
     /// the replacement namespace yet. Viewport intents in this window carry
     /// row ids from the discarded source and must not pin the new tail.
     jump_pending: bool,
+    summary: Option<ProjectionSummary>,
 }
 
 impl PagedSession {
@@ -75,6 +88,7 @@ impl PagedSession {
             navigation: NavigationView::default(),
             navigation_sequence: 0,
             jump_pending: false,
+            summary: None,
         }
     }
 
@@ -145,9 +159,15 @@ pub(super) struct HistoryPager {
     sessions: HashMap<SessionKey, PagedSession>,
     transcripts: Transcripts,
     next_identity: u64,
+    logger: Option<Logger>,
 }
 
 impl HistoryPager {
+    pub(super) fn with_logger(mut self, logger: Option<Logger>) -> Self {
+        self.logger = logger;
+        self
+    }
+
     /// Admit one older-page request for `key`. The first call opens the frozen
     /// tail; later calls continue from the service-issued cursor. A repeated
     /// call while the request is in flight is a no-op, not a second query.
@@ -159,9 +179,22 @@ impl HistoryPager {
         incarnation: Option<u64>,
     ) -> Result<(), BackendError> {
         let incarnation = incarnation.unwrap_or_default();
-        if self.sessions.get(key).is_some_and(|session| {
-            session.service != *service || session.incarnation != incarnation
-        }) {
+        if let Some(previous) = self.sessions.get(key)
+            && (previous.service != *service || previous.incarnation != incarnation)
+        {
+            let reason = if previous.service != *service {
+                "service"
+            } else {
+                "incarnation"
+            };
+            logging::lane_replaced(
+                self.logger.as_ref(),
+                &previous.service,
+                key,
+                reason,
+                previous.incarnation,
+                previous.identity,
+            );
             self.transcripts.remove(key);
             self.sessions.remove(key);
         }
@@ -172,6 +205,7 @@ impl HistoryPager {
                 key.clone(),
                 PagedSession::new(key.clone(), service.clone(), incarnation, identity),
             );
+            logging::lane_opened(self.logger.as_ref(), service, key, incarnation, identity);
         }
         let session = self
             .sessions
@@ -184,6 +218,10 @@ impl HistoryPager {
             return Ok(());
         }
         let before = session.next_older.clone();
+        let direction = if session.pages == 0 { "tail" } else { "older" };
+        let pages = session.pages;
+        let entries = session.entries.len() as u64;
+        let revision = session.revision;
         match backend.query(Query::SessionHistoryPage {
             session: key.clone(),
             before,
@@ -193,10 +231,28 @@ impl HistoryPager {
                 session.request = Some(request);
                 session.loading = true;
                 session.error = None;
+                logging::page_requested(
+                    self.logger.as_ref(),
+                    &session.service,
+                    &session.key,
+                    session.incarnation,
+                    direction,
+                    pages,
+                    entries,
+                    revision,
+                );
                 Ok(())
             }
             Err(error) => {
                 session.error = Some(error.clone());
+                logging::page_failed(
+                    self.logger.as_ref(),
+                    &session.service,
+                    &session.key,
+                    session.incarnation,
+                    "request",
+                    Some(error.code),
+                );
                 Err(error)
             }
         }
@@ -228,32 +284,75 @@ impl HistoryPager {
         };
         session.request = None;
         session.loading = false;
-        let changed = match polled {
+        match polled {
             Ok(QueryResult::SessionHistoryPage(page)) => {
+                let received = page.entries.len() as u64;
+                let source_bytes = page.source_bytes;
+                let scanned_bytes = page.scanned_bytes;
+                let has_older = page.next_older.is_some();
                 match session.apply_page((*page).clone()) {
                     Ok(()) => {
                         session.error = None;
+                        logging::page_installed(
+                            self.logger.as_ref(),
+                            &session.service,
+                            &session.key,
+                            session.incarnation,
+                            logging::PageInstall {
+                                received,
+                                retained: session.entries.len() as u64,
+                                source_bytes,
+                                scanned_bytes,
+                                pages: session.pages,
+                                revision: session.revision,
+                                has_older,
+                            },
+                        );
                         true
                     }
                     Err(error) => {
+                        logging::page_failed(
+                            self.logger.as_ref(),
+                            &session.service,
+                            &session.key,
+                            session.incarnation,
+                            "adopt",
+                            Some(error.code),
+                        );
                         session.error = Some(error);
                         true
                     }
                 }
             }
             Ok(_) => {
-                session.error = Some(BackendError::new(
+                let error = BackendError::new(
                     ErrorCode::ReadFailed,
                     "history query returned an unexpected result",
-                ));
-                true
-            }
-            Err(error) => {
+                );
+                logging::page_failed(
+                    self.logger.as_ref(),
+                    &session.service,
+                    &session.key,
+                    session.incarnation,
+                    "unexpected_result",
+                    Some(error.code),
+                );
                 session.error = Some(error);
                 true
             }
-        };
-        changed
+            Err(error) => {
+                logging::page_failed(
+                    self.logger.as_ref(),
+                    &session.service,
+                    &session.key,
+                    session.incarnation,
+                    "poll",
+                    Some(error.code),
+                );
+                session.error = Some(error);
+                true
+            }
+        }
     }
 
     /// Presentation locale is a rendering input, not a reader generation.
@@ -300,6 +399,9 @@ impl HistoryPager {
             Navigation::JumpLatest => {
                 // Far navigation discards the paged prefix; the next tail
                 // request reopens the frozen window at the live boundary.
+                let previous_namespace = session.namespace;
+                let previous_pages = session.pages;
+                let previous_entries = session.entries.len() as u64;
                 session.request = None;
                 session.loading = false;
                 session.error = None;
@@ -316,11 +418,32 @@ impl HistoryPager {
                     latest_revision: intent.sequence,
                 };
                 self.transcripts.release_history(key);
+                logging::jump_latest(
+                    self.logger.as_ref(),
+                    &session.service,
+                    &session.key,
+                    session.incarnation,
+                    intent.sequence,
+                    previous_namespace,
+                    previous_pages,
+                    previous_entries,
+                );
             }
             Navigation::Follow(following) => {
+                let changed = session.navigation.following != following;
                 session.navigation.following = following;
                 if following {
                     session.navigation.anchor = None;
+                }
+                if changed {
+                    logging::follow_changed(
+                        self.logger.as_ref(),
+                        &session.service,
+                        &session.key,
+                        session.incarnation,
+                        following,
+                        intent.sequence,
+                    );
                 }
             }
             Navigation::Viewport { anchor, visible } => {
@@ -387,27 +510,27 @@ impl HistoryPager {
         service: &ServiceId,
         snapshot: &SessionSnapshot,
     ) -> Option<(Arc<Vec<TranscriptRow>>, u64)> {
-        if !self.sessions.contains_key(key) {
+        let created = !self.sessions.contains_key(key);
+        let incarnation = snapshot
+            .opening
+            .as_ref()
+            .map(|opening| opening.incarnation)
+            .unwrap_or_default();
+        if created {
             let identity = self.next_identity;
             self.next_identity = self.next_identity.checked_add(1)?;
             self.sessions.insert(
                 key.clone(),
-                PagedSession::new(
-                    key.clone(),
-                    service.clone(),
-                    snapshot
-                        .opening
-                        .as_ref()
-                        .map(|opening| opening.incarnation)
-                        .unwrap_or_default(),
-                    identity,
-                ),
+                PagedSession::new(key.clone(), service.clone(), incarnation, identity),
             );
+            logging::lane_opened(self.logger.as_ref(), service, key, incarnation, identity);
         }
         let session = self.sessions.get_mut(key)?;
         if session.service != *service {
             return None;
         }
+        let previous_summary = session.summary;
+        let previous_join = session.join;
         let (rows, join) = self.transcripts.project_message_window(
             service,
             snapshot,
@@ -427,6 +550,34 @@ impl HistoryPager {
         }
         session.namespace = namespace;
         session.jump_pending = false;
+        let summary = ProjectionSummary {
+            namespace,
+            pages: session.pages,
+            entries: session.entries.len() as u64,
+            rows: rows.len() as u64,
+            join,
+        };
+        if join != previous_join && logging::join_is_degraded(join) {
+            logging::join_degraded(
+                self.logger.as_ref(),
+                &session.service,
+                &session.key,
+                session.incarnation,
+                join,
+            );
+        }
+        if previous_summary != Some(summary) {
+            logging::projected(
+                self.logger.as_ref(),
+                &session.service,
+                &session.key,
+                session.incarnation,
+                summary,
+                snapshot.transcript.sources,
+                snapshot.transcript.stream,
+            );
+        }
+        session.summary = Some(summary);
         Some((rows, namespace))
     }
 }

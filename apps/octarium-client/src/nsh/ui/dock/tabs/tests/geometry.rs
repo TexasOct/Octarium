@@ -255,7 +255,8 @@ fn long_production_tab_has_one_tail_ellipsized_line_and_full_accessible_names() 
     let tab = core.measure(tab_id.unwrap()).unwrap();
     let close_id = close_id.unwrap();
     let close = core.measure(close_id).unwrap();
-    let composite = core.measure(parents[&close_id]).unwrap();
+    // close -> absolute overlay -> tab row (the row owns TAB_MAX and the surface)
+    let composite = core.measure(parents[&parents[&close_id]]).unwrap();
     assert!(
         title.page.x.0 >= tab.page.x.0 - 0.5,
         "long title starts outside its native tab button: title={title:?}, tab={tab:?}"
@@ -271,8 +272,8 @@ fn long_production_tab_has_one_tail_ellipsized_line_and_full_accessible_names() 
     assert!(close.frame.size.width.0 >= dimension::TAB_CLOSE_TARGET - 0.5);
     assert!((tab.page.x.0 - composite.page.x.0).abs() <= 0.5);
     assert!(
-        (close.page.x.0 - tab.page.x.0 - tab.frame.size.width.0).abs() <= 0.5,
-        "sibling close must not accumulate a second inter-button gap"
+        close.page.x.0 + close.frame.size.width.0 <= tab.page.x.0 + tab.frame.size.width.0 + 0.5,
+        "close overlays the tab instead of extending the composite"
     );
     assert!(
         (composite.page.x.0 + composite.frame.size.width.0

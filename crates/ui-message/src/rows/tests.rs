@@ -423,6 +423,64 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
 }
 
 #[test]
+fn informational_tone_follows_severity_and_stays_out_of_activity_visual() {
+    use octarium_ui_theme::design::FeedbackLevel;
+
+    use crate::domain::{DiagnosticOrigin, session::message::ExtensionNotificationLevel as Level};
+    for (kind, tone) in [
+        (InformationKind::Notice(Level::Info), FeedbackLevel::Info),
+        (
+            InformationKind::Notice(Level::Warning),
+            FeedbackLevel::Warning,
+        ),
+        (
+            InformationKind::Notice(Level::Unknown("custom".into())),
+            FeedbackLevel::Warning,
+        ),
+        (InformationKind::Notice(Level::Error), FeedbackLevel::Error),
+        (
+            InformationKind::Diagnostic(DiagnosticOrigin::Unspecified),
+            FeedbackLevel::Error,
+        ),
+        (InformationKind::MessageError, FeedbackLevel::Error),
+        (InformationKind::Tool, FeedbackLevel::Info),
+    ] {
+        let original = DisplayRow {
+            sent_at: None,
+            key: DisplayKey(1),
+            sources: Vec::new(),
+            body: DisplayBody::Information(InformationModel {
+                kind: kind.clone(),
+                label: Some("notice".into()),
+                summary: Default::default(),
+                sections: Vec::new(),
+                expandable: false,
+                error: false,
+                state: None,
+                timing: None,
+                execution_duration: None,
+            }),
+        };
+        let native = native_row(
+            1,
+            &original,
+            &SessionLocale::new(SupportedLocale::EnUs),
+            None,
+        );
+        let expected = if matches!(kind, InformationKind::Tool) {
+            None
+        } else {
+            Some(tone)
+        };
+        assert_eq!(native.alert, expected, "{kind:?}");
+        if expected.is_some() {
+            assert_eq!(native.activity_visual, ActivityVisual::Other, "{kind:?}");
+            assert!(native.disclosure, "notices and failures fold by kind");
+        }
+    }
+}
+
+#[test]
 fn prose_boundary_keeps_earlier_work_failure_and_running_state() {
     for state in [ActivityState::Failed, ActivityState::Running] {
         let operation = DisplayRow {

@@ -145,6 +145,7 @@ fn standard_message(
                         )))
         })
     });
+    let alert = computed(move || row.with(|row| row.alert));
     let child_grouped = computed(move || grouped.get() || row.with(|row| row.group));
     let sections = each(
         move || {
@@ -225,6 +226,24 @@ fn standard_message(
                     .gap(px(0.0))
             },
         )
+        // A folded notice or failure keeps a visible frame in its own tone.
+        // The header icon carries the same tone, so severity survives collapse.
+        .style_when(
+            move || alert.get().is_some(),
+            |s| {
+                s.modern_inset()
+                    .rounded(px(style::shape::CODE))
+                    .border(px(dimension::BORDER))
+                    .border_color(move || {
+                        style::color(
+                            alert
+                                .get()
+                                .map_or(ColorRole::SoftBorder, |level| level.color()),
+                        )
+                    })
+                    .gap(px(space::XS))
+            },
+        )
         .child(
             view()
                 .flex_row()
@@ -249,8 +268,11 @@ fn standard_message(
                 )),
         )
         // Hide, don't dispose: independently opened child rows keep their owners.
-        .child(
-            view()
+        // Only an aggregated group is a window. A single row's body (tool
+        // output, notice, reply) flows with the transcript; turning prose into
+        // a nested scroll area would trap reading inside the message.
+        .child({
+            let body = view()
                 .flex_col()
                 .min_w(px(0.0))
                 .w_full()
@@ -261,21 +283,7 @@ fn standard_message(
                         s.modern_type(typography::TOOL_COMMAND)
                             .gap(px(0.0))
                             .bg(style::color(ColorRole::Pane))
-                            .rounded_b(px(style::shape::CODE))
-                            .border_t(px(dimension::BORDER))
-                            .border_color(style::color(ColorRole::SoftBorder))
                     },
-                )
-                .style_when(move || disclosable.get() && !open.get(), |s| s.hidden())
-                .style_when(
-                    move || {
-                        compact.get()
-                            && row.with(|row| {
-                                !row.sections.iter().any(has_section_content)
-                                    && row.summary.is_empty()
-                            })
-                    },
-                    |s| s.hidden(),
                 )
                 .child(
                     text(move || row.with(|row| row.summary.clone()))
@@ -341,8 +349,47 @@ fn standard_message(
                                 )
                             },
                         )),
-                ),
-        )
+                );
+            let empty = move || {
+                compact.get()
+                    && row.with(|row| {
+                        !row.sections.iter().any(has_section_content) && row.summary.is_empty()
+                    })
+            };
+            if row.with(|row| row.group) {
+                scroll()
+                    .scrollbar(true)
+                    .w_full()
+                    .min_w(px(0.0))
+                    .max_h(px(dimension::TOOL_GROUP_MAX))
+                    .style_when(
+                        move || compact.get(),
+                        |s| {
+                            s.bg(style::color(ColorRole::Pane))
+                                .rounded_b(px(style::shape::CODE))
+                                .border_t(px(dimension::BORDER))
+                                .border_color(style::color(ColorRole::SoftBorder))
+                        },
+                    )
+                    .style_when(move || disclosable.get() && !open.get(), |s| s.hidden())
+                    .style_when(empty, |s| s.hidden())
+                    .child(body)
+                    .into_element()
+            } else {
+                body.style_when(
+                    move || compact.get(),
+                    |s| {
+                        s.bg(style::color(ColorRole::Pane))
+                            .rounded_b(px(style::shape::CODE))
+                            .border_t(px(dimension::BORDER))
+                            .border_color(style::color(ColorRole::SoftBorder))
+                    },
+                )
+                .style_when(move || disclosable.get() && !open.get(), |s| s.hidden())
+                .style_when(empty, |s| s.hidden())
+                .into_element()
+            }
+        })
         .child(reply::copy_action(
             row,
             current,

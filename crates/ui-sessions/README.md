@@ -14,7 +14,8 @@ model the worker publishes and views read). Production dependencies are `octariu
 reverse edge is forbidden), `octarium-ui-message` (transcript rows in
 `SessionRow`), `octarium-ui-text` (shared bounded image admission/resident
 leases and native preview, with no reverse Sessions edge), `octarium-sync`
-(neutral lock recovery), `nsh-core` (`SharedString` in the editor protocol),
+(neutral lock recovery), `octarium-logging` (optional injected owner-local
+history diagnostics; logging never links back to UI), `nsh-core` (`SharedString` in the editor protocol),
 `serde` and `serde_json` (protocol values and UTF-8 file framing). Attachment
 acquisition also uses `base64` for original image payload/clipboard encoding and
 `image` with default features off and only PNG support requested, used here to
@@ -202,6 +203,14 @@ whose source `view` changed resets the prefix and requires a fresh tail.
 Follow and JumpLatest by the published namespace and monotonic sequence; NSH
 publishes these rows as `SessionRow.transcript` and forwards navigation here,
 with no client `SessionMessageManager` left.
+
+History paging accepts an optional injected `octarium-logging` `Logger` and
+emits nothing when it is absent. Events carry bounded static metadata only:
+INFO lane open/replacement and JumpLatest; DEBUG page request/install,
+structural projection and Follow changes; WARN page failures and newly degraded
+joins. Message bodies, payloads, cursors, views, native IDs and error strings
+never enter fields, and a stream-only revision change does not emit a new
+projection event.
 
 Rename, extension replies, input-mode policy and child steering are still not
 mounted. Dock close and logical restore have their current owners in the NSH

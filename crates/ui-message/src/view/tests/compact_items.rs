@@ -135,6 +135,7 @@ struct Mounted {
     selectable: HashSet<NodeId>,
     retired: HashSet<NodeId>,
     scrolls: HashSet<NodeId>,
+    vertical_scrolls: HashSet<NodeId>,
     copy_nodes: HashSet<NodeId>,
     stroke_colors: HashMap<NodeId, nsh_core::Color>,
 }
@@ -175,6 +176,13 @@ impl Mounted {
                         ..
                     } => {
                         self.scrolls.insert(id);
+                    }
+                    MountItem::ScrollConfig {
+                        id,
+                        horizontal: false,
+                        ..
+                    } => {
+                        self.vertical_scrolls.insert(id);
                     }
                     MountItem::Canvas { id, drawing } => {
                         for op in &drawing.ops {
@@ -815,7 +823,7 @@ fn divider_count(m: &Mounted, surface: NodeId) -> usize {
 }
 
 #[test]
-fn typed_information_is_compact_without_new_disclosure_and_keeps_sections_and_copy() {
+fn typed_information_folds_by_kind_and_keeps_sections_and_copy() {
     for variant in 0..=8 {
         for child in [false, true] {
             for (width, dark) in [(320.0, false), (760.0, false), (320.0, true), (760.0, true)] {
@@ -842,8 +850,8 @@ fn typed_information_is_compact_without_new_disclosure_and_keeps_sections_and_co
                 };
                 assert_eq!(
                     expected.disclosure,
-                    matches!(variant, 5..=7),
-                    "no new auto-fold on Notice/Diagnostic"
+                    matches!(variant, 0..=7),
+                    "notices, diagnostics and failures fold by kind"
                 );
                 for span in &m.texts[&detail].spans {
                     assert_eq!(
@@ -1057,17 +1065,27 @@ fn compact_information_empty_and_source_only_have_no_phantom_blocks_or_actions()
     }
 }
 
+#[derive(Clone, PartialEq, Props)]
+struct CanonicalNoticeProps {
+    /// 0 Info, 1 Warning, 2 Error: Props cannot carry a domain enum directly.
+    level: u32,
+}
 #[component]
-fn CanonicalNotice() -> impl IntoElement {
+fn CanonicalNotice(props: CanonicalNoticeProps, _: Scope<NoEvent>) -> impl IntoElement {
     use crate::{
         domain::{ConversationPhase, TimelineItem, session::message::ExtensionNotificationLevel},
         presentation::Presentation,
         transcript_input::{TranscriptRead, TranscriptRevision},
     };
     nsh_core::element::set_tokens(style::tokens());
+    let level = match props.level {
+        1 => ExtensionNotificationLevel::Warning,
+        2 => ExtensionNotificationLevel::Error,
+        _ => ExtensionNotificationLevel::Info,
+    };
     let timeline = [TimelineItem::Notification {
         message: raw_output(),
-        level: ExtensionNotificationLevel::Info,
+        level,
     }];
     let activities = std::collections::BTreeMap::new();
     let mut p = Presentation::default();
@@ -1113,34 +1131,59 @@ fn CanonicalNotice() -> impl IntoElement {
     ))
 }
 #[test]
-fn canonical_info_notice_stays_visible_compact_and_copies_full_original_without_execution_disclosure()
- {
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(320.0), Points(3000.0)),
-    );
-    core.set_components(nsh_base::registry());
-    core.set_content_culling(false);
-    core.set_appearance(nsh_core::platform::Appearance::Light);
-    let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
-    core.set_clipboard(Some(clipboard.clone()));
-    core.mount_root(&Root::new::<CanonicalNotice>(|| ()));
-    let mut m = Mounted::default();
-    m.collect(&mut core);
-    let payload = assert_type(&m, "unbroken_output_", typography::TOOL_COMMAND);
-    assert!(
-        m.frames[&payload].size.height.0 > 0.0,
-        "canonical notice must stay visible"
-    );
-    assert!(
-        m.expanded
+fn canonical_info_notice_folds_by_tone_and_copies_full_original() {
+    for (level, tone, title) in [
+        (0, ColorRole::Accent, "Info"),
+        (1, ColorRole::Warning, "Warning"),
+        (2, ColorRole::Danger, "Error"),
+    ] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(320.0), Points(3000.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.set_content_culling(false);
+        core.set_appearance(nsh_core::platform::Appearance::Light);
+        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+        core.set_clipboard(Some(clipboard.clone()));
+        core.mount_root(&Root::new::<CanonicalNotice>(move || {
+            CanonicalNoticeProps { level }
+        }));
+        let mut m = Mounted::default();
+        m.collect(&mut core);
+        let header = m.header(title);
+        press(&mut core, &mut m, header);
+        let payload = assert_type(&m, "unbroken_output_", typography::TOOL_COMMAND);
+        assert!(
+            m.frames[&payload].size.height.0 > 0.0,
+            "opening the notice reveals its full text"
+        );
+        let surface = *m
+            .styles
             .iter()
-            .all(|(id, value)| value.is_none() || m.frames[id].size.width.0 == 0.0),
-        "Notice never acquires execution disclosure"
-    );
-    let copy = *m.copy_nodes.iter().next().unwrap();
-    press(&mut core, &mut m, copy);
-    assert_eq!(clipboard.text().as_deref(), Some(raw_output().as_str()));
+            .find(|(id, s)| {
+                m.within(payload, **id)
+                    && s.background_color == color(ColorRole::Inset, false)
+                    && s.borders
+                        .uniform()
+                        .is_some_and(|(w, _)| w.0 == dimension::BORDER)
+            })
+            .unwrap()
+            .0;
+        let (_, border) = m.styles[&surface].borders.uniform().unwrap();
+        assert_eq!(
+            border,
+            color(tone, false),
+            "folded notice keeps its tone in the outer frame"
+        );
+        assert!(
+            m.labels.keys().all(|label| !label.contains("operation")),
+            "notice is not an execution group"
+        );
+        let copy = *m.copy_nodes.iter().next().unwrap();
+        press(&mut core, &mut m, copy);
+        assert_eq!(clipboard.text().as_deref(), Some(raw_output().as_str()));
+    }
 }
 
 fn ordinary_role_source(custom: bool) -> String {

@@ -139,6 +139,13 @@ credentials or protocol payloads. Normal connects/disconnects stay at DEBUG;
 refused, failed and startup-stage events are WARN/ERROR so the daily profile
 retains them.
 
+Subscriptions use a separate bounded static inventory under
+`octarium::daemon::subscription`: INFO reports opened snapshots and resync
+barriers handed to the writer, DEBUG reports sampled committed updates and
+cancelled resyncs, WARN covers snapshot delivery failures and requested
+recovery, and ERROR is reserved for a failed barrier. These records never
+include event bodies, paths, raw errors, cursors or payloads.
+
 Unless `OCTARIUM_LOG_DIR` is set, the daemon writes under
 `$HOME/.octarium/logs` (the `octarium-paths` `logs/` directory) rather than the
 platform log root, matching the application lifecycle contract. A logging start

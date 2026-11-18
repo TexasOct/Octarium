@@ -103,7 +103,7 @@ fn coalesced_backgrounds_match_original_bitmap_at_scales_and_dirty_clips() {
         let inset = 12.0 * scale + if geometry == 1 { 0.25 } else { 0.0 };
         NSBezierPath::clipRect(NSRect::new(
             NSPoint::new(inset, inset),
-            NSSize::new(4.0 * width, 2.0 * height),
+            NSSize::new(4.0 * width, f64::from(frame.rows) * height),
         ));
         if partial {
             NSBezierPath::clipRect(NSRect::new(
@@ -122,8 +122,25 @@ fn coalesced_backgrounds_match_original_bitmap_at_scales_and_dirty_clips() {
             ));
         };
         if coalesced {
-            for run in paint::backgrounds(frame, theme, paint::aligned(inset, inset, width, height))
-            {
+            let rows = if partial {
+                paint::Rows::new(inset + height / 2.0, 1.5 * height, inset, height)
+            } else {
+                paint::Rows::all()
+            };
+            if partial {
+                assert!(
+                    frame
+                        .cells
+                        .iter()
+                        .any(|cell| !rows.contains(cell.line, frame.offset))
+                );
+            }
+            for run in paint::backgrounds(
+                frame,
+                theme,
+                paint::aligned(inset, inset, width, height),
+                rows,
+            ) {
                 fill(
                     run.line,
                     run.column,
@@ -181,7 +198,7 @@ fn coalesced_backgrounds_match_original_bitmap_at_scales_and_dirty_clips() {
             mount: 1,
             sequence: 1,
             generation: 1,
-            rows: 2,
+            rows: 4,
             columns: 4,
             offset: 0,
             mode: 0,
@@ -190,7 +207,7 @@ fn coalesced_backgrounds_match_original_bitmap_at_scales_and_dirty_clips() {
                 column: 0,
                 shape: Shape::Hidden,
             },
-            cells: (0..2)
+            cells: (0..4)
                 .flat_map(|line| {
                     (0..4).map(move |column| Cell {
                         line,
@@ -281,6 +298,93 @@ fn draw_local_native_attributes_match_uncached_colors_and_fonts() {
                     assert_eq!(Retained::as_ptr(resources.attributes(rgb, &font)), first);
                 }
                 assert!(resources.color(rgb).isEqual(Some(&adaptive(rgb))));
+            }
+        }
+    });
+}
+
+/// Blank glyph elision against the old NSString draw, without any live window.
+#[test]
+fn blank_glyph_skip_matches_appkit_bitmap_with_decorations_and_cursor_fill() {
+    use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace};
+
+    fn raster(
+        text: &str,
+        skip: bool,
+        size: f64,
+        scale: f64,
+        fractional: bool,
+        flags: Flags,
+    ) -> Vec<u8> {
+        let bitmap = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(), std::ptr::null_mut(), 96, 96, 8, 4, true, false,
+                NSDeviceRGBColorSpace, 0, 0,
+            )
+        }.unwrap();
+        let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap).unwrap();
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&context));
+        adaptive([19, 37, 61]).setFill();
+        NSBezierPath::fillRect(NSRect::new(NSPoint::ZERO, NSSize::new(96.0, 96.0)));
+        let origin = 12.0 * scale + if fractional { 0.25 } else { 0.0 };
+        let point = NSPoint::new(origin, origin);
+        let (width, height) = (size * scale, size * 2.0 * scale);
+        // Cursor/selection/background coverage precedes the glyph path.
+        adaptive([80, 120, 160]).setFill();
+        NSBezierPath::fillRect(NSRect::new(point, NSSize::new(width, height)));
+        if !skip || paint::glyph(text) {
+            let font = NSFont::monospacedSystemFontOfSize_weight(size * scale, 0.0);
+            let mut resources = PaintResources::default();
+            let attributes = resources.attributes([230, 220, 210], &font);
+            NSGraphicsContext::saveGraphicsState_class();
+            NSBezierPath::clipRect(NSRect::new(point, NSSize::new(width, height)));
+            unsafe {
+                let _: () = msg_send![&*NSString::from_str(text), drawAtPoint: point, withAttributes: &**attributes];
+            }
+            NSGraphicsContext::restoreGraphicsState_class();
+        }
+        // Kept independent of glyph eligibility, as in production.
+        adaptive([240, 80, 60]).setFill();
+        if flags.intersects(Flags::ALL_UNDERLINES) {
+            NSBezierPath::fillRect(NSRect::new(
+                NSPoint::new(origin, origin + height - 1.0),
+                NSSize::new(width, 1.0),
+            ));
+        }
+        if flags.contains(Flags::STRIKEOUT) {
+            NSBezierPath::fillRect(NSRect::new(
+                NSPoint::new(origin, origin + height / 2.0),
+                NSSize::new(width, 1.0),
+            ));
+        }
+        context.flushGraphics();
+        NSGraphicsContext::restoreGraphicsState_class();
+        unsafe {
+            std::slice::from_raw_parts(bitmap.bitmapData(), bitmap.bytesPerRow() as usize * 96)
+        }
+        .to_vec()
+    }
+
+    objc2::rc::autoreleasepool(|_| {
+        for text in ["", " ", " \u{301}", "界", "😀"] {
+            for size in [10.0, 14.0] {
+                for scale in [1.0, 1.25, 2.0] {
+                    for fractional in [false, true] {
+                        for flags in [
+                            Flags::empty(),
+                            Flags::UNDERLINE,
+                            Flags::STRIKEOUT,
+                            Flags::UNDERLINE | Flags::STRIKEOUT,
+                        ] {
+                            assert_eq!(
+                                raster(text, false, size, scale, fractional, flags),
+                                raster(text, true, size, scale, fractional, flags),
+                                "text={text:?} size={size} scale={scale} fractional={fractional} flags={flags:?}"
+                            );
+                        }
+                    }
+                }
             }
         }
     });
