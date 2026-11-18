@@ -200,7 +200,20 @@ pub fn action() -> View {
 
 /// A full-width control row (navigation rows, settings entries).
 pub fn row() -> View {
-    control_feedback(view())
+    control_feedback(row_frame())
+}
+
+/// A selector's menu trigger: the row's frame and feedback, but its ring shows
+/// only for the keyboard. A press focuses the trigger so the popup can hand the
+/// focus back when it closes; that pointer focus must not read as a selection
+/// border on a chip that only opens a list.
+pub fn menu_trigger() -> View {
+    feedback(row_frame()).focus_visible(focus_ring)
+}
+
+/// The row's geometry and type, without its feedback states.
+fn row_frame() -> View {
+    view()
         .flex_row()
         .items_center()
         .w_full()
@@ -591,13 +604,18 @@ pub fn empty_state(name: &str, title: &str, detail: &str) -> View {
 /// Preserve the legacy `View` signatures while completing their state skins.
 /// Native press/disabled semantics remain with the caller's control root.
 fn control_feedback(base: View) -> View {
+    feedback(base).focus(focus_ring)
+}
+
+/// The shared pointer and disabled states, without a focus treatment: the
+/// caller decides whether the focus ring follows the keyboard only.
+fn feedback(base: View) -> View {
     base.hover(|style| {
         style
             .bg(color(ColorRole::Hover))
             .text_color(color(ColorRole::Text))
     })
     .active(|style| style.bg(color(ColorRole::Raised)))
-    .focus(focus_ring)
     .selected(|style| {
         style
             .bg(color(ColorRole::Raised))

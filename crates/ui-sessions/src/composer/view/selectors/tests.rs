@@ -33,7 +33,7 @@ fn GeometryFixture() -> impl IntoElement {
 }
 #[component]
 fn ModelGeometryFixture() -> impl IntoElement {
-    view().w(px(dimension::COMPOSER_POPUP_MAX)).child(
+    view().w(px(dimension::COMPOSER_PICKER_POPUP)).child(
         picker_row(true)
             .role(Some(AccessibilityRole::MenuItemRadio))
             .checked(Some(true))
@@ -62,7 +62,7 @@ fn ModelGeometryFixture() -> impl IntoElement {
 fn two_line_model_uses_bounded_content_not_a_stacked_indicator() {
     let mut core = Core::new(
         ApproxTextEngine,
-        nsh_core::Size::new(Points(dimension::COMPOSER_POPUP_MAX), Points(500.0)),
+        nsh_core::Size::new(Points(dimension::COMPOSER_PICKER_POPUP), Points(500.0)),
     );
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<ModelGeometryFixture>(|| ()));
@@ -91,29 +91,52 @@ fn two_line_model_uses_bounded_content_not_a_stacked_indicator() {
     assert!(content.origin.y.0 < 12.0);
 }
 
+#[test]
+fn picker_rows_grow_with_the_window_and_stop_at_the_popup_cap() {
+    let inset = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
+    let cap = dimension::COMPOSER_POPUP_MAX_HEIGHT - inset;
+    let short = 300.0 * dimension::COMPOSER_POPUP_HEIGHT_FRACTION - inset;
+    assert!(
+        (picker_list_max_height(300.0) - short).abs() < 0.01,
+        "a short window takes its fraction, not the cap: {}",
+        picker_list_max_height(300.0)
+    );
+    assert!(
+        (picker_list_max_height(2000.0) - cap).abs() < 0.01,
+        "a tall window stops at the popup cap: {}",
+        picker_list_max_height(2000.0)
+    );
+    assert!(
+        picker_list_max_height(2000.0) > picker_list_max_height(300.0),
+        "the row area grows with the window"
+    );
+    assert_eq!(picker_list_max_height(10.0), 0.0);
+}
+
 #[component]
 fn KeyboardMenuFixture() -> impl IntoElement {
     let count = CHOICE_COUNT.get();
     let chosen = signal(None::<usize>);
-    let content_height = signal(None::<f32>);
+    // Mirrors the Agent branch of the production selector: a bounded list whose
+    // rows sit in their own scroll region inside Menu's popup.
     view()
         .child(
-            picker_menu(|| false, content_height)
+            picker_menu(|| false)
                 .trigger(
-                    style::row()
+                    style::menu_trigger()
                         .label("open keyboard choices")
                         .child(text("Models")),
                 )
-                .child(
-                    picker_list(content_height).child(view().flex_col().children((0..count).map(
-                        |i| {
+                .child(picker_list(true).child(
+                    scrolling_rows(view().flex_col().w_full().min_w(px(0.0)).children(
+                        (0..count).map(|i| {
                             picker_row(false)
                                 .accessibility_label(format!("keyboard choice {i}"))
                                 .on_select(move || chosen.set(Some(i)))
                                 .child(text(format!("Advertised model {i}")))
-                        },
-                    ))),
-                ),
+                        }),
+                    )),
+                )),
         )
         .child(text(move || format!("chosen:{:?}", chosen.get())))
 }
@@ -317,13 +340,16 @@ fn a_single_choice_fits_its_natural_menu_viewport_without_overflow() {
     );
     app.settle();
     app.key("down");
-    assert_eq!(app.scrolls.len(), 1, "Menu owns the sole viewport");
+    assert!(
+        !app.scrolls.is_empty(),
+        "menu rows live in a scroll viewport"
+    );
     let item = app.labels["keyboard choice 0"];
     assert_eq!(app.focused, Some(item));
     let row = app.core.measure(item).expect("single choice layout");
     for viewport in &app.scrolls {
         let bounds = app.core.measure(*viewport).expect("menu viewport layout");
-        assert!(bounds.frame.size.width.0 <= dimension::COMPOSER_POPUP_MAX);
+        assert!(bounds.frame.size.width.0 <= dimension::COMPOSER_PICKER_POPUP);
         assert!(
             row.page.x.0 >= bounds.page.x.0 - 0.6
                 && row.page.x.0 + row.frame.size.width.0
@@ -355,15 +381,17 @@ fn keyboard_reveals_every_advertised_choice_inside_the_actual_menu_viewport() {
         );
         app.settle();
         app.key("down");
-        assert_eq!(
-            app.scrolls.len(),
-            1,
-            "Menu owns the only scrolling viewport"
+        assert!(
+            !app.scrolls.is_empty(),
+            "advertised rows live in a scroll viewport"
         );
         for viewport in &app.scrolls {
             let bounds = app.core.measure(*viewport).unwrap();
             assert!(
-                bounds.frame.size.height.0 <= 240.0_f32.min(height * 0.34) + 1.0,
+                bounds.frame.size.height.0
+                    <= dimension::COMPOSER_POPUP_MAX_HEIGHT
+                        .min(height * dimension::COMPOSER_POPUP_HEIGHT_FRACTION)
+                        + 1.0,
                 "popup height stays bounded: {bounds:?}"
             );
         }

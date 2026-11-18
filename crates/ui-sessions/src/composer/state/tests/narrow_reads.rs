@@ -1,6 +1,6 @@
 //! Exercise the real Composer reads, not a second implementation of the gates.
 //! Two unrelated, uniquely sized row strings are allocation sentinels: cloning a
-//! SessionRow copies each exactly once, whereas borrowing facts copies neither.
+//! SessionRow is an Arc clone and copies neither, just like borrowing its facts.
 use std::alloc::{GlobalAlloc, Layout, System};
 
 use octarium_api::{
@@ -11,9 +11,12 @@ use octarium_api::{
 use octarium_domain::{RuntimeState, workspace::ProjectId};
 
 use super::*;
-use crate::controller::{
-    AgentTarget, AttachmentContent, AttachmentView, QueueCard, SettingsInput, SettingsSlot,
-    StopTarget,
+use crate::{
+    controller::{
+        AgentTarget, AttachmentContent, AttachmentView, QueueCard, SettingsInput, SettingsSlot,
+        StopTarget,
+    },
+    row::RowRecord,
 };
 
 const TITLE_BYTES: usize = 16_381;
@@ -139,7 +142,8 @@ fn published() -> Published {
         },
         incarnation: 1,
     };
-    let mut row = SessionRow {
+    let mut row = SessionRow::from_record(RowRecord {
+        reading_namespace: 0,
         key: key(),
         title: "t".repeat(TITLE_BYTES),
         state: RuntimeState::Running,
@@ -158,7 +162,7 @@ fn published() -> Published {
         permissions: vec![],
         permission_timeout: None,
         history_error: None,
-    };
+    });
     row.composer.slot = source().slot;
     row.composer.binding = source().binding;
     row.composer.restoration = source().restoration;
@@ -283,13 +287,7 @@ fn narrow_predicates_do_not_clone_settings_heavy_rows() {
             c.current.with(|row| row.as_ref().unwrap().title.len()),
             TITLE_BYTES
         );
-        assert_eq!(
-            copies(|| drop(c.current.get())),
-            Copies {
-                title: 1,
-                settings: 1
-            }
-        );
+        assert_eq!(copies(|| drop(c.current.get())), Copies::default());
         assert_eq!(
             copies(|| {
                 c.current.with(|row| assert!(row.is_some()));

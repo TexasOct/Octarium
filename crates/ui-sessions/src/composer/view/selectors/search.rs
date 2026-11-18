@@ -7,86 +7,88 @@ use nsh_core::{
 };
 use octarium_api::snapshots::SettingChoice;
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_theme::{
+    occlusion::KeyboardRelease,
+    style::{self, ColorRole, ModernStyled, dimension, typography},
+};
 
 use super::super::{Translations, tr};
+use crate::composer::state::PickerSearch;
 
 type Row = (ElementRef, Rc<dyn Fn() -> bool>);
 
+/// Whether `choice` answers what the popup's field holds. `None` means the
+/// menu has no search field at all.
+pub(super) fn matches(search: PickerSearch, choice: &SettingChoice) -> bool {
+    let query = search.query().get().trim().to_lowercase();
+    query.is_empty()
+        || [&choice.id, &choice.label]
+            .into_iter()
+            .any(|value| value.to_lowercase().contains(&query))
+        || choice
+            .group
+            .as_ref()
+            .is_some_and(|value| value.to_lowercase().contains(&query))
+}
+
 #[derive(Clone)]
 pub(super) struct ModelSearch {
-    query: Signal<String>,
-    focused: Signal<bool>,
-    composing: Signal<bool>,
+    /// Owned by the composer: a popup rebuilt by the next render keeps the text.
+    search: PickerSearch,
     rows: Rc<RefCell<BTreeMap<usize, Row>>>,
 }
 
 impl ModelSearch {
-    pub(super) fn new() -> Self {
-        let search = Self {
-            query: signal(String::new()),
-            focused: signal(false),
-            composing: signal(false),
-            rows: Rc::new(RefCell::new(BTreeMap::new())),
-        };
-        let focused = search.focused;
-        let composing = search.composing;
-        let rows = search.rows.clone();
-        effect(move || {
-            if !focused.get() || composing.get() {
-                return;
-            }
-            let down = rows.clone();
-            on_key_with(
-                "down",
-                KeyOptions {
-                    when: nsh_core::keymap::When::Always,
-                    ..Default::default()
-                },
-                move |_| {
-                    let target = down
-                        .borrow()
-                        .values()
-                        .find(|(_, allowed)| allowed())
-                        .map(|(element, _)| *element);
-                    if let Some(element) = target {
-                        element.focus();
-                    }
-                },
-            );
-            let up = rows.clone();
-            on_key_with(
-                "up",
-                KeyOptions {
-                    when: nsh_core::keymap::When::Always,
-                    ..Default::default()
-                },
-                move |_| {
-                    let target = up
-                        .borrow()
-                        .values()
-                        .rev()
-                        .find(|(_, allowed)| allowed())
-                        .map(|(element, _)| *element);
-                    if let Some(element) = target {
-                        element.focus();
-                    }
-                },
-            );
-        });
-        search
-    }
-
-    pub(super) fn matches(&self, choice: &SettingChoice) -> bool {
-        let query = self.query.get().trim().to_lowercase();
-        query.is_empty()
-            || [&choice.id, &choice.label]
-                .into_iter()
-                .any(|value| value.to_lowercase().contains(&query))
-            || choice
-                .group
-                .as_ref()
-                .is_some_and(|value| value.to_lowercase().contains(&query))
+    pub(super) fn new(search: PickerSearch) -> Self {
+        let focused = search.focused();
+        let composing = search.composing();
+        let rows: Rc<RefCell<BTreeMap<usize, Row>>> = Rc::new(RefCell::new(BTreeMap::new()));
+        {
+            let rows = rows.clone();
+            effect(move || {
+                if !focused.get() || composing.get() {
+                    return;
+                }
+                let down = rows.clone();
+                on_key_with(
+                    "down",
+                    KeyOptions {
+                        when: nsh_core::keymap::When::Always,
+                        ..Default::default()
+                    },
+                    move |_| {
+                        let target = down
+                            .borrow()
+                            .values()
+                            .find(|(_, allowed)| allowed())
+                            .map(|(element, _)| *element);
+                        if let Some(element) = target {
+                            element.focus();
+                        }
+                    },
+                );
+                let up = rows.clone();
+                on_key_with(
+                    "up",
+                    KeyOptions {
+                        when: nsh_core::keymap::When::Always,
+                        ..Default::default()
+                    },
+                    move |_| {
+                        let target = up
+                            .borrow()
+                            .values()
+                            .rev()
+                            .find(|(_, allowed)| allowed())
+                            .map(|(element, _)| *element);
+                        if let Some(element) = target {
+                            element.focus();
+                        }
+                    },
+                );
+            });
+        }
+        Self { search, rows }
     }
 
     pub(super) fn register(
@@ -111,10 +113,21 @@ impl ModelSearch {
     }
 
     pub(super) fn input(&self, copy: Translations) -> impl IntoElement {
-        let query = self.query;
-        let focused = self.focused;
-        let composing = self.composing;
+        let search = self.search;
+        let (query, focused, composing) = (search.query(), search.focused(), search.composing());
+        // Menu focuses its trigger, never a field inside the popup: the search
+        // takes the keyboard itself once the popup it sits in has laid out.
+        let field = element_ref();
+        let laid_out = field;
+        // The native editor keeps AppKit's responder: a focused field asks for
+        // the keyboard back so typing lands here and not in the composer.
+        let hand_off = use_context::<KeyboardRelease>();
         view()
+            .on_layout(move |_: &Bounds<Points>| {
+                if !focused.get_untracked() {
+                    laid_out.focus();
+                }
+            })
             .flex_row()
             .items_center()
             .gap(px(dimension::PICKER_SEARCH_GAP))
@@ -139,6 +152,7 @@ impl ModelSearch {
             )
             .child(
                 input()
+                    .element_ref(&field)
                     .label(move || tr(copy, MessageId::SessionModelSearch, &[]))
                     .placeholder(move || tr(copy, MessageId::SessionModelSearch, &[]))
                     .value(move || query.get())
@@ -147,7 +161,12 @@ impl ModelSearch {
                     .on_composition_change(move |event: &Composition| {
                         composing.set(event.composing)
                     })
-                    .on_focus(move || focused.set(true))
+                    .on_focus(move || {
+                        focused.set(true);
+                        if let Some(hand_off) = &hand_off {
+                            (hand_off.take)();
+                        }
+                    })
                     .on_blur(move || focused.set(false))
                     .flex_1()
                     .min_w(px(0.0))

@@ -61,8 +61,8 @@ pub(super) fn agent_selector<M: ComposerModel>(
                 .get()
                 .and_then(|row| {
                     Some(MenuScope {
-                        target: row.agent.target?,
-                        control: row.agent.control?,
+                        target: row.agent.target.clone()?,
+                        control: row.agent.control.clone()?,
                         slot: Slot::Agent,
                     })
                 })
@@ -81,8 +81,10 @@ pub(super) fn toolbar<M: ComposerModel>(
     actions: AgentActions,
     copy: Translations,
 ) -> impl IntoElement {
+    // Wrap whole chips instead of truncating them when the composer is narrow.
     view()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .min_w(px(0.0))
         .flex_shrink(1.0)
@@ -96,7 +98,7 @@ pub(super) fn settings_feedback<M: ComposerModel>(state: Composer<M>) -> Memo<St
             return String::new();
         };
         if !row.session_settings.status.is_empty() {
-            return row.session_settings.status;
+            return row.session_settings.status.clone();
         }
         let mut messages = Vec::new();
         // Admission flags also cover normal in-flight and unsupported controls.
@@ -109,9 +111,12 @@ pub(super) fn settings_feedback<M: ComposerModel>(state: Composer<M>) -> Memo<St
         {
             messages.push(error.clone());
         }
-        for control in [row.session_settings.model, row.session_settings.thinking]
-            .into_iter()
-            .flatten()
+        for control in [
+            row.session_settings.model.clone(),
+            row.session_settings.thinking.clone(),
+        ]
+        .into_iter()
+        .flatten()
         {
             let message = control.error.unwrap_or_default();
             if !message.is_empty() && !messages.contains(&message) {
@@ -136,7 +141,8 @@ fn selector_rows<M: ComposerModel>(
                 .map(|row| {
                     let mut slots = Vec::new();
                     if agent
-                        && let Some((target, control)) = row.agent.target.zip(row.agent.control)
+                        && let Some((target, control)) =
+                            row.agent.target.clone().zip(row.agent.control.clone())
                     {
                         slots.push(MenuScope {
                             target,
@@ -144,20 +150,20 @@ fn selector_rows<M: ComposerModel>(
                             slot: Slot::Agent,
                         });
                     }
-                    if !agent && let Some(target) = row.session_settings.target {
+                    if !agent && let Some(target) = row.session_settings.target.clone() {
                         let loading = row
                             .session_settings
                             .model
                             .as_ref()
                             .is_some_and(|control| control.loading);
-                        if let Some(control) = row.session_settings.model {
+                        if let Some(control) = row.session_settings.model.clone() {
                             slots.push(MenuScope {
                                 target: target.clone(),
                                 control,
                                 slot: Slot::Model,
                             });
                         }
-                        if let Some(mut control) = row.session_settings.thinking {
+                        if let Some(mut control) = row.session_settings.thinking.clone() {
                             control.loading |= loading;
                             slots.push(MenuScope {
                                 target,
@@ -202,8 +208,8 @@ fn connection_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> 
                 .get()
                 .and_then(|row| {
                     Some(ConnectionScope {
-                        target: row.session_settings.target?,
-                        control: row.session_settings.connect?,
+                        target: row.session_settings.target.clone()?,
+                        control: row.session_settings.connect.clone()?,
                     })
                 })
                 .into_iter()
@@ -258,7 +264,7 @@ fn selector<M: ComposerModel>(
     copy: Translations,
 ) -> impl IntoElement {
     let open = signal(false);
-    let content_height = signal(None::<f32>);
+    let picker_search = state.picker_search();
     let label_scope = scope;
     let items_state = state.clone();
     let items_actions = actions;
@@ -269,8 +275,8 @@ fn selector<M: ComposerModel>(
             .current()
             .get()
             .map(|row| match scope.slot {
-                Slot::Agent => row.agent.status,
-                _ => row.session_settings.status,
+                Slot::Agent => row.agent.status.clone(),
+                _ => row.session_settings.status.clone(),
             })
             .unwrap_or_default();
         if !status.is_empty() {
@@ -298,15 +304,19 @@ fn selector<M: ComposerModel>(
         )
     });
     view().min_w(px(0.0)).gap(px(space::XXS)).child(
-        picker_menu(move || scope.get().slot == Slot::Thinking, content_height)
+        picker_menu(move || scope.get().slot == Slot::Thinking)
             .open(move || Some(open.get() && !scope.get().control.loading))
             .on_open_change(move |event: &nsh_base::MenuEvent| {
                 if let nsh_base::MenuEvent::OpenChange(value, _) = event {
                     open.set(*value && !scope.get().control.loading);
+                    if !*value {
+                        // The next open starts from an empty field, as a menu's search does.
+                        picker_search.clear();
+                    }
                 }
             })
             .trigger(
-                style::row()
+                style::menu_trigger()
                     .accessibility_state(move || AccessibilityState {
                         disabled: scope.get().control.loading,
                         ..AccessibilityState::default()
@@ -333,8 +343,7 @@ fn selector<M: ComposerModel>(
                     .w(auto())
                     .flex_shrink(1.0)
                     .min_w(px(0.0))
-                    .max_w(px(dimension::COMPOSER_PICKER_MAX))
-                    .h(px(dimension::COMPOSER_ACTION))
+                    .min_h(px(dimension::COMPOSER_ACTION))
                     .px(px(dimension::COMPOSER_PICKER_INSET_X))
                     .py(px(dimension::COMPOSER_PICKER_INSET_Y))
                     .gap(px(dimension::COMPOSER_PICKER_GAP))
@@ -365,7 +374,6 @@ fn selector<M: ComposerModel>(
                             }
                         })
                         .min_w(px(0.0))
-                        .truncate()
                         .modern_type(typography::COMPOSER_PICKER)
                         .text_color(style::color(ColorRole::Body)),
                     )
@@ -385,7 +393,9 @@ fn selector<M: ComposerModel>(
                     let source = items_state.permission_source();
                     let state = items_state.clone();
                     let actions = items_actions.clone();
-                    let search = (captured.slot == Slot::Model).then(ModelSearch::new);
+                    let search =
+                        (captured.slot == Slot::Model).then(|| ModelSearch::new(picker_search));
+                    let filter = (captured.slot == Slot::Model).then_some(picker_search);
                     let thinking_footer = captured.slot == Slot::Thinking;
                     // Keep original order and IDs when filtering advertisements.
                     let mut groups: Vec<ChoiceGroup> = Vec::new();
@@ -402,15 +412,14 @@ fn selector<M: ComposerModel>(
                             ));
                         }
                     }
-                    let filtered_search = search.clone();
                     let row_search = search.clone();
-                    let empty_search = search.clone();
+                    let empty_search = filter;
                     let empty_choices = captured.control.choices.clone();
-                    let mut list = picker_list(content_height);
+                    let mut list = picker_list(!thinking_footer);
                     if let Some(search) = &search {
                         list = list.child(search.input(copy));
                     }
-                    let list = list.child(each(
+                    let rows = each(
                         move || {
                             groups
                                 .iter()
@@ -418,9 +427,9 @@ fn selector<M: ComposerModel>(
                                     let choices: Vec<_> = choices
                                         .iter()
                                         .filter(|(_, choice)| {
-                                            filtered_search
-                                                .as_ref()
-                                                .is_none_or(|search| search.matches(choice))
+                                            filter.is_none_or(|search| {
+                                                search::matches(search, choice)
+                                            })
                                         })
                                         .cloned()
                                         .collect();
@@ -589,61 +598,57 @@ fn selector<M: ComposerModel>(
                                 },
                             ))
                         },
-                    ));
+                    );
+                    // Thinking keeps its natural height. Agent and Model rows are the bounded
+                    // scroll region; Model's field above and hint below stay pinned.
                     if search.is_some() {
-                        list.child(when(
-                            move || {
-                                empty_choices.iter().all(|choice| {
-                                    empty_search
-                                        .as_ref()
-                                        .is_some_and(|search| !search.matches(choice))
-                                })
-                            },
-                            move || {
-                                text(move || tr(copy, MessageId::SessionModelsNoMatch, &[]))
-                                    .modern_type(typography::PICKER_DETAIL)
-                                    .text_color(style::color(ColorRole::Muted))
-                                    .p(px(space::SM))
-                            },
+                        list.child(scrolling_rows(
+                            view()
+                                .flex_col()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .child(rows)
+                                .child(when(
+                                    move || {
+                                        empty_choices.iter().all(|choice| {
+                                            empty_search.is_some_and(|search| {
+                                                !search::matches(search, choice)
+                                            })
+                                        })
+                                    },
+                                    move || {
+                                        text(move || tr(copy, MessageId::SessionModelsNoMatch, &[]))
+                                            .modern_type(typography::PICKER_DETAIL)
+                                            .text_color(style::color(ColorRole::Muted))
+                                            .p(px(space::SM))
+                                    },
+                                )),
                         ))
                         .child(ModelSearch::footer(copy))
                     } else if thinking_footer {
-                        list.child(ModelSearch::footer(copy))
+                        list.child(rows).child(ModelSearch::footer(copy))
                     } else {
-                        list
+                        list.child(scrolling_rows(
+                            view().flex_col().w_full().min_w(px(0.0)).child(rows),
+                        ))
                     }
                 },
             )),
     )
 }
-fn picker_menu(
-    thinking: impl Fn() -> bool + Copy + 'static,
-    content_height: Signal<Option<f32>>,
-) -> nsh_base::MenuElement {
+/// Agent and Model share the wider picker; Thinking keeps its narrow column.
+/// Height is the content's own: Menu's popup takes its natural height; only the
+/// Agent and Model row lists are capped (see [`picker_list`]).
+fn picker_menu(thinking: impl Fn() -> bool + Copy + 'static) -> nsh_base::MenuElement {
     octarium_ui_theme::occlusion::menu().popup_style(move |s| {
         s.modern_overlay_card()
             .w(move || {
                 px(if thinking() {
                     dimension::COMPOSER_THINKING_POPUP
                 } else {
-                    dimension::COMPOSER_POPUP_MAX
+                    dimension::COMPOSER_PICKER_POPUP
                 }
                 .min((window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0)))
-            })
-            // Menu applies its own max-height for available window space after
-            // this recipe. Bind the actual height instead, using the natural
-            // list measurement so short inventories do not leave empty space.
-            .h(move || -> nsh_core::geometry::Length {
-                match content_height.get() {
-                    Some(height) => px((height
-                        + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
-                        .min(
-                            dimension::COMPOSER_POPUP_MAX_HEIGHT
-                                .min(window().height.0 * dimension::COMPOSER_POPUP_HEIGHT_FRACTION),
-                        ))
-                    .into(),
-                    None => auto(),
-                }
             })
             .p(px(dimension::COMPOSER_POPUP_INSET))
             .rounded(px(style::shape::CONTROL))
@@ -651,20 +656,34 @@ fn picker_menu(
     })
 }
 
-fn picker_list(content_height: Signal<Option<f32>>) -> nsh_core::element::View {
-    // Menu owns the only scrolling boundary and reveals keyboard focus in it.
-    // A second Scroll here clips the focused option without participating in
-    // Menu's offset bookkeeping. Measure this non-shrinking list, not the
-    // constrained popup, so layout cannot feed its own clipped height back in.
-    view()
-        .flex_col()
-        .flex_none()
-        .on_layout(move |bounds: &nsh_core::Bounds<nsh_core::Points>| {
-            let height = bounds.size.height.0;
-            if height.is_finite() && height >= 0.0 {
-                content_height.set(Some(height));
-            }
-        })
+/// The popup's content column. Agent and Model cap it to the popup's own room,
+/// so only their rows scroll (see [`scrolling_rows`]) while Model's field and hint
+/// stay pinned. Thinking takes its natural height and never scrolls. Menu still
+/// owns keyboard reveal in its outer view; each row's focus reveal scrolls the
+/// rows view that holds it.
+fn picker_list(bounded: bool) -> nsh_core::element::View {
+    let list = view().flex_col().flex_none().min_w(px(0.0));
+    if bounded {
+        list.max_h(move || px(picker_list_max_height(window().height.0)))
+    } else {
+        list
+    }
+}
+
+fn scrolling_rows(content: nsh_core::element::View) -> nsh_core::element::Scroll {
+    scroll()
+        .flex_shrink(1.0)
+        .min_h(px(0.0))
+        .w_full()
+        .child(content)
+}
+
+/// The row list's cap for a window of `window_height`: the picker's own limit,
+/// or half the window when that is shorter, minus the popup's padding and border.
+fn picker_list_max_height(window_height: f32) -> f32 {
+    let popup = dimension::COMPOSER_POPUP_MAX_HEIGHT
+        .min(window_height * dimension::COMPOSER_POPUP_HEIGHT_FRACTION);
+    (popup - 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER)).max(0.0)
 }
 
 #[cfg(test)]
@@ -674,7 +693,7 @@ fn picker_row(selected: bool) -> nsh_base::MenuItemElement {
 
 fn picker_row_ref(selected: bool, item: ElementRef) -> nsh_base::MenuItemElement {
     // Observe the same native host without replacing MenuItem's own focus
-    // listener. Reveal uses its sole scrolling ancestor synchronously.
+    // listener. Reveal scrolls the nearest scrolling ancestor synchronously.
     item.on_focus_in(move || {
         item.reveal(
             nsh_core::RevealOptions::default()

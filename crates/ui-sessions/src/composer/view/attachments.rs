@@ -49,7 +49,7 @@ pub(super) fn tray<M: ComposerModel>(state: Composer<M>, copy: Translations) -> 
     // resize, locale changes and proposal refreshes never replay a toast.
     effect(move || {
         if let Some(row) = failures.current().get() {
-            for attachment in row.composer.attachments {
+            for attachment in row.composer.attachments.iter().cloned() {
                 if let AttachmentContent::Failed(error) = attachment.content
                     && seen
                         .borrow_mut()
@@ -70,7 +70,8 @@ pub(super) fn tray<M: ComposerModel>(state: Composer<M>, copy: Translations) -> 
             .map(|row| {
                 row.composer
                     .attachments
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|attachment| Capture {
                         source: source.clone(),
                         connection_request,

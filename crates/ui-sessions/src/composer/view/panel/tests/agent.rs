@@ -17,7 +17,7 @@ use crate::{
         view::{AgentActions, selectors},
     },
     controller::AgentTarget,
-    row::SessionRow,
+    row::{RowRecord, SessionRow},
 };
 
 #[derive(Clone, PartialEq)]
@@ -65,7 +65,8 @@ fn AgentChipFixture() -> impl IntoElement {
         },
         session: SessionId::new("session"),
     };
-    let mut row = SessionRow {
+    let mut row = SessionRow::from_record(RowRecord {
+        reading_namespace: 0,
         key: key.clone(),
         title: "session".into(),
         state: RuntimeState::Dormant,
@@ -84,7 +85,7 @@ fn AgentChipFixture() -> impl IntoElement {
         permissions: vec![],
         permission_timeout: None,
         history_error: None,
-    };
+    });
     row.agent.target = Some(AgentTarget {
         service: service.clone(),
         session: key.clone(),

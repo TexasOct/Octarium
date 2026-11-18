@@ -15,7 +15,7 @@ pub(super) fn controls<M: ComposerModel>(
     let feedback = selectors::settings_feedback(state.clone());
     super::observe_feedback(move || {
         (
-            current.get().map(|row| row.key),
+            current.get().map(|row| row.key.clone()),
             vec![(octarium_i18n::message::UiText::verbatim(feedback.get()), {
                 use octarium_ui_theme::design::FeedbackLevel;
                 current.get().map_or(FeedbackLevel::Info, |row| {

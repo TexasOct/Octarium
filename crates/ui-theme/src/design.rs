@@ -498,10 +498,16 @@ pub mod dimension {
     pub const AGENT_STEP_ICON: f32 = 13.5;
     pub const SETTINGS_MODE_PREVIEW: f32 = 48.0;
     pub const COMPOSER_POPUP_MAX: f32 = 225.0;
-    pub const COMPOSER_POPUP_MAX_HEIGHT: f32 = 240.0;
-    pub const COMPOSER_POPUP_HEIGHT_FRACTION: f32 = 0.34;
+    /// The most the Agent and Model pickers' row lists grow before they scroll
+    /// under Model's pinned search field and key hint.
+    pub const COMPOSER_POPUP_MAX_HEIGHT: f32 = 400.0;
+    /// Share of the window height those row lists may take, so a short window
+    /// shortens a list before the overlay has to.
+    pub const COMPOSER_POPUP_HEIGHT_FRACTION: f32 = 0.5;
     pub const COMPOSER_POPUP_VIEWPORT_INSET: f32 = 22.5;
     pub const COMPOSER_THINKING_POPUP: f32 = 165.0;
+    /// Agent and Model picker width: wide enough for advertised names and ids.
+    pub const COMPOSER_PICKER_POPUP: f32 = 320.0;
     pub const COMPOSER_POPUP_INSET: f32 = 5.25;
     pub const PICKER_SEARCH_MARGIN_X: f32 = 2.25;
     pub const PICKER_SEARCH_MARGIN_TOP: f32 = 2.25;
@@ -526,7 +532,6 @@ pub mod dimension {
     pub const QUEUE_INSET_TOP: f32 = 2.25;
     pub const QUEUE_INSET_X: f32 = 9.0;
     pub const QUEUE_INSET_BOTTOM: f32 = 8.25;
-    pub const COMPOSER_PICKER_MAX: f32 = 165.0;
     pub const COMPOSER_PICKER_INSET_X: f32 = 6.75;
     pub const COMPOSER_PICKER_INSET_Y: f32 = 5.25;
     pub const COMPOSER_PICKER_GAP: f32 = 5.25;

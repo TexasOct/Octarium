@@ -106,8 +106,8 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 status
                     .editor_failure()
                     .map(octarium_i18n::message::UiText::verbatim)
-                    .or(row.composer.notice)
-                    .map(|message| (row.key, message))
+                    .or_else(|| row.composer.notice.clone())
+                    .map(|message| (row.key.clone(), message))
             });
             if *previous.borrow() != next {
                 if let Some((_, message)) = &next
@@ -153,7 +153,6 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
         .border(px(dimension::BORDER))
         .border_color(style::color(ColorRole::ComposerBorder))
         .rounded(px(style::shape::COMPOSER))
-        .focus_within(|s| s.border_color(style::color(ColorRole::Focus)))
         .child(
             view()
                 .flex_col()

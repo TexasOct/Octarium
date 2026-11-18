@@ -19,7 +19,7 @@ use crate::{
     controller::{
         AgentIntent, DecisionIntent, DiscoveryIntent, RemoveAttachment, SendIntent, StopIntent,
     },
-    row::SessionRow,
+    row::{RowRecord, SessionRow},
 };
 
 #[derive(Clone)]
@@ -101,6 +101,7 @@ struct FixtureState {
     search_label: String,
     trigger_label: String,
     no_match: String,
+    hint: String,
 }
 type EngineAction = Box<dyn FnOnce()>;
 thread_local! {
@@ -149,7 +150,8 @@ fn SearchFixture() -> impl IntoElement {
             choice
         })
         .collect();
-    let mut row = SessionRow {
+    let mut row = SessionRow::from_record(RowRecord {
+        reading_namespace: 0,
         key: key.clone(),
         title: "session".into(),
         state: RuntimeState::Dormant,
@@ -168,7 +170,7 @@ fn SearchFixture() -> impl IntoElement {
         permissions: vec![],
         permission_timeout: None,
         history_error: None,
-    };
+    });
     row.session_settings.target = Some(target);
     row.session_settings.enabled = true;
     row.session_settings.model = Some(SettingControl::new("Advertised model 0", true, choices));
@@ -206,7 +208,10 @@ fn SearchFixture() -> impl IntoElement {
             &[("model", UiValue::Text("Advertised model 0".into()))],
         ),
         no_match: tr(copy, MessageId::SessionModelsNoMatch, &[]),
+        hint: tr(copy, MessageId::SessionModelKeys, &[]),
     }));
+    // Reported on every render so a test can see what the composer owns.
+    let query = composer.picker_search().query();
     view()
         .label("test engine action")
         .on_press(|| {
@@ -222,6 +227,11 @@ fn SearchFixture() -> impl IntoElement {
             },
             copy,
         ))
+        .child(
+            text(move || format!("query:{}", query.get()))
+                .label("test query")
+                .modern_type(typography::UI),
+        )
 }
 
 fn mounted() -> (MenuHarness, FixtureState) {
@@ -320,6 +330,55 @@ fn query(app: &mut MenuHarness, label: &str, value: &str) {
     );
     app.settle();
 }
+fn ancestors(app: &MenuHarness, mut id: nsh_core::NodeId) -> Vec<nsh_core::NodeId> {
+    let mut out = Vec::new();
+    while let Some(parent) = app.parents.get(&id).copied() {
+        out.push(parent);
+        id = parent;
+    }
+    out
+}
+
+/// The nearest scroll region around each advertised row. Menu's outer viewport
+/// also contains the rows, so only the innermost ancestor counts as the rows' region.
+fn rows_viewports(app: &MenuHarness) -> Vec<nsh_core::NodeId> {
+    let mut found = std::collections::HashSet::new();
+    for (id, role) in &app.roles {
+        if *role == AccessibilityRole::MenuItemRadio {
+            found.extend(
+                ancestors(app, *id)
+                    .into_iter()
+                    .find(|anc| app.scrolls.contains(anc)),
+            );
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// Search field and key hint stay outside the rows' scroll region, so they
+/// remain visible while the advertised list scrolls.
+fn assert_search_chrome_pinned(app: &MenuHarness, state: &FixtureState) {
+    let rows = rows_viewports(app);
+    assert!(!rows.is_empty(), "advertised rows scroll inside the menu");
+    let input = app.labels[&state.search_label];
+    let hint = app
+        .texts
+        .iter()
+        .find(|(_, text)| **text == state.hint)
+        .map(|(id, _)| *id)
+        .expect("key hint is mounted");
+    for viewport in rows {
+        assert!(
+            !ancestors(app, input).contains(&viewport),
+            "search field must not scroll away with the rows"
+        );
+        assert!(
+            !ancestors(app, hint).contains(&viewport),
+            "key hint must not scroll away with the rows"
+        );
+    }
+}
+
 fn choice_count(app: &MenuHarness) -> usize {
     app.roles
         .values()
@@ -354,11 +413,7 @@ fn production_model_search_filters_actual_ids_labels_and_groups_and_clears() {
     assert!(app.texts.values().any(|text| text == &state.no_match));
     query(&mut app, &state.search_label, "");
     assert_eq!(choice_count(&app), 24);
-    assert_eq!(
-        app.scrolls.len(),
-        1,
-        "the actual Menu still owns one viewport"
-    );
+    assert_search_chrome_pinned(&app, &state);
     assert!(
         state.port.0.borrow().is_empty(),
         "search never submits settings"
@@ -431,11 +486,53 @@ fn model_search_matches_the_reference_inset_field_and_focus_border() {
         nsh_core::Color::TRANSPARENT
     );
     assert!(input_frame.page.x.0 > field_frame.page.x.0);
-    focus_search(&mut app, &state.search_label);
-    assert_ne!(app.styles[&field].borders.uniform(), rest.borders.uniform());
-    assert_eq!(app.styles[&field].background_color, rest.background_color);
+    // The popup puts the keyboard in its own field: Menu only focuses its
+    // trigger and its rows, so typing after opening would never reach search.
+    assert_eq!(
+        app.focused,
+        Some(input),
+        "an open Model menu focuses its search field"
+    );
     input_key(&mut app, "down");
+    assert_ne!(
+        app.styles[&field].borders.uniform(),
+        rest.borders.uniform(),
+        "a field that lost the keyboard drops its input border"
+    );
+    assert_eq!(app.styles[&field].background_color, rest.background_color);
+    focus_search(&mut app, &state.search_label);
     assert_eq!(app.styles[&field].borders.uniform(), rest.borders.uniform());
+    assert!(state.port.0.borrow().is_empty());
+}
+
+#[test]
+fn typed_model_search_survives_a_composer_render_and_reopens_empty() {
+    let (mut app, state) = mounted();
+    query(&mut app, &state.search_label, "north/model-3");
+    assert_eq!(choice_count(&app), 1);
+    assert!(
+        app.texts.values().any(|text| text == "query:north/model-3"),
+        "the composer owns the query, not the popup: {:?}",
+        app.texts
+    );
+    input_key(&mut app, "escape");
+    let trigger = app.labels[&state.trigger_label];
+    app.core.component_event(
+        trigger,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
+    app.settle();
+    assert_eq!(
+        choice_count(&app),
+        24,
+        "a reopened menu starts from an unfiltered field"
+    );
+    assert!(
+        app.texts.values().any(|text| text == "query:"),
+        "a closed menu forgets its query: {:?}",
+        app.texts
+    );
     assert!(state.port.0.borrow().is_empty());
 }
 

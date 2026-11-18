@@ -61,6 +61,45 @@ impl ComposerSequencer {
     }
 }
 
+/// What the Model picker's search field holds. It lives on the composer
+/// because the popup re-renders with the composer: a field that owned its own
+/// signal would be rebuilt empty on the next render and lose the typed text.
+#[derive(Clone, Copy)]
+pub struct PickerSearch {
+    query: Signal<String>,
+    focused: Signal<bool>,
+    composing: Signal<bool>,
+}
+
+impl PickerSearch {
+    fn new() -> Self {
+        Self {
+            query: signal(String::new()),
+            focused: signal(false),
+            composing: signal(false),
+        }
+    }
+
+    pub fn query(&self) -> Signal<String> {
+        self.query
+    }
+
+    pub fn focused(&self) -> Signal<bool> {
+        self.focused
+    }
+
+    pub fn composing(&self) -> Signal<bool> {
+        self.composing
+    }
+
+    /// Forget the text and the focus the closing popup held.
+    pub fn clear(&self) {
+        self.query.set(String::new());
+        self.composing.set(false);
+        self.focused.set(false);
+    }
+}
+
 #[derive(Clone)]
 pub struct Composer<M: ComposerModel> {
     model: Signal<M>,
@@ -95,6 +134,7 @@ pub struct Composer<M: ComposerModel> {
     /// Renders authored status text for the native editor request. The app
     /// hands over its shell copy; the composer never owns a second locale.
     render: Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>,
+    picker_search: PickerSearch,
 }
 
 thread_local! {
@@ -212,6 +252,7 @@ impl<M: ComposerModel> Composer<M> {
             settings_awaiting: signal(None),
             sequencer,
             render: Rc::new(fallback_render),
+            picker_search: PickerSearch::new(),
         }
     }
 
@@ -288,6 +329,11 @@ impl<M: ComposerModel> Composer<M> {
     /// The app's published model, for views that check current authority.
     pub fn model(&self) -> Signal<M> {
         self.model
+    }
+
+    /// The Model picker's search text, kept across renders of the popup.
+    pub fn picker_search(&self) -> PickerSearch {
+        self.picker_search
     }
 
     /// Frame step 1–2: submit the FIFO head, then retry Adopted proofs. Local

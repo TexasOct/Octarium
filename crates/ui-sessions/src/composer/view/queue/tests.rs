@@ -22,7 +22,7 @@ use crate::{
         AgentIntent, DecisionIntent, DiscoveryIntent, QueueIntent, QueueView, RemoveAttachment,
         SendIntent, SettingsSubmission, StopIntent,
     },
-    row::SessionRow,
+    row::{RowRecord, SessionRow},
 };
 
 #[derive(Clone)]
@@ -160,7 +160,8 @@ fn Fixture() -> impl IntoElement {
         },
         incarnation: 1,
     };
-    let mut row = SessionRow {
+    let mut row = SessionRow::from_record(RowRecord {
+        reading_namespace: 0,
         key: key.clone(),
         title: "session".into(),
         state: RuntimeState::Running,
@@ -179,7 +180,7 @@ fn Fixture() -> impl IntoElement {
         permissions: vec![],
         permission_timeout: None,
         history_error: None,
-    };
+    });
     row.composer.binding = 1;
     row.composer.editable = true;
     row.composer.removable = true;
@@ -461,6 +462,7 @@ struct StackMount {
     parents: std::collections::HashMap<nsh_core::NodeId, nsh_core::NodeId>,
     viewport: Option<nsh_core::NodeId>,
     host: nsh_core::NodeId,
+    labels: std::collections::HashMap<nsh_core::NodeId, String>,
     indicators: std::collections::HashMap<nsh_core::NodeId, bool>,
     scrolling: std::collections::HashMap<nsh_core::NodeId, bool>,
     content: std::collections::HashMap<nsh_core::NodeId, Size<Points>>,
@@ -496,6 +498,9 @@ impl StackMount {
                         if props.test_id.as_deref() == Some("session-queue-viewport") {
                             self.viewport = Some(id);
                         }
+                        if let Some(label) = props.accessibility.label.clone() {
+                            self.labels.insert(id, label.to_string());
+                        }
                     }
                     MountItem::ScrollConfig {
                         id,
@@ -517,6 +522,7 @@ impl StackMount {
                         self.texts.insert(id, text.text.to_string());
                     }
                     MountItem::Remove { id } => {
+                        self.labels.remove(&id);
                         self.texts.remove(&id);
                         self.edits.retain(|key| *key != id);
                     }
@@ -802,6 +808,13 @@ fn queue_diagnostics_only_publish_toast_without_a_layout_slot_or_mutation() {
             UiText::verbatim("permission timed out"),
         ],
         "new facts publish without replaying an unchanged warning"
+    );
+    assert!(
+        mount
+            .labels
+            .values()
+            .all(|label| !label.contains("receipt") && !label.contains("timed out")),
+        "a toast owns the diagnostic: the composer must mount no icon, label or tooltip for it"
     );
     assert_eq!(core.measure(viewport).unwrap().frame.size.height.0, 0.0);
     ACTION.set(Some(Box::new(move || {

@@ -194,7 +194,8 @@ pub(super) fn permissions<M: ComposerModel>(
             .get()
             .map(|row| {
                 row.permissions
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|permission| Capture {
                         connection_request: request,
                         source: source.clone(),

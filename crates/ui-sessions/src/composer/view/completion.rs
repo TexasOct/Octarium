@@ -20,7 +20,7 @@ pub(super) fn panel<M: ComposerModel>(
     let current = state.current();
     super::observe_feedback(move || {
         (
-            current.get().map(|row| row.key),
+            current.get().map(|row| row.key.clone()),
             vec![(
                 octarium_i18n::message::UiText::verbatim(status.get()),
                 octarium_ui_theme::design::FeedbackLevel::Info,

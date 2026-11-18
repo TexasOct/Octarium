@@ -97,7 +97,8 @@ pub(super) fn status<M: ComposerModel>(
             .map(|row| {
                 row.queue
                     .cards
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .enumerate()
                     .map(|(i, card)| Capture {
                         target: row.queue.target.clone(),
@@ -121,7 +122,7 @@ pub(super) fn status<M: ComposerModel>(
                 .filter(|(_, icon, _)| *icon != "loader-circle")
                 .map(|(_, _, notice)| notice)
                 .collect::<Vec<_>>();
-            (row.key, notices)
+            (row.key.clone(), notices)
         });
         if *last.borrow() == next {
             return;
@@ -143,82 +144,11 @@ pub(super) fn status<M: ComposerModel>(
         *last.borrow_mut() = next;
     });
     let render = state;
-    let inspecting = signal(None::<u8>);
     view()
         .flex_col()
         .w_full()
         .min_w(px(0.0))
         .flex_none()
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::XS))
-                .child(each(
-                    move || {
-                        current
-                            .get()
-                            .map(|row| diagnostics(&row))
-                            .unwrap_or_default()
-                    },
-                    // Icon kind is immutable inside each native leaf. A pending
-                    // loader must be replaced when it becomes a blocking warning.
-                    |(key, icon, _)| (*key, *icon),
-                    move |status, _| {
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_center()
-                            .min_w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                            .min_h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                            .accessible(true)
-                            .focusable(true)
-                            .focus_visible(|style| style.bg(style::color(ColorRole::Hover)))
-                            .on_focus(move || inspecting.set(Some(status.get_untracked().0)))
-                            .on_blur(move || inspecting.set(None))
-                            .child(
-                                style::icon(status.get_untracked().1)
-                                    .w(px(dimension::COMPOSER_PICKER_ICON))
-                                    .h(px(dimension::COMPOSER_PICKER_ICON)),
-                            )
-                            .optional_label(move || {
-                                Some(
-                                    copy.with(|i18n| i18n.borrow_mut().render(&status.get().2))
-                                        .into(),
-                                )
-                            })
-                            .tooltip(octarium_ui_theme::occlusion::TooltipContent(
-                                text(move || {
-                                    copy.with(|i18n| i18n.borrow_mut().render(&status.get().2))
-                                })
-                                .into_element(),
-                            ))
-                    },
-                )),
-        )
-        // NSH 0.5 tooltips are pointer-only. Keyboard focus exposes the same
-        // read-only diagnostic without inventing a command or dismissing custody.
-        .child(each(
-            move || {
-                current
-                    .get()
-                    .map(|row| {
-                        diagnostics(&row)
-                            .into_iter()
-                            .filter(|(key, _, _)| Some(*key) == inspecting.get())
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            },
-            |(key, _, _)| *key,
-            move |status, _| {
-                text(move || copy.with(|i18n| i18n.borrow_mut().render(&status.get().2)))
-                    .test_id("session-queue-diagnostic-text")
-                    .modern_type(typography::SECONDARY)
-                    .w_full()
-                    .min_w(px(0.0))
-            },
-        ))
         .child(
             scroll()
                 // Keep the bounded native viewport and scrolling; only its
@@ -363,13 +293,7 @@ pub(super) fn status<M: ComposerModel>(
                         )),
                 ),
         )
-        .style_when(
-            move || {
-                rows.with(Vec::is_empty)
-                    && current.get().is_none_or(|row| diagnostics(&row).is_empty())
-            },
-            |s| s.hidden(),
-        )
+        .style_when(move || rows.with(Vec::is_empty), |s| s.hidden())
 }
 fn action<M: ComposerModel>(
     state: Composer<M>,
