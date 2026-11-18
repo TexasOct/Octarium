@@ -8,6 +8,8 @@
 
 | 计划 | 状态 | 入口 |
 | --- | --- | --- |
+| Session message stream | 仅消息流接收、合并、传输与增量展示，以及相关阅读窗口连续性；部分基础已合入，完整链路与原生验收未完成 | [计划](11-17-session-message-window/README.md) · [设计](11-17-session-message-window/design.md) · [实施与门禁](11-17-session-message-window/implement.md) · [证据](11-17-session-message-window/records.md) |
+| Client / daemon 通信抽象与 Workspace 会话同步 | 承载隔离首批已实现、定向回归通过；不再强制单 socket／通用 mux，完整验收受其他工作树改动阻塞 | [计划](11-17-single-daemon-connection/README.md) · [分层设计](11-17-single-daemon-connection/design.md) · [文件清单](11-17-single-daemon-connection/files.md) · [门禁](11-17-single-daemon-connection/implement.md) · [证据](11-17-single-daemon-connection/records.md) |
 | Client 连接可靠性、多 daemon 与诊断日志 | 诊断／心跳部分实现；多 daemon 注册流程已实现，远程连接／多节点 UI／后台同步待实施；原现场根因未证实 | [计划](11-15-client-connections/README.md) · [分析／设计](11-15-client-connections/design.md) · [实施与门禁](11-15-client-connections/implement.md) · [证据](11-15-client-connections/records.md) |
 | Workspace、Session Tab 与 Files 改造 | 产品规则已确认；实施计划待评审，业务代码未实施 | [计划](11-15-workspace-session-files/README.md) · [设计](11-15-workspace-session-files/design.md) · [实施与门禁](11-15-workspace-session-files/implement.md) · [记录](11-15-workspace-session-files/records.md) |
 | NSH 界面迁移与 Modern 响应式设计 | 实施中：NSH 已接管默认入口；Wave 5、原生与分平台验收仍开放 | [README](11-06-nsh-ui-migration/README.md) · [当前状态](11-06-nsh-ui-migration/current-status.md) · [页面／交互任务](11-06-nsh-ui-migration/ui-development-backlog.md) · [门禁](11-06-nsh-ui-migration/implement.md) · [历史](11-06-nsh-ui-migration/history/README.md) |

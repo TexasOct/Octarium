@@ -70,9 +70,9 @@ separate bounded indexes/coverage, not assumptions about partial pages.
 | Value | Default | Hard ceiling / meaning |
 | --- | --- | --- |
 | `HistoryOpenLimits` | 65,537 input bytes | 4 MiB; bounded metadata inspection including read-ahead; no whole-source index construction |
-| `HistoryPageLimits.max_entries()` | 128 | 512 source entries |
-| `max_bytes()` | 256 KiB | 2 MiB returned source representation, not heap or wire bytes |
-| `max_scan_bytes()` | 1 MiB | 4 MiB input work, including skipped records, read-ahead and repeated reads |
+| `HistoryPageLimits.max_entries()` | 512 | 512 source entries |
+| `max_bytes()` | 512 KiB | 2 MiB returned source representation, not heap or wire bytes |
+| `max_scan_bytes()` | 2 MiB | 4 MiB input work, including skipped records, read-ahead and repeated reads |
 | Continuation payload | adapter-defined | 4 KiB, reader-scoped, redacted Debug, no serde |
 
 Validated constructors/private fields prevent zero or unbounded caller budgets.

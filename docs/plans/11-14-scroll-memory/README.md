@@ -12,6 +12,8 @@ sequence. The original analysis was read-only. The subsequent P0 implementation
 adds a provider-free synthetic reader diagnostic, compiled by default but only
 activated by `--scroll-memory`; normal application startup is unchanged.
 
+- [Windowed subscriptions and main IM-style history: implementation and limits](windowed-history.md)
+- [Service history pages: asynchronous query, transport, bounds and verification](service-history-pages.md)
 - [Agent-neutral paging port, Pi adapter and native file validation](pi-history-pages.md)
 - [Session history: bounded recent windows, older-page loading and cache eviction proposal](session-history-window.md)
 - [Protocol-5 binary Chunk implementation, production-codec benchmark and validation](binary-chunks.md)

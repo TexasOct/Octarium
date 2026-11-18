@@ -1,8 +1,14 @@
 # Session history: bounded recent windows and older-page reads
 
-日期：2026-11-16。状态：**提案，未实施**。来源：用户要求 daemon/client 都只在
-内存保留近期记录，向上无限滚动时从 session 的 agent 拉取旧记录，具有 loading 和
-有限时间／数量的缓存。不是在收到全量 snapshot 后裁掉 UI rows。
+日期：2026-11-16；实施状态更新于 2026-11-17。**部分实施**：通用分页端口、Pi saved
+reader、service 异步分页、client 有界缓存、近期窗口订阅，以及主消息流上翻分页和虚拟列表已接入，见
+[当前实现与验证](windowed-history.md)。daemon 权威 conversation 的可恢复淘汰、客户端
+跨进程磁盘内容缓存／事件 resume log、其他 adapter 分页仍未实施。以下保留总体设计和
+阶段开始时的事实，不把后续目标写成已完成。
+
+来源：用户要求 daemon/client 都只在内存保留近期记录，向上无限滚动时从 session 的
+agent 拉取旧记录，具有 loading 和有限时间／数量的缓存。不是在收到全量 snapshot 后
+裁掉 UI rows。
 
 [入口](README.md) · [后台同步方案](../11-15-client-connections/background-sync.md)
 · [当前二进制 Chunk 实现](binary-chunks.md)
@@ -12,10 +18,12 @@
 业务 session、消息历史、UI rows、原生输入宿主分开管理：**历史完整保留在可信持久来源，
 进程内只保留有界工作集**。淘汰是缓存回收，不是删除会话／记录、停止 agent 或关闭 PTY。
 
-当前 daemon/client 的 `SessionSnapshot.conversation` 仍保留累计内容，再进入
-presentation/rows。并行工作中的 `SessionUpdated` 已按 delivered baseline 省略未变化
-字段，但变动的 conversation/transcript 字段仍整字段替换；bootstrap/resync 和每个订阅
-的 baseline 仍含完整 retained snapshot。这是字段级增量，不是历史分页或内存预算。
+提案开始时，daemon/client 的 `SessionSnapshot.conversation` 均保留累计内容，再进入
+presentation/rows。当前 desktop 已改为显式近期窗口，但 daemon 的权威库存仍未淘汰。
+原有 `SessionUpdated` 已按 delivered baseline 省略未变化
+字段，但变动的 conversation/transcript 字段仍整字段替换。desktop 的 Windowed 模式
+现在在 bootstrap/resync、更新和 delivered baseline 之前投影近期窗口；Full 模式仍保留
+原语义。字段级增量本身不是历史分页或内存预算。
 共享 Arc 不能限制全文总大小。`History { since }` 是从已保留历史向后读，不是
 `before + limit`，也不保证 byte-bounded。该并行增量实现不在本提案的验证范围内。
 
@@ -83,6 +91,31 @@ revision。精确旧 entry replacement、切分支／compact／源替换需显�
 读已存历史不触发 OpenSession、prompt、resume 或权限领取。provider 只有 attached 才能
 读取时，返回 needs-explicit-open/unavailable；不能为了预取后台冷会话自动激活它。
 
+### 3.3 同步触发与 focus 无关
+
+启动时可能没有选中正在运行的会话。**focus／选中状态不是处理 daemon 事件的条件**。
+所有已订阅会话的状态、权限、队列、receipt 和内容版本观察都继续推进；焦点只影响
+展示需求和调度优先级，不决定是否接收或采纳更新。
+
+正文同步只由以下原因触发，不新增按时钟轮询正文：
+
+- **daemon 事件**：有可应用的有界 append／精确 replace 时，验证来源与基线后更新本地
+  已覆盖范围；只有版本／失效通知、缺少基线或更新落在未缓存范围时，记录 gap／stale。
+  不为后台会话自动补齐全部历史。确有当前阅读需求时，可合并为一次有界尾页／范围请求。
+- **用户操作**：进入／切换会话、回到最新、向上滚动或明确重试时，先展示可用缓存，
+  再按缺失范围发起有界读取。已有新鲜覆盖则不重复拉取；用户仍可显式重试失败请求。
+- **启动／重连的同步握手**：提交服务／来源标识及本地同步位置，接收当前元数据和
+  可续接的增量。无法续接时显式 reset／gap，而不是回退到所有会话的全量正文下载。
+  恢复传输和权限事实不等于恢复原连接的授权，也不重放未决 mutation。
+
+客户端分别记录：最新观察到的内容版本、各缓存范围所覆盖的版本／边界、缺失范围、
+以及正在请求的 generation。订阅 `EventCursor` 用来验证事件序列，不直接当内容页版本；
+普通 metadata revision 变化也不能自动宣称正文过期或完整。
+
+“没有新消息”和“缓存未覆盖／已淘汰／错过增量”是不同状态。未选中会话同样保留这些
+区别；迟到页不能覆盖较新事件，也不能因为收到一条 metadata 更新就把缺口标为已补齐。
+没有事件、没有用户操作且没有已触发请求待完成时，不应出现正文读取请求。
+
 ## 4. 真正的有界读取
 
 每次读取同时受 `max_entries`、`max_payload_bytes`、并发和扫描／时间预算约束。
@@ -135,6 +168,10 @@ byte、count、TTL、全局 LRU 任一触顶都可淘汰，不能只依赖 TTL�
 outcomes 也要纳入，否则 query 层会留住已淘汰页面。全局超预算时先停止预取，再淘汰
 未 pin 的旧页／冷 session，必要时降到 revision-only。
 
+当前 interim 显示窗口实现按每 window 64 MiB encoded 记账，不执行本表的“全局 64 MiB”
+行；32 个有内容窗口的数量上限仍保留。全局回收和 500 MB 常驻验收仍开放，见
+[当前实现与验证](windowed-history.md)。
+
 独立保护并记账：可见 anchor 邻页、selection／AX／Copy 已读取的页、活跃 streaming
 replacement、未落盘数据、原始 request/receipt/Unknown、permission/recovery、draft、
 IME/native input。保护不意味着无限 pin；大范围选择／Copy 用流式导出或有界 admission，
@@ -158,7 +195,9 @@ reducer，或者只改 UI，都不是这一目标的完成。
 
 自动化至少覆盖：百万历史但 tail/older 的返回和峰值有界；上翻再下翻重复访问；
 TTL/byte/count 三触发；多 session 公平；迟到页／重开／epoch／分支变化；巨型 entry；
-实时 append/replace 与旧页交错；断网重试；写失败后不可淘汰；selection/Copy/AX 和 IME
+实时 append/replace 与旧页交错；启动未选中活跃会话时仍采纳推送；无推送／无操作时
+正文请求数为零；metadata-only 不伪造正文覆盖；缓存缺口与无新消息不同；重连不能续接时
+仅有界 reset、不全量回退；断网重试；写失败后不可淘汰；selection/Copy/AX 和 IME
 custody；未加载范围不等同删除；持续运行后 cache/outcome/queue 没有额外全文根。
 
 真实 native A/B 固定 session 数、历史长度、更新速率和窗口；分别测 daemon、UI 的
