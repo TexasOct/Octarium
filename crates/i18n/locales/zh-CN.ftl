@@ -224,7 +224,6 @@ session-mode-follow-up = 后续队列
 session-model-unavailable = 未提供模型信息
 session-model-select = 选择模型：{ $model }
 session-agent-select = 选择 agent
-session-agent-new-session = 选择其他 agent 会打开新会话，并保存为项目默认值
 session-agent-change-uncertain = 等待 agent 偏好确认超时，未打开新会话。请刷新后再试。
 session-model-search = 搜索提供方、模型 ID 或名称
 session-model-keys = ↑↓ 切换 · Enter 选择 · Esc 关闭
@@ -745,6 +744,8 @@ file-refresh-menu = 刷新目录菜单
 file-open-path = 打开文件 { $path }
 file-contents-path = 文件内容 { $path }
 file-check-disk = 检查磁盘
+file-open-missing = 找不到源文件
+file-open-failed = 无法读取源文件
 file-retry-open = 重试打开
 file-save-and-close = 保存并关闭
 file-keep-open = 保持打开
@@ -979,6 +980,7 @@ session-queue-image-count = 图片：{ $count }
 session-queue-submit-hint = Enter 换行 · 点击“添加消息到队列”排队，不中断当前工作
 
 session-queue-legacy-proof = 较早的导入记录归属不明确。取回的内容仍被保留，不会再次导入或确认。
+session-stop-returned-work-saved = 取回的排队内容已保存到草稿。
 
 session-copy-reply = 复制回复
 

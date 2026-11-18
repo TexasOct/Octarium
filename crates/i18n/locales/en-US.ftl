@@ -248,7 +248,6 @@ session-mode-follow-up = Follow-up queue
 session-model-unavailable = Model not reported
 session-model-select = Choose model: { $model }
 session-agent-select = Choose agent
-session-agent-new-session = Choosing another agent opens a new session and saves the project default
 session-agent-change-uncertain = Agent preference confirmation timed out. No session was opened; refresh before trying again.
 session-model-search = Search provider, model ID or name
 session-model-keys = ↑↓ Navigate · Enter Choose · Esc Close
@@ -775,6 +774,8 @@ file-refresh-menu = Refresh directories
 file-open-path = Open file { $path }
 file-contents-path = File contents { $path }
 file-check-disk = Check disk
+file-open-missing = Source file not found
+file-open-failed = Could not read the source file
 file-retry-open = Retry open
 file-save-and-close = Save and close
 file-keep-open = Keep file open
@@ -1015,6 +1016,7 @@ session-queue-image-count = Images: { $count }
 session-queue-submit-hint = Enter for a new line · Click Add message to queue to enqueue without interrupting active work
 
 session-queue-legacy-proof = An older import record has ambiguous ownership. Returned work is retained; no additional import or acknowledgment.
+session-stop-returned-work-saved = Returned queue items were saved to your draft.
 
 session-copy-reply = Copy reply
 
