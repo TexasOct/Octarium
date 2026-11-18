@@ -22,6 +22,7 @@ struct DocumentSource {
     markdown: OnceCell<markdown::PreparedMarkdown>,
     definitions: OnceCell<markdown::DocumentUpdates>,
     context: Option<TextDocument>,
+    streaming: Option<Rc<markdown::StreamingMarkdown>>,
 }
 impl TextDocument {
     pub fn new(key: impl Into<String>, source: SharedString) -> Self {
@@ -32,6 +33,7 @@ impl TextDocument {
             markdown: OnceCell::new(),
             definitions: OnceCell::new(),
             context: None,
+            streaming: None,
         }))
     }
     /// Paint a source slice using its original message's definitions. Neither
@@ -48,6 +50,29 @@ impl TextDocument {
             markdown: OnceCell::new(),
             definitions: OnceCell::new(),
             context: Some(context.clone()),
+            streaming: None,
+        }))
+    }
+    /// A section-owned cumulative Markdown request. `previous` must be the
+    /// request for the immediately preceding source of the same section; the
+    /// preparation itself stays lazy until rich Markdown is actually requested.
+    pub fn new_streaming(
+        key: impl Into<String>,
+        source: SharedString,
+        previous: Option<&TextDocument>,
+    ) -> Self {
+        let streaming = match previous.and_then(|previous| previous.0.streaming.clone()) {
+            Some(previous) => previous.update(source.clone()),
+            None => markdown::StreamingMarkdown::new(source.clone()),
+        };
+        Self(Rc::new(DocumentSource {
+            key: key.into(),
+            source,
+            terminal: OnceCell::new(),
+            markdown: OnceCell::new(),
+            definitions: OnceCell::new(),
+            context: None,
+            streaming: Some(streaming),
         }))
     }
     pub fn key(&self) -> &str {
@@ -94,6 +119,9 @@ impl TextDocument {
             .into_element()
     }
     pub fn prepared_markdown(&self) -> &markdown::PreparedMarkdown {
+        if let Some(streaming) = &self.0.streaming {
+            return streaming.prepared_markdown();
+        }
         self.0.markdown.get_or_init(|| {
             if let Some(context) = &self.0.context {
                 let definitions = context
@@ -105,6 +133,11 @@ impl TextDocument {
                 markdown::prepare(self.0.source.clone())
             }
         })
+    }
+    /// Retained-preparation counters for a streaming section request. Plain
+    /// requests created for fragments, code or terminal sources have none.
+    pub fn streaming_stats(&self) -> Option<markdown::StreamingStats> {
+        self.0.streaming.as_ref().map(|streaming| streaming.stats())
     }
 }
 

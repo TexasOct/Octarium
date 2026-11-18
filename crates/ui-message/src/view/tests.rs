@@ -43,6 +43,7 @@ mod documents;
 mod media;
 mod mounted;
 mod stream_code;
+mod streaming_markdown;
 mod tool_states;
 mod work_clock;
 

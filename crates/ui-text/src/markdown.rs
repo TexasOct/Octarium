@@ -6,11 +6,13 @@ mod file_targets;
 mod html_literals;
 mod native;
 mod references;
+mod streaming;
 mod updates;
 pub use anchors::{decode_fragment, destinations};
 pub use file_targets::{FileOpenHost, FileOpenSink, FileTarget, parse_file_target};
 pub(crate) use native::activate_target;
 pub use native::{PreparedMarkdown, prepare, prepare_fragment, render, render_shared};
+pub use streaming::{StreamingMarkdown, StreamingStats};
 pub use updates::{DocumentUpdates, Update};
 
 pub use crate::prose::has_markdown_structure;

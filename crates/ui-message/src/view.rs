@@ -623,12 +623,19 @@ fn section_document(section: ReadSignal<Section>) -> Memo<TextDocument> {
                 .map(|source| TextDocument::new(context_key.clone(), source.clone().into()))
         })
     });
+    let retained = std::cell::RefCell::new(None::<TextDocument>);
     computed(move || {
+        let source = source.get().into();
         context.with(|context| {
             if let Some(context) = context {
-                TextDocument::new_fragment(display_key.clone(), source.get().into(), context)
+                *retained.borrow_mut() = None;
+                TextDocument::new_fragment(display_key.clone(), source, context)
             } else {
-                TextDocument::new(display_key.clone(), source.get().into())
+                let previous = retained.borrow().clone();
+                let document =
+                    TextDocument::new_streaming(display_key.clone(), source, previous.as_ref());
+                *retained.borrow_mut() = Some(document.clone());
+                document
             }
         })
     })

@@ -22,6 +22,8 @@ and other builder traits from `nsh_core::prelude` when composing returned values
 TextDocument::new(key: impl Into<String>, source: SharedString) -> TextDocument
 TextDocument::new_fragment(key: impl Into<String>, source: SharedString, context: &TextDocument)
     -> TextDocument
+TextDocument::new_streaming(key: impl Into<String>, source: SharedString,
+    previous: Option<&TextDocument>) -> TextDocument
 TextDocument::key(&self) -> &str
 TextDocument::source(&self) -> &SharedString
 TextDocument::same_document(&self, other: &Self) -> bool
@@ -32,6 +34,7 @@ TextDocument::render_terminal(&self) -> nsh_core::element::AnyElement
 TextDocument::render_markdown(&self, host: Option<markdown::FileOpenHost>)
     -> nsh_core::element::AnyElement
 TextDocument::prepared_markdown(&self) -> &markdown::PreparedMarkdown
+TextDocument::streaming_stats(&self) -> Option<markdown::StreamingStats>
 
 render_plain(key: impl Into<String>, source: SharedString)
     -> nsh_core::element::AnyElement
@@ -56,6 +59,19 @@ row identity and reactive replacement when payloads change. `native::reading`
 binds cumulative requests to the same native TextView/document property; plain
 text stays in one reactive Text leaf. Fragment requests take definitions from
 the original message while Source Copy still addresses only the fragment.
+`new_streaming` derives the next request for one section's cumulative source.
+It retains the native conversion of closed top-level blocks whose normalized
+range and Markdown AST node are identical after a proven raw-byte append. A
+retained `Block` is an owned NSH value: reuse avoids repeating the AST-to-`Block`
+conversion, not the owned clone that NSH's `Document` requires. The Markdown
+AST and the full NSH rich `Document` are still produced from the whole source on
+every step; this is not an O(delta) parser and does not claim one.
+Non-append sources, changed global reference definitions, footnote syntax,
+unstable normalization or an unprovable block/block-count relationship discard
+the retained payload. Headings are not cached because NSH assigns anchors with a
+document-wide slugger. `StreamingStats` exposes preparation/reuse/invalidation
+counters per section owner; it is not a process-global cache. A later request
+never changes an earlier request's exact source or prepared document.
 
 `PreparedMarkdown::{source, document}` expose the retained source and NSH rich
 `Document`. `PreparedMarkdown::render(&self, key: &str, host: Option<FileOpenHost>)`
@@ -80,6 +96,10 @@ matched from clipboard contents.
   byte ranges. HTML, images and unsupported math remain literal; no remote image
   loads, executable HTML or terminal actions are introduced. Streaming repair
   is disabled so incomplete source is not silently rewritten.
+- `markdown::StreamingMarkdown` and `TextDocument::new_streaming` are the
+  production section owner for cumulative Markdown. Retained native blocks share
+  no mutable parser state; source offsets and compensated source maps are rebuilt
+  for the complete current source, so Copy and mapped ranges stay exact.
 - `markdown::DocumentUpdates::{new, update, source}` retains exact cumulative
   definition freshness, revision and top-level chunk-range planning.
   `fragment_with_definitions(&self, source: &str) -> String` prepares nested

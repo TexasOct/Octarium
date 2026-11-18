@@ -1,6 +1,6 @@
 //! Native rich-document preparation. The parser remains NSH's, with only the
 //! application's source-preserving literal/reference compensation intercepted.
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
 use nsh_base::text_view::{
     Block, Document, Inline, MarkdownOptions, MarkdownPlugin, MarkdownPlugins, ParseContext,
@@ -10,6 +10,7 @@ use nsh_core::{
     element::{open_url, set_clipboard},
     prelude::*,
 };
+use octarium_sync::PoisonExt;
 
 use super::{Definitions, FileOpenHost, Node, SourceContext, html_literals, references};
 
@@ -141,11 +142,44 @@ fn alert_paragraph(node: &Node, source: &str) -> Option<(Node, Node)> {
     Some((Node::Paragraph(offered), Node::Paragraph(projected)))
 }
 
+/// One top-level block whose source prefix is closed and whose native NSH
+/// conversion can be reused by a later cumulative append.
+///
+/// `block` is an owned native value, not an `Arc` inside NSH. Reuse therefore
+/// avoids the AST-to-`Block` conversion, but the parser still receives an owned
+/// `Block` clone. Cache entries are shared by `Arc` only so re-indexing or
+/// rebuilding the retained list does not clone the whole payload again.
+pub(super) struct RetainedBlock {
+    range: std::ops::Range<usize>,
+    node: Node,
+    block: Block,
+}
+
+/// Retained native payload for one exact source. Only the native conversion is
+/// retained; the Markdown AST is still parsed in full on every preparation.
+pub(super) struct RetainedMarkdown {
+    source: SharedString,
+    definitions: references::DocumentDefinitions,
+    blocks: Vec<Arc<RetainedBlock>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct PrepareReport {
+    pub reused_blocks: usize,
+    pub prepared_blocks: usize,
+    pub invalidated: bool,
+}
+
 #[derive(Clone)]
 struct SourceSemantics {
     /// Native parser offsets address its normalized input. Build this index
     /// once, never normalize or scan source prefixes during block rendering.
     indexed: Arc<HashMap<(usize, usize), MappedEntry>>,
+    /// Closed top-level blocks from the previous cumulative source. The AST is
+    /// still parsed in full; only native conversion of a proven-identical node
+    /// is shared.
+    retained: Arc<HashMap<(usize, usize), Arc<RetainedBlock>>>,
+    reused: Option<Rc<Cell<usize>>>,
 }
 impl MarkdownPlugin for SourceSemantics {
     fn configure(&self, options: &mut ::markdown::ParseOptions) {
@@ -159,6 +193,18 @@ impl MarkdownPlugin for SourceSemantics {
     }
     fn block(&self, node: &Node, cx: &mut ParseContext<'_>) -> Option<Block> {
         let position = node.position()?;
+        if let Some(entry) = self
+            .retained
+            .get(&(position.start.offset, position.end.offset))
+            && &entry.node == node
+        {
+            if let Some(reused) = &self.reused {
+                reused.set(reused.get() + 1);
+            }
+            // NSH's document owns `Block` values. This is the required payload
+            // clone; the retention avoids repeating the parser conversion.
+            return Some(entry.block.clone());
+        }
         if let Some(entry) = self
             .indexed
             .get(&(position.start.offset, position.end.offset))
@@ -246,7 +292,7 @@ impl PreparedMarkdown {
 
 pub fn prepare(source: SharedString) -> PreparedMarkdown {
     let parser_source = source.to_string();
-    prepare_input(source, parser_source, None)
+    prepare_input(source, parser_source, None, None, false).0
 }
 
 /// Context contributes only typed definitions, never visible prose or Copy
@@ -259,19 +305,120 @@ pub fn prepare_fragment(
         source.clone(),
         context.fragment_with_definitions(&source),
         Some(context.definitions.clone()),
+        None,
+        false,
     )
+    .0
+}
+
+/// Prepare one cumulative source step. The Markdown AST is parsed in full every
+/// time so stable top-level boundaries can be proven; only native NSH
+/// conversion of an unchanged closed block is retained.
+pub(super) fn prepare_streaming(
+    source: SharedString,
+    previous: Option<&RetainedMarkdown>,
+) -> (PreparedMarkdown, Option<RetainedMarkdown>, PrepareReport) {
+    let parser_source = source.to_string();
+    prepare_input(source, parser_source, None, previous, true)
+}
+
+fn definitions_snapshot(definitions: &Definitions) -> references::DocumentDefinitions {
+    definitions.lock_or_recover().clone()
+}
+
+/// Footnotes are collected and numbered across the whole document. Caching a
+/// block that references or defines one would bypass that document-wide state.
+fn has_footnotes(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::FootnoteDefinition(_) | Node::FootnoteReference(_)
+    ) || node
+        .children()
+        .is_some_and(|children| children.iter().any(has_footnotes))
+}
+
+/// NSH assigns heading anchors with a document-wide slugger. A cached heading
+/// would skip that side effect, including headings nested in containers.
+fn has_heading(node: &Node) -> bool {
+    matches!(node, Node::Heading(_))
+        || node
+            .children()
+            .is_some_and(|children| children.iter().any(has_heading))
+}
+
+/// Pair top-level AST block nodes with the native blocks they produced. A
+/// mismatch (for example a blank paragraph that produces no block) disables
+/// retention rather than guessing an offset relationship. Unchanged blocks
+/// reuse their previous `Arc` entry; only new entries clone the owned payload.
+fn retain_markdown(
+    source: &SharedString,
+    root: &Node,
+    definitions: &references::DocumentDefinitions,
+    document: &Document,
+    previous: &HashMap<(usize, usize), Arc<RetainedBlock>>,
+    footnotes: bool,
+) -> Option<RetainedMarkdown> {
+    if footnotes {
+        return None;
+    }
+    let children = root.children()?;
+    let block_children: Vec<&Node> = children
+        .iter()
+        .filter(|node| {
+            !matches!(
+                node,
+                Node::Definition(_) | Node::FootnoteDefinition(_) | Node::MdxjsEsm(_)
+            )
+        })
+        .collect();
+    if block_children.len() != document.blocks.len() {
+        return None;
+    }
+    let mut blocks = Vec::new();
+    for (node, block) in block_children.into_iter().zip(&document.blocks) {
+        // Heading anchors are assigned by NSH's document-wide slugger. Let NSH
+        // see every heading (including nested ones) rather than bypassing it.
+        if has_heading(node) {
+            continue;
+        }
+        let position = node.position()?;
+        let range = position.start.offset..position.end.offset;
+        let retained = previous
+            .get(&(range.start, range.end))
+            .filter(|retained| &retained.node == node)
+            .cloned()
+            .unwrap_or_else(|| {
+                Arc::new(RetainedBlock {
+                    range,
+                    node: node.clone(),
+                    block: block.clone(),
+                })
+            });
+        blocks.push(retained);
+    }
+    Some(RetainedMarkdown {
+        source: source.clone(),
+        definitions: definitions.clone(),
+        blocks,
+    })
 }
 
 fn prepare_input(
     source: SharedString,
     parser_source: String,
     definitions: Option<Definitions>,
-) -> PreparedMarkdown {
+    previous: Option<&RetainedMarkdown>,
+    retain: bool,
+) -> (PreparedMarkdown, Option<RetainedMarkdown>, PrepareReport) {
     // Parse exactly NSH's normalized input; retain original fragment boundaries
     // separately so appended definitions cannot become source-copy coordinates.
     let (normalized, _) = SourceOffsets::normalize(&parser_source);
     let (_, offsets) = SourceOffsets::normalize(&source);
     let definitions = definitions.unwrap_or_else(|| super::definitions(&normalized));
+    // Link definitions resolve globally and can change earlier visible blocks;
+    // compare the complete definitions snapshot before retaining anything.
+    let definitions_now =
+        (retain || previous.is_some()).then(|| definitions_snapshot(&definitions));
     let mut mapped = Vec::new();
     fn project(node: &Node, source: &str, definitions: &Definitions) -> Option<MappedBlock> {
         let context = SourceContext::new(source);
@@ -317,9 +464,32 @@ fn prepare_input(
     let mut options = ::markdown::ParseOptions::gfm();
     options.constructs.math_text = true;
     options.constructs.math_flow = true;
-    if let Ok(root) = ::markdown::to_mdast(&normalized, &options) {
-        collect(&root, &normalized, &definitions, &mut mapped, false);
+    let root = ::markdown::to_mdast(&normalized, &options).ok();
+    if let Some(root) = &root {
+        collect(root, &normalized, &definitions, &mut mapped, false);
     }
+    let source_text: &str = &source;
+    let footnotes = root.as_ref().is_some_and(has_footnotes);
+    let mut retained = HashMap::new();
+    let mut invalidated = false;
+    if let Some(previous) = previous {
+        let reusable = root.is_some()
+            && parser_source == source_text
+            && source_text.starts_with(previous.source.as_str())
+            && definitions_now
+                .as_ref()
+                .is_some_and(|current| current == &previous.definitions)
+            && !footnotes;
+        if reusable {
+            for block in &previous.blocks {
+                retained.insert((block.range.start, block.range.end), block.clone());
+            }
+        } else {
+            invalidated = true;
+        }
+    }
+    let retained_index = Arc::new(retained);
+    let reused_counter = Rc::new(Cell::new(0));
     let semantics = SourceSemantics {
         indexed: Arc::new(
             mapped
@@ -328,6 +498,8 @@ fn prepare_input(
                 .map(|entry| ((entry.range.start, entry.range.end), entry))
                 .collect(),
         ),
+        retained: retained_index.clone(),
+        reused: Some(reused_counter.clone()),
     };
     let plugins = MarkdownPlugins::new().with(semantics.clone());
     let document = Parser::new()
@@ -340,12 +512,36 @@ fn prepare_input(
         })
         .plugins(&plugins)
         .markdown(&parser_source);
-    PreparedMarkdown {
-        source,
-        document,
-        mapped: Arc::new(mapped),
-        offsets: Arc::new(offsets),
-    }
+    let reused_blocks = reused_counter.get();
+    let report = PrepareReport {
+        reused_blocks,
+        prepared_blocks: document.blocks.len().saturating_sub(reused_blocks),
+        invalidated,
+    };
+    let next = retain
+        .then(|| {
+            root.as_ref().and_then(|root| {
+                retain_markdown(
+                    &source,
+                    root,
+                    definitions_now.as_ref()?,
+                    &document,
+                    retained_index.as_ref(),
+                    footnotes,
+                )
+            })
+        })
+        .flatten();
+    (
+        PreparedMarkdown {
+            source,
+            document,
+            mapped: Arc::new(mapped),
+            offsets: Arc::new(offsets),
+        },
+        next,
+        report,
+    )
 }
 
 pub fn render(key: impl Into<String>, source: &str, host: Option<FileOpenHost>) -> AnyElement {
