@@ -307,6 +307,55 @@ fn alias_completion_cannot_capture_or_activate_a_later_locked_owner() {
     });
 }
 #[test]
+fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
+    run(|| {
+        let (origin, editor, scope, source) = fixture();
+        origin.model.update(|m| {
+            m.request = scope.request;
+            m.status = crate::nsh::model::Status::Observing;
+            m.workspaces.push(crate::nsh::model::WorkspaceRow {
+                key: scope.workspace.clone(),
+                title: "Workspace".into(),
+                project: "Project".into(),
+                project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/daemon/project"),
+                )
+                .unwrap(),
+            });
+        });
+        let other = origin.for_leaf(origin.split_leaf(Axis::Horizontal).unwrap().0);
+        other.activate();
+        let target =
+            octarium_ui_text::markdown::parse_file_link("file:///daemon/other/my%20file.rs")
+                .unwrap();
+        let external = WorkspaceFileId::from_absolute_path(&target.path).unwrap();
+        assert_eq!(origin.topology.get().active, other.leaf_id());
+        assert!(origin.open_file_link(&scope.workspace, &target, None));
+        settle(&origin);
+        assert_eq!(editor.view().active, Some(external.clone()));
+        assert_eq!(origin.topology.get().active, origin.leaf_id());
+        assert_eq!(
+            Pane::new(&origin).selected().get(),
+            Some(PaneItem::File(external.clone()))
+        );
+
+        assert!(other.open_file_link(&scope.workspace, &target, None));
+        settle(&origin);
+        assert_eq!(origin.topology.get().active, origin.leaf_id());
+        assert_eq!(editor.view().documents.len(), 1);
+        assert_eq!(source.resolved.load(Ordering::SeqCst), 2);
+
+        let relative = octarium_ui_text::markdown::parse_file_link("src/main.rs:2").unwrap();
+        assert!(other.open_file_link(&scope.workspace, &relative, None));
+        settle(&origin);
+        assert_eq!(
+            editor.view().active,
+            Some(WorkspaceFileId::from_absolute_path("/daemon/project/src/main.rs",).unwrap())
+        );
+        assert_eq!(origin.topology.get().active, other.leaf_id());
+    });
+}
+#[test]
 fn canonical_alias_focuses_existing_owner_without_duplicate_or_theft() {
     run(|| {
         let (s, e, scope, source) = fixture();

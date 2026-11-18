@@ -104,8 +104,14 @@ def collect_notices(stage, native):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, dest)
     js(notices / "cargo-graph-inventory.json", inventory)
+    pi_markdown = ROOT / "crates/terminal-agents/assets/pi/vendor"
+    bundled = notices / "pi-markdown"
+    bundled.mkdir()
+    for filename in ("README.md", "LICENSE-lezer-markdown", "LICENSE-lezer-common-highlight"):
+        shutil.copy2(pi_markdown / filename, bundled / filename)
     (notices / "README.txt").write_text(
-        "Cargo dependency graph inventory and available upstream notices. Includes "
+        "Cargo dependency graph inventory and available upstream notices, plus "
+        "the notices for the bundled Pi Markdown parser. The Cargo graph includes "
         "workspace/development dependencies; not an exact binary SBOM. License "
         "expressions are upstream metadata, not a legal redistribution approval.\n"
     )

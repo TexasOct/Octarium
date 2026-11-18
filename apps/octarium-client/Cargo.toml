@@ -23,6 +23,7 @@ nsh = [
     "dep:octarium-ui-subagents",
     "dep:octarium-ui-syntax",
     "dep:octarium-ui-terminal",
+    "dep:octarium-ui-text",
     "dep:octarium-ui-theme",
 ]
 
@@ -62,6 +63,7 @@ octarium-ui-settings              = { workspace = true, optional = true }
 octarium-ui-subagents             = { workspace = true, optional = true }
 octarium-ui-syntax                = { workspace = true, optional = true }
 octarium-ui-terminal              = { workspace = true, optional = true }
+octarium-ui-text                  = { workspace = true, optional = true }
 octarium-ui-theme                 = { workspace = true, default-features = false, optional = true }
 octarium-wire.workspace           = true
 octarium-logging.workspace        = true

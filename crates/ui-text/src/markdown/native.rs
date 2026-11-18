@@ -570,7 +570,7 @@ pub(crate) fn activate_target(target: &str, host: Option<&FileOpenHost>) {
         }
         super::LinkPolicy::CopyTarget => {
             if let Some(host) = host
-                && let Some(file) = super::parse_file_target(target)
+                && let Some(file) = super::parse_file_link(target)
                 && (host.open)(&file)
             {
                 return;

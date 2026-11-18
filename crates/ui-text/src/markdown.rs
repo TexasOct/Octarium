@@ -9,7 +9,9 @@ mod references;
 mod streaming;
 mod updates;
 pub use anchors::{decode_fragment, destinations};
-pub use file_targets::{FileOpenHost, FileOpenSink, FileTarget, parse_file_target};
+pub use file_targets::{
+    FileOpenHost, FileOpenSink, FileTarget, file_token, parse_file_link, parse_file_target,
+};
 pub(crate) use native::activate_target;
 pub use native::{PreparedMarkdown, prepare, prepare_fragment, render, render_shared};
 pub use streaming::{StreamingMarkdown, StreamingStats};

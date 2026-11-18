@@ -405,7 +405,10 @@ contexts such as `Root` focus navigation cannot consume them. Commands declared
 in the terminal's own key context stay on the keymap path.
 
 Pointer input is scoped to the painted terminal grid, excluding padding and
-status chrome. Requested mouse tracking takes priority over alternate-scroll
+status chrome. A primary click on a local OSC 8 file link (or ⌘-click on a
+bare absolute path) is an editor action. Its press and release stay out of
+PTY mouse reporting; a drag cancels the open. Otherwise, requested mouse
+tracking takes priority over alternate-scroll
 arrow keys: report wheel, button press, drag and release using viewport-relative
 cell coordinates and the requested SGR, UTF-8 or legacy protocol. Never subtract
 the scrollback offset from wire coordinates or treat mouse input as typed text

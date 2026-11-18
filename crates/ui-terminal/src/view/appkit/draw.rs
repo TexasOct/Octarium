@@ -88,8 +88,14 @@ impl Grid {
                 resources.color(cursor_color).setFill();
                 NSBezierPath::fillRect(rect);
             }
+            let pressed_link = self
+                .ivars()
+                .file_press
+                .borrow()
+                .as_ref()
+                .and_then(|click| super::super::links::pressed_osc_range(frame, click));
             // Pass 2: glyphs and their decorations in exact cell positions.
-            for cell in &frame.cells {
+            for (index, cell) in frame.cells.iter().enumerate() {
                 if !rows.contains(cell.line, frame.offset) {
                     continue;
                 }
@@ -100,7 +106,10 @@ impl Grid {
                     continue;
                 }
                 let glyph = paint::glyph(&cell.text);
-                if !glyph && !paint::decorated(flags) {
+                let pressed = pressed_link
+                    .as_ref()
+                    .is_some_and(|range| range.contains(&index));
+                if !glyph && !paint::decorated(flags) && !pressed {
                     continue;
                 }
                 let row = i64::from(cell.line) + frame.offset as i64;
@@ -140,7 +149,7 @@ impl Grid {
                     }
                     NSGraphicsContext::restoreGraphicsState_class();
                 }
-                if !paint::decorated(flags) {
+                if !paint::decorated(flags) && !pressed {
                     continue;
                 }
                 let ink = cell
@@ -148,15 +157,16 @@ impl Grid {
                     .map_or(foreground, |ink| paint::resolve(ink, theme, frame));
                 resources.color(ink).setFill();
                 // Each decoration is drawn as its own visible style.
-                if flags.intersects(Flags::ALL_UNDERLINES) {
-                    let thickness = if flags.contains(Flags::DOUBLE_UNDERLINE) {
+                if pressed || flags.intersects(Flags::ALL_UNDERLINES) {
+                    let thickness = if pressed || flags.contains(Flags::DOUBLE_UNDERLINE) {
                         2.0
                     } else {
                         1.0
                     };
-                    let broken = flags.intersects(
-                        Flags::UNDERCURL | Flags::DOTTED_UNDERLINE | Flags::DASHED_UNDERLINE,
-                    );
+                    let broken = !pressed
+                        && flags.intersects(
+                            Flags::UNDERCURL | Flags::DOTTED_UNDERLINE | Flags::DASHED_UNDERLINE,
+                        );
                     let y = point.y + height - thickness;
                     if broken {
                         let dash: f64 = if flags.contains(Flags::DOTTED_UNDERLINE) {

@@ -17,6 +17,7 @@ octarium-sync.workspace    = true
 nsh-core.workspace           = true
 nsh-platform-macos.workspace = true
 objc2                        = "0.6.5"
+octarium-ui-text.workspace   = true
 octarium-ui-theme            = { workspace = true, default-features = false }
 serde.workspace              = true
 serde_json.workspace         = true

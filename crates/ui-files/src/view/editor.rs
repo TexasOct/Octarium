@@ -234,6 +234,139 @@ fn retained_document_surface(
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
     presentation: Presentation,
 ) -> impl IntoElement {
+    let retry = dispatch(owner, snapshot, custody.signal, copy);
+    let independent = matches!(presentation.surface, Surface::Independent(..));
+    let may_retry = move || {
+        let document = row.get();
+        let visible = match presentation.surface {
+            Surface::Independent(permission, _) => permission.with(|admit| admit()),
+            _ => snapshot.with(|view| view.active.as_ref() == Some(&document.file)),
+        };
+        !document.loaded && !document.loading && visible && !custody.signal.get()
+    };
+    view()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .style_when(
+            move || {
+                !independent && snapshot.with(|view| view.active.as_ref() != Some(&row.get().file))
+            },
+            |style| style.hidden(),
+        )
+        .child(
+            when(move || row.with(|document| document.loaded), {
+                let custody = custody.clone();
+                move || {
+                    loaded_document_surface(
+                        row,
+                        owner,
+                        snapshot,
+                        custody.clone(),
+                        catalog,
+                        copy,
+                        presentation,
+                    )
+                }
+            })
+            .otherwise(move || {
+                let retry = retry.clone();
+                view()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .items_center()
+                    .justify_center()
+                    .gap(px(space::SM))
+                    .p(px(space::LG))
+                    .child(
+                        text(move || {
+                            let message = row.with(|document| {
+                                if document.loading {
+                                    MessageId::FileLoading
+                                } else if document.deleted {
+                                    MessageId::FileOpenMissing
+                                } else {
+                                    MessageId::FileOpenFailed
+                                }
+                            });
+                            copy.with(|i18n| i18n.borrow_mut().tr(message, &[]))
+                        })
+                        .modern_type(typography::HEADING)
+                        .text_color(style::color(ColorRole::Text))
+                        .text_center(),
+                    )
+                    .child(when(
+                        move || row.with(|document| !document.loading),
+                        move || {
+                            let retry = retry.clone();
+                            let label = move || {
+                                copy.with(|i18n| {
+                                    i18n.borrow_mut().tr(MessageId::FileRetryOpen, &[])
+                                })
+                            };
+                            style::label_action("refresh-cw")
+                                .accessibility_label(move || Some(label().into()))
+                                .disabled(move || !may_retry())
+                                .on_press(move || {
+                                    if untracked(may_retry)
+                                        && document_admitted(
+                                            row,
+                                            owner,
+                                            snapshot,
+                                            presentation.surface,
+                                        )
+                                    {
+                                        retry(row.get_untracked(), EditorAction::RetryLoad);
+                                    }
+                                })
+                                .child(text(label))
+                        },
+                    ))
+            }),
+        )
+}
+
+// Presentation may belong to another pane, but editor actions still require
+// the actor's exact current activation, not a queued command.
+fn document_admitted(
+    row: ReadSignal<DocumentView>,
+    owner: Signal<Option<Editor>>,
+    snapshot: Signal<EditorView>,
+    surface: Surface,
+) -> bool {
+    let independent = matches!(surface, Surface::Independent(..));
+    if let Surface::Independent(permission, _) = surface
+        && !untracked(|| permission.with(|admit| admit()))
+    {
+        return false;
+    }
+    let document = row.get_untracked();
+    owner.get_untracked().is_some_and(|editor| {
+        let view = editor.view();
+        view.active.as_ref() == Some(&document.file)
+            && view
+                .scope
+                .as_ref()
+                .is_some_and(|scope| scope.workspace == document.workspace)
+            && (!independent || view.scope == snapshot.get_untracked().scope)
+            && view.documents.iter().any(|known| {
+                known.file == document.file && known.incarnation == document.incarnation
+            })
+    })
+}
+
+fn loaded_document_surface(
+    row: ReadSignal<DocumentView>,
+    owner: Signal<Option<Editor>>,
+    snapshot: Signal<EditorView>,
+    custody: CompositionPin,
+    catalog: Signal<Option<CatalogSnapshot>>,
+    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    presentation: Presentation,
+) -> impl IntoElement {
     let Presentation { surface, focus } = presentation;
     let editor_ref = focus.map(|(reference, _)| reference);
     let focused = focus.map(|(_, focused)| focused);
@@ -306,24 +439,7 @@ fn retained_document_surface(
             }
         }
     });
-    // Presentation may belong to another pane, but editing still requires the
-    // actor's exact current activation. Never authorize it from a queued command.
-    let admitted = move || {
-        let document = row.get_untracked();
-        permission.is_none_or(|permission| untracked(|| permission.with(|admit| admit())))
-            && owner.get_untracked().is_some_and(|editor| {
-                let view = editor.view();
-                view.active.as_ref() == Some(&document.file)
-                    && view
-                        .scope
-                        .as_ref()
-                        .is_some_and(|scope| scope.workspace == document.workspace)
-                    && (!independent || view.scope == snapshot.get_untracked().scope)
-                    && view.documents.iter().any(|known| {
-                        known.file == document.file && known.incarnation == document.incarnation
-                    })
-            })
-    };
+    let admitted = move || document_admitted(row, owner, snapshot, surface);
     let button = move |label: UiText, intent| {
         let accessible_label = label.clone();
         let action = dispatch(owner, snapshot, composing, copy);
@@ -382,12 +498,6 @@ fn retained_document_surface(
         .min_w(px(0.0))
         .min_h(px(0.0))
         .gap(px(if modern { 0.0 } else { space::XS }))
-        .style_when(
-            move || {
-                !independent && snapshot.with(|view| view.active.as_ref() != Some(&row.get().file))
-            },
-            |style| style.hidden(),
-        )
         .children((!modern).then(|| {
             view()
                 .flex_row()

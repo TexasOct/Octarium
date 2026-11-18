@@ -7,7 +7,7 @@ pub(crate) mod conversation;
 pub(crate) mod dock;
 mod fonts;
 pub(crate) mod hosts;
-mod notifications;
+pub(super) mod notifications;
 mod settings_syntax;
 pub(crate) mod shell;
 

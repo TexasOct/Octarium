@@ -2,6 +2,7 @@
 //! original ui-text document, source keys, safe links and selection stay intact.
 use nsh_base::text_view::{Block, CustomNode, Document, PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
+use octarium_ui_text::markdown::FileOpenHost;
 use octarium_ui_theme::style::{
     self, ColorRole, ModernStyled, dimension, space, typography, weight,
 };
@@ -135,6 +136,9 @@ pub(super) fn styles_in_context(compact: bool) -> TextViewStyles {
     styles
 }
 
+mod file_links;
+pub(super) use file_links::{link_files, plain_file_links};
+
 const MODERN_H2: &str = "octarium-modern-h2";
 const MODERN_QUOTE: &str = "octarium-modern-quote";
 
@@ -184,7 +188,11 @@ pub(super) fn project(mut document: Document) -> Document {
     document
 }
 
-pub(super) fn render_custom_in_context(node: &CustomNode, compact: Memo<bool>) -> AnyElement {
+pub(super) fn render_custom_in_context(
+    node: &CustomNode,
+    compact: Memo<bool>,
+    file_host: Option<FileOpenHost>,
+) -> AnyElement {
     // PreparedMarkdown's public adapter preserves its Report-only safe URL
     // policy. Nested TextViews explicitly inherit selection, recursion,
     // Modern parts and the disabled unsupported Copy actions.
@@ -198,12 +206,14 @@ pub(super) fn render_custom_in_context(node: &CustomNode, compact: Memo<bool>) -
         ])])
     };
     let content = octarium_ui_text::markdown::prepare("".into())
-        .render("modern-nested", None)
+        .render("modern-nested", file_host.clone())
         .document(Some(document))
         .selectable(true)
         .links(nsh_base::text_view::TextViewLinks::Report)
         .code_block_actions(Vec::new())
-        .render_custom(move |node: &CustomNode| render_custom_in_context(node, compact))
+        .render_custom(move |node: &CustomNode| {
+            render_custom_in_context(node, compact, file_host.clone())
+        })
         .styles({
             let name = node.name.clone();
             move || {

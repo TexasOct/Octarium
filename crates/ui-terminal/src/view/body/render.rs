@@ -87,7 +87,20 @@ pub fn terminal_body(
         Some(worker) => {
             let alive = observed.alive.clone();
             let controller = leaf.controller.clone();
+            let file_open = leaf.file_open.clone();
+            let file_visible = leaf.visible.clone();
             let grid = native(COMPONENT)
+                .prop("fileNavigation", {
+                    let has_host = file_open.is_some();
+                    let visible = file_visible.clone();
+                    move || {
+                        serde_json::Value::Bool(
+                            has_host
+                                && visible.as_ref().is_none_or(|visible| visible())
+                                && !occlusion.is_some_and(|o| o.blocked()),
+                        )
+                    }
+                })
                 .prop("focusBlocked", move || {
                     serde_json::json!(occlusion.is_some_and(|o| o.blocked()))
                 })
@@ -137,6 +150,30 @@ pub fn terminal_body(
                     if event.name.as_ref() == super::super::COMPOSITION_EVENT {
                         if let Some(marked) = event.data.as_bool() {
                             publish_composition(&composition_observation, shell_composing, marked);
+                        }
+                        return;
+                    }
+                    if event.name.as_ref() == super::super::FILE_OPEN_EVENT {
+                        use super::super::{links, mailbox};
+                        if let Some(open) = &file_open
+                            && file_visible.as_ref().is_none_or(|visible| visible())
+                            && !occlusion.is_some_and(|o| o.blocked())
+                            && let Ok(click) =
+                                serde_json::from_value::<links::Click>(event.data.clone())
+                            && frame
+                                .get_untracked()
+                                .is_some_and(|notice| notice.same_generation(click.notice))
+                            && let Some(current) = mailbox::resolve(click.notice)
+                            && click.notice.same_generation(mailbox::Notice::of(&current))
+                            && let Some(target) = links::target(
+                                &current,
+                                click.row,
+                                click.column,
+                                click.allow_plain_path,
+                            )
+                            && target.original == click.original
+                        {
+                            open(&target);
                         }
                         return;
                     }

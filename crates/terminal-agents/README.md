@@ -25,7 +25,7 @@ src/
 assets/
 ├── opencode/plugin.mjs         # Server registration, no second event stream
 ├── opencode/tui.mjs            # Selected TUI session and native state
-└── pi/extension.mjs            # Public Pi extension API
+└── pi/{extension,markdown-links}.mjs # Public Pi events and display-only file links
 ```
 
 Callers choose an agent and a launch target; they do not depend on CLI flags or
@@ -129,6 +129,25 @@ hook limit and an absolute 250 ms incomplete-frame deadline; ingress never
 blocks the PTY worker. Capacity/setup/version failures leave the CLI usable with
 process-only coverage. Native session metadata does not convert the ordinary
 shell leaf into a durable managed-agent restore record.
+
+## Pi terminal Markdown links
+
+For managed Pi and wrapped interactive `pi` invocations, Octarium opts the child
+process into OSC 8 (unless the launch environment sets `PI_HYPERLINKS=0`). On Pi
+versions with the public Markdown transformer, completed assistant messages
+render inline Markdown file links as absolute local `file://` destinations.
+Relative links use the Pi session’s reported cwd, not the terminal project
+root. Without a reported cwd, relative links are left alone. The original
+message, link label and title are unchanged. Web links, code, reference
+definitions and image destinations are not rewritten. Source-location
+suffixes identify the file but do not position the editor cursor.
+
+Click a rendered file link to open an editor tab in the terminal’s window
+using the daemon’s permissions, including outside the project. Older Pi
+builds without this hook still load the observer and can use absolute paths
+and absolute OSC 8 file URIs. Restart an already-running Pi to load new
+adapter assets. The [bundled Markdown parser](assets/pi/vendor/README.md)
+requires no runtime npm dependencies.
 
 ## Startup budget
 

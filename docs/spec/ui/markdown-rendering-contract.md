@@ -301,15 +301,40 @@ Wrong: count raw brackets through code spans, recover an outer reference around 
 
 ### 1. Scope and trigger
 
-Use this host for Markdown local links. Ordinary, reference, mixed literal and nested-list rendering share the optional host. Tool cards, including read/edit/write, do not render separate Open file buttons from their path summaries. Literal terminal/source/JSON contents retain their existing selection path.
+In the session transcript, click a Markdown file link, a recognized path in prose,
+or a filename in inline code. Auto-linking changes only the reading projection,
+not the stored text or its Copy result. Tool path summaries, code blocks and
+literal terminal/source/JSON message content keep their existing selection path.
+In the interactive terminal, click an OSC 8 local file link or ⌘-click a bare
+absolute path. Hover shows a pointing hand when the terminal can handle the
+gesture, and pressing an OSC 8 link emphasizes its underline until release or
+cancellation. Shift keeps local selection available over a link. A link stroke is
+consumed by the grid and cannot fall back to the OS URL opener or PTY mouse
+reporting. Relative terminal paths are not inferred from the project or current
+shell directory.
+For Pi launches with the Markdown transformer API, completed assistant messages
+resolve explicit inline Markdown file-link destinations against the Pi session
+cwd before rendering them as OSC 8 local file URIs. This changes presentation
+only; no message text is rewritten on disk.
 
 ### 2. Signatures
 
-`file_targets::parse_file_target(&str) -> Option<FileTarget>` preserves `original` and separates `path`, positive `line` and `column`. `FileOpenSink` is `Arc<dyn Fn(&FileTarget, &mut Window, &mut App) -> bool + Send + Sync>`; `FileOpenHost` pairs it with the localized label. `AppView::session_file_open_sink(session_id, panel_id, cx)` captures the owning workspace/root, weak AppView and weak FilesSurface. A true result means the host accepted the retained opening request.
+`file_targets::parse_file_link(&str) -> Option<FileTarget>` preserves `original`,
+parses positive `:line[:column]` on plain paths, and decodes local `file://` URI paths.
+`FileOpenSink` is `Rc<dyn Fn(&FileTarget) -> bool>`; `FileOpenHost` pairs it with
+the localized label. A true result means the host handled the activation rather
+than leaving it to Copy fallback.
 
 ### 3. Contracts and ownership
 
-The UI host checks workspace-switch/closing state, session ownership, panel identity and mounted surface before opening. Relative paths bind the captured workspace; explicit links enter as absolute editor candidates. `WorkspaceService::editor_file_id` canonicalizes them off the UI thread, returning a relative identity inside the workspace or an absolute identity outside it. External editors use the existing checked read/stat/save/recreate operations scoped to the canonical file's parent, keeping workspace identity and conflict checks. Navigator `file_id`/directory operations remain contained; absolute expanded-tree paths are rejected. Reopen through FilesSurface/FileEditorController, preserving dirty buffers. The asynchronous FilesPanelOpened subscription checks current surface identity and distinguishes explicit opening from passive restoration. Explicit saved-slot opens select/focus their target; restoration preserves the saved active tab.
+The UI host rechecks the source session or terminal, its selected tab, and live
+workspace authority before opening. Session-relative paths resolve from the
+daemon's project root. Explicit links enter as absolute editor candidates.
+`WorkspaceService::editor_file_id` returns a relative identity inside the workspace
+or an absolute identity outside it. The existing file navigation opens a tab in
+the source window, or focuses the existing canonical tab there, preserving dirty
+buffers. External editors reuse the checked file operations scoped to the
+canonical file's parent; navigator directory operations remain workspace-contained.
 
 `WorkspaceFileId::new` remains relative-only. `from_absolute_path` represents explicit editor candidates; serialized editor/draft/dock/language keys additionally accept absolute paths. Canonical absolute external identities preserve distinct files with the same basename, dirty drafts and restored tabs. External language overrides follow the same editor resolver and retain exact canonical keys.
 
@@ -321,7 +346,12 @@ only on workspace location.
 
 ### 4. Validation and errors
 
-Positive `:line` and `:line:column` suffixes identify the file and do not position the cursor. Schemes, fragments, query syntax, control characters, invalid/nonpositive locations and missing hosts retain explicit Copy fallback. HTTP/HTTPS/mail policy remains external. Preserve original target display and exact Copy. Invalid paths and actual filesystem failures retain localized errors; an outside-workspace location alone is informational.
+Positive `:line` and `:line:column` suffixes identify the file and do not position
+the cursor. Local file URIs accept an empty or `localhost` authority and decode
+percent-escaped paths. Unsupported schemes, URI fragments/queries, invalid
+locations and missing hosts retain the exact Copy fallback in the transcript.
+HTTP/HTTPS/mail policy remains external. File access failures use the existing
+editor error handling; an outside-workspace location alone is informational.
 
 ### 5. Good, base and bad cases
 

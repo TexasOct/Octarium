@@ -25,14 +25,37 @@ impl TerminalAgentAdapter for Pi {
     }
 
     fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String> {
-        let extension = launch.directory().join("pi.js");
-        fs::write(&extension, include_str!("../../assets/pi/extension.mjs"))
-            .map_err(|e| e.to_string())?;
+        let directory = launch.directory();
+        let extension = directory.join("pi.js");
+        fs::create_dir(directory.join("vendor")).map_err(|e| e.to_string())?;
+        for (path, source) in [
+            ("pi.js", include_str!("../../assets/pi/extension.mjs")),
+            (
+                "markdown-links.mjs",
+                include_str!("../../assets/pi/markdown-links.mjs"),
+            ),
+            (
+                "vendor/lezer-markdown.mjs",
+                include_str!("../../assets/pi/vendor/lezer-markdown.mjs"),
+            ),
+        ] {
+            fs::write(directory.join(path), source).map_err(|e| e.to_string())?;
+        }
         let socket = launch.socket().as_os_str().to_owned();
         let token = launch.token().to_owned();
         launch.environment().extend([
             ("OCTARIUM_PI_OBSERVER_SOCKET".into(), socket),
             ("OCTARIUM_PI_OBSERVER_TOKEN".into(), token.into()),
+            // The Octarium terminal supports OSC 8 even when Pi cannot infer
+            // that from TERM. Respect an explicit disable in the launch env.
+            (
+                "PI_HYPERLINKS".into(),
+                if std::env::var_os("PI_HYPERLINKS").as_deref() == Some("0".as_ref()) {
+                    "0".into()
+                } else {
+                    "1".into()
+                },
+            ),
         ]);
         launch.arguments().push("--extension".into());
         launch.arguments().push(extension.into_os_string());

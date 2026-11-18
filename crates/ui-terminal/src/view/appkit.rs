@@ -14,7 +14,7 @@ use objc2::{
     runtime::{AnyObject, Sel},
 };
 use objc2_app_kit::{
-    NSBezierPath, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName,
+    NSBezierPath, NSColor, NSCursor, NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName,
     NSForegroundColorAttributeName, NSGraphicsContext, NSPasteboard, NSPasteboardTypeString,
     NSResponder, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView,
 };
@@ -100,6 +100,10 @@ struct State {
     anchor: Value<Option<(i64, u16)>>,
     /// The button whose press this view reported; its motion/release belong to it.
     pressed: Value<Option<Button>>,
+    file_press: RefCell<Option<super::links::Click>>,
+    file_stroke: Value<bool>,
+    file_navigation: Value<bool>,
+    link_cursor: Value<bool>,
     tracking: RefCell<Option<Retained<NSTrackingArea>>>,
     /// Resolved terminal font injected by the leaf; `None` keeps measured default.
     font: RefCell<Option<protocol::Font>>,
@@ -254,6 +258,8 @@ define_class!(
                 NSTrackingArea::initWithRect_options_owner_userInfo(
                     NSTrackingArea::alloc(), NSRect::ZERO,
                     NSTrackingAreaOptions::MouseMoved
+                        | NSTrackingAreaOptions::MouseEnteredAndExited
+                        | NSTrackingAreaOptions::CursorUpdate
                         | NSTrackingAreaOptions::ActiveInKeyWindow
                         | NSTrackingAreaOptions::InVisibleRect,
                     Some(self.as_ref()), None,
@@ -262,8 +268,28 @@ define_class!(
             self.addTrackingArea(&area);
             *self.ivars().tracking.borrow_mut() = Some(area);
         }
+        #[unsafe(method(cursorUpdate:))]
+        fn cursor_update(&self, event: &NSEvent) {
+            if !self.update_link_cursor(event.locationInWindow(), event.modifierFlags()) {
+                unsafe { let _: () = msg_send![super(self), cursorUpdate: event]; }
+            }
+        }
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, event: &NSEvent) {
+            self.update_link_cursor(event.locationInWindow(), event.modifierFlags());
+        }
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.clear_link_cursor();
+        }
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            self.refresh_link_cursor(event.modifierFlags());
+            unsafe { let _: () = msg_send![super(self), flagsChanged: event]; }
+        }
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: &NSEvent) {
+            self.update_link_cursor(event.locationInWindow(), event.modifierFlags());
             self.pointer(event, MouseKind::Motion, None);
         }
         #[unsafe(method(rightMouseDragged:))]
@@ -273,14 +299,40 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             self.focus();
+            self.ivars().file_stroke.set(false);
+            self.take_file_press();
+            if let Some(click) = self.file_click(event) {
+                self.ivars().file_stroke.set(true);
+                self.ivars().file_press.replace(Some(click));
+                self.setNeedsDisplay(true);
+                return;
+            }
             self.pointer(event, MouseKind::Press, Some(Button::Left));
         }
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
+            if self.ivars().file_stroke.get() {
+                self.take_file_press();
+                self.clear_link_cursor();
+                return;
+            }
             self.pointer(event, MouseKind::Motion, Some(Button::Left));
         }
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
+            if self.ivars().file_stroke.replace(false) {
+                let pressed = self.take_file_press();
+                self.update_link_cursor(event.locationInWindow(), event.modifierFlags());
+                if let Some(pressed) = pressed
+                    && let Some(click) = self.file_click(event)
+                    && pressed.notice.same_generation(click.notice)
+                    && pressed.original == click.original
+                    && pressed.row == click.row && pressed.column == click.column
+                {
+                    self.ivars().context.emit(super::FILE_OPEN_EVENT, serde_json::to_value(click).expect("file click"));
+                }
+                return;
+            }
             self.pointer(event, MouseKind::Release, Some(Button::Left));
         }
         #[unsafe(method(rightMouseDown:))]
@@ -523,6 +575,8 @@ impl Grid {
         });
         if source_matches && reset.revision >= self.ivars().stroke_revision.get() {
             if reset.revision > self.ivars().stroke_revision.get() {
+                self.take_file_press();
+                self.clear_link_cursor();
                 self.ivars().pressed.set(None);
                 self.ivars().anchor.set(None);
                 self.ivars().stroke_revision.set(reset.revision);
@@ -591,6 +645,10 @@ impl Terminal {
             stroke_reset: RefCell::new(None),
             anchor: Value::new(None),
             pressed: Value::new(None),
+            file_press: RefCell::new(None),
+            file_stroke: Value::new(false),
+            file_navigation: Value::new(false),
+            link_cursor: Value::new(false),
             tracking: RefCell::new(None),
             font: RefCell::new(None),
             theme: Value::new(super::presentation::Theme::new(false)),
@@ -641,6 +699,15 @@ impl NativeComponent for Terminal {
             // interactive; only stale programmatic focus is inhibited.
             return;
         }
+        if name == "fileNavigation" {
+            let enabled = value.and_then(serde_json::Value::as_bool).unwrap_or(false);
+            self.grid.ivars().file_navigation.set(enabled);
+            if !enabled {
+                self.grid.take_file_press();
+                self.grid.clear_link_cursor();
+            }
+            return;
+        }
         if name == "displayActive" {
             let active = value.and_then(serde_json::Value::as_bool).unwrap_or(true);
             self.grid.ivars().display_active.set(active);
@@ -659,6 +726,8 @@ impl NativeComponent for Terminal {
                 // Only the display payload is disposable. Facts, original geometry,
                 // sequence, stroke ACK and marked text remain in custody.
                 self.grid.ivars().frame.borrow_mut().take();
+                self.grid.take_file_press();
+                self.grid.clear_link_cursor();
                 self.grid.setNeedsDisplay(true);
             } else if let Some(notice) = self.grid.ivars().notice.get() {
                 // NSH may deliver frame and visibility props in either order.
@@ -800,6 +869,10 @@ impl NativeComponent for Terminal {
                 *self.grid.ivars().frame.borrow_mut() = Some(frame);
                 self.grid.reconcile_stroke();
                 self.grid.resize_grid();
+                if self.grid.ivars().link_cursor.get() {
+                    self.grid
+                        .refresh_link_cursor(NSEvent::modifierFlags_class());
+                }
                 self.grid.setNeedsDisplay(true);
             }
             Err(error) => self.grid.fail(&error),
@@ -811,6 +884,7 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         self.grid.ivars().emit(Command::Dispose);
         self.grid.ivars().retired.set(true);
+        self.grid.clear_link_cursor();
         self.grid.remove_tracking();
         self.grid.ivars().frame.borrow_mut().take();
         self.grid.ivars().facts.borrow_mut().take();

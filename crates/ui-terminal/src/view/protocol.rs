@@ -34,6 +34,7 @@ pub(super) struct Frame {
     pub(super) offset: usize,
     pub(super) mode: u32,
     pub(super) cells: Vec<Cell>,
+    pub(super) links: Vec<super::links::OscLink>,
     pub(super) cursor: Cursor,
     pub(super) selection: Option<Selection>,
     /// Preserve dynamic-override provenance across idle theme changes.
@@ -170,6 +171,7 @@ impl Frame {
             offset: frame.display_offset(),
             mode: frame.mode().bits(),
             cells,
+            links: super::links::capture(frame),
             cursor: Cursor {
                 line: cursor.point.line.0,
                 column: u16::try_from(cursor.point.column.0)
@@ -247,6 +249,7 @@ impl Frame {
             }
             previous = Some(point);
         }
+        super::links::validate(&self.links, self.cells.len())?;
         // Typed frames are bounded above by MAX_CELLS/MAX_FRAME_TEXT; there is
         // no expanded JSON representation to budget at the native boundary.
         Ok(())
@@ -261,7 +264,18 @@ impl Frame {
             stats.sampled_at = Some(std::time::Instant::now());
             stats.vec_capacity_bytes = self.cells.capacity() * std::mem::size_of::<Cell>()
                 + self.overrides.capacity() * std::mem::size_of::<Option<[u8; 3]>>();
-            stats.text_capacity_bytes = self.cells.iter().map(|cell| cell.text.capacity()).sum();
+            stats.vec_capacity_bytes +=
+                self.links.capacity() * std::mem::size_of::<super::links::OscLink>();
+            stats.text_capacity_bytes = self
+                .cells
+                .iter()
+                .map(|cell| cell.text.capacity())
+                .sum::<usize>()
+                + self
+                    .links
+                    .iter()
+                    .map(|link| link.uri.capacity())
+                    .sum::<usize>();
         }
     }
 }

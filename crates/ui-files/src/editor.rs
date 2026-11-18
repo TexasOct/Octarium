@@ -392,6 +392,17 @@ impl Editor {
     pub fn view(&self) -> EditorView {
         self.0.view.lock_or_recover().clone()
     }
+
+    /// Reads the published active file for this observation without copying documents.
+    pub fn active_file(&self, scope: &FilesScope) -> Option<WorkspaceFileId> {
+        let view = self.0.view.lock_or_recover();
+        if view.scope.as_ref() == Some(scope) {
+            view.active.clone()
+        } else {
+            None
+        }
+    }
+
     pub fn workspace(&self) -> &WorkspaceKey {
         &self.0.workspace
     }

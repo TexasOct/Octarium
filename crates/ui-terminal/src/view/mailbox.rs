@@ -18,6 +18,19 @@ pub(super) struct Notice {
     generation: u64,
 }
 
+impl Notice {
+    pub(super) fn of(frame: &Frame) -> Self {
+        Self {
+            mount: frame.mount,
+            sequence: frame.sequence,
+            generation: frame.generation,
+        }
+    }
+    pub(super) fn same_generation(self, other: Self) -> bool {
+        self.mount == other.mount && self.generation == other.generation
+    }
+}
+
 #[derive(Default)]
 struct Slot {
     revoked: bool,
@@ -53,11 +66,7 @@ impl Mailbox {
     /// done before locking; no renderer or input operation runs under this lock.
     pub(super) fn publish(&self, frame: Frame) -> Option<Notice> {
         debug_assert_eq!(frame.mount, self.mount);
-        let notice = Notice {
-            mount: self.mount,
-            sequence: frame.sequence,
-            generation: frame.generation,
-        };
+        let notice = Notice::of(&frame);
         let frame = Arc::new(frame);
         let old = {
             let mut slot = self.slot.lock_or_recover();
@@ -137,6 +146,7 @@ mod tests {
             offset: 0,
             mode: 0,
             cells: vec![],
+            links: Vec::new(),
             cursor: Cursor {
                 line: 0,
                 column: 0,

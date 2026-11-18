@@ -10,6 +10,22 @@ fn receipt(ticket: &OpenTicket) -> OpenReceipt {
         thread::sleep(Duration::from_millis(4));
     }
 }
+
+#[test]
+fn active_file_requires_the_published_observation_scope() {
+    let (editor, scope) = mounted_editor();
+    let published = editor
+        .view()
+        .active
+        .expect("mounted editor has an active file");
+    assert_eq!(editor.active_file(&scope), Some(published));
+    let replacement = FilesScope {
+        incarnation: scope.incarnation + 1,
+        ..scope
+    };
+    assert_eq!(editor.active_file(&replacement), None);
+}
+
 #[test]
 fn tracked_prepare_is_correlated_alias_safe_and_does_not_activate() {
     let (editor, scope) = mounted_editor();

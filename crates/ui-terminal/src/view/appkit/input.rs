@@ -6,9 +6,102 @@
 use super::*;
 
 impl Grid {
-    pub(super) fn pointer(&self, event: &NSEvent, kind: MouseKind, button: Option<Button>) {
-        if self
-            .ivars()
+    /// Explicit file links are app navigation; bare paths require Command.
+    /// Modified selection and a captured PTY stroke keep their own route.
+    pub(super) fn file_click(&self, event: &NSEvent) -> Option<super::super::links::Click> {
+        self.file_hit(event.locationInWindow(), event.modifierFlags())
+    }
+
+    fn file_hit(
+        &self,
+        location: NSPoint,
+        flags: NSEventModifierFlags,
+    ) -> Option<super::super::links::Click> {
+        use super::super::{links, mailbox::Notice};
+        let state = self.ivars();
+        if state.retired.get()
+            || !state.display_active.get()
+            || !state.file_navigation.get()
+            || self.pointer_reset_pending()
+            || !state.marked.borrow().is_empty()
+            || state.pressed.get().is_some()
+            || flags.intersects(
+                NSEventModifierFlags::Shift
+                    | NSEventModifierFlags::Option
+                    | NSEventModifierFlags::Control,
+            )
+        {
+            return None;
+        }
+        let allow_plain_path = flags.contains(NSEventModifierFlags::Command);
+        let frame = state.frame.borrow();
+        let frame = frame.as_ref()?;
+        if !allow_plain_path && frame.links.is_empty() {
+            return None;
+        }
+        let point = self.convertPoint_fromView(location, None);
+        let (row, column) = self.cell_at(point)?;
+        let target = links::target(frame, row, column, allow_plain_path)?;
+        Some(links::Click {
+            notice: Notice::of(frame),
+            row,
+            column,
+            allow_plain_path,
+            original: target.original,
+        })
+    }
+
+    pub(super) fn take_file_press(&self) -> Option<super::super::links::Click> {
+        let press = self.ivars().file_press.borrow_mut().take();
+        if press.is_some() {
+            self.setNeedsDisplay(true);
+        }
+        press
+    }
+
+    pub(super) fn update_link_cursor(
+        &self,
+        location: NSPoint,
+        flags: NSEventModifierFlags,
+    ) -> bool {
+        if !self.ivars().file_stroke.get() && self.file_hit(location, flags).is_some() {
+            self.ivars().link_cursor.set(true);
+            NSCursor::pointingHandCursor().set();
+            true
+        } else {
+            self.clear_link_cursor();
+            false
+        }
+    }
+
+    pub(super) fn clear_link_cursor(&self) {
+        if self.ivars().link_cursor.replace(false)
+            && Retained::as_ptr(&NSCursor::currentCursor())
+                == Retained::as_ptr(&NSCursor::pointingHandCursor())
+        {
+            NSCursor::arrowCursor().set();
+        }
+    }
+
+    // A cursor update after keyboard modifiers or new output must not paint
+    // through a sibling native view covering the grid.
+    pub(super) fn refresh_link_cursor(&self, flags: NSEventModifierFlags) {
+        if let Some(window) = self.window().filter(|window| window.isKeyWindow()) {
+            let location = window.mouseLocationOutsideOfEventStream();
+            if window
+                .contentView()
+                .and_then(|root| root.hitTest(location))
+                .is_some_and(|hit| std::ptr::eq(&*hit, self.as_ref() as &NSView))
+            {
+                self.update_link_cursor(location, flags);
+                return;
+            }
+        }
+        self.clear_link_cursor();
+    }
+
+    fn pointer_reset_pending(&self) -> bool {
+        self.ivars()
             .stroke_reset
             .borrow()
             .as_ref()
@@ -18,8 +111,11 @@ impl Grid {
                         frame.mount == reset.mount && frame.generation == reset.generation
                     })
             })
-        {
-            return; // Reset remains a local input barrier until exact Resume.
+    }
+
+    pub(super) fn pointer(&self, event: &NSEvent, kind: MouseKind, button: Option<Button>) {
+        if self.ivars().file_stroke.get() || self.pointer_reset_pending() {
+            return; // A captured file stroke or pending reset owns the pointer lane.
         }
         let point = self.convertPoint_fromView(event.locationInWindow(), None);
         let flags = event.modifierFlags();

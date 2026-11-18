@@ -1,5 +1,5 @@
 //! Streaming file-target admission and positive line/column parsing.
-use super::parse_file_target;
+use super::{file_token, parse_file_link, parse_file_target};
 
 #[test]
 fn stream_file_targets_keep_original_and_positive_locations() {
@@ -23,11 +23,63 @@ fn stream_file_targets_keep_original_and_positive_locations() {
         "file:///tmp/a",
         "data:text/plain,x",
         "https://example.com",
+        "//example.com/file",
         "#anchor",
         "a:0",
         "a:2:0",
         "a\n",
     ] {
         assert!(parse_file_target(source).is_none(), "{source}");
+    }
+}
+
+#[test]
+fn local_file_uris_preserve_the_target_and_decode_only_the_path() {
+    for (uri, path) in [
+        ("file:///tmp/my%20file.rs", "/tmp/my file.rs"),
+        ("file://localhost/tmp/%E8%B7%AF%23%3F.txt", "/tmp/路#?.txt"),
+        ("file:///tmp/a:12", "/tmp/a:12"),
+    ] {
+        let target = parse_file_link(uri).unwrap();
+        assert_eq!(target.original, uri);
+        assert_eq!(target.path.to_str(), Some(path));
+        assert_eq!((target.line, target.column), (None, None));
+    }
+    for uri in [
+        "file://other-host/tmp/a",
+        "file://localhost.example/tmp/a",
+        "file://localhost",
+        "file:////host/a",
+        "file:///%2Fhost/a",
+        "file:///tmp/a?q",
+        "file:///tmp/a#anchor",
+        "file:///tmp/%00",
+        "file:///tmp/%GG",
+        "file:///tmp/%FF",
+        "file:///tmp/%5",
+        "~/config.txt",
+    ] {
+        assert!(parse_file_link(uri).is_none(), "{uri}");
+    }
+}
+
+#[test]
+fn token_recognition_leaves_surrounding_punctuation_and_links_alone() {
+    for (source, path) in [
+        ("(../other/src/main.rs:12:3),", "../other/src/main.rs:12:3"),
+        ("/tmp/路.txt。", "/tmp/路.txt"),
+        ("/123", "/123"),
+        ("[file:///tmp/my%20file.rs]", "file:///tmp/my%20file.rs"),
+    ] {
+        assert_eq!(&source[file_token(source).unwrap()], path);
+    }
+    for source in [
+        "https://example.com/file",
+        "//example.com/file",
+        "1/2",
+        "./src/",
+        "a:0",
+    ] {
+        assert!(file_token(source).is_none(), "{source}");
     }
 }

@@ -4,9 +4,11 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { linkAssistantFiles } from "../../assets/pi/markdown-links.mjs";
 
 const token = "test-observer-token";
 const load = async (name) => {
+  if (name.startsWith("pi/")) return (await import(new URL(`../../assets/${name}`, import.meta.url))).default;
   const source = await readFile(new URL(`../../assets/${name}`, import.meta.url), "utf8");
   return (await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)).default;
 };
@@ -114,6 +116,89 @@ function piApi() {
 }
 
 const state = (frame) => frame.event === "observer.state";
+
+test("Pi converts explicit Markdown file destinations without changing labels or titles", () => {
+  const input = [
+    '- [**遮罩实现**](src/mask.rs "title") [README](README.md)',
+    '- [外部](</tmp/设计 (最终).md>) [relative](../docs/view.md#L24-L30)',
+    '- [location](src/view.rs:12:8) [symlink](link/../view.rs)',
+    '- [encoded](file://localhost/tmp/a%23b%3Fc.md) [paren](./a(b).md)',
+    '- [escape](./a\\(b\\).md) [image](./a%2523.md)',
+    '',
+    '| [table](./table.md) |',
+    '| --- |',
+  ].join("\n");
+  assert.equal(linkAssistantFiles(input, "/work/project"), [
+    '- [**遮罩实现**](file:///work/project/src/mask.rs "title") [README](file:///work/project/README.md)',
+    '- [外部](file:///tmp/%E8%AE%BE%E8%AE%A1%20%28%E6%9C%80%E7%BB%88%29.md) [relative](file:///work/project/../docs/view.md)',
+    '- [location](file:///work/project/src/view.rs) [symlink](file:///work/project/link/../view.rs)',
+    '- [encoded](file:///tmp/a%23b%3Fc.md) [paren](file:///work/project/a%28b%29.md)',
+    '- [escape](file:///work/project/a%28b%29.md) [image](file:///work/project/a%2523.md)',
+    '',
+    '| [table](file:///work/project/table.md) |',
+    '| --- |',
+  ].join("\n"));
+});
+
+test("Pi leaves prose, Markdown literals, non-local URLs and invalid destinations unchanged", () => {
+  const input = [
+    '[web](https://example.com/a?q=1) [web2](https://example.com/a:42#L2)',
+    '[ssh](ssh://example.com/path) [mail](mailto:user@example.com) [phone](tel:123)',
+    '[anchor](#L42) [section](./doc.md#intro) [query](./doc.md?q=1)',
+    '[remote](file://remote/tmp/file) [network](//server/share) [home](~/note.md)',
+    '[slash](file:///%2fserver/share) [escape](./evil%1B.md) [invalid](./bad%GG)',
+    '![image](./image.png) src/plain.rs',
+    '',
+    '`[x](./inline.rs)` and \\[literal](./escaped.md)',
+    '',
+    '> ~~~md',
+    '> [x](./fenced.rs)',
+    '> ~~~',
+    '',
+    '    [x](./indented.rs)',
+  ].join("\n");
+  assert.equal(linkAssistantFiles(input, "/work/project"), input);
+  const tooLong = "[x](./" + "a".repeat(4096) + ")";
+  assert.equal(linkAssistantFiles(tooLong, "/work/project"), tooLong);
+  assert.equal(linkAssistantFiles("[x](./relative.md) [x](/tmp/absolute.md)"), "[x](./relative.md) [x](file:///tmp/absolute.md)");
+});
+
+test("Pi scopes display-only links to settled assistant Markdown and the current session cwd", async (t) => {
+  const hyperlinks = process.env.PI_HYPERLINKS;
+  t.after(() => {
+    if (hyperlinks === undefined) delete process.env.PI_HYPERLINKS;
+    else process.env.PI_HYPERLINKS = hyperlinks;
+  });
+  process.env.PI_HYPERLINKS = "1";
+  const native = piApi();
+  let transform;
+  native.api.registerMarkdownTransformer = (fn, options) => {
+    assert.deepEqual(options, { messageTypes: ["assistant"] });
+    transform = fn;
+  };
+  (await load("pi/extension.mjs"))(native.api);
+  const markdown = "[遮罩实现](src/mask.rs)";
+  const assistant = { messageType: "assistant", isStreaming: false };
+  const first = Object.assign(native.context("one"), { cwd: "/first project" });
+  const next = Object.assign(native.context("two"), { cwd: "/different" });
+  assert.equal(transform(markdown, assistant), markdown);
+  await native.emit("session_start", {}, first);
+  try {
+    assert.equal(transform(markdown, assistant), "[遮罩实现](file:///first%20project/src/mask.rs)");
+    assert.equal(transform(markdown, { ...assistant, isStreaming: true }), markdown);
+    assert.equal(transform(markdown, { messageType: "user" }), markdown);
+    await native.emit("session_shutdown", {}, first);
+    assert.equal(transform(markdown, assistant), markdown);
+    await native.emit("session_start", {}, next);
+    assert.equal(transform(markdown, assistant), "[遮罩实现](file:///different/src/mask.rs)");
+  } finally {
+    await native.emit("session_shutdown", {}, next);
+  }
+  process.env.PI_HYPERLINKS = "0";
+  transform = undefined;
+  (await load("pi/extension.mjs"))(native.api);
+  assert.equal(transform, undefined);
+});
 
 test("OpenCode observes selected native work, parallel blockers, outcomes and session switches", async (t) => {
   const wire = await transport(t, "OPENCODE");

@@ -631,6 +631,14 @@ mod tests {
                 .iter()
                 .any(|(key, _)| key == "OCTARIUM_PI_OBSERVER_TOKEN")
         );
+        let directory = Path::new(&extension[1]).parent().unwrap();
+        assert!(directory.join("markdown-links.mjs").is_file());
+        assert!(directory.join("vendor/lezer-markdown.mjs").is_file());
+        assert!(
+            pi.environment()
+                .iter()
+                .any(|(key, value)| key == "PI_HYPERLINKS" && (value == "1" || value == "0"))
+        );
     }
 
     #[test]

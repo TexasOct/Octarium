@@ -145,7 +145,24 @@ pub(crate) fn retained(
                     agent.set(view.agent.clone());
                 }
             });
+            let link_window = state.clone();
+            let link_workspace = workspace.clone();
             let leaf = TerminalLeaf::new(binding.controller, binding.scope, binding.opener)
+                .with_file_open(Rc::new(move |target| {
+                    let Some(id) = owner.get_untracked() else {
+                        return false;
+                    };
+                    let leaf = link_window.for_leaf(id.0);
+                    if !visible.get_untracked()
+                        || pin.get_untracked()
+                        || !link_window
+                            .topology
+                            .with_untracked(|tree| tree.contains(id))
+                    {
+                        return false;
+                    }
+                    leaf.open_file_link(&link_workspace, target, Some(notifications))
+                }))
                 .with_focus(octarium_ui_terminal::view::TerminalFocus {
                     register: Rc::new(move |element| {
                         register.register_content_focus(

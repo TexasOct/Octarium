@@ -10,6 +10,7 @@ use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_text::{
     TextDocument, image,
+    markdown::FileOpenHost,
     native::{self, ReadingKind},
 };
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
@@ -537,7 +538,17 @@ fn section_body(
     let document_key = format!("section-{key:?}");
     let document = section_document(section);
     let kind = computed(move || section.with(|section| section.kind.clone()));
-    let reading = reading_without_copy_actions(format!("reading-{key:?}"), document, kind, compact);
+    let file_host = use_context::<FileOpenHost>();
+    let prose =
+        computed(move || section.with(|section| section.presentation == SectionPresentation::Body));
+    let reading = reading_without_copy_actions(
+        format!("reading-{key:?}"),
+        document,
+        kind,
+        compact,
+        file_host,
+        prose,
+    );
     let images = media::image(section, false, copy);
     view()
         .flex_col()
@@ -593,7 +604,12 @@ fn section_body(
             move || {
                 if user
                     || (style_kind == RowStyle::Child
-                        && !row.with(|row| row.activity_visual == ActivityVisual::Notice))
+                        && !row.with(|row| {
+                            matches!(
+                                row.activity_visual,
+                                ActivityVisual::Notice | ActivityVisual::DiagnosticReport
+                            )
+                        }))
                     || row.with(|row| row.presentation == RowPresentation::Assistant)
                 {
                     return Vec::new();
@@ -710,10 +726,25 @@ fn reading_without_copy_actions(
     document: Memo<TextDocument>,
     kind: Memo<ReadingKind>,
     compact: Memo<bool>,
+    file_host: Option<FileOpenHost>,
+    prose: Memo<bool>,
 ) -> AnyElement {
+    let has_file_host = file_host.is_some();
     let plain = computed(move || {
-        matches!(kind.get(), ReadingKind::Plain | ReadingKind::Terminal)
-            || document.with(TextDocument::has_terminal_controls)
+        document.with(TextDocument::has_terminal_controls)
+            || match kind.get() {
+                ReadingKind::Terminal => true,
+                ReadingKind::Plain => {
+                    !has_file_host
+                        || !prose.get()
+                        || !document.with(|doc| {
+                            doc.source().split_whitespace().any(|token| {
+                                octarium_ui_text::markdown::file_token(token).is_some()
+                            })
+                        })
+                }
+                _ => false,
+            }
     });
     let rich_key = key.clone();
     when(plain, move || {
@@ -729,23 +760,31 @@ fn reading_without_copy_actions(
     .otherwise(move || {
         use nsh_base::text_view::{Block, CodeBlock, Document};
 
+        let file_host = file_host.clone();
         // Code participants never parse their source as Markdown, even for
         // the initial builder value. The live property below owns the document.
         octarium_ui_text::markdown::prepare("".into())
-            .render(&rich_key, None)
+            .render(&rich_key, file_host.clone())
             .document(move || {
                 Some(document.with(|document| match kind.get() {
                     ReadingKind::Code(language) => Document::new(vec![Block::CodeBlock(
                         CodeBlock::new(language, document.source().to_string()),
                     )]),
-                    _ => reading::project(document.prepared_markdown().document().clone()),
+                    ReadingKind::Plain => reading::plain_file_links(document.source()),
+                    _ => {
+                        let mut projected = document.prepared_markdown().document().clone();
+                        if has_file_host {
+                            reading::link_files(&mut projected);
+                        }
+                        reading::project(projected)
+                    }
                 }))
             })
             // Overrides PreparedMarkdown::render's default built-in Copy too,
             // including fenced blocks nested in Markdown lists/quotes.
             .code_block_actions(Vec::new())
             .render_custom(move |node: &nsh_base::text_view::CustomNode| {
-                reading::render_custom_in_context(node, compact)
+                reading::render_custom_in_context(node, compact, file_host.clone())
             })
             .styles(move || reading::styles_in_context(compact.get()))
     })

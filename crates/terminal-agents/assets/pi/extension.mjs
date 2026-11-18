@@ -3,6 +3,7 @@
 // it without a persistent stream parser.
 import { createConnection } from "node:net";
 import { randomUUID } from "node:crypto";
+import { linkAssistantFiles } from "./markdown-links.mjs";
 
 export default function (pi) {
   const socket = process.env.OCTARIUM_PI_OBSERVER_SOCKET;
@@ -14,6 +15,7 @@ export default function (pi) {
   let seq = 0;
   let working = false;
   let current;
+  let sessionCwd;
   let lastTurn = "unknown";
   let generation = 0;
   let retryTimer;
@@ -119,6 +121,15 @@ export default function (pi) {
     });
   };
 
+  // The hook is optional on older Pi versions. The context guard also covers
+  // versions without options. Leave the original display alone on opt-out.
+  if (process.env.PI_HYPERLINKS !== "0") {
+    pi.registerMarkdownTransformer?.((markdown, { messageType, isStreaming }) =>
+      messageType === "assistant" && !isStreaming ? linkAssistantFiles(markdown, sessionCwd) : markdown,
+      { messageTypes: ["assistant"] },
+    );
+  }
+
   const acceptsResume = (ctx) => {
     if (resumeFailed) return false;
     if (!expectedResume) return true;
@@ -142,6 +153,7 @@ export default function (pi) {
     if (working && next !== session) return;
     generation += 1;
     session = next;
+    sessionCwd = ctx.cwd;
     lastTurn = "unknown";
     current = ctx;
     disposed = false;
@@ -205,6 +217,7 @@ export default function (pi) {
     working = false;
     disposed = true;
     current = undefined;
+    sessionCwd = undefined;
     prompts.clear();
     clearInterval(retryTimer);
     retryTimer = undefined;

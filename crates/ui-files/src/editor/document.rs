@@ -6,8 +6,8 @@ use octarium_api::{WorkspaceKey, identity::FileKey};
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::{
     files::{
-        CloseDecision, ConflictDecision, FileResource, FileResourceCommand, FileResourceState,
-        LineEnding, RecreateDecision, SavedBaseline,
+        CloseDecision, ConflictDecision, FileOperationError, FileResource, FileResourceCommand,
+        FileResourceState, LineEnding, RecreateDecision, SavedBaseline,
     },
     persistence::{DraftSourceState, FileDraft, FilesClientPersistence},
 };
@@ -26,6 +26,10 @@ pub struct DocumentView {
     pub edit_version: u64,
     pub text: String,
     pub status: String,
+    /// An actual source or recovered draft has supplied a buffer. Once
+    /// admitted, keep it mounted through reloads, conflicts and deletion.
+    pub loaded: bool,
+    pub loading: bool,
     pub editable: bool,
     pub dirty: bool,
     pub saving: bool,
@@ -345,12 +349,16 @@ impl Document {
                     return None;
                 }
                 if let Err(error) = draft.validate(&self.key.workspace.workspace) {
-                    self.error = Some(error.to_string());
+                    self.resource.finish_load(
+                        generation,
+                        Err(FileOperationError::ReadFailed(error.to_string())),
+                    );
                     return None;
                 }
                 if draft.file_id != self.file || draft.workspace_id != self.key.workspace.workspace
                 {
-                    self.error = Some("Draft identity differs from the opened file".into());
+                    self.resource
+                        .finish_load(generation, Err(FileOperationError::Denied));
                     return None;
                 }
                 let baseline = draft.baseline_text.zip(draft.baseline_fingerprint).map(
@@ -414,6 +422,8 @@ impl Document {
             edit_version: self.edit_version,
             text: self.text.clone(),
             status: status.into(),
+            loaded: self.loaded,
+            loading: matches!(state, FileResourceState::Loading { .. }),
             editable: self.loaded && !self.resource.is_readonly() && !self.close_after_retirement,
             dirty: self.resource.is_dirty(),
             saving: matches!(state, FileResourceState::Saving { .. }),

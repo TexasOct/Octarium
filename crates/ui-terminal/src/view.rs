@@ -16,6 +16,7 @@ mod agent;
 mod appkit;
 mod body;
 mod brand;
+mod links;
 mod mailbox;
 mod observation;
 mod page;
@@ -33,6 +34,7 @@ pub use page::{TerminalPageCopy, TerminalPageText};
 #[derive(Clone)]
 pub struct TerminalFeedback(pub Rc<dyn Fn(String, octarium_ui_theme::design::FeedbackLevel)>);
 
+const FILE_OPEN_EVENT: &str = "terminal-file-open";
 const COMPOSITION_EVENT: &str = "terminal-composition";
 pub const COMPONENT: &str = "octarium/terminal-grid";
 pub const FRAME_PROP: &str = "frame";
@@ -73,6 +75,7 @@ pub struct TerminalLeaf {
     external_input_recovery: bool,
     visible: Option<Rc<dyn Fn() -> bool>>,
     focus: Option<TerminalFocus>,
+    file_open: Option<octarium_ui_text::markdown::FileOpenSink>,
 }
 impl TerminalLeaf {
     pub fn new(controller: TerminalController, scope: TerminalScope, opener: PtyOpener) -> Self {
@@ -87,7 +90,12 @@ impl TerminalLeaf {
             external_input_recovery: false,
             visible: None,
             focus: None,
+            file_open: None,
         }
+    }
+    pub fn with_file_open(mut self, open: octarium_ui_text::markdown::FileOpenSink) -> Self {
+        self.file_open = Some(open);
+        self
     }
     pub fn with_focus(mut self, focus: TerminalFocus) -> Self {
         self.focus = Some(focus);

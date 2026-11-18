@@ -23,7 +23,7 @@ fn invocation_loads_native_observer_and_preserves_shell_arguments_and_cwd() {
     fs::write(&helper, format!("#!/bin/sh\nexport OCTARIUM_TEST_LAUNCH_SOCKET=\"$2\" OCTARIUM_TEST_LAUNCH_TOKEN=\"$3\" OCTARIUM_TEST_LAUNCH_BIN=\"$4\"\nexec {} --exact shell::tests::launcher_process --nocapture\n", quote(std::env::current_exe().unwrap().as_os_str()))).unwrap();
     fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
     let cli = root.path().join("pi");
-    fs::write(&cli, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 0.84.4; exit; fi\nprintf '%s\\n' \"$@\" > args\nprintf '%s\\n' \"$OCTARIUM_PI_OBSERVER_SOCKET\" \"$OCTARIUM_PI_OBSERVER_TOKEN\" > endpoint\npwd > cwd\nread done\n").unwrap();
+    fs::write(&cli, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 0.84.4; exit; fi\nprintf '%s\\n' \"$@\" > args\nprintf '%s\\n' \"$OCTARIUM_PI_OBSERVER_SOCKET\" \"$OCTARIUM_PI_OBSERVER_TOKEN\" \"$PI_HYPERLINKS\" > endpoint\npwd > cwd\nread done\n").unwrap();
     fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
     let integration = ShellIntegration::prepare(&helper).unwrap();
     let inherited = ShellIntegration::prepare(&helper).unwrap();
@@ -36,6 +36,7 @@ fn invocation_loads_native_observer_and_preserves_shell_arguments_and_cwd() {
     .unwrap();
     let mut child = Command::new(integration.directory.path().join("bin/pi"))
         .env_remove("OCTARIUM_PI_BIN")
+        .env_remove("PI_HYPERLINKS")
         .env("PATH", search)
         .current_dir(root.path())
         .stdin(Stdio::piped())
@@ -62,11 +63,16 @@ fn invocation_loads_native_observer_and_preserves_shell_arguments_and_cwd() {
     }
     let endpoint = fs::read_to_string(root.path().join("endpoint")).unwrap();
     let endpoint: Vec<_> = endpoint.lines().collect();
-    assert_eq!(endpoint.len(), 2);
+    assert_eq!(endpoint.len(), 3);
+    assert_eq!(endpoint[2], "1");
     let arguments = fs::read_to_string(root.path().join("args")).unwrap();
     let arguments: Vec<_> = arguments.lines().collect();
     assert_eq!(arguments[0], "--extension");
-    assert!(Path::new(arguments[1]).is_file());
+    let extension = Path::new(arguments[1]);
+    assert!(extension.is_file());
+    let directory = extension.parent().unwrap();
+    assert!(directory.join("markdown-links.mjs").is_file());
+    assert!(directory.join("vendor/lezer-markdown.mjs").is_file());
     assert_eq!(&arguments[2..], ["--session", "two words"]);
     assert_eq!(
         fs::read_to_string(root.path().join("cwd")).unwrap().trim(),

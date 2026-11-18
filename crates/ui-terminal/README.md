@@ -194,6 +194,14 @@ grid; fractional-cell remainders are background, not input targets. Ordered
 font-family settings are resolved name by name before system-monospace fallback.
 The body omits routine state and operation-receipt rows; failures, explicit
 input recovery and close confirmation remain visible when action is needed.
+
+On macOS, click a local OSC 8 `file://` link or ⌘-click a bare absolute
+file path to open an editor tab in the terminal's window. The pointer becomes
+a pointing hand over an enabled link, and an explicit link's underline is
+emphasized while pressed. Hold Shift to select text over an explicit link;
+other text keeps its normal selection or PTY mouse behavior. Relative terminal output is not
+auto-linked: scrollback may come from a different working directory. File
+navigation uses the daemon-backed editor, never the PTY or OS URL opener.
 Diagnostics are never painted over terminal output. The client routes paused
 input and its diagnostic through the window's toast host, with an explicit
 Resume action; it does not show another pause row inside the terminal.

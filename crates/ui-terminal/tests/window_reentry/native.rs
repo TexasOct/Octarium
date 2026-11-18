@@ -19,7 +19,7 @@ use nsh_platform_macos::{
     NativeComponent,
     objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained},
     objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent,
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSCursor, NSEvent,
         NSEventModifierFlags, NSEventType, NSView, NSWindow, NSWindowDidBecomeKeyNotification,
         NSWindowDidResignKeyNotification, NSWindowStyleMask,
     },
@@ -126,6 +126,7 @@ struct Probe {
     failure: Option<String>,
     can_resume: bool,
     admission_refusals: usize,
+    opened_files: Vec<std::path::PathBuf>,
 }
 #[derive(Clone)]
 struct Props {
@@ -182,8 +183,17 @@ impl Component for Root {
             .controller
             .launch(900, scope.clone(), opener.clone())
             .unwrap();
+        let file_probe = props.probe.clone();
         let leaf = TerminalLeaf::new(props.controller, scope, opener)
-            .with_visibility(move || visibility.get());
+            .with_visibility(move || visibility.get())
+            .with_file_open(Rc::new(move |target| {
+                file_probe
+                    .lock()
+                    .unwrap()
+                    .opened_files
+                    .push(target.path.clone());
+                true
+            }));
         let recovery = view::terminal_input_recovery(leaf.clone(), None);
         let probe = props.probe.clone();
         effect(move || {
@@ -450,6 +460,12 @@ impl Fixture {
                 }
                 NSEventType::MouseMoved => {
                     let _: () = msg_send![&*self.grid, mouseMoved: &*event];
+                }
+                NSEventType::RightMouseDown => {
+                    let _: () = msg_send![&*self.grid, rightMouseDown: &*event];
+                }
+                NSEventType::RightMouseUp => {
+                    let _: () = msg_send![&*self.grid, rightMouseUp: &*event];
                 }
                 _ => panic!("unsupported fixture mouse event"),
             }
@@ -944,6 +960,97 @@ fn navigation(mtm: MainThreadMarker) {
     );
 }
 
+fn file_links(mtm: MainThreadMarker) {
+    let mut f = Fixture::new();
+    let _windows = Windows::new(&f.grid, mtm);
+    f.ready();
+    f.lane.output.lock().unwrap().extend_from_slice(
+        b"\x1b[H\x1b]8;;file:///outside/my%20file.rs\x1b\\label\x1b]8;;\x1b\\\r\n/tmp/plain.txt",
+    );
+    f.until(|f| {
+        f.controller.latest().is_some_and(|snapshot| {
+            snapshot.frame.as_ref().is_some_and(|frame| {
+                frame
+                    .cells()
+                    .first()
+                    .and_then(|cell| cell.cell.hyperlink())
+                    .is_some()
+            }) && f.frame_notice.as_ref().is_some_and(|notice| {
+                notice["sequence"]
+                    .as_u64()
+                    .is_some_and(|seq| seq >= snapshot.sequence)
+            })
+        })
+    });
+    // Use window coordinates for two known cells of the flipped native grid.
+    let label = f.grid.convertPoint_toView(NSPoint::new(16., 16.), None);
+    let plain = f.grid.convertPoint_toView(NSPoint::new(16., 35.), None);
+    let click = |f: &Fixture, point: NSPoint, flags, kind| {
+        f.mouse(kind, point.x, point.y, flags);
+    };
+    let none = NSEventModifierFlags::empty();
+    let command = NSEventModifierFlags::Command;
+    assert!(f.probe.lock().unwrap().opened_files.is_empty());
+    NSCursor::arrowCursor().set();
+    click(&f, label, none, NSEventType::MouseMoved);
+    assert_eq!(
+        Retained::as_ptr(&NSCursor::currentCursor()),
+        Retained::as_ptr(&NSCursor::pointingHandCursor()),
+    );
+    click(&f, plain, none, NSEventType::MouseMoved);
+    assert_eq!(
+        Retained::as_ptr(&NSCursor::currentCursor()),
+        Retained::as_ptr(&NSCursor::arrowCursor()),
+    );
+    let history_start = f.history.len();
+    click(&f, label, none, NSEventType::LeftMouseDown);
+    assert!(f.probe.lock().unwrap().opened_files.is_empty());
+    click(&f, label, none, NSEventType::LeftMouseUp);
+    f.pump();
+    assert_eq!(
+        f.probe.lock().unwrap().opened_files,
+        [std::path::PathBuf::from("/outside/my file.rs")],
+        "a plain click must route the OSC 8 destination to the app file host; {:?}",
+        &f.history[history_start..],
+    );
+    assert!(!f.history[history_start..].iter().any(|(_, event)| {
+        event["command"].get("Mouse").is_some() || event["command"].get("Select").is_some()
+    }));
+
+    let drag_start = f.history.len();
+    click(&f, label, none, NSEventType::LeftMouseDown);
+    click(&f, label, none, NSEventType::RightMouseDown);
+    click(&f, label, none, NSEventType::RightMouseUp);
+    click(&f, plain, none, NSEventType::LeftMouseDragged);
+    click(&f, plain, none, NSEventType::LeftMouseUp);
+    f.pump();
+    assert_eq!(f.probe.lock().unwrap().opened_files.len(), 1);
+    assert!(!f.history[drag_start..].iter().any(|(_, event)| {
+        event["command"].get("Mouse").is_some() || event["command"].get("Select").is_some()
+    }));
+
+    click(&f, plain, none, NSEventType::LeftMouseDown);
+    click(&f, plain, none, NSEventType::LeftMouseUp);
+    let shift = NSEventModifierFlags::Shift;
+    click(&f, label, shift, NSEventType::LeftMouseDown);
+    click(&f, label, shift, NSEventType::LeftMouseUp);
+    f.pump();
+    assert_eq!(f.probe.lock().unwrap().opened_files.len(), 1);
+    assert!(
+        f.history[history_start..]
+            .iter()
+            .any(|(_, event)| event["command"].get("Select").is_some())
+    );
+    click(&f, plain, command, NSEventType::LeftMouseDown);
+    click(&f, plain, command, NSEventType::LeftMouseUp);
+    f.pump();
+    assert_eq!(
+        f.probe.lock().unwrap().opened_files.last().unwrap(),
+        std::path::Path::new("/tmp/plain.txt"),
+    );
+    println!("file-links: native clicks open explicit local targets via the app, not the PTY");
+}
+
 // Explicit opt-in counters let this external fixture attest native payload
 // release, without adding a product debug accessor or inspecting any text.
 fn hidden_memory() {
@@ -1220,6 +1327,7 @@ pub fn run() {
         None => {
             baseline(mtm);
             navigation(mtm);
+            file_links(mtm);
             occlusion(mtm);
             release_reserve(mtm, false, true);
             release_reserve(mtm, true, true);
@@ -1233,6 +1341,7 @@ pub fn run() {
         Some("occlusion") => occlusion(mtm),
         Some("baseline") => baseline(mtm),
         Some("navigation") => navigation(mtm),
+        Some("file-links") => file_links(mtm),
         Some("release-reserve") => release_reserve(mtm, false, false),
         Some("release-reserve-failure") => release_reserve(mtm, true, false),
         Some(other) => panic!("unknown fixture scenario: {other}"),

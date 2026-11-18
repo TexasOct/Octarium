@@ -243,6 +243,89 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
 }
 
 #[test]
+fn unavailable_source_mounts_only_a_centered_retry_until_the_read_succeeds() {
+    use octarium_store::files::FileOperationError;
+
+    use crate::editor::tests::{editor_with_scripted_loads, wait};
+
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _clock = clock.enter();
+    let (editor, loads) = editor_with_scripted_loads("notes.md");
+    let incarnation = wait(&editor, |view| {
+        view.documents.first().is_some_and(|doc| doc.loading)
+    })
+    .documents[0]
+        .incarnation;
+    EDITOR.with(|slot| *slot.borrow_mut() = Some(editor.clone()));
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.0), Points(700.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<BodyFixture>(|| ()));
+    let mut mounted = MountedLayout::default();
+    let refresh = |core: &mut Core<_>, mounted: &mut MountedLayout| {
+        core.run_component_tasks();
+        clock.advance_to(core.next_task_timer().expect("editor refresh timer"));
+        core.run_component_tasks();
+        mounted.collect(core);
+    };
+    let no_file_chrome = |mounted: &MountedLayout| {
+        assert!(!mounted.text.values().any(|value| value.contains("UTF-8")));
+        assert!(!mounted.labels.values().any(|value| matches!(
+            value.as_str(),
+            "Save file" | "Check disk" | "Preview" | "Recreate file" | "File contents notes.md"
+        )));
+    };
+    mounted.collect(&mut core);
+    no_file_chrome(&mounted);
+    assert!(mounted.text.values().any(|value| value == "Loading"));
+
+    for (failure, title) in [
+        (FileOperationError::Missing, "Source file not found"),
+        (
+            FileOperationError::ReadFailed("scripted I/O failure".into()),
+            "Could not read the source file",
+        ),
+    ] {
+        loads.send(Err(failure)).unwrap();
+        wait(&editor, |view| !view.documents[0].loading);
+        refresh(&mut core, &mut mounted);
+        no_file_chrome(&mounted);
+        let notice = *mounted
+            .text
+            .iter()
+            .find(|(_, value)| *value == title)
+            .unwrap()
+            .0;
+        let retry = target(&mounted.labels, "Retry open");
+        let (x, y, w, _) = mounted.rect(notice);
+        let (bx, _, bw, _) = mounted.rect(retry);
+        let (_, bottom, _, height) = mounted.rect(retry);
+        assert!((x + w / 2.0 - 450.0).abs() < 0.1);
+        assert!((bx + bw / 2.0 - 450.0).abs() < 0.1);
+        assert!(((y + bottom + height) / 2.0 - 350.0).abs() < 0.1);
+        assert!(!mounted.disabled[&retry]);
+        assert!(core.component_event(retry, EventKind::Press, &EventPayload::None));
+        wait(&editor, |view| view.documents[0].loading);
+        refresh(&mut core, &mut mounted);
+        no_file_chrome(&mounted);
+        assert!(!mounted.labels.values().any(|value| value == "Retry open"));
+    }
+
+    loads.send(Ok("# Recovered source")).unwrap();
+    let loaded = wait(&editor, |view| view.documents[0].loaded);
+    assert_eq!(loaded.documents[0].incarnation, incarnation);
+    assert_eq!(loaded.documents[0].text, "# Recovered source");
+    refresh(&mut core, &mut mounted);
+    assert_eq!(mounted.metadata().1, "Plain Text · UTF-8 · Editable source");
+    target(&mounted.labels, "File contents notes.md");
+    assert!(!mounted.text.values().any(|value| value == "Loading"));
+    drop(core);
+    EDITOR.with(|slot| slot.borrow_mut().take());
+}
+
+#[test]
 fn source_preview_round_trip_keeps_native_input_and_pending_text() {
     preview_round_trip(false);
 }

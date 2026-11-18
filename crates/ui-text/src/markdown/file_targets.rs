@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, rc::Rc};
 
 use nsh_core::element::SharedString;
 
@@ -10,9 +10,9 @@ pub struct FileTarget {
     pub column: Option<usize>,
 }
 
-pub type FileOpenSink = Arc<dyn Fn(&FileTarget) -> bool + Send + Sync>;
+pub type FileOpenSink = Rc<dyn Fn(&FileTarget) -> bool>;
 
-pub type AnchorOpenSink = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub type AnchorOpenSink = Rc<dyn Fn(&str) -> bool>;
 
 #[derive(Clone)]
 pub struct FileOpenHost {
@@ -22,7 +22,11 @@ pub struct FileOpenHost {
 }
 
 pub fn parse_file_target(target: &str) -> Option<FileTarget> {
-    if target.is_empty() || target.starts_with('#') || target.chars().any(char::is_control) {
+    if target.is_empty()
+        || target.len() > 12_288
+        || target.starts_with(['#', '~'])
+        || target.chars().any(char::is_control)
+    {
         return None;
     }
     let mut path = target;
@@ -44,7 +48,11 @@ pub fn parse_file_target(target: &str) -> Option<FileTarget> {
         }
     }
     // Schemes, fragments and URL query syntax keep the explicit Copy fallback.
-    if path.is_empty() || path.contains([':', '#', '?']) {
+    if path.is_empty()
+        || path.len() > 4096
+        || path.starts_with("//")
+        || path.contains([':', '#', '?'])
+    {
         return None;
     }
     Some(FileTarget {
@@ -53,6 +61,72 @@ pub fn parse_file_target(target: &str) -> Option<FileTarget> {
         line,
         column,
     })
+}
+
+/// A local URI names a path on the file provider (the daemon), not an OS URL
+/// to launch on the client. Reject foreign authorities and URI suffixes.
+pub fn parse_file_link(target: &str) -> Option<FileTarget> {
+    let Some(uri) = target.strip_prefix("file://") else {
+        return parse_file_target(target);
+    };
+    let encoded = if uri.starts_with('/') {
+        uri
+    } else {
+        uri.strip_prefix("localhost")?
+    };
+    if !encoded.starts_with('/')
+        || encoded.starts_with("//")
+        || encoded.len() > 12_288
+        || encoded.contains(['#', '?'])
+    {
+        return None;
+    }
+    let mut bytes = encoded.bytes();
+    let mut path = Vec::with_capacity(encoded.len());
+    while let Some(byte) = bytes.next() {
+        path.push(if byte == b'%' {
+            let high = (bytes.next()? as char).to_digit(16)?;
+            let low = (bytes.next()? as char).to_digit(16)?;
+            (high * 16 + low) as u8
+        } else {
+            byte
+        });
+    }
+    let path = String::from_utf8(path).ok()?;
+    if path.len() > 4096 || path.starts_with("//") || path.chars().any(char::is_control) {
+        return None;
+    }
+    Some(FileTarget {
+        original: target.to_owned(),
+        path: path.into(),
+        line: None,
+        column: None,
+    })
+}
+
+/// Recognize a path-like token in prose or terminal output. This is deliberately
+/// stricter than explicit link destinations; do not turn prose or URLs into paths.
+pub fn file_token(token: &str) -> Option<std::ops::Range<usize>> {
+    if token.len() > 12_288 {
+        return None;
+    }
+    let start = token.len()
+        - token
+            .trim_start_matches(['(', '[', '{', '<', '\'', '"', '`'])
+            .len();
+    let text = token[start..].trim_end_matches([
+        ')', ']', '}', '>', '\'', '"', '`', ',', '.', ';', '!', '，', '。', '；',
+    ]);
+    let target = parse_file_link(text)?;
+    let path = target.path.to_str()?;
+    // Avoid interpreting fractions and trailing-slash directories as files.
+    if path.ends_with('/')
+        || !path.contains('/')
+        || (!target.path.is_absolute() && !path.chars().any(char::is_alphabetic))
+    {
+        return None;
+    }
+    Some(start..start + text.len())
 }
 
 #[cfg(test)]

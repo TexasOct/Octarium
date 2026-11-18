@@ -123,6 +123,46 @@ fn execute_for(file: WorkspaceFileId) -> Execute {
         Operation::Stat(request) => Ok(Reply::Stat(request.generation, Ok(fingerprint(1)))),
     })
 }
+pub(crate) fn editor_with_scripted_loads(
+    path: &str,
+) -> (
+    Editor,
+    mpsc::Sender<Result<&'static str, FileOperationError>>,
+) {
+    let (send, loads) = mpsc::channel::<Result<&'static str, FileOperationError>>();
+    let loads = Mutex::new(loads);
+    let execute: Execute = Arc::new(move |operation| match operation {
+        Operation::Resolve(file) => Ok(Reply::Resolved(file)),
+        Operation::Load { request, .. } => {
+            let result = loads
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(3))
+                .expect("test must settle every source read");
+            Ok(Reply::Loaded(
+                request.generation,
+                result.map(|text: &str| EditableText {
+                    text: text.into(),
+                    ..loaded(request.file_id)
+                }),
+            ))
+        }
+        _ => panic!("unexpected file operation"),
+    });
+    let scope = scope();
+    let editor = Editor::spawn(
+        scope.clone(),
+        execute,
+        Arc::new(Drafts::default()),
+        Arc::new(AtomicU64::new(1)),
+    )
+    .unwrap();
+    editor
+        .open(scope, WorkspaceFileId::new(path).unwrap())
+        .unwrap();
+    (editor, send)
+}
+
 pub(crate) fn mounted_editor() -> (Editor, FilesScope) {
     mounted_editor_for("canonical.rs")
 }

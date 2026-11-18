@@ -4,17 +4,22 @@
 //! discarded (not replayed); dropping them does not close shared buffers.
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_i18n::message::{MessageId, UiText};
+use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_files::{
     browser::FilesScope,
     editor::{ActivationTicket, Editor, EditorAction, EditorIntent, OpenTicket, OpenedFile},
     view::files::Open,
 };
+use octarium_ui_text::markdown::FileTarget;
+use octarium_ui_theme::design::FeedbackLevel;
 
 use crate::nsh::{
-    ui::dock::{
-        pane::{Pane, PaneItem},
-        tree::LeafId,
+    ui::{
+        dock::{
+            pane::{Pane, PaneItem},
+            tree::LeafId,
+        },
+        notifications::Notifications,
     },
     window::ViewState,
 };
@@ -22,6 +27,7 @@ use crate::nsh::{
 pub(super) struct Navigation {
     origin: LeafId,
     restoring: bool,
+    link_feedback: Option<Notifications>,
     revision: u64,
     scope: FilesScope,
     editor: Editor,
@@ -53,6 +59,54 @@ impl ViewState {
     pub(crate) fn files_open_callback(&self) -> Open {
         let opening = self.clone();
         std::rc::Rc::new(move |scope, file| opening.active().open_file_intent(scope, file))
+    }
+    /// Submit from the owning leaf, never whichever window or pane last had focus.
+    /// Resolve relative links on the daemon's project root, not the client CWD.
+    pub(crate) fn open_file_link(
+        &self,
+        workspace: &WorkspaceKey,
+        target: &FileTarget,
+        feedback: Option<Notifications>,
+    ) -> bool {
+        let result = (|| {
+            let unavailable = || UiText::message(MessageId::ShellFilesUnavailable);
+            if self.navigation_blocked() {
+                return Err(UiText::message(MessageId::ShellFinishComposing));
+            }
+            let path = self
+                .model
+                .with_untracked(|m| {
+                    if m.selected.as_ref() != Some(workspace)
+                        || !matches!(m.status, crate::nsh::model::Status::Observing)
+                    {
+                        return None;
+                    }
+                    if target.path.is_absolute() {
+                        return Some(target.path.clone());
+                    }
+                    let row = m.workspaces.iter().find(|row| &row.key == workspace)?;
+                    Some(row.project_id.as_path().join(&target.path))
+                })
+                .ok_or_else(unavailable)?;
+            let file = WorkspaceFileId::from_absolute_path(path).map_err(|_| unavailable())?;
+            let scope = self
+                .file_editor(workspace)
+                .and_then(|editor| editor.view().scope)
+                .ok_or_else(unavailable)?;
+            self.activate();
+            self.open_file_intent(scope, file)?;
+            if let Some(nav) = self.file_navigation.borrow_mut().as_mut() {
+                nav.link_feedback = feedback;
+            }
+            Ok::<_, UiText>(())
+        })();
+        if let Err(message) = result
+            && let Some(feedback) = feedback
+        {
+            feedback.publish_at(message, FeedbackLevel::Error);
+        }
+        // This was a valid file action. Errors never fall through to the clipboard.
+        true
     }
     fn fresh_file_origin(&self, nav: &Navigation) -> bool {
         !self.navigation_blocked()
@@ -105,6 +159,7 @@ impl ViewState {
             revision: self.selection_revision.get_untracked(),
             scope,
             editor,
+            link_feedback: None,
             stage: Stage::Preparing(ticket),
         });
         Ok(())
@@ -140,6 +195,7 @@ impl ViewState {
             scope,
             editor,
             // A completed observed document needs no resolution or alias guess.
+            link_feedback: None,
             stage: Stage::Observed,
         };
         let opened = OpenedFile {
@@ -277,6 +333,20 @@ impl ViewState {
                                     });
                                 } else {
                                     Pane::new(&owner).publish_navigation(plan);
+                                    if let Some(feedback) = nav.link_feedback
+                                        && opened.file.as_path().is_absolute()
+                                    {
+                                        feedback.publish_at(
+                                            UiText::message(MessageId::FileOutsideWorkspace)
+                                                .with_arg(
+                                                    "path",
+                                                    UiValue::Text(
+                                                        opened.file.as_path().display().to_string(),
+                                                    ),
+                                                ),
+                                            FeedbackLevel::Info,
+                                        );
+                                    }
                                 }
                             }
                         }

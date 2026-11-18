@@ -107,11 +107,11 @@ matched from clipboard contents.
   native NSH owns layout, not the removed GPUI chunk/viewport geometry cache.
 - Native links use `TextViewLinks::Report`. Only validated HTTP(S)/mailto targets
   reach NSH `open_url`. `FileOpenHost { label, open, anchor }` uses
-  `Arc<dyn Fn(&FileTarget) -> bool + Send + Sync>` and optional
-  `Arc<dyn Fn(&str) -> bool + Send + Sync>` callbacks. File authorization and
-  actual anchor scrolling remain host-owned. Unhandled/unsafe targets are copied
-  unchanged via NSH `set_clipboard`; no automatic scheme fallback is enabled.
-  `parse_file_target`, strict `decode_fragment` and AST `destinations` remain.
+  local `Rc<dyn Fn(&FileTarget) -> bool>` and optional `Rc<dyn Fn(&str) -> bool>`
+  callbacks. `parse_file_link` handles plain paths and local `file://` URIs;
+  `file_token` recognizes path-like tokens in prose or terminal output. File
+  authorization and anchor scrolling remain host-owned. Unhandled targets are
+  copied unchanged via NSH `set_clipboard`; no automatic scheme fallback is enabled.
 - Plain and terminal display use selectable native text. ANSI spans remain in
   one native paragraph. The safe parser consumes ESC/C1/OSC/DCS controls, never
   executes them, retains SGR foreground/dim metadata and exact source, and uses
