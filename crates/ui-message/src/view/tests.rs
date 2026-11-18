@@ -1,3 +1,5 @@
+use nsh_core::{ApproxTextEngine, Core, Points, element::Root};
+
 use super::*;
 use crate::{
     domain::session::message::MessageRole,
@@ -130,7 +132,7 @@ fn modern_reading_projection_preserves_inline_links_anchors_alerts_and_nested_bl
     assert!(source.contains(".selectable(true)"));
     assert!(source.contains("TextViewLinks::Report"));
     assert!(source.contains(".code_block_actions(Vec::new())"));
-    assert!(source.contains("render_custom_in_context(node, compact)"));
+    assert!(source.contains("render_custom_in_context(node, compact, file_host.clone())"));
 }
 
 #[test]
@@ -217,8 +219,8 @@ fn transcript_copy_has_bilingual_matching_arguments() {
     }
 }
 
-#[test]
-fn modern_document_parts_cover_reading_hierarchy_without_copy_claims() {
+#[component]
+fn ModernStylesProbe() -> impl IntoElement {
     let styles = reading::modern_styles();
     assert!(styles.root.is_some());
     assert!(styles.heading1.is_some());
@@ -229,6 +231,18 @@ fn modern_document_parts_cover_reading_hierarchy_without_copy_claims() {
     assert!(styles.blockquote.is_some());
     assert!(styles.link.is_some());
     assert!(styles.code_block_header.is_none());
+    view()
+}
+
+#[test]
+fn modern_document_parts_cover_reading_hierarchy_without_copy_claims() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(640.0), Points(800.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<ModernStylesProbe>(|| ()));
+    let _ = core.commit();
 }
 
 #[test]
