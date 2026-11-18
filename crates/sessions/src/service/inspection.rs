@@ -288,20 +288,24 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 "extension request expired",
             ));
         }
-        runtime
-            .extension_response_typed(id, response)
-            .map_err(|error| {
-                let code = match error {
-                    RuntimeCommandError::NotRunning { .. }
-                    | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
-                    RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
-                    RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
-                    RuntimeCommandError::Unsupported { .. } => ErrorCode::Unsupported,
-                    RuntimeCommandError::InvalidCommand | RuntimeCommandError::Rejected { .. } => {
-                        ErrorCode::InvalidInput
-                    }
-                };
-                BackendError::new(code, format!("{error:?}"))
-            })
+        let sent = runtime.extension_response_typed(id, response);
+        drop(runtime);
+        let result = sent.map_err(|error| {
+            let code = match error {
+                RuntimeCommandError::NotRunning { .. }
+                | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
+                RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
+                RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
+                RuntimeCommandError::Unsupported { .. } => ErrorCode::Unsupported,
+                RuntimeCommandError::InvalidCommand | RuntimeCommandError::Rejected { .. } => {
+                    ErrorCode::InvalidInput
+                }
+            };
+            BackendError::new(code, format!("{error:?}"))
+        });
+        if result.is_ok() {
+            self.mark_bounded_poll_ready();
+        }
+        result
     }
 }

@@ -592,6 +592,8 @@ fn assert_stdout_truncation(events: &[RuntimeEventKind], expected_count: usize) 
     ));
 }
 
+mod bounded_agent_poll;
+mod bounded_poll;
 mod capture_verifier;
 mod command_routing;
 mod event_delivery;

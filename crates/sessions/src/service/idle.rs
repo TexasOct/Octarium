@@ -123,7 +123,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         // Current batch tails and outstanding poll ownership defer admission.
         // An empty claimed batch leaves no poll in flight for this maintenance
         // turn; future periodic polls cannot permanently starve settlement.
-        if self.poll_in_flight
+        if self.bounded_drain_gate()
+            || self.poll_in_flight
             || !self.poll_batch.is_empty()
             || !self.events.is_empty()
             || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch

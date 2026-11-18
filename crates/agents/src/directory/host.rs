@@ -5,6 +5,8 @@
 //! by `start` so a reader can fence on it.
 use std::time::Duration;
 
+use octarium_agent_protocol::BoundedPollBatch;
+
 use super::*;
 
 impl AgentDirectory {
@@ -16,6 +18,9 @@ impl AgentDirectory {
             wake: None,
             logger: None,
             identities: HashMap::new(),
+            bounded_keys: Vec::new(),
+            bounded_multiplier: 1,
+            bounded_cursor: 0,
         })
     }
 }
@@ -27,6 +32,9 @@ struct DirectoryHost {
     wake: Option<AgentWake>,
     logger: Option<octarium_logging::Logger>,
     identities: HashMap<SessionId, octarium_logging::LogContext>,
+    bounded_keys: Vec<AgentKey>,
+    bounded_multiplier: usize,
+    bounded_cursor: usize,
 }
 impl DirectoryHost {
     fn selected(
@@ -196,11 +204,75 @@ impl AgentRuntimeHost for DirectoryHost {
             .flat_map(|host| host.poll())
             .collect()
     }
+    fn bounded_poll(&mut self) -> Option<&mut dyn BoundedPoll> {
+        let mut keys: Vec<AgentKey> = self.hosts.keys().cloned().collect();
+        keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        let mut multiplier = 1usize;
+        for host in self.hosts.values_mut() {
+            let child = host.bounded_poll()?;
+            let declared = child.max_envelopes_per_record();
+            if declared == 0 {
+                return None;
+            }
+            multiplier = multiplier.max(declared);
+        }
+        self.bounded_keys = keys;
+        self.bounded_multiplier = multiplier;
+        Some(self)
+    }
     fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
         Some(self)
     }
     fn subagents(&mut self) -> Option<&mut dyn SubagentObserver> {
         Some(self)
+    }
+}
+impl BoundedPoll for DirectoryHost {
+    fn max_envelopes_per_record(&self) -> usize {
+        self.bounded_multiplier
+    }
+    fn poll(&mut self, max_records: usize) -> Vec<AgentEnvelope> {
+        self.poll_with_status(max_records).envelopes
+    }
+    fn poll_with_status(&mut self, max_records: usize) -> BoundedPollBatch {
+        if max_records == 0 {
+            return BoundedPollBatch::default();
+        }
+        if self.bounded_keys.is_empty() {
+            return BoundedPollBatch {
+                envelopes: Vec::new(),
+                drained: true,
+            };
+        }
+        let count = self.bounded_keys.len();
+        let start = self.bounded_cursor % count;
+        let quota = max_records / count;
+        let extra = max_records % count;
+        let mut envelopes = Vec::new();
+        let mut drained = true;
+        for offset in 0..count {
+            let child_quota = quota + usize::from(offset < extra);
+            if child_quota == 0 {
+                // A child this call did not query cannot support exhaustion.
+                drained = false;
+                continue;
+            }
+            let key = &self.bounded_keys[(start + offset) % count];
+            let host = self
+                .hosts
+                .get_mut(key)
+                .expect("bounded child host exists for the exclusive borrow");
+            let port = host
+                .bounded_poll()
+                .expect("bounded availability is stable across the exclusive borrow");
+            let batch = port.poll_with_status(child_quota);
+            envelopes.extend(batch.envelopes);
+            drained &= batch.drained;
+        }
+        // Even splits rotate one child per call; uneven splits start after the
+        // children that received the extra record, so small quotas reach all.
+        self.bounded_cursor = (start + if extra == 0 { 1 } else { extra }) % count;
+        BoundedPollBatch { envelopes, drained }
     }
 }
 impl QueueCustody for DirectoryHost {

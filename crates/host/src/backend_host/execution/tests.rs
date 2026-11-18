@@ -4,6 +4,8 @@ use serde_json::json;
 
 use super::*;
 
+mod bounded_poll;
+
 struct Trace {
     status: RuntimeStatus,
     starts: usize,

@@ -29,21 +29,22 @@ facts remain ordinary session events. Desktop injects registrations; Backend's
 | [profile](src/profile.rs) | `AgentProfile`, capability/availability probe, tool presentation profile | [Agent adapter contract](../../docs/plans/10-29-agent-adapter/design.md) |
 | [catalog](src/catalog.rs) | `AgentCatalog`: saved sessions, read-only openings, runtime-required history policy and offline model catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [history](src/history.rs) | Optional bounded tail/older page source, opaque reader-bound continuations and input/work budgets | [Paging contract and Pi evidence](../../docs/plans/11-14-scroll-memory/pi-history-pages.md) |
-| [runtime](src/runtime.rs) | `AgentRuntimeHost`: start/send/stop/poll, status, wake, optional custody | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [runtime](src/runtime.rs) | `AgentRuntimeHost`: start/send/stop/poll, status, wake, optional custody and bounded poll | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [custody](src/custody.rs) | Optional queue-response custody; absence keeps the conservative barrier | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [subagents](src/subagents.rs) | Optional `SubagentObserver` for agents declaring subagent support | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [registry](src/registry.rs) | `AgentRegistry`/`AgentFactory`: which implementations this build has | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
 
 ## Ports
 
-Three traits carry the whole contract; the two optional ones carry features that
-must be absent for agents that do not have them.
+The required traits carry the whole contract; the optional ports carry features
+that must be absent for agents that do not have them.
 
 | Port | State | Callers |
 | --- | --- | --- |
 | `AgentProfile` | static, `Arc`, `Send + Sync` | captured implementation facts, cached availability, descriptive tool categories |
 | `AgentCatalog` | read-only, `Send + Sync`, worker threads | opening saved sessions, session list, model picker |
 | `AgentRuntimeHost` | mutable, single writer, `Send` | session service: start/send/stop/poll |
+| `BoundedPoll` | optional, reached through the host | opt-in source-record partial drain |
 | `QueueCustody` | optional, reached through the host | queue-control drain proof |
 | `SubagentObserver` | optional, reached through the host | fresh typed discovery, exact observation inspection, refresh and steering/probes |
 
@@ -71,6 +72,34 @@ identity and parent. It cannot append a new row or advance cursor/leaf. Bounded
 pre-bootstrap replacements survive stale history reads until confirmed. Producers
 publish final replacements before exit evidence, rather than requiring a new read
 after the runtime has stopped.
+
+`AgentRuntimeHost::bounded_poll` is an additive, opt-in partial-drain port.
+`BoundedPoll` counts source records examined, not envelopes, bytes, RSS or queue
+space. Every examined record consumes the quota, including stale or rejected
+records, and each deferred completion is its own record. `max_envelopes_per_record`
+is a conservative normalization fanout (Pi: 2, because one tool record also emits
+its presentation/output annotation); callers reserve
+`max_records.saturating_mul(max_envelopes_per_record())` envelope slots. A batch
+contains at most that many envelopes, and an odd spare slot cannot admit another
+source record or split a pair. Implementations may not overread, run a hidden
+unbounded drain, retain a remainder or truncate output.
+
+`poll(0)` is a strict no-op before reaping, correlation or normalization. A
+positive call may return empty when it examined only stale records while valid
+records remain queued; that is not ordinary-poll emptiness, exhaustion or custody
+proof. Consumers retain readiness and actively continue the bounded drain without
+waiting for another wake. `poll_with_status` adds a conservative default for
+implementations that have no exhaustion evidence: zero returns a default,
+non-draining batch before `poll`, and every positive batch reports
+`drained: false` regardless of output shape. `drained: true` means the
+implementation observed its current source queues exhausted and its retained
+completion output drained at some point during this call; it does not prove
+producer join or perpetual quiescence, source commit, or consumer
+`QueueCustody`. The required ordinary `poll` keeps its full-drain
+contract. `None` means unsupported, never a silent fallback to unbounded poll
+while claiming bounded operation. No production caller uses this port yet, and it
+provides no byte/RSS limit, backpressure, progress guarantee or whole-queue
+custody proof.
 
 Queue custody has one entrypoint, `AgentRuntimeHost::queue_custody`. Pi and ACP
 expose `Some`, while hosts without response protection return `None`. Backend requires

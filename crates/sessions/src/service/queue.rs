@@ -538,7 +538,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         {
             return None;
         }
-        if self.poll_in_flight || !self.poll_batch.is_empty() || !self.events.is_empty() {
+        if self.bounded_drain_gate()
+            || self.poll_in_flight
+            || !self.poll_batch.is_empty()
+            || !self.events.is_empty()
+        {
             return None;
         }
         let producers = self.producers.try_lock().ok()?;

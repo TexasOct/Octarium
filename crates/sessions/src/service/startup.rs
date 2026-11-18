@@ -359,6 +359,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Resolves one asynchronous start result. Stale successful starts are
     /// stopped on a worker, never attached or left running without an owner.
     pub fn apply_start_outcome(&mut self, outcome: StartOutcome) {
+        self.mark_bounded_poll_ready();
         self.apply_start_outcome_inner(outcome);
         self.log_lifecycle();
     }

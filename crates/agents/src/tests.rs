@@ -1,4 +1,5 @@
 //! Two independent fake implementations through the real durable registry.
+mod bounded_poll;
 mod discovery_scope;
 mod legacy_opening;
 use std::{

@@ -19,6 +19,7 @@ runtime, owns a PTY, writes a log record or knows about GPUI.
 | [src/settings.rs](src/settings.rs) | Settings snapshot projection of a model catalog |
 | [src/test_support.rs](src/test_support.rs) | Deterministic registry fakes, fixture and trace, compiled for tests or behind `test-support` |
 | [src/tests.rs](src/tests.rs) | Directory-level admission, binding and dispatch contracts |
+| [src/tests/bounded_poll.rs](src/tests/bounded_poll.rs) | Deterministic bounded forwarding across lazily started child hosts |
 | [src/tests/discovery_scope.rs](src/tests/discovery_scope.rs) | Discovery ownership across foreign workspaces |
 | [src/tests/legacy_opening.rs](src/tests/legacy_opening.rs) | Legacy saved-file opening adopts a native header only after current admission |
 
@@ -53,6 +54,21 @@ membership epoch and exact confirmed native identity. An unbound composite canno
 infer ownership from an opaque native ID. Reader results still require caller-side
 stale-request fences; paging never falls back to full saved hydration.
 
+The directory host also forwards the optional bounded port. It is available only
+when every currently existing child host exposes it with a positive envelope
+bound; the accessor never constructs, starts or drains a child. Each
+successful accessor recaptures the sorted child keys and the conservative maximum envelope
+bound, while a persistent cursor rotates predetermined source-record quotas
+across children so small quotas cannot starve later children. `poll(0)` is a
+strict no-op, a stale-only allowance still consumes its quota without
+redistribution, and a group is never split. `poll_with_status` asks each
+positively allowed child for its explicit result and ANDs them; any unqueried
+child, child `false`, or zero allowance reports `false`, while every queried
+child draining a positively sized empty directory reports `true`. Prior proof
+is not cached across calls. Empty directories report multiplier 1. Ordinary
+`poll`, queue custody and dispatch are unchanged, and callers must reacquire
+the port after lifecycle mutations.
+
 The fakes live behind `test-support` because the owner test that composes them
 through `LocalBackendOwner` sits one layer up in `octarium-backend`; that
 dependency disappears once the owner moves to its own crate.
@@ -62,6 +78,7 @@ dependency disappears once the owner moves to its own crate.
 | File | Cases | Covers |
 | --- | --- | --- |
 | [src/tests.rs](src/tests.rs) | 6 | Native adoption, injected directories, project preference restart, atomic discovery, dispatch/validation, captured history paging |
+| [src/tests/bounded_poll.rs](src/tests/bounded_poll.rs) | 10 | Empty/unsupported refusal, quota rotation and group integrity, stale-only allowances, dynamic child starts, bounded-prefix plus ordinary drain, explicit exhaustion status |
 | [src/tests/discovery_scope.rs](src/tests/discovery_scope.rs) | 3 | Foreign-owned sessions, empty foreign catalogs, coincident local keys |
 | [src/tests/legacy_opening.rs](src/tests/legacy_opening.rs) | 2 | Legacy opening after admission, FIFO refusal |
 

@@ -536,6 +536,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Applies a stop acknowledgement only to the matching owned generation.
     /// Returns true when the acknowledgement matched and released ownership.
     pub fn apply_stop_outcome(&mut self, outcome: RuntimeStopOutcome) -> bool {
+        self.mark_bounded_poll_ready();
         let result = self.apply_stop_outcome_inner(outcome);
         self.log_lifecycle();
         result

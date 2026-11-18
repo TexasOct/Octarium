@@ -50,6 +50,7 @@ use crate::{
 };
 
 mod adapter;
+mod bounded;
 mod command;
 mod idle;
 mod inspection;
@@ -65,6 +66,9 @@ mod tests;
 mod validation;
 
 pub use adapter::{RuntimeAdapter, WorkerJob, WorkerSpawner};
+pub use bounded::BoundedPollFailure;
+
+use self::{bounded::BoundedPollState, poll::PollOutcome};
 
 /// Captured-byte decoder policy. Construction never invokes this callback.
 pub type HistoryPreviewReader = Arc<
@@ -438,8 +442,9 @@ pub struct RuntimeService<A> {
     events: VecDeque<RuntimeEvent>,
     /// One worker batch, retained without copying the whole batch in one frame.
     poll_batch: VecDeque<RuntimeEvent>,
-    poll_tx: Sender<ProducerResult<(u64, Vec<RuntimeEvent>)>>,
-    poll_rx: Receiver<ProducerResult<(u64, Vec<RuntimeEvent>)>>,
+    bounded_poll: Option<BoundedPollState>,
+    poll_tx: Sender<ProducerResult<(u64, PollOutcome)>>,
+    poll_rx: Receiver<ProducerResult<(u64, PollOutcome)>>,
     poll_in_flight: bool,
     /// A claimed poll must leave one maintenance turn after its guard finishes
     /// before drain schedules another producer over the completion barrier.
@@ -546,6 +551,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             session_root,
             events: VecDeque::new(),
             poll_batch: VecDeque::new(),
+            bounded_poll: None,
             poll_tx,
             poll_rx,
             poll_in_flight: false,

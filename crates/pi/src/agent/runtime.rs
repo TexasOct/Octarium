@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use octarium_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentResponse, AgentRuntimeHost, AgentStartError,
-    AgentStatus, AgentStopOutcome, ExtensionReply, ResponsePayload, SessionIntent,
-    intent::ExtensionAnswer,
+    AgentStatus, AgentStopOutcome, BoundedPollBatch, ExtensionReply, ResponsePayload,
+    SessionIntent, intent::ExtensionAnswer,
 };
 use octarium_domain::SessionId;
 
@@ -237,6 +237,82 @@ impl From<RuntimeEvent> for AgentEnvelope {
     }
 }
 
+impl RuntimeSupervisor {
+    /// Normalize raw Pi events already drained by an ordinary or bounded poll
+    /// through the existing neutral correlation and fanout pipeline. One source
+    /// record yields at most two envelopes because a tool record also emits its
+    /// presentation/output annotation.
+    fn normalize_polled_events(&mut self, events: Vec<RuntimeEvent>) -> Vec<AgentEnvelope> {
+        events
+            .into_iter()
+            .map(|event| {
+                let accepted = if let RuntimeEventKind::Record(DecodedRecord::Response(response)) =
+                    &event.kind
+                {
+                    response
+                        .id
+                        .as_ref()
+                        .and_then(|id| {
+                            self.agent_pending.get(&(
+                                event.session_id.clone(),
+                                event.generation,
+                                id.clone(),
+                            ))
+                        })
+                        .cloned()
+                } else {
+                    None
+                };
+                if let RuntimeEventKind::Record(DecodedRecord::Response(response)) = &event.kind
+                    && response
+                        .command
+                        .as_deref()
+                        .is_none_or(|kind| accepted.as_deref() == Some(kind))
+                    && let Some(id) = &response.id
+                {
+                    self.agent_pending.remove(&(
+                        event.session_id.clone(),
+                        event.generation,
+                        id.clone(),
+                    ));
+                }
+                if matches!(event.kind, RuntimeEventKind::Exited { .. }) {
+                    self.agent_pending.retain(|(id, generation, _), _| {
+                        id != &event.session_id || *generation != event.generation
+                    });
+                }
+                let native = self
+                    .native_sessions
+                    .get(&(event.session_id.clone(), event.generation))
+                    .map(|native| native.session_id.0.clone())
+                    .unwrap_or_else(|| event.session_id.0.clone());
+                normalize_native_event(event, accepted.as_deref(), &native)
+            })
+            .flat_map(|envelope| {
+                let AgentEnvelope {
+                    session_id,
+                    generation,
+                    observation,
+                    kind,
+                } = envelope;
+                let kinds = match kind {
+                    AgentEvent::Session(event) => crate::tools::events(event)
+                        .into_iter()
+                        .map(AgentEvent::Session)
+                        .collect(),
+                    kind => vec![kind],
+                };
+                kinds.into_iter().map(move |kind| AgentEnvelope {
+                    session_id: session_id.clone(),
+                    generation,
+                    observation: observation.clone(),
+                    kind,
+                })
+            })
+            .collect()
+    }
+}
+
 impl AgentRuntimeHost for RuntimeSupervisor {
     fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         RuntimeSupervisor::set_logger(self, logger);
@@ -363,79 +439,38 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         RuntimeSupervisor::stop(self, id, timeout).into()
     }
     fn poll(&mut self) -> Vec<AgentEnvelope> {
-        RuntimeSupervisor::poll(self)
-            .into_iter()
-            .map(|event| {
-                let accepted = if let RuntimeEventKind::Record(DecodedRecord::Response(response)) =
-                    &event.kind
-                {
-                    response
-                        .id
-                        .as_ref()
-                        .and_then(|id| {
-                            self.agent_pending.get(&(
-                                event.session_id.clone(),
-                                event.generation,
-                                id.clone(),
-                            ))
-                        })
-                        .cloned()
-                } else {
-                    None
-                };
-                if let RuntimeEventKind::Record(DecodedRecord::Response(response)) = &event.kind
-                    && response
-                        .command
-                        .as_deref()
-                        .is_none_or(|kind| accepted.as_deref() == Some(kind))
-                    && let Some(id) = &response.id
-                {
-                    self.agent_pending.remove(&(
-                        event.session_id.clone(),
-                        event.generation,
-                        id.clone(),
-                    ));
-                }
-                if matches!(event.kind, RuntimeEventKind::Exited { .. }) {
-                    self.agent_pending.retain(|(id, generation, _), _| {
-                        id != &event.session_id || *generation != event.generation
-                    });
-                }
-                let native = self
-                    .native_sessions
-                    .get(&(event.session_id.clone(), event.generation))
-                    .map(|native| native.session_id.0.clone())
-                    .unwrap_or_else(|| event.session_id.0.clone());
-                normalize_native_event(event, accepted.as_deref(), &native)
-            })
-            .flat_map(|envelope| {
-                let AgentEnvelope {
-                    session_id,
-                    generation,
-                    observation,
-                    kind,
-                } = envelope;
-                let kinds = match kind {
-                    AgentEvent::Session(event) => crate::tools::events(event)
-                        .into_iter()
-                        .map(AgentEvent::Session)
-                        .collect(),
-                    kind => vec![kind],
-                };
-                kinds.into_iter().map(move |kind| AgentEnvelope {
-                    session_id: session_id.clone(),
-                    generation,
-                    observation: observation.clone(),
-                    kind,
-                })
-            })
-            .collect()
+        let events = RuntimeSupervisor::poll(self);
+        self.normalize_polled_events(events)
+    }
+    fn bounded_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::BoundedPoll> {
+        Some(self)
     }
     fn subagents(&mut self) -> Option<&mut dyn octarium_agent_protocol::SubagentObserver> {
         Some(self)
     }
     fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         Some(self)
+    }
+}
+
+impl octarium_agent_protocol::BoundedPoll for RuntimeSupervisor {
+    fn max_envelopes_per_record(&self) -> usize {
+        2
+    }
+
+    fn poll(&mut self, max_records: usize) -> Vec<AgentEnvelope> {
+        octarium_agent_protocol::BoundedPoll::poll_with_status(self, max_records).envelopes
+    }
+
+    fn poll_with_status(&mut self, max_records: usize) -> BoundedPollBatch {
+        if max_records == 0 {
+            return BoundedPollBatch::default();
+        }
+        let (events, drained) = self.poll_bounded_with_status(max_records);
+        BoundedPollBatch {
+            envelopes: self.normalize_polled_events(events),
+            drained,
+        }
     }
 }
 

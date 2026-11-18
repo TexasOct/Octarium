@@ -284,6 +284,7 @@ pub(super) struct ReservedRuntime {
     reservations: ExecutionReservations,
     service: ServiceId,
     claims: HashMap<SessionId, Claim>,
+    max_envelopes_per_record: usize,
 }
 
 impl ReservedRuntime {
@@ -297,6 +298,7 @@ impl ReservedRuntime {
             reservations,
             service,
             claims: HashMap::new(),
+            max_envelopes_per_record: 1,
         }
     }
 
@@ -339,6 +341,16 @@ impl RuntimeAdapter for ReservedRuntime {
         // Availability belongs to the source; claim loss must not hide custody
         // already reserved for an older generation.
         self.runtime.queue_custody()?;
+        Some(self)
+    }
+    fn bounded_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::BoundedPoll> {
+        // Availability and fanout are stable across the returned exclusive
+        // borrow, so capture the fanout once and reacquire after lifecycle work.
+        let max_envelopes_per_record = self.runtime.bounded_poll()?.max_envelopes_per_record();
+        if max_envelopes_per_record == 0 {
+            return None;
+        }
+        self.max_envelopes_per_record = max_envelopes_per_record;
         Some(self)
     }
 
@@ -493,6 +505,33 @@ impl RuntimeAdapter for ReservedRuntime {
         let events = self.runtime.poll();
         self.release_drained();
         events
+    }
+}
+
+impl octarium_agent_protocol::BoundedPoll for ReservedRuntime {
+    fn max_envelopes_per_record(&self) -> usize {
+        self.max_envelopes_per_record
+    }
+
+    fn poll(&mut self, max_records: usize) -> Vec<crate::runtime::RuntimeEvent> {
+        self.poll_with_status(max_records).envelopes
+    }
+
+    fn poll_with_status(
+        &mut self,
+        max_records: usize,
+    ) -> octarium_agent_protocol::BoundedPollBatch {
+        if max_records == 0 {
+            return octarium_agent_protocol::BoundedPollBatch::default();
+        }
+        let batch = self
+            .runtime
+            .bounded_poll()
+            .expect("bounded poll availability is stable across the returned borrow")
+            .poll_with_status(max_records);
+        // Ordinary poll releases drained reservations the same way.
+        self.release_drained();
+        batch
     }
 }
 

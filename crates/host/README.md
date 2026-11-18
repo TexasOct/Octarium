@@ -35,6 +35,22 @@ The UI/desktop caller owns asynchronous request/page identity and publication.
 a separate explicit durable mutation. Workspace-scoped `Query::ProjectAgentSettings`
 runs through retained background opening producers, never on the event pump.
 
+## Bounded draining
+
+`BoxedRuntimeAdapter` forwards `AgentRuntimeHost::bounded_poll` unchanged to the
+captured adapter. `ReservedRuntime` probes the inner port when a caller acquires
+it, refuses absence and a zero fanout, captures the reported
+`max_envelopes_per_record`, and then forwards positive source-record quotas.
+`poll_with_status(0)` is a local no-op before any inner poll, status read or
+claim cleanup and returns the conservative default. A positive call forwards the
+inner explicit exhaustion status and releases drained execution claims once,
+exactly like the ordinary `poll`, without filtering envelopes by claim, generation
+or `can_deliver`. The boxed adapter forwards that status rather than inferring it
+from batch shape or emptiness. Availability and fanout are re-read on every acquisition rather
+than cached across lifecycle mutations. No `RuntimeService` or worker caller is
+migrated to this port yet; the port contract lives in the
+[agent protocol](../agent-protocol/README.md).
+
 ## Rules
 
 `octarium-host` must not depend on `octarium-backend`, `octarium-ui-*`, the apps or
@@ -63,6 +79,7 @@ A moved module is not re-exported from `crates/backend`. Callers import
 | [runtime dependency tests](src/backend_host/binding/tests/runtime_dependencies.rs), [lazy policy](src/backend_host/runtime_dependencies/tests.rs) | Captured adapter/offline-reader policy and its lazy construction |
 | [owner tests](src/backend_host/owner/tests.rs), [neutral cases](src/backend_host/owner/tests/neutral.rs) | Workspace slots, admission tokens and shutdown polling |
 | [execution tests](src/backend_host/execution/tests.rs) | Shared execution admission across retained workspaces |
+| [bounded poll tests](src/backend_host/runtime_dependencies/tests/bounded_poll.rs), [reserved bounded poll](src/backend_host/execution/tests/bounded_poll.rs) | Boxed forwarding, fanout capture, zero guard and release parity through the actual wrappers |
 | [reservation tests](src/execution_reservations/tests.rs), [startup](src/execution_reservations/tests/startup.rs) | Claims surviving handle drop and failed startup |
 | [services tests](src/services/tests.rs), [configured](src/services/tests/configured.rs), [runtime dependencies](src/services/tests/runtime_dependencies.rs) | Store/service composition and configured runtime capture |
 | [test support](src/test_support.rs) | Deterministic `RuntimeAdapter`, event injection and the isolated split store the cases start from |

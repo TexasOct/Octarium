@@ -79,6 +79,85 @@ impl AgentStartResult {
     }
 }
 
+/// Opt-in partial drain bounded by source records examined, not by output size.
+///
+/// [`Self::max_envelopes_per_record`] is the conservative number of envelopes
+/// the implementation's normalization can emit for one examined source record
+/// (Pi declares 2 because one tool record also emits its presentation/output
+/// annotation). Callers reserve
+/// `max_records.saturating_mul(max_envelopes_per_record())` envelope slots
+/// before accepting a batch. An odd spare envelope slot cannot admit another
+/// source record safely; the implementation must not split an event pair to
+/// fill it.
+///
+/// Every examined source record consumes one unit of `max_records`, including
+/// stale or rejected records, and each deferred completion is itself a record.
+/// A returned batch therefore contains at most
+/// `max_records.saturating_mul(max_envelopes_per_record())` envelopes. The
+/// implementation may not overread, run a hidden unbounded drain, retain an
+/// internal remainder or truncate a normalized group.
+///
+/// `poll(0)` is a strict no-op: it returns empty before any reaping,
+/// correlation or normalization mutation. A call with a positive quota may
+/// still return empty, for example when it only examined stale records while
+/// valid records remain queued. Such a partial or stale-only batch is not the
+/// ordinary [`AgentRuntimeHost::poll`] emptiness guarantee and proves neither
+/// exhaustion nor queue custody. Consumers must retain readiness and actively
+/// continue the bounded drain without waiting for another wake.
+///
+/// Availability and `max_envelopes_per_record` stay stable throughout the
+/// exclusive borrow returned by [`AgentRuntimeHost::bounded_poll`], including
+/// repeated polls and runtime liveness changes caused by those polls. Wrappers
+/// may rely on that stability while forwarding. After other host operations,
+/// callers reacquire the port and its multiplier; neither may be cached across
+/// lifecycle mutations such as a multiplexer creating another child host.
+///
+/// This is an opt-in partial-drain contract. The required ordinary
+/// [`AgentRuntimeHost::poll`] keeps its full-drain contract. This port does not
+/// itself reserve queue space or provide backpressure, producer progress
+/// control or durable custody.
+pub trait BoundedPoll {
+    /// Conservative envelope count one examined source record can produce.
+    fn max_envelopes_per_record(&self) -> usize;
+
+    /// Examine at most `max_records` source records and return their normalized
+    /// envelopes. See the trait contract for the zero, emptiness and quota
+    /// rules.
+    fn poll(&mut self, max_records: usize) -> Vec<AgentEnvelope>;
+
+    /// Examine at most `max_records` source records and report whether this
+    /// call actually observed the port's current source queues empty and its
+    /// retained completion output drained.
+    ///
+    /// The default is conservative: it reports [`BoundedPollBatch::drained`]
+    /// as `false` even for an empty batch, because [`Self::poll`] carries no
+    /// exhaustion evidence. `drained` is a point-in-time observation, not a
+    /// physical producer join, perpetual quiescence, source commit or consumer
+    /// custody drain. A future enqueue or wake still needs consumer epoch
+    /// fencing. `poll_with_status(0)` is a strict no-op returning the default
+    /// batch.
+    fn poll_with_status(&mut self, max_records: usize) -> BoundedPollBatch {
+        if max_records == 0 {
+            return BoundedPollBatch::default();
+        }
+        BoundedPollBatch {
+            envelopes: self.poll(max_records),
+            drained: false,
+        }
+    }
+}
+
+/// Result of one bounded drain with conservative exhaustion evidence.
+///
+/// [`Self::drained`] is true only when this call observed the port's current
+/// source queues empty and any retained completion output drained. It never
+/// implies producer join or custody.
+#[derive(Debug, Default)]
+pub struct BoundedPollBatch {
+    pub envelopes: Vec<AgentEnvelope>,
+    pub drained: bool,
+}
+
 /// Ownership and transport for a set of live sessions.
 pub trait AgentRuntimeHost: Send {
     /// Optional safe logger. Bounded emission only; never raw protocol bytes.
@@ -139,6 +218,14 @@ pub trait AgentRuntimeHost: Send {
     /// because an interval elapsed.
     fn poll(&mut self) -> Vec<AgentEnvelope>;
 
+    /// Optional bounded neutral drain, when the implementation can honor the
+    /// [`BoundedPoll`] source-record quota. `None` means unsupported; callers
+    /// must not silently fall back to unbounded [`Self::poll`] while claiming
+    /// bounded operation.
+    fn bounded_poll(&mut self) -> Option<&mut dyn BoundedPoll> {
+        None
+    }
+
     /// Queue-response custody, when the agent can protect accepted responses
     /// through physical stop and prove their eventual drain. This port remains
     /// available while reservations outlive the current runtime generation.
@@ -154,3 +241,6 @@ pub trait AgentRuntimeHost: Send {
         None
     }
 }
+
+#[cfg(test)]
+mod tests;

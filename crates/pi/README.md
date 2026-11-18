@@ -58,11 +58,45 @@ domain and user-facing policy in Backend/UI.
 | [offline](src/offline.rs), [offline-settings.mjs](assets/offline-settings.mjs) | Session-free SDK catalog reader, model capabilities and recorded/default selection | [Read-only SDK settings](../../docs/spec/sessions/session-settings-contract.md#session-free-sdk-read-only-storage-contract) |
 | [runtime](src/runtime.rs) | Lazy shared Node/Pi identity and launch/helper commands | [Packaging prerequisites](../../packaging/macos-release.md), [settings](../../docs/spec/sessions/session-settings-contract.md) |
 
+`RuntimeSupervisor::poll_bounded(max_events)` is an additive raw Pi foundation:
+it examines at most `max_events` queued records (stale or otherwise rejected
+records consume the same budget), returns at most that many events, and proves
+queue exhaustion only through an actual empty receive. Completions remain in
+their existing per-session order; cross-session order is the supervisor's existing
+unspecified map order. A bounded poll that stops at its quota does not retire a
+finished live runtime or advance queue-response custody drain proof, so a later
+bounded poll must observe the empty queue first. `poll()` retains unlimited legacy
+behavior, and ordinary neutral `poll` still drains a whole `Vec`.
+`poll_bounded_with_status(max_events)` exposes that observation directly: a
+batch is drained only when this call observed an empty receive, retained
+completions are empty, and the final reap did not join a stopping generation.
+A stale-only or exact-quota batch therefore reports `false`; zero is a strict
+no-op. The neutral override forwards the same raw result after normalizing
+exactly once, so legacy `poll` keeps its old output-only contract.
+
+The neutral optional `BoundedPoll` port is also exposed by `RuntimeSupervisor`.
+Its quota counts source records examined, not envelopes, bytes, RSS or queue space,
+and each deferred completion is its own record. `max_envelopes_per_record` is 2:
+normalization may emit one tool event plus its presentation/output annotation, and
+the pair is always emitted together within the `2 * max_records` result bound.
+Both the bounded and ordinary neutral endpoints call the same
+`normalize_polled_events` helper, preserving response correlation, native liveness
+identity and Exited cleanup. `poll(0)` is a strict no-op; a positive call may be
+empty after examining only stale records while valid records remain, which is not
+exhaustion or custody proof, so consumers retain readiness and continue without a
+fresh wake. `None` means the port is unsupported and must not silently fall back
+to unbounded poll. No production caller is migrated to this port yet; `poll()`
+remains the production path, and this does not claim the B5 intake issue is fixed.
+This is a record-count boundary, not a byte, RSS, end-to-end intake, provider or
+restart backpressure limit and does not prove whole-queue custody. Controls are in
+[bounded poll tests](src/process/supervisor/tests/bounded_poll.rs) and
+[bounded neutral poll tests](src/process/supervisor/tests/bounded_agent_poll.rs).
+
 ## Tests and non-Rust resources
 
 | Entry | Coverage route |
 | --- | --- |
-| [domain_projection integration target](tests/domain_projection.rs), [committed append regressions](tests/domain_projection/entry_appended.rs) | Mounted history replay, message assembly, extension, diagnostics, activity and work-timing controls; entry_appended shares the history decoder without taking cursor/stream authority |
+| [domain_projection integration target](tests/domain_projection.rs), [committed append regressions](tests/domain_projection/entry_appended.rs), [recorded lifecycle replay](tests/domain_projection/window_lifecycle.rs) | Mounted history replay, message assembly, extension, diagnostics, activity and work-timing controls; entry_appended shares the history decoder without taking cursor/stream authority. The offline lifecycle recording keeps ended bodies across observation adoption and delayed canonical reads; late response IDs remain opaque, not native identity or exact-handoff proof |
 | [protocol tests](src/protocol/tests.rs), [RPC tests](src/protocol/rpc/tests.rs), [subagent tests](src/protocol/subagents/tests.rs) | Wire/framing/normalization; additional decoder children are declared by their source owners |
 | [saved history tests](src/history/saved/tests.rs), [saved observer tests](src/history/saved/observation/tests.rs), [index tests](src/history/index/tests.rs) | Ancestry, selection, saved observation hydration and discovery |
 | [page tests](src/history/pages/tests.rs), [native page acceptance](tests/history_pages.rs), [fixture generator](tests/support/history-page-fixture.mjs) | Count/byte/scan bounds, reader-scoped cursors, source reset, exact installed SessionManager entries without provider or user data |

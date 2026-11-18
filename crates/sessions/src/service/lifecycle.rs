@@ -12,11 +12,15 @@ use crate::{
 
 impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn begin_retirement(&mut self) {
+        let transitioned = !self.retiring;
         self.retiring = true;
         for owned in self.sessions.values() {
             if let Some((_, gate)) = &owned.queue_dispatch_gate {
                 gate.set_authority(None, false);
             }
+        }
+        if transitioned {
+            self.mark_bounded_poll_ready();
         }
     }
 
@@ -42,6 +46,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             ));
         }
         if !producers.unclaimed.is_empty()
+            || self.bounded_drain_gate()
             || !self.queue_physical.is_empty()
             || self.poll_in_flight
             || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch

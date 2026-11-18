@@ -9,9 +9,23 @@ use octarium_api::{BackendError, ErrorCode};
 
 use super::{
     DrainResult, EVENT_QUOTA, LIFECYCLE_QUOTA, ProducerGuard, ProducerResult, RoutedExecutionEvent,
-    RuntimeAdapter, RuntimeService, producer_lock_error,
+    RuntimeAdapter, RuntimeService,
+    bounded::{BoundedPollFailure, run_bounded_poll},
+    producer_lock_error,
 };
 use crate::runtime::{EventReadyWake, RuntimeEvent, RuntimeEventKind};
+
+/// Result of one worker-owned poll turn. The legacy shape stays byte-identical
+/// to the previous channel payload; bounded results retain the adapter's batch
+/// exactly and carry a typed refusal when ownership cannot continue.
+pub(super) enum PollOutcome {
+    Legacy(Vec<RuntimeEvent>),
+    Bounded {
+        batch: octarium_agent_protocol::BoundedPollBatch,
+        failure: Option<BoundedPollFailure>,
+    },
+    Blocked(BoundedPollFailure),
+}
 
 impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     #[cfg_attr(not(test), allow(dead_code))]
@@ -32,7 +46,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.poll_tx
             .send(ProducerResult {
                 id: 0,
-                value: (0, Vec::new()),
+                value: (0, PollOutcome::Legacy(Vec::new())),
             })
             .map_err(|_| BackendError::new(ErrorCode::Closed, "poll result receiver closed"))
     }
@@ -147,15 +161,26 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// so it never runs on a UI frame. Returns true when a job was scheduled,
     /// false while a poll is in flight or an event batch is still retained.
     pub fn request_poll(&mut self) -> bool {
-        if self.poll_maintenance.is_some_and(|id| {
-            self.producers
-                .try_lock()
-                .map_or(true, |state| state.running.contains(&id))
-        }) {
+        let maintenance_blocks = if self.bounded_poll.is_some() {
+            // A bounded claim owns the following maintenance turn even after
+            // its producer finished; an explicit request cannot skip it.
+            self.poll_maintenance.is_some()
+        } else {
+            self.poll_maintenance.is_some_and(|id| {
+                self.producers
+                    .try_lock()
+                    .map_or(true, |state| state.running.contains(&id))
+            })
+        };
+        if maintenance_blocks {
+            return false;
+        }
+        if self.bounded_poll.is_some() && !self.bounded_poll_ready() {
             return false;
         }
         let cleanup = !self.queue_physical.is_empty()
             || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
+            || self.bounded_poll_ready()
             || self
                 .sessions
                 .values()
@@ -175,18 +200,32 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let tx = self.poll_tx.clone();
         let wake = self.worker_wake.clone();
         let polled_epoch = self.event_wake_epoch.load(Ordering::SeqCst);
+        let bounded_capacity = self.bounded_poll.as_ref().map(|state| state.capacity);
+        if bounded_capacity.is_some()
+            && let Some(state) = self.bounded_poll.as_mut()
+        {
+            // The in-flight job owns this readiness reason. A hook that arrives
+            // after this point sets it again and survives the older claim.
+            state.unresolved = false;
+        }
         #[cfg_attr(not(test), allow(dead_code))]
         #[cfg(any(test, feature = "test-support"))]
         let after_submit = self.poll_after_submit.take();
         self.workers.spawn(Box::new(move || {
-            let events = match runtime.lock() {
-                Ok(mut runtime) => runtime.poll(),
-                Err(_) => Vec::new(),
+            let outcome = match runtime.lock() {
+                Ok(mut runtime) => match bounded_capacity {
+                    Some(capacity) => run_bounded_poll(&mut *runtime, capacity),
+                    None => PollOutcome::Legacy(runtime.poll()),
+                },
+                Err(_) => bounded_capacity.map_or_else(
+                    || PollOutcome::Legacy(Vec::new()),
+                    |_| PollOutcome::Blocked(BoundedPollFailure::RuntimePoisoned),
+                ),
             };
             producer.submitted = tx
                 .send(ProducerResult {
                     id: producer.id,
-                    value: (polled_epoch, events),
+                    value: (polled_epoch, outcome),
                 })
                 .is_ok();
             #[cfg_attr(not(test), allow(dead_code))]
@@ -232,12 +271,42 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if !self.claim_producer(result.id) {
             return None;
         }
-        let (polled_epoch, batch) = result.value;
+        let (polled_epoch, outcome) = result.value;
         self.poll_maintenance = Some(result.id);
-        self.drained_event_epoch = polled_epoch;
         self.poll_in_flight = false;
         let enqueue_since_poll = self.event_wake_epoch.load(Ordering::SeqCst) != polled_epoch;
-        self.poll_batch = batch.into();
+        match outcome {
+            PollOutcome::Legacy(batch) => {
+                self.drained_event_epoch = polled_epoch;
+                self.poll_batch = batch.into();
+            }
+            PollOutcome::Bounded { batch, failure } => {
+                if failure.is_none() {
+                    let drained = batch.drained;
+                    self.poll_batch = batch.envelopes.into();
+                    if let Some(state) = self.bounded_poll.as_mut() {
+                        state.unresolved |= !drained;
+                    }
+                    if drained {
+                        self.drained_event_epoch = polled_epoch;
+                    }
+                } else {
+                    // An overproduced batch is retained whole, in adapter order;
+                    // its drain verdict is never accepted.
+                    self.poll_batch = batch.envelopes.into();
+                    if let Some(state) = self.bounded_poll.as_mut() {
+                        state.failure = failure;
+                        state.unresolved = true;
+                    }
+                }
+            }
+            PollOutcome::Blocked(failure) => {
+                if let Some(state) = self.bounded_poll.as_mut() {
+                    state.failure = Some(failure);
+                    state.unresolved = true;
+                }
+            }
+        }
         Some(enqueue_since_poll)
     }
 
@@ -295,6 +364,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             self.apply_start_outcome(outcome.outcome);
         }
+        if ready {
+            self.mark_bounded_poll_ready();
+        }
         ready
     }
 
@@ -329,29 +401,53 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .push_back(self.poll_batch.pop_front().expect("non-empty above"));
             moved += 1;
         }
-        let maintenance = self.queued_events() == 0
-            && self.poll_maintenance.is_some()
-            && self.event_wake_epoch.load(Ordering::SeqCst) == self.drained_event_epoch;
-        if maintenance {
-            if self.poll_maintenance.is_some_and(|id| {
-                self.producers
-                    .try_lock()
-                    .is_ok_and(|state| !state.running.contains(&id))
-            }) {
-                self.poll_maintenance = None;
+        let mut bounded_frame = false;
+        if self.bounded_poll.is_some() {
+            if self.queued_events() == 0 && self.poll_maintenance.is_some() {
+                // This whole call is the maintenance turn: settle the producer
+                // token but never schedule another job from it.
+                if self.poll_maintenance.is_some_and(|id| {
+                    self.producers
+                        .try_lock()
+                        .is_ok_and(|state| !state.running.contains(&id))
+                }) {
+                    self.poll_maintenance = None;
+                }
+                bounded_frame = self.poll_maintenance.is_some()
+                    || (!self.poll_in_flight && self.bounded_poll_ready());
+            } else if self.queued_events() == 0 && self.bounded_poll_ready() {
+                self.request_poll();
             }
-        } else if self.queued_events() == 0 && (received_poll != Some(false) || moved > 0) {
-            // Poll only once the queue is drained, so a slow budget applies
-            // backpressure to the runtime instead of growing this queue.
-            self.request_poll();
+        } else {
+            let maintenance = self.queued_events() == 0
+                && self.poll_maintenance.is_some()
+                && self.event_wake_epoch.load(Ordering::SeqCst) == self.drained_event_epoch;
+            if maintenance {
+                if self.poll_maintenance.is_some_and(|id| {
+                    self.producers
+                        .try_lock()
+                        .is_ok_and(|state| !state.running.contains(&id))
+                }) {
+                    self.poll_maintenance = None;
+                }
+            } else if self.queued_events() == 0 && (received_poll != Some(false) || moved > 0) {
+                // Poll only once the queue is drained, so a slow budget applies
+                // backpressure to the runtime instead of growing this queue.
+                self.request_poll();
+            }
         }
         let deferred = self.poll_batch.len();
+        let maintenance_frame = if self.bounded_poll.is_some() {
+            bounded_frame
+        } else {
+            self.poll_maintenance.is_some()
+        };
         DrainResult {
             processed: moved,
             deferred,
             poll_scheduled: self.poll_in_flight,
             needs_frame: deferred > 0
-                || self.poll_maintenance.is_some()
+                || maintenance_frame
                 || lifecycle_ready
                 || !self.deferred_stops.is_empty()
                 || !self.deferred_starts.is_empty()
