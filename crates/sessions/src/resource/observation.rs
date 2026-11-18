@@ -18,6 +18,12 @@ impl SessionResource {
     /// drafts, expansion, activation or close intent. This grants no execution
     /// authority; commands still require the originating Backend handle.
     pub fn adopt_observation(&mut self, snapshot: SessionSnapshot) -> Result<(), BackendError> {
+        if snapshot.reading_window.is_some() {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "a reading window cannot replace authoritative conversation state",
+            ));
+        }
         if snapshot.key.session != self.summary.id
             || snapshot.summary.id != self.summary.id
             || snapshot.summary.workspace_root != self.summary.workspace_root
@@ -34,6 +40,11 @@ impl SessionResource {
                 ErrorCode::StaleGeneration,
                 "observed generation regressed",
             ));
+        }
+        // Validation is complete: only an actually different source rotates.
+        // A rejected observation above left the marker untouched.
+        if snapshot.summary.session_file != self.summary.session_file {
+            self.history_source = super::HistorySource::allocate();
         }
         self.summary = snapshot.summary;
         self.summary.runtime_state = snapshot.runtime;

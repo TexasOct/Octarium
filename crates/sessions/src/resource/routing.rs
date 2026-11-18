@@ -1,10 +1,70 @@
 use super::{
-    ClosePhase, EventRejection, RoutedEvent, RuntimeEvent, RuntimeEventKind, RuntimeState,
-    SessionEvent, SessionId, SessionResource,
+    ClosePhase, EventRejection, RoutedEvent, RuntimeEvent, RuntimeEventKind,
+    RuntimePreviewAdmissionError, RuntimeState, SessionEvent, SessionId, SessionResource,
 };
-use crate::domain::{ActivityState, ConversationPhase, DiagnosticOrigin};
+use crate::domain::{
+    ActivityState, ConversationPhase, DiagnosticOrigin, session::projection::PreviewBudget,
+};
 
 impl SessionResource {
+    /// Routes one runtime event with atomic preview-growth admission.
+    ///
+    /// Existing session identity, close phase, generation, and foreign native
+    /// owner rejection run read-only first and delegate to
+    /// [`Self::route_runtime_event`] so their result and tracing are unchanged;
+    /// they are never reported as budget errors. A valid `MessageStart` or
+    /// `MessageUpdate` is then checked against the fixed default
+    /// [`PreviewBudget`] before any cache, revision, clock, prompt, settings,
+    /// conversation, or activity mutation. On excess the exact input envelope
+    /// is returned and nothing has changed. Every other event and every
+    /// admitted growth event takes the unchanged legacy route.
+    #[allow(
+        clippy::result_large_err,
+        reason = "Admission refusal returns the owned original event unchanged"
+    )]
+    pub fn try_route_runtime_event(
+        &mut self,
+        event: RuntimeEvent,
+    ) -> Result<RoutedEvent, RuntimePreviewAdmissionError> {
+        if self
+            .rejection_for(&event.session_id, event.generation)
+            .is_some()
+        {
+            return Ok(self.route_runtime_event(event));
+        }
+        if matches!(
+            &event.kind,
+            RuntimeEventKind::Session(session_event) if self.foreign_native_owner(session_event)
+        ) {
+            return Ok(self.route_runtime_event(event));
+        }
+
+        let budget = PreviewBudget::default();
+        // An admitted growth event keeps total current plus suspended previews
+        // at or below both fixed bounds. The legacy path bounds only the
+        // suspended subset with no larger count and a byte metric no larger
+        // than the measured payload, so an admitted subset cannot reach legacy
+        // eviction. A rejection never enters the legacy path.
+        let required = match &event.kind {
+            RuntimeEventKind::Session(
+                session_event @ (SessionEvent::MessageStart { .. }
+                | SessionEvent::MessageUpdate { .. }),
+            ) => self
+                .conversation
+                .check_preview_admission(session_event, budget)
+                .err(),
+            _ => None,
+        };
+        if let Some(required) = required {
+            return Err(RuntimePreviewAdmissionError {
+                event,
+                required,
+                budget,
+            });
+        }
+        Ok(self.route_runtime_event(event))
+    }
+
     /// Routes one normalized runtime event to its owner resource.
     ///
     /// The resource first checks session identity, close phase, and runtime

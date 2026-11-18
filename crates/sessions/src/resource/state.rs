@@ -27,6 +27,7 @@ impl SessionResource {
             logger: None,
             observation_producer: Default::default(),
             retained_owner: super::RetainedOwner(std::sync::Arc::new(())),
+            history_source: super::HistorySource::allocate(),
             settings: Default::default(),
             summary,
             native_session_id: None,
@@ -99,11 +100,22 @@ impl SessionResource {
         &self.summary.id
     }
 
+    /// Identity of the source behind retained history, separate from retained
+    /// ownership. A different marker means the resource adopted a different
+    /// session file or native session identity; stable ownership alone does not
+    /// imply a stable history source.
+    pub fn history_source(&self) -> super::HistorySource {
+        self.history_source.clone()
+    }
+
     pub fn native_session_id(&self) -> Option<&SessionId> {
         self.native_session_id.as_ref()
     }
 
     pub fn adopt_native_session_id(&mut self, native: SessionId) {
+        if self.native_session_id.as_ref() != Some(&native) {
+            self.history_source = super::HistorySource::allocate();
+        }
         self.native_session_id = Some(native);
     }
 
@@ -135,7 +147,13 @@ impl SessionResource {
     }
 
     /// Records the transcript file backing this session.
+    ///
+    /// Only an actual file change rotates the history source; a repeated equal
+    /// value, including repeated [`None`], leaves it alone.
     pub fn set_session_file(&mut self, session_file: Option<PathBuf>) {
+        if self.summary.session_file != session_file {
+            self.history_source = super::HistorySource::allocate();
+        }
         self.summary.session_file = session_file;
     }
 

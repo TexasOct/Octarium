@@ -25,6 +25,7 @@ Nothing here knows about GPUI, the desktop, or backend composition.
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [resource](src/resource.rs), [routing](src/resource/routing.rs), [state](src/resource/state.rs), [settings](src/resource/settings.rs) | Generation admission, presentation transitions and separate local/recorded/confirmed selection | [Retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md), [settings](../../docs/spec/sessions/session-settings-contract.md) |
+| [admission](src/resource/admission.rs) | Opt-in fixed-default preview-growth admission around legacy routing; a refusal returns the exact owned runtime event with required usage and budget | [Retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md), [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [observation](src/resource/observation.rs), [provenance](src/resource/provenance.rs), [workspace](src/resource/workspace.rs) | Typed presentation adoption, transcript invalidation and retained switch/close transitions | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [runtime host](src/runtime/host.rs) | Per-session accepted receipts, unsent prompts and reservations | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [service](src/service.rs), [adapter](src/service/adapter.rs), [neutral vocabulary](src/runtime.rs) | Headless scheduling, exact-generation stops, enqueue wake/nonwaiting drain and the injectable `SessionRuntimeHost`; `RuntimeAdapter` is its compatibility name | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
@@ -48,6 +49,21 @@ handshake deadlines still apply within that outer budget. Expiry retires the
 original attempt; a late generation cannot attach and must be stopped. The
 separate 10-second stop budget is unchanged.
 
+`SessionResource::history_source` publishes a local identity token for the
+source behind retained history. It rotates only when an adopted session file or
+native session identity actually changes, so a source sequence A → B → A is
+distinguishable even though `RetainedOwner` stays stable and the observed file
+values repeat. The service consumer captures it with `RetainedOwner` and the
+runtime lease for each accepted/deferred history read, then validates that exact
+scope with `SessionResource::read_scope_is_current` before applying a receipt.
+The token alone is not that receipt fence: it is process-local, opaque, not
+serializable, and is neither a native message key, a source epoch, nor wire API.
+`ended_message_history_obligation` states the retained-resource part of an ended
+message catchup; runtime lease, retirement and extension lifecycle checks stay
+with the service.
+Attaching or detaching a runtime does not rotate it; the runtime lease separately
+fences a generation.
+
 `RuntimeService::enable_bounded_poll` is an opt-in, local scheduling seam; the
 default stays `None` and production callers are unchanged. Enabling is refused
 while stopping, in flight, or with retained output, producer work or broken
@@ -66,6 +82,24 @@ retirement can prove a quiet, exactly-drained source. This is count-based source
 poll completeness only: it is not production-enabled, does not account bytes or
 RSS, keeps no held rejected-resource event or control bypass, and is not B5
 closure.
+
+`SessionResource::try_route_runtime_event` is an additive opt-in seam; the
+production worker and all existing callers still use `route_runtime_event`. It
+first runs the same read-only session identity, close-phase, generation and
+foreign-native-owner checks, delegating invalid events to the legacy route so
+their `EventRejection` and tracing remain unchanged rather than becoming budget
+errors. A valid `Session(MessageStart)` or `Session(MessageUpdate)` is then
+checked against the fixed `PreviewBudget::default()` (128 total current plus
+suspended previews; 8 MiB conservative sparse payload) before any first-message
+cache, transcript revision, prompt label, runtime/clock, settings, conversation
+body or activity mutation. On excess, `RuntimePreviewAdmissionError` returns the
+exact owned `RuntimeEvent` and observed demand with nothing applied; success and
+every non-growth event delegate to the unchanged legacy route. The fixed total
+metric dominates the legacy suspended-only bound (its payload includes every
+legacy block component and it counts the current draft too), so an admitted
+growth event cannot reach legacy eviction. This is not B5 closure or
+end-to-end boundedness: production intake remains legacy, and timeline/raw/RSS
+accounting, whole-poll queue progress and durable recovery remain outside it.
 
 ## Rules
 
@@ -87,6 +121,7 @@ scheduler does not own project-preference persistence.
 | Entry | What to inspect |
 | --- | --- |
 | [resource tests](src/resource/tests.rs), [routing](src/resource/tests/routing.rs) | Retained projection, generation admission and stream routing |
+| [admission tests](src/resource/admission/tests.rs) | Opt-in fixed-budget routing: count/byte pressure atomically refuses the exact owned event, sparse preview identity and the legacy no-eviction invariant, invalid routes unchanged |
 | [settings tests](src/resource/settings/tests.rs), [provenance tests](src/resource/provenance/tests.rs) | Separate selection facts and transcript invalidation |
 | [host tests](src/runtime/host/tests.rs) | Accepted receipts, unsent prompts and queue receive custody |
 | [service tests](src/service/tests.rs), [cases](src/service/tests/) | Starts, exact stops, queue control, drains, readiness and controller polling |

@@ -80,6 +80,7 @@ fn queue_update(steering: &[&str]) -> PiEvent {
 }
 
 mod commands;
+mod history;
 mod lifecycle;
 mod liveness;
 mod routing;

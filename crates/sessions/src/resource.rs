@@ -341,12 +341,39 @@ impl RetainedOwner {
     }
 }
 
+/// Local identity of the source behind one resource's retained history.
+///
+/// A marker is allocated fresh whenever this resource adopts a different
+/// session file or native session identity, so a source sequence A → B → A
+/// yields a new marker even though the observed values repeat. Comparing
+/// markers detects that a same-resource, same-runtime generation changed its
+/// history source; a copied marker matches only its own clones.
+///
+/// This is an in-process identity token, not a native message key, a source
+/// epoch, or a wire value: it carries no authority, has no equality or ordering
+/// beyond [`Self::same_source`], and is never serialized or sent to a provider.
+#[derive(Clone, Debug)]
+pub struct HistorySource(std::sync::Arc<()>);
+
+impl HistorySource {
+    /// Allocates a marker that matches only clones of itself.
+    fn allocate() -> Self {
+        Self(std::sync::Arc::new(()))
+    }
+
+    pub fn same_source(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// All retained state for one open Pi session.
 #[derive(Debug)]
 pub struct SessionResource {
     logger: Option<octarium_logging::Logger>,
     observation_producer: octarium_agent_protocol::observation::ObservationProducer,
     retained_owner: RetainedOwner,
+    /// History-source identity; rotates on source changes, not on ownership.
+    history_source: HistorySource,
     pub settings: settings::SessionSettings,
     summary: SessionSummary,
     native_session_id: Option<SessionId>,
@@ -384,8 +411,11 @@ pub struct SessionResource {
     stop_grace: Duration,
 }
 
+mod admission;
+pub use admission::RuntimePreviewAdmissionError;
 mod commands;
 pub use commands::command_name;
+mod history;
 mod observation;
 mod provenance;
 mod routing;

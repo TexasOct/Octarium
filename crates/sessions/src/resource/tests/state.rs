@@ -1,9 +1,55 @@
+use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+
 use super::{
     ComposerMode, IdentityError, OpenTabRegistry, OpenTabResult, Path, PathBuf, PiEvent,
     RestorePathError, RestoredPathStatus, RoutedEvent, RuntimeState, ScrollAnchor, SessionId,
     SessionResource, WorkspaceFileId, WorkspaceId, WorkspaceRestoreResolver, WorkspaceTabKey,
     message_end, pi_event, queue_update, resource, summary, tempdir,
 };
+
+/// Minimal authoritative observation for one session; callers vary only the
+/// file source and the fields under test.
+fn observation(session_file: Option<&str>) -> SessionSnapshot {
+    let session = SessionId::new("session-1");
+    SessionSnapshot {
+        reading_window: None,
+        read_state: Default::default(),
+        key: SessionKey {
+            workspace: WorkspaceKey {
+                backend: BackendId::parse("local").unwrap(),
+                workspace: WorkspaceId::new(),
+            },
+            session: session.clone(),
+        },
+        summary: crate::domain::SessionSummary {
+            id: session,
+            session_file: session_file.map(PathBuf::from),
+            workspace_root: PathBuf::from("/workspace"),
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Idle,
+            unread_activity: false,
+        },
+        opening: None,
+        generation: Some(1),
+        input_capabilities: None,
+        permissions: vec![],
+        permission_timeout: None,
+        commands: None,
+        transition_prepared: false,
+        extension_request_version: None,
+        editor_text: None,
+        revision: 1,
+        transcript: Default::default(),
+        conversation: (&crate::domain::ConversationState::default()).into(),
+        settings: Default::default(),
+        runtime: RuntimeState::Idle,
+        queue: vec![],
+        queue_state: None,
+    }
+}
 
 #[test]
 fn startup_uses_the_prompt_draft_without_touching_steering() {
@@ -233,4 +279,146 @@ fn generated_skill_live_title_matches_history_and_retains_raw_prompt() {
             Some(text.as_str())
         );
     }
+}
+
+#[test]
+fn history_source_is_per_resource_and_clone_stable() {
+    let first = resource("session-1");
+    let second = resource("session-1");
+    assert_eq!(first.session_id(), second.session_id());
+    // Same SessionId does not make two resources one history source.
+    assert!(!first.history_source().same_source(&second.history_source()));
+
+    let token = first.history_source();
+    assert!(token.same_source(&first.history_source()));
+    assert!(first.history_source().same_source(&token));
+    assert!(!second.history_source().same_source(&token));
+}
+
+#[test]
+fn native_identity_changes_rotate_history_source_but_not_retained_owner() {
+    let mut resource = resource("session-1");
+    let owner = resource.retained_owner();
+
+    resource.adopt_native_session_id(SessionId::new("native-a"));
+    let a = resource.history_source();
+    assert!(resource.retained_owner().same_owner(&owner));
+
+    // Re-adopting the same native identity is not a source change.
+    resource.adopt_native_session_id(SessionId::new("native-a"));
+    assert!(resource.history_source().same_source(&a));
+    assert!(resource.retained_owner().same_owner(&owner));
+
+    resource.adopt_native_session_id(SessionId::new("native-b"));
+    let b = resource.history_source();
+    assert!(!b.same_source(&a));
+    assert!(resource.retained_owner().same_owner(&owner));
+
+    // A -> B -> A: the value returns but the source generation does not.
+    resource.adopt_native_session_id(SessionId::new("native-a"));
+    let back_to_a = resource.history_source();
+    assert!(!back_to_a.same_source(&a));
+    assert!(!back_to_a.same_source(&b));
+    assert!(resource.retained_owner().same_owner(&owner));
+}
+
+#[test]
+fn session_file_changes_rotate_history_source_but_not_retained_owner() {
+    let mut resource = resource("session-1");
+    let owner = resource.retained_owner();
+
+    resource.set_session_file(None);
+    let none = resource.history_source();
+    assert!(resource.retained_owner().same_owner(&owner));
+
+    resource.set_session_file(Some(PathBuf::from("/sessions/a.jsonl")));
+    let a = resource.history_source();
+    assert!(!a.same_source(&none));
+    assert!(resource.retained_owner().same_owner(&owner));
+
+    resource.set_session_file(Some(PathBuf::from("/sessions/a.jsonl")));
+    assert!(resource.history_source().same_source(&a));
+    assert!(resource.retained_owner().same_owner(&owner));
+
+    resource.set_session_file(Some(PathBuf::from("/sessions/b.jsonl")));
+    let b = resource.history_source();
+    assert!(!b.same_source(&a));
+    assert!(resource.retained_owner().same_owner(&owner));
+
+    resource.set_session_file(Some(PathBuf::from("/sessions/a.jsonl")));
+    let back_to_a = resource.history_source();
+    assert!(!back_to_a.same_source(&a));
+    assert!(resource.retained_owner().same_owner(&owner));
+
+    // Some -> None is a real source change.
+    resource.set_session_file(None);
+    let cleared = resource.history_source();
+    assert!(!cleared.same_source(&none));
+    assert!(!cleared.same_source(&back_to_a));
+    assert!(resource.retained_owner().same_owner(&owner));
+}
+
+#[test]
+fn title_activity_and_runtime_changes_keep_history_source() {
+    let mut resource = resource("session-1");
+    let source = resource.history_source();
+
+    resource.set_name(Some("Renamed".into()));
+    resource.set_unread_activity(true);
+    resource.set_last_activity(42);
+    assert!(resource.history_source().same_source(&source));
+
+    // Runtime ownership changes are fenced by the lease, not by source identity.
+    let lease = resource.attach_runtime(1).unwrap();
+    assert!(resource.history_source().same_source(&source));
+    assert!(resource.detach_runtime(lease));
+    assert!(resource.history_source().same_source(&source));
+}
+
+#[test]
+fn observation_rotates_history_source_only_for_a_changed_file() {
+    let mut resource = resource("session-1");
+    let source = resource.history_source();
+
+    resource.adopt_observation(observation(None)).unwrap();
+    assert!(resource.history_source().same_source(&source));
+
+    resource
+        .adopt_observation(observation(Some("/sessions/a.jsonl")))
+        .unwrap();
+    let a = resource.history_source();
+    assert!(!a.same_source(&source));
+
+    resource
+        .adopt_observation(observation(Some("/sessions/a.jsonl")))
+        .unwrap();
+    assert!(resource.history_source().same_source(&a));
+
+    resource
+        .adopt_observation(observation(Some("/sessions/b.jsonl")))
+        .unwrap();
+    let b = resource.history_source();
+    assert!(!b.same_source(&a));
+
+    resource
+        .adopt_observation(observation(Some("/sessions/a.jsonl")))
+        .unwrap();
+    let back_to_a = resource.history_source();
+    assert!(!back_to_a.same_source(&a));
+
+    resource.adopt_observation(observation(None)).unwrap();
+    let cleared = resource.history_source();
+    assert!(!cleared.same_source(&back_to_a));
+
+    // Rejected observations must leave the marker untouched, even when the
+    // rejected snapshot names a different file.
+    let mut foreign = observation(Some("/sessions/c.jsonl"));
+    foreign.key.session = SessionId::new("other-session");
+    assert!(resource.adopt_observation(foreign).is_err());
+    assert!(resource.history_source().same_source(&cleared));
+
+    let mut stale = observation(Some("/sessions/c.jsonl"));
+    stale.generation = Some(0);
+    assert!(resource.adopt_observation(stale).is_err());
+    assert!(resource.history_source().same_source(&cleared));
 }
