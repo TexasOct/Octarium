@@ -5195,6 +5195,7 @@ dependencies = [
  "octarium-ui-subagents",
  "octarium-ui-syntax",
  "octarium-ui-terminal",
+ "octarium-ui-text",
  "octarium-ui-theme",
  "octarium-wire",
  "serde",
@@ -5267,6 +5268,7 @@ dependencies = [
 name = "octarium-domain"
 version = "0.1.0"
 dependencies = [
+ "ropey",
  "serde",
  "serde_json",
 ]
@@ -5610,6 +5612,7 @@ dependencies = [
  "octarium-domain",
  "octarium-logging",
  "octarium-sync",
+ "octarium-ui-text",
  "octarium-ui-theme",
  "serde",
  "serde_json",
