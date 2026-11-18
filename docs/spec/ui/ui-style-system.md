@@ -50,7 +50,8 @@ Modern 是 Octarium 的视觉方向：暖纸／石墨的中性表面、细边界
 字号与行高成对定义，一起选。`typography` 角色是 `UI`、`SECONDARY`、`HEADING`、
 `TITLE`、`BODY`、`COMPACT_BODY`、`CODE`。
 
-- `BODY` 是阅读正文（参考 15pt／1.85）；`COMPACT_BODY` 是手机上跟随系统文字缩放的正文。
+- 桌面默认界面文字 `UI` 为 14pt／20pt；阅读正文 `BODY` 为 14pt／1.85。
+- `COMPACT_BODY` 是手机上跟随系统文字缩放的正文。
 - 手机默认 16pt 并跟随系统；桌面正文横向 inset 为 24pt，手机 16pt，可受可用空间压缩。
 - 代码、路径、快捷键和对齐数据用等宽字体；界面文字用已解析的 UI 字体族。
 - 阅读列有逻辑宽度上限（`dimension::READING_MAX`，760pt）。宿主窗口更宽时留白，

@@ -206,7 +206,7 @@ pub mod typography {
         line_height: 15.0,
     };
     pub const UI: TypeRole = TypeRole {
-        size: 13.0,
+        size: 14.0,
         line_height: 20.0,
     };
     pub const SECONDARY: TypeRole = TypeRole {
@@ -218,8 +218,8 @@ pub mod typography {
         line_height: 22.0,
     };
     pub const BODY: TypeRole = TypeRole {
-        size: 15.0,
-        line_height: 27.75,
+        size: 14.0,
+        line_height: 25.9,
     };
     pub const CODE: TypeRole = TypeRole {
         size: 13.0,

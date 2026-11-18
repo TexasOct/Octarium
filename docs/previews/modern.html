@@ -52,6 +52,7 @@
   --header-height: 2.75rem; --tab-height: 2.5rem; --pane-inset: clamp(1rem, 1.5vw, 1.9rem);
   --card-gap: .4rem;
   --reading-width: 52rem;
+  --default-text-size: 14px;
   --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --file-font: ui-monospace, "SFMono-Regular", Menlo, monospace;
   font-family: var(--ui-font);
@@ -101,7 +102,7 @@
   :root[data-effective-material="blurred"] { --window-blur: 28px; }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--canvas) var(--desktop-image) center / cover fixed; color: var(--text); }
+body { margin: 0; background: var(--canvas) var(--desktop-image) center / cover fixed; color: var(--text); font-size: var(--default-text-size); }
 button, input, textarea, select { font: inherit; }
 button, summary, select { cursor: default; }
 button { color: inherit; border: 0; background: none; }
@@ -200,7 +201,7 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .tab .status-dot { width: .35rem; height: .35rem; }
 .tab:not([aria-selected="true"]) .status-dot { background: var(--quiet); }
 .transcript { overflow: auto; min-height: 0; scrollbar-gutter: stable; }
-.messages { width: min(100%, var(--reading-width)); margin-inline: auto; padding: 1.45rem var(--pane-inset) 1.2rem; color: var(--body); font-size: 1rem; line-height: 1.85; }
+.messages { width: min(100%, var(--reading-width)); margin-inline: auto; padding: 1.45rem var(--pane-inset) 1.2rem; color: var(--body); font-size: var(--default-text-size); line-height: 1.85; }
 .messages > :first-child { margin-top: 0; }
 .messages h1, .scene-reading h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: -.022em; line-height: 1.45; margin: 2rem 0 .9rem; color: var(--text); }
 .messages h2, .scene-reading h2 { display: flex; align-items: center; gap: .55rem; font-size: 1.06rem; font-weight: 600; letter-spacing: -.01em; margin: 2rem 0 .85rem; color: var(--text); }
@@ -377,7 +378,7 @@ summary::-webkit-details-marker { display: none; }
 .scene-header h1 { font-size: inherit; font-weight: 500; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scene-header .label-button { margin-left: auto; white-space: nowrap; }
 .scene-scroll { flex: 1; min-height: 0; overflow: auto; }
-.scene-reading { width: min(100%, var(--reading-width)); margin-inline: auto; padding: 2.2rem 2rem; font-size: 1rem; line-height: var(--reading-spacing, 1.85); }
+.scene-reading { width: min(100%, var(--reading-width)); margin-inline: auto; padding: 2.2rem 2rem; font-size: var(--default-text-size); line-height: var(--reading-spacing, 1.85); }
 
 .scene-reading p { margin: 0 0 1.2rem; }
 .scene-reading .user-message { max-width: 85%; margin-bottom: 2rem; }
@@ -442,7 +443,7 @@ summary::-webkit-details-marker { display: none; }
 .diff-add { display: block; color: var(--success); background: var(--success-surface); }
 .diff-remove { display: block; color: var(--danger); background: var(--danger-surface); }
 .queue-list { display: flex; flex-direction: column; gap: .35rem; max-height: min(25%, 10rem); overflow: auto; padding: .15rem .6rem .55rem; }
-.queue-item { display: flex; align-items: center; gap: .45rem; padding: .35rem .45rem; border: 0; background: transparent; font-size: .8rem; color: var(--body); }
+.queue-item { display: flex; align-items: center; gap: .45rem; padding: .35rem .45rem; border: 0; background: var(--composer-surface); font-size: .8rem; color: var(--body); }
 .queue-item:hover { background: var(--hover); }
 .queue-ordinal { width: 1.1rem; flex: 0 0 auto; color: var(--quiet); font-size: .7rem; }
 .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }

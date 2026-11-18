@@ -217,10 +217,17 @@ fn typography_and_weights_keep_preview_intermediate_values() {
         [400, 500, 550, 600, 650]
     );
     assert_eq!(
+        typography::UI,
+        TypeRole {
+            size: 14.0,
+            line_height: 20.0
+        }
+    );
+    assert_eq!(
         typography::BODY,
         TypeRole {
-            size: 15.0,
-            line_height: 27.75
+            size: 14.0,
+            line_height: 25.9
         }
     );
     assert_eq!(
