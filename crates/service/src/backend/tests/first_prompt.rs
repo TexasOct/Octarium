@@ -112,17 +112,15 @@ fn first_prompt_ready_correlated_history_precedes_unlocked_delivery() {
     let generation = h.worker.attached_generation(&key).unwrap();
     let request = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_entries"}),
             )
             .unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     let raw = serde_json::json!({"type":"response","id":request,"success":true,"data":{
         "entries":[{"type":"message","id":"advanced","parentId":null,
         "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});
@@ -460,17 +458,15 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
             let generation = h.worker.attached_generation(&key).unwrap();
             let request = h
                 .worker
-                .state
-                .services
-                .runtime
-                .send_command(
+                .send_history_read(
                     &key.session,
                     crate::pi::agent::commands::intent_from_command(
                         serde_json::json!({"type":"get_entries"}),
                     )
                     .unwrap(),
                 )
-                .unwrap();
+                .unwrap()
+                .expect("accepted history read");
             let raw = serde_json::json!({"type":"response","id":request,"success":true,"data":{
                 "entries":[{"type":"message","id":"advanced","parentId":null,
                     "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});

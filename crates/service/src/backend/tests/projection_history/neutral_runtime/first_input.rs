@@ -273,16 +273,14 @@ fn an_unrelated_history_receipt_cannot_rebase_first_input() {
     let (mut h, key, generation, input, _) = begin(false);
     let unrelated = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             SessionIntent::ReadHistory {
                 anchor: octarium_agent_protocol::HistoryAnchor::Head,
             },
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     finish(
         &mut h,
         &key,

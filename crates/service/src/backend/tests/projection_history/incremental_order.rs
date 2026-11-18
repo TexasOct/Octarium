@@ -58,16 +58,14 @@ fn normal_user_events_keep_order_through_delayed_cursor_receipt_and_republicatio
             // History chooses its cursor independently of selection reads.
             let receipt = h
                 .worker
-                .state
-                .services
-                .runtime
-                .send_command(
+                .send_history_read(
                     &key.session,
                     octarium_agent_protocol::SessionIntent::ReadHistory {
                         anchor: octarium_agent_protocol::HistoryAnchor::After("root".into()),
                     },
                 )
-                .unwrap();
+                .unwrap()
+                .expect("accepted history read");
             assert!(
                 h.worker
                     .state
@@ -146,16 +144,14 @@ fn normal_user_events_keep_order_through_delayed_cursor_receipt_and_republicatio
             assert_eq!(texts(&h, &key), expected);
             let full = h
                 .worker
-                .state
-                .services
-                .runtime
-                .send_command(
+                .send_history_read(
                     &key.session,
                     octarium_agent_protocol::SessionIntent::ReadHistory {
                         anchor: octarium_agent_protocol::HistoryAnchor::Head,
                     },
                 )
-                .unwrap();
+                .unwrap()
+                .expect("accepted history read");
             let mut confirmed = prefix.as_array().unwrap().clone();
             confirmed.extend([user_entry, reply_entry]);
             deliver(

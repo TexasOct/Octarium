@@ -1,0 +1,777 @@
+{
+  "description": "Sanitized Pi 1.5.2 real-provider event order; message_update follows RPC delta-only shape. Producer/native IDs and timestamps replaced. No daemon/UI coverage.",
+  "events": [
+    {
+      "type": "agent_start"
+    },
+    {
+      "type": "turn_start"
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "system",
+        "content": [
+          {
+            "type": "text",
+            "text": "Isolated lifecycle fixture."
+          }
+        ],
+        "sections": {
+          "preamble": "You are an isolated message-window lifecycle probe. Follow the user exactly. Use only the supplied window_probe tool. Never access files or other services.",
+          "cwd": "<cwd>\n/isolated/fixture/workspace\n</cwd>"
+        },
+        "timestamp": 1,
+        "toolsAdded": [
+          {
+            "name": "window_probe",
+            "description": "Return a fixed marker, with a progress update. No side effects or filesystem access.",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "system",
+        "content": [
+          {
+            "type": "text",
+            "text": "Isolated lifecycle fixture."
+          }
+        ],
+        "sections": {
+          "preamble": "You are an isolated message-window lifecycle probe. Follow the user exactly. Use only the supplied window_probe tool. Never access files or other services.",
+          "cwd": "<cwd>\n/isolated/fixture/workspace\n</cwd>"
+        },
+        "timestamp": 1,
+        "toolsAdded": [
+          {
+            "name": "window_probe",
+            "description": "Return a fixed marker, with a progress update. No side effects or filesystem access.",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Call window_probe exactly once with {}, wait for its result, then reply exactly WINDOW_PROBE_OK. Do not call any other tool."
+          }
+        ],
+        "timestamp": 1
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Call window_probe exactly once with {}, wait for its result, then reply exactly WINDOW_PROBE_OK. Do not call any other tool."
+          }
+        ],
+        "timestamp": 1
+      }
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "fixture-provider",
+        "model": "fixture-model",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "timestamp": 1
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_start",
+        "contentIndex": 0
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_delta",
+        "contentIndex": 0,
+        "delta": ""
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_delta",
+        "contentIndex": 0,
+        "delta": "{}"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "toolcall_end",
+        "contentIndex": 0,
+        "toolCall": {
+          "type": "toolCall",
+          "id": "fixture-id-1",
+          "name": "window_probe",
+          "arguments": {}
+        }
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "fixture-id-1",
+            "name": "window_probe",
+            "arguments": {}
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "fixture-provider",
+        "model": "fixture-model",
+        "usage": {
+          "input": 147,
+          "output": 14,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 161,
+          "cost": {
+            "input": 0.000294,
+            "output": 0.00014000000000000001,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0.00043400000000000003,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "timestamp": 1,
+        "responseId": "fixture-id-2",
+        "rawStopReason": "tool_calls",
+        "durationMs": 12533,
+        "thinkingLevel": "low"
+      }
+    },
+    {
+      "type": "tool_execution_start",
+      "toolCallId": "fixture-id-1",
+      "toolName": "window_probe",
+      "args": {}
+    },
+    {
+      "type": "tool_execution_update",
+      "toolCallId": "fixture-id-1",
+      "toolName": "window_probe",
+      "args": {},
+      "partialResult": {
+        "content": [
+          {
+            "type": "text",
+            "text": "WINDOW_PROBE_RUNNING"
+          }
+        ],
+        "details": {
+          "phase": "running"
+        }
+      }
+    },
+    {
+      "type": "tool_execution_end",
+      "toolCallId": "fixture-id-1",
+      "toolName": "window_probe",
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "WINDOW_PROBE_RESULT"
+          }
+        ],
+        "details": {
+          "phase": "completed"
+        }
+      },
+      "isError": false,
+      "durationMs": 61
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "fixture-id-1",
+        "toolName": "window_probe",
+        "content": [
+          {
+            "type": "text",
+            "text": "WINDOW_PROBE_RESULT"
+          }
+        ],
+        "details": {
+          "phase": "completed"
+        },
+        "isError": false,
+        "durationMs": 61,
+        "timestamp": 1
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "fixture-id-1",
+        "toolName": "window_probe",
+        "content": [
+          {
+            "type": "text",
+            "text": "WINDOW_PROBE_RESULT"
+          }
+        ],
+        "details": {
+          "phase": "completed"
+        },
+        "isError": false,
+        "durationMs": 61,
+        "timestamp": 1
+      }
+    },
+    {
+      "type": "turn_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "fixture-id-1",
+            "name": "window_probe",
+            "arguments": {}
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "fixture-provider",
+        "model": "fixture-model",
+        "usage": {
+          "input": 147,
+          "output": 14,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 161,
+          "cost": {
+            "input": 0.000294,
+            "output": 0.00014000000000000001,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0.00043400000000000003,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "timestamp": 1,
+        "responseId": "fixture-id-2",
+        "rawStopReason": "tool_calls",
+        "durationMs": 12533,
+        "thinkingLevel": "low"
+      },
+      "toolResults": [
+        {
+          "role": "toolResult",
+          "toolCallId": "fixture-id-1",
+          "toolName": "window_probe",
+          "content": [
+            {
+              "type": "text",
+              "text": "WINDOW_PROBE_RESULT"
+            }
+          ],
+          "details": {
+            "phase": "completed"
+          },
+          "isError": false,
+          "durationMs": 61,
+          "timestamp": 1
+        }
+      ]
+    },
+    {
+      "type": "turn_start"
+    },
+    {
+      "type": "message_start",
+      "message": {
+        "role": "assistant",
+        "content": [],
+        "api": "openai-completions",
+        "provider": "fixture-provider",
+        "model": "fixture-model",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 0,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          }
+        },
+        "stopReason": "pending",
+        "timestamp": 1
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "text_start",
+        "contentIndex": 0
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "text_delta",
+        "contentIndex": 0,
+        "delta": "WINDOW"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "text_delta",
+        "contentIndex": 0,
+        "delta": "_PRO"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "text_delta",
+        "contentIndex": 0,
+        "delta": "BE"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "text_delta",
+        "contentIndex": 0,
+        "delta": "_OK"
+      }
+    },
+    {
+      "type": "message_update",
+      "assistantMessageEvent": {
+        "type": "text_end",
+        "contentIndex": 0,
+        "content": "WINDOW_PROBE_OK"
+      }
+    },
+    {
+      "type": "message_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "WINDOW_PROBE_OK"
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "fixture-provider",
+        "model": "fixture-model",
+        "usage": {
+          "input": 176,
+          "output": 8,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 184,
+          "cost": {
+            "input": 0.000352,
+            "output": 0.00008,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0.000432,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "stop",
+        "timestamp": 1,
+        "responseId": "fixture-id-3",
+        "rawStopReason": "stop",
+        "durationMs": 5196,
+        "thinkingLevel": "low"
+      }
+    },
+    {
+      "type": "turn_end",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "WINDOW_PROBE_OK"
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "fixture-provider",
+        "model": "fixture-model",
+        "usage": {
+          "input": 176,
+          "output": 8,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 184,
+          "cost": {
+            "input": 0.000352,
+            "output": 0.00008,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0.000432,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "stop",
+        "timestamp": 1,
+        "responseId": "fixture-id-3",
+        "rawStopReason": "stop",
+        "durationMs": 5196,
+        "thinkingLevel": "low"
+      },
+      "toolResults": []
+    },
+    {
+      "type": "agent_end",
+      "messages": [
+        {
+          "role": "system",
+          "content": "",
+          "sections": {
+            "preamble": "You are an isolated message-window lifecycle probe. Follow the user exactly. Use only the supplied window_probe tool. Never access files or other services.",
+            "cwd": "<cwd>\n/isolated/fixture/workspace\n</cwd>"
+          },
+          "timestamp": 1,
+          "toolsAdded": [
+            {
+              "name": "window_probe",
+              "description": "Return a fixed marker, with a progress update. No side effects or filesystem access.",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Call window_probe exactly once with {}, wait for its result, then reply exactly WINDOW_PROBE_OK. Do not call any other tool."
+            }
+          ],
+          "timestamp": 1
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "fixture-id-1",
+              "name": "window_probe",
+              "arguments": {}
+            }
+          ],
+          "api": "openai-completions",
+          "provider": "fixture-provider",
+          "model": "fixture-model",
+          "usage": {
+            "input": 147,
+            "output": 14,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 161,
+            "cost": {
+              "input": 0.000294,
+              "output": 0.00014000000000000001,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0.00043400000000000003,
+              "totalFromProvider": false
+            }
+          },
+          "stopReason": "toolUse",
+          "timestamp": 1,
+          "responseId": "fixture-id-2",
+          "rawStopReason": "tool_calls",
+          "durationMs": 12533,
+          "thinkingLevel": "low"
+        },
+        {
+          "role": "toolResult",
+          "toolCallId": "fixture-id-1",
+          "toolName": "window_probe",
+          "content": [
+            {
+              "type": "text",
+              "text": "WINDOW_PROBE_RESULT"
+            }
+          ],
+          "details": {
+            "phase": "completed"
+          },
+          "isError": false,
+          "durationMs": 61,
+          "timestamp": 1
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "WINDOW_PROBE_OK"
+            }
+          ],
+          "api": "openai-completions",
+          "provider": "fixture-provider",
+          "model": "fixture-model",
+          "usage": {
+            "input": 176,
+            "output": 8,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "reasoning": 0,
+            "totalTokens": 184,
+            "cost": {
+              "input": 0.000352,
+              "output": 0.00008,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0.000432,
+              "totalFromProvider": false
+            }
+          },
+          "stopReason": "stop",
+          "timestamp": 1,
+          "responseId": "fixture-id-3",
+          "rawStopReason": "stop",
+          "durationMs": 5196,
+          "thinkingLevel": "low"
+        }
+      ],
+      "willRetry": false
+    },
+    {
+      "type": "agent_settled",
+      "aborted": false
+    }
+  ],
+  "entries": [
+    {
+      "type": "model_change",
+      "id": "fixture-id-4",
+      "parentId": null,
+      "timestamp": "2026-11-17T00:00:00.000Z",
+      "provider": "fixture-provider",
+      "modelId": "fixture-model"
+    },
+    {
+      "type": "thinking_level_change",
+      "id": "fixture-id-5",
+      "parentId": "fixture-id-4",
+      "timestamp": "2026-11-17T00:00:00.000Z",
+      "thinkingLevel": "low"
+    },
+    {
+      "type": "message",
+      "id": "fixture-id-6",
+      "parentId": "fixture-id-5",
+      "timestamp": "2026-11-17T00:00:00.000Z",
+      "message": {
+        "role": "system",
+        "content": [
+          {
+            "type": "text",
+            "text": "Isolated lifecycle fixture."
+          }
+        ],
+        "sections": {
+          "preamble": "You are an isolated message-window lifecycle probe. Follow the user exactly. Use only the supplied window_probe tool. Never access files or other services.",
+          "cwd": "<cwd>\n/isolated/fixture/workspace\n</cwd>"
+        },
+        "timestamp": 1,
+        "toolsAdded": [
+          {
+            "name": "window_probe",
+            "description": "Return a fixed marker, with a progress update. No side effects or filesystem access.",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "message",
+      "id": "fixture-id-7",
+      "parentId": "fixture-id-6",
+      "timestamp": "2026-11-17T00:00:00.000Z",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Call window_probe exactly once with {}, wait for its result, then reply exactly WINDOW_PROBE_OK. Do not call any other tool."
+          }
+        ],
+        "timestamp": 1
+      }
+    },
+    {
+      "type": "message",
+      "id": "fixture-id-8",
+      "parentId": "fixture-id-7",
+      "timestamp": "2026-11-17T00:00:00.000Z",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "fixture-id-1",
+            "name": "window_probe",
+            "arguments": {}
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "fixture-provider",
+        "model": "fixture-model",
+        "usage": {
+          "input": 147,
+          "output": 14,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 161,
+          "cost": {
+            "input": 0.000294,
+            "output": 0.00014000000000000001,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0.00043400000000000003,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "toolUse",
+        "timestamp": 1,
+        "responseId": "fixture-id-2",
+        "rawStopReason": "tool_calls",
+        "durationMs": 12533,
+        "thinkingLevel": "low"
+      }
+    },
+    {
+      "type": "message",
+      "id": "fixture-id-9",
+      "parentId": "fixture-id-8",
+      "timestamp": "2026-11-17T00:00:00.000Z",
+      "message": {
+        "role": "toolResult",
+        "toolCallId": "fixture-id-1",
+        "toolName": "window_probe",
+        "content": [
+          {
+            "type": "text",
+            "text": "WINDOW_PROBE_RESULT"
+          }
+        ],
+        "details": {
+          "phase": "completed"
+        },
+        "isError": false,
+        "durationMs": 61,
+        "timestamp": 1
+      }
+    },
+    {
+      "type": "message",
+      "id": "fixture-id-10",
+      "parentId": "fixture-id-9",
+      "timestamp": "2026-11-17T00:00:00.000Z",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "WINDOW_PROBE_OK"
+          }
+        ],
+        "api": "openai-completions",
+        "provider": "fixture-provider",
+        "model": "fixture-model",
+        "usage": {
+          "input": 176,
+          "output": 8,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "reasoning": 0,
+          "totalTokens": 184,
+          "cost": {
+            "input": 0.000352,
+            "output": 0.00008,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0.000432,
+            "totalFromProvider": false
+          }
+        },
+        "stopReason": "stop",
+        "timestamp": 1,
+        "responseId": "fixture-id-3",
+        "rawStopReason": "stop",
+        "durationMs": 5196,
+        "thinkingLevel": "low"
+      }
+    }
+  ],
+  "leafId": "fixture-id-10"
+}

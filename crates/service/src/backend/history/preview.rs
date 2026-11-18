@@ -1,9 +1,7 @@
 //! Off-thread captured-source validation; no canonical session registration.
 use std::path::PathBuf;
 
-use octarium_api::history_preview::{
-    RecordedHistorySelection, SessionHistoryPreview, SessionHistoryPreviewSource,
-};
+use octarium_api::{RecordedHistorySelection, SessionHistoryPreview, SessionHistoryPreviewSource};
 
 use crate::{backend::*, sessions::service::HistoryPreviewPolicy};
 

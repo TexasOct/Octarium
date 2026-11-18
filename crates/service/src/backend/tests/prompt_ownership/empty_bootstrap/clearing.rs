@@ -9,16 +9,14 @@ fn empty_full_replay_clearing_existing_history_still_rejects_unsent_prompt() {
         let generation = h.worker.attached_generation(&key).unwrap();
         let prior = h
             .worker
-            .state
-            .services
-            .runtime
-            .send_command(
+            .send_history_read(
                 &key.session,
                 octarium_agent_protocol::SessionIntent::ReadHistory {
                     anchor: octarium_agent_protocol::HistoryAnchor::Head,
                 },
             )
-            .unwrap();
+            .unwrap()
+            .expect("accepted history read");
         let entry = if hidden {
             serde_json::json!({"type":"custom","id":"retained","parentId":null,"customType":"private","data":{"evidence":true}})
         } else {
@@ -40,16 +38,14 @@ fn empty_full_replay_clearing_existing_history_still_rejects_unsent_prompt() {
         let before = h.command_count("prompt");
         let request = h
             .worker
-            .state
-            .services
-            .runtime
-            .send_command(
+            .send_history_read(
                 &key.session,
                 octarium_agent_protocol::SessionIntent::ReadHistory {
                     anchor: octarium_agent_protocol::HistoryAnchor::Head,
                 },
             )
-            .unwrap();
+            .unwrap()
+            .expect("accepted history read");
         h.trace.lock().unwrap().events.push(RuntimeEvent {
             observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),

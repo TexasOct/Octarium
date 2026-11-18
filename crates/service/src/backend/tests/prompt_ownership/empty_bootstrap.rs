@@ -34,16 +34,14 @@ fn assert_empty_confirmation(diagnostic_before_history: Option<bool>) {
     }
     let request = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             octarium_agent_protocol::SessionIntent::ReadHistory {
                 anchor: octarium_agent_protocol::HistoryAnchor::Head,
             },
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
         observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),

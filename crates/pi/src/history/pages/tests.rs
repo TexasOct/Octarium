@@ -438,3 +438,69 @@ fn opening_a_fifo_is_rejected_without_waiting_for_a_writer() {
         Err(PageError::InvalidHeader)
     ));
 }
+
+#[test]
+fn anchored_tail_starts_strictly_before_the_anchor_and_chains_without_gaps() {
+    let records = (0..8).map(record).collect::<Vec<_>>();
+    let (_dir, path) = write_file(&records, false);
+    let mut reader = open(&path);
+    let limits = || PageLimits {
+        max_entries: 2,
+        ..PageLimits::default()
+    };
+    let mut page = reader.read_before_entry("e6", limits()).unwrap();
+    let mut result = Vec::new();
+    loop {
+        assert!(page.entries.len() <= 2);
+        result.splice(0..0, page.entries.iter().map(|e| e.meta.raw.clone()));
+        let Some(next) = page.next_older else { break };
+        page = reader.read(Some(&next), limits()).unwrap();
+    }
+    assert_eq!(result, records[..6].to_vec());
+}
+
+#[test]
+fn anchor_at_first_record_yields_an_exhausted_empty_tail() {
+    let records = (0..3).map(record).collect::<Vec<_>>();
+    let (_dir, path) = write_file(&records, false);
+    let page = open(&path)
+        .read_before_entry("e0", PageLimits::default())
+        .unwrap();
+    assert!(page.entries.is_empty());
+    assert!(page.next_older.is_none());
+}
+
+#[test]
+fn unknown_anchor_and_session_header_are_not_found() {
+    let records = (0..3).map(record).collect::<Vec<_>>();
+    let (_dir, path) = write_file(&records, false);
+    let mut reader = open(&path);
+    assert!(matches!(
+        reader.read_before_entry("missing", PageLimits::default()),
+        Err(PageError::AnchorNotFound)
+    ));
+    assert!(matches!(
+        reader.read_before_entry("s", PageLimits::default()),
+        Err(PageError::AnchorNotFound)
+    ));
+    assert!(matches!(
+        reader.read_before_entry("", PageLimits::default()),
+        Err(PageError::AnchorNotFound)
+    ));
+}
+
+#[test]
+fn anchor_text_inside_another_record_does_not_match() {
+    let mut records = (0..8).map(record).collect::<Vec<_>>();
+    records[7]["message"]["content"] = Value::String(r#"{"type":"message","id":"e4"}"#.into());
+    let (_dir, path) = write_file(&records, false);
+    let page = open(&path)
+        .read_before_entry("e4", PageLimits::default())
+        .unwrap();
+    let raw = page
+        .entries
+        .iter()
+        .map(|e| e.meta.raw.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(raw, records[..4].to_vec());
+}

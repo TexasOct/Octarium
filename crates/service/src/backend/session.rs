@@ -42,6 +42,7 @@ mod permissions;
 mod projection;
 mod prompt;
 mod queries;
+pub(in crate::backend) mod reading;
 pub(in crate::backend) mod settings;
 mod settings_commands;
 mod workspace_release;

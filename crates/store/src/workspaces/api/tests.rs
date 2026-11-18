@@ -828,3 +828,4 @@ fn concurrent_registry_scopes_keep_both_original_mutation_results() {
         assert!(durable.projects.contains(project));
     }
 }
+mod session_read_cursors;

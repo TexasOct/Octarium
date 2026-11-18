@@ -71,6 +71,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             token,
             PreviewPending {
                 key: key.clone(),
+                page_fence: None,
                 completion,
                 result: None,
             },
@@ -141,7 +142,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let Some(result) = pending.result.clone() else {
                 continue;
             };
-            let result = self.validate_session(&pending.key).and(result);
+            let result = self
+                .validate_session(&pending.key)
+                .and_then(|()| self.validate_page_fence(pending.page_fence.as_ref()))
+                .and(result);
             let completion = pending.completion.clone();
             let actual = match self.complete_preview_fenced(&completion, result.clone()) {
                 Ok((true, written)) => written,
@@ -191,6 +195,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let finished = std::mem::take(&mut self.state.sessions.opening.preview_finished);
         for pending in finished {
             let actual = if let Some(candidate) = pending.result.clone() {
+                let candidate = self
+                    .validate_session(&pending.key)
+                    .and_then(|()| self.validate_page_fence(pending.page_fence.as_ref()))
+                    .and(candidate);
                 match self.complete_preview_fenced(&pending.completion, candidate) {
                     Ok((true, written)) => Some(written),
                     Ok((false, _)) => match self.observe_preview(&pending.completion) {
@@ -254,7 +262,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .iter()
                             .any(|p| p.completion.id() == *id)
                         && matches!(
-                            self.state.outcomes.get(*id),
+                            self.state.outcomes.get(id),
                             None | Some(RetainedOutcome::Expired)
                         )
                 })
@@ -383,6 +391,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .preview_finished
             .push_back(PreviewPending {
                 key,
+                page_fence: None,
                 completion,
                 result: None,
             });

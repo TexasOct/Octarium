@@ -58,16 +58,14 @@ fn startup_observations_preserve_prompt_history_in_both_capture_orders() {
             }
             let request = h
                 .worker
-                .state
-                .services
-                .runtime
-                .send_command(
+                .send_history_read(
                     &key.session,
                     octarium_agent_protocol::SessionIntent::ReadHistory {
                         anchor: octarium_agent_protocol::HistoryAnchor::Head,
                     },
                 )
-                .unwrap();
+                .unwrap()
+                .expect("accepted history read");
             h.trace.lock().unwrap().events.push(RuntimeEvent {
                 observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
@@ -135,16 +133,14 @@ fn routed_startup_observations_cannot_hide_history_or_cross_generation() {
                 if history_changes {
                     let request = h
                         .worker
-                        .state
-                        .services
-                        .runtime
-                        .send_command(
+                        .send_history_read(
                             &key.session,
                             octarium_agent_protocol::SessionIntent::ReadHistory {
                                 anchor: octarium_agent_protocol::HistoryAnchor::Head,
                             },
                         )
-                        .unwrap();
+                        .unwrap()
+                        .expect("accepted history read");
                     h.trace.lock().unwrap().events.push(RuntimeEvent {
                         observation: octarium_agent_protocol::AgentObservation::synthetic(),
                         session_id: key.session.clone(), generation,

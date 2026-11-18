@@ -341,6 +341,7 @@ fn history_pages_route_captured_native_owner_and_refuse_stale_identity() {
         Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported))
     ));
     let catalog = directory.bound_catalog(&local).unwrap();
+    catalog.validate_history_identity(&native).unwrap();
     catalog
         .open_history_pages(&f.root, &native, HistoryOpenLimits::default())
         .unwrap();
@@ -370,5 +371,17 @@ fn history_pages_route_captured_native_owner_and_refuse_stale_identity() {
             AgentCatalogError::Conflict { .. }
         ))
     ));
+    assert!(catalog.validate_history_identity(&native).is_err());
+    let mut definition = f
+        .registry
+        .snapshot()
+        .workspaces
+        .into_iter()
+        .find(|w| w.id == f.workspace.workspace)
+        .unwrap();
+    definition.session_ids.push(local.clone());
+    f.registry.update_workspace(definition).unwrap();
+    // Re-adding the same local/native ID cannot revive the original captured epoch.
+    assert!(catalog.validate_history_identity(&native).is_err());
     assert_eq!(trace.history_reads.lock().unwrap().len(), 1);
 }

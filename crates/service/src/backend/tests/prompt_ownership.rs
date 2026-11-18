@@ -454,17 +454,15 @@ fn real_changed_history_source_precedes_overlapping_settings_uncertainty() {
     let state = h.issued("get_state");
     let history = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_entries"}),
             )
             .unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     for raw in [
         serde_json::json!({"type":"response","id":history,"success":true,"data":{"entries":[{"type":"message","id":"advanced","parentId":null,"message":{"role":"user","content":"new authoritative source"}}],"leafId":"advanced"}}),
         serde_json::json!({"type":"response","id":state,"success":false,"error":"overlapping Sync"}),

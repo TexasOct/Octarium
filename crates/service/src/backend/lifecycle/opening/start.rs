@@ -294,6 +294,37 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .preview_finished
                         .push_back(PreviewPending {
                             key: session.clone(),
+                            page_fence: None,
+                            completion,
+                            result: Some(Err(error)),
+                        });
+                }
+                self.settle_history_previews();
+                true
+            }
+            Query::SessionHistoryPage {
+                session,
+                before,
+                anchor,
+            } => {
+                self.state
+                    .sessions
+                    .opening
+                    .preview_ids
+                    .insert(completion.id().clone());
+                if let Err(error) = self.admit_history_page(
+                    session.clone(),
+                    before.as_deref(),
+                    anchor.as_deref(),
+                    completion.clone(),
+                ) {
+                    self.state
+                        .sessions
+                        .opening
+                        .preview_finished
+                        .push_back(PreviewPending {
+                            key: session.clone(),
+                            page_fence: None,
                             completion,
                             result: Some(Err(error)),
                         });

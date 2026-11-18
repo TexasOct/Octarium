@@ -29,14 +29,12 @@ fn appended_entry_does_not_complete_history_receipt_or_advance_since_and_full_re
     );
     let full = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     let DecodedRecord::Event(appended) = crate::pi::protocol::decode_record(
         json!({"type":"entry_appended","entry":{
         "type":"custom_message","id":"newer","customType":"subagent_control_notice","display":true,"content":"newer observed notification"}}),

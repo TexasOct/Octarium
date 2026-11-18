@@ -169,7 +169,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         match completion.begin_execution() {
             Ok(true) => {}
             Ok(false) => {
-                if let Query::PreviewSessionHistory { session, .. } = payload {
+                if let Query::PreviewSessionHistory { session, .. }
+                | Query::SessionHistoryPage { session, .. } = payload
+                {
                     self.observe_unexecuted_preview(session, completion);
                 } else {
                     self.state.retain(id, RetainedOutcome::Expired);
@@ -218,6 +220,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::ClaimQueueRecovery { .. } | Command::AcknowledgeQueueRecovery { .. } => {
                 Err(queue::withdrawn())
             }
+            Command::MarkRead { service, through } => self.mark_read(service, through),
             Command::CancelSubagentInspection { lease, request_id } => {
                 self.cancel_inspection_discovery(lease, &request_id)
             }
@@ -449,10 +452,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )),
             Query::DiscoverSessions { workspace } => self.discover_sessions(workspace),
             Query::History { session, since } => self.session_history(session, since),
-            Query::PreviewSessionHistory { .. } => Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "preview requires its original admitted completion",
-            )),
+            Query::PreviewSessionHistory { .. } | Query::SessionHistoryPage { .. } => {
+                Err(BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "preview requires its original admitted completion",
+                ))
+            }
             Query::Settings { session } => self.session_settings(session),
             Query::ValidateWorkspaceRelease { token } => self.validate_workspace_release(token),
             Query::WorkspaceReleaseProgress { token } => self.workspace_release_progress(token),

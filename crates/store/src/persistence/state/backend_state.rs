@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use octarium_api::BackendId;
+use octarium_api::{BackendId, MessageKey};
 use octarium_domain::workspace::{
     ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceRestoreResolver,
 };
@@ -69,6 +69,10 @@ pub struct BackendStateV1 {
     pub session_agents: HashMap<octarium_domain::SessionId, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_bindings: HashMap<octarium_domain::SessionId, SessionBinding>,
+    /// Client read positions validated against the exact current membership
+    /// incarnation and native binding. Pruned when that authority changes.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_read_cursors: HashMap<octarium_domain::SessionId, MessageKey>,
 }
 
 impl BackendStateV1 {
@@ -84,6 +88,7 @@ impl BackendStateV1 {
             project_agents: HashMap::new(),
             session_agents: HashMap::new(),
             session_bindings: HashMap::new(),
+            session_read_cursors: HashMap::new(),
         }
     }
 
@@ -167,6 +172,7 @@ impl BackendStateV1 {
             return Err(BackendStateError::InvalidSessionBinding);
         }
         validate_session_bindings(self)?;
+        validate_session_read_cursors(self)?;
         Ok(())
     }
 
@@ -194,6 +200,30 @@ impl BackendStateV1 {
                 .insert(binding.session_id.clone(), binding);
             Ok(())
         })
+    }
+
+    /// Install one client read position through the normal validated mutation.
+    /// Exact owner/epoch/native authority is checked by [`Self::validate`].
+    pub fn set_session_read_cursor(
+        &mut self,
+        session: octarium_domain::SessionId,
+        cursor: MessageKey,
+    ) -> Result<u64, BackendStateError> {
+        validate_session_read_cursor(self, &session, &cursor)?;
+        let mut revision = None;
+        self.mutate(|candidate| {
+            candidate
+                .session_read_cursors
+                .insert(session.clone(), cursor.clone());
+            revision = Some(
+                candidate
+                    .revision
+                    .checked_add(1)
+                    .ok_or(BackendStateError::RevisionExhausted)?,
+            );
+            Ok(())
+        })?;
+        revision.ok_or(BackendStateError::RevisionExhausted)
     }
 
     /// Publish a registry mutation and bump the document revision atomically:
@@ -248,6 +278,18 @@ impl BackendStateV1 {
                 return Err(BackendStateError::ConflictingSessionBinding);
             }
         }
+        // A read cursor belongs to one membership incarnation and native
+        // binding; never let an old cursor attach to a re-admitted session.
+        candidate.session_read_cursors.retain(|session, cursor| {
+            candidate.session_epochs.get(session) == Some(&cursor.source_epoch)
+                && candidate
+                    .session_bindings
+                    .get(session)
+                    .is_some_and(|binding| {
+                        binding.native.session_id == cursor.native_session
+                            && binding.workspace_id == cursor.session.workspace.workspace
+                    })
+        });
         candidate
             .project_agents
             .retain(|project, _| candidate.projects.contains_key(project));
@@ -449,6 +491,38 @@ impl BackendStateV1 {
     }
 }
 
+/// A read cursor is valid only for the exact membership incarnation and native
+/// binding that produced it.
+fn validate_session_read_cursor(
+    state: &BackendStateV1,
+    session: &octarium_domain::SessionId,
+    cursor: &MessageKey,
+) -> Result<(), BackendStateError> {
+    let epoch_valid =
+        cursor.source_epoch != 0 && state.session_epochs.get(session) == Some(&cursor.source_epoch);
+    let binding_valid = state.session_bindings.get(session).is_some_and(|binding| {
+        binding.native.session_id == cursor.native_session
+            && binding.workspace_id == cursor.session.workspace.workspace
+    });
+    if cursor.session.session != *session
+        || cursor.session.workspace.backend != state.backend_id
+        || !epoch_valid
+        || !binding_valid
+        || cursor.entry_id.is_empty()
+        || cursor.entry_id.encode_utf16().count() > 256
+    {
+        return Err(BackendStateError::InvalidSessionReadCursor);
+    }
+    Ok(())
+}
+
+fn validate_session_read_cursors(state: &BackendStateV1) -> Result<(), BackendStateError> {
+    for (session, cursor) in &state.session_read_cursors {
+        validate_session_read_cursor(state, session, cursor)?;
+    }
+    Ok(())
+}
+
 /// Native bindings cannot create membership or broaden workspace authority.
 fn validate_session_bindings(state: &BackendStateV1) -> Result<(), BackendStateError> {
     use octarium_agent_protocol::NativeSessionRef;
@@ -536,6 +610,8 @@ pub enum BackendStateError {
     DuplicateSessionOwner,
     InvalidSessionBinding,
     ConflictingSessionBinding,
+    InvalidSessionReadCursor,
+    SessionReadCursorMismatch,
     ProjectHasWorkspaces,
     MissingWorkspace,
     WorkspaceIdentityMismatch,

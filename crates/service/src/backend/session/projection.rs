@@ -484,6 +484,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             );
             return false;
         };
+        if receipt.kind == "get_entries"
+            && !self.complete_history_read_source(id, generation, request)
+        {
+            // The runtime correlation is consumed, but the source fence owns
+            // every projection effect. Stale scope never reaches settings,
+            // history, recovery, cache-first or bootstrap code.
+            rejected("stale_history_source", "get_entries");
+            return false;
+        }
         if matches!(
             receipt.kind.as_str(),
             "clear_queue" | "resume_queue" | "abort"

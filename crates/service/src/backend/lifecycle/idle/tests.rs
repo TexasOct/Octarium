@@ -2028,7 +2028,14 @@ fn repair_actual_history_receipt_survives_real_settings_timeout_and_due_idle() {
             .iter()
             .map(|(_, _, command)| command["type"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        vec!["get_state", "get_available_thinking_levels", "get_entries"]
+        vec![
+            "get_state",
+            "get_available_thinking_levels",
+            "get_entries",
+            // The fourth read is the actual retained MessageEnd observation,
+            // not a settings selection read.
+            "get_entries",
+        ]
     );
     for (_, request, _) in &initialization_reads {
         assert!(

@@ -242,6 +242,23 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             summary.clone(),
             native,
         );
+        // Capture the admission source once, before this owner can accumulate
+        // canonical history. A later registry rebind must not upgrade this fence.
+        let read_source = super::reading::ResidentReadSource {
+            owner: resource.retained_owner(),
+            membership_epoch: self
+                .state
+                .services
+                .registry
+                .session_membership_epoch(&key.session)
+                .ok()
+                .flatten(),
+        };
+        self.state
+            .services
+            .reading
+            .residents
+            .insert(key.session.clone(), read_source);
         self.state.sessions.insert(key.session.clone(), resource);
         self.state
             .interaction
@@ -279,6 +296,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         );
         snapshot.queue = self.projected_queue(&key);
         snapshot.input_capabilities = self.input_capabilities(id);
+        snapshot.read_state = self.session_read_state(id, &snapshot.conversation);
         self.decorate_agent_settings(id, &mut snapshot.settings);
         let snapshot = std::sync::Arc::new(snapshot);
         self.inner.hub.publish(|state| {

@@ -57,6 +57,7 @@ enum Pending {
 }
 
 enum Outcome {
+    PageCleanup,
     Preview(u64, Result<QueryResult, BackendError>),
     Project(u64, Result<QueryResult, BackendError>),
     Discovery(
@@ -75,6 +76,7 @@ enum Outcome {
 
 struct PreviewPending {
     key: SessionKey,
+    page_fence: Option<crate::backend::history::pages::Fence>,
     completion: QueryCompletion,
     // An original terminal request can be observed without proposing any new
     // result. Active readers instead fill this when their accounted job returns.
@@ -279,6 +281,7 @@ pub(in crate::backend) fn session_error(
 
 mod complete;
 mod history;
+mod pages;
 mod preview;
 mod start;
 mod wait;

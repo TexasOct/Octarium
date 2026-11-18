@@ -17,6 +17,10 @@ use crate::domain::SessionId;
 
 const HEADER_LIMIT: usize = 64 * 1024;
 const BLOCK: usize = 4096;
+/// Anchor search reads past the newest records, which may be much larger than a
+/// page, so it has its own bounds. Exceeding either bound is reported, never guessed.
+const ANCHOR_LINE_BYTES: usize = 16 * 1024 * 1024;
+const ANCHOR_SCAN_BYTES: usize = 64 * 1024 * 1024;
 
 /// Limits apply before JSON decoding. Decoded allocation overhead is additional,
 /// but bounded by the bounded input, not the length of the session file.
@@ -29,9 +33,9 @@ pub struct PageLimits {
 impl Default for PageLimits {
     fn default() -> Self {
         Self {
-            max_entries: 128,
-            max_bytes: 256 * 1024,
-            max_scan_bytes: 1024 * 1024,
+            max_entries: 512,
+            max_bytes: 512 * 1024,
+            max_scan_bytes: 2 * 1024 * 1024,
         }
     }
 }
@@ -61,6 +65,7 @@ pub enum PageError {
     InvalidRecord,
     OversizedRecord,
     ScanLimit,
+    AnchorNotFound,
 }
 impl std::fmt::Display for PageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -74,6 +79,7 @@ impl std::fmt::Display for PageError {
             Self::InvalidRecord => "Pi history page contains an invalid record",
             Self::OversizedRecord => "Pi history record exceeds the page byte budget",
             Self::ScanLimit => "Pi history page exceeds the scan budget",
+            Self::AnchorNotFound => "Pi history anchor is not present in the source",
         })
     }
 }
@@ -226,6 +232,23 @@ impl SavedHistoryPages {
         result
     }
 
+    /// Tail page strictly older than the native record `anchor`. The boundary is
+    /// located once and then read exactly like any other continuation.
+    pub fn read_before_entry(
+        &mut self,
+        anchor: &str,
+        limits: PageLimits,
+    ) -> Result<HistoryPage, PageError> {
+        limits.validate()?;
+        self.check_source()?;
+        let position = older_end(&mut self.file, self.start, self.stamp.len, anchor)?;
+        let cursor = OlderCursor {
+            owner: self.owner.clone(),
+            before: position,
+        };
+        self.read(Some(&cursor), limits)
+    }
+
     fn check_source(&self) -> Result<(), PageError> {
         let path = std::fs::metadata(&self.path).map_err(|_| PageError::SourceChanged)?;
         if Stamp::new(&self.file.metadata()?) != self.stamp || Stamp::new(&path) != self.stamp {
@@ -233,6 +256,48 @@ impl SavedHistoryPages {
         }
         Ok(())
     }
+}
+
+/// Start offset of the record whose native `id` is `anchor`, scanning backwards from
+/// `end`. Returns the same boundary `read_page` would publish as its continuation.
+/// Lines are matched as bytes first; only candidates are decoded.
+fn older_end(
+    source: &mut (impl Read + Seek),
+    start: u64,
+    end: u64,
+    anchor: &str,
+) -> Result<u64, PageError> {
+    let needle = anchor.as_bytes();
+    if needle.is_empty() {
+        return Err(PageError::AnchorNotFound);
+    }
+    let mut scan = Reverse {
+        source,
+        start,
+        position: end,
+        block: Vec::new(),
+        block_start: end,
+        scanned: 0,
+        limit: ANCHOR_SCAN_BYTES,
+    };
+    while scan.position > start {
+        let (raw, _) = scan.line(ANCHOR_LINE_BYTES).map_err(|error| match error {
+            PageError::OversizedRecord => PageError::ScanLimit,
+            other => other,
+        })?;
+        if !raw.windows(needle.len()).any(|window| window == needle) {
+            continue;
+        }
+        // A candidate that is not JSON is not this record. Records actually returned
+        // by a page are still validated strictly by `read_page`.
+        let Ok(value) = serde_json::from_slice::<Value>(&raw) else {
+            continue;
+        };
+        if value["type"] != "session" && value["id"].as_str() == Some(anchor) {
+            return Ok(scan.position);
+        }
+    }
+    Err(PageError::AnchorNotFound)
 }
 
 fn read_page(

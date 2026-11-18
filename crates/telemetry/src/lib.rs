@@ -165,6 +165,7 @@ pub const OPERATIONS: &[&str] = &[
     "runtime_attachment",
     "prompt",
     "rename",
+    "mark_read",
     "settings",
     "compact",
     "clear_queue",
@@ -210,6 +211,7 @@ pub fn operation(command: &octarium_api::Command) -> &'static str {
         DiscoverSessionCommands { .. } => "discover_commands",
         Prompt { .. } | PromptWithImages { .. } => "prompt",
         RenameSession { .. } | SetSessionTitle { .. } => "rename",
+        MarkRead { .. } => "mark_read",
         Settings { .. } | SetProjectAgent { .. } => "settings",
         CompactSession { .. } => "compact",
         ClearQueue { .. } => "clear_queue",
@@ -672,7 +674,40 @@ pub static SESSION_QUEUE_SNAPSHOT: EventSpec = EventSpec::new(
         ),
     ],
 );
+pub static HISTORY_PAGE_READ: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Info,
+    "history.page.read",
+    "Bounded native history read completed",
+    &[
+        FieldSpec::new(
+            "stage",
+            FieldKind::Label(&["admit", "open", "read", "complete"]),
+        ),
+        FieldSpec::new(
+            "cause",
+            FieldKind::Label(&[
+                "none",
+                "unsupported",
+                "source_changed",
+                "scan_limit",
+                "oversized",
+                "invalid",
+                "catalog",
+                "scope_changed",
+                "view_changed",
+                "backpressure",
+                "busy",
+            ]),
+        ),
+        FieldSpec::new("older", FieldKind::Boolean),
+        FieldSpec::new("entries", FieldKind::Unsigned),
+        FieldSpec::new("source_bytes", FieldKind::Unsigned),
+        FieldSpec::new("scanned_bytes", FieldKind::Unsigned),
+    ],
+);
 pub static INVENTORY: &[&EventSpec] = &[
+    &HISTORY_PAGE_READ,
     &SESSION_OWNER_SNAPSHOT,
     &SESSION_QUEUE_SNAPSHOT,
     &ACTIVATION_COMPLETED,

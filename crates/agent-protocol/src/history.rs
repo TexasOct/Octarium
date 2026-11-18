@@ -50,9 +50,9 @@ impl HistoryPageLimits {
 impl Default for HistoryPageLimits {
     fn default() -> Self {
         Self {
-            max_entries: 128,
-            max_bytes: 256 * 1024,
-            max_scan_bytes: 1024 * 1024,
+            max_entries: 512,
+            max_bytes: 512 * 1024,
+            max_scan_bytes: 2 * 1024 * 1024,
         }
     }
 }
@@ -174,6 +174,18 @@ pub trait HistoryPageSource: Send {
         before: Option<&HistoryContinuation>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError>;
+
+    /// Tail page strictly older than the native entry `anchor`, for callers that
+    /// already hold the entries from a snapshot window. Adapters without native
+    /// anchors keep the default, and callers fall back to `read(None, ..)`.
+    fn read_tail_before(
+        &mut self,
+        anchor: &str,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        let _ = (anchor, limits);
+        Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported))
+    }
 }
 
 #[derive(Debug)]
@@ -187,6 +199,8 @@ pub enum HistoryPageError {
     InvalidRecord,
     OversizedEntry,
     ScanLimit,
+    /// The anchor is absent from the source it was checked against.
+    AnchorNotFound,
 }
 impl From<AgentCatalogError> for HistoryPageError {
     fn from(error: AgentCatalogError) -> Self {
@@ -204,6 +218,7 @@ impl std::fmt::Display for HistoryPageError {
             Self::InvalidRecord => "history page contains an invalid record",
             Self::OversizedEntry => "history entry exceeds the page byte budget",
             Self::ScanLimit => "history read exceeds its source-work budget",
+            Self::AnchorNotFound => "history anchor is not present in the source",
         })
     }
 }

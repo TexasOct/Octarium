@@ -271,11 +271,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state.history.deferred_history_reads.remove(id);
         self.state.history.history_refresh.remove(id);
         self.state.history.history_recovery.remove(id);
+        self.state.history.accepted_history_reads.remove(id);
         self.state.sessions.opening.sessions.remove(id);
         self.state.sessions.opening.open_epochs.remove(id);
         self.state.interaction.extensions.pending.remove(id);
         self.state.interaction.editor_text.invalidate(id);
         self.state.sessions.remove(id);
+        self.state.services.reading.residents.remove(id);
         self.state.services.catalog.sessions.remove(id);
         self.state
             .services

@@ -1,6 +1,9 @@
 //! Session launch admission, native bindings and agent overrides.
 
+use std::collections::HashMap;
+
 use octarium_api::{
+    MessageKey, SessionKey, WorkspaceKey,
     commands::CommandResult,
     error::{BackendError, ErrorCode},
 };
@@ -9,8 +12,24 @@ use octarium_domain::{
     workspace::{ProjectId, WorkspaceId},
 };
 
-use super::WorkspaceRegistryAdapter;
-use crate::persistence::BackendStateError;
+use super::{RegistryMutation, WorkspaceRegistryAdapter};
+use crate::persistence::{BackendStateError, BackendStateV1};
+
+/// One confirmed resident session's durable read scope and cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionReadSource {
+    pub session: SessionKey,
+    pub source_epoch: u64,
+    pub native_session: SessionId,
+    pub read_through: Option<MessageKey>,
+}
+
+/// Complete cacheable read index at one durable registry revision.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionReadRegistry {
+    pub revision: u64,
+    pub sessions: HashMap<SessionId, SessionReadSource>,
+}
 
 impl WorkspaceRegistryAdapter {
     pub fn project_agent(&self, project: &ProjectId, legacy: &str) -> Result<String, BackendError> {
@@ -235,6 +254,114 @@ impl WorkspaceRegistryAdapter {
             .session_bindings
             .get(id)
             .cloned()
+    }
+
+    /// Current durable membership epoch, including sessions whose native
+    /// identity has not been confirmed yet. Absence never grants read authority.
+    pub fn session_membership_epoch(&self, id: &SessionId) -> Result<Option<u64>, BackendError> {
+        self.with_current_state(|state| {
+            state.session_owner(id)?;
+            state
+                .session_epochs
+                .get(id)
+                .copied()
+                .filter(|epoch| *epoch != 0)
+        })
+    }
+
+    /// Confirmed membership epoch and immutable native identity for a session.
+    /// Reads the latest durable registry so a service never clones the whole
+    /// registry merely to publish a native cursor.
+    pub fn session_read_scope(
+        &self,
+        id: &SessionId,
+    ) -> Result<Option<(u64, SessionId)>, BackendError> {
+        self.with_current_state(|state| {
+            let epoch = *state.session_epochs.get(id)?;
+            if epoch == 0 {
+                return None;
+            }
+            state
+                .session_bindings
+                .get(id)
+                .map(|binding| (epoch, binding.native.session_id.clone()))
+        })
+    }
+
+    /// Latest durable client read cursor, never a stale in-memory default.
+    pub fn session_read_cursor(&self, id: &SessionId) -> Result<Option<MessageKey>, BackendError> {
+        self.with_current_state(|state| state.session_read_cursors.get(id).cloned())
+    }
+
+    /// Complete index of confirmed session read scopes and cursors from one
+    /// latest durable registry read. Sessions without a confirmed binding or a
+    /// nonzero launch epoch are not read sources.
+    pub fn session_read_registry(&self) -> Result<SessionReadRegistry, BackendError> {
+        self.with_current_state(|state| SessionReadRegistry {
+            revision: state.revision,
+            sessions: state
+                .session_bindings
+                .iter()
+                .filter_map(|(id, binding)| {
+                    let source_epoch = *state.session_epochs.get(id)?;
+                    if source_epoch == 0 {
+                        return None;
+                    }
+                    Some((
+                        id.clone(),
+                        SessionReadSource {
+                            session: SessionKey {
+                                workspace: WorkspaceKey {
+                                    backend: self.backend_key.backend_id.clone(),
+                                    workspace: binding.workspace_id.clone(),
+                                },
+                                session: id.clone(),
+                            },
+                            source_epoch,
+                            native_session: binding.native.session_id.clone(),
+                            read_through: state.session_read_cursors.get(id).cloned(),
+                        },
+                    ))
+                })
+                .collect(),
+        })
+    }
+
+    /// Compare-and-set one read cursor inside the registry write protocol.
+    /// A mismatch is rejected; an identical retry is an idempotent no-op.
+    pub fn compare_and_set_session_read_cursor(
+        &self,
+        id: &SessionId,
+        expected: Option<&MessageKey>,
+        next: MessageKey,
+    ) -> Result<CommandResult, BackendError> {
+        self.mutate_inner(|state| {
+            let current = state.session_read_cursors.get(id).cloned();
+            if current.as_ref() != expected {
+                return Err(BackendStateError::SessionReadCursorMismatch);
+            }
+            if current.as_ref() == Some(&next) {
+                return Ok(RegistryMutation::Unchanged(CommandResult::Applied {
+                    revision: state.revision,
+                }));
+            }
+            let revision = state.set_session_read_cursor(id.clone(), next.clone())?;
+            Ok(RegistryMutation::Written(CommandResult::Applied {
+                revision,
+            }))
+        })
+    }
+
+    fn with_current_state<T>(
+        &self,
+        read: impl FnOnce(&BackendStateV1) -> T,
+    ) -> Result<T, BackendError> {
+        let mut guard = self.state.lock().map_err(|_| {
+            BackendError::new(ErrorCode::ReadFailed, "registry state lock is poisoned")
+        })?;
+        let current = self.read_current(&guard.generation)?;
+        guard.state = current;
+        Ok(read(&guard.state))
     }
 
     #[cfg(any(test, feature = "test-support"))]

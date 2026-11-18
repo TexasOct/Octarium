@@ -262,14 +262,12 @@ fn accepted_history_survives_refresh_context_without_confirming_new_selection() 
     h.settle_attached_settings(&key);
     let request = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     refresh(&mut h, &key);
     let before = public_snapshot(&mut h, &key);
     let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
@@ -505,14 +503,12 @@ fn identity_mismatch_quarantines_a_genuine_pending_history_response_in_the_same_
     let before = public_snapshot(&mut h, &key);
     let entries = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     refresh(&mut h, &key);
     let state = h.issued("get_state");
     let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
@@ -613,14 +609,12 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         .unwrap();
     let historical = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     refresh(&mut h, &key);
     let before = public_snapshot(&mut h, &key);
     let producer = octarium_agent_protocol::observation::ObservationProducer::default();

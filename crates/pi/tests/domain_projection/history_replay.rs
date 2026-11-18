@@ -272,7 +272,48 @@ fn full_and_incremental_history_share_cursor_deduplication_and_reset_rules() {
 
     assert_eq!(state.last_entry_id.as_deref(), Some("d"));
     assert_eq!(state.leaf_id.as_deref(), Some("new-leaf"));
-    assert_eq!(state.history_entries.len(), 4);
+    // There are four native IDs. Conflicting replays of a, b and d retain one
+    // extra metadata row each so branch proof cannot mistake them for exact
+    // confirmations. They do not add a second rendered message.
+    let mut counts = std::collections::BTreeMap::new();
+    for entry in &state.history_entries {
+        *counts.entry(entry.id.as_deref().unwrap()).or_insert(0) += 1;
+    }
+    assert_eq!(
+        counts,
+        std::collections::BTreeMap::from([("a", 2), ("b", 2), ("c", 1), ("d", 2)])
+    );
+    assert_eq!(state.history_entries.len(), 7);
+    assert_eq!(
+        state
+            .timeline
+            .iter()
+            .filter_map(|item| match item {
+                TimelineItem::HistoryMessage(message) => Some(message.plain_text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        ["a", "b", "d"],
+        "conflicting pages cannot replace the installed body"
+    );
+    for _ in 0..3 {
+        state.apply_history_batch(
+            decode_history_batch(json!({
+                "leafId":"new-leaf",
+                "entries":[
+                    {"type":"message","id":"a","message":{"role":"user","content":"old page"}},
+                    {"type":"message","id":"b","message":{"role":"assistant","content":"duplicate"}},
+                    {"type":"message","id":"d","message":{"role":"user","content":"duplicate d"}}
+                ]
+            })),
+            HistoryApplyMode::Incremental,
+        );
+        assert_eq!(
+            state.history_entries.len(),
+            7,
+            "ambiguity evidence is bounded per ID"
+        );
+    }
     assert_eq!(
         state
             .timeline

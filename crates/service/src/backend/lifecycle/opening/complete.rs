@@ -95,6 +95,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 continue;
             }
             match outcome.outcome {
+                Outcome::PageCleanup => {}
                 Outcome::Project(token, result) => {
                     if let Some(Pending::Project(completion)) =
                         self.state.sessions.opening.pending.remove(&token)

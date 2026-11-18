@@ -22,10 +22,11 @@ Nothing here knows about GPUI, the desktop, PTYs, Git or the composition in
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [session](src/backend/session.rs) | Session command/query routing and shared validation facade; [session/admission](src/backend/session/admission.rs) retains, creates and opens sessions, [session/settings_commands](src/backend/session/settings_commands.rs) applies settings, [session/close](src/backend/session/close.rs) and [session/workspace_release](src/backend/session/workspace_release.rs) stage close/release, [session/queries](src/backend/session/queries.rs) reads discovery, history and settings | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [session](src/backend/session.rs) | Session command/query routing and shared validation facade; [session/admission](src/backend/session/admission.rs) retains, creates and opens sessions, [session/settings_commands](src/backend/session/settings_commands.rs) applies settings, [session/close](src/backend/session/close.rs) and [session/workspace_release](src/backend/session/workspace_release.rs) stage close/release, [session/queries](src/backend/session/queries.rs) reads discovery, history and settings; [session/reading](src/backend/session/reading.rs) caches the durable read index and projects or persists service read positions without per-publish IO | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [lifecycle/opening](src/backend/lifecycle/opening.rs) with [opening/start](src/backend/lifecycle/opening/start.rs), [opening/wait](src/backend/lifecycle/opening/wait.rs), [opening/complete](src/backend/lifecycle/opening/complete.rs) and [opening/history](src/backend/lifecycle/opening/history.rs), plus [history/preview](src/backend/history/preview.rs) | Retained opening state and producer accounting stay in the facade; start intake/registration, wait guards/workspace, completion fencing and history reads/retries are phase modules, and preview workers keep captured-source custody without canonical session registration | [Saved opening/history](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [session/prompt](src/backend/session/prompt.rs), [session/prompt/runtime_intent](src/backend/session/prompt/runtime_intent.rs) | Original prompt/attachment/rename/command-discovery continuations and retained-owner checks | [First-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md), [retained owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
 | [session/projection](src/backend/session/projection.rs), [session/settings](src/backend/session/settings.rs) | Correlated attached settings/history reads and settings-control projection | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
+| [history/source](src/backend/history/source.rs) | Metadata-only lease/owner/source fence shared by initial, deferred-retry and correlated-completion history admission, with exact per-request scope cleanup | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
 | [queue/control](src/backend/queue/control.rs), [queue/reconciliation](src/backend/queue/reconciliation.rs), [queue/recovery](src/backend/queue/recovery.rs) | Queue phase observers, original outcomes, stable recovery transfers and independently revocable claim/ACK custody | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [queue/completion](src/backend/queue/completion.rs) | Timing custody for original command completions, never API constructors | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [session/interaction/extension](src/backend/session/interaction/extension.rs), [session/interaction/editor_text](src/backend/session/interaction/editor_text.rs) | Dialog incarnation authority and accepted editor-intent observation | [Extension reply/observation](../../docs/spec/sessions/extension-reply-contract.md) |
@@ -43,6 +44,46 @@ from stale evidence. Only the backend worker publishes these snapshots; it does
 not probe PTYs or infer readiness from process presence. Unchanged runs reuse
 their published snapshot Arc and revision in queries and aggregate events; only
 changed runs publish, including final settlement before history eviction.
+
+Session read projection requires the retained resource owner, its captured durable
+membership epoch and its confirmed native identity to match the current read
+source. Registry removal/re-admission cannot relabel an old resident branch.
+An unproven or mismatched branch retains the durable cursor but reports unknown
+unread and no latest message. Read publication performs no durable IO, but the
+current canonical-branch proof still scans retained history on each publication;
+this is not an O(delta) streaming implementation.
+
+Event-driven ended-message catchup ([history/catchup.rs](src/backend/history/catchup.rs))
+is admitted only after a routed `MessageEnd` reports `Applied`. It reuses the
+existing read obligation: one pending read plus one coalesced refresh, anchored at
+the latest confirmed cursor (`Head` when none, `After` otherwise). It does not
+guess native identity, change settings, start or resume a runtime, retry on its
+own, or rearm on settlement: a quiet idle or a bare `AgentSettled` is not an
+ended-message trigger. If the last observation's reply is empty and no further
+`MessageEnd` arrives, nothing schedules another observation; a bounded retry is
+required to close that gap and is not part of this batch. Canonical-before-end
+with no producing terminal event remains unresolved; P1 exact identity and B5
+also remain open.
+
+Accepted history reads are fenced by metadata captured at admission: the exact
+runtime lease, retained resource owner and history-source marker. Initial sends,
+deferred contention retries and receipt completion share that validation. The
+source marker rotates on a real native/file change, including A→B→A, while equal
+re-adoption or a title change does not. A correlated `get_entries` response whose
+exact scope is missing or no longer current fails closed before recovery, body,
+cursor, settings, bootstrap or new-read effects; it drops stale history
+obligations without rearming idle. An accepted read keeps its original settings
+context: old-context history may apply when the source is unchanged, but it never
+confirms a newer settings operation. The fence is metadata-only; it does not
+claim producer identity/custody or closure of late-canonical polling.
+
+Native history pages use [history/pages](src/backend/history/pages.rs) for
+reader-local continuations, count limits and 120-second idle expiration, and
+[opening/pages](src/backend/lifecycle/opening/pages.rs) for asynchronous admission,
+original completion and captured identity fences. Catalog IO and reader destruction
+run on accounted opening workers. Retirement waits for an empty registry and all
+cleanup producers; page expiration never closes a session or drops input custody.
+See [integration status and limits](../../docs/plans/11-14-scroll-memory/service-history-pages.md).
 
 ## Backend layout
 
@@ -62,11 +103,11 @@ compatibility re-export.
 
 | State group | Owns |
 | --- | --- |
-| `services` | Workspace scope, runtime service, files, registry revision, catalog and offline reader |
+| `services` | Workspace scope, runtime service, files, registry revision, catalog, offline reader and cached session read index |
 | `sessions` | Retained session resources, opening state, pending prompts/runtime intents and child history |
 | `lifecycle` | Preparation tokens, close/release preparations and preparation/release capacity |
 | `queue` | Queue controls/admissions, reconciliation ledger, recovery publication error and terminal order |
-| `history` | History refresh/recovery sets and deferred reads |
+| `history` | History refresh/recovery sets, deferred reads and bounded native page-reader custody |
 | `interaction` | Extensions, editor text, command discoveries, native compaction, permission decisions and inspections |
 | `outcomes` | Bounded retained request outcomes and eviction order |
 | `terminal` | Terminal-agent runs owned by the worker |

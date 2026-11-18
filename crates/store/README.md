@@ -54,6 +54,23 @@ session binding does not mutate the default. See
 [atomic registry tests](src/workspaces/api/tests.rs) and the composed
 [service tests](../service/src/tests/agent_creation.rs).
 
+`BackendStateV1` also carries additive, default-empty `sessionReadCursors`
+(omitted when empty). Old empty documents stay readable; an old strict reader
+refuses a nonempty new field rather than dropping it. Each cursor is validated
+against the exact backend/workspace/session owner, nonzero membership epoch,
+immutable native binding and a bounded 256-UTF-16-unit entry ID. Registry
+mutations prune cursors that no longer match after membership, agent or native
+binding changes. `session_read_cursor`/`session_read_scope` read the latest
+durable state, and `compare_and_set_session_read_cursor` rejects a stale expected
+value with `Conflict` before the normal atomic write; an identical retry is a
+non-writing no-op. `session_read_registry` returns one durable snapshot of the
+revision plus confirmed sources and cursors, omitting sessions without a
+confirmed nonzero-epoch binding and its exact owning workspace.
+`session_membership_epoch` also exposes unconfirmed membership for the service
+resident-source fence; absence or failure grants no read authority. These methods do not
+order branch entries and introduce no second metadata or draft file. See
+[cursor regressions](src/workspaces/api/tests/session_read_cursors.rs).
+
 Composer documents atomically replace all three text/image/UTF-8 file slots plus imported
 queue-transfer receipts in a private client-local namespace. The bounded worker
 performs IO off the caller; accepted commits survive observer/port destruction.

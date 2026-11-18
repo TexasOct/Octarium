@@ -15,6 +15,15 @@ fn limits_are_nonzero_and_hard_bounded() {
             Err(HistoryPageError::InvalidLimits)
         ));
     }
+    let defaults = HistoryPageLimits::default();
+    assert_eq!(
+        (
+            defaults.max_entries(),
+            defaults.max_bytes(),
+            defaults.max_scan_bytes()
+        ),
+        (512, 512 * 1024, 2 * 1024 * 1024)
+    );
     let limits = HistoryPageLimits::new(17, 8192, 16384).unwrap();
     assert_eq!(
         (

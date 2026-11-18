@@ -86,6 +86,16 @@ pub trait AgentCatalog: Send + Sync {
     ) -> Result<Box<dyn crate::HistoryPageSource>, crate::HistoryPageError> {
         Err(AgentCatalogError::Unsupported.into())
     }
+    /// Revalidate the captured history owner's authority without source IO or
+    /// runtime activation. Callers keep the original catalog for continuations
+    /// and completion adoption, rather than recapturing today's ownership.
+    /// Unsupported is conservative; this is not merely native locator syntax.
+    fn validate_history_identity(
+        &self,
+        _identity: &crate::NativeSessionIdentity,
+    ) -> Result<(), AgentCatalogError> {
+        Err(AgentCatalogError::Unsupported)
+    }
     /// This implementation cannot hydrate dormant history without activating its
     /// native conversation. Opening must not launch it: explicit runtime admission
     /// and the correlated history bootstrap own that effect instead.

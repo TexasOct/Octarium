@@ -1,4 +1,4 @@
-use super::*;
+use super::{state::PendingPreviewLane, *};
 
 /// Owns the worker thread and the exclusive mutable state.
 pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
@@ -10,6 +10,44 @@ pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
     pub(super) retain_until_close: bool,
     #[cfg(test)]
     pub(super) settled_clock: Option<std::time::Instant>,
+}
+
+const MAX_PENDING_PREVIEW_EVENTS: usize = 4096;
+const MAX_PENDING_PREVIEW_BYTES: usize = 8 * 1024 * 1024;
+
+fn is_preview_growth(event: &crate::runtime::RuntimeEvent) -> bool {
+    matches!(
+        &event.kind,
+        crate::runtime::RuntimeEventKind::Session(
+            octarium_domain::session::event::SessionEvent::MessageStart { .. }
+                | octarium_domain::session::event::SessionEvent::MessageUpdate { .. }
+        )
+    )
+}
+
+fn is_preview_barrier(event: &crate::runtime::RuntimeEvent) -> bool {
+    matches!(
+        &event.kind,
+        crate::runtime::RuntimeEventKind::Session(
+            octarium_domain::session::event::SessionEvent::MessageEnd { .. }
+                | octarium_domain::session::event::SessionEvent::AgentEnd { .. }
+                | octarium_domain::session::event::SessionEvent::AgentSettled
+                | octarium_domain::session::event::SessionEvent::TurnEnd { .. }
+        )
+    )
+}
+
+fn preview_event_bytes(event: &crate::runtime::RuntimeEvent) -> usize {
+    match &event.kind {
+        crate::runtime::RuntimeEventKind::Session(
+            octarium_domain::session::event::SessionEvent::MessageStart { message }
+            | octarium_domain::session::event::SessionEvent::MessageEnd { message },
+        ) => message.payload_bytes(),
+        crate::runtime::RuntimeEventKind::Session(
+            octarium_domain::session::event::SessionEvent::MessageUpdate { delta },
+        ) => delta.payload_bytes(),
+        _ => 0,
+    }
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
@@ -191,8 +229,44 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.state.services.published_registry_revision = Some(revision);
             }
         }
-        let events = self.state.services.runtime.take_events();
-        for event in events {
+        self.refresh_session_read_registry(std::time::Instant::now());
+        let mut events: VecDeque<(crate::runtime::RuntimeEvent, bool)> = self
+            .take_pending_previews()
+            .into_iter()
+            .map(|event| (event, false))
+            .collect();
+        events.extend(
+            self.state
+                .services
+                .runtime
+                .take_events()
+                .into_iter()
+                .map(|event| (event, false)),
+        );
+        while let Some((event, forced)) = events.pop_front() {
+            if !forced {
+                if is_preview_growth(&event)
+                    && self
+                        .state
+                        .history
+                        .pending_previews
+                        .contains_key(&event.session_id)
+                {
+                    self.hold_preview_event(event, &mut events);
+                    continue;
+                }
+                if is_preview_barrier(&event)
+                    && self
+                        .state
+                        .history
+                        .pending_previews
+                        .contains_key(&event.session_id)
+                {
+                    self.force_pending_previews(&event.session_id, &mut events);
+                    events.push_front((event, false));
+                    continue;
+                }
+            }
             if let crate::runtime::RuntimeEventKind::PromptDispatched { receipt } = &event.kind {
                 // A commit predating close/quarantine must retire unsent-payload
                 // custody even when its presentation event is no longer admitted.
@@ -249,6 +323,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     )
                     .then(|| self.prompt_bootstrap_source(&id, generation))
                     .flatten();
+                    let mut held = None;
                     if let Some(resource) = self.state.sessions.get_mut(&id) {
                         if matches!(
                             resource.runtime_state(),
@@ -278,6 +353,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             crate::runtime::RuntimeEventKind::Session(pi_event)
                                 if (matches!(pi_event, octarium_domain::session::event::SessionEvent::AgentSettled)
                                     || matches!(pi_event, octarium_domain::session::event::SessionEvent::SessionLiveness(value) if !value.active && value.subagents_registered)));
+                        let ended = matches!(&event.kind,
+                            crate::runtime::RuntimeEventKind::Session(pi_event)
+                                if matches!(pi_event, octarium_domain::session::event::SessionEvent::MessageEnd { .. }));
                         let editor_text = match &event.kind {
                             crate::runtime::RuntimeEventKind::Session(
                                 octarium_domain::session::event::SessionEvent::ExtensionEditorText {
@@ -306,68 +384,91 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             _ => None,
                         };
                         let observation = event.observation.clone();
-                        let routed = resource.route_runtime_event(event);
-                        if matches!(routed, crate::sessions::resource::RoutedEvent::Applied) {
-                            self.handoff_prompt_bootstrap_source(&id, bootstrap_source, false);
-                            if let Some(event) = manual_event {
-                                self.observe_manual_compact(&id, generation, &event);
-                                self.observe_refresh_snapshot(&id, generation, &event);
+                        let routed = if forced || !is_preview_growth(&event) {
+                            Some(resource.route_runtime_event(event))
+                        } else {
+                            match resource.try_route_runtime_event(event) {
+                                Ok(routed) => Some(routed),
+                                Err(rejected) => {
+                                    held = Some(rejected.event);
+                                    None
+                                }
                             }
-                            if let Some(request) = consumed_request {
-                                self.state
-                                    .services
-                                    .runtime
-                                    .consume_prompt_images(&id, &request);
-                            }
-                            self.note_applied_settlement(
-                                &id,
-                                generation,
-                                settled,
-                                self.settled_now(),
-                            );
-                        }
-                        if extension_arrived
-                            && matches!(routed, crate::sessions::resource::RoutedEvent::Applied)
-                        {
-                            self.state
-                                .interaction
-                                .extensions
-                                .arrived(id.clone(), generation);
-                        }
-                        let editor_updated = editor_text.map(|text| {
-                            matches!(routed, crate::sessions::resource::RoutedEvent::Applied)
-                                && self.record_editor_text(&id, generation, text)
-                        });
-                        let updated = match routed {
-                            crate::sessions::resource::RoutedEvent::RpcResponse(response) => self
-                                .project_observed_session_response(
+                        };
+                        if let Some(routed) = routed {
+                            if matches!(routed, crate::sessions::resource::RoutedEvent::Applied) {
+                                self.handoff_prompt_bootstrap_source(&id, bootstrap_source, false);
+                                if let Some(event) = manual_event {
+                                    self.observe_manual_compact(&id, generation, &event);
+                                    self.observe_refresh_snapshot(&id, generation, &event);
+                                }
+                                if let Some(request) = consumed_request {
+                                    self.state
+                                        .services
+                                        .runtime
+                                        .consume_prompt_images(&id, &request);
+                                }
+                                self.note_applied_settlement(
                                     &id,
                                     generation,
-                                    *response,
-                                    Some(&observation),
-                                ),
-                            crate::sessions::resource::RoutedEvent::SelectionChanged(selection) => {
-                                self.project_observed_selection_changed(&id, generation, *selection)
+                                    settled,
+                                    self.settled_now(),
+                                );
+                                if ended {
+                                    self.observe_ended_history(&id, generation);
+                                }
                             }
-                            crate::sessions::resource::RoutedEvent::PromptDispatched(receipt) => {
+                            if extension_arrived
+                                && matches!(routed, crate::sessions::resource::RoutedEvent::Applied)
+                            {
                                 self.state
+                                    .interaction
+                                    .extensions
+                                    .arrived(id.clone(), generation);
+                            }
+                            let editor_updated = editor_text.map(|text| {
+                                matches!(routed, crate::sessions::resource::RoutedEvent::Applied)
+                                    && self.record_editor_text(&id, generation, text)
+                            });
+                            let updated = match routed {
+                                crate::sessions::resource::RoutedEvent::RpcResponse(response) => {
+                                    self.project_observed_session_response(
+                                        &id,
+                                        generation,
+                                        *response,
+                                        Some(&observation),
+                                    )
+                                }
+                                crate::sessions::resource::RoutedEvent::SelectionChanged(
+                                    selection,
+                                ) => self.project_observed_selection_changed(
+                                    &id, generation, *selection,
+                                ),
+                                crate::sessions::resource::RoutedEvent::PromptDispatched(
+                                    receipt,
+                                ) => self
+                                    .state
                                     .services
                                     .runtime
-                                    .consume_dispatched_prompt(&id, generation, &receipt)
-                            }
-                            crate::sessions::resource::RoutedEvent::Rejected(_) => false,
-                            _ => editor_updated.unwrap_or(true),
-                        };
-                        if selection_feedback && updated {
-                            let key = SessionKey {
-                                workspace: self.state.services.workspace.clone(),
-                                session: id.clone(),
+                                    .consume_dispatched_prompt(&id, generation, &receipt),
+                                crate::sessions::resource::RoutedEvent::Rejected(_) => false,
+                                _ => editor_updated.unwrap_or(true),
                             };
-                            let _ = self.refresh_attached_settings(&key);
+                            if selection_feedback && updated {
+                                let key = SessionKey {
+                                    workspace: self.state.services.workspace.clone(),
+                                    session: id.clone(),
+                                };
+                                let _ = self.refresh_attached_settings(&key);
+                            }
+                            if updated && !changed.contains(&id) {
+                                changed.push(id);
+                            }
                         }
-                        if updated && !changed.contains(&id) {
-                            changed.push(id);
-                        }
+                    }
+                    if let Some(event) = held {
+                        self.hold_preview_event(event, &mut events);
+                        continue;
                     }
                 }
                 crate::sessions::service::RoutedExecutionEvent::Released {
@@ -376,6 +477,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     session_id,
                     generation,
                 } => {
+                    // Metadata cleanup must not depend on the resource still
+                    // existing; a released generation leaves no accepted scope.
+                    self.state
+                        .history
+                        .accepted_history_reads
+                        .remove(&session_id);
+                    self.state.history.pending_previews.remove(&session_id);
                     if let Some(resource) = self.state.sessions.get_mut(&session_id) {
                         let _ = code; // Exit status is transport evidence, not a new crash-classification policy.
                         resource.note_observed_exit(None, &observation);
@@ -474,6 +582,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         self.reconcile_extensions();
+        self.prune_history_pages(false);
         self.expire_inspections(std::time::Instant::now());
         self.tick_child_history(&mut changed);
         self.expire_command_discoveries();
@@ -500,6 +609,55 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// runtime service currently owns, so the projected snapshot reports the
     /// exact generation the execution owner attached or released. The resource
     /// remains the projection owner; the service remains the authority.
+    fn take_pending_previews(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let mut events = Vec::new();
+        for (_, lane) in self.state.history.pending_previews.drain() {
+            events.extend(lane.events.into_iter().map(|(event, _)| event));
+        }
+        events
+    }
+
+    /// Hold a rejected growth event behind earlier preview events. The lane is
+    /// flushed through the legacy route when it reaches its bound or when a
+    /// preview barrier arrives, so a blocked stream always makes progress.
+    fn hold_preview_event(
+        &mut self,
+        event: crate::runtime::RuntimeEvent,
+        events: &mut VecDeque<(crate::runtime::RuntimeEvent, bool)>,
+    ) {
+        let id = event.session_id.clone();
+        let bytes = preview_event_bytes(&event);
+        let lane = self
+            .state
+            .history
+            .pending_previews
+            .entry(id.clone())
+            .or_insert_with(|| PendingPreviewLane {
+                events: VecDeque::new(),
+                bytes: 0,
+            });
+        lane.bytes = lane.bytes.saturating_add(bytes);
+        lane.events.push_back((event, bytes));
+        let over = lane.events.len() > MAX_PENDING_PREVIEW_EVENTS
+            || lane.bytes > MAX_PENDING_PREVIEW_BYTES;
+        if over {
+            self.force_pending_previews(&id, events);
+        }
+    }
+
+    fn force_pending_previews(
+        &mut self,
+        id: &SessionId,
+        events: &mut VecDeque<(crate::runtime::RuntimeEvent, bool)>,
+    ) {
+        let Some(lane) = self.state.history.pending_previews.remove(id) else {
+            return;
+        };
+        for (event, _) in lane.events.into_iter().rev() {
+            events.push_front((event, true));
+        }
+    }
+
     pub(super) fn sync_session_runtimes(&mut self) -> Vec<SessionId> {
         let mut changed = Vec::new();
         let mut attached = Vec::new();
@@ -521,6 +679,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     self.state.history.deferred_history_reads.remove(&id);
                     self.state.history.history_refresh.remove(&id);
                     self.state.history.history_recovery.remove(&id);
+                    self.state.history.accepted_history_reads.remove(&id);
                     if resource.runtime_generation().is_some() {
                         resource.note_exit(None);
                     }
@@ -537,6 +696,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     self.state.history.history_refresh.remove(&id);
                     self.state.history.history_recovery.remove(&id);
                     self.state.history.deferred_history_reads.remove(&id);
+                    self.state.history.accepted_history_reads.remove(&id);
                     changed.push(id.clone());
                 }
                 (None, None) => {}
@@ -697,6 +857,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Test inspection: whether the session's retained conversation projects a
     /// delivered turn or a deferred prompt version.
     #[cfg(test)]
+    pub(crate) fn pending_preview_count(&self, id: &SessionId) -> usize {
+        self.state
+            .history
+            .pending_previews
+            .get(id)
+            .map_or(0, |lane| lane.events.len())
+    }
+
+    #[cfg(test)]
     pub(crate) fn deferred_prompt_version(&self, key: &SessionKey) -> Option<u64> {
         self.state
             .services
@@ -713,5 +882,49 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         reader: octarium_agent_protocol::ModelCatalogReader,
     ) {
         self.state.services.offline_reader = reader;
+    }
+}
+
+#[cfg(test)]
+mod preview_queue_tests {
+    use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+    use octarium_domain::session::{
+        event::SessionEvent,
+        message::{ContentBlock, MessageRole, NormalizedMessage},
+    };
+
+    use super::*;
+
+    fn preview_event(kind: SessionEvent) -> crate::runtime::RuntimeEvent {
+        AgentEnvelope {
+            session_id: SessionId::new("preview-test"),
+            generation: 1,
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::Session(kind),
+        }
+    }
+
+    fn message(text: &str) -> NormalizedMessage {
+        NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text(text.to_owned())],
+            serde_json::Value::Null,
+        )
+    }
+
+    #[test]
+    fn preview_growth_is_classified_separately_from_barriers() {
+        let start = preview_event(SessionEvent::MessageStart {
+            message: message("hello"),
+        });
+        assert!(is_preview_growth(&start));
+        assert!(!is_preview_barrier(&start));
+        assert_eq!(preview_event_bytes(&start), 5);
+
+        let end = preview_event(SessionEvent::MessageEnd {
+            message: message("hello"),
+        });
+        assert!(!is_preview_growth(&end));
+        assert!(is_preview_barrier(&end));
     }
 }

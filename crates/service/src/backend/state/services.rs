@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::session::reading::ReadingState;
 
 /// Composed durable services and workspace scope. The runtime execution
 /// service, contained files and registry are adopted unchanged from
@@ -11,6 +12,7 @@ pub(in crate::backend) struct ServicesState<A: RuntimeAdapter + 'static> {
     pub(in crate::backend) published_registry_revision: Option<u64>,
     pub(in crate::backend) catalog: SessionCatalog,
     pub(in crate::backend) offline_reader: octarium_agent_protocol::ModelCatalogReader,
+    pub(in crate::backend) reading: ReadingState,
 }
 
 impl<A: RuntimeAdapter + 'static> ServicesState<A> {

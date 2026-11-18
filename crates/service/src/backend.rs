@@ -29,7 +29,7 @@ use std::{
 
 use octarium_api::{
     Backend, BackendError, BackendHandle, BackendSnapshot, Capabilities, Command, CommandResult,
-    ErrorCode, Query, QueryResult, SnapshotSubscription,
+    ErrorCode, Query, QueryResult, SessionReadState, SnapshotSubscription,
     events::{BackendEvent, EventHub},
     files::SaveTarget,
     identity::{

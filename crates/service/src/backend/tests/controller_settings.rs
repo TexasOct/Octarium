@@ -818,14 +818,12 @@ fn explicit_refresh_and_accepted_setter_remain_single_flight() {
 fn settings_timeout_preserves_history_receipt_for_late_reply_and_retry() {
     let (mut h, key) = started("s");
     h.worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     assert!(
         h.worker.state.sessions.sessions[&key.session]
             .settings
@@ -1313,17 +1311,15 @@ fn settings_history_is_serialized_recovers_once_and_preserves_leaf() {
         Some("t".into())
     );
     h.worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(
                 json!({"type":"get_entries","since":"t"}),
             )
             .unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     reply(&mut h, &key, "get_entries", Some(batch));
     assert_eq!(
         h.worker.state.sessions.sessions[&key.session]

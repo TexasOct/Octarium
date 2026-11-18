@@ -48,15 +48,27 @@ impl HistoryPageSource for Source {
             .transpose()?;
         let page = self
             .reader
-            .read(
-                cursor.as_ref(),
-                PageLimits {
-                    max_entries: limits.max_entries(),
-                    max_bytes: limits.max_bytes(),
-                    max_scan_bytes: limits.max_scan_bytes(),
-                },
-            )
+            .read(cursor.as_ref(), page_limits(limits))
             .map_err(error)?;
+        self.publish(page)
+    }
+
+    fn read_tail_before(
+        &mut self,
+        anchor: &str,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        let page = self
+            .reader
+            .read_before_entry(anchor, page_limits(limits))
+            .map_err(error)?;
+        self.publish(page)
+    }
+}
+impl Source {
+    /// Converts a native page into the generic page; the native offset is hidden
+    /// behind a scope-bound continuation.
+    fn publish(&mut self, page: super::HistoryPage) -> Result<HistoryPage, HistoryPageError> {
         let next = page
             .next_older
             .map(|cursor| self.cursors.continuation(&cursor.before.to_be_bytes()))
@@ -67,6 +79,13 @@ impl HistoryPageSource for Source {
             page.source_bytes,
             page.scanned_bytes,
         ))
+    }
+}
+fn page_limits(limits: HistoryPageLimits) -> PageLimits {
+    PageLimits {
+        max_entries: limits.max_entries(),
+        max_bytes: limits.max_bytes(),
+        max_scan_bytes: limits.max_scan_bytes(),
     }
 }
 fn error(error: PageError) -> HistoryPageError {
@@ -89,5 +108,6 @@ fn error(error: PageError) -> HistoryPageError {
         PageError::InvalidRecord => HistoryPageError::InvalidRecord,
         PageError::OversizedRecord => HistoryPageError::OversizedEntry,
         PageError::ScanLimit => HistoryPageError::ScanLimit,
+        PageError::AnchorNotFound => HistoryPageError::AnchorNotFound,
     }
 }

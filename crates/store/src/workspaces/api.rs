@@ -25,6 +25,8 @@ mod registry;
 mod removal;
 mod sessions;
 
+pub use sessions::{SessionReadRegistry, SessionReadSource};
+
 #[cfg(test)]
 mod tests;
 
@@ -41,6 +43,11 @@ pub struct WorkspaceRegistryAdapter {
 struct AdapterState {
     generation: String,
     state: BackendStateV1,
+}
+
+enum RegistryMutation<T> {
+    Written(T),
+    Unchanged(T),
 }
 
 /// Contention is an unstarted read, distinct from a missing registry target.
@@ -293,6 +300,13 @@ impl WorkspaceRegistryAdapter {
         &self,
         change: impl FnOnce(&mut BackendStateV1) -> Result<CommandResult, BackendStateError>,
     ) -> Result<CommandResult, BackendError> {
+        self.mutate_inner(|state| change(state).map(RegistryMutation::Written))
+    }
+
+    fn mutate_inner<T>(
+        &self,
+        change: impl FnOnce(&mut BackendStateV1) -> Result<RegistryMutation<T>, BackendStateError>,
+    ) -> Result<T, BackendError> {
         let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
@@ -303,7 +317,14 @@ impl WorkspaceRegistryAdapter {
         // The client snapshot writer may have admitted dormant membership
         // since this adapter was opened. Start from the current durable owner.
         let mut candidate = self.read_current(generation)?;
-        let result = change(&mut candidate).map_err(backend_state_error)?;
+        let outcome = change(&mut candidate).map_err(backend_state_error)?;
+        let result = match outcome {
+            RegistryMutation::Unchanged(result) => {
+                *state = candidate;
+                return Ok(result);
+            }
+            RegistryMutation::Written(result) => result,
+        };
         // Persist before publishing the in-memory change.
         let path = self.paths.backend_state_path(generation);
         write_document(&path, &candidate).map_err(|error| {
@@ -362,7 +383,9 @@ fn backend_state_error(error: BackendStateError) -> BackendError {
         | BackendStateError::DuplicateSessionOwner
         | BackendStateError::ConflictingSessionBinding
         | BackendStateError::ProjectHasWorkspaces => ErrorCode::Rejected,
+        BackendStateError::SessionReadCursorMismatch => ErrorCode::Conflict,
         BackendStateError::InvalidSessionBinding
+        | BackendStateError::InvalidSessionReadCursor
         | BackendStateError::InvalidSessionId
         | BackendStateError::InvalidProject
         | BackendStateError::InvalidWorkspace

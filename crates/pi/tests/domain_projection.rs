@@ -7,6 +7,9 @@ mod extension_requests;
 #[path = "domain_projection/message_assembly.rs"]
 mod message_assembly;
 
+#[path = "domain_projection/window_lifecycle.rs"]
+mod window_lifecycle;
+
 #[path = "domain_projection/history_replay.rs"]
 mod history_replay;
 

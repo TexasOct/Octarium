@@ -10,10 +10,12 @@ use crate::{
     },
 };
 
+mod ended_history;
 mod entry_appended;
 mod incremental_order;
 mod neutral_runtime;
 mod response_lifecycle;
+mod source_fence;
 
 fn attached() -> (Harness, octarium_api::SessionKey, u64) {
     started_for_projection()
@@ -582,17 +584,15 @@ fn get_entries_projects_full_then_incremental_history_and_applies_the_session_na
     assert!(before > 0);
     let incremental = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(
                 json!({"type":"get_entries","since":"e2"}),
             )
             .unwrap(),
         )
-        .expect("sent");
+        .unwrap()
+        .expect("accepted history read");
     deliver(
         &mut h,
         vec![response(
@@ -642,14 +642,12 @@ fn non_cursor_get_entries_failure_keeps_history_without_replay() {
         .last_entry_id = Some("e1".into());
     let request = h
         .worker
-        .state
-        .services
-        .runtime
-        .send_command(
+        .send_history_read(
             &key.session,
             crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect("accepted history read");
     deliver(
         &mut h,
         vec![response(

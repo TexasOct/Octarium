@@ -101,6 +101,7 @@ mod exact_release;
 mod extension_operations;
 mod extension_resolution;
 mod first_prompt;
+mod history_pages;
 mod history_preview;
 mod host_retirement;
 mod image_queue;
@@ -117,6 +118,7 @@ mod projection_history;
 mod prompt_ownership;
 mod queue_control;
 mod queue_items;
+mod reading;
 mod rename;
 mod rename_activity;
 mod request_producer;
@@ -1214,3 +1216,5 @@ impl FakeRuntime {
         )
     }
 }
+
+mod preview_lane;

@@ -61,16 +61,14 @@ fn stderr_cannot_launder_an_earlier_real_history_change() {
         let before = h.command_count("prompt");
         let request = h
             .worker
-            .state
-            .services
-            .runtime
-            .send_command(
+            .send_history_read(
                 &key.session,
                 octarium_agent_protocol::SessionIntent::ReadHistory {
                     anchor: octarium_agent_protocol::HistoryAnchor::Head,
                 },
             )
-            .unwrap();
+            .unwrap()
+            .expect("accepted history read");
         h.trace.lock().unwrap().events.extend([
             RuntimeEvent {
                 observation: octarium_agent_protocol::AgentObservation::synthetic(),

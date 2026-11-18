@@ -73,6 +73,7 @@ impl LocalBackend {
                 published_registry_revision: None,
                 catalog: SessionCatalog::default(),
                 offline_reader: config.offline_reader,
+                reading: Default::default(),
             },
             sessions: SessionsState {
                 sessions: HashMap::new(),
@@ -96,9 +97,12 @@ impl LocalBackend {
                 queue_terminal_order: VecDeque::new(),
             },
             history: HistoryState {
+                pages: Default::default(),
                 history_refresh: Default::default(),
                 history_recovery: Default::default(),
                 deferred_history_reads: HashMap::new(),
+                accepted_history_reads: HashMap::new(),
+                pending_previews: HashMap::new(),
             },
             interaction: InteractionState {
                 extensions: session::ExtensionState::default(),

@@ -118,6 +118,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.retire_native_commands();
         self.retire_permission_decisions();
         self.retire_command_discoveries();
+        self.prune_history_pages(true);
         let opening_running = self.state.sessions.opening.retirement_producers_running();
         let runtime_running = self.state.services.runtime.retirement_producers_running();
         if matches!(opening_running, Ok(true)) || matches!(runtime_running, Ok(true)) {
@@ -139,7 +140,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let runtime_ready = self.state.services.runtime.retirement_ready();
         let opening_ready = opening_ready?;
         let runtime_ready = runtime_ready?;
-        if !opening_ready || !runtime_ready {
+        if !opening_ready || !runtime_ready || !self.state.history.pages.retirement_ready()? {
             return Ok(false);
         }
         let mut commands = self
@@ -180,6 +181,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // handle, matching the existing Expired lookup behavior.
         commands.retain(|id, _| admission.outcomes.contains_key(id));
         queries.retain(|id, _| admission.outcomes.contains_key(id));
+        self.state.history.pages = Default::default();
         admission.retired = true;
         drop(admission);
         self.inner.hub.close()?;

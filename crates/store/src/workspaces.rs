@@ -10,5 +10,5 @@ pub mod switch;
 
 pub use api::{
     CapturedRegistryRemoval, RegistryAccess, RegistryRemovalFailure, RegistryRemovalReceipt,
-    WorkspaceRegistryAdapter, WorkspaceRegistryKey,
+    SessionReadRegistry, SessionReadSource, WorkspaceRegistryAdapter, WorkspaceRegistryKey,
 };

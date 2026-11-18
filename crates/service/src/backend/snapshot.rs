@@ -22,6 +22,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         );
         snapshot.queue = self.projected_queue(key);
         snapshot.input_capabilities = self.input_capabilities(&key.session);
+        snapshot.read_state = self.session_read_state(&key.session, &snapshot.conversation);
         self.decorate_agent_settings(&key.session, &mut snapshot.settings);
         Ok(snapshot)
     }
@@ -118,6 +119,8 @@ pub fn session_snapshot(
     transition_prepared: bool,
 ) -> SessionSnapshot {
     SessionSnapshot {
+        reading_window: None,
+        read_state: SessionReadState::default(),
         key: key.clone(),
         summary: resource.summary().clone(),
         opening,
