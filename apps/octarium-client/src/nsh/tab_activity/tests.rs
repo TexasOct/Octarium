@@ -53,6 +53,8 @@ fn snapshot() -> SessionSnapshot {
         unreachable!()
     };
     SessionSnapshot {
+        reading_window: None,
+        read_state: Default::default(),
         summary: SessionSummary {
             id: key.session.clone(),
             session_file: None,
@@ -288,4 +290,35 @@ fn terminal_read_does_not_relight_on_rename_or_revision() {
     agent.work = W::Ready;
     ledger.observe(key.clone(), Observation::terminal(&agent), false);
     assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
+}
+
+#[test]
+fn paused_list_projects_no_preview_but_preserves_tab_activity_facts() {
+    let mut snapshot = snapshot();
+    snapshot.summary.last_activity = 0;
+    assert_eq!(NativeTab::from_snapshot(&snapshot).last_activity, None);
+    snapshot.summary.last_activity = 42;
+    snapshot.conversation.phase = ConversationPhase::Settled;
+    snapshot.conversation.timeline = vec![TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(format!(
+            "  alpha\n beta {}  ",
+            "é".repeat(170)
+        ))],
+        serde_json::Value::Null,
+    ))];
+    snapshot.conversation.timeline_sequences = vec![Some(1)];
+    let facts = NativeTab::from_snapshot(&snapshot);
+    assert_eq!(facts.last_activity, Some(42));
+    assert_eq!(
+        facts.preview, None,
+        "the paused list does not extract message text"
+    );
+}
+
+#[test]
+fn paused_list_does_not_extract_preview_from_a_retained_answer() {
+    let mut snapshot = snapshot();
+    answer(&mut snapshot);
+    assert_eq!(NativeTab::from_snapshot(&snapshot).preview.as_deref(), None);
 }

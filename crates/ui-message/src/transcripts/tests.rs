@@ -18,7 +18,9 @@ use serde_json::json;
 
 use super::*;
 
-fn fixture(count: usize) -> (ServiceId, SessionSnapshot) {
+mod first_input;
+
+pub(super) fn fixture(count: usize) -> (ServiceId, SessionSnapshot) {
     let backend = BackendId::parse("reading-sharing").unwrap();
     let service = ServiceId {
         backend: backend.clone(),
@@ -53,6 +55,8 @@ fn fixture(count: usize) -> (ServiceId, SessionSnapshot) {
     (
         service,
         SessionSnapshot {
+            reading_window: None,
+            read_state: Default::default(),
             key,
             summary: SessionSummary {
                 id,

@@ -6,7 +6,7 @@ mod transfer;
 use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_api::{BackendId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
-use octarium_ui_sessions::row::SessionRow;
+use octarium_ui_sessions::row::{RowRecord, SessionRow};
 
 use crate::nsh::{
     ui::dock::{closing::ClosePhase, tree::Axis},
@@ -27,28 +27,31 @@ pub(in crate::nsh::window) fn populate(state: ViewState) -> (ViewState, SessionK
         backend: BackendId::parse("tab-drag").unwrap(),
         workspace: WorkspaceId::parse("one").unwrap(),
     };
-    let row = |name: &str| SessionRow {
-        key: SessionKey {
-            workspace: workspace.clone(),
-            session: SessionId::new(name),
-        },
-        title: name.into(),
-        state: octarium_domain::RuntimeState::Dormant,
-        revision: 1,
-        generation: Some(1),
-        incarnation: Some(1),
-        transcript: Default::default(),
-        composer: Default::default(),
-        completion: Default::default(),
-        agent: Default::default(),
-        session_settings: Default::default(),
-        subagents: Default::default(),
-        stop: Default::default(),
-        queue: Default::default(),
-        recovery_status: String::new(),
-        permissions: Vec::new(),
-        permission_timeout: None,
-        history_error: None,
+    let row = |name: &str| {
+        SessionRow::from_record(RowRecord {
+            reading_namespace: 0,
+            key: SessionKey {
+                workspace: workspace.clone(),
+                session: SessionId::new(name),
+            },
+            title: name.into(),
+            state: octarium_domain::RuntimeState::Dormant,
+            revision: 1,
+            generation: Some(1),
+            incarnation: Some(1),
+            transcript: Default::default(),
+            composer: Default::default(),
+            completion: Default::default(),
+            agent: Default::default(),
+            session_settings: Default::default(),
+            subagents: Default::default(),
+            stop: Default::default(),
+            queue: Default::default(),
+            recovery_status: String::new(),
+            permissions: Vec::new(),
+            permission_timeout: None,
+            history_error: None,
+        })
     };
     let (a, b) = (row("a"), row("b"));
     state.model.update(|model| {
@@ -57,7 +60,7 @@ pub(in crate::nsh::window) fn populate(state: ViewState) -> (ViewState, SessionK
     });
     state.for_leaf(0).select_session(a.key.clone());
     state.for_leaf(0).select_session(b.key.clone());
-    (state, a.key, b.key)
+    (state, a.key.clone(), b.key.clone())
 }
 
 #[test]

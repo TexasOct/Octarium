@@ -138,9 +138,11 @@ or implement remote transport merely to render registrations.
 | [src/nsh/ui.rs](src/nsh/ui.rs), [src/nsh/ui/](src/nsh/ui/) | App root, shell chrome, dock topology/tabs, conversation and retained-host mounting; window state is separate; feature panes are mounted from their crates in [ui/app.rs](src/nsh/ui/app.rs) |
 | [src/nsh/runtime.rs](src/nsh/runtime.rs), [src/nsh/runtime/](src/nsh/runtime/), [src/nsh/model.rs](src/nsh/model.rs) | App runtime (worker lifecycle, workspace acquisition, feature composition, intent admission and session close) and the App's published model; no native controls or daemon execution |
 | [src/nsh/window.rs](src/nsh/window.rs), [src/nsh/window/session/agent.rs](src/nsh/window/session/agent.rs) | Window-owned Pane/selection and composition pins, lifecycle/session/pane submodules, created-session navigation for an agent change (`AgentActions` injected into the `ui-sessions` selector) and the frame poll |
-| [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Headless socket client, correlation, remote Backend, workspace observation, Git and PTY adapters |
+| [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Carrier-independent headless IPC client, correlation, remote Backend, workspace observation, Git and PTY adapters |
+| [src/ipc/connect.rs](src/ipc/connect.rs), [tests](src/ipc/connect/tests.rs) | Injected `BusinessConnector` supplies authenticated business connections to control/workspace adapters; the same path is tested with non-cloneable in-memory handles |
 | [src/ipc/files/](src/ipc/files/), [src/ipc/git/service.rs](src/ipc/git/service.rs) | Files seams over the acquired lane: tree `WorkspaceService` + daemon watch, editor `SourceFiles`, Git `GitService`; all Wire encoding stays here |
-| [src/ipc/dial/connector.rs](src/ipc/dial/connector.rs), [src/ipc/control.rs](src/ipc/control.rs), [src/ipc/control/import.rs](src/ipc/control/import.rs) | Captured management profile, default socket and connector (`dial/connection.rs` owns the handshake and bounded frames); typed registry/control with `control/{daemon,import,permission}.rs` custody and migration envelope validation; no App document codec or local preference store |
+| [src/ipc/dial/connector.rs](src/ipc/dial/connector.rs), [local composition](src/ipc/dial/local.rs), [daemon lifecycle](src/ipc/dial/daemon.rs) | Native Unix dialing, token lookup, output connector and captured local management/startup authority; local convenience constructors delegate to the injected factory |
+| [src/ipc/control.rs](src/ipc/control.rs), [src/ipc/control/import.rs](src/ipc/control/import.rs), [src/ipc/remote.rs](src/ipc/remote.rs), [framed connection](src/ipc/dial/connection.rs) | Typed control/custody and migration envelope validation, request correlation and handshake; concurrent driver consumes explicit `FrameLane` reader/writer/cancel handles, never clones a native socket; no App document codec or local preference store |
 | [src/logging.rs](src/logging.rs) | Executable-scoped client logging: process role, default log root, lifecycle/connect/worker events and the 500 ms shutdown budget |
 | [src/daemon_profiles.rs](src/daemon_profiles.rs), [src/daemon_profiles/](src/daemon_profiles/) | Saved registration validation, bounded versioned catalog, explicit attach-only connection flow and shared CLI; no remote deployment or native panel |
 | [src/preferences.rs](src/preferences.rs) | App-owned worker-only preference bootstrap: missing-only import, document decoding, local store assembly and the Settings store opener; remote operations use typed IPC contracts |
@@ -260,13 +262,18 @@ native slot; measured dialog cards mask only their own paint regions. Other
 backends keep their original native presentation; no upstream NSH/GPUI patch is
 required.
 
-The `gpui_composition_input` regression is opt-in only: even a hidden real GPUI
-process can trigger macOS crash reports. Ordinary test runs skip it unless
+The `gpui_composition_input` regression is opt-in only: it shows a real GPUI
+window and briefly makes it key, which can trigger macOS crash reports or steal
+focus from the developer's terminal. Ordinary test runs skip it unless
 `OCTARIUM_TEST_REAL_GPUI_WINDOWS=1` is explicitly set. With that consent it uses
-hidden, unfocused real GPUI windows, the production native adapter and a real
-NSH engine. It checks popup hitbox
+the production native adapter, a real NSH engine and AppKit events injected
+through `NSApplication.sendEvent`, so AppKit's own hit testing, first-responder
+changes and pointer capture run as they do for a user. It checks popup hitbox
 routing, an actual menu action, a default animated modal confirmation and menu
-reopening after dismissal. It does not inject system events or activate windows.
+reopening after dismissal, the keyboard handoff between the native composer and
+an overlay's text field (including text composed by an input method, which
+arrives through the window's first responder), and a toast dismissing by swipe
+over the native slot.
 The separate native navigation regression checks attachment masks, rounded clips,
 size-only resizing and unchanged input views. Neither replaces interactive
 acceptance of AppKit first-responder transitions, IME candidate windows or drag
@@ -331,6 +338,9 @@ input, accessibility, overlay or performance acceptance.
 - Production Unix PTY output uses a separate authenticated binary connection, a
   256 KiB unparsed window and event-driven pull/parsed ACK, not `pty.read` polling.
   [output adapter](src/ipc/pty/output.rs) coalesces bounded inbox Data and ACKs.
+  Its injected connector returns the same explicit `FrameLane` reader/writer/cancel
+  type as RPC (`OutputLane` is a re-export), without native handle cloning in the
+  driver. Failed Bind/Ready setup cancels that lane and never retries a grant.
   Scope/control invalidation clears buffered output before asynchronous cleanup;
   reacquiring never revives old handles. Detach does not close the physical PTY.
 - VT parser replies use a bounded worker-local buffer and the same ordered

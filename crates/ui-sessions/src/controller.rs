@@ -10,11 +10,12 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 const EVENT_BUDGET: Duration = Duration::from_millis(4);
 const EVENT_QUOTA: usize = 64;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DrainResult {
     pub processed: usize,
     pub deferred: usize,
     pub needs_frame: bool,
+    pub dirty_sessions: Vec<octarium_api::SessionKey>,
 }
 
 pub struct SessionController {
@@ -33,6 +34,7 @@ pub use actions::{
 mod custody;
 pub use custody::SessionHandle;
 mod drafts;
+mod history;
 pub use drafts::{
     AttachmentContent, AttachmentSource, AttachmentView, ComposerView, DraftFactory,
     ImportAttachments, RemoveAttachment, SendIntent,

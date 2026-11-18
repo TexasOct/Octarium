@@ -55,22 +55,29 @@ fn geometry_evidence_keeps_only_a_bounded_tail_without_native_ack_claims() {
 }
 
 #[test]
-fn eager_fixture_requires_positive_expected_row_scopes_and_conservation() {
+fn virtualized_fixture_requires_partial_scopes_conservation_and_complete_disposal() {
     assert!(!RowScopes::default().mounted(1000));
     assert!(!RowScopes::default().released(1000));
     assert!(!RowScopes::default().mounted(0));
     let mounted = RowScopes {
-        live: 1000,
-        created: 1000,
-        disposed: 0,
+        live: 8,
+        created: 1500,
+        disposed: 1492,
     };
     assert!(mounted.mounted(1000));
-    assert!(!mounted.mounted(999));
+    assert!(!mounted.mounted(7));
+    assert!(
+        !RowScopes {
+            disposed: 1491,
+            ..mounted
+        }
+        .mounted(1000)
+    );
     assert!(!mounted.released(1000));
     let disposed = RowScopes {
         live: 0,
-        created: 1000,
-        disposed: 1000,
+        created: 1500,
+        disposed: 1500,
     };
     assert!(disposed.released(1000));
     assert!(
@@ -89,6 +96,6 @@ fn diagnostic_context_exclusively_controls_scroll_without_affecting_normal_follo
     assert!(source.contains("let protocol_controls_scroll = false;"));
     assert!(source.contains("if !protocol_controls_scroll"));
     let observe = source.find("probe.observe_scroll(event);").unwrap();
-    let follow_update = source[observe..].find("set_follow(intents,").unwrap();
+    let follow_update = source[observe..].find("set_follow(").unwrap();
     assert!(source[observe..observe + follow_update].contains("return;"));
 }

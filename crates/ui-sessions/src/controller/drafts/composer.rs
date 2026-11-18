@@ -804,14 +804,17 @@ impl Composers {
     }
 
     /// Poll all retained originals even after navigation or disconnect. No replay.
-    pub(crate) fn tick(&mut self) -> bool {
+    pub(crate) fn tick(&mut self) -> Vec<SessionKey> {
         let now = Instant::now();
-        let mut changed = false;
+        let mut changed = Vec::new();
         for (key, state) in &mut self.states {
-            changed |= state.poll_imports();
-            changed |= state.poll_open(key);
-            changed |= state.poll_send();
-            changed |= state.poll_disk(key, now);
+            let mut dirty = state.poll_imports();
+            dirty |= state.poll_open(key);
+            dirty |= state.poll_send();
+            dirty |= state.poll_disk(key, now);
+            if dirty {
+                changed.push(key.clone());
+            }
         }
         changed
     }
@@ -1537,6 +1540,8 @@ pub fn test_snapshot(key: &SessionKey) -> SessionSnapshot {
         extension_request_version: None,
         editor_text: None,
         revision: 1,
+        reading_window: None,
+        read_state: Default::default(),
         transcript: Default::default(),
         conversation: octarium_domain::ConversationSnapshot::from(
             &octarium_domain::ConversationState::default(),
@@ -1568,6 +1573,52 @@ mod tests {
             text: text.into(),
             images: vec![image(); count],
         }
+    }
+
+    #[test]
+    fn dropping_a_view_preserves_controller_draft_and_occurrences() {
+        let (key, mut state, _receiver) = local_state();
+        let file = PromptFile {
+            name: "same.txt".into(),
+            text: Arc::from("same bytes"),
+        };
+        state.bound = Some(DraftMode::Prompt);
+        state.drafts.prompt = "retained prompt".into();
+        state.drafts.steer = "retained steer".into();
+        state.drafts.follow_up = "retained follow-up".into();
+        state.drafts.prompt_files = vec![file.clone(), file.clone()];
+        state.attachments.hydrate(&state.drafts);
+        let mut composers = Composers::without_persistence();
+        composers.states.insert(key.clone(), state);
+        let snapshot = test_snapshot(&key);
+
+        let first = composers.view(&snapshot, None);
+        let occurrences: Vec<_> = first
+            .attachments
+            .iter()
+            .map(|attachment| attachment.occurrence)
+            .collect();
+        assert_eq!(occurrences.len(), 2);
+        assert_ne!(occurrences[0], occurrences[1]);
+        let first_text = first.text.clone();
+        let first_files = first.files.clone();
+        drop(first); // Dropping a projected view does not release controller custody.
+
+        let second = composers.view(&snapshot, None);
+        assert_eq!(second.text, first_text);
+        assert_eq!(second.files, first_files);
+        assert_eq!(
+            second
+                .attachments
+                .iter()
+                .map(|attachment| attachment.occurrence)
+                .collect::<Vec<_>>(),
+            occurrences,
+            "reprojecting a view reuses the existing attachment occurrences"
+        );
+        let retained = &composers.states[&key];
+        assert_eq!(retained.drafts.steer, "retained steer");
+        assert_eq!(retained.drafts.follow_up, "retained follow-up");
     }
     #[test]
     fn stop_clear_restores_lanes_in_order_without_caption_or_image_dedup() {

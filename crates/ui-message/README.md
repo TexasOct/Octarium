@@ -19,6 +19,8 @@ It has no session host, command dispatch or prompt authority.
 | Locale/state labels, bounded tool summaries and user skill text | [locale.rs](src/locale.rs), [tool_summary.rs](src/tool_summary.rs), [skill.rs](src/skill.rs) |
 | The one native row DTO and its projection, shared by parent and child readings | [rows.rs](src/rows.rs) |
 | Retained per-session parent projector (namespace per service/opening) | [transcripts.rs](src/transcripts.rs) |
+| Exact-parent older-page joining and bounded rollover proof | [transcripts/history.rs](src/transcripts/history.rs) |
+| Saved-history window admission, custody, viewport and reader continuity | [window.rs](src/window.rs) |
 | The one NSH message-row renderer (`RowStyle::Session` / `RowStyle::Child`) | [view.rs](src/view.rs) |
 | Single-owner activity disclosure, source revalidation and factual running clock | [view/header.rs](src/view/header.rs) |
 | Per-document Modern typography, headings, links and code/quote parts | [view/reading.rs](src/view/reading.rs) |
@@ -47,6 +49,35 @@ only mounts the rows; it owns the scroll, follow/pause and composer layout.
 reading. Mounted NSH views own focus, disclosure, measurement and scrolling;
 source correspondence does not move into those views.
 
+`window::MessageWindow` is the one retained saved-history window state machine:
+entries, display custody, observed proofs, reader continuity, viewport selection
+and older-page merges. The client supplies fetched pages, entry-count allowances
+and logging, and keeps request scheduling and cache policy; the crate decides
+whether a candidate may replace the displayed reading. Admission failures are
+typed and leave the displayed payload untouched. `window::MessageWindow` does no
+I/O and owns no transport cursor.
+
+Parent `Transcripts::project_message_window` is called by the client's
+message-window adapter. Its display identity is independent of native composer
+runtime/opening epochs; the legacy `project_paged_window` entry point retains its
+existing source semantics for other callers. Fetched records join by exact native
+parent IDs, not append-order adjacency. Its proof retains only IDs/parents for one
+current window and a bounded recent-boundary bridge. When newer cached pages roll out, verified
+older messages can remain with an explicit gap before the canonical recent
+suffix; no evicted payloads accumulate in the proof. Missing or exhausted native
+ancestry is not silently treated as a complete conversation. This detached
+display projection never replaces session authority. The client mounts it in
+the main keyed virtual list, not a separate saved-history surface. When recent
+boundary metadata is temporarily unprovable, only still-owned verified ancestors
+are retained; current canonical/live input is always projected. Source and stream
+revisions remain independent. `entry_ids` maps visible rows to exact native
+records for the client's bounded viewport owner; `release_history` clears the
+projector and allocates a fresh namespace for explicit far navigation. Neither
+entry point grants prompt or session authority. `reading_namespace` returns the
+projector's namespace for a window identity without projecting rows; the client
+publishes it with `SessionRow.reading_namespace`, so an empty reading and its first
+message share one identity.
+
 Parent and child retained owners use `rows::project_reusing`: it runs the complete
 reference `rows::project` and then shares equal old records by exact `RowId`,
 bottom-up. Full value equality includes typed tool facts, timestamps, source keys,
@@ -60,10 +91,17 @@ boundaries, but does not bound mounted rows, native views, text bytes or history
 Section text requests are owner-local and retained while displayed source and
 complete Markdown context remain equal. Labels, typed state and layout kind have
 separate reactive branches; they do not throw away unchanged lazy preparation.
-Source/context changes create new immutable requests. Arc-backed source passes
-directly into NSH `SharedString`; Source Copy joins/materializes exact raw text
-only after activation-time source revalidation. No process-global text cache or
-truncated source is introduced.
+Source/context changes create new immutable requests. When a section only appends
+to its cumulative Markdown source, the next request reuses native conversions of
+closed top-level blocks that were proven unchanged; the full Markdown AST and
+NSH document are still rebuilt each step, changed definitions and footnotes
+invalidate retention, and no global cache is introduced. That reuse is only the
+AST-to-`Block` conversion: NSH still receives owned `Block` clones. Sections
+with context still prepare a whole fragment and do not use streaming retention.
+Arc-backed source passes directly into NSH `SharedString`; Source Copy
+joins/materializes exact raw text only after activation-time source
+revalidation. No process-global text
+cache or truncated source is introduced.
 
 ## Production projection contract
 
@@ -77,6 +115,24 @@ client mailbox.
 - Source/display keys follow exact producer and source identities, sparse block
   slots, observation order and verified completion evidence. Equal text, labels
   or virtual-cell positions do not identify messages.
+- Canonical display coverage begins with unique exact producer, role, tool ID and
+  observation correspondence; text never chooses a producer. Given that one
+  correspondence, only typed blocks equal at the same sparse slot are hidden.
+  Unmatched or newer sparse blocks remain under their preview keys. A
+  ToolResult/BashExecution preview stays whole unless its complete ordered payload
+  is covered. Display suppression never releases execution custody.
+- A producer-less preview receives a tagged local display key
+  (`["observation", sequence, role, tool_call_id, tool_name]`) only when it has
+  an observation sequence. That key is local to this presentation and is not a
+  native/producer ID; it never comes from body text, array position or
+  `source_entry_id`, and it makes no global uniqueness or custody claim.
+  Switched non-empty visible drafts remain readable with their sparse block
+  keys as closed, non-streaming `Interrupted` evidence, while hidden drafts
+  never project. An unsequenced producer-less preview keeps the legacy fallback.
+  An ordinary live end may replace an anonymous preview only with a matching
+  local sequence/role/tool_call_id/tool_name `TimelineItem::Message`; this is
+  not a complete P1 handoff or cross-producer custody, and a closed anonymous
+  suspended preview is never matched by guess.
 - Hidden records are excluded before display projection. Unknown envelopes stay
   opaque. User skill wrappers preserve invocation/user words, not generated body.
 - Native reading rows exclude provider Raw records and Source metadata sections;

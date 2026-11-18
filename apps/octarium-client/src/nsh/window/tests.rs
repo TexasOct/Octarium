@@ -243,7 +243,7 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
                     "error={:?}; row={:?}; proposal={:?}; source={:?}",
                     model.error,
                     s.current().map(|r| (
-                        r.composer.status,
+                        r.composer.status.clone(),
                         r.composer.editable,
                         r.composer.sendable
                     )),

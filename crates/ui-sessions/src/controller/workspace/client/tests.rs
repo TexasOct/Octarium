@@ -365,6 +365,8 @@ impl CommandBackend {
         generation: Option<u64>,
     ) {
         let snapshot = octarium_api::snapshots::SessionSnapshot {
+            reading_window: None,
+            read_state: Default::default(),
             key: self.session(&summary.id.0),
             generation,
             input_capabilities: Some(octarium_api::snapshots::InputCapabilities::new(

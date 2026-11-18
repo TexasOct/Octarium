@@ -4,7 +4,8 @@
 //! [`SessionMailbox`] is the UI half: it implements [`SessionPort`] and only
 //! queues. [`SessionInbox`] is the worker half: each frame it applies the
 //! latest edit per draft slot, dispatches admitted intents against the current
-//! observation and projects every row's session views. Only nonblocking
+//! observation and projects only source- or locally-dirty session views,
+//! returning the exact rebuilt keys. Only nonblocking
 //! channels, atomics and short locks cross; no lock spans I/O or draft
 //! publication, and a stale intent is never retargeted into a new connection.
 //!
@@ -14,7 +15,7 @@
 //! and publishes the inbox's [`Watermarks`] with its model. App-level errors
 //! come back as [`Outcome::error`]; session feedback stays on the session.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -27,6 +28,7 @@ use octarium_api::{
 };
 use octarium_domain::{session::DraftMode, workspace::ProjectId};
 use octarium_sync::PoisonExt;
+use octarium_ui_message::navigation::NavigationIntent;
 use octarium_ui_subagents::view_model::InspectionIntent;
 
 use super::{
@@ -75,6 +77,30 @@ enum Command {
     DiscoverCommands(u64, DiscoveryIntent),
     Bound(u64, SessionKey, u64, u64),
     InspectChild(u64, InspectionIntent),
+    LoadOlder(u64, SessionKey),
+    NavigateMessages(u64, SessionKey, NavigationIntent),
+}
+
+impl Command {
+    /// The row whose controller views a command can change.
+    fn key(&self) -> &SessionKey {
+        match self {
+            Command::Focus(_, key) | Command::Restore(_, _, key) | Command::Bound(_, key, _, _) => {
+                key
+            }
+            Command::NewAgentSession(_, intent) => &intent.target.session,
+            Command::SessionSettings(_, intent) => &intent.target.session,
+            Command::RemoveAttachment(intent) => &intent.key,
+            Command::ImportAttachments(intent) => &intent.key,
+            Command::Send(_, intent) => &intent.key,
+            Command::Decide(_, intent) => &intent.target.session,
+            Command::StopWork(_, intent) => &intent.target.lease.session,
+            Command::ChangeQueueItem(_, intent) => &intent.target.lease.session,
+            Command::DiscoverCommands(_, intent) => &intent.target.session,
+            Command::InspectChild(_, intent) => &intent.scope.lease.session,
+            Command::LoadOlder(_, key) | Command::NavigateMessages(_, key, _) => key,
+        }
+    }
 }
 
 /// Processing watermarks of the composer's admitted submissions, published
@@ -94,6 +120,48 @@ pub struct Watermarks {
 /// One mailbox pair. The mailbox stays on the UI thread; the inbox moves to
 /// the worker.
 pub fn channel() -> (SessionMailbox, SessionInbox) {
+    let (mailbox, init) = channel_init();
+    (mailbox, init.into_inbox())
+}
+
+/// The worker half before materialization. Projection state is intentionally
+/// absent: construct it on the worker thread so the init value stays `Send`.
+pub struct SessionInboxInit {
+    edits: Arc<Mutex<Vec<Edit>>>,
+    applied: Arc<Mutex<Vec<EditAck>>>,
+    created: Arc<Mutex<Vec<CreatedSession>>>,
+    composing: Arc<AtomicBool>,
+    commands: Receiver<Command>,
+    restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
+}
+
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<SessionInboxInit>();
+};
+
+impl SessionInboxInit {
+    pub fn into_inbox(self) -> SessionInbox {
+        SessionInbox {
+            edits: self.edits,
+            applied: self.applied,
+            retained: Vec::new(),
+            created: self.created,
+            composing: self.composing,
+            commands: self.commands,
+            watermarks: Watermarks::default(),
+            dirty: HashSet::new(),
+            all_dirty: false,
+            restored: HashMap::new(),
+            restore_queued: self.restore_queued,
+            history: Default::default(),
+        }
+    }
+}
+
+/// Creates the UI half and an inert worker half. Use this when the inbox will
+/// be materialized on another thread.
+pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
     let edits = Arc::new(Mutex::new(Vec::new()));
     let applied = Arc::new(Mutex::new(Vec::new()));
     let created = Arc::new(Mutex::new(Vec::new()));
@@ -111,15 +179,12 @@ pub fn channel() -> (SessionMailbox, SessionInbox) {
             commands,
             restore_queued: restore_queued.clone(),
         },
-        SessionInbox {
+        SessionInboxInit {
             edits,
             applied,
-            retained: Vec::new(),
             created,
             composing,
             commands: received,
-            watermarks: Watermarks::default(),
-            restored: HashMap::new(),
             restore_queued,
         },
     )
@@ -167,6 +232,28 @@ impl SessionMailbox {
             .map_err(|_| "Session worker is busy; restoration deferred".to_owned())?;
         queued.insert(key, (request, service));
         Ok(())
+    }
+
+    /// Request the next older saved-history page for a retained session. The
+    /// first request opens the frozen tail; later requests continue its
+    /// service-issued cursor. Outcomes arrive through the published row.
+    /// Extend the selected session's saved-history prefix by one service page.
+    pub fn load_older(&self, request: u64, key: SessionKey) -> Result<(), String> {
+        self.commands
+            .try_send(Command::LoadOlder(request, key))
+            .map_err(|_| "History paging mailbox is full or closed; no page requested".into())
+    }
+
+    /// One namespaced viewport/follow/jump request for a published reading.
+    pub fn navigate_messages(
+        &self,
+        request: u64,
+        key: SessionKey,
+        intent: NavigationIntent,
+    ) -> Result<(), String> {
+        self.commands
+            .try_send(Command::NavigateMessages(request, key, intent))
+            .map_err(|_| "Message navigation mailbox is full or closed".into())
     }
 
     /// One exact child Inspect/Refresh; its original is retained by the
@@ -329,6 +416,11 @@ pub struct Projection<'a> {
     pub owner: Option<&'a SessionController>,
     pub snapshots: &'a HashMap<SessionKey, Arc<SessionSnapshot>>,
     pub project: &'a dyn Fn(&WorkspaceKey) -> Option<ProjectId>,
+    /// Source-published dirty keys; controller-local keys are accumulated by
+    /// the inbox and merged in `project`.
+    pub dirty: &'a HashSet<SessionKey>,
+    /// A connection/scope replacement invalidates every retained view.
+    pub all: bool,
 }
 
 /// One pass's effect on the App model.
@@ -346,6 +438,8 @@ impl Outcome {
 }
 
 /// The worker half.
+pub use super::history::PagingView;
+
 pub struct SessionInbox {
     edits: Arc<Mutex<Vec<Edit>>>,
     applied: Arc<Mutex<Vec<EditAck>>>,
@@ -354,10 +448,15 @@ pub struct SessionInbox {
     composing: Arc<AtomicBool>,
     commands: Receiver<Command>,
     watermarks: Watermarks,
+    /// Local edits, ACKs and receipts that changed a row's controller views
+    /// since the last projection. Source keys arrive through `Projection`.
+    dirty: HashSet<SessionKey>,
+    all_dirty: bool,
     // One automatic attempt per session per full service identity, including
     // failures. Normal explicit Focus remains the user's retry path.
     restored: HashMap<SessionKey, ServiceId>,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
+    history: super::history::HistoryPager,
 }
 
 impl SessionInbox {
@@ -378,6 +477,16 @@ impl SessionInbox {
 
     pub fn watermarks(&self) -> Watermarks {
         self.watermarks
+    }
+
+    /// Mark one row whose controller-owned view state changed locally.
+    pub fn mark_dirty(&mut self, key: SessionKey) {
+        self.dirty.insert(key);
+    }
+
+    /// Mark every row; used when a global tick cannot attribute a receipt.
+    pub fn mark_all_dirty(&mut self) {
+        self.all_dirty = true;
     }
 
     /// Apply the latest edit per draft slot. One latest value per slot, not
@@ -419,6 +528,7 @@ impl SessionInbox {
             match session.apply_edit(ack, edit.text.clone()) {
                 Ok(ack) => {
                     acks.push(ack);
+                    self.dirty.insert(edit.key.clone());
                     outcome.changed = true;
                 }
                 Err(error) => {
@@ -494,6 +604,8 @@ impl SessionInbox {
                 | Command::StopWork(request, _)
                 | Command::ChangeQueueItem(request, _)
                 | Command::InspectChild(request, _)
+                | Command::LoadOlder(request, _)
+                | Command::NavigateMessages(request, _, _)
                 | Command::DiscoverCommands(request, _)
                 | Command::Bound(request, _, _, _) => *request,
                 Command::RemoveAttachment(_) | Command::ImportAttachments(_) => {
@@ -516,6 +628,33 @@ impl SessionInbox {
             self.apply_into(session, &mut outcome);
             let snapshots = admission.snapshots;
             match command {
+                Command::LoadOlder(_, key) => {
+                    let Some(snapshot) = snapshots.get(&key) else {
+                        continue;
+                    };
+                    let service = backend.identity();
+                    let incarnation = snapshot.opening.as_ref().map(|opening| opening.incarnation);
+                    if let Err(error) = self.history.request(backend, &key, &service, incarnation) {
+                        outcome.fail(error.to_string());
+                    }
+                    self.dirty.insert(key);
+                }
+                Command::NavigateMessages(_, key, intent) => {
+                    let Some(snapshot) = snapshots.get(&key) else {
+                        continue;
+                    };
+                    let service = backend.identity();
+                    if self.history.view(&key).is_none() {
+                        let _ = self.history.project(&key, &service, snapshot);
+                    }
+                    match self.history.navigate(&key, intent) {
+                        Ok(true) => {
+                            self.dirty.insert(key);
+                        }
+                        Ok(false) => {}
+                        Err(error) => outcome.fail(error.to_string()),
+                    }
+                }
                 Command::Bound(_, key, binding, restoration) => {
                     session.acknowledge_binding(&key, binding, restoration)
                 }
@@ -671,59 +810,172 @@ impl SessionInbox {
         self.created
             .lock_or_recover()
             .extend(session.take_created());
+        if changed {
+            self.all_dirty = true;
+        }
         changed
     }
 
-    /// Project every observed row's session views.
-    pub fn project(
+    /// Poll completed history queries so an asynchronous page can wake the frame
+    /// loop even when no snapshot changed.
+    pub fn poll_history(&mut self) -> bool {
+        let keys = self.history.pending();
+        let mut changed = false;
+        for key in keys {
+            if self.history.poll(&key) {
+                self.dirty.insert(key);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Apply the presentation locale to saved-history projections.
+    pub fn set_history_locale(
+        &mut self,
+        locale: octarium_domain::settings::locale::SupportedLocale,
+    ) -> bool {
+        self.history.set_locale(locale)
+    }
+
+    /// Verified ancestry join for the row's paged prefix.
+    pub fn history_join(
         &self,
+        key: &SessionKey,
+    ) -> Option<octarium_ui_message::transcripts::HistoryJoin> {
+        self.history.join(key)
+    }
+
+    /// Paging status for one row, used to publish the service cursor state.
+    pub fn history_paging(&self, key: &SessionKey) -> Option<super::history::PagingView> {
+        self.history.view(key)
+    }
+
+    /// Published navigation anchor/follow state for one reading.
+    pub fn history_navigation(
+        &self,
+        key: &SessionKey,
+    ) -> Option<octarium_ui_message::navigation::NavigationView> {
+        self.history.navigation(key)
+    }
+
+    /// Project source- or locally-dirty rows' session views and return the
+    /// exact rebuilt keys. Unchanged rows are neither rebuilt nor cloned.
+    pub fn project(
+        &mut self,
         session: &SessionHandle,
         rows: &mut [SessionRow],
         projection: Projection<'_>,
-    ) {
+    ) -> Vec<SessionKey> {
         let Projection {
             request,
             service,
             owner,
             snapshots,
             project,
+            dirty,
+            all,
         } = projection;
-        for row in rows {
+        let all = all || self.all_dirty;
+        for key in self.history.pending() {
+            if self.history.poll(&key) {
+                self.dirty.insert(key);
+            }
+        }
+        let mut rebuilt = Vec::new();
+        for row in rows.iter_mut() {
+            if !all && !dirty.contains(&row.key) && !self.dirty.contains(&row.key) {
+                continue;
+            }
+            rebuilt.push(row.key.clone());
             let Some(snapshot) = snapshots.get(&row.key) else {
-                row.composer.sendable = false;
-                row.queue.target = None;
-                for card in &mut row.queue.cards {
-                    card.mutable = false;
-                    card.resume = false;
-                    card.priority = false;
+                if row.composer.sendable {
+                    row.composer.sendable = false;
+                }
+                if row.queue.target.is_some() {
+                    row.queue.target = None;
+                }
+                if row
+                    .queue
+                    .cards
+                    .iter()
+                    .any(|card| card.mutable || card.resume || card.priority)
+                {
+                    for card in &mut row.queue.cards {
+                        card.mutable = false;
+                        card.resume = false;
+                        card.priority = false;
+                    }
                 }
                 continue;
             };
             let project_id = project(&snapshot.key.workspace);
-            row.subagents.inspection = session.inspection_view(request, service, snapshot);
-            row.composer = session.composer_view(snapshot, service);
-            row.queue = session.queue_view(snapshot, service);
-            row.session_settings =
-                session.settings_view(snapshot, service, request, project_id.as_ref());
-            row.agent = session.agent_view(snapshot, service, request, project_id.as_ref());
-            row.completion = session.completion_view(snapshot, service, request);
+            let inspection = session.inspection_view(request, service, snapshot);
+            if row.subagents.inspection != inspection {
+                row.subagents.inspection = inspection;
+            }
+            let composer = session.composer_view(snapshot, service);
+            if row.composer != composer {
+                row.composer = composer;
+            }
+            let queue = session.queue_view(snapshot, service);
+            if row.queue != queue {
+                row.queue = queue;
+            }
+            let settings = session.settings_view(snapshot, service, request, project_id.as_ref());
+            if row.session_settings != settings {
+                row.session_settings = settings;
+            }
+            let agent = session.agent_view(snapshot, service, request, project_id.as_ref());
+            if row.agent != agent {
+                row.agent = agent;
+            }
+            let completion = session.completion_view(snapshot, service, request);
+            if row.completion != completion {
+                row.completion = completion;
+            }
             if service.is_some() {
-                row.stop = session.stop_view(snapshot, service);
-            } else {
+                let stop = session.stop_view(snapshot, service);
+                if row.stop != stop {
+                    row.stop = stop;
+                }
+            } else if row.stop.enabled {
                 row.stop.enabled = false;
             }
-            row.recovery_status = session.recovery_status(&row.key);
+            let recovery_status = session.recovery_status(&row.key);
+            if row.recovery_status != recovery_status {
+                row.recovery_status = recovery_status;
+            }
+            if let (Some(service), Some(snapshot)) = (service, snapshots.get(&row.key))
+                && let Some((transcript, namespace)) =
+                    self.history.project(&row.key, service, snapshot)
+            {
+                row.transcript = transcript;
+                row.reading_namespace = namespace;
+            }
             if service.is_some() {
-                row.permissions = owner
+                let permissions = owner
                     .map(|owner| owner.permission_view(&row.key))
                     .unwrap_or_default();
+                if row.permissions != permissions {
+                    row.permissions = permissions;
+                }
             }
         }
+        let live = rows
+            .iter()
+            .map(|row| row.key.clone())
+            .collect::<HashSet<_>>();
+        self.history.retain(&live);
+        self.dirty.clear();
+        self.all_dirty = false;
+        rebuilt
     }
 
     /// Record a received click's processing watermark before dispatch, so a
     /// refusal after navigation or EOF still releases its admission latch.
     fn observe(&mut self, session: &mut SessionHandle, command: &Command) {
+        self.dirty.insert(command.key().clone());
         match command {
             Command::SessionSettings(_, intent) => {
                 self.watermarks.settings = self.watermarks.settings.max(intent.submission);

@@ -2,7 +2,7 @@
 //! RequestQueue completion path, without starting a connection/daemon or PTY.
 use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root, prelude::*};
 use octarium_api::{Backend, BackendError, Command, CommandResult, ErrorCode};
-use octarium_ui_sessions::row::SessionRow;
+use octarium_ui_sessions::row::{RowRecord, SessionRow};
 
 use crate::nsh::{
     runtime::closing::tests::{Harness, Transport, finish, key, prepared},
@@ -42,7 +42,8 @@ fn run(test: impl FnOnce() + 'static) {
 fn row(name: &str) -> SessionRow {
     let mut key = key();
     key.session = octarium_domain::SessionId::new(name);
-    SessionRow {
+    SessionRow::from_record(RowRecord {
+        reading_namespace: 0,
         key,
         title: name.into(),
         state: octarium_domain::RuntimeState::Dormant,
@@ -61,7 +62,7 @@ fn row(name: &str) -> SessionRow {
         permissions: Vec::new(),
         permission_timeout: None,
         history_error: None,
-    }
+    })
 }
 use std::sync::Arc;
 fn setup(transport: &Arc<Transport>) -> (ViewState, Harness) {
@@ -75,7 +76,7 @@ fn setup(transport: &Arc<Transport>) -> (ViewState, Harness) {
     });
     let leaf = state.for_leaf(0);
     for name in ["a", "b"] {
-        leaf.select_session(row(name).key);
+        leaf.select_session(row(name).key.clone());
     }
     (state, harness)
 }
@@ -88,7 +89,7 @@ fn revision_ten(state: &ViewState) {
         }
     });
     for name in ["a", "b"] {
-        state.for_leaf(0).select_session(row(name).key);
+        state.for_leaf(0).select_session(row(name).key.clone());
     }
     assert!(state.placements.with_untracked(|p| {
         p.resources
@@ -128,7 +129,7 @@ fn revision_drift_individual_success_removes_original_tab_and_placement() {
         let (state, mut harness) = setup(&transport);
         revision_ten(&state);
         let pane = Pane::new(&state.for_leaf(0));
-        let closed = row("b").key;
+        let closed = row("b").key.clone();
         pane.close(&PaneItem::Session(closed.clone()));
         let id = state.closes.get().requests[0].id;
         let capture = pane.confirm_close(id).unwrap();
@@ -157,7 +158,7 @@ fn revision_drift_individual_success_removes_original_tab_and_placement() {
                     matches!(&r.identity, ResourceIdentity::Session { key, .. } if key == &closed)
                 }))
         );
-        assert_eq!(state.for_leaf(0).selected.get(), Some(row("a").key));
+        assert_eq!(state.for_leaf(0).selected.get(), Some(row("a").key.clone()));
         assert!(state.closes.get().requests.is_empty());
         assert_eq!(transport.commands.lock().unwrap().len(), 2);
     });
@@ -295,7 +296,7 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
         let transport = Transport::new(1);
         let (state, mut harness) = setup(&transport);
         let pane = Pane::new(&state.for_leaf(0));
-        pane.close(&PaneItem::Session(row("b").key));
+        pane.close(&PaneItem::Session(row("b").key.clone()));
         let id = state.closes.get().requests[0].id;
         pane.confirm_close(id).unwrap();
         harness.pump();
@@ -306,7 +307,7 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
             m.selected = Some(other.clone());
             m.sessions.clear();
         });
-        prepared(&transport, row("b").key);
+        prepared(&transport, row("b").key.clone());
         harness.pump();
         finish(&transport, Ok(CommandResult::Applied { revision: 0 }));
         harness.pump();
@@ -323,7 +324,7 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
             !pane
                 .items()
                 .get()
-                .contains(&PaneItem::Session(row("b").key))
+                .contains(&PaneItem::Session(row("b").key.clone()))
         );
         assert_eq!(transport.commands.lock().unwrap().len(), 2);
     });
@@ -428,13 +429,13 @@ fn expired_admission(commit: bool) {
         let transport = Transport::new(1);
         let (state, mut harness) = setup(&transport);
         let pane = Pane::new(&state.for_leaf(0));
-        let item = PaneItem::Session(row("b").key);
+        let item = PaneItem::Session(row("b").key.clone());
         pane.close(&item);
         let id = state.closes.get().requests[0].id;
         pane.confirm_close(id).unwrap();
         harness.pump();
         if commit {
-            prepared(&transport, row("b").key);
+            prepared(&transport, row("b").key.clone());
             harness.pump();
         }
         // Same API and typed error used by actual service preparation_admission:
@@ -508,7 +509,7 @@ fn actual_unknown_keeps_window_capture_original_operation_and_blocks_second_subm
         let request = state.closes.get().requests[0].clone();
         let capture = pane.confirm_close(request.id).unwrap();
         harness.pump();
-        prepared(&transport, row("b").key);
+        prepared(&transport, row("b").key.clone());
         harness.pump();
         finish(
             &transport,

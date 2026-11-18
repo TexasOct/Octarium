@@ -9,6 +9,20 @@ executable. GPUI-specific rendering is replaced by NSH equivalents, while the
 production behavior owners are retained; this is not yet a claim of complete
 feature parity or native acceptance.
 
+## Inactive Sessions-list surface (2026-11-17)
+
+The additional `ui/conversations.rs` Sessions navigator is intentionally not
+compiled or mounted: its module declaration is commented out in `ui.rs`. Its
+column, sidebar entry, list projection and message-preview extraction are
+disconnected. Compact navigation goes directly between the workspace drawer
+and the existing Dock/session surface, preserving retained bodies and IME pins.
+This does not disable message reading, tab activity, drafts or host management.
+The current [session-message plan](../../../../docs/plans/11-17-session-message-window/README.md)
+only covers message streams. List summaries, Index/Focus subscriptions and
+automatic read-cursor UI wiring have been removed from that plan, not scheduled
+as paused follow-up work. The retained source is not an instruction to re-enable
+the surface.
+
 ## How to use this page
 
 Use this README for current composition, owner routes and implementation limits;
@@ -83,7 +97,10 @@ this host; `diagnostics/scroll_memory/host.rs` selects startup and safety-shutdo
 Normal completion uses owner-bound NSH desktop quit for either host. Measurements
 are labelled by host and are not interchangeable. See the
 [generic scroll design](../../../../docs/plans/11-14-scroll-memory/generalization.md).
-No transcript virtualization or terminal GPU rewrite is included.
+The parent transcript now uses a keyed `Parent` virtual list inside its existing
+scroll; recycled positions rebind under complete RowId. Native selection,
+accessibility and prepend acceptance remain separate from the headless probe.
+No terminal GPU rewrite is included.
 
 ## Modern Waves 3–5 composition
 
@@ -466,7 +483,7 @@ close and restore are not mounted; see the
 | `ui/app.rs` (`SettingsPanel::new`) | Starts `octarium_ui_settings::preferences::Preferences` with the store opener and fans its effective locale/font projection out; selection, custody, scheduling and the page are in `ui-settings` |
 | `../preferences.rs` | App-owned worker-only preference/store bootstrap and document decoding; `open_profile_preferences` is the Settings opener. Typed IPC methods own remote registry, file identity and migration envelope adaptation |
 | `ui/app.rs::git`, `../ipc/git/service.rs` | Mounts the `ui-files` Git pane (both composition pins block reads) over the `GitReader` the connection attaches with `RemoteGit` as its `GitService`; no Git mutations |
-| `runtime/projection.rs` (`Transcripts`) | Calls `octarium_ui_message::transcripts` per observed session; no local projection or matching |
+| `runtime/history.rs`, `runtime/history/navigation.rs`, `runtime/projection.rs` | Publishes the ui-sessions `HistoryPager` status/join/navigation into the NSH model; saved-history pages, viewport anchors, Follow and JumpLatest are owned by `SessionInbox`/`HistoryPager`, and rows publish through `octarium_ui_message::transcripts` |
 | `ui/app.rs::subagents` | Mounts the `octarium-ui-subagents` pane and routes Inspect through `Connection::inspect_child`; the worker hands it to `SessionHandle::inspect_child`. Original request custody is in `ui-sessions`. No steering or runtime authority |
 | `ui/app.rs::{files, editor}`, `../ipc/files/` | Mount the `ui-files` tree and editor panes: the App owns file opening (composition guard, editor lookup, Editor page) and the selected workspace's editor; the connection starts `FileBrowser`/`Editor` over the IPC seams |
 | `model.rs` | App-level immutable model composing `ui-sessions::row::SessionRow` and the `ui-files` Files/Git views; implements `ComposerModel` and `FilesModel`; not another business-state store |
@@ -499,7 +516,15 @@ column, preview theme choices and selected checkmarks, with narrower padding and
 preview height on small windows. It uses the original neutral `ui-settings::SettingsState`
 and domain preferences. The original `ClientPreferenceStore` and coordinator load,
 validate and atomically patch `client-state-v4.json` on background workers;
-`preferences.rs` owns the missing-only import bootstrap and document codec;
+`preferences.rs` first reads a bounded, read-only local global-preference
+projection without RPC. `Preferences::start_with_local` keeps its online opener
+blocked while Settings applies appearance, preset, locale, fonts, syntax and
+materials. The shell releases that opener and the runtime connection gate only
+after the following answer commit; queued reconnects cannot race local startup.
+Local projection does not authorize scoped navigation/layout or writes: those
+still require validated online hydration. Missing local data uses memory defaults;
+invalid bytes surface an error and remain untouched. `preferences.rs` also owns
+the missing-only import bootstrap and document codec;
 `ipc/control/import.rs` validates the remote schema, backend, format and size before
 returning opaque document bytes. Corrupt or
 foreign documents do not authorize replacing data with defaults. Early explicit
@@ -571,11 +596,25 @@ preview or framework defaults. `octarium-ui-theme` owns the single shared `desig
 token table and the NSH adapter; its NSH dependencies are unconditional, and
 `design::weight` uses NSH `FontWeight`. `octarium_ui_theme::style` maps
 opaque RGB fallback roles, background-only material fills and shared metrics into
-NSH and standard controls. `ui/shell/material.rs` installs a real macOS BehindWindow
-`NSVisualEffectView`, not a simulated wallpaper or a whole-subtree opacity.
-The shell tint is 0.72; pane fills are 0.94 light / 0.92 dark. Text, input and
-controls remain opaque. Reduce Transparency switches the native backing to solid
-live; there is no material preference UI or preference persistence in this slice.
+NSH and standard controls. `ui/shell/material.rs` uses NSH's window backdrop
+attributes to install one macOS BehindWindow material beneath the entire shell,
+not a simulated wallpaper or a whole-subtree opacity. Appearance settings expose a
+Transparent shell switch and a live 0–100% tint-coverage slider (default 72%). Each
+drag change repaints the exterior background immediately, before release; native
+blur radius remains platform-owned. Workspace cards, text, input and controls
+remain opaque. Full screen uses the
+solid Shell role instead of depending on the background of a separate Space;
+leaving full screen restores material when accessibility permits it. The background
+is pinned to every root edge, including safe-area margins, while foreground layout
+keeps its safe-area padding. Reduce Transparency is sampled on AppKit's main thread
+every 500 ms by an owner-scoped task, with a solid fallback before the first result
+or on read failure. NSH owns clearing/restoring native window and host backgrounds.
+The same policy applies to both macOS hosts. The settings panel owns the requested
+material preferences; the existing client preference writer persists them as an
+independent patch and coalesces drag updates. Turning the switch off, entering
+full screen or enabling Reduce Transparency uses solid Shell without erasing the
+selected intensity. Reset this page restores enabled/72%; foreground entities stay
+mounted during changes.
 Unmigrated GPUI modules are not a compatibility promise or an alternative runnable
 application. Their behavior must be transferred before those modules are retired.
 
@@ -780,11 +819,35 @@ IME/accessibility/geometry acceptance remain separate gates.
 
 ## Structured transcript boundary
 
-The worker feeds assembled snapshots to the original production
-`octarium_ui_message::Presentation::update_read(TranscriptRead::from_snapshot(...))`
-and transports immutable rows to NSH. The previous native matching algorithm
+Saved-history paging is owned by `octarium_ui_sessions::controller::history`:
+`HistoryPager` holds each session's opaque `next_older`, bounded prefix and
+in-flight page query, and `SessionMailbox::load_older` is the only UI entry
+point. `SessionInbox::project` joins that prefix to the live snapshot through
+`octarium_ui_message::Transcripts` and publishes immutable rows as
+`SessionRow.transcript`; NSH reads those rows instead of issuing history reads
+through `runtime/history.rs`.
+The worker-owned `runtime/history.rs::SessionMessageManager` now owns only the
+live-window logical navigation state (viewport, follow, JumpLatest and
+navigation anchors) and locale. The retained live window (entries, custody,
+pins, observed proofs, reader continuity, viewport) lives in
+`octarium_ui_message::window::MessageWindow`; it no longer accepts transport
+pages. Failed pages, reader expiry and an unconfirmed reconnect cannot erase
+already published rows.
+`runtime/history/navigation.rs` separates viewport/follow/JumpLatest intents from
+native input custody. Visible native records plus a finite neighbourhood survive
+recent-suffix changes; far JumpLatest fences old pages, releases that historical
+window and follows the current observed tail. Stream revision is observed
+independently, so a retained prefix cannot freeze live tokens. SEND runtime/opening epochs fence
+operations, not display ownership. Failed reads, transport cache expiry and an
+unconfirmed reconnect cannot erase admitted messages. Reading subtrees retain
+logical session identity while native composers retain their complete host IDs. The previous native matching algorithm
 has been removed. The native surface does not append deltas or reconstruct
-message authority.
+message authority. Older pages join this same reading through exact native parent
+IDs; append-order siblings never become the active branch. There is no separate
+“saved history” entry or panel. Only explicit older-message demand submits reads;
+metadata and daemon updates remain independent of focus. See
+[windowed history](../../../../docs/plans/11-14-scroll-memory/windowed-history.md)
+for cache bounds, rollover gaps and remaining acceptance limits.
 Visible messages retain role, individual text/thinking/tool-input sections, tool
 result metadata and actual sparse block slots. Notifications, diagnostics,
 markers, compaction and work durations have explicit row kinds. Hidden messages
@@ -796,8 +859,11 @@ hashes, display labels or virtual-cell positions. Matching recorded stream epoch
 and slot identities permit a verified preview-to-committed handoff, including
 anonymous producers; equal text alone does not. Conflicting known identities and
 ambiguous occurrences do not inherit another row's ID. Assembled previews use
-observation sequence to merge with canonical source order. A full service or
-opening-incarnation change resets that retained presentation scope.
+observation sequence to merge with canonical source order. Service or confirmed
+native-source replacement resets the managed display scope; SEND's opening epoch
+only fences operations. JumpLatest explicitly creates a fresh display namespace. The namespace is
+published with every row from the first observation (`SessionRow.reading_namespace`),
+so an empty reading that receives its first message keeps its mounted subtree.
 
 The original projection supplies exact tool pairing, source/handoff identity,
 Thinking/execution classification and reported outcome/timing. User messages

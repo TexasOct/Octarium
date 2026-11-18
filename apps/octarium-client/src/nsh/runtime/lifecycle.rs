@@ -23,13 +23,13 @@ impl Connection {
         let worker_terminals = terminals.clone();
         let actions = Arc::new(Mutex::new(None));
         let pending = actions.clone();
-        let latest = Arc::new(Mutex::new(None));
+        let latest = Arc::new(Mutex::new(Latest::default()));
         let request = Arc::new(AtomicU64::new(1));
         let stop = Arc::new(AtomicBool::new(false));
         let mailbox = latest.clone();
         let current = request.clone();
         let stopping = stop.clone();
-        let (sessions, inbox) = mailbox::channel();
+        let (sessions, inbox) = mailbox::channel_init();
         let locale = Arc::new(Mutex::new(SupportedLocale::default()));
         let worker_locale = locale.clone();
         let editors = Arc::new(Mutex::new(HashMap::new()));
@@ -54,6 +54,7 @@ impl Connection {
         thread::Builder::new()
             .name("octarium-nsh-client".into())
             .spawn(move || {
+                let inbox = inbox.into_inbox();
                 // Even explicit reconnect/project intents wait for the App to
                 // apply all local settings. Teardown never opens a connection.
                 while !local_ready.load(Ordering::Acquire) {
@@ -87,13 +88,13 @@ impl Connection {
                     draft_factory: Some(draft_factory),
                     snapshots: HashMap::new(),
                     retired_sessions: Vec::new(),
-                    transcripts: Transcripts::default(),
                     locale: worker_locale,
                     locale_applied: SupportedLocale::default(),
                     files: None,
                     git,
                     files_incarnation: 0,
                     files_admission_error: None,
+                    projected_rows: 0,
                 }
                 .run();
             })?;
@@ -142,11 +143,15 @@ impl Drop for Connection {
 }
 
 impl Worker {
-    pub(super) fn publish(&self) {
+    pub(super) fn publish(&mut self) {
         if !self.stop.load(Ordering::Acquire)
             && self.request.load(Ordering::Acquire) == self.model.request
         {
-            *self.latest.lock_or_recover() = Some(self.model.clone());
+            let dirty = std::mem::take(&mut self.model.sessions_dirty);
+            let reset = std::mem::take(&mut self.model.sessions_reset);
+            self.latest
+                .lock_or_recover()
+                .publish(self.model.clone(), dirty, reset);
         }
     }
 
@@ -164,6 +169,9 @@ impl Worker {
         for row in &mut self.model.sessions {
             row.withdraw();
         }
+        // Withdrawal changes every retained row and is a full replacement of
+        // the observable session scope.
+        self.model.sessions_reset = true;
         self.model.status = Status::ObservationUnavailable;
         // Expose the failure before potentially blocking workspace-release cleanup.
         self.publish();
@@ -251,15 +259,25 @@ impl Worker {
                     }
                 }
                 for snapshot in self.snapshots.values() {
-                    changed |= self
+                    if self
                         .session
-                        .fence_context(snapshot, self.model.service.as_ref());
+                        .fence_context(snapshot, self.model.service.as_ref())
+                    {
+                        changed = true;
+                        self.inbox.mark_dirty(snapshot.key.clone());
+                    }
                 }
-                self.session.reconcile_discovery(
+                let discovery_changed = self.session.reconcile_discovery(
                     self.model.request,
                     self.model.service.as_ref(),
                     &self.snapshots,
                 );
+                if !discovery_changed.is_empty() {
+                    changed = true;
+                }
+                for key in discovery_changed {
+                    self.inbox.mark_dirty(key);
+                }
                 changed |= self.add_projects();
                 changed |= self.create_sessions();
                 changed |= self.commands();
@@ -275,19 +293,34 @@ impl Worker {
             changed |= self.apply_edits();
             let pinned = self.inbox.pinned();
             for snapshot in self.snapshots.values() {
-                changed |= self
+                if self
                     .session
-                    .reconcile(snapshot, self.model.service.as_ref(), pinned);
+                    .reconcile(snapshot, self.model.service.as_ref(), pinned)
+                {
+                    changed = true;
+                    self.inbox.mark_dirty(snapshot.key.clone());
+                }
             }
-            changed |= self.session.poll_inspections(
+            if self.session.poll_inspections(
                 self.model.request,
                 self.model.service.as_ref(),
                 &self.snapshots,
-            );
-            changed |= self.session.poll_discovery();
+            ) {
+                changed = true;
+                self.inbox.mark_all_dirty();
+            }
+            if self.session.poll_discovery() {
+                changed = true;
+                self.inbox.mark_all_dirty();
+            }
             changed |= self.inbox.deliver_created(&mut self.session);
-            changed |= self.session.poll_queue(&self.snapshots, pinned, stopping);
+            if self.session.poll_queue(&self.snapshots, pinned, stopping) {
+                changed = true;
+                self.inbox.mark_all_dirty();
+            }
             changed |= self.apply_locale();
+            changed |= self.inbox.poll_history();
+            changed |= self.project_history();
             if changed {
                 self.project_sessions();
                 self.publish();

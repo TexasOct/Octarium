@@ -79,6 +79,14 @@ pub(crate) struct Model {
     pub(crate) files_composing: bool,
     pub(crate) git: GitView,
     pub(crate) sessions: Vec<SessionRow>,
+    /// Native session facts changed since the last publication. Only these
+    /// rows rebuild their row and tab views; unchanged rows share their Arc.
+    pub(crate) sessions_dirty: Vec<octarium_api::SessionKey>,
+    /// The whole session scope was replaced (service or workspace), so every
+    /// retained row and tab is stale regardless of its revision.
+    pub(crate) sessions_reset: bool,
+    pub(crate) history:
+        std::collections::HashMap<octarium_api::SessionKey, super::runtime::history::HistoryView>,
     pub(crate) session_tabs:
         std::collections::HashMap<octarium_api::SessionKey, super::tab_activity::NativeTab>,
     /// The App submission whose CreateSession request is still open.
@@ -108,6 +116,9 @@ impl Model {
             files_composing: false,
             git: Default::default(),
             sessions: Vec::new(),
+            sessions_dirty: Vec::new(),
+            sessions_reset: false,
+            history: Default::default(),
             session_tabs: Default::default(),
             creating: None,
             created: None,

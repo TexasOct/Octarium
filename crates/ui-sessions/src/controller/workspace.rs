@@ -16,6 +16,7 @@ use client::{ClientObservation, WorkspaceClient};
 
 #[derive(Default)]
 pub(super) struct WorkspaceState {
+    permission_projection: Option<(bool, bool, bool, bool, bool)>,
     pub(super) snapshot: Option<BackendSnapshot>,
     // Only a full bootstrap can prove absent-session membership. An event
     // aggregate does not manufacture a newer full-snapshot absence proof.
@@ -301,7 +302,6 @@ impl SessionController {
 
     /// Poll observation, then owned draft and permission originals.
     pub fn poll(&mut self) -> DrainResult {
-        let was_ready = self.workspace_state.permission_ready;
         // Terminal item operations request fresh authority, never a business retry.
         if self
             .custody
@@ -312,15 +312,44 @@ impl SessionController {
             self.client.refresh_observations();
         }
         let mut result = self.drain_observations();
-        result.needs_frame |= self.poll_draft_receipts();
-        result.needs_frame |= self.permission_decisions.tick();
+        result.dirty_sessions = self.poll_draft_changes();
+        result.needs_frame |= !result.dirty_sessions.is_empty();
+        result
+            .dirty_sessions
+            .extend(self.permission_decisions.tick());
         // Removal may already be canonical before this original becomes terminal.
         // Record only valid current authority, then reclaim from retained proofs.
         self.record_permission_removals();
-        result.needs_frame |= self.permission_decisions.reclaim_removed();
+        result
+            .dirty_sessions
+            .extend(self.permission_decisions.reclaim_removed());
         self.workspace_state.permission_ready =
             self.client.permission_consumer.is_some() && !self.client.closed;
-        result.needs_frame |= was_ready != self.workspace_state.permission_ready;
+        let permission_projection = (
+            self.client.closed,
+            self.client.resync,
+            self.client.subscription.is_some(),
+            self.client.permission_consumer.is_some(),
+            self.client.permission_request.is_some(),
+        );
+        if self
+            .workspace_state
+            .permission_projection
+            .replace(permission_projection)
+            != Some(permission_projection)
+            && let Some(snapshot) = &self.workspace_state.snapshot
+        {
+            result.dirty_sessions.extend(
+                snapshot
+                    .sessions
+                    .iter()
+                    .filter(|session| !session.permissions.is_empty())
+                    .map(|session| session.key.clone()),
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        result.dirty_sessions.retain(|key| seen.insert(key.clone()));
+        result.needs_frame |= !result.dirty_sessions.is_empty();
         result
     }
 
@@ -352,6 +381,7 @@ impl SessionController {
             processed,
             deferred,
             needs_frame: changed || deferred > 0,
+            dirty_sessions: Vec::new(),
         }
     }
 

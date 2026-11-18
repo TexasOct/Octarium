@@ -143,9 +143,9 @@ impl SessionHandle {
         connection: u64,
         service: Option<&ServiceId>,
         snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
-    ) {
-        let _ =
-            self.with_actions(|owner| owner.discoveries.reconcile(connection, service, snapshots));
+    ) -> Vec<SessionKey> {
+        self.with_actions(|owner| owner.discoveries.reconcile(connection, service, snapshots))
+            .unwrap_or_default()
     }
 
     pub fn poll_discovery(&mut self) -> bool {

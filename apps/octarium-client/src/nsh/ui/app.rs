@@ -307,6 +307,8 @@ pub fn App() -> impl IntoElement {
                             settings_open,
                             copy,
                         ))
+                        // Sessions list intentionally unmounted: no column or
+                        // list-data projection is part of the message window.
                         .child(
                             workspace_area(&panel_state, &panel_layout, settings_open).child({
                                 let syntax = syntax.clone();
@@ -538,13 +540,19 @@ fn workspace_tiles(
     let host_state = state.clone();
     let host_layout = layout.clone();
     let retained = state.clone();
-    root = root.child(crate::nsh::ui::hosts::session::retained(
+    root = root.child(crate::nsh::ui::hosts::session::readings(
         retained,
-        move |host| {
+        move |hosts| {
             let placement_state = host_state.clone();
-            let id = host.id.clone();
+            let leaf = computed(move || {
+                hosts.with(|hosts| {
+                    hosts
+                        .iter()
+                        .find_map(|host| placement_state.host_leaf(&host.id))
+                })
+            });
             let rect = computed(move || {
-                let leaf = placement_state.host_leaf(&id)?;
+                let leaf = leaf.get()?;
                 projection.with(|p| {
                     p.leaves
                         .iter()
@@ -553,38 +561,37 @@ fn workspace_tiles(
                 })
             });
             let reading_state = host_state.clone();
-            let reading_host = host.clone();
             let reading_visible = computed(move || {
-                let Some(leaf) = reading_state.host_leaf(&reading_host.id) else {
+                let Some(leaf) = leaf.get() else {
                     return false;
                 };
                 let owner = reading_state.for_leaf(leaf.0);
                 rect.get().is_some()
                     && owner.session_surface.get()
-                    && owner
-                        .selected_host()
-                        .is_some_and(|h| h.id == reading_host.id)
+                    && owner.selected_host().is_some_and(|selected| {
+                        hosts.with(|hosts| hosts.iter().any(|host| host.id == selected.id))
+                    })
             });
-            let visibility_state = host_state.clone();
-            let visibility_host = host.clone();
             let visible = computed(move || {
-                let Some(leaf) = visibility_state.host_leaf(&visibility_host.id) else {
-                    return false;
-                };
-                let state = visibility_state.for_leaf(leaf.0);
                 rect.get().is_some()
-                    && (visibility_host.composer.composing().get()
-                        || state.session_surface.get()
-                            && state
-                                .selected_host()
-                                .is_some_and(|h| h.id == visibility_host.id))
+                    && (reading_visible.get()
+                        || hosts
+                            .with(|hosts| hosts.iter().any(|host| host.composer.composing().get())))
             });
             let mut layout = host_layout.clone();
             layout.conversation_visible = visible;
             let focus = element_ref();
             let focus_state = host_state.clone();
-            let focus_host = host.clone();
-            focus.on_focus_in(move || focus_state.focus_host(&focus_host));
+            focus.on_focus_in(move || {
+                if let Some(host) = hosts.with_untracked(|hosts| {
+                    hosts
+                        .iter()
+                        .find(|host| focus_state.can_focus_host(host))
+                        .cloned()
+                }) {
+                    focus_state.focus_host(&host);
+                }
+            });
             let clip_state = host_state.clone();
             view()
                 .element_ref(&focus)
@@ -604,11 +611,12 @@ fn workspace_tiles(
                     focus,
                     || 0.0,
                     move || {
-                        conversation(
+                        crate::nsh::ui::conversation::conversation_reading(
                             clip_state.clone(),
                             layout.clone(),
                             reading_visible,
-                            Some(host.clone()),
+                            hosts,
+                            true,
                             ui_family,
                             copy,
                         )

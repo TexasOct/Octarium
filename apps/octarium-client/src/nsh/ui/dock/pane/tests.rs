@@ -3,7 +3,7 @@ use std::sync::Arc;
 use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_api::{BackendId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
-use octarium_ui_sessions::row::SessionRow;
+use octarium_ui_sessions::row::{RowRecord, SessionRow};
 
 use crate::nsh::ui::dock::{
     pane::*,
@@ -60,7 +60,8 @@ fn workspace(name: &str) -> WorkspaceKey {
     }
 }
 fn row(workspace: &WorkspaceKey, name: &str) -> SessionRow {
-    SessionRow {
+    SessionRow::from_record(RowRecord {
+        reading_namespace: 0,
         key: SessionKey {
             workspace: workspace.clone(),
             session: SessionId::new(name),
@@ -82,7 +83,7 @@ fn row(workspace: &WorkspaceKey, name: &str) -> SessionRow {
         permissions: Vec::new(),
         permission_timeout: None,
         history_error: None,
-    }
+    })
 }
 fn run(test: impl FnOnce()) {
     let runtime = Runtime::default();
@@ -128,7 +129,7 @@ fn session_tabs_are_leaf_local_and_default_close_requires_confirmation() {
         assert_eq!(pane.items().get().len(), 2);
         assert_eq!(pane.confirm_close(id), None);
         assert!(pane.resolve_close(id, &capture));
-        assert_eq!(pane.items().get(), vec![PaneItem::Session(a.key)]);
+        assert_eq!(pane.items().get(), vec![PaneItem::Session(a.key.clone())]);
     });
 }
 #[test]
@@ -211,10 +212,10 @@ fn mixed_axis_sessions_focus_existing_host_and_reveal_over_terminal() {
         third.select_session(a.key.clone());
         assert!(primary.is_active().get());
         assert!(primary.session_surface.get());
-        assert_eq!(primary.selected.get(), Some(a.key));
+        assert_eq!(primary.selected.get(), Some(a.key.clone()));
         assert_eq!(third.selected.get(), None);
         assert_eq!(state.topology.get().leaves().len(), 3);
-        assert_eq!(secondary.selected.get(), Some(b.key));
+        assert_eq!(secondary.selected.get(), Some(b.key.clone()));
     });
 }
 #[test]
@@ -228,7 +229,7 @@ fn populated_close_waits_for_exact_result_across_workspace_navigation() {
             m.sessions = vec![a.clone()];
         });
         let primary = state.for_leaf(0);
-        primary.select_session(a.key);
+        primary.select_session(a.key.clone());
         let pane = Pane::new(&primary);
         pane.close_leaf();
         let request = state.closes.get().requests[0].clone();
@@ -375,7 +376,7 @@ fn stale_receipt_cannot_retire_replacement_incarnation() {
                 identity: old,
             }
         ));
-        assert_eq!(pane.items().get(), vec![PaneItem::Session(a.key)]);
+        assert_eq!(pane.items().get(), vec![PaneItem::Session(a.key.clone())]);
     });
 }
 
@@ -398,7 +399,7 @@ fn stale_confirm_and_failure_keep_original_resource_and_layout() {
         pane.cancel_close(id);
         // Cancellation releases custody, but cannot silently upgrade an exact
         // placement to the new observed revision. A fresh admission does that.
-        state.for_leaf(0).select_session(a.key);
+        state.for_leaf(0).select_session(a.key.clone());
         pane.close_leaf();
         let id = state.closes.get().requests[0].id;
         let capture = pane.confirm_close(id).unwrap();
@@ -435,7 +436,7 @@ fn closing_current_pane_does_not_capture_or_retire_parked_resources() {
             m.selected = Some(one.clone());
             m.sessions = vec![a.clone()];
         });
-        state.select_session(a.key);
+        state.select_session(a.key.clone());
         state.model.update(|m| {
             m.selected = Some(workspace("current"));
             m.sessions.clear();
@@ -576,7 +577,7 @@ fn replacement_checks_all_equivalent_owners_and_retains_exact_close_custody() {
                 workspace: w,
                 identity: ResourceIdentity::Session {
                     authority_request: state.model.with_untracked(|m| m.request),
-                    key: session.key,
+                    key: session.key.clone(),
                     service: state.model.with_untracked(|m| m.service.clone()),
                     incarnation: session.incarnation,
                     generation: session.generation,
@@ -832,7 +833,7 @@ fn session_revision_replacement_requires_cancel_or_exact_completion_and_is_works
                 },
             };
             let replacement = id(a, session.key.clone(), session.revision + 1);
-            let other = id(b, other.key, session.revision + 1);
+            let other = id(b, other.key.clone(), session.revision + 1);
             // A locked same session id in A must not block B's own identity.
             assert!(state.place_resource(other.clone(), right));
             assert!(!state.place_resource(replacement.clone(), right));

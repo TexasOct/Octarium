@@ -18,7 +18,7 @@ use octarium_ui_sessions::{
         state::Composer,
     },
     controller::mailbox::{SessionMailbox, channel},
-    row::SessionRow,
+    row::{RowRecord, SessionRow},
 };
 
 use super::{Notifications, ToastId};
@@ -49,7 +49,8 @@ fn row() -> SessionRow {
         },
         session: SessionId::new("source"),
     };
-    let mut row = SessionRow {
+    let mut row = SessionRow::from_record(RowRecord {
+        reading_namespace: 0,
         key,
         title: "session".into(),
         state: RuntimeState::Dormant,
@@ -68,7 +69,7 @@ fn row() -> SessionRow {
         permissions: vec![],
         permission_timeout: None,
         history_error: None,
-    };
+    });
     row.composer.text = "current input".into();
     row.composer.editable = true;
     row.composer.binding = 3;
@@ -343,7 +344,7 @@ fn native_stale_selection_race_retries_without_toast_or_rollback() {
             !f.composer.retention_pending(),
             "selection-only races create no edit/FIFO write"
         );
-        let original = row().composer;
+        let original = row().composer.clone();
         f.model.with(|m| {
             assert!(m.sessions[0].composer.images == original.images);
             assert!(m.sessions[0].composer.files == original.files);
@@ -432,7 +433,7 @@ fn committed_text_race(ime: bool) {
         );
         let row = f.model.with(|m| m.sessions[0].clone());
         let ack = EditAck {
-            key: row.key,
+            key: row.key.clone(),
             slot: row.composer.slot,
             binding: row.composer.binding,
             restoration: row.composer.restoration,

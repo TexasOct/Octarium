@@ -17,7 +17,7 @@ use octarium_ui_sessions::{
         protocol::{EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection},
     },
     controller::*,
-    row::SessionRow,
+    row::{RowRecord, SessionRow},
 };
 
 use crate::nsh::{ui::hosts::session::retained, window::session::hosts::*};
@@ -61,6 +61,42 @@ impl Mailbox {
             state.publish_accepted_model(next);
             self.acks.borrow_mut().push(ack);
             state.drain_session_acknowledgements();
+        });
+    }
+
+    /// Settle the latest queued edit for one host, leaving other hosts' frames
+    /// untouched when a fixture has several pending editors.
+    pub(crate) fn settle_editor_for(&self, state: &ViewState, key: &SessionKey) {
+        nsh_core::element::batch(|| {
+            let Some((ack, text)) = self
+                .edits
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(ack, _)| &ack.key == key)
+                .cloned()
+            else {
+                return;
+            };
+            let mut next = state.model.get_untracked();
+            let row = next
+                .sessions
+                .iter_mut()
+                .find(|row| row.key == ack.key)
+                .unwrap();
+            row.composer.text = text;
+            row.composer.edit_version = ack.version;
+            if let Some(sendable) = self.pending_sendable.take() {
+                next.sessions
+                    .iter_mut()
+                    .find(|row| row.key == ack.key)
+                    .unwrap()
+                    .composer
+                    .sendable = sendable;
+            }
+            next.files_composing = state.navigation_blocked();
+            state.publish_accepted_model(next);
+            self.acks.borrow_mut().push(ack);
         });
     }
 
@@ -142,6 +178,10 @@ impl SessionPort for Mailbox {
     }
 }
 
+pub(crate) fn publish_fixture_model(state: &ViewState, next: crate::nsh::model::Model) {
+    state.publish_accepted_model(next);
+}
+
 pub(crate) fn row(key: SessionKey, incarnation: u64) -> SessionRow {
     let composer = ComposerView {
         editable: true,
@@ -149,7 +189,8 @@ pub(crate) fn row(key: SessionKey, incarnation: u64) -> SessionRow {
         restoration: incarnation,
         ..Default::default()
     };
-    SessionRow {
+    SessionRow::from_record(RowRecord {
+        reading_namespace: 0,
         key,
         title: "session".into(),
         state: octarium_domain::RuntimeState::Dormant,
@@ -168,32 +209,86 @@ pub(crate) fn row(key: SessionKey, incarnation: u64) -> SessionRow {
         permissions: vec![],
         permission_timeout: None,
         history_error: None,
+    })
+}
+
+pub(crate) fn fixture_key(name: &str) -> SessionKey {
+    SessionKey {
+        workspace: WorkspaceKey {
+            backend: BackendId::parse("host-test").unwrap(),
+            workspace: WorkspaceId::parse("workspace").unwrap(),
+        },
+        session: SessionId::new(name),
     }
 }
 
-pub(crate) fn fixture_session(state: &ViewState, leaf: LeafId) -> SessionHost {
-    let workspace = WorkspaceKey {
-        backend: BackendId::parse("host-test").unwrap(),
-        workspace: WorkspaceId::parse("workspace").unwrap(),
-    };
-    let key = SessionKey {
-        workspace: workspace.clone(),
-        session: SessionId::new(format!("session-{}", leaf.0)),
-    };
+pub(crate) fn add_fixture_row(state: &ViewState, key: &SessionKey) {
     state.model.update(|m| {
         m.connected = true;
-        m.selected = Some(workspace.clone());
+        m.selected = Some(key.workspace.clone());
         m.service = Some(ServiceId {
-            backend: workspace.backend.clone(),
+            backend: key.workspace.backend.clone(),
             epoch: 1,
         });
-        if !m.sessions.iter().any(|r| r.key == key) {
+        if !m.sessions.iter().any(|r| &r.key == key) {
             m.sessions.push(row(key.clone(), 1));
         }
     });
+}
+
+pub(crate) fn fixture_session(state: &ViewState, leaf: LeafId) -> SessionHost {
+    let key = fixture_key(&format!("session-{}", leaf.0));
+    add_fixture_row(state, &key);
     let leaf = state.for_leaf(leaf.0);
     leaf.select_session(key);
     leaf.selected_host().unwrap()
+}
+
+pub(super) fn mounted_fixture_session(
+    core: &mut Core<ApproxTextEngine>,
+    leaf: LeafId,
+) -> SessionHost {
+    let host = run(core, move || fixture_session(&probe().state, leaf));
+    core.commit();
+    for _ in 0..4 {
+        let adopted = host.clone();
+        run(core, move || adopt(&adopted));
+        core.commit();
+        let host = host.clone();
+        let settled = run(core, move || !host.composer.retention_pending());
+        if settled {
+            break;
+        }
+    }
+    host
+}
+
+pub(super) fn mounted_session(
+    core: &mut Core<ApproxTextEngine>,
+    leaf: LeafId,
+    key: SessionKey,
+) -> SessionHost {
+    let host = run(core, move || {
+        add_fixture_row(&probe().state, &key);
+        probe().state.for_leaf(leaf.0).select_session(key);
+        probe()
+            .state
+            .for_leaf(leaf.0)
+            .selected_host()
+            .expect("newly selected session has a native body")
+    });
+    core.commit();
+    for _ in 0..4 {
+        let adopted = host.clone();
+        run(core, move || adopt(&adopted));
+        core.commit();
+        let probe_host = host.clone();
+        let settled = run(core, move || !probe_host.composer.retention_pending());
+        if settled {
+            break;
+        }
+    }
+    host
 }
 
 fn event(host: &SessionHost, kind: EditorKind, text: &str, marked: bool, selection: Selection) {

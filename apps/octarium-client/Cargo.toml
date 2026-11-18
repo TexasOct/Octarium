@@ -100,6 +100,7 @@ required-features = ["nsh-gpui"]
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", default-features = false, features = ["runtime_shaders"] }
 
 [dev-dependencies]
+octarium-ui-message = { workspace = true, features = ["test-support"] }
 # Provider-free interaction probe: real engine queue/commit, no native runner.
 nsh-engine = { version = "=0.5.1", default-features = false }
 octarium-store     = { workspace = true, features = ["test-support"] }

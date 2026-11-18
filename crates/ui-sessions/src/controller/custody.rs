@@ -166,8 +166,16 @@ impl SessionController {
     /// Poll only already-owned draft/Open/Send/IO observers; no observation or
     /// permission/recovery registration is created by this call.
     pub fn poll_draft_receipts(&mut self) -> bool {
+        !self.poll_draft_changes().is_empty()
+    }
+
+    /// Exact sessions changed by already-owned asynchronous draft receipts.
+    /// Callers publishing cached rows must invalidate these keys even when the
+    /// backend observation cursor did not advance.
+    pub fn poll_draft_changes(&mut self) -> Vec<SessionKey> {
         self.custody
             .as_ref()
-            .is_some_and(|owner| owner.borrow_mut().composers.tick())
+            .map(|owner| owner.borrow_mut().composers.tick())
+            .unwrap_or_default()
     }
 }

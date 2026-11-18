@@ -1,6 +1,9 @@
 //! Session-controller-owned command discovery. Retain the one startup/discovery request;
 //! observation replacement revokes adoption, never authorizes replay.
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
@@ -121,8 +124,11 @@ impl Discoveries {
         connection: u64,
         service: Option<&ServiceId>,
         snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
-    ) {
+    ) -> Vec<SessionKey> {
+        let mut changed = HashSet::new();
         for original in &mut self.originals {
+            let previous_adoptable = original.adoptable;
+            let previous_observed_generation = original.observed_generation;
             let current = service.and_then(|service| {
                 snapshots
                     .get(&original.target.session)
@@ -150,17 +156,27 @@ impl Discoveries {
                 true
             });
             original.adoptable &= valid;
+            if original.adoptable != previous_adoptable
+                || original.observed_generation != previous_observed_generation
+            {
+                changed.insert(original.target.session.clone());
+            }
         }
         self.catalogs.retain(|key, (target, _)| {
-            service
+            let keep = service
                 .and_then(|service| {
                     snapshots
                         .get(key)
                         .and_then(|snapshot| DiscoveryTarget::from_snapshot(service, snapshot))
                 })
                 .as_ref()
-                == Some(target)
+                == Some(target);
+            if !keep {
+                changed.insert(key.clone());
+            }
+            keep
         });
+        changed.into_iter().collect()
     }
     fn admission_custodian(&self, target: &DiscoveryTarget) -> Option<&Original> {
         // Startup legitimately replaces the opening incarnation. Neither that
@@ -410,4 +426,141 @@ fn definitive_refusal(code: ErrorCode) -> bool {
             | ErrorCode::StaleGeneration
             | ErrorCode::Unsupported
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{num::NonZeroUsize, sync::Arc};
+
+    use octarium_api::{
+        BackendId, CommandResult, SessionKey, WorkspaceKey,
+        requests::RequestQueue,
+        snapshots::{OpeningSnapshot, SettingsSnapshot},
+    };
+    use octarium_domain::{
+        ConversationSnapshot, ConversationState, RuntimeState, SessionId, SessionSummary,
+        session::provenance::TranscriptSnapshot, workspace::WorkspaceId,
+    };
+
+    use super::*;
+
+    fn key() -> SessionKey {
+        SessionKey {
+            workspace: WorkspaceKey {
+                backend: BackendId::parse("discovery").unwrap(),
+                workspace: WorkspaceId::parse("workspace").unwrap(),
+            },
+            session: SessionId::new("session"),
+        }
+    }
+
+    fn service() -> ServiceId {
+        ServiceId {
+            backend: BackendId::parse("discovery").unwrap(),
+            epoch: 1,
+        }
+    }
+
+    fn snapshot(generation: u64) -> Arc<SessionSnapshot> {
+        let key = key();
+        Arc::new(SessionSnapshot {
+            key: key.clone(),
+            summary: SessionSummary {
+                id: key.session,
+                session_file: None,
+                workspace_root: Default::default(),
+                name: None,
+                name_display: None,
+                first_message: None,
+                last_activity: 0,
+                runtime_state: RuntimeState::Idle,
+                unread_activity: false,
+            },
+            opening: Some(OpeningSnapshot {
+                incarnation: 1,
+                history_loading: false,
+                history_error: None,
+                source_revision: 1,
+            }),
+            generation: Some(generation),
+            input_capabilities: None,
+            permissions: Vec::new(),
+            permission_timeout: None,
+            commands: None,
+            transition_prepared: false,
+            extension_request_version: None,
+            editor_text: None,
+            revision: 5,
+            transcript: TranscriptSnapshot::default(),
+            conversation: ConversationSnapshot::from(&ConversationState::default()),
+            settings: SettingsSnapshot::default(),
+            runtime: RuntimeState::Idle,
+            queue: Vec::new(),
+            queue_state: None,
+            reading_window: None,
+            read_state: Default::default(),
+        })
+    }
+
+    fn original() -> Original {
+        let (queue, _receiver) =
+            RequestQueue::<(), CommandResult>::bounded(service(), NonZeroUsize::new(1).unwrap());
+        Original {
+            target: DiscoveryTarget {
+                service: service(),
+                session: key(),
+                incarnation: 1,
+                generation: Some(1),
+            },
+            connection: 7,
+            handle: queue.submit(()).unwrap(),
+            terminal: false,
+            adoptable: true,
+            state: DiscoveryState::Ready,
+            status: String::new(),
+            inventory: None,
+            observed_generation: None,
+        }
+    }
+
+    #[test]
+    fn reconcile_marks_changed_targets_and_removes_stale_catalogs() {
+        let service = service();
+        let key = key();
+        let target = DiscoveryTarget {
+            service: service.clone(),
+            session: key.clone(),
+            incarnation: 1,
+            generation: Some(1),
+        };
+        let inventory = Arc::new(CommandInventory {
+            lease: octarium_api::identity::RuntimeLease {
+                service: service.clone(),
+                session: key.clone(),
+                generation: 1,
+            },
+            incarnation: 1,
+            version: Some(1),
+            commands: Vec::new(),
+        });
+        let mut discoveries = Discoveries::default();
+        discoveries.originals.push(original());
+        discoveries
+            .catalogs
+            .insert(key.clone(), (target, inventory));
+        let before = discoveries.view(&snapshot(1), Some(&service), 7);
+        assert!(before.inventory.is_some());
+
+        let changed = discoveries.reconcile(
+            7,
+            Some(&service),
+            &HashMap::from([(key.clone(), snapshot(2))]),
+        );
+        assert_eq!(changed, vec![key.clone()]);
+        assert!(!discoveries.originals[0].adoptable);
+        assert!(discoveries.catalogs.is_empty());
+        let after = discoveries.view(&snapshot(2), Some(&service), 7);
+        assert!(after.inventory.is_none());
+        assert_eq!(snapshot(2).revision, 5, "revision did not have to change");
+    }
 }

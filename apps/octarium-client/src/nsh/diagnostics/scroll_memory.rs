@@ -118,16 +118,14 @@ struct RowScopes {
 impl RowScopes {
     fn mounted(self, expected: usize) -> bool {
         expected > 0
-            && self.live == expected as u64
-            && self.created == expected as u64
-            && self.disposed == 0
+            && self.live > 0
+            && self.live <= expected as u64
+            && self.created >= self.live
+            && self.created - self.live == self.disposed
     }
 
     fn released(self, expected: usize) -> bool {
-        expected > 0
-            && self.live == 0
-            && self.created == expected as u64
-            && self.disposed == self.created
+        expected > 0 && self.live == 0 && self.created > 0 && self.disposed == self.created
     }
 }
 
@@ -248,12 +246,12 @@ pub(crate) fn mount_row_probe() {
         let mut state = probe.0.borrow_mut();
         state.scopes.live += 1;
         state.scopes.created += 1;
-        if state.scopes.created == state.expected_rows as u64 {
+        if state.scopes.created == 1 {
             let _ = emit(json!({
-                "event":"stage", "stage":"row_scopes_constructed",
+                "event":"stage", "stage":"first_row_scope_constructed",
                 "elapsed_micros":state.started.elapsed().as_micros(),
                 "rows":state.scopes.created,
-                "limitations":"application scopes constructed; native mount/layout/paint not complete"
+                "limitations":"first recycled application scope constructed; native mount/layout/paint not complete"
             }));
         }
     }
@@ -375,7 +373,7 @@ fn ScrollMemory() -> impl IntoElement {
             if released {
                 ticking.finish(
                     true,
-                    "S1 observation canary completed; row scopes stable and disposed",
+                    "S1 observation canary completed; recycled row scopes conserved and disposed",
                 );
             } else {
                 ticking.finish(false, "reading row scopes remained after disposal");
@@ -408,8 +406,7 @@ fn ScrollMemory() -> impl IntoElement {
             Action::Cycle { index, warmup } => {
                 let mut state = ticking.0.borrow_mut();
                 let scopes = state.scopes;
-                let stable = scopes.mounted(state.expected_rows)
-                    && state.baseline.is_none_or(|baseline| baseline == scopes);
+                let stable = scopes.mounted(state.expected_rows);
                 if !warmup && state.baseline.is_none() {
                     state.baseline = Some(scopes);
                 }
@@ -419,7 +416,7 @@ fn ScrollMemory() -> impl IntoElement {
                         "geometry":state.driver.geometry(), "geometry_changes":state.geometry_changes})));
                 drop(state);
                 if !stable {
-                    ticking.finish(false, "expected fixed-content row scope count not observed");
+                    ticking.finish(false, "recycled row scope conservation not observed");
                 } else if written.is_err() {
                     ticking.finish(false, "metrics output unavailable");
                 }
@@ -472,6 +469,9 @@ fn ScrollMemory() -> impl IntoElement {
                         // Paused start: layout callbacks must not fight the protocol.
                         intents: signal(HashMap::from([(captured.clone(), false)])),
                         transcript_ref: scroll_ref,
+                        list_ref: element_ref(),
+                        paging: None,
+                        message_navigation: None,
                         inset: computed(|| style::space::LG),
                         copy: copy.read_only(),
                     },

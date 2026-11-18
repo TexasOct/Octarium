@@ -19,6 +19,8 @@ impl ViewState {
     }
     pub(super) fn observe_tab_activity(&self) {
         let state = self.clone();
+        let publications = std::cell::RefCell::new(std::collections::HashMap::new());
+        let scope = std::cell::RefCell::new(None);
         effect(move || {
             let active = state.active();
             let workspace = state.model.with(|m| m.selected.clone());
@@ -41,23 +43,53 @@ impl ViewState {
             let reading = workspace
                 .zip(item)
                 .filter(|_| available && state.tab_foreground.get());
+            let closed = state.closed_tabs.get();
             let mut observations = Vec::new();
+            let mut retired = Vec::new();
             state.model.with(|model| {
+                let current_scope = (model.request, model.service.clone(), model.selected.clone());
+                let mut scope = scope.borrow_mut();
+                let mut publications = publications.borrow_mut();
+                if scope.as_ref() != Some(&current_scope) || model.sessions_reset {
+                    publications.clear();
+                    *scope = Some(current_scope);
+                }
                 if model.connected
                     && let Some(service) = &model.service
                 {
+                    // Native rows are published by dirty key: re-observing an
+                    // unchanged row cannot learn a new fact, while the focused
+                    // or closed tab still has to clear its read receipt.
+                    let dirty = model
+                        .sessions_dirty
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>();
+                    let mut present = std::collections::HashSet::new();
                     for row in &model.sessions {
-                        let fallback = NativeTab {
-                            agent: None,
-                            completion: None,
-                            unread: false,
-                        };
+                        present.insert(&row.key);
+                        let key = (
+                            row.key.workspace.clone(),
+                            PaneItem::Session(row.key.clone()),
+                        );
+                        let is_reading = reading.as_ref() == Some(&key) || closed.contains(&key);
+                        // The observer can mount after the mailbox's dirty
+                        // frame was consumed, and local row publishers do not
+                        // necessarily use that mailbox. First sight and a new
+                        // publication must still observe the row exactly once.
+                        let publication_changed = publications
+                            .insert(row.key.clone(), row.publication())
+                            != Some(row.publication());
+                        if !(model.sessions_reset
+                            || dirty.contains(&row.key)
+                            || is_reading
+                            || publication_changed)
+                        {
+                            continue;
+                        }
+                        let fallback = NativeTab::default();
                         let facts = model.session_tabs.get(&row.key).unwrap_or(&fallback);
                         observations.push((
-                            (
-                                row.key.workspace.clone(),
-                                PaneItem::Session(row.key.clone()),
-                            ),
+                            key,
                             Observation::native(
                                 service.clone(),
                                 row.incarnation,
@@ -66,6 +98,23 @@ impl ViewState {
                             ),
                         ));
                     }
+                    // A removed source row has no retained snapshot, so its
+                    // dirty key is the only signal that its ledger entry has
+                    // to be retired. This also applies to a reset scope, whose
+                    // dirty set contains both the full replacement and any
+                    // removed keys.
+                    for key in &model.sessions_dirty {
+                        if !present.contains(key) {
+                            retired.push((key.workspace.clone(), PaneItem::Session(key.clone())));
+                        }
+                    }
+                    publications.retain(|key, _| {
+                        let retained = present.contains(key);
+                        if !retained {
+                            retired.push((key.workspace.clone(), PaneItem::Session(key.clone())));
+                        }
+                        retained
+                    });
                 }
             });
             state.terminal_projection.with(|projections| {
@@ -78,7 +127,6 @@ impl ViewState {
                     }
                 }
             });
-            let closed = state.closed_tabs.get();
             let mut next = state.tab_activity.get_untracked();
             let before = next.sequence;
             for (key, observed) in observations {
@@ -86,6 +134,9 @@ impl ViewState {
                 // reopening it cannot replay an old backend unread flag.
                 let is_reading = reading.as_ref() == Some(&key) || closed.contains(&key);
                 next.observe(key, observed, is_reading);
+            }
+            for key in retired {
+                next.close(&key);
             }
             for key in closed {
                 if matches!(key.1, PaneItem::Terminal(_)) {

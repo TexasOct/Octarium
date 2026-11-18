@@ -137,7 +137,7 @@ fn shell_installs_editable_binding_dynamically_without_global_ime_swallow() {
 
 #[test]
 fn docked_tools_selection_does_not_reopen_a_dismissed_narrow_drawer() {
-    run(|| {
+    run_checked(|| {
         let (state, layout) = fixture(1000.0);
         layout.show_auxiliary(&state, AuxiliaryPage::Subagents);
         assert!(layout.inspector_open().get());
@@ -252,6 +252,33 @@ fn narrowing_only_projects_saved_drawer_widths() {
         layout.size.set((1600.0, 900.0));
         assert_eq!(layout.navigation_width.get(), 350.0);
         assert_eq!(layout.inspector_width.get(), 460.0);
+    });
+}
+
+#[test]
+fn paused_sessions_list_has_no_mount_data_projection_or_navigation_entry() {
+    let modules = include_str!("../../../ui.rs");
+    assert!(!modules.lines().any(|line| {
+        line.trim_start()
+            .starts_with("pub(crate) mod conversations;")
+    }));
+    let app = include_str!("../../app.rs");
+    assert!(!app.contains(".child(conversations("));
+    assert!(!app.contains("list_page_active"));
+    let sidebar = include_str!("../sidebar.rs");
+    assert!(!sidebar.contains("toggle_session_list"));
+    assert!(!sidebar.contains("open_conversations"));
+    run_checked(|| {
+        let (state, layout) = fixture(1600.0);
+        let widths = (layout.navigation_width.get(), layout.inspector_width.get());
+        layout.open_session(&state);
+        layout.back(&state);
+        assert_eq!(
+            (layout.navigation_width.get(), layout.inspector_width.get()),
+            widths,
+            "desktop navigation reserves no Sessions-list column"
+        );
+        assert!(!layout.focus_overlay_open());
     });
 }
 

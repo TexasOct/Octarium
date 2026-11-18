@@ -17,6 +17,8 @@ fn snapshot() -> SessionSnapshot {
         session: SessionId::new("session"),
     };
     SessionSnapshot {
+        reading_window: None,
+        read_state: Default::default(),
         summary: octarium_domain::SessionSummary {
             id: key.session.clone(),
             session_file: None,
@@ -154,4 +156,76 @@ fn workspace_release_removes_cached_sessions() {
     .unwrap()
     .unwrap();
     assert!(cache.sessions.is_empty());
+}
+
+#[test]
+fn conversation_timeline_append_merges_into_the_cached_session_and_rejects_bad_anchors() {
+    use octarium_domain::{
+        TimelineItem,
+        session::message::{ContentBlock, MessageRole, NormalizedMessage},
+    };
+    use octarium_wire::conversation::WireTimelinePatch;
+
+    fn timeline_message(id: &str) -> TimelineItem {
+        let mut message = NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text(id.into())],
+            serde_json::json!({}),
+        );
+        message.source_entry_id = Some(id.into());
+        TimelineItem::Message(message)
+    }
+
+    let mut before = snapshot();
+    before.conversation.timeline = vec![timeline_message("a"), timeline_message("b")];
+    before.conversation.timeline_sequences = vec![Some(1), Some(2)];
+    let mut cache = backend(before.clone());
+
+    let mut after = before.clone();
+    after.conversation.timeline.push(timeline_message("c"));
+    after.conversation.timeline_sequences.push(Some(3));
+    let patch = WireSessionUpdate::between(&before, &after, 10).unwrap();
+    assert!(matches!(
+        patch.conversation.as_ref().unwrap().timeline,
+        WireTimelinePatch::Append(_)
+    ));
+    assert!(
+        apply_event(
+            &mut cache,
+            WireSubscriptionEventBody::SessionUpdated {
+                update: Box::new(patch)
+            }
+        )
+        .unwrap()
+        .is_some()
+    );
+    assert_eq!(*cache.sessions[0], after);
+    assert_eq!(cache.cursor.revision, 10);
+
+    cache.cursor.revision = 11;
+    let mut third = after.clone();
+    third.conversation.timeline.push(timeline_message("d"));
+    third.conversation.timeline_sequences.push(Some(4));
+    let mut bad = WireSessionUpdate::between(&after, &third, 11).unwrap();
+    let Some(conversation) = bad.conversation.as_mut() else {
+        panic!("conversation patch")
+    };
+    let WireTimelinePatch::Append(append) = &mut conversation.timeline else {
+        panic!("append")
+    };
+    append.after.sequence = 99;
+    assert!(
+        apply_event(
+            &mut cache,
+            WireSubscriptionEventBody::SessionUpdated {
+                update: Box::new(bad)
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(
+        *cache.sessions[0], after,
+        "a rejected append must not mutate the cached baseline"
+    );
+    assert_eq!(cache.cursor.revision, 11);
 }

@@ -9,7 +9,7 @@ use nsh_platform_macos::{
 use super::native_coverage::Coverage;
 
 fn contains(r: [f32; 4], p: [f32; 2]) -> bool {
-    p[0] >= r[0] && p[1] >= r[1] && p[0] < r[0]+r[2] && p[1] < r[1]+r[3]
+    p[0] >= r[0] && p[1] >= r[1] && p[0] < r[0] + r[2] && p[1] < r[1] + r[3]
 }
 
 pub fn run() {
@@ -74,7 +74,7 @@ pub fn run() {
     assert!(!rects.iter().any(|r| contains(*r, [20., 20.])));
     assert!(rects.iter().any(|r| contains(*r, [60., 60.])));
     for r in rects {
-        assert!(r[0] >= 20. && r[1] >= 20. && r[0]+r[2] <= 220. && r[1]+r[3] <= 140.);
+        assert!(r[0] >= 20. && r[1] >= 20. && r[0] + r[2] <= 220. && r[1] + r[3] <= 140.);
     }
     let outside = root.hitTest(NSPoint::new(250., 100.)).unwrap();
     assert_eq!(
@@ -92,7 +92,10 @@ pub fn run() {
     assert_eq!(Retained::as_ptr(&inside), Retained::as_ptr(&input));
     coverage.update([400., 240.], &[], &[], true);
     let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
-    assert!(mask.is_none(), "a modal blocks input without erasing terminal paint");
+    assert!(
+        mask.is_none(),
+        "a modal blocks input without erasing terminal paint"
+    );
     assert!(coverage.input_rects().is_empty());
     let hit = root.hitTest(covered).unwrap();
     assert_eq!(

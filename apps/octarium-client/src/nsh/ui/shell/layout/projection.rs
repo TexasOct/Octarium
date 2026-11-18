@@ -38,6 +38,38 @@ pub(super) fn project_layout(width: f32) -> ShellLayout {
     }
 }
 
+// Paused together with the unmounted Sessions-list component.
+// Desktop conversation-list width. The list is optional: it appears only when
+// the workspace keeps its `WORKSPACE_MIN` budget after navigation, inspector
+// and the shell gaps. Reusing the navigation drawer bounds until a dedicated
+// token is justified keeps the list in the same visual rhythm.
+// pub(super) fn session_list_width(
+// width: f32,
+// navigation_width: f32,
+// inspector_width: f32,
+// inspector_visible: bool,
+// ) -> Option<f32> {
+// let width = if width.is_finite() {
+// width.max(0.0)
+// } else {
+// 0.0
+// };
+// if width <= breakpoint::COMPACT {
+// return None;
+// }
+// let inspector = if inspector_visible {
+// inspector_width
+// } else {
+// 0.0
+// };
+// let gaps = dimension::CARD_GAP * if inspector_visible { 3.0 } else { 2.0 };
+// let available = width - navigation_width - inspector - dimension::WORKSPACE_MIN - gaps;
+// if available < dimension::NAVIGATION_MIN {
+// return None;
+// }
+// Some(available.min(dimension::navigation_width(width)))
+// }
+
 /// Constrain the live projection, never the user's retained desktop width.
 /// The unsized workspace absorbs a smaller window before either drawer does.
 pub(super) fn drawer_widths(

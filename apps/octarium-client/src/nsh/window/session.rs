@@ -5,6 +5,39 @@ pub(crate) mod agent;
 pub(crate) mod hosts;
 
 impl ViewState {
+    pub(crate) fn navigate_messages(
+        &self,
+        source: &crate::nsh::ui::conversation::ReadingSource,
+        action: crate::nsh::runtime::history::Navigation,
+    ) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let Some(namespace) = source.2 else { return };
+        if let Some(connection) = &self.connection {
+            let intent = crate::nsh::runtime::history::NavigationIntent {
+                namespace,
+                sequence: NEXT.fetch_add(1, Ordering::Relaxed),
+                action,
+            };
+            if let Err(error) = connection.sessions().navigate_messages(
+                self.model.with_untracked(|model| model.request),
+                source.0.clone(),
+                intent,
+            ) {
+                self.model.update(|model| model.error = Some(error));
+            }
+        }
+    }
+
+    pub(crate) fn request_history(&self, key: SessionKey, _demand: crate::HistoryDemand) {
+        let Some(connection) = &self.connection else {
+            return;
+        };
+        let request = self.model.with_untracked(|model| model.request);
+        if let Err(error) = connection.sessions().load_older(request, key) {
+            self.model.update(|model| model.error = Some(error));
+        }
+    }
     #[cfg(test)]
     pub(in crate::nsh) fn fixture_selection(&self) -> agent::Selection {
         self.agent_selection.get()
@@ -320,7 +353,7 @@ impl ViewState {
         if self.agent_disabled(&choice) {
             return;
         }
-        let Some(target) = self.current().and_then(|row| row.agent.target) else {
+        let Some(target) = self.current().and_then(|row| row.agent.target.clone()) else {
             return;
         };
         let Some(submission) = self.agent_sequence.get().checked_add(1) else {

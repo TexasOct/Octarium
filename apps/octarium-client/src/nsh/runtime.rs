@@ -8,7 +8,7 @@
 //! projection and pane wiring.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -29,7 +29,6 @@ use octarium_ui_files::{
     editor::Editor,
     git::reader::{GitIntent, GitReader, GitScope},
 };
-use octarium_ui_message::transcripts::Transcripts;
 use octarium_ui_sessions::{
     controller::{
         DraftFactory, SessionController, SessionHandle,
@@ -50,6 +49,7 @@ mod dispatch;
 mod failure;
 mod lifecycle;
 use failure::Failure;
+pub(crate) mod history;
 mod projection;
 mod session;
 mod terminal;
@@ -79,12 +79,145 @@ enum Action {
     Select(u64, WorkspaceKey),
 }
 
+/// The latest published model plus the dirty session keys accumulated from
+/// every publication the UI has not taken yet. `take` moves both out at once;
+/// `publish` unions so coalesced frames cannot lose a dirty key.
+#[derive(Clone, PartialEq, Eq)]
+struct PublicationScope {
+    request: u64,
+    service: Option<ServiceId>,
+    workspace: Option<WorkspaceKey>,
+}
+
+#[derive(Default)]
+pub(crate) struct Latest {
+    model: Option<Model>,
+    /// Keys dirtied since the last `take`, bounded by the observed scope's
+    /// sessions plus locally touched keys. The UI normally takes every frame;
+    /// a scope replacement clears it so it cannot grow without bound across
+    /// requests, services or workspaces.
+    dirty: HashSet<SessionKey>,
+    reset: bool,
+    scope: Option<PublicationScope>,
+}
+
+impl Latest {
+    fn publish(&mut self, model: Model, dirty: impl IntoIterator<Item = SessionKey>, reset: bool) {
+        let scope = PublicationScope {
+            request: model.request,
+            service: model.service.clone(),
+            workspace: model.selected.clone(),
+        };
+        // Publish owns scope replacement. A caller can still force a reset,
+        // but it cannot accidentally merge keys from an older request,
+        // service or workspace.
+        let replaced = self
+            .scope
+            .as_ref()
+            .is_some_and(|previous| previous != &scope);
+        self.model = Some(model);
+        if replaced || reset {
+            self.dirty.clear();
+        }
+        self.dirty.extend(dirty);
+        self.reset |= reset || replaced;
+        self.scope = Some(scope);
+    }
+
+    fn take(&mut self) -> Option<Model> {
+        let mut model = self.model.take()?;
+        model.sessions_dirty = self.dirty.drain().collect();
+        model.sessions_reset = std::mem::take(&mut self.reset);
+        Some(model)
+    }
+}
+
+#[cfg(test)]
+mod latest_tests {
+    use octarium_api::BackendId;
+    use octarium_domain::{SessionId, workspace::WorkspaceId};
+
+    use super::*;
+
+    fn key(name: &str) -> SessionKey {
+        SessionKey {
+            workspace: WorkspaceKey {
+                backend: BackendId::parse("latest").unwrap(),
+                workspace: WorkspaceId::parse("workspace").unwrap(),
+            },
+            session: SessionId::new(name),
+        }
+    }
+
+    #[test]
+    fn coalesced_publications_union_dirty_keys_until_taken() {
+        let mut latest = Latest::default();
+        latest.publish(Model::connecting(1), [key("a")], false);
+        latest.publish(Model::connecting(1), [key("b")], false);
+        let model = latest.take().expect("published model");
+        let mut dirty = model.sessions_dirty;
+        dirty.sort_by_key(|key| key.session.to_string());
+        assert_eq!(dirty, vec![key("a"), key("b")]);
+        assert!(!model.sessions_reset);
+        assert!(latest.take().is_none());
+    }
+
+    #[test]
+    fn a_new_request_clears_dirty_keys_even_without_a_callers_reset() {
+        let mut latest = Latest::default();
+        latest.publish(Model::connecting(1), [key("old")], false);
+        latest.publish(Model::connecting(2), [key("new")], false);
+        let model = latest.take().expect("published model");
+        assert_eq!(model.sessions_dirty, vec![key("new")]);
+        assert!(model.sessions_reset);
+    }
+
+    #[test]
+    fn service_or_workspace_replacement_clears_dirty_keys() {
+        let mut first = Model::connecting(1);
+        first.service = Some(ServiceId {
+            backend: BackendId::parse("first").unwrap(),
+            epoch: 1,
+        });
+        first.selected = Some(WorkspaceKey {
+            backend: BackendId::parse("first").unwrap(),
+            workspace: WorkspaceId::parse("first").unwrap(),
+        });
+        let mut latest = Latest::default();
+        latest.publish(first, [key("old")], false);
+
+        let mut second = Model::connecting(1);
+        second.service = Some(ServiceId {
+            backend: BackendId::parse("second").unwrap(),
+            epoch: 1,
+        });
+        second.selected = Some(WorkspaceKey {
+            backend: BackendId::parse("second").unwrap(),
+            workspace: WorkspaceId::parse("second").unwrap(),
+        });
+        latest.publish(second, [key("new")], false);
+        let model = latest.take().expect("published model");
+        assert_eq!(model.sessions_dirty, vec![key("new")]);
+        assert!(model.sessions_reset);
+    }
+
+    #[test]
+    fn replacement_scope_discards_keys_from_the_previous_scope() {
+        let mut latest = Latest::default();
+        latest.publish(Model::connecting(1), [key("old")], false);
+        latest.publish(Model::connecting(2), [key("new")], true);
+        let model = latest.take().expect("published model");
+        assert_eq!(model.sessions_dirty, vec![key("new")]);
+        assert!(model.sessions_reset);
+    }
+}
+
 /// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
 pub(crate) struct Connection {
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,
     actions: Arc<Mutex<Option<Action>>>,
-    latest: Arc<Mutex<Option<Model>>>,
+    latest: Arc<Mutex<Latest>>,
     request: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     /// The session intents' UI half; the worker holds its inbox.
@@ -146,7 +279,7 @@ struct Worker {
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
     backend: BackendOwner,
     actions: Arc<Mutex<Option<Action>>>,
-    latest: Arc<Mutex<Option<Model>>>,
+    latest: Arc<Mutex<Latest>>,
     request: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     observation: Option<Observation>,
@@ -165,7 +298,6 @@ struct Worker {
     draft_factory: Option<DraftFactory>,
     snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
     retired_sessions: Vec<SessionController>,
-    transcripts: Transcripts,
     /// Where the app publishes its locale; read once per tick.
     locale: Arc<Mutex<SupportedLocale>>,
     locale_applied: SupportedLocale,
@@ -173,4 +305,6 @@ struct Worker {
     git: GitReader,
     files_incarnation: u64,
     files_admission_error: Option<(FilesScope, String)>,
+    /// Rows whose controller views the last projection actually rebuilt.
+    projected_rows: usize,
 }

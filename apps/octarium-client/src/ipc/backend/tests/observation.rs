@@ -3,6 +3,7 @@ use std::{num::NonZeroUsize, sync::mpsc};
 
 use octarium_api::events::SubscriptionPoll;
 use octarium_protocol::{ChannelId, FrameKind, encode};
+use octarium_transport::Transport;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities, WireRegistrySnapshot},
@@ -33,7 +34,7 @@ fn bootstrap() -> WireBootstrap {
     }
 }
 
-fn exercise_failure(close_link: bool) {
+fn exercise_failure(close_link: bool, oversized: bool) {
     let (start, started) = mpsc::channel();
     let (finish, finished) = mpsc::channel();
     let (client, server) = pair(move |mut lane, session| {
@@ -84,6 +85,10 @@ fn exercise_failure(close_link: bool) {
         .unwrap();
         let refresh = request(&mut lane, &session);
         assert_eq!(refresh.name.as_str(), OPERATION_SUBSCRIBE);
+        assert_eq!(
+            refresh.arguments["mode"], "windowed",
+            "resync must not request full history"
+        );
         let replacement = refresh.arguments["subscription"].as_u64().unwrap();
         reply(
             &mut lane,
@@ -93,7 +98,11 @@ fn exercise_failure(close_link: bool) {
                 subscription: replacement,
                 result: WireSubscribeResult::Failed {
                     error: WireBackendError::new(
-                        WireErrorCode::SynchronizationFailed,
+                        if oversized {
+                            WireErrorCode::Oversized
+                        } else {
+                            WireErrorCode::SynchronizationFailed
+                        },
                         "fixture refused refresh",
                     ),
                 },
@@ -208,7 +217,14 @@ fn exercise_failure(close_link: bool) {
     };
     assert_eq!(failure.reason, expected);
     if !close_link {
-        assert_eq!(failure.error_code, Some(ErrorCode::SynchronizationFailed));
+        assert_eq!(
+            failure.error_code,
+            Some(if oversized {
+                ErrorCode::Oversized
+            } else {
+                ErrorCode::SynchronizationFailed
+            })
+        );
     }
     bridge.join().unwrap();
     // A diagnostic can precede Closed on an actual link failure.
@@ -238,10 +254,16 @@ fn exercise_failure(close_link: bool) {
 
 #[test]
 fn resubscribe_failure_withdraws_only_the_observation_and_keeps_other_rpc_live() {
-    exercise_failure(false);
+    exercise_failure(false, false);
+}
+
+/// Locks down the reported failure path separately from a socket disconnect.
+#[test]
+fn oversized_resnapshot_withdraws_workspace_observation_but_not_rpc_transport() {
+    exercise_failure(false, true);
 }
 
 #[test]
 fn closed_observation_records_cause_before_output_wake_and_releases_revision_barrier() {
-    exercise_failure(true);
+    exercise_failure(true, false);
 }

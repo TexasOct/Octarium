@@ -68,6 +68,10 @@ fn observing_footer_omits_routine_count_but_keeps_reconnect_and_failure() {
             .any(|s| s.contains("Observing") || s.contains("sessions"))
     );
     assert!(labels.contains("Reconnect"));
+    assert!(
+        !labels.contains("Sessions"),
+        "the paused list has no footer entry"
+    );
     assert!(core.component_event(opening.unwrap(), EventKind::Press, &EventPayload::None));
     let mut i18n = octarium_i18n::I18n::new(SupportedLocale::EnUs);
     let opening_copy = i18n.render(&Status::OpeningWorkspace.text(0));

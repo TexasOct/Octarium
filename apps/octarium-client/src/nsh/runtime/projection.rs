@@ -2,6 +2,14 @@
 
 use crate::nsh::runtime::*;
 
+/// Carry the exact controller-rebuilt keys into the model's publication
+/// dirty set; source keys are already there from merge/events.
+fn publish_rebuilt(model: &mut Model, rebuilt: Vec<SessionKey>) -> usize {
+    let count = rebuilt.len();
+    model.sessions_dirty.extend(rebuilt);
+    count
+}
+
 impl Connection {
     /// Transcript rows are projected strings, so the locale has to reach the
     /// worker that retains them: a change reprojects every live reading.
@@ -12,6 +20,131 @@ impl Connection {
     }
 }
 
+/// Lightweight source facts that can change a row or native tab without a
+/// revision bump. The full snapshot is compared only through these fields; its
+/// transcript is projected by the session history owner after the row exists.
+fn session_source_changed(previous: &SessionSnapshot, next: &SessionSnapshot) -> bool {
+    previous.revision != next.revision
+        || previous.opening != next.opening
+        || previous.runtime != next.runtime
+        || previous.generation != next.generation
+        || previous.summary.name_display != next.summary.name_display
+        || previous.summary.name != next.summary.name
+        || previous.summary.first_message != next.summary.first_message
+        || previous.summary.unread_activity != next.summary.unread_activity
+        || previous.summary.last_activity != next.summary.last_activity
+        || previous.settings.agent != next.settings.agent
+        || previous.conversation.phase != next.conversation.phase
+        || previous.conversation.subagents != next.conversation.subagents
+        || previous.conversation.subagent_observation != next.conversation.subagent_observation
+        || previous.conversation.subagent_protocol_error
+            != next.conversation.subagent_protocol_error
+        || previous.conversation.subagent_status_uncertain
+            != next.conversation.subagent_status_uncertain
+        || previous.read_state != next.read_state
+        || previous.permission_timeout != next.permission_timeout
+        || previous.queue != next.queue
+        || previous.queue_state != next.queue_state
+}
+
+/// Rows/native tab facts rebuilt from one immutable session snapshot.
+struct MergedSessions {
+    sessions: Vec<SessionRow>,
+    tabs: HashMap<SessionKey, crate::nsh::tab_activity::NativeTab>,
+    snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
+    dirty: Vec<SessionKey>,
+    #[cfg(test)]
+    rows_built: usize,
+    #[cfg(test)]
+    tabs_built: usize,
+}
+
+/// Merge only source-new or source-changed sessions. Unchanged rows and native
+/// tab facts move their existing handles; callers then retire leftovers.
+#[allow(clippy::too_many_arguments)]
+fn merge_sessions(
+    previous_snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+    previous_rows: &mut HashMap<SessionKey, SessionRow>,
+    previous_tabs: &mut HashMap<SessionKey, crate::nsh::tab_activity::NativeTab>,
+    sessions: &[Arc<SessionSnapshot>],
+    _service: &ServiceId,
+    reset: bool,
+) -> MergedSessions {
+    let mut next_snapshots = HashMap::with_capacity(sessions.len());
+    let mut rows = Vec::with_capacity(sessions.len());
+    let mut tabs = HashMap::with_capacity(sessions.len());
+    let mut dirty = Vec::new();
+    #[cfg(test)]
+    let mut rows_built = 0;
+    #[cfg(test)]
+    let mut tabs_built = 0;
+    for session in sessions {
+        next_snapshots.insert(session.key.clone(), session.clone());
+        let unchanged = !reset
+            && previous_snapshots
+                .get(&session.key)
+                .is_some_and(|previous| !session_source_changed(previous, session))
+            && previous_rows.contains_key(&session.key)
+            && previous_tabs.contains_key(&session.key);
+        if unchanged {
+            rows.push(previous_rows.remove(&session.key).unwrap());
+            tabs.insert(
+                session.key.clone(),
+                previous_tabs.remove(&session.key).unwrap(),
+            );
+            continue;
+        }
+        // The history owner projects the live snapshot and saved prefix after
+        // merge; a fresh row never carries a second, transport-owned transcript.
+        rows.push(SessionRow::from_snapshot(session, Arc::default(), 0));
+        #[cfg(test)]
+        {
+            rows_built += 1;
+        }
+        tabs.insert(
+            session.key.clone(),
+            crate::nsh::tab_activity::NativeTab::from_snapshot(session),
+        );
+        #[cfg(test)]
+        {
+            tabs_built += 1;
+        }
+        dirty.push(session.key.clone());
+    }
+    MergedSessions {
+        sessions: rows,
+        tabs,
+        snapshots: next_snapshots,
+        dirty,
+        #[cfg(test)]
+        rows_built,
+        #[cfg(test)]
+        tabs_built,
+    }
+}
+
+/// Keys that disappeared from the source since the last observation. They
+/// stay in the dirty publication even though no row remains to carry them.
+fn removed_session_keys(
+    previous_rows: &HashMap<SessionKey, SessionRow>,
+    previous_tabs: &HashMap<SessionKey, crate::nsh::tab_activity::NativeTab>,
+    next_snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+) -> Vec<SessionKey> {
+    previous_rows
+        .keys()
+        .filter(|key| !next_snapshots.contains_key(*key))
+        .cloned()
+        .chain(
+            previous_tabs
+                .keys()
+                .filter(|key| {
+                    !previous_rows.contains_key(*key) && !next_snapshots.contains_key(*key)
+                })
+                .cloned(),
+        )
+        .collect()
+}
+
 impl Worker {
     /// Rows retain projected strings, so a locale switch replaces them in place:
     /// the rest of the row stays the observed state.
@@ -19,19 +152,8 @@ impl Worker {
         let Some(observation) = &self.observation else {
             return false;
         };
-        let service = observation.service.clone();
-        let mut changed = false;
-        for row in &mut self.model.sessions {
-            let Some(snapshot) = self.snapshots.get(&row.key) else {
-                continue;
-            };
-            let projected = self.transcripts.project(&service, snapshot);
-            if !Arc::ptr_eq(&row.transcript, &projected) {
-                row.transcript = projected;
-                changed = true;
-            }
-        }
-        changed
+        let _ = observation;
+        self.project_history()
     }
 
     /// Localization is a presentation input, not an observation: a switch
@@ -46,7 +168,9 @@ impl Worker {
             return false;
         }
         self.locale_applied = locale;
-        let mut changed = self.transcripts.set_locale(locale);
+        // Localized labels live in every controller-composed view.
+        self.inbox.mark_all_dirty();
+        let mut changed = self.inbox.set_history_locale(locale);
         changed |= self.session.set_reading_locale(locale);
         changed |= self.reproject_readings();
         changed
@@ -56,7 +180,11 @@ impl Worker {
         let Some(observation) = &mut self.observation else {
             return Ok(false);
         };
-        let mut changed = observation.sessions.poll().needs_frame;
+        let polled = observation.sessions.poll();
+        for key in polled.dirty_sessions {
+            self.inbox.mark_dirty(key);
+        }
+        let mut changed = polled.needs_frame;
         let state = observation.sessions.workspace_observation();
         if state.released {
             return Err(Failure::new(
@@ -86,6 +214,16 @@ impl Worker {
                     .unwrap_or_else(|| "Workspace connection closed. Reconnect explicitly.".into()),
             ));
         }
+        // A service identity replacement invalidates every retained row even
+        // when the new observation reuses a cursor (or has no snapshot yet).
+        let service_reset = self.model.service.as_ref() != Some(&observation.service);
+        if service_reset {
+            self.model.sessions_reset = true;
+            self.model
+                .sessions_dirty
+                .extend(self.model.sessions.iter().map(|row| row.key.clone()));
+            changed = true;
+        }
         if state.refreshing {
             return Ok(changed);
         }
@@ -105,33 +243,42 @@ impl Worker {
         self.model
             .registry(&observation.service.backend, &snapshot.registry);
         self.session.discover_recoveries(&snapshot.queue_recoveries);
-        self.snapshots = snapshot
-            .sessions
-            .iter()
-            .map(|snapshot| (snapshot.key.clone(), snapshot.clone()))
-            .collect();
-        self.transcripts
-            .retain_workspace(observation.workspace.key(), &self.snapshots);
-        self.model.sessions = snapshot
-            .sessions
-            .iter()
-            .map(|session| {
-                SessionRow::from_snapshot(
-                    session,
-                    self.transcripts.project(&observation.service, session),
-                )
-            })
-            .collect();
-        self.model.session_tabs = snapshot
-            .sessions
-            .iter()
-            .map(|session| {
-                (
-                    session.key.clone(),
-                    crate::nsh::tab_activity::NativeTab::from_snapshot(session),
-                )
-            })
-            .collect();
+        let reset = service_reset;
+        let previous_snapshots = std::mem::take(&mut self.snapshots);
+        let mut previous_rows = std::mem::take(&mut self.model.sessions)
+            .into_iter()
+            .map(|row| (row.key.clone(), row))
+            .collect::<HashMap<_, _>>();
+        let mut previous_tabs = std::mem::take(&mut self.model.session_tabs);
+        let merged = merge_sessions(
+            &previous_snapshots,
+            &mut previous_rows,
+            &mut previous_tabs,
+            &snapshot.sessions,
+            &observation.service,
+            reset,
+        );
+        let next_snapshots = merged.snapshots;
+        let mut dirty = merged.dirty;
+        // Removed rows/tabs must be republished as dirty so tab activity can
+        // retire their ledger entries even without a replacement source row.
+        dirty.extend(removed_session_keys(
+            &previous_rows,
+            &previous_tabs,
+            &next_snapshots,
+        ));
+        self.snapshots = next_snapshots;
+        self.model.sessions = merged.sessions;
+        self.model.session_tabs = merged.tabs;
+        // Rows missing from the new snapshot are removed by not reinserting
+        // them; history follows the retained snapshot keys.
+        self.model
+            .history
+            .retain(|key, _| self.snapshots.contains_key(key));
+        if reset {
+            self.model.sessions_reset = true;
+        }
+        self.model.sessions_dirty.extend(dirty);
         observation.published_cursor = Some(snapshot.cursor.clone());
         Ok(true)
     }
@@ -163,7 +310,8 @@ impl Worker {
                 .find(|row| &row.key == workspace)
                 .map(|row| row.project_id.clone())
         };
-        self.inbox.project(
+        let dirty: HashSet<SessionKey> = self.model.sessions_dirty.iter().cloned().collect();
+        let rebuilt = self.inbox.project(
             &self.session,
             &mut self.model.sessions,
             Projection {
@@ -175,7 +323,389 @@ impl Worker {
                     .map(|observation| &observation.sessions),
                 snapshots: &self.snapshots,
                 project: &project,
+                dirty: &dirty,
+                all: self.model.sessions_reset,
             },
         );
+        self.projected_rows = publish_rebuilt(&mut self.model, rebuilt);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use octarium_api::{
+        BackendId, SessionKey,
+        snapshots::{OpeningSnapshot, SettingsSnapshot},
+    };
+    use octarium_domain::{
+        ConversationSnapshot, ConversationState, RuntimeState, SessionId, SessionSummary,
+        session::provenance::TranscriptSnapshot, workspace::WorkspaceId,
+    };
+    use octarium_ui_sessions::{
+        composer::port::SessionPort,
+        controller::{
+            SessionHandle,
+            mailbox::{Admission, Projection, channel},
+        },
+    };
+
+    use super::*;
+    use crate::nsh::model::Model;
+
+    fn key(name: &str) -> SessionKey {
+        SessionKey {
+            workspace: octarium_api::WorkspaceKey {
+                backend: BackendId::parse("count").unwrap(),
+                workspace: WorkspaceId::parse("workspace").unwrap(),
+            },
+            session: SessionId::new(name),
+        }
+    }
+
+    fn snapshot(name: &str) -> Arc<SessionSnapshot> {
+        let key = key(name);
+        Arc::new(SessionSnapshot {
+            reading_window: None,
+            read_state: Default::default(),
+            summary: SessionSummary {
+                id: key.session.clone(),
+                session_file: None,
+                workspace_root: Default::default(),
+                name: None,
+                name_display: None,
+                first_message: None,
+                last_activity: 0,
+                runtime_state: RuntimeState::Idle,
+                unread_activity: false,
+            },
+            key,
+            opening: None,
+            generation: None,
+            input_capabilities: None,
+            permissions: Vec::new(),
+            permission_timeout: None,
+            commands: None,
+            transition_prepared: false,
+            extension_request_version: None,
+            editor_text: None,
+            revision: 1,
+            transcript: TranscriptSnapshot::default(),
+            conversation: ConversationSnapshot::from(&ConversationState::default()),
+            settings: SettingsSnapshot::default(),
+            runtime: RuntimeState::Idle,
+            queue: Vec::new(),
+            queue_state: None,
+        })
+    }
+
+    fn fifty() -> Vec<Arc<SessionSnapshot>> {
+        (0..50).map(|n| snapshot(&format!("session-{n}"))).collect()
+    }
+
+    fn service() -> ServiceId {
+        ServiceId {
+            backend: BackendId::parse("count").unwrap(),
+            epoch: 1,
+        }
+    }
+
+    #[test]
+    fn one_changed_session_rebuilds_one_row_and_one_native_tab() {
+        let sessions = fifty();
+        let empty_snapshots = HashMap::new();
+        let mut empty_rows = HashMap::new();
+        let mut empty_tabs = HashMap::new();
+        let first = merge_sessions(
+            &empty_snapshots,
+            &mut empty_rows,
+            &mut empty_tabs,
+            &sessions,
+            &service(),
+            false,
+        );
+        assert_eq!(first.rows_built, 50);
+        assert_eq!(first.tabs_built, 50);
+        let baseline_rows = first.sessions.clone();
+        let baseline_tabs = first.tabs.clone();
+
+        let mut changed = (*sessions[7]).clone();
+        changed.revision += 1;
+        changed.summary.unread_activity = true;
+        let mut next_sessions = sessions.clone();
+        next_sessions[7] = Arc::new(changed);
+        let mut previous_rows: HashMap<_, _> = first
+            .sessions
+            .into_iter()
+            .map(|row| (row.key.clone(), row))
+            .collect();
+        let mut previous_tabs = first.tabs;
+        let second = merge_sessions(
+            &first.snapshots,
+            &mut previous_rows,
+            &mut previous_tabs,
+            &next_sessions,
+            &service(),
+            false,
+        );
+        assert_eq!(second.rows_built, 1);
+        assert_eq!(second.tabs_built, 1);
+        assert_eq!(second.dirty, vec![key("session-7")]);
+        for (index, row) in second.sessions.iter().enumerate() {
+            if index == 7 {
+                assert!(!row.same_record(&baseline_rows[index]));
+            } else {
+                assert!(row.same_record(&baseline_rows[index]));
+                assert_eq!(row.publication(), baseline_rows[index].publication());
+                assert_eq!(
+                    second.tabs.get(&row.key).unwrap(),
+                    baseline_tabs.get(&row.key).unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn opening_incarnation_change_rebuilds_without_a_revision_bump() {
+        let sessions = fifty();
+        let mut first = merge_sessions(
+            &HashMap::new(),
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &sessions,
+            &service(),
+            false,
+        );
+        let baseline_rows = first.sessions.clone();
+        let mut changed = (*sessions[3]).clone();
+        changed.opening = Some(OpeningSnapshot {
+            incarnation: 2,
+            history_loading: false,
+            history_error: None,
+            source_revision: 1,
+        });
+        let mut next_sessions = sessions.clone();
+        next_sessions[3] = Arc::new(changed);
+        let mut previous_rows: HashMap<_, _> = first
+            .sessions
+            .into_iter()
+            .map(|row| (row.key.clone(), row))
+            .collect();
+        let second = merge_sessions(
+            &first.snapshots,
+            &mut previous_rows,
+            &mut first.tabs,
+            &next_sessions,
+            &service(),
+            false,
+        );
+        assert_eq!(second.rows_built, 1);
+        assert_eq!(second.tabs_built, 1);
+        assert_eq!(second.dirty, vec![key("session-3")]);
+        for (index, row) in second.sessions.iter().enumerate() {
+            if index == 3 {
+                assert!(!row.same_record(&baseline_rows[index]));
+            } else {
+                assert!(row.same_record(&baseline_rows[index]));
+            }
+        }
+    }
+
+    #[test]
+    fn activity_only_publication_refreshes_tab_facts_without_a_revision_change() {
+        let mut previous = snapshot("activity-only");
+        let mut next = (*previous).clone();
+        next.summary.last_activity = 42;
+        assert!(session_source_changed(&previous, &next));
+        assert_eq!(
+            crate::nsh::tab_activity::NativeTab::from_snapshot(&next).last_activity,
+            Some(42)
+        );
+        Arc::make_mut(&mut previous).summary.last_activity = 42;
+        assert!(!session_source_changed(&previous, &next));
+    }
+
+    #[test]
+    fn read_state_only_publication_dirties_the_session_without_a_revision_change() {
+        let previous = snapshot("read-state-only");
+        let mut next = (*previous).clone();
+        next.read_state.unread = octarium_api::UnreadCount::Count(3);
+        assert_eq!(previous.revision, next.revision);
+        assert!(session_source_changed(&previous, &next));
+        assert!(!session_source_changed(&next, &next));
+    }
+
+    #[test]
+    fn one_source_change_plus_one_local_ack_reaches_latest_without_rebuilding_other_rows() {
+        let sessions = fifty();
+        let first = merge_sessions(
+            &HashMap::new(),
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &sessions,
+            &service(),
+            false,
+        );
+        let baseline_rows = first.sessions.clone();
+        let mut rows: HashMap<_, _> = first
+            .sessions
+            .into_iter()
+            .map(|row| (row.key.clone(), row))
+            .collect();
+        let mut tabs = first.tabs;
+        let mut changed = (*sessions[7]).clone();
+        changed.revision += 1;
+        changed.conversation.phase = octarium_domain::ConversationPhase::Streaming;
+        let mut next_sessions = sessions.clone();
+        next_sessions[7] = Arc::new(changed);
+        let merged = merge_sessions(
+            &first.snapshots,
+            &mut rows,
+            &mut tabs,
+            &next_sessions,
+            &service(),
+            false,
+        );
+        assert_eq!(merged.rows_built, 1);
+        assert_eq!(merged.tabs_built, 1);
+        let mut rows = merged.sessions;
+        let service = service();
+        let source_dirty: HashSet<_> = merged.dirty.iter().cloned().collect();
+        let (mailbox, mut inbox) = channel();
+        let rebuild = inbox.project(
+            &SessionHandle::default(),
+            &mut rows,
+            Projection {
+                request: 1,
+                service: Some(&service),
+                owner: None,
+                snapshots: &merged.snapshots,
+                project: &|_| None,
+                dirty: &source_dirty,
+                all: false,
+            },
+        );
+        assert_eq!(rebuild, vec![key("session-7")]);
+        for (index, row) in rows.iter().enumerate() {
+            if index == 7 {
+                assert!(!row.same_record(&baseline_rows[index]));
+            } else {
+                assert!(row.same_record(&baseline_rows[index]));
+                assert_eq!(row.publication(), baseline_rows[index].publication());
+            }
+        }
+
+        let local = key("session-9");
+        mailbox
+            .acknowledge_binding(1, local.clone(), 1, 1)
+            .expect("local binding acknowledgment is queued");
+        let mut handle = SessionHandle::default();
+        let outcome = inbox.dispatch(
+            &mut handle,
+            Admission {
+                request: 1,
+                published: 1,
+                backend: None,
+                owner: None,
+                snapshots: &merged.snapshots,
+                project: &|_| None,
+            },
+        );
+        assert!(outcome.changed);
+        let local_rebuild = inbox.project(
+            &handle,
+            &mut rows,
+            Projection {
+                request: 1,
+                service: Some(&service),
+                owner: None,
+                snapshots: &merged.snapshots,
+                project: &|_| None,
+                dirty: &HashSet::new(),
+                all: false,
+            },
+        );
+        assert_eq!(local_rebuild, vec![local.clone()]);
+
+        let mut model = Model::connecting(1);
+        model.sessions = rows;
+        model.sessions_dirty = merged.dirty.clone();
+        assert_eq!(publish_rebuilt(&mut model, local_rebuild), 1);
+        let mut latest = Latest::default();
+        let published_dirty = model.sessions_dirty.clone();
+        latest.publish(model, published_dirty, false);
+        let taken = latest.take().expect("combined model publication");
+        assert!(taken.sessions_dirty.contains(&key("session-7")));
+        assert!(taken.sessions_dirty.contains(&local));
+        assert_eq!(taken.sessions_dirty.len(), 2);
+    }
+
+    #[test]
+    fn removed_session_is_dropped_and_reported_dirty() {
+        let sessions = vec![snapshot("session-0"), snapshot("session-1")];
+        let first = merge_sessions(
+            &HashMap::new(),
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &sessions,
+            &service(),
+            false,
+        );
+        let mut previous_rows: HashMap<_, _> = first
+            .sessions
+            .into_iter()
+            .map(|row| (row.key.clone(), row))
+            .collect();
+        let mut previous_tabs = first.tabs;
+        let next = merge_sessions(
+            &first.snapshots,
+            &mut previous_rows,
+            &mut previous_tabs,
+            &sessions[..1],
+            &service(),
+            false,
+        );
+        assert_eq!(next.sessions.len(), 1);
+        assert_eq!(next.tabs.len(), 1);
+        let removed = removed_session_keys(&previous_rows, &previous_tabs, &next.snapshots);
+        assert_eq!(removed, vec![key("session-1")]);
+    }
+
+    #[test]
+    fn scope_reset_rebuilds_every_row() {
+        let sessions = fifty();
+        let empty_snapshots = HashMap::new();
+        let mut empty_rows = HashMap::new();
+        let mut empty_tabs = HashMap::new();
+        let first = merge_sessions(
+            &empty_snapshots,
+            &mut empty_rows,
+            &mut empty_tabs,
+            &sessions,
+            &service(),
+            false,
+        );
+        let baseline_rows = first.sessions.clone();
+        let mut previous_rows: HashMap<_, _> = first
+            .sessions
+            .into_iter()
+            .map(|row| (row.key.clone(), row))
+            .collect();
+        let mut previous_tabs = first.tabs;
+        let reset = merge_sessions(
+            &first.snapshots,
+            &mut previous_rows,
+            &mut previous_tabs,
+            &sessions,
+            &service(),
+            true,
+        );
+        assert_eq!(reset.rows_built, 50);
+        assert_eq!(reset.tabs_built, 50);
+        assert_eq!(reset.dirty.len(), 50);
+        for (index, row) in reset.sessions.iter().enumerate() {
+            assert!(!row.same_record(&baseline_rows[index]));
+        }
     }
 }

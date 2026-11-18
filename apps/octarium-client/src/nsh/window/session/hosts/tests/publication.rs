@@ -124,77 +124,69 @@ fn same_host_observation_refresh_preserves_every_original_close_capture() {
 }
 
 #[test]
-fn accepted_publication_capacity_waits_without_eviction_and_existing_host_wins() {
-    use octarium_i18n::message::MessageId;
-    reactive(|mut state| {
-        state.port = Some(Rc::new(Mailbox::default()));
-        let old = fixture_session(&state, LeafId(0));
-        let mut spare = None;
-        for index in 1..HOST_LIMIT {
-            let mut key = old.id.key.clone();
-            key.session = octarium_domain::SessionId::new(format!("capacity-{index}"));
-            state
-                .model
-                .update(|model| model.sessions.push(row(key.clone(), 1)));
-            assert!(state.ensure_session_host(&key));
-            spare = Some(key);
-        }
-        let before = state.placements.get();
+fn accepted_publication_reclaims_inactive_bodies_at_the_soft_limit() {
+    let mut core = core();
+    let old = mounted_fixture_session(&mut core, LeafId(0));
+    let old_key = old.id.key.clone();
+    let mut fillers = Vec::new();
+    for index in 1..HOST_SOFT_LIMIT {
+        let mut key = old_key.clone();
+        key.session = octarium_domain::SessionId::new(format!("soft-{index}"));
+        fillers.push(key.clone());
+        mounted_session(&mut core, LeafId(0), key);
+    }
+    let selected = mounted_session(&mut core, LeafId(0), old_key.clone());
+    assert_eq!(selected.id, old.id);
+    run(&mut core, || {
+        let state = probe().state;
+        assert_eq!(state.session_hosts().len(), HOST_SOFT_LIMIT);
+    });
+    let key = old_key.clone();
+    run(&mut core, move || {
+        let state = probe().state;
         let mut next = state.model.get_untracked();
-        next.sessions[0] = row(old.id.key.clone(), 8);
+        next.sessions[0] = row(key, 8);
         state.publish_accepted_model(next);
+        assert!(state.session_transition().is_none());
+    });
+    core.commit();
+    let first = fillers[0].clone();
+    run(&mut core, move || {
+        let state = probe().state;
         assert_eq!(
-            state.session_transition(),
-            Some(MessageId::SessionPreparingCapacity)
+            state.selected_host().map(|host| host.id.incarnation),
+            Some(Some(8)),
+            "the selected body is recreated without a capacity wait"
         );
-        assert!(state.selected_host().is_none());
-        assert!(state.placements.get() == before);
-        assert_eq!(state.session_hosts().len(), HOST_LIMIT);
-        assert!(old.live());
-        assert!(state.host_leaf(&old.id).is_none());
-        let spare = spare.unwrap();
-        let settled = state
-            .session_hosts()
-            .into_iter()
-            .find(|h| h.id.key == spare)
-            .unwrap();
-        adopt(&settled);
-        state.close_session_host(&spare, Some(1));
-        let mut next = state.model.get_untracked();
-        next.sessions.retain(|row| row.key != spare);
-        state.publish_accepted_model(next);
-        adopt(&settled); // release only through the exact native revocation protocol
-        assert!(settled.model.with(|m| m.sessions.is_empty()));
-        assert!(!settled.composer.editor_request().editable);
+        assert!(state.session_hosts().len() <= HOST_SOFT_LIMIT);
         assert!(
-            !settled.composer.retention_pending(),
-            "settled spare: {:?}, failure {:?}",
-            settled.composer.editor_proposal(),
-            settled.composer.editor_failure()
+            !state
+                .session_hosts()
+                .iter()
+                .any(|host| host.id.key == first),
+            "the oldest inactive body is reclaimed for the selected replacement"
         );
-        state.poll_connection(); // settled teardown can free the slot this frame
-        state.poll_connection(); // the next normal frame admits the replacement
-        let replacement = state
-            .selected_host()
-            .expect("settled capacity release retries automatically");
-        assert_eq!(replacement.id.incarnation, Some(8));
-        assert!(state.session_hosts().len() <= HOST_LIMIT);
-
-        // A parked existing exact host is admissible even at the hard bound.
-        state.placements.set(before);
-        let key = old.id.key.clone();
-        while state.session_hosts().len() < HOST_LIMIT {
-            let mut added = key.clone();
-            added.session =
-                octarium_domain::SessionId::new(format!("refill-{}", state.session_hosts().len()));
+        let exact = ResourcePlacementId {
+            workspace: old_key.workspace.clone(),
+            identity: ResourceIdentity::Session {
+                key: old_key.clone(),
+                authority_request: state.model.with(|model| model.request),
+                service: state.model.with(|model| model.service.clone()),
+                incarnation: Some(8),
+                generation: Some(1),
+                revision: 1,
+            },
+        };
+        assert_eq!(
             state
-                .model
-                .update(|model| model.sessions.push(row(added.clone(), 1)));
-            assert!(state.ensure_session_host(&added));
-        }
-        state.poll_connection();
-        assert_eq!(state.selected_host().unwrap().id, replacement.id);
-        assert_eq!(state.session_hosts().len(), HOST_LIMIT);
+                .placements
+                .with(|placements| placements.resources.get(&exact).copied()),
+            Some(LeafId(0))
+        );
+        let current = state.selected_host().unwrap();
+        assert!(state.ensure_session_host(&current.id.key));
+        assert!(state.session_hosts().len() <= HOST_SOFT_LIMIT);
+        assert!(current.live());
     });
 }
 

@@ -174,6 +174,54 @@ fn descendants(app: &MenuHarness, root: NodeId) -> HashSet<NodeId> {
 }
 
 #[test]
+fn send_replaces_native_composer_without_replacing_the_reading_scroll() {
+    let mut app = MenuHarness::new(&Root::new::<ComposerWorkspace>(|| ()), 1600., 1000.);
+    let reading_scrolls = app.vertical_scrolls.clone();
+    assert!(
+        !reading_scrolls.is_empty(),
+        "the production reading must be mounted"
+    );
+    let composers = |app: &MenuHarness| {
+        app.components
+            .iter()
+            .filter(|(_, name)| name.as_str() == octarium_ui_sessions::composer::macos::NAME)
+            .map(|(id, _)| *id)
+            .collect::<HashSet<_>>()
+    };
+    let mut previous = composers(&app);
+    assert!(!previous.is_empty());
+    for incarnation in [2, 3] {
+        run(&mut app, move || {
+            STATE.with(|slot| {
+                let borrowed = slot.borrow();
+                let state = &borrowed.as_ref().unwrap().0;
+                let mut next = state.model.get_untracked();
+                next.sessions[0].incarnation = Some(incarnation);
+                next.sessions[0].composer.binding = incarnation;
+                next.sessions[0].composer.restoration = incarnation;
+                batch(|| {
+                    crate::nsh::window::session::hosts::tests::publish_fixture_model(state, next)
+                });
+                assert_eq!(
+                    state.selected_host().unwrap().id.incarnation,
+                    Some(incarnation)
+                );
+            })
+        });
+        assert!(
+            reading_scrolls.is_subset(&app.vertical_scrolls),
+            "SEND deleted an already mounted scroll; newly keyed composers may add their own scrolls"
+        );
+        let current = composers(&app);
+        assert!(
+            current.difference(&previous).next().is_some(),
+            "native custody must still be incarnation keyed"
+        );
+        previous = current;
+    }
+}
+
+#[test]
 fn marked_text_and_selection_updates_do_not_repaint_unchanged_sibling_controls() {
     let mut app = MenuHarness::new(&Root::new::<ComposerWorkspace>(|| ()), 1600., 1000.);
     emit(&mut app, EditorKind::Adopted, "draft", false, 5);

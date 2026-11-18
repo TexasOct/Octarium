@@ -172,7 +172,49 @@ static UI_FEEDBACK: EventSpec = EventSpec::new(
     ],
 );
 
+static MESSAGE_WINDOW: EventSpec = EventSpec::new(
+    TARGET,
+    Level::Info,
+    "client.message_window.changed",
+    "Bounded message window transition",
+    &[
+        FieldSpec::new(
+            "stage",
+            FieldKind::Label(&[
+                "demand",
+                "page_failed",
+                "admission_failed",
+                "viewport_failed",
+                "jump_latest",
+            ]),
+        ),
+        FieldSpec::new("error_code", FieldKind::Label(API_CODES)),
+        FieldSpec::new("pages", FieldKind::Unsigned),
+        FieldSpec::new("entries", FieldKind::Unsigned),
+        FieldSpec::new("bytes", FieldKind::Unsigned),
+    ],
+);
+
+#[allow(dead_code)]
+pub(crate) fn message_window(
+    stage: &'static str,
+    code: Option<octarium_api::ErrorCode>,
+    pages: usize,
+    entries: usize,
+    bytes: usize,
+) {
+    emit(&MESSAGE_WINDOW, |fields| {
+        fields
+            .label("stage", stage)
+            .label("error_code", code.map(api_code_label).unwrap_or("none"))
+            .unsigned("pages", pages as u64)
+            .unsigned("entries", entries as u64)
+            .unsigned("bytes", bytes as u64);
+    });
+}
+
 static INVENTORY: &[&EventSpec] = &[
+    &MESSAGE_WINDOW,
     &UI_FEEDBACK,
     &CLIENT_STARTED,
     &CLIENT_RUN_COMPLETED,

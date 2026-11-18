@@ -1,10 +1,7 @@
 //! Borrowed stream inputs and retained revision identity, independent of the host.
 use std::{collections::BTreeMap, sync::Arc};
 
-use octarium_api::{
-    RequestId,
-    history_preview::{SessionHistoryPreview, SessionHistoryPreviewSource},
-};
+use octarium_api::{RequestId, SessionHistoryPreview, SessionHistoryPreviewSource};
 
 use crate::domain::{
     ActivityItem, ConversationPhase, TimelineItem,
@@ -19,6 +16,15 @@ use crate::domain::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TranscriptRevision<'a> {
     Canonical(u64),
+    Windowed {
+        revision: u64,
+        start: u64,
+    },
+    Paged {
+        revision: u64,
+        start: u64,
+        pages: u64,
+    },
     Child {
         identity: &'a str,
         evidence: &'a str,
@@ -40,6 +46,15 @@ pub struct SavedOrigin {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoredRevision {
     Canonical(u64),
+    Windowed {
+        revision: u64,
+        start: u64,
+    },
+    Paged {
+        revision: u64,
+        start: u64,
+        pages: u64,
+    },
     Child {
         identity: Arc<str>,
         evidence: Arc<str>,
@@ -59,6 +74,25 @@ impl TranscriptRevision<'_> {
                 },
             ) => identity == old_identity.as_ref() && evidence == old_evidence.as_ref(),
             (Self::Canonical(value), StoredRevision::Canonical(old)) => value == *old,
+            (
+                Self::Windowed { revision, start },
+                StoredRevision::Windowed {
+                    revision: old,
+                    start: old_start,
+                },
+            ) => revision == *old && start == *old_start,
+            (
+                Self::Paged {
+                    revision,
+                    start,
+                    pages,
+                },
+                StoredRevision::Paged {
+                    revision: old,
+                    start: old_start,
+                    pages: old_pages,
+                },
+            ) => revision == *old && start == *old_start && pages == *old_pages,
             (Self::Saved { request, source }, StoredRevision::Saved(old)) => {
                 *request == old.request && *source == old.source
             }
@@ -74,6 +108,16 @@ impl TranscriptRevision<'_> {
                 evidence: evidence.into(),
             },
             Self::Canonical(value) => StoredRevision::Canonical(value),
+            Self::Windowed { revision, start } => StoredRevision::Windowed { revision, start },
+            Self::Paged {
+                revision,
+                start,
+                pages,
+            } => StoredRevision::Paged {
+                revision,
+                start,
+                pages,
+            },
             Self::Saved { request, source } => StoredRevision::Saved(Arc::new(SavedOrigin {
                 request: request.clone(),
                 source: source.clone(),
@@ -166,7 +210,13 @@ impl<'a> TranscriptRead<'a> {
             phase: &conversation.phase,
             activities: &conversation.activities,
             tool_timings: Some(&conversation.tool_timings),
-            sources: TranscriptRevision::Canonical(revision.sources),
+            sources: snapshot.reading_window.map_or(
+                TranscriptRevision::Canonical(revision.sources),
+                |window| TranscriptRevision::Windowed {
+                    revision: revision.sources,
+                    start: window.timeline_start,
+                },
+            ),
             stream: TranscriptRevision::Canonical(revision.stream),
             active: revision.active.as_ref(),
             retained: revision.retained.as_ref(),

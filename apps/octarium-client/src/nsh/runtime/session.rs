@@ -68,7 +68,11 @@ impl Worker {
     pub(super) fn poll_retired_sessions(&mut self) -> bool {
         let mut changed = false;
         for owner in &mut self.retired_sessions {
-            changed |= owner.poll().needs_frame;
+            let polled = owner.poll();
+            for key in polled.dirty_sessions {
+                self.inbox.mark_dirty(key);
+            }
+            changed |= polled.needs_frame;
         }
         // Settled unknown/accepted tombstones still fence a later revisit.
         self.retired_sessions

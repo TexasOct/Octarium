@@ -1,10 +1,15 @@
 //! Live receive order is independent of canonical completion order.
 mod aggregate;
+mod canonical_payload;
 use octarium_domain::session::{
-    event::SessionEvent, message::MessageDelta, projection::ConversationState,
+    event::SessionEvent,
+    message::{MessageDelta, MessageVisibility},
+    projection::ConversationState,
+    provenance::StreamEpoch,
 };
 
 use super::*;
+use crate::presentation::DisplayRow;
 
 fn identified(id: &str, block: ContentBlock) -> NormalizedMessage {
     let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![block], json!({}));
@@ -22,6 +27,171 @@ fn observed(state: &ConversationState, revision: u64) -> TranscriptRead<'_> {
     input.sources = TranscriptRevision::Canonical(revision);
     input.stream = TranscriptRevision::Canonical(revision);
     input
+}
+
+fn row_text(row: &DisplayRow) -> String {
+    match &row.body {
+        DisplayBody::Prose { blocks, .. } => blocks
+            .iter()
+            .filter_map(|block| block.text.as_deref())
+            .collect(),
+        DisplayBody::Information(info) => info
+            .sections
+            .iter()
+            .flat_map(|section| &section.contents)
+            .map(|content| content.text.to_string())
+            .collect(),
+        _ => String::new(),
+    }
+}
+
+fn anonymous(text: &str) -> NormalizedMessage {
+    NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(text.into())],
+        json!({"text":text}),
+    )
+}
+
+#[test]
+fn anonymous_switched_preview_keeps_local_keys_sparse_slots_and_old_body() {
+    let mut state = ConversationState::default();
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous("first"),
+    });
+    let mut presentation = Presentation::default();
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    let first = presentation
+        .rows
+        .iter()
+        .find(|row| row_text(row) == "first")
+        .expect("first anonymous preview");
+    let (first_key, first_source) = (first.key, first.sources[0].key);
+
+    state.apply(SessionEvent::MessageUpdate {
+        delta: MessageDelta::Thinking {
+            index: 4,
+            delta: "tail".into(),
+        },
+    });
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    let tail = presentation
+        .rows
+        .iter()
+        .find(|row| row_text(row) == "tail")
+        .expect("sparse anonymous slot");
+    let (tail_key, tail_block) = (tail.key, tail.sources[0].block_index);
+    assert_eq!(tail_block, 4);
+
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous("second"),
+    });
+    presentation.update_read(observed(&state, 3), |_, _| true);
+    let first = presentation
+        .rows
+        .iter()
+        .find(|row| row_text(row) == "first")
+        .expect("switched preview remains readable");
+    assert_eq!(
+        first.key, first_key,
+        "local display identity survives switch"
+    );
+    assert_eq!(first.sources[0].key, first_source);
+    let tail = presentation
+        .rows
+        .iter()
+        .find(|row| row_text(row) == "tail")
+        .expect("switched sparse slot remains readable");
+    assert_eq!(tail.key, tail_key);
+    assert_eq!(tail.sources[0].block_index, 4, "sparse slot stays sparse");
+    let second = presentation
+        .rows
+        .iter()
+        .find(|row| row_text(row) == "second")
+        .expect("current anonymous preview");
+    assert_ne!(second.key, first_key);
+    assert_ne!(second.key, tail_key);
+    let second_key = second.key;
+
+    state.apply(SessionEvent::MessageEnd {
+        message: anonymous("second final"),
+    });
+    presentation.update_read(observed(&state, 4), |_, _| true);
+    assert!(
+        presentation
+            .rows
+            .iter()
+            .any(|row| row_text(row) == "first" && row.key == first_key),
+        "ending the current anonymous slot cannot delete the switched preview"
+    );
+    assert!(
+        presentation
+            .rows
+            .iter()
+            .any(|row| row_text(row) == "tail" && row.key == tail_key),
+        "ending the current anonymous slot cannot delete its sparse sibling"
+    );
+    assert_eq!(
+        presentation
+            .rows
+            .iter()
+            .filter(|row| row_text(row) == "second final")
+            .count(),
+        1,
+        "the local receiving row replaces only the current preview"
+    );
+    assert!(
+        !presentation.rows.iter().any(|row| row.key == second_key),
+        "the consumed current preview is replaced, not retained as a second body"
+    );
+}
+
+#[test]
+fn anonymous_same_text_with_different_local_sequences_stays_distinct() {
+    let mut state = ConversationState::default();
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous("same"),
+    });
+    let mut presentation = Presentation::default();
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous("same"),
+    });
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    let rows = presentation
+        .rows
+        .iter()
+        .filter(|row| row_text(row) == "same")
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2, "equal bodies are not identity evidence");
+    assert_ne!(rows[0].key, rows[1].key);
+}
+
+#[test]
+fn hidden_anonymous_preview_never_leaks_when_switched() {
+    let mut hidden = anonymous("secret");
+    hidden.visibility = MessageVisibility::Hidden;
+    let mut state = ConversationState::default();
+    state.apply(SessionEvent::MessageStart { message: hidden });
+    let mut presentation = Presentation::default();
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    assert!(
+        !presentation
+            .rows
+            .iter()
+            .any(|row| row_text(row).contains("secret"))
+    );
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous("shown"),
+    });
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    assert!(
+        !presentation
+            .rows
+            .iter()
+            .any(|row| row_text(row).contains("secret"))
+    );
+    assert!(presentation.rows.iter().any(|row| row_text(row) == "shown"));
 }
 
 #[test]
@@ -648,5 +818,123 @@ fn anonymous_native_preview_keeps_reducer_order_across_opaque_source_metadata() 
     assert_eq!(
         p.native_stream_order(input),
         std::collections::HashMap::new()
+    );
+}
+
+fn settled_preview_state() -> (ConversationState, StreamEpoch) {
+    use octarium_domain::session::projection::StreamingMessage;
+    let mut canonical = identified("retained", ContentBlock::Text("settled".into()));
+    canonical.observation_sequence = Some(7);
+    let mut preview = canonical.clone();
+    preview.blocks = vec![ContentBlock::Text("settled".into())];
+    let mut state = ConversationState::default();
+    state.timeline = vec![TimelineItem::HistoryMessage(canonical)];
+    state.timeline_sequences = vec![Some(7)];
+    state.streaming = Some(StreamingMessage {
+        message: Some(preview),
+        blocks: std::collections::BTreeMap::from([(2, ContentBlock::Text("settled".into()))]),
+        ..Default::default()
+    });
+    state.phase = ConversationPhase::Streaming;
+    let epoch = StreamEpoch {
+        epoch: 3,
+        generation: Some(1),
+        producer_message_id: Some("retained".into()),
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    };
+    (state, epoch)
+}
+
+fn prose_rows(presentation: &Presentation) -> Vec<String> {
+    presentation
+        .rows
+        .iter()
+        .filter_map(|row| match &row.body {
+            DisplayBody::Prose { blocks, .. } => Some(
+                blocks
+                    .iter()
+                    .filter_map(|block| block.text.as_deref())
+                    .collect::<String>(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn consumed_native_previews_do_not_fall_back_to_the_legacy_stream() {
+    let (state, epoch) = settled_preview_state();
+    let mut presentation = Presentation::default();
+    let mut input = observed(&state, 1);
+    input.active = Some(&epoch);
+    presentation.update_read(input, |_, _| true);
+    let rendered = prose_rows(&presentation);
+    assert_eq!(
+        rendered.iter().filter(|text| *text == "settled").count(),
+        1,
+        "a preview fully represented by its canonical receipt fell back to the legacy stream: {rendered:?}"
+    );
+}
+
+#[test]
+fn mixed_consumed_and_ongoing_native_previews_project_the_ongoing_one() {
+    use octarium_domain::session::projection::StreamingMessage;
+    let (mut state, epoch) = settled_preview_state();
+    let mut ongoing = identified("ongoing", ContentBlock::Text("ongoing".into()));
+    ongoing.observation_sequence = Some(9);
+    state.suspended_streams = vec![StreamingMessage {
+        message: Some(ongoing),
+        blocks: std::collections::BTreeMap::from([(0, ContentBlock::Text("ongoing".into()))]),
+        ..Default::default()
+    }];
+    let mut presentation = Presentation::default();
+    let mut input = observed(&state, 1);
+    input.active = Some(&epoch);
+    presentation.update_read(input, |_, _| true);
+    let rendered = prose_rows(&presentation);
+    assert_eq!(
+        rendered.iter().filter(|text| *text == "settled").count(),
+        1,
+        "the consumed receipt was projected more than once: {rendered:?}"
+    );
+    assert_eq!(
+        rendered.iter().filter(|text| *text == "ongoing").count(),
+        1,
+        "the unmatched ongoing preview was dropped: {rendered:?}"
+    );
+}
+
+#[test]
+fn unsequenced_native_preview_without_a_producer_stays_visible() {
+    use octarium_domain::session::projection::StreamingMessage;
+    let legacy = anonymous("legacy");
+    let mut state = ConversationState::default();
+    state.streaming = Some(StreamingMessage {
+        message: Some(legacy),
+        blocks: std::collections::BTreeMap::from([(0, ContentBlock::Text("legacy".into()))]),
+        ..Default::default()
+    });
+    state.phase = ConversationPhase::Streaming;
+    let epoch = StreamEpoch {
+        epoch: 1,
+        generation: None,
+        producer_message_id: None,
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    };
+    let mut presentation = Presentation::default();
+    let mut input = observed(&state, 1);
+    input.active = Some(&epoch);
+    presentation.update_read(input, |_, _| true);
+    let rendered = prose_rows(&presentation);
+    assert_eq!(
+        rendered.iter().filter(|text| *text == "legacy").count(),
+        1,
+        "an unsequenced legacy preview without producer identity disappeared: {rendered:?}"
     );
 }

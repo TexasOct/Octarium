@@ -17,52 +17,133 @@ fn earliest_sources(
     order
 }
 
+/// Projected native previews and whether the current single-slot draft is
+/// owned by native metadata. An empty `messages` list alone cannot be read as
+/// "everything consumed": it also covers drafts with no eligible metadata.
+pub(super) struct NativePreviews {
+    pub(super) messages: Vec<LiveMessage>,
+    pub(super) current_handled: bool,
+}
+
 impl Presentation {
-    pub(super) fn native_previews(read: TranscriptRead<'_>) -> Vec<LiveMessage> {
+    pub(super) fn native_previews(read: TranscriptRead<'_>) -> NativePreviews {
         if !read.live_messages.is_empty() {
-            return vec![];
+            return NativePreviews {
+                messages: vec![],
+                current_handled: false,
+            };
         }
         let drafts = read
             .suspended_streams
             .iter()
-            .chain(read.streaming.filter(|_| !read.streaming_hidden));
+            .map(|draft| (draft, false))
+            .chain(
+                read.streaming
+                    .filter(|_| !read.streaming_hidden)
+                    .map(|draft| (draft, true)),
+            );
         let mut messages = Vec::new();
-        for draft in drafts {
-            let Some(metadata) = draft.message.as_ref().filter(|message| {
-                message
-                    .producer_message_id
-                    .as_ref()
-                    .is_some_and(|id| !id.trim().is_empty())
-            }) else {
+        let mut current_handled = false;
+        for (draft, current) in drafts {
+            let Some(metadata) = draft
+                .message
+                .as_ref()
+                .filter(|message| message.visibility == MessageVisibility::Visible)
+            else {
                 continue;
             };
-            let producer = metadata.producer_message_id.as_ref().unwrap();
-            let owner = serde_json::json!([
-                producer,
-                format!("{:?}", metadata.role),
-                metadata.tool_call_id,
-                metadata.tool_name,
-                metadata.observation_sequence
-            ])
-            .to_string();
-            // Canonical messages replace their preview, including when several
-            // receipts are batched into one snapshot.
-            if read.timeline.iter().filter_map(message).any(|message| {
-                message.producer_message_id.as_ref() == Some(producer)
-                    && message.role == metadata.role
-                    && message.tool_call_id == metadata.tool_call_id
-                    && message.tool_name == metadata.tool_name
-                    && message.observation_sequence == metadata.observation_sequence
-            }) {
+            let producer = metadata
+                .producer_message_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty());
+            if current && (producer.is_some() || metadata.observation_sequence.is_some()) {
+                // A native-identified current draft owns the single-slot stream
+                // position whether or not every one of its blocks is consumed.
+                // The legacy fallback must not resurrect a second copy of it.
+                current_handled = true;
+            }
+            let (canonical, fully_covered) = if let Some(producer) = producer {
+                let mut matching = read.timeline.iter().filter_map(message).filter(|message| {
+                    message.producer_message_id.as_deref() == Some(producer)
+                        && message.role == metadata.role
+                        && message.tool_call_id == metadata.tool_call_id
+                        && message.tool_name == metadata.tool_name
+                        && message.observation_sequence == metadata.observation_sequence
+                });
+                let canonical = matching.next();
+                if let Some(canonical) = canonical
+                    && matching.next().is_none()
+                {
+                    if canonical.blocks == draft.blocks.values().cloned().collect::<Vec<_>>() {
+                        (None, true)
+                    } else {
+                        (Some(canonical), false)
+                    }
+                } else {
+                    (None, false)
+                }
+            } else {
+                (None, false)
+            };
+            if fully_covered {
                 continue;
             }
+            let owner = if let Some(producer) = producer {
+                serde_json::json!([
+                    producer,
+                    format!("{:?}", metadata.role),
+                    metadata.tool_call_id,
+                    metadata.tool_name,
+                    metadata.observation_sequence
+                ])
+                .to_string()
+            } else {
+                // Opaque display identity for an unordered anonymous observation.
+                // It is scoped to this presentation namespace, not a native or
+                // producer ID, and never derives from text or source position.
+                let Some(sequence) = metadata.observation_sequence else {
+                    continue;
+                };
+                // Only a non-streaming local receipt can prove this anonymous
+                // observation was consumed. Saved history never supplies that
+                // proof, and a closed suspended draft must not be guessed away.
+                if !draft.closed
+                    && read.timeline.iter().any(|item| {
+                        let TimelineItem::Message(message) = item else {
+                            return false;
+                        };
+                        message.observation_sequence == Some(sequence)
+                            && message.role == metadata.role
+                            && message.tool_call_id == metadata.tool_call_id
+                            && message.tool_name == metadata.tool_name
+                    })
+                {
+                    continue;
+                }
+                serde_json::json!([
+                    "observation",
+                    sequence,
+                    format!("{:?}", metadata.role),
+                    metadata.tool_call_id,
+                    metadata.tool_name
+                ])
+                .to_string()
+            };
+            let state = if producer.is_none()
+                && draft.closed
+                && matches!(draft.state, None | Some(ActivityState::Running))
+            {
+                Some(ActivityState::Interrupted)
+            } else {
+                draft.state
+            };
             if matches!(
                 metadata.role,
                 MessageRole::ToolResult | MessageRole::BashExecution
             ) {
                 let mut message = metadata.clone();
                 message.blocks = draft.blocks.values().cloned().collect();
-                message.state = draft.state;
+                message.state = state;
                 message.result_presentation = draft.result_presentation.clone();
                 let mut live = LiveMessage::new(format!("native:{owner}:result"), message)
                     .with_streaming(!draft.closed);
@@ -70,10 +151,29 @@ impl Presentation {
                 messages.push(live);
                 continue;
             }
+            let covered = canonical
+                .filter(|_| {
+                    !matches!(
+                        metadata.role,
+                        MessageRole::ToolResult | MessageRole::BashExecution
+                    )
+                })
+                .map(|canonical| {
+                    draft
+                        .blocks
+                        .iter()
+                        .filter(|(index, block)| canonical.blocks.get(**index) == Some(*block))
+                        .map(|(index, _)| *index)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
             for (index, block) in &draft.blocks {
+                if covered.contains(index) {
+                    continue;
+                }
                 let mut message = metadata.clone();
                 message.blocks = vec![block.clone()];
-                message.state = draft.state;
+                message.state = state;
                 message.tool_presentations = draft.tool_presentations.clone();
                 message.result_presentation = draft.result_presentation.clone();
                 messages.push(
@@ -83,7 +183,10 @@ impl Presentation {
                 );
             }
         }
-        messages
+        NativePreviews {
+            messages,
+            current_handled,
+        }
     }
 
     /// The anonymous single-slot path still has reducer-owned chronology. It
@@ -92,8 +195,55 @@ impl Presentation {
         &self,
         read: TranscriptRead<'_>,
     ) -> HashMap<SourceKey, Option<u64>> {
-        if !read.live_messages.is_empty() || read.streaming_hidden {
+        if read.streaming_hidden {
             return HashMap::new();
+        }
+        if !read.live_messages.is_empty() {
+            // The live path keys anonymous drafts by a local observation tag.
+            // Their reducer-owned sparse sequences still have to invalidate the
+            // cached row order even when the stream revision itself is stable.
+            let Some(epoch) = read.active.or(read.retained) else {
+                return HashMap::new();
+            };
+            if epoch
+                .producer_message_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+            {
+                return HashMap::new();
+            }
+            let mut order = HashMap::new();
+            for live in read.live_messages {
+                let anonymous = live
+                    .message
+                    .producer_message_id
+                    .as_deref()
+                    .is_none_or(|id| id.trim().is_empty());
+                if !anonymous
+                    || live.message.role != epoch.role
+                    || live.message.tool_call_id != epoch.tool_call_id
+                    || live.message.tool_name != epoch.tool_name
+                {
+                    continue;
+                }
+                let Some((_, atoms)) = self.live.iter().find(|(stored, _)| stored.key == live.key)
+                else {
+                    continue;
+                };
+                for source in atoms.iter().flat_map(|atom| &atom.row.sources) {
+                    if source.timeline_index.is_none() {
+                        order.insert(
+                            source.key,
+                            live.message
+                                .block_sequences
+                                .get(&source.block_index)
+                                .copied()
+                                .or(live.message.observation_sequence),
+                        );
+                    }
+                }
+            }
+            return order;
         }
         let Some(epoch) = read.active.or(read.retained) else {
             return HashMap::new();
@@ -135,19 +285,25 @@ impl Presentation {
         read: TranscriptRead<'_>,
     ) {
         let native = self.native_stream_order(read);
-        let live = earliest_sources(self.live.iter().flat_map(|(live, atoms)| {
-            atoms.iter().flat_map(move |atom| {
-                atom.row.sources.iter().map(move |source| {
-                    let sequence = live
-                        .message
-                        .block_sequences
-                        .get(&source.block_index)
-                        .copied()
-                        .or(live.message.observation_sequence);
-                    (source.key, sequence)
+        let live = if read.live_messages.is_empty() {
+            // A cached native live projection must not survive a fallback to the
+            // legacy single-slot path that has no live messages this read.
+            HashMap::new()
+        } else {
+            earliest_sources(self.live.iter().flat_map(|(live, atoms)| {
+                atoms.iter().flat_map(move |atom| {
+                    atom.row.sources.iter().map(move |source| {
+                        let sequence = live
+                            .message
+                            .block_sequences
+                            .get(&source.block_index)
+                            .copied()
+                            .or(live.message.observation_sequence);
+                        (source.key, sequence)
+                    })
                 })
-            })
-        }));
+            }))
+        };
         let tool_positions = self.tool_rows.iter().filter_map(|(index, id, _, _)| {
             let row = rows.get(*index)?;
             let DisplayBody::Information(info) = &row.body else { return None };
@@ -186,8 +342,9 @@ impl Presentation {
                                         read.timeline_sequences.get(index).copied().flatten()
                                     })
                             } else {
-                                live.get(&source.key)
-                                    .or_else(|| native.get(&source.key))
+                                native
+                                    .get(&source.key)
+                                    .or_else(|| live.get(&source.key))
                                     .copied()
                                     .flatten()
                             }

@@ -100,6 +100,8 @@ pub(super) fn build(message_count: usize) -> Result<Fixture, &'static str> {
     }
     let conversation = ConversationSnapshot::from(&state);
     let snapshot = SessionSnapshot {
+        reading_window: None,
+        read_state: Default::default(),
         key,
         summary: SessionSummary {
             id: session,

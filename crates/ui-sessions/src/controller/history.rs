@@ -1,0 +1,448 @@
+//! Saved-history paging for one observed session.
+//!
+//! The controller owns the page cursor and the bounded saved-history prefix;
+//! the message projector joins that prefix to the live snapshot, so a page
+//! never becomes execution authority or an alternate transcript.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use octarium_api::{
+    BackendError, BackendHandle, ErrorCode, Query, QueryResult, RequestHandle, RequestPoll,
+    ServiceId, SessionHistoryPage, SessionKey, snapshots::SessionSnapshot,
+};
+use octarium_domain::session::history::SessionEntry;
+use octarium_ui_message::{
+    navigation::{Navigation, NavigationIntent, NavigationView},
+    rows::TranscriptRow,
+    transcripts::{HistoryJoin, Transcripts},
+    window::{AdmissionError, MAX_WINDOW_ENTRIES, checked_entries},
+};
+
+#[cfg(test)]
+mod tests;
+
+/// One saved-history lane. `next_older` is a service-issued continuation; it
+/// is never interpreted locally and never survives a service/incarnation swap.
+struct PagedSession {
+    key: SessionKey,
+    service: ServiceId,
+    incarnation: u64,
+    identity: u64,
+    entries: Vec<SessionEntry>,
+    view: Option<String>,
+    join: HistoryJoin,
+    revision: u64,
+    request: Option<RequestHandle<QueryResult>>,
+    next_older: Option<String>,
+    loading: bool,
+    error: Option<BackendError>,
+    pages: u64,
+    rows: Arc<Vec<TranscriptRow>>,
+    /// Published reading namespace. Kept separately from `rows` so Follow
+    /// remains valid across a JumpLatest splice before reprojection finishes.
+    namespace: u64,
+    navigation: NavigationView,
+    /// Last accepted UI navigation sequence. `NavigationView.latest_revision`
+    /// is reserved for the JumpLatest epoch consumed by the transcript.
+    navigation_sequence: u64,
+    /// A JumpLatest cleared the prefix but the projector has not republished
+    /// the replacement namespace yet. Viewport intents in this window carry
+    /// row ids from the discarded source and must not pin the new tail.
+    jump_pending: bool,
+}
+
+impl PagedSession {
+    fn new(key: SessionKey, service: ServiceId, incarnation: u64, identity: u64) -> Self {
+        Self {
+            key,
+            service,
+            incarnation,
+            identity,
+            entries: Vec::new(),
+            view: None,
+            join: HistoryJoin::NoBoundary,
+            revision: 0,
+            request: None,
+            next_older: None,
+            loading: false,
+            error: None,
+            pages: 0,
+            rows: Arc::default(),
+            namespace: 0,
+            navigation: NavigationView::default(),
+            navigation_sequence: 0,
+            jump_pending: false,
+        }
+    }
+
+    fn apply_page(&mut self, page: SessionHistoryPage) -> Result<(), BackendError> {
+        if page.session != self.key
+            || page.service != self.service
+            || page.incarnation != self.incarnation
+        {
+            return Err(BackendError::new(
+                ErrorCode::ReadFailed,
+                "history page belongs to another session, service or incarnation",
+            ));
+        }
+        if let Some(view) = &self.view
+            && page.view != *view
+        {
+            self.entries.clear();
+            self.view = None;
+            self.pages = 0;
+            self.next_older = None;
+            return Err(BackendError::new(
+                ErrorCode::ReadFailed,
+                "history source changed; reload the tail",
+            ));
+        }
+        let mut combined = if self.pages == 0 {
+            page.entries
+        } else {
+            let mut combined = page.entries;
+            combined.extend(self.entries.iter().cloned());
+            combined
+        };
+        let mut seen = HashSet::new();
+        combined.retain(|entry| {
+            entry
+                .meta
+                .id
+                .as_deref()
+                .is_none_or(|id| seen.insert(id.to_owned()))
+        });
+        if combined.len() > MAX_WINDOW_ENTRIES {
+            combined.drain(..combined.len() - MAX_WINDOW_ENTRIES);
+        }
+        let (entries, _bytes) = checked_entries(combined.iter()).map_err(admission_error)?;
+        self.entries = entries;
+        self.view = Some(page.view);
+        self.pages = self.pages.saturating_add(1);
+        self.revision = self.revision.saturating_add(1);
+        self.next_older = page.next_older;
+        Ok(())
+    }
+}
+
+/// Publication of one lane's paging state to the row owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PagingView {
+    pub pages: usize,
+    pub has_older: bool,
+    pub loading: bool,
+    pub error: Option<ErrorCode>,
+    /// Content revision; changes on every installed page and JumpLatest.
+    pub revision: u64,
+}
+
+/// Controller-owned paging state, one lane per observed session.
+#[derive(Default)]
+pub(super) struct HistoryPager {
+    sessions: HashMap<SessionKey, PagedSession>,
+    transcripts: Transcripts,
+    next_identity: u64,
+}
+
+impl HistoryPager {
+    /// Admit one older-page request for `key`. The first call opens the frozen
+    /// tail; later calls continue from the service-issued cursor. A repeated
+    /// call while the request is in flight is a no-op, not a second query.
+    pub(super) fn request(
+        &mut self,
+        backend: &BackendHandle,
+        key: &SessionKey,
+        service: &ServiceId,
+        incarnation: Option<u64>,
+    ) -> Result<(), BackendError> {
+        let incarnation = incarnation.unwrap_or_default();
+        if self.sessions.get(key).is_some_and(|session| {
+            session.service != *service || session.incarnation != incarnation
+        }) {
+            self.transcripts.remove(key);
+            self.sessions.remove(key);
+        }
+        if !self.sessions.contains_key(key) {
+            let identity = self.next_identity;
+            self.next_identity = self.next_identity.saturating_add(1);
+            self.sessions.insert(
+                key.clone(),
+                PagedSession::new(key.clone(), service.clone(), incarnation, identity),
+            );
+        }
+        let session = self
+            .sessions
+            .get_mut(key)
+            .expect("paging lane inserted above");
+        if session.loading {
+            return Ok(());
+        }
+        if session.pages > 0 && session.next_older.is_none() {
+            return Ok(());
+        }
+        let before = session.next_older.clone();
+        match backend.query(Query::SessionHistoryPage {
+            session: key.clone(),
+            before,
+            anchor: None,
+        }) {
+            Ok(request) => {
+                session.request = Some(request);
+                session.loading = true;
+                session.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                session.error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    /// Keys with an in-flight request, so a projection pass can observe them
+    /// without polling every retained session.
+    pub(super) fn pending(&self) -> Vec<SessionKey> {
+        self.sessions
+            .iter()
+            .filter(|(_, session)| session.request.is_some())
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// Observe one lane's in-flight request. Returns true when a page was
+    /// installed or a terminal error was observed, so the caller republishes.
+    pub(super) fn poll(&mut self, key: &SessionKey) -> bool {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return false;
+        };
+        let Some(request) = session.request.as_ref() else {
+            return false;
+        };
+        let polled = match request.try_poll() {
+            Ok(RequestPoll::Pending) => return false,
+            Ok(RequestPoll::Ready(result)) => result,
+            Err(error) => Err(error),
+        };
+        session.request = None;
+        session.loading = false;
+        let changed = match polled {
+            Ok(QueryResult::SessionHistoryPage(page)) => {
+                match session.apply_page((*page).clone()) {
+                    Ok(()) => {
+                        session.error = None;
+                        true
+                    }
+                    Err(error) => {
+                        session.error = Some(error);
+                        true
+                    }
+                }
+            }
+            Ok(_) => {
+                session.error = Some(BackendError::new(
+                    ErrorCode::ReadFailed,
+                    "history query returned an unexpected result",
+                ));
+                true
+            }
+            Err(error) => {
+                session.error = Some(error);
+                true
+            }
+        };
+        changed
+    }
+
+    /// Presentation locale is a rendering input, not a reader generation.
+    pub(super) fn set_locale(
+        &mut self,
+        locale: octarium_domain::settings::locale::SupportedLocale,
+    ) -> bool {
+        self.transcripts.set_locale(locale)
+    }
+
+    /// Verified ancestry join for the projected prefix.
+    pub fn join(&self, key: &SessionKey) -> Option<HistoryJoin> {
+        self.sessions.get(key).map(|session| session.join)
+    }
+
+    /// Published navigation state for one reading.
+    pub(super) fn navigation(&self, key: &SessionKey) -> Option<NavigationView> {
+        self.sessions.get(key).map(|session| session.navigation)
+    }
+
+    /// Apply one fenced viewport/follow/jump request. Returns false for stale,
+    /// foreign-namespace or unknown-row intents, which are not errors.
+    pub(super) fn navigate(
+        &mut self,
+        key: &SessionKey,
+        intent: NavigationIntent,
+    ) -> Result<bool, BackendError> {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return Ok(false);
+        };
+        if intent.sequence <= session.navigation_sequence {
+            return Ok(false);
+        }
+        // Follow and JumpLatest are lane-level modes, not row references:
+        // they stay valid across a JumpLatest namespace splice. Only Viewport
+        // needs the published source identity and a live row set.
+        if let Navigation::Viewport { .. } = intent.action
+            && (session.jump_pending || intent.namespace != session.namespace)
+        {
+            return Ok(false);
+        }
+        session.navigation_sequence = intent.sequence;
+        match intent.action {
+            Navigation::JumpLatest => {
+                // Far navigation discards the paged prefix; the next tail
+                // request reopens the frozen window at the live boundary.
+                session.request = None;
+                session.loading = false;
+                session.error = None;
+                session.entries.clear();
+                session.view = None;
+                session.pages = 0;
+                session.next_older = None;
+                session.revision = session.revision.saturating_add(1);
+                session.join = HistoryJoin::NoBoundary;
+                session.jump_pending = true;
+                session.navigation = NavigationView {
+                    anchor: None,
+                    following: true,
+                    latest_revision: intent.sequence,
+                };
+                self.transcripts.release_history(key);
+            }
+            Navigation::Follow(following) => {
+                session.navigation.following = following;
+                if following {
+                    session.navigation.anchor = None;
+                }
+            }
+            Navigation::Viewport { anchor, visible } => {
+                if !anchor.intra.is_finite() || !session.rows.iter().any(|row| row.id == anchor.row)
+                {
+                    return Ok(false);
+                }
+                if visible.len() > 128 {
+                    return Err(BackendError::new(
+                        ErrorCode::Backpressure,
+                        "viewport exceeds the visible-row allowance",
+                    ));
+                }
+                let mut visible = visible;
+                if visible.iter().any(|row| {
+                    row.namespace() != intent.namespace
+                        || !session.rows.iter().any(|current| current.id == *row)
+                }) {
+                    return Ok(false);
+                }
+                if !visible.contains(&anchor.row) {
+                    visible.push(anchor.row);
+                }
+                // The pager already retains a bounded prefix; the visible set
+                // is the future hook for prefix trimming, not a second custody.
+                let _pins = self.transcripts.entry_ids(key, &visible);
+                session.navigation.anchor = Some(anchor);
+                session.navigation.following = false;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Paging status for the row owner; `None` means this lane has not projected yet.
+    pub(super) fn view(&self, key: &SessionKey) -> Option<PagingView> {
+        let session = self.sessions.get(key)?;
+        Some(PagingView {
+            pages: session.pages as usize,
+            has_older: session.next_older.is_some() || (session.pages == 0 && !session.loading),
+            loading: session.loading,
+            error: session.error.as_ref().map(|error| error.code),
+            revision: session.revision,
+        })
+    }
+
+    /// Drop lanes and projected rows for sessions the caller no longer keeps.
+    pub(super) fn retain(&mut self, live: &HashSet<SessionKey>) {
+        let removed = self
+            .sessions
+            .keys()
+            .filter(|key| !live.contains(*key))
+            .cloned()
+            .collect::<Vec<_>>();
+        for key in removed {
+            self.sessions.remove(&key);
+            self.transcripts.remove(&key);
+        }
+    }
+
+    /// Project the bounded saved-history prefix with the current live snapshot.
+    pub(super) fn project(
+        &mut self,
+        key: &SessionKey,
+        service: &ServiceId,
+        snapshot: &SessionSnapshot,
+    ) -> Option<(Arc<Vec<TranscriptRow>>, u64)> {
+        if !self.sessions.contains_key(key) {
+            let identity = self.next_identity;
+            self.next_identity = self.next_identity.checked_add(1)?;
+            self.sessions.insert(
+                key.clone(),
+                PagedSession::new(
+                    key.clone(),
+                    service.clone(),
+                    snapshot
+                        .opening
+                        .as_ref()
+                        .map(|opening| opening.incarnation)
+                        .unwrap_or_default(),
+                    identity,
+                ),
+            );
+        }
+        let session = self.sessions.get_mut(key)?;
+        if session.service != *service {
+            return None;
+        }
+        let (rows, join) = self.transcripts.project_message_window(
+            service,
+            snapshot,
+            &session.entries,
+            (session.revision, session.pages),
+            session.identity,
+        );
+        session.join = join;
+        session.rows = rows.clone();
+        let namespace = self
+            .transcripts
+            .reading_namespace(service, snapshot, session.identity);
+        if session.namespace != 0 && session.namespace != namespace {
+            // A replacement reading source invalidates row-indexed anchors.
+            // Preserve the requested follow mode across the splice.
+            session.navigation.anchor = None;
+        }
+        session.namespace = namespace;
+        session.jump_pending = false;
+        Some((rows, namespace))
+    }
+}
+
+fn admission_error(error: AdmissionError) -> BackendError {
+    BackendError::new(
+        match error {
+            AdmissionError::Backpressure => ErrorCode::Backpressure,
+            AdmissionError::Invalid | AdmissionError::Disconnected => ErrorCode::ReadFailed,
+        },
+        match error {
+            AdmissionError::Backpressure => "history page exceeds the retained window allowance",
+            AdmissionError::Invalid => "history page is not a valid saved-history prefix",
+            AdmissionError::Disconnected => {
+                "history page does not connect to the retained viewport"
+            }
+        },
+    )
+}

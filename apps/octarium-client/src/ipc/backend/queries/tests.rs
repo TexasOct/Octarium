@@ -6,6 +6,70 @@ use octarium_domain::SessionId;
 use super::*;
 
 #[test]
+fn bounded_history_page_roundtrips_through_the_remote_query_lane() {
+    use octarium_api::SessionHistoryPage;
+
+    use super::super::permissions::tests::{pair, reply, request, workspace};
+    let workspace = workspace();
+    let key = SessionKey {
+        workspace: workspace.to_api().unwrap(),
+        session: SessionId::new("paged"),
+    };
+    let page = SessionHistoryPage {
+        session: key.clone(),
+        service: ServiceId {
+            backend: key.workspace.backend.clone(),
+            epoch: 7,
+        },
+        incarnation: 9,
+        view: "opaque-view".into(),
+        entries: Vec::new(),
+        next_older: Some("opaque-older".into()),
+        source_bytes: 0,
+        scanned_bytes: 0,
+    };
+    let server_page = page.clone();
+    let expected_key = key.clone();
+    let (client, server) = pair(move |mut lane, session| {
+        let call = request(&mut lane, &session);
+        assert_eq!(call.name.as_str(), OPERATION_QUERY);
+        let decoded: WireQueryRequest = serde_json::from_value(call.arguments.clone()).unwrap();
+        let query = Query::try_from(decoded.query).unwrap();
+        assert!(
+            matches!(query, Query::SessionHistoryPage { session, before: Some(token), anchor: None } if session == expected_key && token == "opaque-before")
+        );
+        let result = QueryResult::SessionHistoryPage(Arc::new(server_page));
+        reply(
+            &mut lane,
+            &session,
+            call,
+            serde_json::to_value(WireQueryResult::try_from(&result).unwrap()).unwrap(),
+        );
+    });
+    let result = execute_query(
+        &client,
+        &workspace,
+        77,
+        &Query::SessionHistoryPage {
+            session: key.clone(),
+            before: Some("opaque-before".into()),
+            anchor: None,
+        },
+    )
+    .unwrap();
+    let QueryResult::SessionHistoryPage(actual) = result else {
+        panic!("wrong query result")
+    };
+    assert_eq!(actual.session, key);
+    assert_eq!(actual.service, page.service);
+    assert_eq!(actual.incarnation, 9);
+    assert_eq!(actual.view, page.view);
+    assert_eq!(actual.next_older, page.next_older);
+    server.join().unwrap();
+    client.disconnect("test complete");
+}
+
+#[test]
 fn session_snapshot_is_not_queued_behind_slow_discovery() {
     let backend = BackendId::parse("query-scheduling-test").unwrap();
     let workspace = WorkspaceKey {

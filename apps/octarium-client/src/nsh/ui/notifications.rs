@@ -291,7 +291,14 @@ impl Notifications {
                                 Some(label.into())
                             })
                             .swipe_direction(move || {
-                                (!regional && item.get().1.action.is_none())
+                                // Swiping is the toast's own pointer gesture: it has
+                                // always claimed its touches, so a press over a native
+                                // slot reaches it through the coverage hole. Only an
+                                // actionable toast keeps its place for its recovery.
+                                item.get()
+                                    .1
+                                    .action
+                                    .is_none()
                                     .then_some(SwipeDirection::Right)
                             })
                             .on_dismiss_request(move || {

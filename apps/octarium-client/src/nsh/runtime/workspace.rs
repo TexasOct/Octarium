@@ -88,7 +88,8 @@ impl Worker {
         self.withdraw_files();
         self.session.withdraw();
         self.withdraw_sessions();
-        self.transcripts.clear();
+        // Acquisition is not proof of native-source replacement. Keep read-only
+        // message owners until a validated service/file or membership replaces them.
         self.snapshots.clear();
         self.retire_sessions();
         if self.retired_sessions.len() >= 32 {
@@ -96,6 +97,8 @@ impl Worker {
         }
         self.backend.disconnect();
         self.model = Model::connecting(request);
+        // Replacing the connection invalidates every retained native tab.
+        self.model.sessions_reset = true;
         self.publish();
         let (registry, registry_service) = self.backend.connect()?;
         self.model.registry(&registry_service.backend, &registry);
@@ -117,8 +120,8 @@ impl Worker {
         self.withdraw_files();
         self.session.withdraw();
         self.withdraw_sessions();
-        // Keep inactive workspaces' source-owned reading maps. Full service
-        // identity and opening incarnation still fence reuse in project().
+        // Keep source-owned readings while revoking operation authority. Only a
+        // validated service/native file or authoritative removal replaces them.
         self.snapshots.clear();
         self.retire_sessions();
         if self.retired_sessions.len() >= 32 {
@@ -173,8 +176,6 @@ impl Worker {
                     .collect()
             })
             .unwrap_or_default();
-        self.transcripts
-            .retain_workspace(observation.workspace.key(), &self.snapshots);
         self.model.service = Some(observation.service.clone());
         self.model.sessions = observation
             .snapshot()
@@ -183,10 +184,9 @@ impl Worker {
                     .sessions
                     .iter()
                     .map(|session| {
-                        SessionRow::from_snapshot(
-                            session,
-                            self.transcripts.project(&observation.service, session),
-                        )
+                        // The history owner projects the live snapshot and saved
+                        // prefix after the baseline rows are published.
+                        SessionRow::from_snapshot(session, Arc::default(), 0)
                     })
                     .collect()
             })
@@ -201,6 +201,12 @@ impl Worker {
                 )
             })
             .collect();
+        // A new workspace observation is a full native-scope replacement: the
+        // app must observe every retained row and tab even at equal revisions.
+        self.model.sessions_reset = true;
+        self.model
+            .sessions_dirty
+            .extend(self.model.sessions.iter().map(|row| row.key.clone()));
         self.model.status = Status::Observing;
         self.files_incarnation = self
             .files_incarnation

@@ -108,8 +108,8 @@ impl PermissionDecisions {
         self.decisions.is_empty()
     }
 
-    pub(super) fn tick(&mut self) -> bool {
-        let mut changed = false;
+    pub(super) fn tick(&mut self) -> Vec<SessionKey> {
+        let mut changed = Vec::new();
         for decision in &mut self.decisions {
             if decision.terminal {
                 continue;
@@ -126,7 +126,7 @@ impl PermissionDecisions {
                             "Cannot read the original response receipt: {error}. Outcome is unknown; the decision will not be resubmitted."
                         );
                         decision.unreadable = true;
-                        changed = true;
+                        changed.push(decision.target.session.clone());
                     }
                     continue;
                 }
@@ -165,7 +165,7 @@ impl PermissionDecisions {
                     decision.status = "Response outcome is unknown. It will not be submitted again; wait for authoritative request removal.".into();
                 }
             }
-            changed = true;
+            changed.push(decision.target.session.clone());
         }
         changed
     }
@@ -307,12 +307,12 @@ impl PermissionDecisions {
         }
     }
 
-    pub(super) fn reclaim_removed(&mut self) -> bool {
-        let before = self.decisions.len();
+    pub(super) fn reclaim_removed(&mut self) -> Vec<SessionKey> {
+        let mut changed = Vec::new();
         self.decisions.retain(|decision| {
             // Pending/poll-Busy/unreadable originals remain owned even after
             // positive removal. Withdrawal or inheritance cannot erase proof.
-            !(decision.terminal
+            let removed = decision.terminal
                 && decision.removal.as_ref().is_some_and(|proof| {
                     proof.cursor.service == decision.target.service
                         && decision.observed_at.service == decision.target.service
@@ -326,9 +326,13 @@ impl PermissionDecisions {
                                 | RemovalKind::RequestOrRuntimeGone
                                 | RemovalKind::SessionReleased
                         )
-                }))
+                });
+            if removed {
+                changed.push(decision.target.session.clone());
+            }
+            !removed
         });
-        before != self.decisions.len()
+        changed
     }
 }
 

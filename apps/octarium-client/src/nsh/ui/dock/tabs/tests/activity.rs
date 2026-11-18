@@ -2,7 +2,7 @@
 use nsh_core::{Color, element::Root};
 use octarium_api::ServiceId;
 use octarium_domain::RuntimeState;
-use octarium_ui_sessions::row::SessionRow;
+use octarium_ui_sessions::row::{RowRecord, SessionRow};
 
 use super::*;
 use crate::nsh::{tab_activity::NativeTab, ui::shell::menu::tests::MenuHarness};
@@ -11,7 +11,8 @@ thread_local! {
     static INDICATORS: RefCell<std::collections::HashMap<String, Indicator>> = RefCell::new(Default::default());
 }
 fn row(name: &str) -> SessionRow {
-    SessionRow {
+    SessionRow::from_record(RowRecord {
+        reading_namespace: 0,
         key: key(name),
         title: name.into(),
         state: RuntimeState::Running,
@@ -30,7 +31,7 @@ fn row(name: &str) -> SessionRow {
         permissions: Vec::new(),
         permission_timeout: None,
         history_error: None,
-    }
+    })
 }
 #[component]
 fn ActivityFixture() -> impl IntoElement {
@@ -53,6 +54,8 @@ fn ActivityFixture() -> impl IntoElement {
                     agent: Some(octarium_api::terminal_agents::TerminalAgentKind::Pi),
                     completion: None,
                     unread: false,
+                    last_activity: None,
+                    preview: None,
                 },
             );
         }

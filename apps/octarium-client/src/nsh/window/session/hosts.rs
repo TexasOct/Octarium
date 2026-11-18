@@ -40,6 +40,7 @@ pub(crate) struct SessionHost {
     alive: Rc<Cell<bool>>,
     mounted: Rc<Cell<bool>>,
     retired: Signal<bool>,
+    last_used: Rc<Cell<u64>>,
 }
 
 impl PartialEq for SessionHost {
@@ -70,9 +71,9 @@ impl SessionHost {
     }
 }
 
-/// Hard admission bound, not an eviction policy. Unknown or unresolved custody
-/// remains retained; admission failure never destroys an existing native host.
-pub(crate) const HOST_LIMIT: usize = 128;
+/// Admission pressure bound. Inactive bodies are reclaimed only after every
+/// custody, close/reservation and selected-body pin has been released.
+pub(crate) const HOST_SOFT_LIMIT: usize = 8;
 
 impl ViewState {
     pub(crate) fn session_hosts(&self) -> Vec<SessionHost> {
@@ -133,11 +134,6 @@ impl ViewState {
             MessageId::SessionPreparingComposition
         } else if !self.session_replacement_admitted(&resource, self.leaf_id()) {
             MessageId::SessionPreparingClose
-        } else if self.hosts.with(|hosts| hosts.len() >= HOST_LIMIT
-            && !hosts.iter().any(|h| h.id.key == key
-                && matches!(&resource.identity, ResourceIdentity::Session { incarnation, .. } if *incarnation == h.id.incarnation)
-                && !h.retired.get())) {
-            MessageId::SessionPreparingCapacity
         } else {
             MessageId::SessionPreparingChanged
         })
@@ -169,9 +165,25 @@ impl ViewState {
                     revision: row.revision,
                 },
             };
+            let body_required = self.session_body_required(key);
+            let id = HostId {
+                key: key.clone(),
+                incarnation: row.incarnation,
+            };
+            let body_present = self.hosts.with_untracked(|hosts| {
+                hosts
+                    .iter()
+                    .any(|h| h.id == id && !h.retired.get_untracked())
+            });
             // Native host identity is key/incarnation, but close admission uses
             // the complete current observation, including revision/generation.
             if resource == old {
+                // A selected body can disappear only through reclamation, and
+                // its placement keeps the old receipt fence. Recreate the body
+                // without rewriting that already-authoritative logical resource.
+                if body_required && !body_present {
+                    self.ensure_session_host(key);
+                }
                 continue;
             }
             // Use the complete logical replacement/capture set, in every close
@@ -179,17 +191,13 @@ impl ViewState {
             if !self.session_replacement_admitted(&resource, leaf) {
                 continue;
             }
-            let id = HostId {
-                key: key.clone(),
-                incarnation: row.incarnation,
-            };
-            // Capacity is a deferred transition, never an eviction or error toast.
-            let available = self.hosts.with_untracked(|hosts| {
-                hosts.iter().any(|h| h.id == id) || hosts.len() < HOST_LIMIT
-            });
-            if available && self.ensure_session_host(key) {
-                self.placements.update(|p| p.place_resource(resource, leaf));
+            if body_required && !body_present && !self.ensure_session_host(key) {
+                continue;
             }
+            // Inactive tabs keep advancing their exact placement authority even
+            // while their native body is evicted; a revision must not resurrect
+            // an inactive body. The selected body above is recreated explicitly.
+            self.placements.update(|p| p.place_resource(resource, leaf));
         }
         self.collect_session_hosts();
     }
@@ -241,25 +249,23 @@ impl ViewState {
             key: key.clone(),
             incarnation,
         };
-        if let Some(admitted) = self.hosts.with_untracked(|hosts| {
-            hosts
-                .iter()
-                .find(|h| h.id == id)
-                .map(|h| !h.retired.get_untracked())
-        }) {
+        if let Some(admitted_host) = self
+            .hosts
+            .with_untracked(|hosts| hosts.iter().find(|h| h.id == id).cloned())
+        {
+            let admitted = !admitted_host.retired.get_untracked();
+            if admitted {
+                self.touch_host(&admitted_host);
+            }
             return admitted;
         }
         self.collect_session_hosts();
-        if self.hosts.with_untracked(Vec::len) >= HOST_LIMIT {
-            self.model.update(|m| {
-                m.error = Some(
-                    "Retained session limit reached; close settled sessions before opening more"
-                        .into(),
-                )
-            });
-            return false;
-        }
+        // Keep one slot for the requested body. If every candidate is pinned,
+        // admission still succeeds and later acknowledgement/polling collects
+        // the released body instead of discarding custody or showing a toast.
+        self.reclaim_session_hosts(HOST_SOFT_LIMIT.saturating_sub(1));
         let state = self.clone();
+        let last_used = Rc::new(Cell::new(self.next_host_recency()));
         let host = self.leaf_owner.run(|| {
             let alive = Rc::new(Cell::new(true));
             let end_alive = alive.clone();
@@ -314,6 +320,7 @@ impl ViewState {
                 alive,
                 mounted: Rc::new(Cell::new(false)),
                 retired,
+                last_used,
             }
         });
         self.host_custody.borrow_mut().push(host.clone());
@@ -366,6 +373,7 @@ impl ViewState {
         if !self.can_focus_host(host) {
             return;
         }
+        self.touch_host(host);
         if let Some(leaf) = self.host_leaf(&host.id) {
             let state = self.for_leaf(leaf.0);
             if state.selected_host().is_some_and(|h| h.id == host.id) {
@@ -461,29 +469,123 @@ impl ViewState {
             }
         }
         let mut removed = Vec::new();
-        let retained = self
-            .hosts
-            .get_untracked()
-            .into_iter()
-            .filter(|h| {
+        self.hosts.with_untracked(|hosts| {
+            for h in hosts {
                 // Filtering/sync effects can still be queued inside the frame's
                 // batch. Never treat that interval as proof of native revocation.
-                let remove = h.retired.get_untracked()
+                if h.retired.get_untracked()
                     && !model
                         .sessions
                         .iter()
                         .any(|row| row.key == h.id.key && row.incarnation == h.id.incarnation)
                     && h.model.with_untracked(|m| m.sessions.is_empty())
                     && !h.composer.editor_request().editable
-                    && !h.composer.retention_pending();
-                if remove {
+                    && !h.composer.retention_pending()
+                {
                     removed.push(h.clone());
                 }
-                !remove
+            }
+        });
+        self.remove_session_hosts(removed);
+        self.reclaim_session_hosts(HOST_SOFT_LIMIT);
+    }
+
+    fn touch_host(&self, host: &SessionHost) {
+        host.last_used.set(self.next_host_recency());
+    }
+
+    fn next_host_recency(&self) -> u64 {
+        self.hosts
+            .with_untracked(|hosts| hosts.iter().map(|h| h.last_used.get()).max().unwrap_or(0))
+            .saturating_add(1)
+    }
+
+    fn session_body_required(&self, key: &SessionKey) -> bool {
+        self.selected.get_untracked().as_ref() == Some(key)
+            || self.leaves.with_untracked(|leaves| {
+                leaves.iter().enumerate().any(|(index, state)| {
+                    state.selected.get_untracked().as_ref() == Some(key)
+                        && self.topology.with_untracked(|t| t.contains(LeafId(index)))
+                })
             })
-            .collect();
-        self.hosts.set(retained);
-        // Mounted rows dispose custody through their keyed cleanup instead.
+    }
+
+    fn host_close_locked(&self, host: &SessionHost) -> bool {
+        let key = &host.id.key;
+        let placed = self.placed_host_leaf(&host.id);
+        self.closes.with_untracked(|queue| {
+            queue.requests.iter().any(|request| {
+                let capture = &request.capture;
+                Some(capture.leaf) == placed
+                    || capture
+                        .resources
+                        .iter()
+                        .any(|(_, identity)| session_identity_matches(identity, &host.id))
+                    || capture
+                        .background
+                        .iter()
+                        .any(|resource| session_identity_matches(&resource.identity, &host.id))
+                    || self
+                        .for_leaf(capture.leaf.0)
+                        .selected
+                        .get_untracked()
+                        .as_ref()
+                        == Some(key)
+                    || self.placements.with_untracked(|placements| {
+                        placements
+                            .destinations
+                            .get(&(key.workspace.clone(), capture.leaf))
+                            .is_some_and(|tabs| {
+                                tabs.items.contains(&PaneItem::Session(key.clone()))
+                            })
+                    })
+            })
+        })
+    }
+
+    fn host_evictable(&self, host: &SessionHost) -> bool {
+        host.live()
+            && !host.retired.get_untracked()
+            && self.published_host(&host.id)
+            && !self.session_body_required(&host.id.key)
+            && !host.composer.composing().get_untracked()
+            && !host.composer.retention_pending()
+            && !self.host_close_locked(host)
+    }
+
+    fn reclaim_session_hosts(&self, limit: usize) {
+        loop {
+            if self.hosts.with_untracked(Vec::len) <= limit {
+                return;
+            }
+            let victim = self.hosts.with_untracked(|hosts| {
+                hosts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, host)| self.host_evictable(host))
+                    .min_by_key(|(index, host)| (host.last_used.get(), *index))
+                    .map(|(_, host)| host.clone())
+            });
+            let Some(victim) = victim else {
+                return;
+            };
+            self.remove_session_hosts(vec![victim]);
+        }
+    }
+
+    fn remove_session_hosts(&self, removed: Vec<SessionHost>) {
+        if removed.is_empty() {
+            return;
+        }
+        // Invalidate callbacks before any keyed row or owner is disposed.
+        for host in &removed {
+            host.alive.set(false);
+        }
+        self.hosts.update(|hosts| {
+            hosts.retain(|host| !removed.iter().any(|old| old.id == host.id));
+        });
+        // Mounted rows dispose their owner through keyed cleanup; unmounted
+        // bodies have no keyed lifetime left to wait for.
         self.host_custody
             .borrow_mut()
             .retain(|host| !removed.iter().any(|old| old.id == host.id));
@@ -534,6 +636,12 @@ impl ViewState {
             }
         }
     }
+}
+
+fn session_identity_matches(identity: &ResourceIdentity, id: &HostId) -> bool {
+    matches!(identity,
+        ResourceIdentity::Session { key, incarnation, .. }
+            if key == &id.key && *incarnation == id.incarnation)
 }
 
 #[cfg(test)]

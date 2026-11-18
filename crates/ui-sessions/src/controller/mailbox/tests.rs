@@ -5,6 +5,11 @@ use std::{path::Path, sync::atomic::Ordering};
 use octarium_api::snapshots::{
     SessionCommandInventory, SettingAction, SettingChoice, SettingControl,
 };
+use octarium_domain::session::{
+    conversation::TimelineItem,
+    message::{ContentBlock, MessageRole, NormalizedMessage},
+};
+use serde_json::json;
 
 use super::*;
 use crate::controller::{
@@ -34,7 +39,11 @@ impl Fixture {
         }));
         let handle = owner.inherit_custody(&mut [], &mut factory).unwrap();
         let snapshot = Arc::new(test_snapshot(&backend.session("source")));
-        let rows = vec![SessionRow::from_snapshot(&snapshot, Arc::new(Vec::new()))];
+        let rows = vec![SessionRow::from_snapshot(
+            &snapshot,
+            Arc::new(Vec::new()),
+            0,
+        )];
         let snapshots = HashMap::from([(snapshot.key.clone(), snapshot)]);
         let (mailbox, inbox) = channel();
         Self {
@@ -51,7 +60,7 @@ impl Fixture {
 
     fn project(&mut self, connected: bool) {
         let project = self.project.clone();
-        self.inbox.project(
+        let _ = self.inbox.project(
             &self.handle,
             &mut self.rows,
             Projection {
@@ -60,6 +69,8 @@ impl Fixture {
                 owner: Some(&self.owner),
                 snapshots: &self.snapshots,
                 project: &|_| Some(project.clone()),
+                dirty: &HashSet::new(),
+                all: true,
             },
         );
     }
@@ -786,4 +797,391 @@ fn multiple_sends_enqueue_exact_files_images_caption_and_keep_new_unsent_occurre
     let saved = store.load(&key).unwrap();
     assert_eq!(saved.drafts().prompt, "hidden unsent");
     assert_eq!(saved.drafts().prompt_files, vec![file]);
+}
+
+#[test]
+fn permission_receipt_dirties_its_row_without_a_backend_revision() {
+    use octarium_api::CommandResult;
+    use octarium_domain::session::permission::{PermissionDecision, PermissionRequest};
+
+    use crate::controller::DecisionIntent;
+
+    let mut f = Fixture::new();
+    let key = f.rows[0].key.clone();
+    f.backend
+        .publish_session(f.snapshots[&key].summary.clone(), false, None);
+    f.backend.mutate_session(&key.session, |snapshot| {
+        snapshot.permissions = vec![PermissionRequest::new(
+            "permission".into(),
+            "tool".into(),
+            "Confirm action".into(),
+            Vec::new(),
+        )];
+    });
+    f.owner.poll();
+    let snapshot = f
+        .owner
+        .workspace_observation()
+        .snapshot
+        .unwrap()
+        .sessions
+        .iter()
+        .find(|snapshot| snapshot.key == key)
+        .unwrap()
+        .clone();
+    let revision = snapshot.revision;
+    f.snapshots.insert(key.clone(), snapshot);
+    f.project(true);
+    let view = f.rows[0].permissions[0].clone();
+    assert!(view.enabled);
+    f.owner
+        .decide_permission(DecisionIntent {
+            submission: 1,
+            target: view.target,
+            request: view.request,
+            decision: PermissionDecision::Cancel,
+        })
+        .unwrap();
+    f.inbox.mark_dirty(key.clone());
+    f.project(true);
+    assert!(!f.rows[0].permissions[0].enabled);
+    let submitting = f.rows[0].permissions[0].status.clone();
+    f.backend
+        .try_next()
+        .unwrap()
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 1 }))
+        .unwrap();
+    let result = f.owner.poll();
+    assert_eq!(result.dirty_sessions, vec![key.clone()]);
+    for changed in result.dirty_sessions {
+        f.inbox.mark_dirty(changed);
+    }
+    let project = f.project.clone();
+    assert_eq!(
+        f.inbox.project(
+            &f.handle,
+            &mut f.rows,
+            Projection {
+                request: 1,
+                service: Some(&f.backend.service),
+                owner: Some(&f.owner),
+                snapshots: &f.snapshots,
+                project: &|_| Some(project.clone()),
+                dirty: &HashSet::new(),
+                all: false,
+            }
+        ),
+        vec![key.clone()]
+    );
+    assert_ne!(f.rows[0].permissions[0].status, submitting);
+    assert!(
+        f.rows[0].permissions[0]
+            .status
+            .contains("Response accepted")
+    );
+    assert_eq!(f.snapshots[&key].revision, revision);
+}
+
+#[test]
+fn asynchronous_draft_receipt_dirties_only_its_row_without_a_backend_revision() {
+    use octarium_api::{CommandResult, SessionDraft};
+
+    let mut f = Fixture::new();
+    let key = f.rows[0].key.clone();
+    let other = f.backend.session("unchanged");
+    let snapshot = Arc::new(test_snapshot(&other));
+    f.rows.push(SessionRow::from_snapshot(
+        &snapshot,
+        Arc::new(Vec::new()),
+        0,
+    ));
+    f.snapshots.insert(other, snapshot);
+    let directory = tempfile::tempdir().unwrap();
+    let store = octarium_store::persistence::SessionDraftStore::new(
+        directory.path(),
+        octarium_store::persistence::DraftScope::new(
+            key.workspace.backend.clone(),
+            key.workspace.workspace.clone(),
+        ),
+    );
+    f.handle
+        .with(|owner| {
+            owner.composers.insert_loaded_test_draft(
+                key.clone(),
+                store.start().unwrap(),
+                SessionDraft::default(),
+            );
+        })
+        .unwrap();
+    let backend: BackendHandle = f.backend.clone();
+    f.handle.reconcile(
+        f.snapshots.get(&key).unwrap(),
+        Some(&f.backend.service),
+        false,
+    );
+    f.handle.focus(&backend, &key).unwrap();
+    f.backend
+        .try_next()
+        .unwrap()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(key.clone())))
+        .unwrap();
+    f.owner.poll();
+    f.project(true);
+    let view = f.rows[0].composer.clone();
+    let revision = f.snapshots[&key].revision;
+    let untouched = f.rows[1].clone();
+    f.handle
+        .apply_edit(
+            EditAck {
+                key: key.clone(),
+                slot: view.slot,
+                binding: view.binding,
+                restoration: view.restoration,
+                version: 1,
+            },
+            "asynchronous draft receipt".into(),
+        )
+        .unwrap();
+    f.inbox.mark_dirty(key.clone());
+    let project = f.project.clone();
+    let project_dirty = |f: &mut Fixture| {
+        f.inbox.project(
+            &f.handle,
+            &mut f.rows,
+            Projection {
+                request: 1,
+                service: Some(&f.backend.service),
+                owner: Some(&f.owner),
+                snapshots: &f.snapshots,
+                project: &|_| Some(project.clone()),
+                dirty: &HashSet::new(),
+                all: false,
+            },
+        )
+    };
+    assert_eq!(project_dirty(&mut f), vec![key.clone()]);
+    assert!(!f.rows[0].composer.sendable);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut saw_receipt = false;
+    while !f.rows[0].composer.sendable {
+        let result = f.owner.poll();
+        saw_receipt |= !result.dirty_sessions.is_empty();
+        for changed in result.dirty_sessions {
+            assert_eq!(changed, key);
+            f.inbox.mark_dirty(changed);
+        }
+        assert!(project_dirty(&mut f).iter().all(|changed| changed == &key));
+        assert!(f.rows[1].same_record(&untouched));
+        assert_eq!(f.rows[1].publication(), untouched.publication());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{:?}",
+            f.rows[0].composer.status
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(saw_receipt);
+    assert_eq!(f.snapshots[&key].revision, revision);
+    assert_eq!(f.rows[0].composer.text, "asynchronous draft receipt");
+    assert!(
+        f.rows[0]
+            .composer
+            .durable_revision
+            .is_some_and(|revision| revision > 0)
+    );
+}
+
+#[test]
+fn dirty_projection_rebuilds_only_the_touched_rows_and_covers_local_ack() {
+    let mut f = Fixture::new();
+    let workspace = f.backend.session("source").workspace;
+    let keys: Vec<SessionKey> = (0..50)
+        .map(|n| SessionKey {
+            workspace: workspace.clone(),
+            session: octarium_domain::SessionId::new(format!("row-{n}")),
+        })
+        .collect();
+    let mut snapshots = HashMap::new();
+    let mut rows = Vec::new();
+    for key in &keys {
+        let snapshot = Arc::new(test_snapshot(key));
+        rows.push(SessionRow::from_snapshot(
+            &snapshot,
+            Arc::new(Vec::new()),
+            0,
+        ));
+        snapshots.insert(key.clone(), snapshot);
+    }
+    f.rows = rows;
+    f.snapshots = snapshots;
+    let project = f.project.clone();
+    let project = |f: &mut Fixture| {
+        f.inbox.project(
+            &f.handle,
+            &mut f.rows,
+            Projection {
+                request: 1,
+                service: Some(&f.backend.service),
+                owner: Some(&f.owner),
+                snapshots: &f.snapshots,
+                project: &|_| Some(project.clone()),
+                dirty: &HashSet::new(),
+                all: false,
+            },
+        )
+    };
+    assert_eq!(
+        project(&mut f).len(),
+        0,
+        "an untouched mailbox projects nothing"
+    );
+
+    let target = keys[7].clone();
+    f.inbox
+        .observe(&mut f.handle, &Command::Bound(1, target.clone(), 1, 1));
+    assert_eq!(
+        project(&mut f),
+        vec![target.clone()],
+        "a local acknowledgment dirties its key"
+    );
+    let after_ack: Vec<_> = f.rows.iter().map(SessionRow::publication).collect();
+
+    f.inbox.mark_dirty(target.clone());
+    assert_eq!(project(&mut f).len(), 1);
+    assert!(
+        f.rows
+            .iter()
+            .enumerate()
+            .all(|(n, row)| n == 7 || row.publication() == after_ack[n])
+    );
+
+    f.inbox.mark_all_dirty();
+    assert_eq!(
+        project(&mut f).len(),
+        50,
+        "locale re-projects every retained row"
+    );
+}
+
+#[test]
+fn project_publishes_the_live_transcript_from_the_history_owner() {
+    let mut fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    let mut snapshot = (*fixture.snapshots[&key]).clone();
+    snapshot
+        .conversation
+        .timeline
+        .push(TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("hello".into())],
+            json!({ "id": "live" }),
+        )));
+    snapshot.conversation.leaf_id = Some("live".into());
+    fixture.snapshots.insert(key.clone(), Arc::new(snapshot));
+
+    fixture.project(true);
+
+    assert!(!fixture.rows[0].transcript.is_empty());
+    assert_ne!(fixture.rows[0].reading_namespace, 0);
+}
+
+#[test]
+fn navigation_is_fenced_by_the_published_reading_handle() {
+    use octarium_ui_message::navigation::{Navigation, NavigationIntent, ViewportAnchor};
+
+    let mut fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    let mut snapshot = (*fixture.snapshots[&key]).clone();
+    snapshot
+        .conversation
+        .timeline
+        .push(TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("hello".into())],
+            json!({ "id": "live" }),
+        )));
+    snapshot.conversation.leaf_id = Some("live".into());
+    fixture.snapshots.insert(key.clone(), Arc::new(snapshot));
+    fixture.project(true);
+
+    let namespace = fixture.rows[0].reading_namespace;
+    let row = fixture.rows[0].transcript[0].id;
+    let intent = NavigationIntent {
+        namespace,
+        sequence: 1,
+        action: Navigation::Viewport {
+            anchor: ViewportAnchor { row, intra: 0.0 },
+            visible: vec![row],
+        },
+    };
+    assert!(
+        fixture
+            .inbox
+            .history
+            .navigate(&key, intent.clone())
+            .unwrap()
+    );
+    let navigation = fixture.inbox.history_navigation(&key).unwrap();
+    assert_eq!(navigation.anchor.map(|anchor| anchor.row), Some(row));
+    assert_eq!(
+        navigation.latest_revision, 0,
+        "viewport navigation is not a JumpLatest epoch"
+    );
+    assert!(
+        !fixture
+            .inbox
+            .history
+            .navigate(&key, intent.clone())
+            .unwrap(),
+        "a stale sequence is ignored"
+    );
+
+    let follow = NavigationIntent {
+        namespace,
+        sequence: 2,
+        action: Navigation::Follow(false),
+    };
+    assert!(fixture.inbox.history.navigate(&key, follow).unwrap());
+    assert_eq!(
+        fixture
+            .inbox
+            .history_navigation(&key)
+            .unwrap()
+            .latest_revision,
+        0,
+        "Follow is not a JumpLatest epoch"
+    );
+
+    let jump = NavigationIntent {
+        namespace,
+        sequence: 3,
+        action: Navigation::JumpLatest,
+    };
+    assert!(fixture.inbox.history.navigate(&key, jump).unwrap());
+    let navigation = fixture.inbox.history_navigation(&key).unwrap();
+    assert!(navigation.following);
+    assert!(navigation.anchor.is_none());
+    assert_eq!(fixture.inbox.history_paging(&key).unwrap().pages, 0);
+
+    // A reader can reverse direction before the jump's replacement namespace
+    // is projected. Follow is a lane mode, so it must survive that splice.
+    let follow_after_jump = NavigationIntent {
+        namespace,
+        sequence: 4,
+        action: Navigation::Follow(false),
+    };
+    assert!(
+        fixture
+            .inbox
+            .history
+            .navigate(&key, follow_after_jump)
+            .unwrap()
+    );
+    fixture.project(true);
+    let navigation = fixture.inbox.history_navigation(&key).unwrap();
+    assert!(!navigation.following);
+    assert!(navigation.anchor.is_none());
+    assert_eq!(navigation.latest_revision, 3);
 }

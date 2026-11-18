@@ -1,7 +1,7 @@
 //! Mounted production tab text; AppKit scroll/paint behavior is a separate gate.
 use nsh_core::{ApproxTextEngine, Core, EllipsizeMode, MountItem, Points, Size, element::Root};
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_sessions::row::SessionRow;
+use octarium_ui_sessions::row::{RowRecord, SessionRow};
 
 use crate::nsh::ui::dock::tabs::tests::*;
 
@@ -14,7 +14,8 @@ fn LongTitleFixture() -> impl IntoElement {
     let key = key("long-title");
     state.model.update(|model| {
         model.selected = Some(key.workspace.clone());
-        model.sessions = vec![SessionRow {
+        model.sessions = vec![SessionRow::from_record(RowRecord {
+            reading_namespace: 0,
             key: key.clone(),
             title: LONG_TITLE.into(),
             state: octarium_domain::RuntimeState::Dormant,
@@ -33,7 +34,7 @@ fn LongTitleFixture() -> impl IntoElement {
             permissions: Vec::new(),
             permission_timeout: None,
             history_error: None,
-        }];
+        })];
     });
     state.selected.set(Some(key));
     state.session_surface.set(true);

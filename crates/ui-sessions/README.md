@@ -157,7 +157,8 @@ isolated pasteboard probes are not native IME, physical Cmd-V, AX or screenshots
 | [queue.rs](src/controller/queue.rs), [queue/](src/controller/queue/) | Stop originals, successful-clear restoration, recovery consumer and claim/ACK observers, with the source snapshots restoration needs |
 | [actions.rs](src/controller/actions.rs), [actions/](src/controller/actions/) | Original `SessionSettings`, atomic `CreateSessionWithProjectAgent` and command `Discoveries`, with handles, created-session receipts, catalogs and watermarks |
 | [inspections.rs](src/controller/inspections.rs) | Original child Inspect/Refresh requests: exact scope/generation/target revalidation, the original handle, unknown-outcome tombstones, correlated reply adoption and the retained `ui-subagents` `Reader` per request |
-| [mailbox.rs](src/controller/mailbox.rs) | The UI↔worker crossing. `SessionMailbox` (UI) implements `SessionPort` plus focus, inspection and created-session receipts and only queues. `SessionInbox` (worker) applies the latest edit per draft slot with bounded EditAck storage, dispatches intents against the connection's request fence, the published model's request and the current snapshots (composition gates, refusal text, stale intents never retargeted), records `Watermarks` and projects every row's session views. The worker supplies Backend, observing controller, snapshots and registry project lookup; App-level errors return as `Outcome::error` |
+| [history.rs](src/controller/history.rs) | Per-session saved-history paging and navigation: opaque cursor, bounded prefix, source-view fence, `MessageWindow`-style viewport validation, Follow/JumpLatest, and live-snapshot projection. `SessionMailbox::load_older`/`navigate_messages` are the UI entries |
+| [mailbox.rs](src/controller/mailbox.rs) | The UI↔worker crossing. `SessionMailbox` (UI) implements `SessionPort` plus focus, inspection and created-session receipts and only queues. `SessionInbox` (worker) applies the latest edit per draft slot with bounded EditAck storage, dispatches intents against the connection's request fence, the published model's request and the current snapshots (composition gates, refusal text, stale intents never retargeted), records `Watermarks` and projects only source- or locally-dirty rows' session views (returning exact rebuilt keys; unchanged rows keep their published row handle). The worker supplies Backend, observing controller, snapshots and registry project lookup; App-level errors return as `Outcome::error` |
 
 Views and the connection worker receive only a `SessionHandle`. Cloning or
 dropping it neither retains custody nor creates a subscription, consumer or
@@ -191,10 +192,21 @@ Sessions mailbox: missing snapshots can admit an original Open once per service
 identity. Stale or not-yet-published attempts release their queue marker so the
 next reconciliation can retry admission; admitted outcomes are not replayed.
 
-History paging, rename, extension replies, input-mode policy and
-child steering are not mounted here. Dock close and logical restore have their
-current owners in the NSH window modules. The former legacy implementations
-were deleted with their host generic. The
+History paging is mounted here: [`controller/history.rs`](src/controller/history.rs)
+owns the per-session page cursor, bounded saved-history prefix and in-flight
+query, while `SessionMailbox::load_older(request, key)` is the UI entry point
+and the projector joins each installed page to the live snapshot. A page from a
+different service or opening incarnation is refused rather than joined; a page
+whose source `view` changed resets the prefix and requires a fresh tail.
+`SessionMailbox::navigate_messages(request, key, intent)` fences viewport,
+Follow and JumpLatest by the published namespace and monotonic sequence; NSH
+publishes these rows as `SessionRow.transcript` and forwards navigation here,
+with no client `SessionMessageManager` left.
+
+Rename, extension replies, input-mode policy and child steering are still not
+mounted. Dock close and logical restore have their current owners in the NSH
+window modules. The former legacy implementations were deleted with their host
+generic. The
 [behavior ledger](../../.archive/nsh-client-ui-boundary/README.md#行为账本删除了什么以后落到哪里)
 records each one, its archived source and target owner. Implement them on this
 controller when the UI mounts them; do not restore the host generic or

@@ -9,7 +9,7 @@ state; a disconnected observer does not stop accepted execution.
 
 | Entry | Responsibility |
 | --- | --- |
-| [src/main.rs](src/main.rs) | Process entrypoint, hook-helper dispatch, socket accept loop and signal-driven drain |
+| [src/main.rs](src/main.rs) | Process entrypoint, hook-helper dispatch, native Unix accept/classification and `FrameLane` construction, signal-driven drain |
 | [src/logging.rs](src/logging.rs) | Daemon-owned logging guard, default log root and bounded lifecycle/client-connection event inventory |
 | [src/agents.rs](src/agents.rs), [products](src/agents/products.rs), [src/agents/](src/agents/) | Pi/Codex/ACP product profiles, factories, catalogs and default selection; deterministic fixture registration |
 | [src/backend.rs](src/backend.rs), [host](src/backend/host.rs), [src/backend/](src/backend/) | Store lock, host composition, workspace ownership, execution and shutdown |
@@ -21,7 +21,9 @@ state; a disconnected observer does not stop accepted execution.
 | [src/backend/pty.rs](src/backend/pty.rs), [foreground](src/backend/pty/foreground.rs) | Physical PTYs, bounded output replay, process cleanup, managed native adapters and ordinary-shell foreground agent identity |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Authentication, framing, request ledger, subscriptions and typed operation dispatch |
 | [src/ipc/connection.rs](src/ipc/connection.rs), [writer](src/ipc/connection/writer.rs) | Connection facade, writer thread with its Pong reserve, one-time payload preparation and terminal close reasons |
-| [connection/serve.rs](src/ipc/connection/serve.rs) | Read/route loop, ledger admission and replay, request cancellation routing |
+| [connection/serve.rs](src/ipc/connection/serve.rs) | Carrier-independent `FrameLane` read/route loop, ledger admission and replay, request cancellation routing; adapter supplies independent reader/writer/cancel handles |
+| [src/ipc/output_admission.rs](src/ipc/output_admission.rs) | Local output Bind decoding, token authentication before one-shot grant redemption, refusal response and cancellation; no output pumping |
+| [src/ipc/pty_output.rs](src/ipc/pty_output.rs) | Carrier-independent pump over `FrameLane` and an already authorized `OutputLease`; credit/input/Gap/End semantics, no token or Bind admission |
 | [connection/subscription.rs](src/ipc/connection/subscription.rs) | Subscribe/unsubscribe, bounded event polling, resync barriers and resource filters |
 | [connection/upload.rs](src/ipc/connection/upload.rs) | Chunk reassembly, upload expiry and upload cancellation |
 
@@ -34,6 +36,10 @@ production composition entrypoints.
 
 - The socket directory is `0700`; the socket and authentication token are `0600`.
   Handshake authentication and protocol/schema negotiation precede operations.
+  Dedicated output admission validates its Bind and token before redeeming the
+  one-shot grant. Only the authorized lease reaches the PTY driver; refusal
+  cancels the lane even if writing the refusal fails. Changing an admission
+  credential mechanism does not change the output pump.
 - A process-lifetime store lock excludes a second daemon from the same backend.
   Backend identity survives restarts; the process epoch invalidates old handles.
 - `backend.bootstrap`, registry operations and workspace acquisition precede

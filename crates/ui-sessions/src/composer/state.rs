@@ -169,7 +169,7 @@ impl<M: ComposerModel> Composer<M> {
             }
             let Some((key, slot, binding)) = current
                 .get()
-                .map(|row| (row.key, row.composer.slot, row.composer.binding))
+                .map(|row| (row.key.clone(), row.composer.slot, row.composer.binding))
             else {
                 return String::new();
             };
@@ -179,7 +179,7 @@ impl<M: ComposerModel> Composer<M> {
                     current
                         .get()
                         .filter(|row| row.key == key && row.composer.slot == slot)
-                        .map(|row| row.composer.text)
+                        .map(|row| row.composer.text.clone())
                 })
                 .unwrap_or_default()
         });
@@ -693,7 +693,7 @@ impl<M: ComposerModel> Composer<M> {
             source,
             snapshot,
             adopted,
-            target: row.completion.target,
+            target: row.completion.target.clone(),
         })
     }
 
@@ -702,7 +702,7 @@ impl<M: ComposerModel> Composer<M> {
         let view = self
             .current
             .get()
-            .map(|row| row.completion)
+            .map(|row| row.completion.clone())
             .unwrap_or_default();
         let mut completion = self.completion.get_untracked();
         completion.set_blocked(
@@ -740,7 +740,7 @@ impl<M: ComposerModel> Composer<M> {
 
     pub fn completion_reveal_policy(&self, intent: &Intent) -> Option<CompletionPolicy> {
         let scope = self.completion_scope()?;
-        let inventory = self.current.get()?.completion.inventory;
+        let inventory = self.current.get()?.completion.inventory.clone();
         self.binding.with(|binding| {
             self.completion
                 .with(|completion| completion.reveal_policy(binding, &scope, &inventory, intent))
@@ -936,7 +936,7 @@ impl<M: ComposerModel> Composer<M> {
         let Some(port) = &self.port else {
             return;
         };
-        let Some(target) = self.current.get().and_then(|row| row.stop.target) else {
+        let Some(target) = self.current.get().and_then(|row| row.stop.target.clone()) else {
             return;
         };
         let Some(submission) = self
@@ -1076,9 +1076,9 @@ impl<M: ComposerModel> Composer<M> {
             incarnation: row.incarnation,
             slot: row.composer.slot,
             mode,
-            text: row.composer.text,
-            images: row.composer.images,
-            files: row.composer.files,
+            text: row.composer.text.clone(),
+            images: row.composer.images.clone(),
+            files: row.composer.files.clone(),
             occurrences: row
                 .composer
                 .attachments

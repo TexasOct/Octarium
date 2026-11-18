@@ -79,10 +79,11 @@ unsafe extern "C-unwind" fn hit_test(this: *mut NSView, _sel: Sel, point: NSPoin
         all.borrow()
             .get(&(this as *const NSView as usize))
             .is_some_and(|regions| {
-                regions.input_blocked || regions
-                    .holes
-                    .iter()
-                    .any(|r| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3])
+                regions.input_blocked
+                    || regions
+                        .holes
+                        .iter()
+                        .any(|r| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3])
                     || regions.clips.iter().any(|r| !in_clip(x, y, *r))
             })
     });
@@ -179,7 +180,13 @@ impl Coverage {
         rects
     }
 
-    pub(crate) fn update(&self, size: [f32; 2], holes: &[Rect], clips: &[Clip], input_blocked: bool) {
+    pub(crate) fn update(
+        &self,
+        size: [f32; 2],
+        holes: &[Rect],
+        clips: &[Clip],
+        input_blocked: bool,
+    ) {
         let regions = Regions {
             input_blocked,
             holes: holes

@@ -9,7 +9,7 @@ use octarium_domain::{
 };
 use octarium_ui_sessions::{
     controller::{AgentTarget, CreatedSession},
-    row::SessionRow,
+    row::{RowRecord, SessionRow},
 };
 
 use crate::nsh::{
@@ -124,25 +124,28 @@ fn receipt_fixture() -> (ViewState, CreatedSession, SessionKey) {
         connection: 1,
         project: project.clone(),
     };
-    let row = |key: SessionKey| SessionRow {
-        key,
-        title: "session".into(),
-        state: octarium_domain::RuntimeState::Dormant,
-        revision: 1,
-        generation: Some(1),
-        incarnation: Some(1),
-        transcript: Default::default(),
-        composer: Default::default(),
-        completion: Default::default(),
-        agent: Default::default(),
-        session_settings: Default::default(),
-        subagents: Default::default(),
-        stop: Default::default(),
-        queue: Default::default(),
-        recovery_status: String::new(),
-        permissions: vec![],
-        permission_timeout: None,
-        history_error: None,
+    let row = |key: SessionKey| {
+        SessionRow::from_record(RowRecord {
+            reading_namespace: 0,
+            key,
+            title: "session".into(),
+            state: octarium_domain::RuntimeState::Dormant,
+            revision: 1,
+            generation: Some(1),
+            incarnation: Some(1),
+            transcript: Default::default(),
+            composer: Default::default(),
+            completion: Default::default(),
+            agent: Default::default(),
+            session_settings: Default::default(),
+            subagents: Default::default(),
+            stop: Default::default(),
+            queue: Default::default(),
+            recovery_status: String::new(),
+            permissions: vec![],
+            permission_timeout: None,
+            history_error: None,
+        })
     };
     let mut s = row(source.clone());
     s.agent.target = Some(target.clone());

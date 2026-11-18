@@ -99,13 +99,13 @@ fn worker() -> Worker {
         draft_factory: None,
         snapshots: HashMap::new(),
         retired_sessions: Vec::new(),
-        transcripts: Transcripts::default(),
         locale: Arc::new(Mutex::new(SupportedLocale::default())),
         locale_applied: SupportedLocale::default(),
         files: None,
         git: GitReader::start().unwrap(),
         files_incarnation: 0,
         files_admission_error: None,
+        projected_rows: 0,
     }
 }
 fn pending(

@@ -1704,6 +1704,14 @@ impl Presentation {
                                                 MessageRole::ToolResult
                                                     | MessageRole::BashExecution
                                             )))
+                                    // Do not lend this key to a canonical atom while the
+                                    // retained preview is still rendered under it.
+                                    && !revision.live_messages.iter().any(|incoming| {
+                                        incoming.key == live.key
+                                            && incoming.canonical_id.as_deref().is_none_or(
+                                                |id| !self.committed_ids.contains(id),
+                                            )
+                                    })
                             })
                             .collect::<Vec<_>>();
                         if let [(_, previous)] = candidates.as_slice()
@@ -1796,7 +1804,7 @@ impl Presentation {
         self.source_revision = Some(revision.sources.retain());
     }
 
-    fn refresh_stream(&mut self, revision: TranscriptRead<'_>) {
+    fn refresh_stream(&mut self, revision: TranscriptRead<'_>, current_handled: bool) {
         if self
             .stream_revision
             .as_ref()
@@ -1858,7 +1866,9 @@ impl Presentation {
             return;
         }
         self.live.clear();
-        if let Some(stream) = revision.streaming.filter(|_| !revision.streaming_hidden) {
+        if !current_handled
+            && let Some(stream) = revision.streaming.filter(|_| !revision.streaming_hidden)
+        {
             let role = semantics
                 .map(|s| s.role.clone())
                 .unwrap_or(MessageRole::Assistant);
@@ -2021,12 +2031,13 @@ impl Presentation {
         // Native producers can interleave several identified drafts. Project
         // sparse slots through the same producer-keyed live path used by child
         // transcripts, without changing canonical history or losing old previews.
-        let native_live = Self::native_previews(conversation);
+        let native = Self::native_previews(conversation);
+        let current_handled = native.current_handled;
         let conversation = TranscriptRead {
-            live_messages: if native_live.is_empty() {
+            live_messages: if native.messages.is_empty() {
                 conversation.live_messages
             } else {
-                &native_live
+                &native.messages
             },
             ..conversation
         };
@@ -2080,7 +2091,7 @@ impl Presentation {
         }
         self.park_stream();
         self.refresh_sources(conversation);
-        self.refresh_stream(conversation);
+        self.refresh_stream(conversation, current_handled);
         // Switched drafts retain keys, never their formatted bodies. Prune on
         // stream-only changes as well as canonical source mutations.
         let mut active_keys = self
