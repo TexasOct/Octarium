@@ -166,8 +166,12 @@ client mailbox.
 
 `ActivityGroups` retains source grouping, original semantic action labels,
 operation counts and logical `ReadingAnchor` identity. The NSH adapter consumes
-its original headers/children directly: group expansion reveals unchanged
-children and does not expand their payloads. Group and child reading state are
+its original headers/children directly: group expansion reveals children and does not expand their payloads. The native
+projection presents a recognized contiguous Node.js unhandled-error report as
+one diagnostic child, keyed by its first record and mapped to every original
+source. Its one literal, copyable payload preserves line breaks and indentation;
+ordinary diagnostics remain separate. This does not change canonical history or
+operation counts. Group and child reading state are
 independent and inherit only matching source identities within the same scope.
 It does not emulate a native list or fabricate measured geometry; the former
 nested viewport/anchor/remeasurement behavior still needs NSH equivalence checks.

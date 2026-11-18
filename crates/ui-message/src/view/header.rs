@@ -78,7 +78,10 @@ pub(super) fn visual_icon(visual: ActivityVisual, open: bool, hovered: bool) -> 
         ActivityVisual::Thinking => "brain",
         ActivityVisual::Tool => "wrench",
         ActivityVisual::Code => "code",
-        ActivityVisual::Group | ActivityVisual::Other | ActivityVisual::Notice => "list",
+        ActivityVisual::Group
+        | ActivityVisual::Other
+        | ActivityVisual::Notice
+        | ActivityVisual::DiagnosticReport => "list",
     }
 }
 

@@ -1458,4 +1458,5 @@ fn canonical_system_custom_are_readable_without_fold_and_keep_exact_stale_safe_c
     }
 }
 
+mod diagnostic_report;
 mod literal_output;

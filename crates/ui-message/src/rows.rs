@@ -27,6 +27,8 @@ use crate::{
     presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind, SectionKind},
 };
 
+mod diagnostic_report;
+
 static NEXT_NAMESPACE: AtomicU64 = AtomicU64::new(1);
 
 /// A fresh row namespace for one presentation owner. A replaced source never
@@ -104,6 +106,7 @@ pub enum ActivityVisual {
     #[default]
     Other,
     Notice,
+    DiagnosticReport,
     Tool,
     Thinking,
     Code,
@@ -211,14 +214,15 @@ pub fn project(
                 native.status_is_activity = false;
                 native.disclosure = true;
                 native.expandable = true;
-                native.children = group
-                    .children
-                    .iter()
-                    .filter(|child| user_visible(child))
-                    .map(|child| native_row(namespace, child, locale, started))
-                    .collect();
+                native.children = diagnostic_report::project_children(
+                    namespace,
+                    &group.children,
+                    locale,
+                    started,
+                );
                 // The header body is cloned from the last child. It must not
-                // inherit that child's outcome/duration as the whole chain's.
+                // inherit that child's tone, outcome or duration.
+                native.alert = None;
                 native.activity_state = group_state(&native.children);
                 native.error = native.children.iter().any(|child| {
                     child.error || child.activity_state == Some(ActivityState::Failed)
