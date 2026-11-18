@@ -43,6 +43,26 @@ manifest validation. Never fabricate a generation or hydrate defaults over inval
 
 ## 3. Data and lifecycle contracts
 
+### Local startup before daemon admission
+
+The native client first performs a bounded, read-only load of its existing
+`client-state-v4.json` on a background worker. `read_local_document` validates
+its v4 envelope, detached generation and global preference values without RPC,
+creating directories, importing or writing. A missing file uses in-memory
+defaults; corrupt, future or foreign bytes remain untouched and surface an error.
+Only appearance, accent preset, locale, all font targets, syntax-theme choices
+and material preferences are projected offline. Backend/workspace references
+are not admitted by this read.
+
+Local projection readiness is distinct from validated writer readiness. The
+shell applies those global projections, including queued native theme tokens,
+then releases both the runtime connection and preference opener after its next
+answer commit. Even a queued reconnect cannot bypass this barrier. Online
+registry validation, missing-only import and the single coordinator retain
+their existing authority; early explicit choices win over both hydration phases.
+
+### Persisted categories
+
 `ClientPreferences` contains `appearance: AppearancePreference`,
 `theme_preset: ThemePreset` and `locale_override: Option<String>`; `None` means
 System. Scheduling accepts a revision, not a durable write. The worker performs
@@ -66,6 +86,21 @@ Validate names before scheduling and the entire candidate before writing.
 Coalescing ordinary preferences and font patches must preserve both in either
 order. Terminal/File font changes repaint retained entities without replacing
 editor state or restarting the terminal runtime.
+
+Exterior shell materials use independent `load_materials`, `apply_materials` and
+`schedule_materials` patches on this writer. `ClientStateV4::materials` defaults when
+absent to `MaterialPreferences { enabled: true, intensity: 72 }`; intensity is a
+validated integer percentage in 0–100, not a blur-radius setting. Existing v4
+files without this additive field remain readable; old strict readers are not
+promised to accept new fields. Invalid values reject hydration and writes without
+repairing input. Explicit early toggle and intensity choices merge independently
+with late validated hydration, while reset records both explicit defaults.
+Each slider change updates the live requested preference synchronously; it need
+not wait for release or a durable receipt. The existing writer coalesces these
+updates. Ordinary preferences, fonts, syntax, snapshots and materials preserve
+each other's unscheduled fields in either order. Full-screen/accessibility
+fallback is presentation state and must not write over the user's requested
+switch or intensity.
 
 Load and apply bounded-read both addressed documents and validate schema,
 generation and registry references. Apply rereads the client, overlays only these
