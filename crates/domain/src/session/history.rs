@@ -66,6 +66,18 @@ impl HistoryBatch {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntryMeta(Arc<EntryMetadata>);
 
+/// Proven classification of a native entry relative to the chat transcript.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CanonicalEntryKind {
+    /// The producer type was not recognized, so branch completeness is unproven.
+    #[default]
+    Unknown,
+    /// A native transcript message that belongs on the canonical branch.
+    Message,
+    /// A known non-message entry that cannot contribute a message ID.
+    Other,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct EntryMetadata {
@@ -73,6 +85,9 @@ pub struct EntryMetadata {
     pub parent_id: Option<String>,
     pub timestamp: Option<String>,
     pub raw: Value,
+    /// Confirmed only when a typed entry kind was applied; appended observations
+    /// remain [`CanonicalEntryKind::Unknown`] until reconciled.
+    pub canonical_kind: CanonicalEntryKind,
 }
 
 impl EntryMeta {
@@ -87,7 +102,30 @@ impl EntryMeta {
             parent_id,
             timestamp,
             raw,
+            canonical_kind: CanonicalEntryKind::Unknown,
         }))
+    }
+
+    /// Metadata-only row for an observer window that deliberately drops raw content.
+    pub fn without_raw(
+        id: Option<String>,
+        parent_id: Option<String>,
+        timestamp: Option<String>,
+    ) -> Self {
+        Self::new(id, parent_id, timestamp, Value::Null)
+    }
+}
+
+impl EntryMeta {
+    /// Compare source-owned metadata, ignoring the derived canonical class.
+    ///
+    /// Unconfirmed observations are retained before classification; a later
+    /// confirmed row with the same source metadata is the same observation.
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.parent_id == other.parent_id
+            && self.timestamp == other.timestamp
+            && self.raw == other.raw
     }
 }
 
@@ -108,6 +146,14 @@ impl DerefMut for EntryMeta {
 pub struct SessionEntry {
     pub meta: EntryMeta,
     pub kind: SessionEntryKind,
+}
+
+impl SessionEntry {
+    /// Compare a pending observation with confirmation evidence without
+    /// treating the derived canonical class as a source conflict.
+    pub(crate) fn same_unclassified(&self, other: &Self) -> bool {
+        self.meta.same_source(&other.meta) && self.kind == other.kind
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -139,4 +185,25 @@ pub enum SessionEntryKind {
     Unknown {
         entry_type: Option<String>,
     },
+}
+
+impl SessionEntryKind {
+    pub(crate) fn canonical_kind(&self) -> CanonicalEntryKind {
+        match self {
+            Self::Message(_) | Self::CustomMessage(_) | Self::BranchSummary(_) => {
+                CanonicalEntryKind::Message
+            }
+            Self::ModelChange { .. }
+            | Self::ThinkingLevelChange { .. }
+            | Self::Usage
+            | Self::ContextMetadata
+            | Self::CustomState { .. }
+            | Self::Label
+            | Self::SessionInfo { .. }
+            | Self::Compaction(_)
+            | Self::CompactionMarker
+            | Self::SessionHeader => CanonicalEntryKind::Other,
+            Self::Unknown { .. } => CanonicalEntryKind::Unknown,
+        }
+    }
 }

@@ -67,6 +67,8 @@ fn context_tokens_consume_only_normalized_facts_not_native_usage_keys() {
     );
 }
 
+mod canonical_branch;
+mod handoff;
 mod history;
 mod hooks;
 mod normalized;

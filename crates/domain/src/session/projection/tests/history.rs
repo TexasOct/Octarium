@@ -139,6 +139,187 @@ fn stream_message(id: &str, text: &str) -> NormalizedMessage {
     message.producer_message_id = Some(id.into());
     message
 }
+fn anonymous_message(text: &str) -> NormalizedMessage {
+    NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(text.into())],
+        json!({"text":text}),
+    )
+}
+
+#[test]
+fn switched_anonymous_preview_keeps_blocks_as_interrupted_display_evidence() {
+    let mut state = ConversationState::default();
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous_message("first"),
+    });
+    let first = state
+        .streaming
+        .as_ref()
+        .unwrap()
+        .message
+        .as_ref()
+        .unwrap()
+        .observation_sequence
+        .unwrap();
+    let first_block = state
+        .streaming
+        .as_ref()
+        .unwrap()
+        .message
+        .as_ref()
+        .unwrap()
+        .block_sequences[&0];
+    state.apply(SessionEvent::MessageUpdate {
+        delta: MessageDelta::Thinking {
+            index: 3,
+            delta: "tail".into(),
+        },
+    });
+    let tail_block = state
+        .streaming
+        .as_ref()
+        .unwrap()
+        .message
+        .as_ref()
+        .unwrap()
+        .block_sequences[&3];
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous_message("second"),
+    });
+    let second = state
+        .streaming
+        .as_ref()
+        .unwrap()
+        .message
+        .as_ref()
+        .unwrap()
+        .observation_sequence
+        .unwrap();
+    assert_ne!(first, second);
+    assert!(state.streaming.as_ref().unwrap().blocks.contains_key(&0));
+    assert_eq!(state.suspended_streams.len(), 1);
+    let old = &state.suspended_streams[0];
+    assert!(old.closed);
+    assert_eq!(old.state, Some(ActivityState::Interrupted));
+    assert!(matches!(old.blocks.get(&0), Some(ContentBlock::Text(text)) if text == "first"));
+    assert!(matches!(old.blocks.get(&3), Some(ContentBlock::Thinking(text)) if text == "tail"));
+    let metadata = old.message.as_ref().unwrap();
+    assert!(metadata.producer_message_id.is_none());
+    assert_eq!(metadata.observation_sequence, Some(first));
+    assert_eq!(metadata.block_sequences[&0], first_block);
+    assert_eq!(metadata.block_sequences[&3], tail_block);
+
+    state.apply(SessionEvent::MessageEnd {
+        message: anonymous_message("second final"),
+    });
+    assert!(state.streaming.is_none());
+    assert_eq!(
+        state.suspended_streams.len(),
+        1,
+        "ending the current anonymous slot cannot reclaim the switched anonymous preview"
+    );
+    assert!(state.suspended_streams[0].closed);
+    assert_eq!(
+        state.suspended_streams[0].state,
+        Some(ActivityState::Interrupted)
+    );
+    let TimelineItem::Message(second_final) = &state.timeline[0] else {
+        panic!("message")
+    };
+    assert_eq!(second_final.observation_sequence, Some(second));
+    assert_ne!(second_final.observation_sequence, Some(first));
+}
+
+#[test]
+fn anonymous_metadata_without_blocks_is_dropped_on_switch() {
+    let mut state = ConversationState::default();
+    state.apply(SessionEvent::MessageStart {
+        message: NormalizedMessage::new(MessageRole::Assistant, vec![], Value::Null),
+    });
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous_message("next"),
+    });
+    assert!(state.suspended_streams.is_empty());
+}
+
+#[test]
+fn whitespace_producer_stays_anonymous_and_never_resumes() {
+    let mut state = ConversationState::default();
+    let mut first = anonymous_message("first");
+    first.producer_message_id = Some("   ".into());
+    state.apply(SessionEvent::MessageStart {
+        message: first.clone(),
+    });
+    let first_sequence = state
+        .streaming
+        .as_ref()
+        .unwrap()
+        .message
+        .as_ref()
+        .unwrap()
+        .observation_sequence
+        .unwrap();
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous_message("second"),
+    });
+    let old = &state.suspended_streams[0];
+    assert!(old.closed);
+    assert_eq!(old.state, Some(ActivityState::Interrupted));
+    assert_eq!(
+        old.message.as_ref().unwrap().producer_message_id.as_deref(),
+        Some("   "),
+        "retention cannot invent or erase producer provenance"
+    );
+
+    state.apply(SessionEvent::MessageStart { message: first });
+    let current = state.streaming.as_ref().unwrap();
+    assert!(!current.closed);
+    assert_eq!(current.blocks.len(), 1);
+    assert!(matches!(current.blocks.get(&0), Some(ContentBlock::Text(text)) if text == "first"));
+    assert!(
+        current
+            .message
+            .as_ref()
+            .unwrap()
+            .observation_sequence
+            .unwrap()
+            > first_sequence,
+        "equal text and producer whitespace cannot resume the switched draft"
+    );
+}
+
+#[test]
+fn adopted_snapshot_and_full_history_keep_switched_anonymous_preview() {
+    let mut state = ConversationState::default();
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous_message("first"),
+    });
+    let first = state
+        .streaming
+        .as_ref()
+        .unwrap()
+        .message
+        .as_ref()
+        .unwrap()
+        .observation_sequence
+        .unwrap();
+    state.apply(SessionEvent::MessageStart {
+        message: anonymous_message("second"),
+    });
+    let mut adopted = adopt(&state);
+    assert_eq!(adopted.suspended_streams.len(), 1);
+    adopted.apply_history_batch(batch(vec![entry("saved")]), HistoryApplyMode::Full);
+    assert_eq!(adopted.suspended_streams.len(), 1);
+    let old = &adopted.suspended_streams[0];
+    assert!(old.closed);
+    assert_eq!(old.state, Some(ActivityState::Interrupted));
+    assert_eq!(
+        old.message.as_ref().unwrap().observation_sequence,
+        Some(first)
+    );
+    assert!(matches!(old.blocks.get(&0), Some(ContentBlock::Text(text)) if text == "first"));
+}
 
 #[test]
 fn suspended_completion_keeps_other_active_preview_and_original_positions() {

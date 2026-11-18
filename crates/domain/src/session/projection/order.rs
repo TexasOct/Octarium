@@ -47,6 +47,7 @@ impl ConversationState {
     pub(super) fn start_preview(
         &mut self,
         message: &mut NormalizedMessage,
+        retain_all_previews: bool,
     ) -> Option<StreamingMessage> {
         let identity = (
             message.producer_message_id.clone(),
@@ -82,18 +83,35 @@ impl ConversationState {
             message.observation_sequence = self.next_sequence();
             message.block_sequences.clear();
         }
-        if let Some(old) = self.streaming.take().filter(|draft| !same(draft))
-            && old.message.as_ref().is_some_and(|metadata| {
-                metadata.producer_message_id.is_some()
-                    && metadata.visibility == MessageVisibility::Visible
-            })
+        if let Some(mut old) = self.streaming.take().filter(|draft| !same(draft))
+            && old
+                .message
+                .as_ref()
+                .is_some_and(|metadata| metadata.visibility == MessageVisibility::Visible)
         {
-            self.suspended_streams.push(old);
+            let anonymous = old.message.as_ref().is_some_and(|metadata| {
+                metadata
+                    .producer_message_id
+                    .as_deref()
+                    .is_none_or(|id| id.trim().is_empty())
+            });
+            if !anonymous || !old.blocks.is_empty() {
+                if anonymous {
+                    old.closed = true;
+                    if old.state.is_none() || old.state == Some(ActivityState::Running) {
+                        old.state = Some(ActivityState::Interrupted);
+                    }
+                }
+                self.suspended_streams.push(old);
+            }
         }
         self.suspended_streams.retain(|draft| !same(draft));
         // Source adapters bound their active native items. This additional bound
         // limits retained display drafts; eviction is not a completion receipt.
-        self.bound_suspended_previews();
+        // Opt-in admission preflights instead and keeps every preview.
+        if !retain_all_previews {
+            self.bound_suspended_previews();
+        }
         self.stamp_message(message);
         resumed
     }
@@ -175,6 +193,18 @@ impl ConversationState {
                         && old.tool_name == identity.3
                 })
         };
+        let identified = |draft: &StreamingMessage| {
+            identity
+                .0
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+                && draft.message.as_ref().is_some_and(|old| {
+                    old.producer_message_id
+                        .as_deref()
+                        .is_some_and(|id| !id.trim().is_empty())
+                })
+                && matches(draft)
+        };
         if let Some(previous) = self
             .streaming
             .as_ref()
@@ -182,7 +212,7 @@ impl ConversationState {
             .or_else(|| {
                 self.suspended_streams
                     .iter()
-                    .find(|draft| message.producer_message_id.is_some() && matches(draft))
+                    .find(|draft| identified(draft))
             })
             .and_then(|draft| draft.message.as_ref())
         {
@@ -196,7 +226,7 @@ impl ConversationState {
             self.streaming = None;
             self.streaming_hidden = false;
         }
-        self.suspended_streams.retain(|draft| !matches(draft));
+        self.suspended_streams.retain(|draft| !identified(draft));
         self.stamp_message(message);
     }
 
@@ -269,6 +299,78 @@ impl ConversationState {
                 message.block_sequences.insert(index, sequence);
             }
         }
+    }
+
+    /// A confirmed history message may adopt the local order of the one open
+    /// preview that has the same exact producer identity. This is conservative
+    /// chronology transfer only: it never copies content or invents a producer.
+    pub(super) fn inherit_preview_order(&mut self, message: &mut NormalizedMessage) {
+        if message.observation_sequence.is_some()
+            || message.visibility != MessageVisibility::Visible
+        {
+            return;
+        }
+        let Some(source_id) = message
+            .source_entry_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let Some(producer) = message
+            .producer_message_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let conflicting_history = self.timeline.iter().any(|item| {
+            let TimelineItem::HistoryMessage(previous) = item else {
+                return false;
+            };
+            previous
+                .producer_message_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+                && previous.producer_message_id.as_deref() == Some(producer.as_str())
+                && previous.role == message.role
+                && previous.tool_call_id == message.tool_call_id
+                && previous.tool_name == message.tool_name
+                && previous
+                    .source_entry_id
+                    .as_deref()
+                    .is_some_and(|id| !id.trim().is_empty())
+                && previous.source_entry_id.as_deref() != Some(source_id.as_str())
+        });
+        if conflicting_history {
+            return;
+        }
+        let candidates = self
+            .streaming
+            .iter()
+            .chain(self.suspended_streams.iter())
+            .filter(|draft| !draft.closed)
+            .filter_map(|draft| draft.message.as_ref())
+            .filter(|preview| {
+                preview.visibility == MessageVisibility::Visible
+                    && preview
+                        .producer_message_id
+                        .as_deref()
+                        .is_some_and(|id| !id.trim().is_empty())
+                    && preview.producer_message_id.as_deref() == Some(producer.as_str())
+                    && preview.role == message.role
+                    && preview.tool_call_id == message.tool_call_id
+                    && preview.tool_name == message.tool_name
+                    && preview.observation_sequence.is_some()
+            })
+            .collect::<Vec<_>>();
+        let [preview] = candidates.as_slice() else {
+            return;
+        };
+        message.observation_sequence = preview.observation_sequence;
+        message.block_sequences = preview.block_sequences.clone();
     }
 
     pub(super) fn capture_timeline_order(&self) -> Vec<(TimelineItem, Option<u64>)> {

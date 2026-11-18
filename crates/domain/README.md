@@ -22,6 +22,8 @@ with their adapters.
 | [session/identity](src/session/identity.rs), [catalog](src/session/catalog.rs) | Session identity, runtime summary state, catalog and display-title extraction | [Session titles](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [message](src/session/message.rs), [coverage](src/session/message/coverage.rs), [event](src/session/event.rs), [history](src/session/history.rs) | Normalized content/events, adapter-proved source coverage and history entries independent of RPC envelopes | [Pi/domain boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [conversation](src/session/conversation.rs), [projection](src/session/projection.rs), [projection/read](src/session/projection/read.rs) | Timeline, phase, draft state, reducer/snapshots and shared immutable predicates | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| [projection/streaming](src/session/projection/streaming.rs) | Pure sparse block merge for adapter-normalized `MessageDelta`s; the caller owns envelope scope/sequence and retention of unplaced unknown evidence | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [projection/admission](src/session/projection/admission.rs) | Opt-in read-only preflight plus atomic admission for total current and suspended sparse preview payloads; non-growth events bypass the budget and legacy `apply` keeps its historical bounded eviction | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [tool](src/session/tool.rs) | Source-owned tool presentation categories, invocation summaries, targets and exact command/fence presentation facts; no execution authority | [Agent boundary](../agent-protocol/README.md#composition-and-evidence) |
 | [usage](src/session/usage.rs), [plan](src/session/plan.rs) | Absolute token snapshots, provider-normalized context occupancy and reported plan steps; no billing or execution authority | [Session settings](../../docs/spec/sessions/session-settings-contract.md) |
 | [hook](src/session/hook.rs) | Adapter-reported hook observations, exact opaque run identity and bounded retention metadata; separate from tool outcomes | [Hook research and boundary](../../docs/plans/10-29-agent-adapter/hook-observations.md) |
@@ -111,6 +113,69 @@ instead of overwriting the previous slot. Unknown event/entry labels are generic
 not Pi-specific. [Normalized-fact controls](src/session/projection/tests/normalized.rs)
 use contradictory or foreign raw schemas to verify these ownership rules.
 
+[`StreamingMessage::apply_delta`](src/session/projection/streaming.rs) is the
+shared pure reducer for `MessageDelta` block merges. Batch children are applied
+recursively in source order; text/thinking chunks append to the existing
+slot without replacing its text-like variant; end deltas replace; tool arguments
+only extend an existing tool-call buffer. Unsequenced token chunks are **not
+deduplicated**, and no sequence, offset, scope, canonical or decode decision is
+inferred: the caller owns the envelope scope and sequence. The reducer does not
+read events, clocks, facades, the filesystem or the timeline. When a missing
+unknown-delta slot cannot be represented because the highest slot is
+`usize::MAX`, the raw evidence is returned instead of overwriting the last block;
+`ConversationState` records it as a live Unknown timeline row. This is only the
+reusable delta foundation of P1, not complete P1: `MessageEnd` commit/custody,
+canonical handoff, stream identity/lifecycle and transport sequencing remain
+outside this reducer; `ConversationState` owns only the limited exact-producer
+handoff below.
+
+A visible confirmed history message with a non-empty source entry ID and no
+local order may inherit observation/block sequence from exactly one non-closed
+visible active or suspended preview with the same non-empty producer and
+role/tool identity, provided the timeline has no other same-producer history row
+with a different source entry ID. Only order is transferred; the canonical
+body, raw JSON, producer identity and native ID remain authoritative, and sparse
+block slots are preserved. Ordinary Pi recordings without producer IDs cannot
+enter this handoff, so that path remains unresolved.
+
+On a live end, the reducer suppresses the otherwise redundant live render row
+only when exactly one confirmed canonical `HistoryMessage` already has the same
+non-empty producer and role/tool identity, the same local sequence, and a
+non-empty native source entry ID whose installed metadata is exactly one
+`CanonicalEntryKind::Message` row with no pending appended entry or pending
+history update. The existing `replaces_live_projection` raw or adapter-authorized
+normalized fallback must also accept the pair. This is not content deduplication
+and does not fabricate a native identity: missing, ambiguous or conflicting
+facts keep the normal live row, and the existing end-before-history raw
+replacement path is unchanged.
+
+A visible switched-out preview without a non-empty producer ID is retained for
+display when it holds actual blocks: the reducer marks it closed and
+`Interrupted`, does not claim a completed end, and never resumes it from equal
+text, raw data or an anonymous later event. This does not add a custody receipt:
+retention still uses the same bounded suspended-preview capacity (128 entries /
+8 MiB) and budget eviction remains possible, so B5 is not closed.
+
+`ConversationState::check_preview_admission` is the read-only half of a
+separate opt-in foundation, and `ConversationState::try_apply` calls that same
+preflight before applying without preview eviction. A `MessageStart` or
+`MessageUpdate` (including an entire batch) is admitted only if the resulting
+total current plus suspended sparse previews fit an explicit `PreviewBudget`;
+other events cannot grow the preview set, so they always bypass the budget and
+remain applicable even when existing usage is over it, allowing `MessageEnd` to
+release pressure. `PreviewUsage` counts every draft, including empty, hidden and
+anonymous ones, and a conservative payload metric over sparse blocks only
+(UTF-8 text/thinking, image data plus MIME type, tool id/name/compact argument
+JSON plus argument buffer, compact unknown JSON). On excess the read-only check
+returns the required usage without mutating; `try_apply` returns the original
+event with the same usage and budget. Preflight projects into a private scratch
+state cloned from the current and suspended drafts, so a rejected event leaves
+bodies, phase, sequences, history cursor and timeline untouched. The scratch
+repeats merge/accounting work and may allocate an incoming payload before
+rejecting, so this is not zero-copy, preallocated, whole-poll-bounded intake.
+Production callers still use legacy `apply`; that path retains its bounded
+suspended eviction.
+
 Child observations retain adapter-normalized `ChildMessageEvidence` and explicit
 `ChildHistorySource` facts beside raw Source/Copy envelopes. These typed fields
 are skipped during producer JSON deserialization. `HistoryBatch::child_ancestry`
@@ -135,6 +200,21 @@ before bootstrap without creating rows; stale history reads cannot roll them bac
 Only the exact confirmed version retires pending evidence. See the
 [history-update controls](src/session/projection/tests/history.rs).
 
+Confirmed history entries carry a typed `CanonicalEntryKind`. Batch/reconciliation
+paths classify messages, custom messages and branch summaries as `Message`;
+compaction, markers, headers and metadata are `Other`; producer-unknown entries
+stay `Unknown`. `EntryMeta::new` defaults to `Unknown`, and unconfirmed appends
+never upgrade the class or advance the confirmed leaf. `ConversationSnapshot::
+canonical_branch_messages` returns root-to-leaf message IDs only when the current
+confirmed leaf reaches an explicit `None` parent with no duplicate, cycle,
+missing parent, unknown class or pending same-ID ambiguity; side branches and
+`Other` entries are not counted. A duplicate native ID within one response stays
+ambiguous even when identical; the batch loop retains one extra metadata row for
+proof without rendering it twice, and an exact later confirmation is idempotent.
+Full authoritative replay resets the ambiguity. No confirmed leaf is returned as
+`None`, not an empty history claim. See
+[canonical-branch controls](src/session/projection/tests/canonical_branch.rs).
+
 [Compaction projection](src/session/projection/compaction.rs) owns one neutral
 `TimelineItem::Compaction` from real start through outcome and committed summary.
 Saved source identity/boundary proof links history without textual-similarity
@@ -150,6 +230,9 @@ or inference from a deprecated status notification.
 | Entry | Coverage route |
 | --- | --- |
 | [projection tests](src/session/projection/tests.rs) | Pure reducer behavior, including phase preservation and context-token projection |
+| [stream handoff tests](src/session/projection/tests/handoff.rs) | Exact-producer preview-to-canonical order transfer, reverse live-row suppression, and identity/confirmation negative controls |
+| [streaming reducer tests](src/session/projection/streaming/tests.rs) | Sparse delta merge parity against production `ConversationState`, source-order batches and unknown-evidence retention |
+| [preview admission tests](src/session/projection/admission/tests.rs) | Total-preview budget accounting, atomic start/batch rejection and retry, UTF-8 byte boundaries, identified resume and anonymous distinctness, explicit retain budget, live-end release |
 | [catalog tests](src/session/catalog/tests.rs), [display tests](src/display/tests.rs) | Display-title and generated-skill presentation rules |
 | [identity](src/session/identity/tests.rs), [prompt](src/session/prompt/tests.rs) | Session identity, draft restoration and retained image values |
 | [subagent tests](src/session/subagents/tests.rs) | Neutral subagent/observation facts and retention controls |

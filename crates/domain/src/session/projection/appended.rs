@@ -83,7 +83,7 @@ impl ConversationState {
     /// Replace a visible committed message by exact retained source identity.
     /// This is not an append receipt: it never moves the confirmed cursor/leaf,
     /// creates a new row, or changes the message's role/invocation identity.
-    pub fn apply_history_entry_update(&mut self, entry: SessionEntry) -> bool {
+    pub fn apply_history_entry_update(&mut self, mut entry: SessionEntry) -> bool {
         let Some(id) = entry.meta.id.as_deref().filter(|id| !id.trim().is_empty()) else {
             return false;
         };
@@ -145,12 +145,13 @@ impl ConversationState {
         {
             return false;
         }
-        if self.history_entries[meta_index] == entry.meta && previous == message {
+        if self.history_entries[meta_index].same_source(&entry.meta) && previous == message {
             return false;
         }
         if !self.retain_history_update(entry.clone()) {
             return false;
         }
+        entry.meta.canonical_kind = entry.kind.canonical_kind();
         self.history_entries[meta_index] = entry.meta.clone();
         if let Some(pending) = self
             .pending_appended_entries
@@ -201,7 +202,7 @@ impl ConversationState {
             }
         }
         if let Some(index) = existing {
-            if self.pending_history_updates[index] == entry {
+            if self.pending_history_updates[index].same_unclassified(&entry) {
                 return false;
             }
             self.pending_history_updates[index] = entry;

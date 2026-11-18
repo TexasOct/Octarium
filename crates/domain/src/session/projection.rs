@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -16,15 +16,20 @@ use super::{
         UnknownTimelineItem,
     },
     event::SessionEvent,
-    history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    history::{CanonicalEntryKind, EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, ExtensionRequest, MessageRole, MessageVisibility, NormalizedMessage},
     subagents::{SessionLiveness, SubagentEvent, SubagentSnapshot},
 };
 
+mod admission;
 mod appended;
+mod canonical_branch;
 mod compaction;
 mod order;
 mod read;
+mod streaming;
+
+pub use admission::{PreviewAdmissionError, PreviewBudget, PreviewUsage};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StreamingMessage {
@@ -38,28 +43,14 @@ pub struct StreamingMessage {
     pub result_presentation: Option<super::tool::ToolPresentation>,
 }
 
-impl StreamingMessage {
-    fn append_text(&mut self, index: usize, delta: &str, thinking: bool) {
-        let block = self.blocks.entry(index).or_insert_with(|| {
-            if thinking {
-                ContentBlock::Thinking(String::new())
-            } else {
-                ContentBlock::Text(String::new())
-            }
-        });
-        match block {
-            ContentBlock::Text(text) | ContentBlock::Thinking(text) => text.push_str(delta),
-            _ => {}
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct ConversationState {
     pub timeline: Vec<TimelineItem>,
     /// Local first-observation positions, parallel to `timeline`; None is saved history.
     pub timeline_sequences: Vec<Option<u64>>,
-    /// Identified previews switched out by the producer, never history receipts.
+    /// Previews switched out by a newer start, never history receipts. Anonymous
+    /// drafts here are closed, interrupted display-only evidence and are never
+    /// resumable through producer identity.
     pub suspended_streams: Vec<StreamingMessage>,
     pub hook_retention: Option<super::hook::HookRetention>,
     pub plan: Option<super::plan::SessionPlan>,
@@ -409,9 +400,20 @@ impl ConversationState {
         // A captured read may predate a replacement delivered before its reply.
         // Retain that observation until the read confirms exactly its version.
         let updates = std::mem::take(&mut self.pending_history_updates);
+        let pending_update_ids = updates
+            .iter()
+            .filter_map(|update| update.meta.id.as_deref())
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect::<HashSet<_>>();
         let unconfirmed_updates = updates
             .into_iter()
-            .filter(|update| !batch.entries.iter().any(|entry| entry == update))
+            .filter(|update| {
+                !batch
+                    .entries
+                    .iter()
+                    .any(|entry| entry.same_unclassified(update))
+            })
             .collect::<Vec<_>>();
         // Append observations may skip ordinary messages. Re-register their
         // metadata in response order, retaining timeline positions as anchors.
@@ -456,14 +458,64 @@ impl ConversationState {
         };
         let history_timeline_start = self.timeline.len();
         let mut effects = Vec::new();
+        // Deduplication preserves one extra metadata row for an ambiguous ID so
+        // canonical-branch proof can observe the conflict without rendering it
+        // twice. Index the installed metadata once to keep the loop linear.
+        let mut installed_meta = HashMap::<String, usize>::new();
+        let mut ambiguous_ids = HashSet::<String>::new();
+        for (index, meta) in self.history_entries.iter().enumerate() {
+            let Some(id) = meta.id.as_deref().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            if installed_meta.insert(id.to_owned(), index).is_some() {
+                ambiguous_ids.insert(id.to_owned());
+            }
+        }
+        let mut response_ids = HashSet::<String>::new();
 
-        for entry in batch.entries {
-            if let Some(id) = &entry.meta.id {
-                if !self.applied_history_entry_ids.insert(id.clone()) {
+        for mut entry in batch.entries {
+            entry.meta.canonical_kind = entry.kind.canonical_kind();
+            let Some(id) = entry
+                .meta
+                .id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+            else {
+                self.history_entries.push(entry.meta.clone());
+                self.apply_history_entry(entry, &mut effects, false);
+                continue;
+            };
+            if !response_ids.insert(id.clone()) {
+                retain_ambiguous_history_meta(
+                    &mut self.history_entries,
+                    &mut ambiguous_ids,
+                    &id,
+                    &entry.meta,
+                );
+                continue;
+            }
+            if let Some(index) = installed_meta.get(&id) {
+                if self.history_entries[*index] == entry.meta {
                     continue;
                 }
-                self.last_entry_id = Some(id.clone());
+                if pending_update_ids.contains(&id) {
+                    // The pending replacement already withholds canonical
+                    // proof; a stale read must not add a second ambiguity row.
+                    continue;
+                }
+                retain_ambiguous_history_meta(
+                    &mut self.history_entries,
+                    &mut ambiguous_ids,
+                    &id,
+                    &entry.meta,
+                );
+                continue;
             }
+            if !self.applied_history_entry_ids.insert(id.clone()) {
+                continue;
+            }
+            self.last_entry_id = Some(id);
             self.history_entries.push(entry.meta.clone());
             self.apply_history_entry(entry, &mut effects, false);
         }
@@ -715,6 +767,9 @@ impl ConversationState {
         marker_id: &str,
     ) {
         self.inherit_observed_message(&mut message);
+        if source == ProjectionSource::History {
+            self.inherit_preview_order(&mut message);
+        }
         for block in &message.blocks {
             if let ContentBlock::ToolCall { id, name, .. } = block
                 && let Some(presentation) = message.tool_presentations.get(id)
@@ -801,10 +856,88 @@ impl ConversationState {
             return;
         }
 
+        if source == ProjectionSource::Live && self.live_message_is_canonical_duplicate(&message) {
+            return;
+        }
         self.timeline.push(match source {
             ProjectionSource::History => TimelineItem::HistoryMessage(message),
             ProjectionSource::Live => TimelineItem::Message(message),
         });
+    }
+
+    /// A confirmed canonical row can already own this live end's local order.
+    /// Suppress only that redundant render row; this is not content deduplication
+    /// and every earlier projection side effect has already run.
+    fn live_message_is_canonical_duplicate(&self, message: &NormalizedMessage) -> bool {
+        let Some(sequence) = message.observation_sequence else {
+            return false;
+        };
+        if !matches!(
+            message.role,
+            MessageRole::User | MessageRole::Assistant | MessageRole::ToolResult
+        ) {
+            return false;
+        }
+        let Some(producer) = message
+            .producer_message_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+        else {
+            return false;
+        };
+        let mut candidates = self.timeline.iter().filter_map(|item| {
+            let TimelineItem::HistoryMessage(history) = item else {
+                return None;
+            };
+            (history
+                .producer_message_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+                && history.producer_message_id.as_deref() == Some(producer)
+                && history.role == message.role
+                && history.tool_call_id == message.tool_call_id
+                && history.tool_name == message.tool_name)
+                .then_some(history)
+        });
+        let Some(history) = candidates.next() else {
+            return false;
+        };
+        if candidates.next().is_some() {
+            return false;
+        }
+        let Some(source_id) = history
+            .source_entry_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+        else {
+            return false;
+        };
+        if history.observation_sequence != Some(sequence) {
+            return false;
+        }
+        let mut metadata = self
+            .history_entries
+            .iter()
+            .filter(|meta| meta.id.as_deref() == Some(source_id));
+        let Some(meta) = metadata.next() else {
+            return false;
+        };
+        if metadata.next().is_some() || meta.canonical_kind != CanonicalEntryKind::Message {
+            return false;
+        }
+        if self
+            .pending_appended_entries
+            .iter()
+            .any(|entry| entry.meta.id.as_deref() == Some(source_id))
+            || self
+                .pending_history_updates
+                .iter()
+                .any(|entry| entry.meta.id.as_deref() == Some(source_id))
+        {
+            return false;
+        }
+        TimelineItem::HistoryMessage(history.clone())
+            .replaces_live_projection(&TimelineItem::Message(message.clone()))
     }
 
     fn retain_hidden_message(&mut self, message: NormalizedMessage, source: ProjectionSource) {
@@ -979,15 +1112,20 @@ impl ConversationState {
     }
 
     pub fn apply(&mut self, event: impl Into<SessionEvent>) {
-        let event = event.into();
+        self.apply_with_preview_retention(event.into(), false);
+    }
+
+    /// Shared reducer path; the retention flag is opt-in preview admission's
+    /// no-eviction mode and never changes the legacy public behavior.
+    fn apply_with_preview_retention(&mut self, event: SessionEvent, retain_all_previews: bool) {
         // History reconciles its own locations; ordinary events only append or
         // update existing rows (hook retention explicitly keeps the sidecar aligned).
         let start = self.timeline.len();
-        self.apply_event(event);
+        self.apply_event(event, retain_all_previews);
         self.stamp_timeline_tail(start);
     }
 
-    fn apply_event(&mut self, event: SessionEvent) {
+    fn apply_event(&mut self, event: SessionEvent, retain_all_previews: bool) {
         use super::message::MessageDelta;
 
         match event {
@@ -1074,11 +1212,14 @@ impl ConversationState {
                 delta: MessageDelta::Batch(deltas),
             } => {
                 for delta in deltas {
-                    self.apply(SessionEvent::MessageUpdate { delta });
+                    self.apply_with_preview_retention(
+                        SessionEvent::MessageUpdate { delta },
+                        retain_all_previews,
+                    );
                 }
             }
             SessionEvent::MessageStart { mut message } => {
-                let resumed = self.start_preview(&mut message);
+                let resumed = self.start_preview(&mut message, retain_all_previews);
                 // Out-of-turn notifications and echoed messages do not restart
                 // the parent agent or interrupt its retry/compaction phase.
                 if message.role == MessageRole::Assistant {
@@ -1104,64 +1245,11 @@ impl ConversationState {
             }
             SessionEvent::MessageUpdate { delta } => {
                 let draft = self.streaming.get_or_insert_with(Default::default);
-                match delta {
-                    MessageDelta::Batch(_) => {
-                        unreachable!("batch handled before borrowing the draft")
-                    }
-                    MessageDelta::ToolPresentations(presentations) => {
-                        draft.tool_presentations.extend(presentations)
-                    }
-                    MessageDelta::Text { index, delta } => draft.append_text(index, &delta, false),
-                    MessageDelta::Thinking { index, delta } => {
-                        draft.append_text(index, &delta, true)
-                    }
-                    MessageDelta::TextEnd { index, content } => {
-                        draft.blocks.insert(index, ContentBlock::Text(content));
-                    }
-                    MessageDelta::ThinkingEnd { index, content } => {
-                        draft.blocks.insert(index, ContentBlock::Thinking(content));
-                    }
-                    MessageDelta::ToolStart { index, id, name } => {
-                        draft.blocks.insert(
-                            index,
-                            ContentBlock::ToolCall {
-                                id,
-                                name,
-                                arguments: Value::Object(Default::default()),
-                                argument_buffer: String::new(),
-                            },
-                        );
-                    }
-                    MessageDelta::ToolArguments { index, delta } => {
-                        if let Some(ContentBlock::ToolCall {
-                            argument_buffer, ..
-                        }) = draft.blocks.get_mut(&index)
-                        {
-                            argument_buffer.push_str(&delta);
-                        }
-                    }
-                    MessageDelta::ToolEnd { index, block } => {
-                        draft.blocks.insert(index, block);
-                    }
-                    MessageDelta::Unknown { index, raw } => {
-                        let index = index.or_else(|| {
-                            draft
-                                .blocks
-                                .keys()
-                                .next_back()
-                                .copied()
-                                .unwrap_or_default()
-                                .checked_add(1)
-                        });
-                        if let Some(index) = index {
-                            draft.blocks.insert(index, ContentBlock::Unknown(raw));
-                        } else {
-                            // Slot exhaustion must not replace the last block
-                            // or lose evidence that has no representable slot.
-                            self.timeline
-                                .push(TimelineItem::Unknown(UnknownTimelineItem::live(None, raw)));
-                        }
-                    }
+                for raw in draft.apply_delta(delta) {
+                    // Slot exhaustion must not replace the last block or lose
+                    // evidence that has no representable slot.
+                    self.timeline
+                        .push(TimelineItem::Unknown(UnknownTimelineItem::live(None, raw)));
                 }
             }
             SessionEvent::MessageEnd { mut message } => {
@@ -1423,3 +1511,17 @@ impl ConversationState {
 
 #[cfg(test)]
 mod tests;
+
+/// Retain one conflicting metadata row per ambiguous ID. Rendering and
+/// applied-receipt state stay untouched; the duplicate only makes existing
+/// branch proof reject the ambiguity.
+fn retain_ambiguous_history_meta(
+    history_entries: &mut Vec<EntryMeta>,
+    ambiguous_ids: &mut HashSet<String>,
+    id: &str,
+    meta: &EntryMeta,
+) {
+    if ambiguous_ids.insert(id.to_owned()) {
+        history_entries.push(meta.clone());
+    }
+}

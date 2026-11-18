@@ -151,6 +151,27 @@ pub enum MessageDelta {
     },
 }
 
+impl MessageDelta {
+    /// Retained payload bytes for admission and bounded pending-event accounting.
+    /// Presentation-only metadata is counted by entry, not decoded heap.
+    pub fn payload_bytes(&self) -> usize {
+        match self {
+            Self::Batch(deltas) => deltas
+                .iter()
+                .map(Self::payload_bytes)
+                .fold(0, usize::saturating_add),
+            Self::ToolPresentations(presentations) => presentations.len().saturating_mul(64),
+            Self::Text { delta, .. }
+            | Self::Thinking { delta, .. }
+            | Self::ToolArguments { delta, .. } => delta.len(),
+            Self::TextEnd { content, .. } | Self::ThinkingEnd { content, .. } => content.len(),
+            Self::ToolStart { id, name, .. } => id.len().saturating_add(name.len()),
+            Self::ToolEnd { block, .. } => block.payload_bytes(),
+            Self::Unknown { raw, .. } => raw.to_string().len(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MessageVisibility {
     Visible,
@@ -205,6 +226,30 @@ pub enum ContentBlock {
         data: Option<String>,
     },
     Unknown(Value),
+}
+
+impl ContentBlock {
+    /// Retained payload bytes for admission and bounded pending-event accounting.
+    pub fn payload_bytes(&self) -> usize {
+        match self {
+            Self::Text(text) | Self::Thinking(text) => text.len(),
+            Self::ToolCall {
+                id,
+                name,
+                arguments,
+                argument_buffer,
+            } => id
+                .len()
+                .saturating_add(name.len())
+                .saturating_add(arguments.to_string().len())
+                .saturating_add(argument_buffer.len()),
+            Self::Image { mime_type, data } => data
+                .as_ref()
+                .map_or(0, String::len)
+                .saturating_add(mime_type.as_ref().map_or(0, String::len)),
+            Self::Unknown(value) => value.to_string().len(),
+        }
+    }
 }
 
 /// Producer-reported wall-clock instant at which the message was created,
@@ -329,6 +374,14 @@ impl DerefMut for NormalizedMessage {
 }
 
 impl NormalizedMessage {
+    /// Retained payload bytes across the normalized blocks.
+    pub fn payload_bytes(&self) -> usize {
+        self.blocks
+            .iter()
+            .map(ContentBlock::payload_bytes)
+            .fold(0, usize::saturating_add)
+    }
+
     pub fn new(role: MessageRole, blocks: Vec<ContentBlock>, raw: Value) -> Self {
         Self(Arc::new(MessageData {
             source_entry_id: None,
