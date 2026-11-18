@@ -21,7 +21,7 @@ use octarium_wire::{
 use serde::{Serialize, Serializer};
 use serde_json::json;
 
-use super::super::writer::{PongQueue, PreparedPayload, Writer};
+use super::super::writer::{PreparedPayload, PriorityFrames, Writer};
 use crate::ipc::dispatch;
 
 mod completed;
@@ -33,7 +33,7 @@ fn writer(limits: Limits) -> (Writer, Receiver<Vec<u8>>) {
     (
         Writer {
             sender,
-            pongs: Arc::new(PongQueue::new()),
+            priority: Arc::new(PriorityFrames::default()),
             channel: ChannelId::CONTROL,
             limits,
             closed: Arc::new(AtomicBool::new(false)),
@@ -260,6 +260,81 @@ fn results_roundtrip_through_a_bounded_writer_queue_including_chunked_results() 
         assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
         assert!(!writer.closed.load(Ordering::Acquire));
     }
+}
+
+#[test]
+fn history_page_stream_exceeds_the_generic_object_limit() {
+    use octarium_protocol::{HistoryData, decode_payload};
+    use octarium_wire::{
+        catalog::WireQueryResult,
+        conversation::{
+            WireCanonicalEntryKind, WireEntryMetadata, WireSessionEntry, WireSessionEntryKind,
+            WireSessionHistoryPage,
+        },
+        ids::{WireBackendId, WireServiceId, WireSessionKey, WireWorkspaceKey},
+    };
+
+    let limits = Limits {
+        max_control_frame: 1024,
+        max_chunked_bytes: 4096,
+        ..Limits::default()
+    };
+    let id = RequestId::new("test", Epoch(1), 7);
+    let reply = WireQueryResult::SessionHistoryPage(WireSessionHistoryPage {
+        session: WireSessionKey {
+            workspace: WireWorkspaceKey {
+                backend: "test".into(),
+                workspace: "workspace".into(),
+            },
+            session: "session".into(),
+        },
+        service: WireServiceId {
+            backend: WireBackendId {
+                value: "test".into(),
+            },
+            epoch: 1,
+        },
+        incarnation: 1,
+        view: "view".into(),
+        next_older: Some("cursor".into()),
+        entries: vec![WireSessionEntry {
+            meta: WireEntryMetadata {
+                id: Some("record".into()),
+                parent_id: None,
+                timestamp: None,
+                raw: json!({ "content": "雪🦀".repeat(12_000) }),
+                canonical_kind: WireCanonicalEntryKind::Unknown,
+            },
+            kind: WireSessionEntryKind::Usage,
+        }],
+        source_bytes: 0,
+        scanned_bytes: 0,
+    });
+    let expected = serde_json::to_vec(&reply).unwrap();
+    assert!(expected.len() > limits.max_chunked_bytes as usize);
+    let (writer, receiver) = writer(limits.clone());
+    let accounting = writer.queued_bytes.clone();
+    let sequence = id.sequence;
+    let read = thread::spawn(move || {
+        let mut data = Vec::new();
+        loop {
+            let frame = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+            accounting.fetch_sub(frame.len(), Ordering::AcqRel);
+            let (header, bytes) = decode_payload(&frame, &limits).unwrap();
+            assert_eq!(header.kind, FrameKind::HistoryData);
+            let fragment = HistoryData::decode(bytes).unwrap();
+            assert_eq!(fragment.sequence, sequence);
+            assert_eq!(fragment.offset, data.len() as u64);
+            if fragment.bytes.is_empty() {
+                return data;
+            }
+            data.extend_from_slice(fragment.bytes);
+        }
+    });
+    writer.send_history_page(&id, &reply);
+    assert_eq!(read.join().unwrap(), expected);
+    assert!(!writer.is_closed());
+    assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
 }
 
 #[test]

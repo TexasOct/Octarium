@@ -5,7 +5,10 @@ use octarium_api::{BackendError, ErrorCode, QueryResult, SessionKey, requests::R
 
 use super::{OpeningResult, Outcome, PreviewPending};
 use crate::{
-    backend::{LocalBackendWorker, QueryCompletion, RetainedOutcome, history::pages::Fence},
+    backend::{
+        LocalBackendWorker, QueryCompletion, RetainedOutcome,
+        history::pages::{Fence, history_authority_cause, history_authority_error},
+    },
     sessions::service::RuntimeAdapter,
 };
 
@@ -31,23 +34,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "history session has no opening identity",
                 )
             })?;
-        let authority = self
+        let (authority, native) = self
             .state
             .services
             .runtime
-            .session_catalog(&key.session)
-            .map_err(|_| {
-                BackendError::new(ErrorCode::Unsupported, "history catalog is unavailable")
-            })?;
-        let native = authority.confirmed_identity(&key.session).ok_or_else(|| {
-            BackendError::new(
-                ErrorCode::ReadFailed,
-                "history native identity is unavailable",
-            )
-        })?;
-        authority
-            .validate_history_identity(&native)
-            .map_err(|_| BackendError::new(ErrorCode::ReadFailed, "history ownership changed"))?;
+            .history_catalog(&key.session)
+            .map_err(history_authority_error)?;
         Ok(Fence {
             key: key.clone(),
             incarnation,
@@ -74,16 +66,39 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         anchor: Option<&str>,
         completion: QueryCompletion,
     ) -> Result<(), BackendError> {
+        let logger = self.state.services.runtime.logger().cloned();
+        let sequence = completion.id().sequence;
+        let log_refusal = |cause, error: BackendError| {
+            if let Some(logger) = &logger {
+                logger.emit(
+                    &octarium_telemetry::HISTORY_PAGE_READ,
+                    &octarium_logging::LogContext::new(),
+                    |fields| {
+                        fields
+                            .label("stage", "admit")
+                            .label("cause", cause)
+                            .unsigned("backend_sequence", sequence)
+                            .boolean("older", before.is_some())
+                            .boolean("anchored", anchor.is_some());
+                    },
+                );
+            }
+            error
+        };
         if self.state.sessions.opening.preview_retired
             || self.state.services.runtime.retirement_started()
             || self
                 .inner
                 .admission
                 .try_lock()
-                .map_err(crate::backend::lifecycle::retirement::lock_error)?
+                .map_err(crate::backend::lifecycle::retirement::lock_error)
+                .map_err(|error| log_refusal("busy", error))?
                 .retiring
         {
-            return Err(crate::backend::lifecycle::retirement::closed());
+            return Err(log_refusal(
+                "closed",
+                crate::backend::lifecycle::retirement::closed(),
+            ));
         }
         // Count completed-but-unclaimed/temporarily unsettled pages too, not
         // just adapter calls currently running. Every retained page is bounded.
@@ -97,31 +112,33 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .filter(|pending| pending.page_fence.is_some())
             .count();
         if pages >= 4 || self.state.sessions.opening.previews.len() >= crate::REQUEST_CAPACITY {
-            return Err(BackendError::new(
-                ErrorCode::QueueFull,
-                "history completion capacity exhausted",
+            return Err(log_refusal(
+                "backpressure",
+                BackendError::new(
+                    ErrorCode::QueueFull,
+                    "history completion capacity exhausted",
+                ),
             ));
         }
-        let logger = self.state.services.runtime.logger().cloned();
-        let log_refusal = |cause, error: BackendError| {
-            if let Some(logger) = &logger {
-                logger.emit(
-                    &octarium_telemetry::HISTORY_PAGE_READ,
-                    &octarium_logging::LogContext::new(),
-                    |fields| {
-                        fields
-                            .label("stage", "admit")
-                            .label("cause", cause)
-                            .boolean("older", before.is_some());
-                    },
-                );
-            }
-            error
-        };
         let fence = self
             .page_fence(&key)
-            .map_err(|error| log_refusal("scope_changed", error))?;
-        let root = self.workspace_root(&key.workspace)?;
+            .map_err(|error| log_refusal(history_authority_cause(&error), error))?;
+        fence
+            .validate()
+            .map_err(|error| log_refusal(history_authority_cause(&error), error))?;
+        let (_, project) = self
+            .state
+            .services
+            .registry
+            .try_registered(&key.workspace.workspace)
+            .map_err(|error| log_refusal(history_authority_cause(&error), error))?
+            .ok_or_else(|| {
+                log_refusal(
+                    "scope_changed",
+                    BackendError::new(ErrorCode::NotFound, "history workspace is not registered"),
+                )
+            })?;
+        let root = project.id.as_path().to_path_buf();
         let catalog = fence.authority.clone().expect("admitted page authority");
         let job = self
             .state
@@ -134,16 +151,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 anchor,
                 std::time::Instant::now(),
             )
-            .map_err(|error| {
-                let cause = match error.code {
-                    ErrorCode::QueueFull | ErrorCode::Backpressure => "backpressure",
-                    ErrorCode::Busy => "busy",
-                    _ => "view_changed",
-                };
-                log_refusal(cause, error)
-            })?;
+            .map_err(|failure| log_refusal(failure.cause, failure.error))?;
         let fence = job.fence();
-        let mut producer = self.state.sessions.opening.producer()?;
+        let mut producer = self
+            .state
+            .sessions
+            .opening
+            .producer()
+            .map_err(|error| log_refusal("worker", error))?;
         let token = producer.id;
         producer.preview_failure = Some(self.state.sessions.opening.tx.clone());
         self.state.retain(
@@ -169,6 +184,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .read_logged(
                         |limits| catalog.open_history_pages(&root, &fence.native, limits),
                         logger.as_ref(),
+                        sequence,
                     )
                     .map(|page| QueryResult::SessionHistoryPage(Arc::new(page)));
                 producer.submitted = tx

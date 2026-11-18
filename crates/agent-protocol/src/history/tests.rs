@@ -2,37 +2,14 @@ use super::*;
 
 #[test]
 fn limits_are_nonzero_and_hard_bounded() {
-    for (entries, bytes, scan) in [
-        (0, 1, 1),
-        (513, 1, 1),
-        (1, 0, 1),
-        (1, 2 * 1024 * 1024 + 1, 1),
-        (1, 1, 0),
-        (1, 1, 4 * 1024 * 1024 + 1),
-    ] {
+    for entries in [0, 513] {
         assert!(matches!(
-            HistoryPageLimits::new(entries, bytes, scan),
+            HistoryPageLimits::new(entries),
             Err(HistoryPageError::InvalidLimits)
         ));
     }
-    let defaults = HistoryPageLimits::default();
-    assert_eq!(
-        (
-            defaults.max_entries(),
-            defaults.max_bytes(),
-            defaults.max_scan_bytes()
-        ),
-        (512, 512 * 1024, 2 * 1024 * 1024)
-    );
-    let limits = HistoryPageLimits::new(17, 8192, 16384).unwrap();
-    assert_eq!(
-        (
-            limits.max_entries(),
-            limits.max_bytes(),
-            limits.max_scan_bytes()
-        ),
-        (17, 8192, 16384)
-    );
+    assert_eq!(HistoryPageLimits::default().max_entries(), 512);
+    assert_eq!(HistoryPageLimits::new(17).unwrap().max_entries(), 17);
     assert!(HistoryOpenLimits::new(0).is_err());
     assert!(HistoryOpenLimits::new(4 * 1024 * 1024 + 1).is_err());
     assert_eq!(HistoryOpenLimits::default().max_read_bytes(), 65537);

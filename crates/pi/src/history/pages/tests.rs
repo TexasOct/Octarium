@@ -44,17 +44,10 @@ fn pages_cover_every_record_without_duplicates_and_preserve_raw_and_parents() {
         let mut result = Vec::new();
         loop {
             let page = reader
-                .read(
-                    cursor.as_ref(),
-                    PageLimits {
-                        max_entries: 3,
-                        ..PageLimits::default()
-                    },
-                )
+                .read(cursor.as_ref(), PageLimits { max_entries: 3 })
                 .unwrap();
             assert!(page.entries.len() <= 3);
-            assert!(page.source_bytes <= PageLimits::default().max_bytes);
-            assert!(page.scanned_bytes <= PageLimits::default().max_scan_bytes);
+            assert!(page.scanned_bytes >= page.source_bytes);
             result.splice(0..0, page.entries.into_iter().map(|e| e.meta.raw.clone()));
             cursor = page.next_older;
             if cursor.is_none() {
@@ -64,45 +57,6 @@ fn pages_cover_every_record_without_duplicates_and_preserve_raw_and_parents() {
         assert_eq!(result, records);
         assert_eq!(std::fs::read(&path).unwrap(), original);
     }
-}
-
-#[test]
-fn byte_boundary_is_exclusive_and_oversized_record_is_not_silently_skipped() {
-    let records = (0..5).map(record).collect::<Vec<_>>();
-    let bytes = serde_json::to_vec(&records[4]).unwrap().len() + 1;
-    let (_dir, path) = write_file(&records, false);
-    let mut reader = open(&path);
-    let page = reader
-        .read(
-            None,
-            PageLimits {
-                max_bytes: bytes,
-                ..PageLimits::default()
-            },
-        )
-        .unwrap();
-    assert_eq!(ids(&page), ["e4"]);
-    assert_eq!(page.source_bytes, bytes);
-    let older = reader
-        .read(
-            page.next_older.as_ref(),
-            PageLimits {
-                max_bytes: bytes,
-                ..PageLimits::default()
-            },
-        )
-        .unwrap();
-    assert_eq!(ids(&older), ["e3"]);
-    assert!(matches!(
-        reader.read(
-            None,
-            PageLimits {
-                max_bytes: bytes - 1,
-                ..PageLimits::default()
-            }
-        ),
-        Err(PageError::OversizedRecord)
-    ));
 }
 
 #[test]
@@ -135,13 +89,7 @@ fn cursor_cannot_cross_reader_and_changed_sources_require_new_tail() {
     let (_dir, path) = write_file(&(0..5).map(record).collect::<Vec<_>>(), false);
     let mut reader = open(&path);
     let cursor = reader
-        .read(
-            None,
-            PageLimits {
-                max_entries: 1,
-                ..PageLimits::default()
-            },
-        )
+        .read(None, PageLimits { max_entries: 1 })
         .unwrap()
         .next_older
         .unwrap();
@@ -247,7 +195,7 @@ impl Seek for Counted {
     }
 }
 #[test]
-fn huge_untouched_prefix_is_not_read_or_parsed_and_scan_is_physically_bounded() {
+fn huge_untouched_prefix_is_not_parsed_until_its_entry_is_requested() {
     let mut body = vec![b'x'; 16 * 1024 * 1024]; // deliberately invalid JSON
     body.push(b'\n');
     body.extend(format!("{}\n", record(0)).as_bytes());
@@ -257,34 +205,19 @@ fn huge_untouched_prefix_is_not_read_or_parsed_and_scan_is_physically_bounded() 
         read: 0,
     };
     let owner = std::sync::Arc::new(());
-    let page = read_page(
-        &mut source,
-        0,
-        end,
-        PageLimits {
-            max_entries: 1,
-            ..PageLimits::default()
-        },
-        &owner,
-    )
-    .unwrap();
+    let page = read_page(&mut source, 0, end, PageLimits { max_entries: 1 }, &owner).unwrap();
     assert_eq!(ids(&page), ["e0"]);
     assert_eq!(source.read, BLOCK);
     assert_eq!(page.scanned_bytes, source.read);
-    source.read = 0;
     let error = read_page(
         &mut source,
         0,
         page.next_older.unwrap().before,
-        PageLimits {
-            max_scan_bytes: 128,
-            ..PageLimits::default()
-        },
+        PageLimits::default(),
         &owner,
     )
     .unwrap_err();
-    assert!(matches!(error, PageError::ScanLimit));
-    assert_eq!(source.read, 128);
+    assert!(matches!(error, PageError::InvalidRecord));
 }
 
 #[test]
@@ -302,26 +235,20 @@ fn utf8_crosses_blocks_and_final_record_need_not_have_newline() {
 }
 
 #[test]
-fn oversized_older_record_does_not_hide_valid_tail_or_skip_the_oversize() {
-    let mut huge = record(0);
-    huge["message"]["content"] = Value::String("x".repeat(16384));
-    let (_dir, path) = write_file(&[huge, record(1)], false);
+fn large_older_record_uses_one_entry_and_does_not_hide_neighbors() {
+    let mut huge = record(1);
+    huge["message"]["content"] = Value::String("x".repeat(3 * 1024 * 1024));
+    let (_dir, path) = write_file(&[record(0), huge.clone(), record(2)], false);
     let mut reader = open(&path);
-    let limits = PageLimits {
-        max_bytes: 1024,
-        ..PageLimits::default()
-    };
+    let limits = PageLimits { max_entries: 1 };
     let page = reader.read(None, limits).unwrap();
-    assert_eq!(ids(&page), ["e1"]);
-    assert!(matches!(
-        reader.read(page.next_older.as_ref(), limits),
-        Err(PageError::OversizedRecord)
-    ));
-    let older = reader
-        .read(page.next_older.as_ref(), PageLimits::default())
-        .unwrap();
-    assert_eq!(ids(&older), ["e0"]);
-    assert!(older.next_older.is_none());
+    assert_eq!(ids(&page), ["e2"]);
+    let older = reader.read(page.next_older.as_ref(), limits).unwrap();
+    assert_eq!(ids(&older), ["e1"]);
+    assert_eq!(older.entries[0].meta.raw, huge);
+    let root = reader.read(older.next_older.as_ref(), limits).unwrap();
+    assert_eq!(ids(&root), ["e0"]);
+    assert!(root.next_older.is_none());
 }
 
 #[test]
@@ -342,13 +269,7 @@ fn malformed_record_and_invalid_limits_fail_without_empty_success() {
         Err(PageError::InvalidRecord)
     ));
     assert!(matches!(
-        reader.read(
-            None,
-            PageLimits {
-                max_entries: 0,
-                ..PageLimits::default()
-            }
-        ),
+        reader.read(None, PageLimits { max_entries: 0 }),
         Err(PageError::InvalidLimits)
     ));
     let (_dir, path) = write_file(&[record(0)], false);
@@ -387,7 +308,7 @@ fn generic_catalog_port_replays_pages_and_rejects_foreign_or_changed_sources() {
     let mut second = catalog
         .open_history_pages(workspace, &identity, HistoryOpenLimits::default())
         .unwrap();
-    let limits = HistoryPageLimits::new(2, 8192, 16384).unwrap();
+    let limits = HistoryPageLimits::new(2).unwrap();
     let tail = first.read(None, limits).unwrap();
     assert_eq!(
         tail.entries
@@ -444,10 +365,7 @@ fn anchored_tail_starts_strictly_before_the_anchor_and_chains_without_gaps() {
     let records = (0..8).map(record).collect::<Vec<_>>();
     let (_dir, path) = write_file(&records, false);
     let mut reader = open(&path);
-    let limits = || PageLimits {
-        max_entries: 2,
-        ..PageLimits::default()
-    };
+    let limits = || PageLimits { max_entries: 2 };
     let mut page = reader.read_before_entry("e6", limits()).unwrap();
     let mut result = Vec::new();
     loop {
@@ -457,6 +375,18 @@ fn anchored_tail_starts_strictly_before_the_anchor_and_chains_without_gaps() {
         page = reader.read(Some(&next), limits()).unwrap();
     }
     assert_eq!(result, records[..6].to_vec());
+}
+
+#[test]
+fn anchor_lookup_crosses_large_records_and_remains_exclusive() {
+    let mut loaded = record(1);
+    loaded["message"]["content"] = Value::String("x".repeat(17 * 1024 * 1024));
+    let (_dir, path) = write_file(&[record(0), loaded], false);
+    let page = open(&path)
+        .read_before_entry("e1", PageLimits { max_entries: 1 })
+        .unwrap();
+    assert_eq!(ids(&page), ["e0"]);
+    assert!(page.next_older.is_none());
 }
 
 #[test]

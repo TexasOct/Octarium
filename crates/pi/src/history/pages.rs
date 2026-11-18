@@ -17,37 +17,21 @@ use crate::domain::SessionId;
 
 const HEADER_LIMIT: usize = 64 * 1024;
 const BLOCK: usize = 4096;
-/// Anchor search reads past the newest records, which may be much larger than a
-/// page, so it has its own bounds. Exceeding either bound is reported, never guessed.
-const ANCHOR_LINE_BYTES: usize = 16 * 1024 * 1024;
-const ANCHOR_SCAN_BYTES: usize = 64 * 1024 * 1024;
-
-/// Limits apply before JSON decoding. Decoded allocation overhead is additional,
-/// but bounded by the bounded input, not the length of the session file.
+/// Page boundaries count records, regardless of their serialized size.
 #[derive(Clone, Copy, Debug)]
 pub struct PageLimits {
     pub max_entries: usize,
-    pub max_bytes: usize,
-    pub max_scan_bytes: usize,
 }
 impl Default for PageLimits {
     fn default() -> Self {
         Self {
-            max_entries: 512,
-            max_bytes: 512 * 1024,
-            max_scan_bytes: 2 * 1024 * 1024,
+            max_entries: octarium_agent_protocol::HistoryPageLimits::MAX_ENTRIES,
         }
     }
 }
 impl PageLimits {
     fn validate(self) -> Result<(), PageError> {
-        if self.max_entries == 0
-            || self.max_entries > 512
-            || self.max_bytes == 0
-            || self.max_bytes > 2 * 1024 * 1024
-            || self.max_scan_bytes == 0
-            || self.max_scan_bytes > 4 * 1024 * 1024
-        {
+        if octarium_agent_protocol::HistoryPageLimits::new(self.max_entries).is_err() {
             return Err(PageError::InvalidLimits);
         }
         Ok(())
@@ -63,7 +47,6 @@ pub enum PageError {
     SourceChanged,
     ForeignCursor,
     InvalidRecord,
-    OversizedRecord,
     ScanLimit,
     AnchorNotFound,
 }
@@ -77,8 +60,7 @@ impl std::fmt::Display for PageError {
             Self::SourceChanged => "Pi history page source changed; request a new tail",
             Self::ForeignCursor => "Pi history page cursor belongs to another reader",
             Self::InvalidRecord => "Pi history page contains an invalid record",
-            Self::OversizedRecord => "Pi history record exceeds the page byte budget",
-            Self::ScanLimit => "Pi history page exceeds the scan budget",
+            Self::ScanLimit => "Pi history header exceeds the read budget",
             Self::AnchorNotFound => "Pi history anchor is not present in the source",
         })
     }
@@ -278,13 +260,9 @@ fn older_end(
         block: Vec::new(),
         block_start: end,
         scanned: 0,
-        limit: ANCHOR_SCAN_BYTES,
     };
     while scan.position > start {
-        let (raw, _) = scan.line(ANCHOR_LINE_BYTES).map_err(|error| match error {
-            PageError::OversizedRecord => PageError::ScanLimit,
-            other => other,
-        })?;
+        let (raw, _) = scan.line()?;
         if !raw.windows(needle.len()).any(|window| window == needle) {
             continue;
         }
@@ -314,30 +292,14 @@ fn read_page(
         block: Vec::new(),
         block_start: end,
         scanned: 0,
-        limit: limits.max_scan_bytes,
     };
     let mut entries = Vec::new();
     let mut ids = std::collections::HashSet::new();
-    let mut bytes = 0;
+    let mut bytes = 0usize;
     while scan.position > start && entries.len() < limits.max_entries {
-        let before = scan.position;
-        let (raw, size) = match scan.line(limits.max_bytes) {
-            Ok(line) => line,
-            Err(PageError::OversizedRecord) if !entries.is_empty() => {
-                scan.position = before;
-                break;
-            }
-            Err(error) => return Err(error),
-        };
+        let (raw, size) = scan.line()?;
         if raw.iter().all(u8::is_ascii_whitespace) {
             continue;
-        }
-        if size > limits.max_bytes - bytes {
-            if entries.is_empty() {
-                return Err(PageError::OversizedRecord);
-            }
-            scan.position = before;
-            break;
         }
         let value: Value = serde_json::from_slice(&raw).map_err(|_| PageError::InvalidRecord)?;
         // Stable native IDs/parents are essential for deduplication; keep unknown
@@ -348,7 +310,7 @@ fn read_page(
             return Err(PageError::InvalidRecord);
         }
         entries.push(decode_session_entry(value));
-        bytes += size;
+        bytes = bytes.saturating_add(size);
     }
     entries.reverse();
     Ok(HistoryPage {
@@ -369,41 +331,41 @@ struct Reverse<'a, R> {
     block: Vec<u8>,
     block_start: u64,
     scanned: usize,
-    limit: usize,
 }
 impl<R: Read + Seek> Reverse<'_, R> {
-    fn peek(&mut self) -> Result<u8, PageError> {
+    fn block_before_position(&mut self) -> Result<&[u8], PageError> {
         let target = self.position - 1;
         if target < self.block_start || target >= self.block_start + self.block.len() as u64 {
-            let len = ((self.position - self.start).min(BLOCK as u64) as usize)
-                .min(self.limit - self.scanned);
-            if len == 0 {
-                return Err(PageError::ScanLimit);
-            }
+            let len = (self.position - self.start).min(BLOCK as u64) as usize;
             self.block_start = self.position - len as u64;
             self.block.resize(len, 0);
             self.source.seek(SeekFrom::Start(self.block_start))?;
             self.source.read_exact(&mut self.block)?;
-            self.scanned += len;
+            self.scanned = self.scanned.saturating_add(len);
         }
-        Ok(self.block[(target - self.block_start) as usize])
+        Ok(&self.block[..(self.position - self.block_start) as usize])
     }
-    fn line(&mut self, max: usize) -> Result<(Vec<u8>, usize), PageError> {
+    fn line(&mut self) -> Result<(Vec<u8>, usize), PageError> {
         let end = self.position;
-        if self.position > self.start && self.peek()? == b'\n' {
+        if self.block_before_position()?.last() == Some(&b'\n') {
             self.position -= 1;
         }
         let mut raw = Vec::new();
-        while self.position > self.start && self.peek()? != b'\n' {
-            if raw.len() == max {
-                return Err(PageError::OversizedRecord);
+        while self.position > self.start {
+            let block = self.block_before_position()?;
+            let delimiter = block.iter().rposition(|&byte| byte == b'\n');
+            let suffix = &block[delimiter.map_or(0, |index| index + 1)..];
+            raw.extend(suffix.iter().rev());
+            self.position -= suffix.len() as u64;
+            if delimiter.is_some() {
+                break;
             }
-            raw.push(self.peek()?);
-            self.position -= 1;
         }
         raw.reverse();
-        let size = (end - self.position) as usize;
-        Ok((raw, size))
+        Ok((
+            raw,
+            usize::try_from(end - self.position).unwrap_or(usize::MAX),
+        ))
     }
 }
 

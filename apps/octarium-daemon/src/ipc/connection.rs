@@ -52,7 +52,7 @@ mod tests {
 
     use super::{
         subscription::{diagnostic_requested, poll_subscription},
-        writer::{PongQueue, Writer},
+        writer::{PriorityFrames, Writer},
     };
 
     fn decoded(bytes: &[u8]) -> (FrameKind, Vec<u8>) {
@@ -80,7 +80,7 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         let writer = Writer {
             sender,
-            pongs: Arc::new(PongQueue::new()),
+            priority: Arc::new(PriorityFrames::default()),
             channel: ChannelId::CONTROL,
             limits: Limits::default(),
             closed: Arc::new(AtomicBool::new(false)),
@@ -224,7 +224,7 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         let writer = Writer {
             sender,
-            pongs: Arc::new(PongQueue::new()),
+            priority: Arc::new(PriorityFrames::default()),
             channel: ChannelId::CONTROL,
             limits: Limits::default(),
             closed: Arc::new(AtomicBool::new(false)),

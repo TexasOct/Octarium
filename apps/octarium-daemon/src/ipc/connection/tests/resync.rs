@@ -23,7 +23,7 @@ use octarium_wire::{
 use super::{
     super::{
         subscription::{ResyncDelivery, poll_subscription, retry_resync, wait_for_resync},
-        writer::{CloseReason, PongQueue, Writer, close_lane},
+        writer::{CloseReason, PriorityFrames, Writer, close_lane},
     },
     decoded,
 };
@@ -34,7 +34,7 @@ fn cancelled_resync_is_not_a_subscription_delivery_failure() {
     sender.send(vec![0]).unwrap();
     let writer = Writer {
         sender,
-        pongs: Arc::new(PongQueue::new()),
+        priority: Arc::new(PriorityFrames::default()),
         channel: ChannelId::CONTROL,
         limits: Limits::default(),
         closed: Arc::new(AtomicBool::new(false)),
@@ -95,7 +95,7 @@ fn sticky_hub_overflow_sends_one_barrier_and_releases_the_listener() {
     let (sender, receiver) = mpsc::sync_channel(16);
     let writer = Writer {
         sender,
-        pongs: Arc::new(PongQueue::new()),
+        priority: Arc::new(PriorityFrames::default()),
         channel: ChannelId::CONTROL,
         limits: Limits::default(),
         closed: Arc::new(AtomicBool::new(false)),

@@ -2,6 +2,7 @@
 use std::path::Path;
 
 use octarium_agent_protocol::{AgentCatalog, HistoryOpenLimits, HistoryPageLimits};
+use octarium_domain::session::projection::StreamingBlock;
 use serde_json::Value;
 
 #[test]
@@ -43,9 +44,7 @@ fn recorded_delta_only_stream_settles_before_canonical_history_catchup() {
 }
 
 fn assert_delayed_catchup(fixture: &Value, events: Vec<Value>) {
-    use octarium_domain::{
-        ConversationState, HistoryApplyMode, TimelineItem, session::message::ContentBlock,
-    };
+    use octarium_domain::{ConversationState, HistoryApplyMode, TimelineItem};
     use octarium_pi::{
         history::entry::decode_history_batch,
         protocol::{DecodedRecord, decode_record, normalize_message},
@@ -83,7 +82,7 @@ fn assert_delayed_catchup(fixture: &Value, events: Vec<Value>) {
             expected.push_str(delta["delta"].as_str().unwrap());
             assert_eq!(
                 state.streaming.as_ref().unwrap().blocks.get(&index),
-                Some(&ContentBlock::Text(expected.clone())),
+                Some(&StreamingBlock::Text(expected.as_str().into())),
                 "each delta must be assembled before the authoritative end payload"
             );
             text_checkpoints += 1;
@@ -197,12 +196,10 @@ fn assert_native_pages(fixture_env: &str, page_entries: usize, minimum_pages: us
         let page = reader
             .read(
                 cursor.as_ref(),
-                HistoryPageLimits::new(page_entries, 8192, 16384).unwrap(),
+                HistoryPageLimits::new(page_entries).unwrap(),
             )
             .unwrap();
         assert!(page.entries.len() <= page_entries);
-        assert!(page.source_bytes <= 8192);
-        assert!(page.scanned_bytes <= 16384);
         all.splice(
             0..0,
             page.entries.into_iter().map(|entry| entry.meta.raw.clone()),

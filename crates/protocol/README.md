@@ -21,7 +21,7 @@ Accepted decisions that this crate implements are recorded in the
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium` (protocol/min 5/5), compatibility predicate | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium` (protocol/min 6/6), compatibility predicate | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [frame](src/frame.rs) | 12-byte header (`version`, `kind`, reserved flags, `channel`, `length`), `FrameKind` codes, `ChannelId` and control-lane placement | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [codec](src/codec.rs) | Length-bounded encode/decode, exact frame boundaries, typed `CodecError` | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [limits](src/limits.rs) | Frame sizes, in-flight, backlog, replay, subscription and history ceilings; field-wise negotiation | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
@@ -55,7 +55,7 @@ Accepted decisions that this crate implements are recorded in the
   without truncating session content. If a peer omits this additive field, its
   object ceiling defaults to the legacy 16 MiB. Reassembly reservations remain
   bounded to 96 MiB total per connection, not 80 MiB per in-flight object.
-  Rebuild and upgrade client, daemon and supervisor together: older builds
+  Rebuild and upgrade client and daemon together: older builds
   validate offers against their own ceiling before negotiating the minimum,
   so an older daemon can refuse the new 80 MiB offer. Rebuilding does not replace
   a running daemon; stop it only after its current work is safe to stop.

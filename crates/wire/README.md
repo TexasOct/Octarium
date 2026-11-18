@@ -33,7 +33,8 @@ Child modules are private implementation files re-exported by their owner, so
 the owner path above is canonical and the file name still names the module.
 
 ## Rules
-- Current schema/min is 19/19: upgrade client and daemon together.
+- Current schema/min is 21/21: upgrade client and daemon together.
+- Schema 20 carries the fenced `switch_draft_agent` session settings action.
 - Schema 19 carries `WireSessionReadState` in snapshots and field patches plus
   the typed `mark_read` command. This is a service read-state batch, not the
   complete S1b reading/cursor product: read state is persisted by the service,

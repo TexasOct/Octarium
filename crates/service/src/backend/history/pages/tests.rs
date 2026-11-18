@@ -112,6 +112,7 @@ fn job_reservations_are_bounded_and_returned_on_drop() {
             .admit(service.clone(), fence.clone(), None, None, Instant::now())
             .err()
             .unwrap()
+            .error
             .code,
         ErrorCode::QueueFull
     );
@@ -376,6 +377,63 @@ fn unplaceable_anchor_degrades_to_the_eof_tail() {
         assert_eq!(anchored_tail(mode, Some("e6")), ["anchor:e6", "read:false"]);
     }
 }
+#[test]
+fn history_logs_fallback_and_result_without_native_identifiers() {
+    let (service, fence) = setup();
+    let directory = tempfile::tempdir().unwrap();
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
+            .with_directory(directory.path())
+            .unwrap()
+            .with_stderr(false)
+            .with_filter("warn,octarium=info")
+            .unwrap(),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let private_anchor = "private-native-anchor-canary";
+    let readers = PageReaders::default();
+    let page = readers
+        .admit(service, fence, None, Some(private_anchor), Instant::now())
+        .unwrap()
+        .read_logged(
+            |_| {
+                Ok(Box::new(Anchored {
+                    calls: Arc::default(),
+                    anchor: Anchor::Missing,
+                }))
+            },
+            Some(&logger),
+            42,
+        )
+        .unwrap();
+    assert!(page.next_older.is_none());
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(guard.shutdown(Duration::from_secs(2)).is_completed());
+
+    let fields = std::fs::read_dir(logger.directory().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .flat_map(|text| {
+            assert!(!text.contains(private_anchor));
+            text.lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .filter(|record| record["event"] == "history.page.read")
+                .map(|record| record["fields"].clone())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0]["stage"], "anchor_fallback");
+    assert_eq!(fields[0]["cause"], "anchor_not_found");
+    assert_eq!(fields[0]["backend_sequence"], 42);
+    assert_eq!(fields[1]["stage"], "complete");
+    assert_eq!(fields[1]["backend_sequence"], 42);
+    assert_eq!(fields[1]["has_older"], false);
+}
+
 #[test]
 fn oversized_or_empty_anchor_is_ignored_as_a_hint() {
     let long = "x".repeat(ANCHOR_LIMIT + 1);

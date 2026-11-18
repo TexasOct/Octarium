@@ -49,8 +49,6 @@ impl TryFrom<WireSessionHistoryPage> for SessionHistoryPage {
                 .as_ref()
                 .is_some_and(|token| token.len() > 128)
             || value.entries.len() > 512
-            || value.source_bytes > 512 * 1024
-            || value.scanned_bytes > 2 * 1024 * 1024
         {
             return Err(WireBackendError::invalid("history page exceeds its limits"));
         }

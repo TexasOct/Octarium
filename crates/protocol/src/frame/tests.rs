@@ -3,7 +3,7 @@ use crate::CodecError;
 
 #[test]
 fn header_roundtrips_for_every_kind() {
-    for code in 1..=21u8 {
+    for code in 1..=FrameKind::HistoryData as u8 {
         let kind = FrameKind::from_code(code).expect("defined kind");
         let channel = if kind.is_control() {
             ChannelId::CONTROL

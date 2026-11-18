@@ -50,7 +50,10 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
     match request.name.as_str() {
         OPERATION_BACKEND_INFO => completed(&state.info()),
         OPERATION_BOOTSTRAP => completed(&state.bootstrap()),
-        OPERATION_QUERY => query(state, origin, request),
+        OPERATION_QUERY => match dispatch_query(state, origin, request, &mut "decode", &mut None) {
+            Ok(result) => completed(&result),
+            Err(outcome) => outcome,
+        },
         OPERATION_COMMAND => command(state, origin, request),
         octarium_wire::files::OPERATION_FILE_ACCESS => {
             crate::backend::files::answer(state, origin, request)
@@ -110,42 +113,70 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
     }
 }
 
-fn query(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
+pub(super) fn is_history_query(request: &OperationRequest) -> bool {
+    // Inspect only the query kind; malformed history requests are still logged.
+    request.name.as_str() == OPERATION_QUERY
+        && request.arguments["query"]["kind"].as_str() == Some("session_history_page")
+}
+
+pub(super) fn history_query(
+    state: &DaemonState,
+    origin: u64,
+    request: &OperationRequest,
+) -> Result<octarium_wire::catalog::WireQueryResult, Outcome> {
+    let started = Instant::now();
+    let mut stage = "decode";
+    let mut backend_sequence = None;
+    let result = dispatch_query(state, origin, request, &mut stage, &mut backend_sequence);
+    crate::logging::history_query(
+        request.id.sequence,
+        backend_sequence,
+        stage,
+        result.as_ref().err(),
+        started.elapsed(),
+    );
+    result
+}
+
+fn dispatch_query(
+    state: &DaemonState,
+    origin: u64,
+    request: &OperationRequest,
+    stage: &mut &'static str,
+    backend_sequence: &mut Option<u64>,
+) -> Result<octarium_wire::catalog::WireQueryResult, Outcome> {
     let payload: WireQueryRequest = match serde_json::from_value(request.arguments.clone()) {
         Ok(payload) => payload,
-        Err(error) => return failed(WireBackendError::invalid(format!("query request: {error}"))),
+        Err(error) => {
+            return Err(failed(WireBackendError::invalid(format!(
+                "query request: {error}"
+            ))));
+        }
     };
+    *stage = "schema";
     if !octarium_wire::schema_is_supported(payload.schema) {
-        return failed(WireBackendError::new(
+        return Err(failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!(
                 "wire schema {} is not served; this daemon speaks {MIN_WIRE_SCHEMA_VERSION}..={WIRE_SCHEMA_VERSION}",
                 payload.schema
             ),
-        ));
+        )));
     }
-    let workspace = match payload.workspace.to_api() {
-        Ok(workspace) => workspace,
-        Err(error) => return failed(error),
-    };
-    let mut query: octarium_api::Query = match payload.query.try_into() {
-        Ok(query) => query,
-        Err(error) => return failed(error),
-    };
-    let handle = match state.handle(origin, &workspace) {
-        Ok(handle) => handle,
-        Err(error) => return failed(error),
-    };
+    *stage = "workspace";
+    let workspace = payload.workspace.to_api().map_err(failed)?;
+    *stage = "decode";
+    let mut query: octarium_api::Query = payload.query.try_into().map_err(failed)?;
+    *stage = "workspace";
+    let handle = state.handle(origin, &workspace).map_err(failed)?;
     let retained = if let octarium_api::Query::RequestOutcome { request: external } = &query {
         let Some(internal) = state.ledger().resolve_api(origin, external, &workspace) else {
-            return match octarium_wire::catalog::WireQueryResult::try_from(
+            return octarium_wire::catalog::WireQueryResult::try_from(
                 &octarium_api::QueryResult::RequestOutcome(
                     octarium_api::requests::RetainedOutcome::Expired,
                 ),
-            ) {
-                Ok(result) => completed(&result),
-                Err(error) => failed(error),
-            };
+            )
+            .map_err(failed);
         };
         Some((external.clone(), internal))
     } else {
@@ -156,10 +187,10 @@ fn query(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcom
             request: internal.clone(),
         };
     }
-    let pending = match admit_before_handle(|| handle.query(query.clone())) {
-        Ok(pending) => pending,
-        Err(error) => return failed(WireBackendError::from(&error)),
-    };
+    *stage = "admit";
+    let pending = admit_before_handle(|| handle.query(query.clone()))
+        .map_err(|error| failed(WireBackendError::from(&error)))?;
+    *backend_sequence = Some(pending.id().sequence);
     let early = state.begin_inflight(
         origin,
         request.id.sequence,
@@ -180,22 +211,21 @@ fn query(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcom
         workspace.clone(),
         pending.id().clone(),
     );
+    *stage = "await";
     match await_result(pending) {
         Ok(mut result) => {
+            *stage = "encode";
             if retained.is_some()
                 && let Err(error) = receipts::project_retained(&mut result, &|internal| {
                     state.ledger().external_api(origin, internal, &workspace)
                 })
             {
-                return failed(error);
+                return Err(failed(error));
             }
-            match octarium_wire::catalog::WireQueryResult::try_from(&result) {
-                Ok(result) => completed(&result),
-                Err(error) => failed(error),
-            }
+            octarium_wire::catalog::WireQueryResult::try_from(&result).map_err(failed)
         }
-        Err(error) if error.code == WireErrorCode::Cancelled => Outcome::Cancelled,
-        Err(error) => failed(error),
+        Err(error) if error.code == WireErrorCode::Cancelled => Err(Outcome::Cancelled),
+        Err(error) => Err(failed(error)),
     }
 }
 
@@ -647,7 +677,7 @@ fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> WireRetainedOut
     };
     match decoded {
         Outcome::Completed { body } => match kind {
-            WorkKind::Query => {
+            WorkKind::Query | WorkKind::HistoryPage => {
                 match serde_json::from_value::<octarium_wire::catalog::WireQueryResult>(body) {
                     Ok(body) => WireRetainedOutcome::Query {
                         result: WireQueryOutcome::Completed {
@@ -681,7 +711,10 @@ fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> WireRetainedOut
             let code = WireErrorCode::from_name(&error.code).unwrap_or(WireErrorCode::Rejected);
             let error = WireBackendError::new(code, error.message);
             match kind {
-                WorkKind::Query => WireRetainedOutcome::Query {
+                WorkKind::HistoryPage if code == WireErrorCode::ResultNotRetained => {
+                    WireRetainedOutcome::TransientCompleted
+                }
+                WorkKind::Query | WorkKind::HistoryPage => WireRetainedOutcome::Query {
                     result: WireQueryOutcome::Failed { error },
                 },
                 WorkKind::Command => WireRetainedOutcome::Command {
@@ -694,7 +727,7 @@ fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> WireRetainedOut
         }
         Outcome::Cancelled => WireRetainedOutcome::Cancelled {
             work: match kind {
-                WorkKind::Query => WireOutcomeKind::Query,
+                WorkKind::Query | WorkKind::HistoryPage => WireOutcomeKind::Query,
                 WorkKind::Command => WireOutcomeKind::Command,
                 WorkKind::Control => WireOutcomeKind::Control,
             },

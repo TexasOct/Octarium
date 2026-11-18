@@ -30,7 +30,7 @@ use super::{
     ATTACH_WAITERS, MAX_ATTACH_WAITERS, NEXT_ORIGIN,
     subscription::{Subscriptions, subscribe, unsubscribe},
     upload,
-    writer::{CloseReason, PongQueue, WRITER_QUEUE, Writer, writer_loop},
+    writer::{CloseReason, PriorityFrames, WRITER_QUEUE, Writer, writer_loop},
 };
 use crate::{
     backend::state::DaemonState,
@@ -66,10 +66,10 @@ fn serve_inner(
     let closed = Arc::new(AtomicBool::new(false));
     let shutdown = Arc::new(Mutex::new(Some(shutdown_lane)));
     let queued_bytes = Arc::new(AtomicUsize::new(0));
-    let pongs = Arc::new(PongQueue::new());
+    let priority = Arc::new(PriorityFrames::default());
     let writer = Writer {
         sender,
-        pongs: pongs.clone(),
+        priority: priority.clone(),
         channel: ChannelId::CONTROL,
         limits: session.limits,
         closed: closed.clone(),
@@ -79,7 +79,16 @@ fn serve_inner(
     };
     thread::Builder::new()
         .name("octarium-daemon-writer".to_owned())
-        .spawn(move || writer_loop(writer_lane, receiver, closed, shutdown, queued_bytes, pongs))
+        .spawn(move || {
+            writer_loop(
+                writer_lane,
+                receiver,
+                closed,
+                shutdown,
+                queued_bytes,
+                priority,
+            )
+        })
         .inspect_err(|_| {
             writer.close(CloseReason::WriteTransport);
         })
@@ -214,13 +223,26 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
             Err(_) => dispatch::failed(WireBackendError::invalid("invalid PTY output attach")),
         };
         // The original response is the only serialization of this secret.
-        writer.send_result(OperationResult::new(id, outcome));
+        writer.send_receipt(OperationResult::new(id, outcome));
         return;
     }
-    match state
-        .ledger()
-        .begin(origin, &id, work_kind(request.name.as_str()))
-    {
+    // Independent mutation acknowledgements can overtake large query results.
+    // Subscription and workspace bootstrap ordering stays on the normal FIFO.
+    let deliver: fn(&Writer, OperationResult) = match request.name.as_str() {
+        OPERATION_COMMAND | octarium_wire::git::OPERATION_GIT_CANCEL => Writer::send_receipt,
+        _ => Writer::send_result,
+    };
+    let history = dispatch::is_history_query(&request);
+    let kind = if history {
+        WorkKind::HistoryPage
+    } else {
+        work_kind(request.name.as_str())
+    };
+    match state.ledger().begin(origin, &id, kind) {
+        Admission::HistoryInProgress => {
+            // One reply on this lane settles the sequence. An attached reply
+            // with the same ID could otherwise preempt the page in progress.
+        }
         Admission::TransientCompleted => writer.send_failed(
             id,
             WireBackendError::new(
@@ -229,7 +251,7 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
             ),
         ),
         Admission::Completed(outcome) => {
-            writer.send_result(replay(id, outcome));
+            deliver(&writer, replay(id, outcome));
         }
         Admission::Attached(receiver) => {
             if ATTACH_WAITERS.fetch_add(1, Ordering::AcqRel) >= MAX_ATTACH_WAITERS {
@@ -251,7 +273,7 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
                     ),
                 };
                 ATTACH_WAITERS.fetch_sub(1, Ordering::AcqRel);
-                writer.send_result(result);
+                deliver(&writer, result);
             });
         }
         Admission::Full => {
@@ -270,7 +292,7 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
             let retained =
                 serde_json::to_value(&outcome).expect("serializable Git cancellation outcome");
             state.ledger().finish(origin, &id, retained);
-            writer.send_result(OperationResult::new(id, outcome));
+            deliver(&writer, OperationResult::new(id, outcome));
         }
         Admission::Fresh => {
             let job_state = state.clone();
@@ -278,9 +300,28 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
             let job_writer = writer.clone();
             let job = Box::new(move || {
                 let outcome = match catch_unwind(AssertUnwindSafe(|| {
-                    dispatch::answer(&job_state, origin, &request)
+                    if history {
+                        dispatch::history_query(&job_state, origin, &request)
+                    } else {
+                        Err(dispatch::answer(&job_state, origin, &request))
+                    }
                 })) {
-                    Ok(outcome) => outcome,
+                    Ok(Ok(page)) => {
+                        job_writer.send_history_page(&job_id, &page);
+                        let unavailable = dispatch::failed(WireBackendError::new(
+                            WireErrorCode::ResultNotRetained,
+                            "history pages are delivered only to the original query",
+                        ));
+                        job_state.ledger().finish(
+                            origin,
+                            &job_id,
+                            serde_json::to_value(unavailable)
+                                .expect("serializable history receipt"),
+                        );
+                        job_state.finish_one();
+                        return;
+                    }
+                    Ok(Err(outcome)) => outcome,
                     Err(_) => {
                         eprintln!(
                             "operation {} panicked; reporting an unknown outcome",
@@ -301,7 +342,7 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
                 };
                 job_state.ledger().finish(origin, &job_id, retained);
                 job_state.finish_one();
-                job_writer.send_result(OperationResult::new(job_id, outcome));
+                deliver(&job_writer, OperationResult::new(job_id, outcome));
             });
             if let Err(error) = state.execute(job) {
                 state.ledger().abandon(origin, &id);

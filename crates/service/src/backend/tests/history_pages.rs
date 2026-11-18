@@ -1,3 +1,14 @@
+use std::sync::mpsc;
+
+use octarium_domain::{
+    TimelineItem,
+    session::{
+        history::SessionEntryKind,
+        message::{ContentBlock, MessageRole},
+        projection::PreviewUsage,
+    },
+};
+
 use super::*;
 
 struct Catalog(octarium_agents::test_support::Fake);
@@ -92,12 +103,249 @@ fn opened() -> Harness {
     ));
     h
 }
+
+/// Replaces the harness composition with the real Pi file backend bound to
+/// `path`, keeping the deterministic queued jobs and trace.
+fn bind_pi_file_backend(h: &mut Harness, key: &octarium_api::identity::SessionKey, path: &Path) {
+    use octarium_agent_protocol::{
+        AgentKey, AgentRegistry, NativeSessionIdentity, NativeSessionRef,
+    };
+    use octarium_agents::AgentDirectory;
+    use octarium_store::persistence::SessionBinding;
+
+    let registry = h.worker.state.services.registry.clone();
+    let mut agents = AgentRegistry::new();
+    let mut pi = octarium_pi::test_support::registration();
+    pi.catalog = Some(Arc::new(
+        octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
+            Ok(local_catalog("a"))
+        })),
+    ));
+    agents.register(pi).unwrap();
+    let directory = AgentDirectory::new(agents, AgentKey::new("pi"))
+        .unwrap()
+        .scoped(registry.clone(), h.workspace.clone());
+    directory.bind(&key.session).unwrap();
+    registry
+        .confirm_session_binding(SessionBinding::new(
+            key.session.clone(),
+            h.workspace.workspace.clone(),
+            AgentKey::new("pi"),
+            NativeSessionIdentity::new(key.session.clone(), NativeSessionRef::file(path)),
+        ))
+        .unwrap();
+    let catalog = directory.composite_catalog();
+    let runtime = RuntimeService::with_catalog_runtime(
+        super::super::allocate_service_id(h.workspace.backend.clone()),
+        FakeRuntime {
+            trace: h.trace.clone(),
+            ..Default::default()
+        },
+        WorkerSpawner::queued(h.jobs.clone()),
+        h._dir.path().join("sessions"),
+        catalog,
+    )
+    .with_agent_directory(Some(Arc::new(directory)))
+    .with_opening_executor(WorkerSpawner::queued(h.jobs.clone()));
+    let files = FileServiceAdapter::new(
+        WorkspaceService::for_workspace(&h.project_root, h.workspace.workspace.clone()).unwrap(),
+        h.workspace.clone(),
+    );
+    let config = LocalBackendConfig {
+        backend_id: h.workspace.backend.clone(),
+        workspace: h.workspace.clone(),
+        capabilities: h.backend.capabilities(),
+        offline_reader: Arc::new(|_| Ok(read_test_offline_settings())),
+    };
+    let (backend, inner) = LocalBackend::new(config, runtime, files, registry);
+    h.backend = backend;
+    h.worker = FixtureWorker {
+        inner,
+        jobs: h.jobs.clone(),
+    };
+}
+
 fn run_jobs(h: &mut Harness) {
     for job in std::mem::take(&mut *h.jobs.lock().unwrap()) {
         job();
     }
     h.worker.inner.pump();
 }
+fn with_held_history_registry(h: &mut Harness, run: impl FnOnce(&mut Harness)) {
+    let registry = h.worker.state.services.registry.clone();
+    std::thread::scope(|scope| {
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        scope.spawn(move || {
+            registry.hold_state_for_test(ready_tx, release_rx, Duration::from_secs(2));
+        });
+        ready_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        run(h);
+        drop(release_tx);
+    });
+}
+
+#[test]
+fn history_registry_distinguishes_contention_from_changed_ownership() {
+    let mut h = harness();
+    let id = "pi-history-registry-busy-canary";
+    let key = h.session_key(id);
+    let (path, _) = h.saved_fixture(id);
+    let header = serde_json::json!({"type":"session", "version":3, "id":id, "cwd":h.project_root});
+    let records = (0..520usize).map(|index| {
+        serde_json::json!({
+            "type": "message", "id": format!("entry-{index}"),
+            "parentId": index.checked_sub(1).map(|parent| format!("entry-{parent}")),
+            "message": {"role": "user", "content": "test"}
+        })
+    });
+    let bytes = std::iter::once(header)
+        .chain(records)
+        .map(|record| format!("{record}\n"))
+        .collect::<String>();
+    fs::write(&path, bytes).unwrap();
+    bind_pi_file_backend(&mut h, &key, &path);
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
+            .with_directory(h._dir.path().join("logs"))
+            .unwrap()
+            .with_stderr(false)
+            .with_filter("warn,octarium=info")
+            .unwrap(),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    h.worker
+        .state
+        .services
+        .runtime
+        .set_test_logger(logger.clone());
+
+    let query = |h: &Harness, before: Option<String>| {
+        h.backend
+            .query(Query::SessionHistoryPage {
+                session: key.clone(),
+                before,
+                anchor: None,
+            })
+            .unwrap()
+    };
+    let tail = query(&h, None);
+    h.worker.inner.run_once();
+    run_jobs(&mut h);
+    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(tail))) = tail.try_poll().unwrap()
+    else {
+        panic!("tail did not complete");
+    };
+    let cursor = tail.next_older.clone().expect("tail leaves older history");
+
+    let mut failed = Vec::new();
+    for stage in ["admit", "read", "publish"] {
+        let request = query(&h, Some(cursor.clone()));
+        failed.push((request.id().sequence, stage, "registry_busy"));
+        if stage == "admit" {
+            with_held_history_registry(&mut h, |h| {
+                h.worker.inner.run_once();
+            });
+        } else {
+            h.worker.inner.run_once();
+            assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+            let jobs = std::mem::take(&mut *h.jobs.lock().unwrap());
+            assert_eq!(jobs.len(), 1);
+            let job = jobs.into_iter().next().unwrap();
+            if stage == "read" {
+                with_held_history_registry(&mut h, |_| job());
+                h.worker.inner.receive_opening(&mut vec![]);
+            } else {
+                job();
+                with_held_history_registry(&mut h, |h| h.worker.inner.receive_opening(&mut vec![]));
+            }
+        }
+        let result = request.try_poll().unwrap();
+        assert!(
+            matches!(&result, RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy),
+            "{stage}: {result:?}"
+        );
+    }
+
+    let retry = query(&h, Some(cursor.clone()));
+    h.worker.inner.run_once();
+    run_jobs(&mut h);
+    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(older))) = retry.try_poll().unwrap()
+    else {
+        panic!("same cursor must work after the lock is released");
+    };
+    assert_eq!(older.view, tail.view);
+    assert_eq!(
+        older.entries.first().unwrap().meta.id.as_deref(),
+        Some("entry-0")
+    );
+    assert!(older.next_older.is_none());
+
+    // Rebind the exact same native identity under a new membership epoch. The
+    // old cursor still names a live reader, but must not authorize another page.
+    let registry = h.worker.state.services.registry.clone();
+    let binding = registry.session_binding(&key.session).unwrap();
+    let (mut definition, _) = registry.registered(&key.workspace.workspace).unwrap();
+    definition.session_ids.retain(|id| id != &key.session);
+    registry.update_workspace(definition).unwrap();
+    registry
+        .admit_native_sessions(
+            &binding.workspace_id,
+            vec![(binding.session_id, binding.agent, binding.native)],
+        )
+        .unwrap();
+    let stale = query(&h, Some(cursor.clone()));
+    h.worker.inner.run_once();
+    run_jobs(&mut h);
+    assert!(matches!(
+        stale.try_poll().unwrap(),
+        RequestPoll::Ready(Err(error)) if error.code == ErrorCode::ReadFailed
+    ));
+    failed.push((stale.id().sequence, "read", "scope_changed"));
+
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(guard.shutdown(Duration::from_secs(2)).is_completed());
+    let records = fs::read_dir(logger.directory().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .flat_map(|path| {
+            let text = fs::read_to_string(path).unwrap();
+            assert!(!text.contains(id) && !text.contains(&cursor));
+            text.lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .collect::<Vec<_>>()
+        })
+        .filter(|record| {
+            record["event"] == "history.page.read"
+                && matches!(
+                    record["fields"]["cause"].as_str(),
+                    Some("registry_busy" | "scope_changed")
+                )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), failed.len());
+    for (record, (sequence, stage, cause)) in records.iter().zip(failed) {
+        let fields = &record["fields"];
+        assert_eq!(fields["backend_sequence"], sequence);
+        assert_eq!(fields["stage"], stage);
+        assert_eq!(fields["cause"], cause);
+    }
+}
+
 #[test]
 fn native_page_is_async_and_does_not_attach_runtime() {
     let mut h = opened();
@@ -172,13 +420,7 @@ fn completed_but_unclaimed_pages_still_hold_admission_capacity() {
 }
 #[test]
 fn pi_saved_pages_preserve_all_records_without_attaching_or_modifying_source() {
-    use octarium_agent_protocol::{
-        AgentKey, AgentRegistry, NativeSessionIdentity, NativeSessionRef,
-    };
-    use octarium_agents::AgentDirectory;
-    use octarium_store::persistence::SessionBinding;
-
-    let h = harness();
+    let mut h = harness();
     let key = h.session_key("pi-paged");
     let (path, _) = h.saved_fixture(&key.session.0);
     let records: Vec<_> = (0usize..1068)
@@ -186,7 +428,7 @@ fn pi_saved_pages_preserve_all_records_without_attaching_or_modifying_source() {
             serde_json::json!({
                 "type": "message", "id": format!("entry-{index}"),
                 "parentId": index.checked_sub(1usize).map(|previous| format!("entry-{previous}")),
-                "message": {"role": "user", "content": format!("saved 雪 {index}")}
+                "message": {"role": "user", "content": if index == 500 { "雪".repeat(735_000) } else { format!("saved 雪 {index}") }}
             })
         })
         .collect();
@@ -197,61 +439,14 @@ fn pi_saved_pages_preserve_all_records_without_attaching_or_modifying_source() {
         .collect::<String>()
         .into_bytes();
     fs::write(&path, &bytes).unwrap();
-    let registry = h.worker.state.services.registry.clone();
-    let mut agents = AgentRegistry::new();
-    let mut pi = octarium_pi::test_support::registration();
-    pi.catalog = Some(Arc::new(
-        octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
-            Ok(local_catalog("a"))
-        })),
-    ));
-    agents.register(pi).unwrap();
-    let directory = AgentDirectory::new(agents, AgentKey::new("pi"))
-        .unwrap()
-        .scoped(registry.clone(), h.workspace.clone());
-    directory.bind(&key.session).unwrap();
-    registry
-        .confirm_session_binding(SessionBinding::new(
-            key.session.clone(),
-            h.workspace.workspace.clone(),
-            AgentKey::new("pi"),
-            NativeSessionIdentity::new(key.session.clone(), NativeSessionRef::file(&path)),
-        ))
-        .unwrap();
-    let catalog = directory.composite_catalog();
-    let runtime = RuntimeService::with_catalog_runtime(
-        super::super::allocate_service_id(h.workspace.backend.clone()),
-        FakeRuntime {
-            trace: h.trace.clone(),
-            ..Default::default()
-        },
-        WorkerSpawner::queued(h.jobs.clone()),
-        h._dir.path().join("sessions"),
-        catalog,
-    )
-    .with_agent_directory(Some(Arc::new(directory)))
-    .with_opening_executor(WorkerSpawner::queued(h.jobs.clone()));
-    let files = FileServiceAdapter::new(
-        WorkspaceService::for_workspace(&h.project_root, h.workspace.workspace.clone()).unwrap(),
-        h.workspace.clone(),
-    );
-    let config = LocalBackendConfig {
-        backend_id: h.workspace.backend.clone(),
-        workspace: h.workspace.clone(),
-        capabilities: h.backend.capabilities(),
-        offline_reader: Arc::new(|_| Ok(read_test_offline_settings())),
-    };
-    let (backend, inner) = LocalBackend::new(config, runtime, files, registry);
-    let mut worker = FixtureWorker {
-        inner,
-        jobs: h.jobs.clone(),
-    };
-    let open = backend
+    bind_pi_file_backend(&mut h, &key, &path);
+    let open = h
+        .backend
         .command(Command::OpenSession {
             session: key.clone(),
         })
         .unwrap();
-    worker.run_once();
+    h.worker.run_once();
     assert!(matches!(
         open.try_poll().unwrap(),
         RequestPoll::Ready(Ok(_))
@@ -262,31 +457,28 @@ fn pi_saved_pages_preserve_all_records_without_attaching_or_modifying_source() {
     let mut pages = 0;
     let mut page_lengths = Vec::new();
     loop {
-        let read = backend
+        let read = h
+            .backend
             .query(Query::SessionHistoryPage {
                 session: key.clone(),
                 before,
                 anchor: None,
             })
             .unwrap();
-        worker.inner.run_once();
+        h.worker.inner.run_once();
         assert!(matches!(read.try_poll().unwrap(), RequestPoll::Pending));
         for job in std::mem::take(&mut *h.jobs.lock().unwrap()) {
             job();
         }
-        worker.inner.pump();
+        h.worker.inner.pump();
         let actual = read.try_poll().unwrap();
         let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page))) = actual else {
             panic!("page failed: {actual:?}");
         };
         assert_eq!(page.session, key);
-        assert_eq!(page.service, backend.identity());
+        assert_eq!(page.service, h.backend.identity());
         assert!(page.incarnation > 0);
-        assert!(
-            page.entries.len() <= 512
-                && page.source_bytes <= 512 * 1024
-                && page.scanned_bytes <= 2 * 1024 * 1024
-        );
+        assert!(page.entries.len() <= 512);
         if let Some(expected) = &view {
             assert_eq!(&page.view, expected);
         } else {
@@ -309,18 +501,278 @@ fn pi_saved_pages_preserve_all_records_without_attaching_or_modifying_source() {
     assert_eq!(fs::read(path).unwrap(), bytes);
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
     assert!(h.trace.lock().unwrap().commands.is_empty());
-    backend.begin_retirement().unwrap();
-    worker.inner.begin_retirement();
+    h.backend.begin_retirement().unwrap();
+    h.worker.inner.begin_retirement();
     assert!(
-        !worker.inner.finish_retirement().unwrap(),
+        !h.worker.inner.finish_retirement().unwrap(),
         "reader cleanup must be accounted before retirement finishes"
     );
     assert!(!h.jobs.lock().unwrap().is_empty());
     for job in std::mem::take(&mut *h.jobs.lock().unwrap()) {
         job();
     }
-    worker.inner.pump();
-    assert!(worker.inner.finish_retirement().unwrap());
+    h.worker.inner.pump();
+    assert!(h.worker.inner.finish_retirement().unwrap());
+}
+
+/// A page read is an independent same-file read, not producer custody proof.
+///
+/// A freshly appended Pi assistant record that has no producer correspondence
+/// with the live preview must not release or modify that preview: the page read
+/// alone cannot prove the preview and the record are the same message.
+#[test]
+fn fresh_pi_native_page_does_not_release_matching_live_preview() {
+    use std::io::Write;
+
+    use crate::pi::{process::RuntimeEventKind, protocol::DecodedRecord};
+
+    let mut h = harness();
+    let key = h.session_key("pi-custody");
+    let (path, _) = h.saved_fixture(&key.session.0);
+    let header = serde_json::json!({
+        "type": "session", "version": 3, "id": key.session.0, "cwd": h.project_root
+    });
+    let root = serde_json::json!({
+        "type": "message", "id": "root", "parentId": null,
+        "message": {"role": "user", "content": "saved root"}
+    });
+    let initial = std::iter::once(&header)
+        .chain(std::iter::once(&root))
+        .map(|value| format!("{value}\n"))
+        .collect::<String>()
+        .into_bytes();
+    fs::write(&path, &initial).unwrap();
+    bind_pi_file_backend(&mut h, &key, &path);
+
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(
+        matches!(
+            open.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionOpened(session))) if session == key
+        ),
+        "opening the saved fixture"
+    );
+    let attach = h
+        .backend
+        .command(Command::EnsureSessionRuntime {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(attach.try_poll().unwrap(), RequestPoll::Pending));
+    h.settle_start(&key.session);
+    h.worker.inner.pump();
+    let lease = match attach.try_poll().unwrap() {
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::RuntimeAttached { lease })) => lease,
+        observed => panic!("runtime attached receipt: {observed:?}"),
+    };
+    assert_eq!(lease.session, key);
+    assert_eq!(h.trace.lock().unwrap().start_calls, 1);
+    assert_eq!(h.command_count("prompt"), 0);
+    assert_eq!(h.worker.attached_generation(&key), Some(lease.generation));
+    let generation = lease.generation;
+
+    let thought = "saved page synthetic thought";
+    let answer = "saved page synthetic answer";
+    let assistant = serde_json::json!({
+        "role": "assistant",
+        "content": [
+            {"type": "thinking", "thinking": thought},
+            {"type": "text", "text": answer}
+        ]
+    });
+    let DecodedRecord::Event(decoded) = crate::pi::protocol::decode_record(serde_json::json!({
+        "type": "message_start",
+        "message": assistant.clone()
+    })) else {
+        panic!("message_start must decode as a runtime event");
+    };
+    h.worker.inner.pump();
+    h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        session_id: key.session.clone(),
+        generation,
+        kind: RuntimeEventKind::Record(DecodedRecord::Event(decoded)),
+    });
+    h.worker.state.services.runtime.request_poll();
+    h.run_jobs();
+    h.worker.inner.pump();
+
+    let before = public_snapshot(&mut h, &key);
+    assert_eq!(before.generation, Some(generation));
+    let draft = before
+        .conversation
+        .streaming
+        .as_ref()
+        .expect("the live message_start owns the current preview");
+    assert!(
+        before.conversation.suspended_streams.is_empty(),
+        "one live preview has no suspended sibling"
+    );
+    assert_eq!(draft.blocks.len(), 2);
+    assert!(
+        draft
+            .blocks
+            .get(&0)
+            .is_some_and(|block| block.matches_content(&ContentBlock::Thinking(thought.into()))),
+        "slot 0 holds the exact typed thinking block"
+    );
+    assert!(
+        draft
+            .blocks
+            .get(&1)
+            .is_some_and(|block| block.matches_content(&ContentBlock::Text(answer.into()))),
+        "slot 1 holds the exact typed text block"
+    );
+    let metadata = draft.message.as_ref().expect("preview metadata");
+    assert_eq!(metadata.producer_message_id, None);
+    assert_eq!(metadata.source_entry_id, None);
+    assert!(
+        !before
+            .conversation
+            .history_entries
+            .iter()
+            .any(|entry| entry.id.as_deref() == Some("saved-answer")),
+        "the answer is not retained canonical history before the page read"
+    );
+    assert!(
+        !before.conversation.timeline.iter().any(|item| matches!(
+            item,
+            TimelineItem::HistoryMessage(message)
+                if message.source_entry_id.as_deref() == Some("saved-answer")
+        )),
+        "the answer is not retained in the timeline before the page read"
+    );
+    let usage = h.worker.state.sessions.sessions[&key.session]
+        .conversation()
+        .preview_usage();
+    assert_eq!(
+        usage,
+        PreviewUsage {
+            previews: 1,
+            payload_bytes: thought.len() + answer.len(),
+        }
+    );
+
+    let before_streaming = before.conversation.streaming.clone();
+    let before_suspended = before.conversation.suspended_streams.clone();
+    let before_timeline = before.conversation.timeline.clone();
+    let before_last = before.conversation.last_entry_id.clone();
+    let before_leaf = before.conversation.leaf_id.clone();
+    let before_commands = h.trace.lock().unwrap().commands.len();
+    let before_get_entries = h.command_count("get_entries");
+    let incarnation = before
+        .opening
+        .as_ref()
+        .expect("the saved opening is retained")
+        .incarnation;
+
+    let appended = format!(
+        "{}\n",
+        serde_json::json!({
+            "type": "message",
+            "id": "saved-answer",
+            "parentId": "root",
+            "message": assistant
+        })
+    );
+    let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writer.write_all(appended.as_bytes()).unwrap();
+    drop(writer);
+    let expected = [initial.as_slice(), appended.as_bytes()].concat();
+    assert_eq!(fs::read(&path).unwrap(), expected);
+
+    let read = h
+        .backend
+        .query(Query::SessionHistoryPage {
+            session: key.clone(),
+            before: None,
+            anchor: None,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(read.try_poll().unwrap(), RequestPoll::Pending));
+    run_jobs(&mut h);
+    let actual = read.try_poll().unwrap();
+    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page))) = actual else {
+        panic!("fresh-page read failed: {actual:?}");
+    };
+    assert_eq!(page.session, key);
+    assert_eq!(page.service, h.backend.identity());
+    assert_eq!(page.incarnation, incarnation);
+    assert_eq!(page.entries.len(), 2);
+    assert_eq!(page.entries[0].meta.id.as_deref(), Some("root"));
+    assert_eq!(page.entries[1].meta.id.as_deref(), Some("saved-answer"));
+    assert_eq!(page.entries[1].meta.parent_id.as_deref(), Some("root"));
+    let SessionEntryKind::Message(message) = &page.entries[1].kind else {
+        panic!("the appended record is an assistant message");
+    };
+    assert_eq!(message.role, MessageRole::Assistant);
+    assert_eq!(message.source_entry_id.as_deref(), Some("saved-answer"));
+    assert_eq!(message.producer_message_id, None);
+    assert_eq!(
+        message.blocks,
+        vec![
+            ContentBlock::Thinking(thought.into()),
+            ContentBlock::Text(answer.into()),
+        ],
+        "the page normalizes the record into ordered typed blocks"
+    );
+    assert_eq!(fs::read(&path).unwrap(), expected);
+
+    let after = public_snapshot(&mut h, &key);
+    assert_eq!(after.generation, Some(generation));
+    assert_eq!(
+        after.opening.as_ref().map(|opening| opening.incarnation),
+        Some(incarnation)
+    );
+    assert_eq!(
+        after.conversation.streaming, before_streaming,
+        "the page read must not release or alter the current preview"
+    );
+    assert_eq!(
+        after.conversation.suspended_streams, before_suspended,
+        "the page read must not suspend a new preview"
+    );
+    assert_eq!(
+        after.conversation.timeline, before_timeline,
+        "the page read must not add a retained timeline entry"
+    );
+    assert_eq!(after.conversation.last_entry_id, before_last);
+    assert_eq!(after.conversation.leaf_id, before_leaf);
+    let draft = after
+        .conversation
+        .streaming
+        .as_ref()
+        .expect("the live preview remains current after the page read");
+    assert!(
+        draft
+            .blocks
+            .get(&0)
+            .is_some_and(|block| block.matches_content(&ContentBlock::Thinking(thought.into())))
+    );
+    assert!(
+        draft
+            .blocks
+            .get(&1)
+            .is_some_and(|block| block.matches_content(&ContentBlock::Text(answer.into())))
+    );
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .preview_usage(),
+        usage
+    );
+    assert_eq!(h.trace.lock().unwrap().start_calls, 1);
+    assert_eq!(h.worker.attached_generation(&key), Some(generation));
+    assert_eq!(h.trace.lock().unwrap().commands.len(), before_commands);
+    assert_eq!(h.command_count("get_entries"), before_get_entries);
 }
 
 #[test]

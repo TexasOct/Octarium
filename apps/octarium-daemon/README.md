@@ -20,7 +20,7 @@ state; a disconnected observer does not stop accepted execution.
 | [src/backend/git.rs](src/backend/git.rs) | Daemon-owned Git controllers, origin-scoped jobs and cancellation |
 | [src/backend/pty.rs](src/backend/pty.rs), [foreground](src/backend/pty/foreground.rs) | Physical PTYs, bounded output replay, process cleanup, managed native adapters and ordinary-shell foreground agent identity |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Authentication, framing, request ledger, subscriptions and typed operation dispatch |
-| [src/ipc/connection.rs](src/ipc/connection.rs), [writer](src/ipc/connection/writer.rs) | Connection facade, writer thread with its Pong reserve, one-time payload preparation and terminal close reasons |
+| [src/ipc/connection.rs](src/ipc/connection.rs), [writer](src/ipc/connection/writer.rs) | Connection facade, writer thread with independent Pong and small control-receipt reserves, one-time payload preparation and terminal close reasons |
 | [connection/serve.rs](src/ipc/connection/serve.rs) | Carrier-independent `FrameLane` read/route loop, ledger admission and replay, request cancellation routing; adapter supplies independent reader/writer/cancel handles |
 | [src/ipc/output_admission.rs](src/ipc/output_admission.rs) | Local output Bind decoding, token authentication before one-shot grant redemption, refusal response and cancellation; no output pumping |
 | [src/ipc/pty_output.rs](src/ipc/pty_output.rs) | Carrier-independent pump over `FrameLane` and an already authorized `OutputLease`; credit/input/Gap/End semantics, no token or Bind admission |
@@ -45,6 +45,10 @@ production composition entrypoints.
 - `backend.bootstrap`, registry operations and workspace acquisition precede
   `backend.query`/`backend.command`, snapshots/events, permissions and subagent
   observation. Business payloads use explicit owned `octarium-wire` DTOs.
+- Complete frames for small command, PTY attach and Git cancel receipts can
+  pass queued query replies. The writer gives the regular FIFO a turn after
+  bounded bursts of Pong and receipt frames. Subscription bootstrap and
+  event frames stay on that FIFO in publication order.
 - The bounded request ledger attaches duplicate pending requests and replays
   retained outcomes. It never re-executes a mutation with an unknown outcome.
   API observer IDs are translated between each remote client and the backend
@@ -170,8 +174,10 @@ reservation commits neither sequence nor tombstone. Live revoked pumps retain
 resource slots through actual teardown: 128 grants/streams globally, 96 per
 origin, at most 32 MiB outstanding credit (not total RSS).
 Scope release/retire/removal, origin EOF and shutdown revoke grants and wake
-pumps; dropping an observer does not kill the PTY. Windows Named Pipe and remote
-QUIC output integration are future work, not validated Unix support.
+pumps. A pump blocked on a socket checks revocation during readiness waits and
+closes its output lane if the current frame cannot finish. The PTY process
+survives observer teardown. Windows Named Pipe and remote QUIC output integration
+are future work.
 
 ## Default owned paths
 

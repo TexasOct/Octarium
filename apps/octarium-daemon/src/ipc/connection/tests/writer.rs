@@ -8,11 +8,16 @@ use std::{
     time::Duration,
 };
 
-use octarium_protocol::{ChannelId, FrameKind, HEADER_BYTES, Limits, encode_payload};
+use octarium_protocol::{
+    ChannelId, Epoch, FrameKind, HEADER_BYTES, Limits, OperationResult, Outcome, RequestId,
+    deserialize, encode_payload,
+};
 use octarium_transport::{Transport, TransportError};
 
 use super::{
-    super::writer::{PongQueue, WRITER_QUEUE, WRITER_QUEUE_BYTES, Writer, writer_loop},
+    super::writer::{
+        PongQueue, PriorityFrames, WRITER_QUEUE, WRITER_QUEUE_BYTES, Writer, writer_loop,
+    },
     decoded,
 };
 
@@ -49,7 +54,7 @@ impl Lane {
         let (sender, receiver) = mpsc::sync_channel(WRITER_QUEUE);
         let writer = Writer {
             sender,
-            pongs: Arc::new(PongQueue::new()),
+            priority: Arc::new(PriorityFrames::default()),
             channel: ChannelId::CONTROL,
             limits: Limits::default(),
             closed: Arc::new(AtomicBool::new(false)),
@@ -67,9 +72,9 @@ impl Lane {
         let closed = writer.closed.clone();
         let shutdown = writer.shutdown.clone();
         let bytes = writer.queued_bytes.clone();
-        let pongs = writer.pongs.clone();
+        let priority = writer.priority.clone();
         let join = thread::spawn(move || {
-            writer_loop(lane, receiver, closed, shutdown, bytes, pongs);
+            writer_loop(lane, receiver, closed, shutdown, bytes, priority);
             let _ = done_send.send(());
         });
         Self {
@@ -160,7 +165,7 @@ fn pongs_overtake_queued_business_but_do_not_reorder_or_starve_it() {
 
 #[test]
 fn pong_reserve_is_bounded_by_slots_and_bytes_and_releases_both() {
-    let queue = PongQueue::new();
+    let queue = PongQueue::default();
     for tag in 0..8 {
         assert!(queue.push(frame(FrameKind::Pong, tag)).is_ok());
     }
@@ -175,6 +180,68 @@ fn pong_reserve_is_bounded_by_slots_and_bytes_and_releases_both() {
     assert!(queue.push(vec![0]).is_err());
     assert_eq!(queue.pop().unwrap().len(), ceiling);
     assert!(queue.push(frame(FrameKind::Pong, 9)).is_ok());
+}
+
+#[test]
+fn small_receipts_pass_queued_bulk_frames_and_yield_after_a_burst() {
+    let lane = Lane::new();
+    assert!(
+        lane.writer
+            .enqueue(frame(FrameKind::Chunk, 0), Duration::ZERO)
+    );
+    assert_eq!(lane.next(), (FrameKind::Chunk, vec![0]));
+    for tag in 1..=2 {
+        assert!(
+            lane.writer
+                .enqueue(frame(FrameKind::Chunk, tag), Duration::ZERO)
+        );
+    }
+    for sequence in 10..=15 {
+        lane.writer.send_receipt(OperationResult::new(
+            RequestId::new("test", Epoch(1), sequence),
+            Outcome::completed(serde_json::Value::Null),
+        ));
+    }
+    lane.release();
+
+    for expected in [10, 11, 12, 13, 1, 14, 15, 2] {
+        let (kind, payload) = lane.next();
+        let actual = match kind {
+            FrameKind::Chunk => u64::from(payload[0]),
+            FrameKind::Result => {
+                deserialize::<OperationResult>(&payload)
+                    .unwrap()
+                    .id
+                    .sequence
+            }
+            other => panic!("unexpected frame {other:?}"),
+        };
+        assert_eq!(actual, expected);
+        lane.release();
+    }
+}
+
+#[test]
+fn large_receipts_stay_on_the_bulk_fifo() {
+    let lane = Lane::new();
+    assert!(
+        lane.writer
+            .enqueue(frame(FrameKind::Chunk, 0), Duration::ZERO)
+    );
+    assert_eq!(lane.next(), (FrameKind::Chunk, vec![0]));
+    assert!(
+        lane.writer
+            .enqueue(frame(FrameKind::Chunk, 1), Duration::ZERO)
+    );
+    lane.writer.send_receipt(OperationResult::new(
+        RequestId::new("test", Epoch(1), 2),
+        Outcome::completed(serde_json::Value::String("x".repeat(32 * 1024))),
+    ));
+    lane.release();
+    assert_eq!(lane.next(), (FrameKind::Chunk, vec![1]));
+    lane.release();
+    assert_eq!(lane.next().0, FrameKind::Result);
+    lane.release();
 }
 
 #[test]
@@ -193,8 +260,8 @@ fn writer_failure_fences_queued_control_and_business_frames() {
     let business = frame(FrameKind::Result, 1);
     let queued_bytes = Arc::new(AtomicUsize::new(business.len()));
     sender.send(business).unwrap();
-    let pongs = Arc::new(PongQueue::new());
-    assert!(pongs.push(frame(FrameKind::Pong, 2)).is_ok());
+    let priority = Arc::new(PriorityFrames::default());
+    assert!(priority.pongs.push(frame(FrameKind::Pong, 2)).is_ok());
     let closed = Arc::new(AtomicBool::new(false));
     let (attempts, observed) = mpsc::channel();
     writer_loop(
@@ -203,7 +270,7 @@ fn writer_failure_fences_queued_control_and_business_frames() {
         closed.clone(),
         Arc::new(Mutex::new(None)),
         queued_bytes,
-        pongs,
+        priority,
     );
     assert!(closed.load(Ordering::Acquire));
     assert_eq!(
@@ -239,7 +306,7 @@ fn a_full_business_byte_budget_does_not_consume_the_pong_reserve() {
     let (sender, _receiver) = mpsc::sync_channel(1);
     let writer = Writer {
         sender,
-        pongs: Arc::new(PongQueue::new()),
+        priority: Arc::new(PriorityFrames::default()),
         channel: ChannelId::CONTROL,
         limits: Limits::default(),
         closed: Arc::new(AtomicBool::new(false)),

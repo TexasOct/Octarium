@@ -10,49 +10,31 @@ use octarium_domain::session::history::SessionEntry;
 
 use crate::AgentCatalogError;
 
-/// Per-read input/work budgets, enforced BEFORE unbounded decoding/allocation.
-/// Bytes count source representation, not decoded heap or eventual wire bytes.
-/// Scan bytes include skipped records, read-ahead and repeated reads. Adapters
-/// must refuse this port if they cannot bound their native fetch/parse work.
+/// The maximum number of native entries returned in one read. Byte counters
+/// describe the read; they do not affect the page boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HistoryPageLimits {
     max_entries: usize,
-    max_bytes: usize,
-    max_scan_bytes: usize,
 }
 impl HistoryPageLimits {
-    pub fn new(entries: usize, bytes: usize, scan_bytes: usize) -> Result<Self, HistoryPageError> {
-        if entries == 0
-            || entries > 512
-            || bytes == 0
-            || bytes > 2 * 1024 * 1024
-            || scan_bytes == 0
-            || scan_bytes > 4 * 1024 * 1024
-        {
+    pub const MAX_ENTRIES: usize = 512;
+
+    pub fn new(entries: usize) -> Result<Self, HistoryPageError> {
+        if entries == 0 || entries > Self::MAX_ENTRIES {
             return Err(HistoryPageError::InvalidLimits);
         }
         Ok(Self {
             max_entries: entries,
-            max_bytes: bytes,
-            max_scan_bytes: scan_bytes,
         })
     }
     pub fn max_entries(self) -> usize {
         self.max_entries
     }
-    pub fn max_bytes(self) -> usize {
-        self.max_bytes
-    }
-    pub fn max_scan_bytes(self) -> usize {
-        self.max_scan_bytes
-    }
 }
 impl Default for HistoryPageLimits {
     fn default() -> Self {
         Self {
-            max_entries: 512,
-            max_bytes: 512 * 1024,
-            max_scan_bytes: 2 * 1024 * 1024,
+            max_entries: Self::MAX_ENTRIES,
         }
     }
 }
@@ -159,11 +141,9 @@ impl HistoryPage {
 /// with the same continuation AND limits must be stable, not consume a hidden
 /// iterator. Different limits may change boundaries, not entry identity/order.
 /// Successful short pages must make progress and preserve an exact continuation.
-/// Never skip malformed/oversized records. Format-defined separators (e.g. blank
-/// lines) may be skipped, but count against scan work. Record validation is local
-/// to the page; this port does not certify global ID uniqueness or ancestry.
-/// A valid tail before such an older
-/// record may be returned, but reading its continuation must report the error.
+/// Never skip malformed records. Format-defined separators (e.g. blank lines)
+/// do not count as entries. Record validation is local to the page; this port
+/// does not certify global ID uniqueness or ancestry.
 /// An adapter may retain an immutable snapshot across append, or reject mutation
 /// as ResetRequired; it must never silently combine different source views.
 /// Callers still fence session/branch/service/incarnation and request generation;
@@ -197,7 +177,6 @@ pub enum HistoryPageError {
     InvalidContinuation,
     ResetRequired,
     InvalidRecord,
-    OversizedEntry,
     ScanLimit,
     /// The anchor is absent from the source it was checked against.
     AnchorNotFound,
@@ -216,8 +195,7 @@ impl std::fmt::Display for HistoryPageError {
             Self::InvalidContinuation => "history continuation is invalid",
             Self::ResetRequired => "history source view changed; open a new tail",
             Self::InvalidRecord => "history page contains an invalid record",
-            Self::OversizedEntry => "history entry exceeds the page byte budget",
-            Self::ScanLimit => "history read exceeds its source-work budget",
+            Self::ScanLimit => "history metadata exceeds its read budget",
             Self::AnchorNotFound => "history anchor is not present in the source",
         })
     }

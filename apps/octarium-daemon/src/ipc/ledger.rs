@@ -27,6 +27,7 @@ pub const ATTACH_TIMEOUT: Duration = Duration::from_secs(120);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkKind {
     Query,
+    HistoryPage,
     Command,
     Control,
 }
@@ -44,6 +45,8 @@ pub enum Admission {
     Fresh,
     /// The operation is running; wait for its retained outcome.
     Attached(mpsc::Receiver<serde_json::Value>),
+    /// A same-lane history reply will already arrive for this sequence.
+    HistoryInProgress,
     /// The operation already finished; replay this outcome.
     Completed(serde_json::Value),
     /// The ledger cannot retain another operation.
@@ -99,6 +102,10 @@ impl Ledger {
         match inner.entries.get_mut(&key) {
             Some(Entry::TransientCompleted) => return Admission::TransientCompleted,
             Some(Entry::Completed { value, .. }) => return Admission::Completed(value.clone()),
+            Some(Entry::Pending {
+                kind: WorkKind::HistoryPage,
+                ..
+            }) => return Admission::HistoryInProgress,
             Some(Entry::Pending { waiters, .. }) => {
                 if waiters.len() >= MAX_ATTACHED_WAITERS {
                     return Admission::Full;
@@ -370,6 +377,30 @@ mod tests {
             matches!(ledger.begin(8, &id(3), WorkKind::Query), Admission::Fresh),
             "two clients that both number from one must not share outcomes"
         );
+    }
+
+    #[test]
+    fn duplicate_history_page_does_not_attach_a_second_reply() {
+        let ledger = Ledger::new();
+        let id = id(12);
+        assert!(matches!(
+            ledger.begin(7, &id, WorkKind::HistoryPage),
+            Admission::Fresh
+        ));
+        assert!(matches!(
+            ledger.begin(7, &id, WorkKind::HistoryPage),
+            Admission::HistoryInProgress
+        ));
+        let receipt =
+            serde_json::json!({"status": "failed", "error": {"code": "result_not_retained"}});
+        ledger.finish(7, &id, receipt.clone());
+        assert!(
+            matches!(ledger.begin(7, &id, WorkKind::HistoryPage), Admission::Completed(value) if value == receipt)
+        );
+        assert!(matches!(
+            ledger.begin(8, &id, WorkKind::HistoryPage),
+            Admission::Fresh
+        ));
     }
 
     #[test]

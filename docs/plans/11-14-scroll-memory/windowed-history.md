@@ -218,19 +218,17 @@ truncated. Transport object limits still apply: a large history or live/control
 payload can produce an explicit Oversized failure rather than a byte-truncated
 reading. Canonical daemon conversation retention is not yet evicted.
 
-History reads now request up to 512 native entries / 512 KiB source bytes /
-2 MiB scan work per page, rather than 128 / 256 KiB / 1 MiB. These are source
-records, not visible message counts: hidden records, branches, collapsed groups
-and the byte ceiling affect how many messages become visible. The paired wire
-schema change prevents older clients from rejecting the expanded page limits.
+The earlier-history read now returns up to 512 native entries per page, without
+a record, page-payload, or scan byte ceiling. These are source records, not
+visible message counts: hidden records, branches, and collapsed groups affect
+how many messages become visible. The page travels in bounded history frames
+rather than as a size-limited generic IPC object. Metadata validation and
+request deadlines still apply.
 
-Client history cache bounds are 32 payload-bearing sessions, eight pages per
-session, 8 MiB retained encoded payload globally, 2 MiB per encoded page, four
-outstanding requests including invalidated receipts, and 120 seconds of idle
-TTL. Background revisions do not renew TTL. Reader/service/session/version fences
-reject late results. Decoded entries, projected rows, prepared text, caller-held
-values, native views and transient serialization are outside that encoded budget;
-it must not be presented as an 8 MiB process-memory bound.
+The former client encoded-page cache budgets (8 MiB overall, 2 MiB per page)
+do not apply to the current count-based reading window. Reader, service,
+session, and version checks still reject late results. An item count does not
+bound the size of decoded records, projected rows, or transient serialization.
 
 Pi currently provides the bounded native-file adapter. Other adapters fail
 explicitly when the paging port is unsupported; there is no silent full-hydration

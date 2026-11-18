@@ -139,6 +139,118 @@ fn a_large_newest_entry_does_not_drop_itself_or_older_retained_content() {
 }
 
 #[test]
+fn api_window_preserves_all_non_history_fields_and_stream_controls() {
+    use octarium_api::snapshots::{InputCapabilities, OpeningSnapshot, SessionCommandInventory};
+    use octarium_domain::session::{projection::StreamingMessage, provenance::StreamEpoch};
+
+    let mut source = snapshot();
+    source.summary.name = Some("named session".into());
+    source.summary.first_message = Some(std::sync::Arc::from("preview".repeat(1024)));
+    source.opening = Some(OpeningSnapshot {
+        incarnation: 17,
+        history_loading: true,
+        history_error: None,
+        source_revision: 19,
+    });
+    source.input_capabilities = Some(InputCapabilities::new(true, true, true));
+    source.permission_timeout = Some((7, "request".into()));
+    source.commands = Some(SessionCommandInventory::new(3, vec![]));
+    source.transition_prepared = true;
+    source.settings.context = 4;
+    source.conversation.timeline = (0..400)
+        .map(|index| message(&index.to_string(), "entry".into()))
+        .collect();
+    source.conversation.timeline_sequences = (0..400).map(Some).collect();
+    let mut streaming = StreamingMessage::default();
+    streaming
+        .blocks
+        .insert(0, ContentBlock::Text("stream".repeat(1024)));
+    source.conversation.suspended_streams = vec![streaming.clone()];
+    source.conversation.streaming = Some(streaming);
+    source.conversation.observation_watermark = 23;
+    source.conversation.streaming_hidden = true;
+    source.conversation.work_started_at = Some(std::time::Instant::now());
+    source.conversation.steering_queue = vec!["steer".into()];
+    source.conversation.follow_up_queue = vec!["follow".into()];
+    source.conversation.pending_extension_deadline = Some(std::time::Instant::now());
+    source
+        .conversation
+        .extension_statuses
+        .insert("status".into(), "active".into());
+    source.conversation.subagent_protocol_error = Some("invalid observation".into());
+    source.conversation.subagent_status_uncertain = true;
+    source.conversation.extension_title = Some("extension".into());
+    source.conversation.last_entry_id = Some("last".into());
+    source.conversation.leaf_id = Some("leaf".into());
+    source.conversation.current_provider = Some("provider".into());
+    source.conversation.current_model = Some("model".into());
+    source.conversation.current_thinking_level = Some("high".into());
+    source.conversation.context_tokens = Some(123);
+    source.conversation.pending_extension_request =
+        Some(octarium_domain::session::message::ExtensionRequest {
+            id: "request".into(),
+            method: octarium_domain::session::message::ExtensionMethod::Select,
+            title: Some("choose".into()),
+            message: None,
+            options: vec!["a".into()],
+            placeholder: None,
+            prefill: None,
+            timeout_ms: None,
+            raw: serde_json::Value::Null,
+        });
+    let stream = StreamEpoch {
+        epoch: 1,
+        generation: Some(7),
+        producer_message_id: Some("producer".into()),
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    };
+    source.transcript.sources = 5;
+    source.transcript.stream = 6;
+    source.transcript.active = Some(stream.clone());
+    source.transcript.retained = Some(stream);
+    for limit in [0, 1, 300, 400, usize::MAX] {
+        let view = source.windowed(limit);
+        let start = source.conversation.timeline.len().saturating_sub(limit);
+        assert_eq!(
+            view.conversation.timeline,
+            source.conversation.timeline[start..]
+        );
+        assert_eq!(
+            view.conversation.timeline_sequences,
+            source.conversation.timeline_sequences[start..]
+        );
+        assert_eq!(view.conversation.streaming, source.conversation.streaming);
+        assert_eq!(
+            view.conversation.suspended_streams,
+            source.conversation.suspended_streams
+        );
+        assert_eq!(
+            view.conversation.pending_extension_request,
+            source.conversation.pending_extension_request
+        );
+        assert_eq!(
+            view.conversation.observation_watermark,
+            source.conversation.observation_watermark
+        );
+        assert_eq!(view.transcript, source.transcript);
+        let mut expected = source.clone();
+        expected.conversation.timeline = source.conversation.timeline[start..].to_vec();
+        expected.conversation.timeline_sequences =
+            source.conversation.timeline_sequences[start..].to_vec();
+        expected.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+            timeline_start: start as u64,
+            // This fixture has timeline rows but no saved entry metadata.
+            omitted_entries: 0,
+        });
+        assert_eq!(view, expected, "only historical coverage may change");
+    }
+    assert_eq!(source.conversation.timeline.len(), 400);
+}
+
+#[test]
 fn count_window_keeps_up_to_300_items_including_empty_and_exact_boundary() {
     for count in [0usize, 1, 64, 299, 300, 301] {
         let mut source = snapshot();

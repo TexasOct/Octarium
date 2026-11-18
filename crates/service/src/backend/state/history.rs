@@ -14,4 +14,8 @@ pub(in crate::backend) struct HistoryState {
     /// Metadata for the single blocked FIFO head. The original event and all
     /// suffix events remain owned by the runtime service queue.
     pub(in crate::backend) preview_pressure: Option<crate::backend::preview::PreviewPressure>,
+    /// Receipt scope of the one runtime poll batch this worker received. It
+    /// fences queued preview growth to the source that produced its batch.
+    pub(in crate::backend) preview_receipt_scopes:
+        HashMap<SessionId, crate::backend::preview::PreviewReceiptScope>,
 }

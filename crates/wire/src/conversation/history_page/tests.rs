@@ -46,8 +46,8 @@ fn expanded_page_boundary_is_accepted_but_not_one_extra_entry() {
         WireCanonicalEntryKind, WireEntryMetadata, WireSessionEntry, WireSessionEntryKind,
     };
     let mut value = page();
-    value.source_bytes = 512 * 1024;
-    value.scanned_bytes = 2 * 1024 * 1024;
+    value.source_bytes = 9 * 1024 * 1024;
+    value.scanned_bytes = 16 * 1024 * 1024;
     value.entries = (0..512)
         .map(|id| WireSessionEntry {
             meta: WireEntryMetadata {
@@ -80,13 +80,11 @@ fn foreign_service_and_oversized_page_metadata_are_refused() {
     })
         .into();
     assert!(SessionHistoryPage::try_from(foreign).is_err());
-    for field in ["view", "next", "source", "scan"] {
+    for field in ["view", "next"] {
         let mut value = page();
         match field {
             "view" => value.view = "x".repeat(129),
             "next" => value.next_older = Some("x".repeat(129)),
-            "source" => value.source_bytes = 512 * 1024 + 1,
-            "scan" => value.scanned_bytes = 2 * 1024 * 1024 + 1,
             _ => unreachable!(),
         }
         assert!(

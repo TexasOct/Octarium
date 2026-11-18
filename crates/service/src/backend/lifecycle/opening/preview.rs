@@ -11,7 +11,10 @@ use octarium_api::{
 
 use super::{OpeningResult, Outcome, PreviewPending, session_error};
 use crate::{
-    backend::{LocalBackendWorker, QueryCompletion, RetainedOutcome},
+    backend::{
+        LocalBackendWorker, QueryCompletion, RetainedOutcome,
+        history::pages::history_authority_cause,
+    },
     sessions::service::RuntimeAdapter,
 };
 
@@ -142,10 +145,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let Some(result) = pending.result.clone() else {
                 continue;
             };
-            let result = self
-                .validate_session(&pending.key)
-                .and_then(|()| self.validate_page_fence(pending.page_fence.as_ref()))
-                .and(result);
+            let result = self.fence_preview_result(pending, result);
             let completion = pending.completion.clone();
             let actual = match self.complete_preview_fenced(&completion, result.clone()) {
                 Ok((true, written)) => written,
@@ -195,10 +195,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let finished = std::mem::take(&mut self.state.sessions.opening.preview_finished);
         for pending in finished {
             let actual = if let Some(candidate) = pending.result.clone() {
-                let candidate = self
-                    .validate_session(&pending.key)
-                    .and_then(|()| self.validate_page_fence(pending.page_fence.as_ref()))
-                    .and(candidate);
+                let candidate = self.fence_preview_result(&pending, candidate);
                 match self.complete_preview_fenced(&pending.completion, candidate) {
                     Ok((true, written)) => Some(written),
                     Ok((false, _)) => match self.observe_preview(&pending.completion) {
@@ -273,6 +270,37 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.state.sessions.opening.preview_ids.remove(&id);
             }
         }
+    }
+
+    fn fence_preview_result(
+        &self,
+        pending: &PreviewPending,
+        candidate: Result<QueryResult, BackendError>,
+    ) -> Result<QueryResult, BackendError> {
+        // A failed page carries no data to authorize. Keep the original typed
+        // cause rather than letting publication contention change whether it retries.
+        if pending.page_fence.is_some() && candidate.is_err() {
+            return candidate;
+        }
+        let validation = self
+            .validate_session(&pending.key)
+            .and_then(|()| self.validate_page_fence(pending.page_fence.as_ref()));
+        if let Err(error) = &validation
+            && pending.page_fence.is_some()
+            && let Some(logger) = self.state.services.runtime.logger()
+        {
+            logger.emit(
+                &octarium_telemetry::HISTORY_PAGE_READ,
+                &octarium_logging::LogContext::new(),
+                |fields| {
+                    fields
+                        .label("stage", "publish")
+                        .label("cause", history_authority_cause(error))
+                        .unsigned("backend_sequence", pending.completion.id().sequence);
+                },
+            );
+        }
+        validation.and(candidate)
     }
 
     fn complete_preview_fenced(

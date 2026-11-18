@@ -60,19 +60,20 @@ fn future_and_past_versions_are_refused() {
 }
 
 #[test]
-fn protocol_four_is_refused_on_both_handshake_sides() {
+fn previous_protocol_is_refused_on_both_handshake_sides() {
+    let previous = PROTOCOL_VERSION - 1;
     for refusal in [
-        hello(4).check().expect_err("legacy hello"),
-        ready(4, Limits::default())
+        hello(previous).check().expect_err("legacy hello"),
+        ready(previous, Limits::default())
             .check(&Limits::default())
             .expect_err("legacy ready"),
     ] {
         assert_eq!(
             refusal.reason,
             RefusalReason::VersionMismatch {
-                supported_min: 5,
-                supported_max: 5,
-                received: 4,
+                supported_min: crate::MIN_PROTOCOL_VERSION,
+                supported_max: PROTOCOL_VERSION,
+                received: previous,
             }
         );
     }

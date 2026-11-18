@@ -1,7 +1,7 @@
-//! One physical writer, with a small independent Pong reserve.
+//! One physical writer, with independent reserves for Pong and small receipts.
 //!
-//! Only Pong may overtake business FIFO. Scheduling is at complete-frame
-//! boundaries, not a deadline on transport IO or synchronous request routing.
+//! Scheduling is at complete-frame boundaries. Subscription events, bootstrap
+//! replies and all chunked transfers stay on the regular FIFO.
 //!
 //! Business frames are serialized once, then either encoded as one control
 //! frame or split into bounded chunks. Every terminal outcome is owned by the
@@ -18,11 +18,11 @@ use std::{
 };
 
 use octarium_protocol::{
-    ChannelId, ChunkTarget, CodecError, FrameKind, Limits, OperationResult, Outcome, RequestId,
-    encode, encode_payload, serialize, split_borrowed,
+    ChannelId, ChunkTarget, CodecError, FrameKind, HistoryData, Limits, OperationResult, Outcome,
+    RequestId, encode, encode_payload, serialize, split_borrowed,
 };
 use octarium_sync::PoisonExt;
-use octarium_transport::{Transport, TransportError, send_frame};
+use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame};
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
     lifecycle::WireSubscriptionEvent,
@@ -44,7 +44,7 @@ type FrameSender = mpsc::SyncSender<Vec<u8>>;
 #[derive(Clone)]
 pub(super) struct Writer {
     pub(super) sender: FrameSender,
-    pub(super) pongs: Arc<PongQueue>,
+    pub(super) priority: Arc<PriorityFrames>,
     pub(super) channel: ChannelId,
     pub(super) limits: Limits,
     pub(super) closed: Arc<AtomicBool>,
@@ -78,6 +78,45 @@ struct CompletedResult<T> {
 #[serde(tag = "status", rename_all = "snake_case")]
 enum CompletedOutcome<T> {
     Completed { body: T },
+}
+
+struct HistoryStream<'a> {
+    writer: &'a Writer,
+    sequence: u64,
+    offset: u64,
+    capacity: usize,
+}
+
+impl HistoryStream<'_> {
+    fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let frame = HistoryData {
+            sequence: self.sequence,
+            offset: self.offset,
+            bytes,
+        }
+        .encode(self.writer.channel, &self.writer.limits)
+        .map_err(std::io::Error::other)?;
+        if !self.writer.enqueue(frame, RESULT_DELIVERY_TIMEOUT) {
+            self.writer.close(CloseReason::PeerStoppedReading);
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        self.offset += bytes.len() as u64;
+        Ok(())
+    }
+}
+
+impl std::io::Write for HistoryStream<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let n = bytes.len().min(self.capacity);
+        if n > 0 {
+            self.send(&bytes[..n])?;
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,6 +161,55 @@ impl Writer {
     pub(super) fn deliver_result(&self, result: OperationResult) -> bool {
         let id = result.id.clone();
         self.deliver_prepared_result(id, self.prepare_payload(FrameKind::Result, result))
+    }
+
+    pub(super) fn send_history_page(
+        &self,
+        id: &RequestId,
+        page: &octarium_wire::catalog::WireQueryResult,
+    ) {
+        use std::io::Write as _;
+
+        let started = Instant::now();
+        let capacity = HistoryData::fragment_capacity(&self.limits, self.channel);
+        if capacity == 0 {
+            self.close(CloseReason::EncodeResult);
+            crate::logging::history_delivery(id.sequence, false, 0, started.elapsed());
+            return;
+        }
+        let mut stream = std::io::BufWriter::with_capacity(
+            capacity,
+            HistoryStream {
+                writer: self,
+                sequence: id.sequence,
+                offset: 0,
+                capacity,
+            },
+        );
+        let sent = serde_json::to_writer(&mut stream, page).is_ok()
+            && stream.flush().is_ok()
+            && stream.get_mut().send(&[]).is_ok();
+        // Do not retry a buffered fragment on drop after a partial transfer.
+        let (stream, _) = stream.into_parts();
+        if !sent {
+            // A prefix could already be on the wire. Invalidate partial reads.
+            self.close(CloseReason::SerializeResult);
+        }
+        crate::logging::history_delivery(id.sequence, sent, stream.offset, started.elapsed());
+    }
+
+    pub(super) fn send_receipt(&self, result: OperationResult) {
+        let id = result.id.clone();
+        let prepared = match self.prepare_payload(FrameKind::Result, result) {
+            Ok(PreparedPayload::Frame(frame)) if !self.is_closed() => {
+                match self.priority.receipts.push(frame) {
+                    Ok(()) => return,
+                    Err(frame) => Ok(PreparedPayload::Frame(frame)),
+                }
+            }
+            prepared => prepared,
+        };
+        self.deliver_prepared_result(id, prepared);
     }
 
     pub(super) fn deliver_completed<T: serde::Serialize>(&self, id: RequestId, body: T) -> bool {
@@ -224,7 +312,7 @@ impl Writer {
             if self.is_closed() {
                 return false;
             }
-            frame = match self.pongs.push(frame) {
+            frame = match self.priority.pongs.push(frame) {
                 Ok(()) => return true,
                 Err(frame) => frame,
             };
@@ -369,25 +457,41 @@ const PONG_SLOTS: usize = 8;
 const PONG_BYTES: usize =
     Limits::CEILING.max_control_frame as usize + octarium_protocol::HEADER_BYTES;
 const PONG_BURST: usize = 4;
+const RECEIPT_SLOTS: usize = 16;
+const RECEIPT_BYTES: usize = 256 * 1024;
+const RECEIPT_FRAME_BYTES: usize = 16 * 1024;
+const RECEIPT_BURST: usize = 4;
 const WRITER_POLL: Duration = Duration::from_millis(5);
 
 #[derive(Default)]
-struct Pongs {
+struct QueuedFrames {
     frames: VecDeque<Vec<u8>>,
     bytes: usize,
 }
 
 #[derive(Default)]
-pub(super) struct PongQueue(Mutex<Pongs>);
+pub(super) struct FrameReserve<const SLOTS: usize, const BYTES: usize, const MAX_FRAME: usize>(
+    Mutex<QueuedFrames>,
+);
 
-impl PongQueue {
-    pub(super) fn new() -> Self {
-        Self::default()
-    }
+pub(super) type PongQueue = FrameReserve<PONG_SLOTS, PONG_BYTES, PONG_BYTES>;
+type ReceiptQueue = FrameReserve<RECEIPT_SLOTS, RECEIPT_BYTES, RECEIPT_FRAME_BYTES>;
 
+#[derive(Default)]
+pub(super) struct PriorityFrames {
+    pub(super) pongs: PongQueue,
+    receipts: ReceiptQueue,
+}
+
+impl<const SLOTS: usize, const BYTES: usize, const MAX_FRAME: usize>
+    FrameReserve<SLOTS, BYTES, MAX_FRAME>
+{
     pub(super) fn push(&self, frame: Vec<u8>) -> std::result::Result<(), Vec<u8>> {
+        if frame.len() > MAX_FRAME {
+            return Err(frame);
+        }
         let mut queue = self.0.lock_or_recover();
-        if queue.frames.len() >= PONG_SLOTS || frame.len() > PONG_BYTES - queue.bytes {
+        if queue.frames.len() >= SLOTS || frame.len() > BYTES - queue.bytes {
             return Err(frame);
         }
         queue.bytes += frame.len();
@@ -409,51 +513,56 @@ pub(super) fn writer_loop(
     closed: Arc<AtomicBool>,
     shutdown: Arc<Mutex<Option<Box<dyn Transport>>>>,
     queued_bytes: Arc<AtomicUsize>,
-    pongs: Arc<PongQueue>,
+    priority: Arc<PriorityFrames>,
 ) {
     use mpsc::{RecvTimeoutError, TryRecvError};
-    let mut burst = 0;
+    let mut pongs = 0;
+    let mut receipts = 0;
+    let mut waiting_frame = None;
     while !closed.load(Ordering::Acquire) {
-        let priority = if burst < PONG_BURST {
-            pongs.pop()
-        } else {
-            None
-        };
-        let frame = if let Some(frame) = priority {
-            burst += 1;
+        let frame = if pongs < PONG_BURST
+            && let Some(frame) = priority.pongs.pop()
+        {
+            pongs += 1;
+            frame
+        } else if receipts < RECEIPT_BURST
+            && let Some(frame) = priority.receipts.pop()
+        {
+            receipts += 1;
             frame
         } else {
-            match receiver.try_recv() {
+            match waiting_frame.take().map_or_else(|| receiver.try_recv(), Ok) {
                 Ok(frame) => {
                     queued_bytes.fetch_sub(frame.len(), Ordering::AcqRel);
-                    burst = 0;
+                    pongs = 0;
+                    receipts = 0;
                     frame
                 }
                 Err(TryRecvError::Disconnected) => {
-                    // Last producer left: drain admitted control frames, but
-                    // never keep an orphaned polling thread alive.
-                    let Some(frame) = pongs.pop() else {
-                        return;
-                    };
-                    burst = 1;
-                    frame
-                }
-                Err(TryRecvError::Empty) => {
-                    if let Some(frame) = pongs.pop() {
-                        // No business waiting: another bounded control burst
-                        // is allowed, but new business gets the next fair turn.
-                        burst = 1;
+                    // No producers remain; drain admitted priority frames.
+                    if let Some(frame) = priority.pongs.pop().or_else(|| priority.receipts.pop()) {
                         frame
                     } else {
-                        match receiver.recv_timeout(WRITER_POLL) {
-                            Ok(frame) => {
-                                queued_bytes.fetch_sub(frame.len(), Ordering::AcqRel);
-                                burst = 0;
-                                frame
-                            }
-                            Err(RecvTimeoutError::Timeout) => continue,
-                            Err(RecvTimeoutError::Disconnected) => return,
-                        }
+                        return;
+                    }
+                }
+                Err(TryRecvError::Empty) => {
+                    pongs = 0;
+                    receipts = 0;
+                    if let Some(frame) = priority.pongs.pop() {
+                        pongs = 1;
+                        frame
+                    } else if let Some(frame) = priority.receipts.pop() {
+                        receipts = 1;
+                        frame
+                    } else {
+                        waiting_frame = match receiver.recv_timeout(WRITER_POLL) {
+                            Ok(frame) => Some(frame),
+                            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
+                        };
+                        // Wake up through the priority arbiter even when bulk
+                        // work was what woke the writer. Keep its bytes charged.
+                        continue;
                     }
                 }
             }
@@ -461,7 +570,7 @@ pub(super) fn writer_loop(
         if closed.load(Ordering::Acquire) {
             return;
         }
-        if let Err(error) = send_frame(lane.as_mut(), &frame, WRITER_POLL) {
+        if let Err(error) = send_frame(lane.as_mut(), &frame, FRAME_WRITE_TIMEOUT) {
             // First terminal transition owns the durable reason. Accepted work
             // continues; an undelivered outcome is unknown to this peer.
             close_lane(

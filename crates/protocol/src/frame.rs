@@ -87,6 +87,8 @@ pub enum FrameKind {
     InputData = 22,
     /// Original input's PTY-write result, independent of output credit.
     InputResult = 23,
+    /// A fragment of a count-bounded history page response.
+    HistoryData = 24,
 }
 
 impl FrameKind {
@@ -121,6 +123,7 @@ impl FrameKind {
             21 => Self::OutputError,
             22 => Self::InputData,
             23 => Self::InputResult,
+            24 => Self::HistoryData,
             _ => return None,
         })
     }
