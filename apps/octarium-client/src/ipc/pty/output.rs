@@ -77,6 +77,40 @@ impl Shared {
         wake
     }
 }
+/// Drop the oldest contiguous data run and replace it with one gap.
+///
+/// Returns the number of bytes no longer queued. Metadata and End are never
+/// dropped, and the replacement preserves the byte cursor for later chunks.
+fn collapse_oldest_data(queue: &mut VecDeque<OutputMessage>) -> Option<usize> {
+    let (generation, from, mut next) = match queue.front()? {
+        OutputMessage::Data {
+            generation, offset, ..
+        } => (*generation, *offset, *offset),
+        _ => return None,
+    };
+    let mut dropped = 0;
+    while let Some(OutputMessage::Data {
+        generation: current,
+        offset,
+        bytes,
+    }) = queue.front()
+    {
+        if *current != generation || *offset != next {
+            break;
+        }
+        dropped += bytes.len();
+        next += bytes.len() as u64;
+        queue.pop_front();
+    }
+    queue.push_front(OutputMessage::Gap {
+        generation,
+        from,
+        next,
+        prelude: Vec::new(),
+    });
+    Some(dropped)
+}
+
 pub(super) struct OutputStream {
     shared: Arc<Shared>,
 }
@@ -331,7 +365,13 @@ impl OutputStream {
                             };
                             if !merged {
                                 if inbox.queue.len() >= 128 {
-                                    return Err("PTY output event budget exhausted".into());
+                                    // The parser is behind. Drop the oldest contiguous
+                                    // data run into a gap instead of revoking the lane:
+                                    // the terminal resets and catches up from the next
+                                    // complete chunk, while Metadata/End stay queued.
+                                    let dropped = collapse_oldest_data(&mut inbox.queue)
+                                        .ok_or_else(|| "PTY output event budget exhausted")?;
+                                    inbox.outstanding = inbox.outstanding.saturating_sub(dropped);
                                 }
                                 inbox.queue.push_back(message);
                             }

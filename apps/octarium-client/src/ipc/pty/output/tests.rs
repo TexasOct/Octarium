@@ -396,3 +396,41 @@ fn unix_slow_observer_gets_explicit_gap_and_detach_does_not_close_process() {
     });
     reattached.close().unwrap();
 }
+
+#[test]
+fn a_full_inbox_collapses_oldest_data_into_a_gap_without_dropping_metadata() {
+    let mut queue = VecDeque::from([
+        OutputMessage::Data {
+            generation: 1,
+            offset: 0,
+            bytes: vec![1, 2],
+        },
+        OutputMessage::Data {
+            generation: 1,
+            offset: 2,
+            bytes: vec![3],
+        },
+        OutputMessage::Metadata(b"{}".to_vec()),
+        OutputMessage::Data {
+            generation: 1,
+            offset: 3,
+            bytes: vec![4],
+        },
+    ]);
+    let dropped = collapse_oldest_data(&mut queue).expect("a data run");
+    assert_eq!(dropped, 3);
+    assert!(matches!(
+        queue.front(),
+        Some(OutputMessage::Gap {
+            generation: 1,
+            from: 0,
+            next: 3,
+            ..
+        })
+    ));
+    assert!(matches!(queue.get(1), Some(OutputMessage::Metadata(_))));
+    assert!(matches!(
+        queue.get(2),
+        Some(OutputMessage::Data { offset: 3, .. })
+    ));
+}
