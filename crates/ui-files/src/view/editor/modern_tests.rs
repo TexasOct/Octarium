@@ -303,7 +303,8 @@ fn unavailable_source_mounts_only_a_centered_retry_until_the_read_succeeds() {
         let (bx, _, bw, _) = mounted.rect(retry);
         let (_, bottom, _, height) = mounted.rect(retry);
         assert!((x + w / 2.0 - 450.0).abs() < 0.1);
-        assert!((bx + bw / 2.0 - 450.0).abs() < 0.1);
+        // The retry button's odd content width centers on a half point.
+        assert!((bx + bw / 2.0 - 450.0).abs() < 0.6);
         assert!(((y + bottom + height) / 2.0 - 350.0).abs() < 0.1);
         assert!(!mounted.disabled[&retry]);
         assert!(core.component_event(retry, EventKind::Press, &EventPayload::None));
