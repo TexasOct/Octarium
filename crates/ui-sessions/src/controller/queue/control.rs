@@ -8,6 +8,8 @@ use octarium_api::{
     snapshots::SessionSnapshot,
 };
 use octarium_domain::RuntimeState;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_theme::design::FeedbackLevel;
 
 use crate::controller::drafts::composer::Composers;
 
@@ -33,12 +35,13 @@ impl StopTarget {
         })
     }
 }
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct StopView {
     pub target: Option<StopTarget>,
     pub visible: bool,
     pub enabled: bool,
-    pub status: String,
+    /// Notifications only; normal Stop progress is not feedback.
+    pub feedback: Vec<(UiText, FeedbackLevel)>,
 }
 pub struct StopIntent {
     pub submission: u64,
@@ -49,7 +52,8 @@ struct Original {
     handle: RequestHandle<CommandResult>,
     terminal: bool,
     blocked: bool,
-    status: String,
+    feedback: Option<(UiText, FeedbackLevel)>,
+    ambiguous_restore: bool,
     // Raw result is diagnostic evidence, never restoration authority.
     receipt: Option<CommandResult>,
     // Set only by the correlated StopWork branch in tick().
@@ -80,9 +84,17 @@ impl Stops {
                 && !snapshot.transition_prepared
                 && service.is_some()
                 && original.is_none_or(|original| !original.blocked),
-            status: original
-                .map(|original| original.status.clone())
-                .unwrap_or_default(),
+            feedback: original
+                .into_iter()
+                .flat_map(|original| {
+                    original.feedback.iter().cloned().chain(
+                        original.ambiguous_restore.then(|| (
+                            UiText::verbatim("Legacy import proof has ambiguous ownership. Returned work retained; no additional import."),
+                            FeedbackLevel::Warning,
+                        )),
+                    )
+                })
+                .collect(),
         }
         .valid_target()
     }
@@ -108,12 +120,15 @@ impl Stops {
             handle,
             terminal: false,
             blocked: true,
-            status: if valid {
-                "Awaiting the original Stop receipt…"
-            } else {
-                "Stop request identity is invalid. Outcome unknown; no replay."
-            }
-            .into(),
+            feedback: (!valid).then(|| {
+                (
+                    UiText::verbatim(
+                        "Stop request identity is invalid. Outcome unknown; no replay.",
+                    ),
+                    FeedbackLevel::Warning,
+                )
+            }),
+            ambiguous_restore: false,
             receipt: None,
             validated_clear: None,
             restored: false,
@@ -131,10 +146,14 @@ impl Stops {
                 Ok(RequestPoll::Pending) => continue,
                 Err(error) if error.code == ErrorCode::Busy => continue,
                 Err(error) => {
-                    let status =
-                        format!("Cannot read the original Stop receipt: {error}. No replay.");
-                    changed |= original.status != status;
-                    original.status = status;
+                    let feedback = Some((
+                        UiText::verbatim(format!(
+                            "Cannot read the original Stop receipt: {error}. No replay."
+                        )),
+                        FeedbackLevel::Warning,
+                    ));
+                    changed |= original.feedback != feedback;
+                    original.feedback = feedback;
                     continue;
                 }
                 Ok(RequestPoll::Ready(result)) => result,
@@ -161,20 +180,10 @@ impl Stops {
                             .as_ref()
                             .and_then(|abort| abort.as_ref().err())
                             .is_some_and(|error| uncertain(error.code));
-                    original.status =
-                        phase_status(receipt.clear.as_ref().err(), receipt.abort.as_ref());
-                    match receipt.recovery {
-                        octarium_api::QueueControlRecovery::ControlClear => {
-                            if receipt.clear.is_ok() {
-                                original.status.push_str(
-                                    " Returned queue work is waiting for local restoration.",
-                                );
-                            }
-                        }
-                        octarium_api::QueueControlRecovery::QueueItem => {
-                            original.restored = true;
-                            original.status.push_str(" Returned work belongs to the original queue-item receipt; Stop does not import a second copy.");
-                        }
+                    original.feedback =
+                        phase_feedback(receipt.clear.as_ref().err(), receipt.abort.as_ref());
+                    if receipt.recovery == octarium_api::QueueControlRecovery::QueueItem {
+                        original.restored = true;
                     }
                     original.validated_clear = Some(receipt.clone());
                     original.receipt = Some(CommandResult::QueueControlled(receipt));
@@ -198,10 +207,7 @@ impl Stops {
                             .as_ref()
                             .and_then(|abort| abort.as_ref().err())
                             .is_some_and(|error| uncertain(error.code));
-                    original.status = phase_status(error.as_ref(), abort.as_ref());
-                    original.status.push_str(
-                        " Returned work belongs to the observed original recovery transfer.",
-                    );
+                    original.feedback = phase_feedback(error.as_ref(), abort.as_ref());
                     if !self.observed.contains(&observed) {
                         self.observed.push(observed.clone());
                     }
@@ -217,13 +223,30 @@ impl Stops {
                 Ok(other) => {
                     original.receipt = Some(other);
                     original.blocked = true;
-                    original.status =
-                        "Malformed Stop receipt. Outcome unknown; no replay or draft import."
-                            .into();
+                    original.feedback = Some((
+                        UiText::verbatim(
+                            "Malformed Stop receipt. Outcome unknown; no replay or draft import.",
+                        ),
+                        FeedbackLevel::Warning,
+                    ));
                 }
                 Err(error) => {
                     original.blocked = !correlated || uncertain(error.code);
-                    original.status = format!("Stop refused: {error}. No automatic replay.");
+                    original.feedback = Some(if original.blocked {
+                        (
+                            UiText::verbatim(format!(
+                                "Stop outcome unknown: {error}. No automatic replay."
+                            )),
+                            FeedbackLevel::Warning,
+                        )
+                    } else {
+                        (
+                            UiText::verbatim(format!(
+                                "Stop refused: {error}. No automatic replay."
+                            )),
+                            FeedbackLevel::Error,
+                        )
+                    });
                 }
             }
         }
@@ -265,17 +288,22 @@ impl Stops {
             if composers.observe(&key.lease.session).is_err() {
                 continue;
             }
-            if composers.recovery_ambiguous(&key) {
-                original.status = "Legacy import proof has ambiguous ownership. Returned work retained; no additional import.".into();
+            let ambiguous = composers.recovery_ambiguous(&key);
+            changed |= original.ambiguous_restore != ambiguous;
+            original.ambiguous_restore = ambiguous;
+            if ambiguous {
                 continue;
             }
             let payloads = cleared_payloads(clear);
             changed |= composers.import_control_receipt(&key, &payloads, snapshot);
             if composers.item_receipt_durable(&key) {
                 original.restored = true;
-                original
-                    .status
-                    .push_str(" Returned queue work saved locally. This is not a claim/ACK.");
+                if !payloads.is_empty() && original.feedback.is_none() {
+                    original.feedback = Some((
+                        UiText::message(MessageId::SessionStopReturnedWorkSaved),
+                        FeedbackLevel::Info,
+                    ));
+                }
                 changed = true;
             }
         }
@@ -298,19 +326,31 @@ impl StopView {
 pub(super) fn valid_request(request: &octarium_api::RequestId, service: &ServiceId) -> bool {
     request.service == *service && request.sequence != 0
 }
-fn phase_status(
+fn phase_feedback(
     clear: Option<&octarium_api::BackendError>,
     abort: Option<&Result<(), octarium_api::BackendError>>,
-) -> String {
-    let clear = clear
-        .map(|error| format!("Clear failed: {error}. "))
-        .unwrap_or_default();
-    let abort = match abort {
-        Some(Ok(())) => "Abort acknowledged; this is not agent completion.".into(),
-        Some(Err(error)) => format!("Abort failed: {error}."),
-        None => "No abort was issued or intended.".into(),
+) -> Option<(UiText, FeedbackLevel)> {
+    let abort = abort.and_then(|result| result.as_ref().err());
+    let mut failures = Vec::new();
+    for (phase, error) in [("Clear", clear), ("Abort", abort)] {
+        if let Some(error) = error {
+            failures.push(format!("{phase} failed: {error}."));
+        }
+    }
+    if failures.is_empty() {
+        return None;
+    }
+    let level = if clear
+        .into_iter()
+        .chain(abort)
+        .any(|error| uncertain(error.code))
+    {
+        failures.push("Outcome unknown; no replay.".into());
+        FeedbackLevel::Warning
+    } else {
+        FeedbackLevel::Error
     };
-    format!("{clear}{abort}")
+    Some((UiText::verbatim(failures.join(" ")), level))
 }
 
 fn cleared_payloads(clear: &octarium_api::QueuedText) -> Vec<octarium_api::commands::QueuePayload> {
@@ -421,7 +461,8 @@ mod tests {
                 handle,
                 terminal: false,
                 blocked: true,
-                status: String::new(),
+                feedback: None,
+                ambiguous_restore: false,
                 receipt: None,
                 validated_clear: None,
                 restored: false,
@@ -452,7 +493,9 @@ mod tests {
         assert!(stops.originals[0].receipt.is_some());
         assert!(!stops.originals[0].blocked);
         assert!(!stops.originals[0].restored);
-        assert!(stops.originals[0].status.contains("abort refused"));
+        let (message, level) = stops.originals[0].feedback.as_ref().unwrap();
+        assert!(matches!(message, UiText::Verbatim(text) if text.contains("abort refused")));
+        assert_eq!(*level, FeedbackLevel::Error);
     }
     #[test]
     fn unknown_phase_blocks_but_explicit_refusal_can_accept_a_new_explicit_action() {
@@ -469,6 +512,16 @@ mod tests {
             );
             stops.tick();
             assert_eq!(stops.originals[0].blocked, blocked);
+            let (message, level) = stops.originals[0].feedback.as_ref().unwrap();
+            assert!(matches!(message, UiText::Verbatim(text) if text.contains("Clear failed")));
+            assert_eq!(
+                *level,
+                if blocked {
+                    FeedbackLevel::Warning
+                } else {
+                    FeedbackLevel::Error
+                }
+            );
         }
     }
     #[test]
@@ -480,11 +533,79 @@ mod tests {
         );
         stops.tick();
         assert!(stops.originals[0].restored);
-        assert!(
-            stops.originals[0]
-                .status
-                .contains("original queue-item receipt")
-        );
+        assert!(stops.originals[0].feedback.is_none());
+    }
+    #[test]
+    fn only_nonempty_successful_stop_restoration_notifies_after_save() {
+        use std::time::{Duration, Instant};
+
+        use octarium_store::persistence::{DraftScope, SessionDraftStore};
+
+        for (has_payload, abort_fails) in [(false, false), (true, false), (true, true)] {
+            let (mut stops, lease) = original(
+                octarium_api::QueueControlRecovery::ControlClear,
+                Ok(QueuedText {
+                    follow_up: has_payload.then(|| "returned".into()).into_iter().collect(),
+                    ..empty()
+                }),
+                Some(if abort_fails {
+                    Err(octarium_api::BackendError::new(
+                        ErrorCode::Rejected,
+                        "abort refused",
+                    ))
+                } else {
+                    Ok(())
+                }),
+            );
+            let snapshot = Arc::new(crate::controller::drafts::composer::test_snapshot(
+                &lease.session,
+            ));
+            let snapshots = HashMap::from([(lease.session.clone(), snapshot)]);
+            let directory = tempfile::tempdir().unwrap();
+            let store = SessionDraftStore::new(
+                directory.path(),
+                DraftScope::new(
+                    lease.service.backend.clone(),
+                    lease.session.workspace.workspace.clone(),
+                ),
+            );
+            let mut composers = Composers::without_persistence();
+            composers.insert_loaded_test_draft(
+                lease.session.clone(),
+                store.clone().start().unwrap(),
+                Default::default(),
+            );
+
+            assert!(stops.tick());
+            let before_save = stops.originals[0].feedback.clone();
+            assert_eq!(before_save.is_some(), abort_fails);
+            stops.restore(&mut composers, &snapshots, false);
+            assert!(!stops.originals[0].restored);
+            assert_eq!(stops.originals[0].feedback, before_save);
+
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !stops.originals[0].restored {
+                assert!(Instant::now() < deadline, "Stop draft save did not settle");
+                composers.tick();
+                stops.restore(&mut composers, &snapshots, false);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let expected = if has_payload && !abort_fails {
+                Some((
+                    UiText::message(MessageId::SessionStopReturnedWorkSaved),
+                    FeedbackLevel::Info,
+                ))
+            } else {
+                before_save
+            };
+            assert_eq!(stops.originals[0].feedback, expected);
+            assert!(!stops.restore(&mut composers, &snapshots, false));
+            assert_eq!(stops.originals[0].feedback, expected);
+            assert_eq!(
+                store.load(&lease.session).unwrap().drafts().prompt,
+                if has_payload { "returned" } else { "" }
+            );
+        }
     }
     #[test]
     fn clear_payload_conversion_keeps_order_empty_occurrences_and_unicode() {
@@ -553,6 +674,10 @@ mod tests {
             assert!(stops.tick());
             assert!(stops.originals[0].blocked);
             assert!(stops.originals[0].validated_clear.is_none());
+            assert!(matches!(
+                &stops.originals[0].feedback,
+                Some((UiText::Verbatim(message), FeedbackLevel::Warning)) if message.contains("Malformed Stop receipt")
+            ));
             let Some(CommandResult::QueueControlled(raw)) = &stops.originals[0].receipt else {
                 panic!("raw diagnostic evidence lost");
             };
@@ -693,7 +818,9 @@ mod tests {
                 matches!(request.payload, Command::StopWork { lease: actual } if actual == lease)
             );
             let pending = stops.originals[1].handle.id().clone();
-            assert!(!stops.view(&snapshot, Some(&lease.service)).enabled);
+            let view = stops.view(&snapshot, Some(&lease.service));
+            assert!(!view.enabled);
+            assert!(view.feedback.is_empty());
             assert!(!stops.tick()); // pending rereads the same observer
             assert_eq!(stops.originals[1].handle.id(), &pending);
             assert_eq!(stops.originals[0].handle.id(), &observer);

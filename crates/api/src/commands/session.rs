@@ -58,6 +58,12 @@ pub enum SettingsChange {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SettingsIntent {
+    /// Change the agent of this exact retained, not-yet-started session.
+    SwitchDraftAgent {
+        incarnation: u64,
+        membership_epoch: u64,
+        agent: String,
+    },
     Refresh,
     Retry,
     Model(ModelChoice),

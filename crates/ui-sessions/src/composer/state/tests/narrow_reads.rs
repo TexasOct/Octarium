@@ -487,7 +487,7 @@ fn narrow_action_gates_track_live_row_flags_and_processing_watermarks() {
         assert!(settings.get() && queue.get() && attachment.get() && stop.get());
         c.model.set(published());
         assert!(!settings.get() && !queue.get() && !attachment.get() && !stop.get());
-        c.settings_awaiting.set(Some(9));
+        c.settings_awaiting.set(Some((9, false)));
         c.awaiting_queue.set(Some(9));
         c.awaiting_stop.set(Some(9));
         c.observe_watermarks(Watermarks {

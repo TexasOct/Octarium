@@ -91,6 +91,18 @@ impl AgentCreationHarness {
         serde_json::from_slice(&fs::read(self.registry_path()).unwrap()).unwrap()
     }
 
+    fn snapshot(&self) -> octarium_api::snapshots::BackendSnapshot {
+        self.backend
+            .snapshot_subscribe(
+                vec![octarium_api::identity::ResourceKey::Workspace(
+                    self.fixture.workspace.clone(),
+                )],
+                None,
+            )
+            .unwrap()
+            .snapshot
+    }
+
     fn assert_no_runtime_work(&self) {
         let trace = self.trace.lock().unwrap();
         assert_eq!(trace.start_calls, 0);
@@ -98,6 +110,116 @@ impl AgentCreationHarness {
         assert!(trace.commands.is_empty());
         assert!(self.agent_trace.launches.lock().unwrap().is_empty());
     }
+}
+
+#[test]
+fn draft_agent_switch_preserves_session_and_reloads_its_catalog_before_prompt() {
+    use octarium_api::{
+        commands::{PromptMode, SettingsIntent},
+        snapshots::SettingAction,
+    };
+
+    let mut h = agent_creation_harness();
+    let handle = h
+        .backend
+        .command(Command::CreateSession {
+            workspace: h.fixture.workspace.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionCreated(key))) =
+        handle.try_poll().unwrap()
+    else {
+        panic!("expected fresh session")
+    };
+    let before = h.document();
+    let observed = h.snapshot();
+    let original = &observed.sessions[0];
+    assert_eq!(original.settings.agent.as_deref(), Some("first"));
+    assert_eq!(original.settings.models[0].identity.provider, "first");
+    let assert_thinking = |snapshot: &octarium_api::snapshots::SessionSnapshot, chosen: &str| {
+        let control = snapshot.settings.controls.thinking.as_ref().unwrap();
+        let levels: Vec<_> = control
+            .choices
+            .iter()
+            .filter_map(|choice| {
+                let SettingAction::Settings(SettingsIntent::Thinking(level)) = &choice.action
+                else {
+                    return None;
+                };
+                Some((level.0.as_str(), choice.selected))
+            })
+            .collect();
+        assert_eq!(levels, [("off", false), (chosen, true)]);
+    };
+    assert_thinking(original, "low");
+    let advertised = |snapshot: &octarium_api::snapshots::SessionSnapshot| -> SettingsIntent {
+        let option = snapshot
+            .settings
+            .controls
+            .agent
+            .as_ref()
+            .unwrap()
+            .choices
+            .iter()
+            .find(|option| option.enabled)
+            .unwrap();
+        let SettingAction::Settings(intent) = &option.action else {
+            panic!("expected settings action")
+        };
+        intent.clone()
+    };
+    let stale = advertised(original);
+    let handle = h
+        .backend
+        .command(Command::Settings {
+            session: key.clone(),
+            intent: stale.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        handle.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
+    ));
+    let committed = h.document();
+    assert_eq!(committed.project_agents, before.project_agents);
+    assert_eq!(
+        committed.workspaces[&key.workspace.workspace].session_ids,
+        before.workspaces[&key.workspace.workspace].session_ids
+    );
+    assert_eq!(committed.session_agents[&key.session], "second");
+    assert_ne!(
+        committed.session_epochs[&key.session],
+        before.session_epochs[&key.session]
+    );
+    let observed = h.snapshot();
+    assert_eq!(observed.sessions.len(), 1);
+    let switched = &observed.sessions[0];
+    assert_eq!(switched.key, key);
+    assert_eq!(
+        switched.opening.as_ref().unwrap().incarnation,
+        original.opening.as_ref().unwrap().incarnation
+    );
+    assert_eq!(switched.settings.agent.as_deref(), Some("second"));
+    assert_eq!(switched.settings.models[0].identity.provider, "second");
+    assert_thinking(switched, "high");
+    let switch_back = advertised(switched);
+    assert!(h.worker.settings(key.clone(), stale).is_err());
+    h.assert_no_runtime_work();
+
+    let _prompt = h
+        .backend
+        .command(Command::Prompt {
+            session: key.clone(),
+            text: "first message".into(),
+            mode: PromptMode::Prompt,
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(h.snapshot().sessions[0].settings.controls.agent.is_none());
+    assert!(h.worker.settings(key.clone(), switch_back).is_err());
+    assert_eq!(h.directory.key(&key.session).unwrap().as_str(), "second");
 }
 
 #[test]

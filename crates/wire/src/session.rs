@@ -944,6 +944,11 @@ impl From<WireSettingsChange> for api::commands::SettingsChange {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WireSettingsIntent {
+    SwitchDraftAgent {
+        incarnation: u64,
+        membership_epoch: u64,
+        agent: String,
+    },
     Refresh,
     Retry,
     Model(WireModelChoice),
@@ -960,6 +965,15 @@ impl TryFrom<&api::commands::SettingsIntent> for WireSettingsIntent {
 
     fn try_from(value: &api::commands::SettingsIntent) -> Result<Self, Self::Error> {
         Ok(match value {
+            api::commands::SettingsIntent::SwitchDraftAgent {
+                incarnation,
+                membership_epoch,
+                agent,
+            } => Self::SwitchDraftAgent {
+                incarnation: *incarnation,
+                membership_epoch: *membership_epoch,
+                agent: agent.clone(),
+            },
             api::commands::SettingsIntent::Refresh => Self::Refresh,
             api::commands::SettingsIntent::Retry => Self::Retry,
             api::commands::SettingsIntent::Model(model) => Self::Model(model.into()),
@@ -978,6 +992,15 @@ impl TryFrom<WireSettingsIntent> for api::commands::SettingsIntent {
 
     fn try_from(value: WireSettingsIntent) -> Result<Self, Self::Error> {
         Ok(match value {
+            WireSettingsIntent::SwitchDraftAgent {
+                incarnation,
+                membership_epoch,
+                agent,
+            } => Self::SwitchDraftAgent {
+                incarnation,
+                membership_epoch,
+                agent,
+            },
             WireSettingsIntent::Refresh => Self::Refresh,
             WireSettingsIntent::Retry => Self::Retry,
             WireSettingsIntent::Model(model) => {

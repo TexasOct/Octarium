@@ -377,7 +377,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
-    pub(in crate::backend) fn register_opening(&mut self, key: &SessionKey) {
+    pub(in crate::backend) fn register_opening(
+        &mut self,
+        key: &SessionKey,
+        draft_agent_editable: bool,
+    ) {
         let incarnation = match self.state.sessions.opening.open_epochs.get(&key.session) {
             Some(incarnation) => *incarnation,
             None => {
@@ -442,6 +446,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             key.session.clone(),
             RetainedOpening {
                 incarnation,
+                draft_agent_editable,
                 catalog: 0,
                 catalog_context: 0,
                 source_revision: revision,

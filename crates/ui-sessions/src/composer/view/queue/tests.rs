@@ -136,7 +136,7 @@ thread_local! {
     static ACTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SELECTED: std::cell::Cell<Option<Signal<Option<SessionKey>>>> = const { std::cell::Cell::new(None) };
-    static TOASTS: RefCell<Vec<UiText>> = const { RefCell::new(Vec::new()) };
+    static TOASTS: RefCell<Vec<Notice>> = const { RefCell::new(Vec::new()) };
     static STACK_COUNT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 #[component]
@@ -213,7 +213,7 @@ fn Fixture() -> impl IntoElement {
                 card.text = if i == 1 {
                     String::new()
                 } else {
-                    format!("summary {i}: {}", "unbroken/long/path/".repeat(40))
+                    format!("排队消息 {i}: {}", "unbroken/long/path/".repeat(40))
                 };
                 card
             })
@@ -237,9 +237,9 @@ fn Fixture() -> impl IntoElement {
     )
     .read_only();
     FIXTURE.set(Some((composer.clone(), model, port)));
-    provide_context(super::super::ComposerFeedback(Rc::new(
-        |message, _level| TOASTS.with(|toasts| toasts.borrow_mut().push(message)),
-    )));
+    provide_context(super::super::ComposerFeedback(Rc::new(|message, level| {
+        TOASTS.with(|toasts| toasts.borrow_mut().push((message, level)))
+    })));
     let root = view().label("engine action").on_press(|| {
         if let Some(action) = ACTION.take() {
             action();
@@ -248,10 +248,6 @@ fn Fixture() -> impl IntoElement {
     if PANEL.get() {
         root.child(super::super::panel(
             composer,
-            super::super::AgentActions {
-                disabled: Rc::new(|_| true),
-                create: Rc::new(|_| {}),
-            },
             view(),
             signal(600.0),
             computed(|| false),
@@ -331,7 +327,8 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
     assert!(TOASTS.with(|toasts| {
         toasts
             .borrow()
-            .contains(&UiText::verbatim("explicit model error"))
+            .iter()
+            .any(|(message, _)| *message == UiText::verbatim("explicit model error"))
     }));
     action(&mut core, mount.host, move || {
         model.update(|m| {
@@ -345,7 +342,8 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
     assert!(TOASTS.with(|toasts| {
         toasts
             .borrow()
-            .contains(&UiText::verbatim("explicit connection error"))
+            .iter()
+            .any(|(message, _)| *message == UiText::verbatim("explicit connection error"))
     }));
     action(&mut core, mount.host, move || {
         model.update(|m| {
@@ -356,7 +354,8 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
     assert!(TOASTS.with(|toasts| {
         toasts
             .borrow()
-            .contains(&UiText::verbatim("authored receipt"))
+            .iter()
+            .any(|(message, _)| *message == UiText::verbatim("authored receipt"))
     }));
 }
 
@@ -533,6 +532,60 @@ impl StackMount {
     }
 }
 #[test]
+fn queue_row_uses_composer_fill_and_retains_hover_in_both_appearances() {
+    use nsh_core::{element::Environment, platform::Appearance, tailwind::state::HOVERED};
+    use octarium_ui_theme::design;
+
+    STACK_COUNT.set(Some(1));
+    for dark in [false, true] {
+        let size = Size::new(Points(320.0), Points(300.0));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_components(nsh_base::registry());
+        core.set_environment(Environment {
+            dark,
+            window: size,
+            ..Default::default()
+        });
+        core.set_appearance(if dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        });
+        core.mount_root(&Root::new::<Fixture>(|| ()));
+        let initial = core.commit().unwrap().items;
+        let row = initial
+            .iter()
+            .find_map(|item| match item {
+                MountItem::ViewProps { id, props }
+                    if props.test_id.as_deref() == Some("session-queue-row") =>
+                {
+                    Some(*id)
+                }
+                _ => None,
+            })
+            .expect("mounted queue row");
+        let assert_fill = |items: &[MountItem], role| {
+            let pair = design::color(role);
+            let expected =
+                nsh_core::color::rgb(if dark { pair.dark } else { pair.light }).to_packed();
+            assert!(
+                items.iter().any(|item| matches!(item,
+                    MountItem::ViewStyle { id, style }
+                        if *id == row && style.background_color == expected
+                )),
+                "queue row should resolve {role:?} (dark = {dark})"
+            );
+        };
+        assert_fill(&initial, ColorRole::Composer);
+        core.set_states(row, HOVERED);
+        assert_fill(&core.commit().unwrap().items, ColorRole::Hover);
+        core.set_states(row, 0);
+        assert_fill(&core.commit().unwrap().items, ColorRole::Composer);
+    }
+    STACK_COUNT.set(None);
+}
+
+#[test]
 fn compact_queue_stack_counts_caps_and_reorders_stable_items_without_visible_action_prose() {
     for count in [0, 1, 3, 12] {
         STACK_COUNT.set(Some(count));
@@ -580,10 +633,26 @@ fn compact_queue_stack_counts_caps_and_reorders_stable_items_without_visible_act
             assert!(!mount.indicators[&viewport_id], "only indicator hidden");
             assert!(mount.scrolling.get(&viewport_id).copied().unwrap_or(true));
             assert!(viewport.frame.size.height.0 <= viewport_height(300.0) + 0.1);
+            let right = viewport.page.x.0 + viewport.frame.size.width.0;
+            assert!(
+                mount.content[&viewport_id].width.0 <= viewport.frame.size.width.0 + 0.1,
+                "long summaries and image counts must not introduce horizontal scrolling"
+            );
             assert!(
                 mount.keyboard_actions.len() >= count * 3,
                 "all queue controls remain keyboard stops"
             );
+            for (id, label) in &mount.labels {
+                if label == "Move to the front of the follow-up queue" {
+                    let button = core.measure(*id).unwrap();
+                    let inset = right - (button.page.x.0 + button.frame.size.width.0);
+                    assert!(
+                        (inset - dimension::COMPOSER_TOOLBAR_INSET_X - dimension::BORDER).abs()
+                            <= 1.0,
+                        "the trailing action aligns with the composer toolbar: {inset}"
+                    );
+                }
+            }
             if count == 12 {
                 assert!(
                     mount.content[&viewport_id].height.0 > viewport.frame.size.height.0,
@@ -727,10 +796,22 @@ fn normal_queue_receipt_progress_is_silent_but_delivery_problems_still_notify() 
     assert_eq!(
         TOASTS.with(|toasts| toasts.borrow().clone()),
         vec![
-            UiText::message(MessageId::SessionQueueUnknown),
-            UiText::message(MessageId::SessionQueueMalformed),
-            UiText::message(MessageId::SessionQueueRefused),
-            UiText::message(MessageId::SessionQueueLegacyProof),
+            (
+                UiText::message(MessageId::SessionQueueUnknown),
+                FeedbackLevel::Warning
+            ),
+            (
+                UiText::message(MessageId::SessionQueueMalformed),
+                FeedbackLevel::Warning
+            ),
+            (
+                UiText::message(MessageId::SessionQueueRefused),
+                FeedbackLevel::Error
+            ),
+            (
+                UiText::message(MessageId::SessionQueueLegacyProof),
+                FeedbackLevel::Warning
+            ),
         ]
     );
     action(&mut core, mount.host, move || {
@@ -768,7 +849,10 @@ fn queue_diagnostics_only_publish_toast_without_a_layout_slot_or_mutation() {
     mount.collect(&mut core);
     assert_eq!(
         TOASTS.with(|toasts| toasts.borrow().clone()),
-        vec![UiText::message(MessageId::SessionQueueLegacyProof)]
+        vec![(
+            UiText::message(MessageId::SessionQueueLegacyProof),
+            FeedbackLevel::Warning
+        )]
     );
     let viewport = mount.viewport.expect("queue keeps its retained viewport");
     assert_eq!(
@@ -793,7 +877,7 @@ fn queue_diagnostics_only_publish_toast_without_a_layout_slot_or_mutation() {
     ACTION.set(Some(Box::new(move || {
         model.update(|m| {
             m.row.recovery_status = "recovery receipt".into();
-            m.row.stop.status = "stop receipt".into();
+            m.row.stop.feedback = vec![(UiText::verbatim("Stop failed"), FeedbackLevel::Error)];
             m.row.permission_timeout = Some("permission timed out".into());
         })
     })));
@@ -802,18 +886,23 @@ fn queue_diagnostics_only_publish_toast_without_a_layout_slot_or_mutation() {
     assert_eq!(
         TOASTS.with(|toasts| toasts.borrow().clone()),
         vec![
-            UiText::message(MessageId::SessionQueueLegacyProof),
-            UiText::verbatim("recovery receipt"),
-            UiText::verbatim("stop receipt"),
-            UiText::verbatim("permission timed out"),
+            (
+                UiText::message(MessageId::SessionQueueLegacyProof),
+                FeedbackLevel::Warning
+            ),
+            (UiText::verbatim("recovery receipt"), FeedbackLevel::Info),
+            (UiText::verbatim("Stop failed"), FeedbackLevel::Error),
+            (
+                UiText::verbatim("permission timed out"),
+                FeedbackLevel::Info
+            ),
         ],
         "new facts publish without replaying an unchanged warning"
     );
     assert!(
-        mount
-            .labels
-            .values()
-            .all(|label| !label.contains("receipt") && !label.contains("timed out")),
+        mount.labels.values().all(|label| !label.contains("receipt")
+            && !label.contains("Stop failed")
+            && !label.contains("timed out")),
         "a toast owns the diagnostic: the composer must mount no icon, label or tooltip for it"
     );
     assert_eq!(core.measure(viewport).unwrap().frame.size.height.0, 0.0);

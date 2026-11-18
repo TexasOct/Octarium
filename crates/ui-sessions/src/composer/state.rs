@@ -129,7 +129,7 @@ pub struct Composer<M: ComposerModel> {
     editor_rows: Signal<Vec<(u64, SessionRow)>>,
     completion: Signal<Completion>,
     settings_sequence: Signal<u64>,
-    settings_awaiting: Signal<Option<u64>>,
+    settings_awaiting: Signal<Option<(u64, bool)>>,
     sequencer: ComposerSequencer,
     /// Renders authored status text for the native editor request. The app
     /// hands over its shell copy; the composer never owns a second locale.
@@ -372,7 +372,7 @@ impl<M: ComposerModel> Composer<M> {
         if self
             .settings_awaiting
             .get()
-            .is_some_and(|pending| watermarks.settings >= pending)
+            .is_some_and(|(pending, _)| watermarks.settings >= pending)
         {
             self.settings_awaiting.set(None);
         }
@@ -427,6 +427,7 @@ impl<M: ComposerModel> Composer<M> {
     pub fn session_settings_disabled(&self, intent: &SettingsSubmission) -> bool {
         self.permission_source().is_none()
             || self.settings_awaiting.get().is_some()
+            || (intent.input.switches_agent() && self.awaiting_submission.get().is_some())
             || self.current.with(|current| {
                 current.as_ref().is_none_or(|row| {
                     row.session_settings.target.as_ref() != Some(&intent.target)
@@ -444,10 +445,12 @@ impl<M: ComposerModel> Composer<M> {
         };
         intent.submission = submission;
         if let Some(port) = &self.port {
+            let switches_agent = intent.input.switches_agent();
             match port.session_settings(intent) {
                 Ok(()) => {
                     self.settings_sequence.set(submission);
-                    self.settings_awaiting.set(Some(submission));
+                    self.settings_awaiting
+                        .set(Some((submission, switches_agent)));
                 }
                 Err(error) => self.model.update(|model| model.set_error(error)),
             }
@@ -727,6 +730,8 @@ impl<M: ComposerModel> Composer<M> {
             || row.composer.slot != source.slot
             || row.composer.binding != source.binding
             || row.composer.restoration != source.restoration
+            || row.session_settings.agent_switch_pending
+            || self.local_agent_switch_pending()
             || self.composing.get()
             || self.other_composition.get()
             || !self.binding.with(|binding| binding.ready(&source))
@@ -1082,14 +1087,22 @@ impl<M: ComposerModel> Composer<M> {
             .remove_attachment(intent)
     }
 
+    fn local_agent_switch_pending(&self) -> bool {
+        self.settings_awaiting
+            .with(|pending| pending.is_some_and(|(_, switches_agent)| switches_agent))
+    }
+
     pub fn send_disabled(&self) -> bool {
         // A marked editor cannot send. Do not subscribe this control to native
         // snapshots, edit receipts or row publications until composition ends.
         self.composing.get()
             || self.awaiting_submission.with(Option::is_some)
-            || !self
-                .current
-                .with(|current| current.as_ref().is_some_and(|row| row.composer.sendable))
+            || self.local_agent_switch_pending()
+            || !self.current.with(|current| {
+                current.as_ref().is_some_and(|row| {
+                    row.composer.sendable && !row.session_settings.agent_switch_pending
+                })
+            })
             || self.handoff_pending()
     }
 

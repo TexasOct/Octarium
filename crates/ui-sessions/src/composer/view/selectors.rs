@@ -1,7 +1,5 @@
 //! Advertised Model/Thinking in the toolbar, Agent in the composer's reading
-//! footer; connection in the bounded shelf. Agent, Model and Thinking share one
-//! menu component; only the agent choice's submission and gate come from the
-//! app, through [`AgentActions`].
+//! footer. All three use the same retained settings submission path.
 use nsh_core::{AccessibilityRole, prelude::*};
 use octarium_api::{
     commands::SettingsIntent,
@@ -10,7 +8,7 @@ use octarium_api::{
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
-use super::{AgentActions, Translations, tr};
+use super::{Translations, tr};
 use crate::{
     composer::state::{Composer, ComposerModel},
     controller::{AgentTarget, SettingsInput, SettingsSlot, SettingsSubmission},
@@ -51,7 +49,6 @@ pub(super) fn session_controls<M: ComposerModel>(
 /// beside the app's jump-to-latest control, so neither covers a transcript row.
 pub(super) fn agent_selector<M: ComposerModel>(
     state: Composer<M>,
-    actions: AgentActions,
     copy: Translations,
 ) -> impl IntoElement {
     let rows = state.clone();
@@ -61,8 +58,8 @@ pub(super) fn agent_selector<M: ComposerModel>(
                 .get()
                 .and_then(|row| {
                     Some(MenuScope {
-                        target: row.agent.target.clone()?,
-                        control: row.agent.control.clone()?,
+                        target: row.session_settings.target.clone()?,
+                        control: row.session_settings.agent.clone()?,
                         slot: Slot::Agent,
                     })
                 })
@@ -70,15 +67,13 @@ pub(super) fn agent_selector<M: ComposerModel>(
                 .collect::<Vec<_>>()
         },
         |_| 0_u8,
-        move |scope, _| selector(state.clone(), actions.clone(), scope, copy),
+        move |scope, _| selector(state.clone(), scope, copy),
     )
 }
 
-/// Real advertised controls only. Agent creation lives in the reading footer,
-/// where its new-session explanation is not confused with changing the model.
+/// Model and thinking choices for the current session.
 pub(super) fn toolbar<M: ComposerModel>(
     state: Composer<M>,
-    actions: AgentActions,
     copy: Translations,
 ) -> impl IntoElement {
     // Wrap whole chips instead of truncating them when the composer is narrow.
@@ -89,7 +84,7 @@ pub(super) fn toolbar<M: ComposerModel>(
         .min_w(px(0.0))
         .flex_shrink(1.0)
         .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
-        .child(selector_rows(state, actions, false, copy))
+        .child(selector_rows(state, copy))
 }
 
 pub(super) fn settings_feedback<M: ComposerModel>(state: Composer<M>) -> Memo<String> {
@@ -127,12 +122,7 @@ pub(super) fn settings_feedback<M: ComposerModel>(state: Composer<M>) -> Memo<St
     })
 }
 
-fn selector_rows<M: ComposerModel>(
-    state: Composer<M>,
-    actions: AgentActions,
-    agent: bool,
-    copy: Translations,
-) -> impl IntoElement {
+fn selector_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
     let rows = state.clone();
     each(
         move || {
@@ -140,17 +130,7 @@ fn selector_rows<M: ComposerModel>(
                 .get()
                 .map(|row| {
                     let mut slots = Vec::new();
-                    if agent
-                        && let Some((target, control)) =
-                            row.agent.target.clone().zip(row.agent.control.clone())
-                    {
-                        slots.push(MenuScope {
-                            target,
-                            control,
-                            slot: Slot::Agent,
-                        });
-                    }
-                    if !agent && let Some(target) = row.session_settings.target.clone() {
+                    if let Some(target) = row.session_settings.target.clone() {
                         let loading = row
                             .session_settings
                             .model
@@ -181,7 +161,7 @@ fn selector_rows<M: ComposerModel>(
             Slot::Model => 1,
             Slot::Thinking => 2,
         },
-        move |scope, _| selector(state.clone(), actions.clone(), scope, copy),
+        move |scope, _| selector(state.clone(), scope, copy),
     )
 }
 
@@ -259,7 +239,6 @@ fn connection_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> 
 
 fn selector<M: ComposerModel>(
     state: Composer<M>,
-    actions: AgentActions,
     scope: ReadSignal<MenuScope>,
     copy: Translations,
 ) -> impl IntoElement {
@@ -267,42 +246,6 @@ fn selector<M: ComposerModel>(
     let picker_search = state.picker_search();
     let label_scope = scope;
     let items_state = state.clone();
-    let items_actions = actions;
-    let status_state = state.clone();
-    let status = computed(move || {
-        let scope = scope.get();
-        let status = status_state
-            .current()
-            .get()
-            .map(|row| match scope.slot {
-                Slot::Agent => row.agent.status.clone(),
-                _ => row.session_settings.status.clone(),
-            })
-            .unwrap_or_default();
-        if !status.is_empty() {
-            status
-        } else {
-            scope.control.error.unwrap_or_default()
-        }
-    });
-    super::observe_feedback(move || {
-        (
-            scope.get().target,
-            if scope.get().slot == Slot::Agent {
-                vec![(octarium_i18n::message::UiText::verbatim(status.get()), {
-                    use octarium_ui_theme::design::FeedbackLevel;
-                    let control = scope.get().control;
-                    if control.error.is_some() {
-                        FeedbackLevel::Error
-                    } else {
-                        FeedbackLevel::Info
-                    }
-                })]
-            } else {
-                Vec::new()
-            },
-        )
-    });
     view().min_w(px(0.0)).gap(px(space::XXS)).child(
         picker_menu(move || scope.get().slot == Slot::Thinking)
             .open(move || Some(open.get() && !scope.get().control.loading))
@@ -392,7 +335,6 @@ fn selector<M: ComposerModel>(
                     let captured = scope.get();
                     let source = items_state.permission_source();
                     let state = items_state.clone();
-                    let actions = items_actions.clone();
                     let search =
                         (captured.slot == Slot::Model).then(|| ModelSearch::new(picker_search));
                     let filter = (captured.slot == Slot::Model).then_some(picker_search);
@@ -456,7 +398,6 @@ fn selector<M: ComposerModel>(
                             }
                             let captured = captured.clone();
                             let state = state.clone();
-                            let actions = actions.clone();
                             let source = source.clone();
                             let row_search = row_search.clone();
                             section.child(each(
@@ -467,8 +408,6 @@ fn selector<M: ComposerModel>(
                                     let current = captured.clone();
                                     let disabled_state = state.clone();
                                     let press_state = state.clone();
-                                    let disabled_actions = actions.clone();
-                                    let press_actions = actions.clone();
                                     let disabled_choice = choice.clone();
                                     let selected = choice.selected;
                                     let label: SharedString = choice.label.clone().into();
@@ -497,17 +436,6 @@ fn selector<M: ComposerModel>(
                                                 .modern_type(typography::PICKER_OPTION)
                                                 .text_color(style::color(ColorRole::Text)),
                                         );
-                                    if current.slot == Slot::Agent {
-                                        content = content.child(
-                                            text(move || {
-                                                tr(copy, MessageId::SessionAgentNewSession, &[])
-                                            })
-                                            .min_w(px(0.0))
-                                            .truncate()
-                                            .modern_type(typography::PICKER_DETAIL)
-                                            .text_color(style::color(ColorRole::Muted)),
-                                        );
-                                    }
                                     if !thinking
                                         && let Some(description) = &choice.description
                                         && !description.trim().is_empty()
@@ -546,14 +474,15 @@ fn selector<M: ComposerModel>(
                                     let item = element_ref();
                                     if let Some(search) = &row_search {
                                         let state = disabled_state.clone();
-                                        let actions = disabled_actions.clone();
                                         let current = current.clone();
                                         let choice = disabled_choice.clone();
                                         let source = original_source.clone();
                                         search.register(order, item, move || {
                                             source.is_some()
                                                 && state.permission_source() == source
-                                                && !disabled(&state, &actions, &current, &choice)
+                                                && !state.session_settings_disabled(&submission(
+                                                    &current, &choice,
+                                                ))
                                         });
                                     }
                                     picker_row_ref(selected, item)
@@ -564,35 +493,20 @@ fn selector<M: ComposerModel>(
                                             original_source.is_none()
                                                 || disabled_state.permission_source()
                                                     != original_source
-                                                || disabled(
-                                                    &disabled_state,
-                                                    &disabled_actions,
-                                                    &current,
-                                                    &disabled_choice,
+                                                || disabled_state.session_settings_disabled(
+                                                    &submission(&current, &disabled_choice),
                                                 )
                                         })
                                         .on_select(move || {
                                             if press_source.is_none()
                                                 || press_state.permission_source() != press_source
-                                                || disabled(
-                                                    &press_state,
-                                                    &press_actions,
-                                                    &press_scope,
-                                                    &choice,
-                                                )
                                             {
                                                 return;
                                             }
-                                            match press_scope.slot {
-                                                Slot::Agent => {
-                                                    (press_actions.create)(choice.clone())
-                                                }
-                                                Slot::Model | Slot::Thinking => press_state
-                                                    .session_settings(submission(
-                                                        &press_scope,
-                                                        &choice,
-                                                    )),
-                                            }
+                                            press_state.session_settings(submission(
+                                                &press_scope,
+                                                &choice,
+                                            ));
                                         })
                                         .child(content)
                                 },
@@ -716,30 +630,13 @@ fn submission(scope: &MenuScope, choice: &SettingChoice) -> SettingsSubmission {
     SettingsSubmission {
         target: scope.target.clone(),
         input: SettingsInput::Choice {
-            slot: if scope.slot == Slot::Model {
-                SettingsSlot::Model
-            } else {
-                SettingsSlot::Thinking
+            slot: match scope.slot {
+                Slot::Agent => SettingsSlot::Agent,
+                Slot::Model => SettingsSlot::Model,
+                Slot::Thinking => SettingsSlot::Thinking,
             },
             choice: choice.clone(),
         },
         submission: 0,
-    }
-}
-fn disabled<M: ComposerModel>(
-    state: &Composer<M>,
-    actions: &AgentActions,
-    scope: &MenuScope,
-    choice: &SettingChoice,
-) -> bool {
-    match scope.slot {
-        Slot::Agent => {
-            state
-                .current()
-                .get()
-                .is_none_or(|row| row.agent.target.as_ref() != Some(&scope.target))
-                || (actions.disabled)(choice)
-        }
-        _ => state.session_settings_disabled(&submission(scope, choice)),
     }
 }

@@ -99,6 +99,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             &key,
             resource.is_some_and(|resource| resource.runtime_generation().is_some()),
         );
+        settings.controls.agent = self.draft_agent_control(&key, settings);
     }
 }
 

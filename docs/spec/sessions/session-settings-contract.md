@@ -66,7 +66,8 @@ neutral vocabulary/ports crate, not the access service. UI and Desktop never
 reinterpret native messages to select an implementation.
 
 `BackendStateV1.project_agents` stores a mutable new-session default keyed by
-canonical `ProjectId`. `session_agents` stores immutable ownership separately.
+canonical `ProjectId`. `session_agents` stores ownership separately; only a fresh,
+resident draft can change it before runtime use.
 Missing old bindings resolve through the explicitly injected legacy key, never
 through today's project default. Changing a default freezes legacy ownership
 before publishing the new value; unknown registered-agent keys are refused.
@@ -95,21 +96,21 @@ Backend persists membership and agent ownership before the UI adopts metadata,
 mounts the tab or delivers the first prompt. A rejected source adaptation cannot
 claim ownership. Existing sessions ignore replacement initial settings.
 
-Choosing another agent from an existing session submits one
-`CreateSessionWithProjectAgent { workspace, agent }` intent. Backend validates the
-candidate before one durable transaction changes the project default and creates
-fresh membership, immutable agent ownership and a membership epoch. It freezes
-legacy ownership in that same transaction. Ordinary `CreateSessionInitialized`
-does not change the project default. There is no preliminary `SetProjectAgent`
-write, split fallback or compensating rollback after uncertain commit.
+The composer Agent selector submits `SettingsIntent::SwitchDraftAgent` with the
+observed opening incarnation and membership epoch. A successful switch keeps the
+same session key, tab, editor draft and attachments, changes the tab's Agent
+identity, and reloads model and thinking controls from the new Agent. It does
+not launch a runtime, create membership or change the project default. Stale
+catalog results cannot replace the new selection.
 
-Only the original successful `SessionCreated` result permits a distinct session
-in the source Dock group. This path never rebinds, restarts, closes, or clears the
-source session/history/draft, and creation itself does not start the new runtime.
-Failure or uncertain completion opens no new tab. Publication rechecks the exact
-source entity, open/unprepared state, mounted registration, group, workspace owner
-and navigation serial. Creation-page admission has its own cancellation token;
-late results after navigation cannot resurrect an abandoned draft page.
+The service withdraws this control when it admits the first prompt or an
+operation that starts the runtime (including Connect or live command discovery).
+Restored and historical sessions never advertise this control. A stale click
+cannot change ownership after startup or change a native binding.
+
+Explicit `CreateSessionWithProjectAgent { workspace, agent }` remains a separate
+transaction that selects the project default and creates fresh membership.
+Ordinary `CreateSessionInitialized` does not change the default.
 
 Discovery aggregates each adapter's own catalog/root (or the explicit captured
 storage override), skips sessions already owned by another workspace, and

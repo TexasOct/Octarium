@@ -286,7 +286,7 @@ fn retention_waits_for_scalar_watermarks_and_actual_native_adoption() {
         let c = make_composer();
         c.awaiting_submission.set(Some((key(), 3)));
         c.awaiting_stop.set(Some(5));
-        c.settings_awaiting.set(Some(7));
+        c.settings_awaiting.set(Some((7, false)));
         assert!(c.retention_pending());
         c.observe_watermarks(Watermarks {
             send: 2,
@@ -444,10 +444,6 @@ fn LayoutFixture() -> impl IntoElement {
         .justify_end()
         .child(super::super::view::panel(
             c,
-            super::super::view::AgentActions {
-                disabled: Rc::new(|_| true),
-                create: Rc::new(|_| {}),
-            },
             view().test_id("jump-action").child(
                 nsh_base::button()
                     .w(px(90.0))

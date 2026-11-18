@@ -69,6 +69,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Default::default(),
             true,
             AgentAdmission::Bind,
+            false,
         )
     }
 
@@ -79,6 +80,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         initial: octarium_api::commands::SessionInitialState,
         use_discovered: bool,
         admission: AgentAdmission,
+        draft_agent_editable: bool,
     ) -> Result<bool, BackendError> {
         if summary.name.is_none() {
             summary.name = initial.name;
@@ -267,7 +269,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .remove(&key.session);
         self.state.interaction.editor_text.invalidate(&key.session);
         self.state.services.catalog.merge_discovered([summary]);
-        self.register_opening(key);
+        self.register_opening(key, draft_agent_editable);
         self.publish_session(&key.session)?;
         Ok(true)
     }
@@ -358,7 +360,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.validate_session(&key)?;
         self.ensure_opening_workspace(&key.workspace)?;
         let summary = self.dormant_summary(&key)?;
-        self.retain_session_initialized(&key, summary, initial, false, admission)?;
+        self.retain_session_initialized(&key, summary, initial, false, admission, true)?;
         self.publish_registry()?;
         if matches!(admission, AgentAdmission::BindAndSelectProject) {
             for id in self.state.sessions.ids().cloned().collect::<Vec<_>>() {
@@ -479,6 +481,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             initial,
             use_discovered,
             AgentAdmission::Bind,
+            false,
         )?;
         Ok(CommandResult::SessionOpened(key))
     }

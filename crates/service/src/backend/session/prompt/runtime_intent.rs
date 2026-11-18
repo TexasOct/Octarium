@@ -205,6 +205,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             );
             return;
         }
+        self.lock_draft_agent(&key);
         let opening = self.prompt_opening_guard(&key.session);
         self.state
             .sessions

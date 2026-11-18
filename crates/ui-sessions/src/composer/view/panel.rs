@@ -3,7 +3,6 @@ use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
 
-use super::AgentActions;
 use crate::composer::{
     macos,
     protocol::{CompletionEvent, EditorEvent, EditorMeasure},
@@ -11,12 +10,9 @@ use crate::composer::{
 };
 
 /// The composer: its floating reading controls, bounded shelf, slash menu and
-/// the retained native editor with Stop/Send. `agent` is the app's half of the
-/// agent selector; `reading_action` is the app's jump-to-latest control for the
-/// stream above.
+/// the retained native editor with Stop/Send and the stream’s jump-to-latest action.
 pub fn panel<M: ComposerModel, R: IntoElement>(
     state: Composer<M>,
-    agent: AgentActions,
     reading_action: R,
     available_height: Signal<f32>,
     short: Memo<bool>,
@@ -36,12 +32,11 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
         });
     }
     let controls = super::controls::controls(state.clone(), available_height, short, copy);
-    let settings = super::selectors::toolbar(state.clone(), agent.clone(), copy);
+    let settings = super::selectors::toolbar(state.clone(), copy);
     // Independent content-sized hit regions: Agent stays left; Jump stays on
     // the shared reading/surface right edge. No transparent full-width overlay.
-    let reading_controls =
-        floating_chip(super::selectors::agent_selector(state.clone(), agent, copy))
-            .left(px(dimension::READING_INSET_X));
+    let reading_controls = floating_chip(super::selectors::agent_selector(state.clone(), copy))
+        .left(px(dimension::READING_INSET_X));
     let reading_action = floating_chip(reading_action)
         .right(px(dimension::READING_INSET_X))
         .test_id("session-jump-latest-anchor");

@@ -37,6 +37,7 @@ use crate::{
 
 mod admission;
 mod close;
+mod draft_agent;
 mod interaction;
 mod permissions;
 mod projection;

@@ -10,6 +10,7 @@ use super::picker::AgentTarget;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSlot {
+    Agent,
     Model,
     Thinking,
 }
@@ -22,6 +23,13 @@ pub enum SettingsInput {
     Connect(SettingConnection),
 }
 impl SettingsInput {
+    pub(crate) fn switches_agent(&self) -> bool {
+        matches!(
+            self.action(),
+            SettingAction::Settings(SettingsIntent::SwitchDraftAgent { .. })
+        )
+    }
+
     fn action(&self) -> &SettingAction {
         match self {
             Self::Choice { choice, .. } => &choice.action,
@@ -38,15 +46,18 @@ pub struct SettingsSubmission {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SettingsView {
     pub target: Option<AgentTarget>,
+    pub agent: Option<SettingControl>,
     pub model: Option<SettingControl>,
     pub thinking: Option<SettingControl>,
     pub connect: Option<SettingConnection>,
     pub enabled: bool,
+    pub agent_switch_pending: bool,
     pub status: String,
 }
 impl SettingsView {
     pub fn control(&self, slot: SettingsSlot) -> Option<&SettingControl> {
         match slot {
+            SettingsSlot::Agent => self.agent.as_ref(),
             SettingsSlot::Model => self.model.as_ref(),
             SettingsSlot::Thinking => self.thinking.as_ref(),
         }
@@ -82,6 +93,11 @@ impl SettingsView {
 }
 fn legal(slot: SettingsSlot, action: &SettingAction, target: &AgentTarget) -> bool {
     match action {
+        SettingAction::Settings(SettingsIntent::SwitchDraftAgent { incarnation, .. }) => {
+            slot == SettingsSlot::Agent
+                && target.incarnation == *incarnation
+                && target.generation.is_none()
+        }
         SettingAction::Settings(SettingsIntent::Model(_)) => slot == SettingsSlot::Model,
         SettingAction::Settings(SettingsIntent::Thinking(_)) => slot == SettingsSlot::Thinking,
         SettingAction::Settings(SettingsIntent::Fenced { change, .. }) => matches!(
@@ -98,6 +114,8 @@ struct Original {
     handle: RequestHandle<CommandResult>,
     terminal: bool,
     applied: bool,
+    switch_epoch: Option<u64>,
+    switch_refused: bool,
     status: String,
 }
 #[derive(Default)]
@@ -115,16 +133,38 @@ impl SessionSettings {
         let target = service.zip(project).and_then(|(service, project)| {
             AgentTarget::capture(service, snapshot, connection, project)
         });
-        let original = self
-            .originals
-            .iter()
-            .rev()
-            .find(|original| original.intent.target.session == snapshot.key);
+        let original = self.originals.iter().rev().find(|original| {
+            target.as_ref().is_some_and(|target| {
+                let source = &original.intent.target;
+                source.session == target.session
+                    && source.service == target.service
+                    && source.incarnation == target.incarnation
+                    && source.connection == target.connection
+            })
+        });
+        // A completion may arrive before the snapshot carrying the new owner.
+        let agent_switch_pending = original.is_some_and(|original| {
+            if !original.intent.input.switches_agent() || original.switch_refused {
+                return false;
+            }
+            original.switch_epoch.is_none_or(|epoch| {
+                snapshot.settings.controls.agent.as_ref().is_some_and(|control| {
+                    !control.choices.iter().any(|choice| matches!(
+                        choice.action,
+                        SettingAction::Settings(SettingsIntent::SwitchDraftAgent { membership_epoch, .. })
+                            if membership_epoch >= epoch
+                    ))
+                })
+            })
+        });
         SettingsView {
             enabled: target.is_some()
                 && !snapshot.transition_prepared
-                && original.is_none_or(|original| original.applied),
+                && !agent_switch_pending
+                && original.is_none_or(|original| original.applied || original.switch_refused),
+            agent_switch_pending,
             target,
+            agent: snapshot.settings.controls.agent.clone(),
             model: snapshot.settings.controls.model.clone(),
             thinking: snapshot.settings.controls.thinking.clone(),
             connect: snapshot.settings.controls.connect.clone(),
@@ -147,6 +187,11 @@ impl SessionSettings {
             connection,
             Some(project),
         );
+        self.originals.retain(|original| {
+            original.intent.target.session != snapshot.key
+                || !(original.applied || original.switch_refused)
+                || view.agent_switch_pending
+        });
         if self.originals.len() >= 64
             || view.target.as_ref() != Some(&intent.target)
             || !view.advertised(&intent.input)
@@ -172,6 +217,8 @@ impl SessionSettings {
             handle,
             terminal: false,
             applied: false,
+            switch_epoch: None,
+            switch_refused: false,
             // The advertised rows already carry the pending state; the composer
             // does not narrate its own request in a status line.
             status: String::new(),
@@ -214,6 +261,25 @@ impl SessionSettings {
                 || (correlated
                     && matches!(original.intent.input.action(), SettingAction::Settings(_))
                     && matches!(&result, Ok(CommandResult::Applied { .. })));
+            if correlated && original.intent.input.switches_agent() {
+                match &result {
+                    Ok(CommandResult::Applied { revision }) => {
+                        original.switch_epoch = Some(*revision)
+                    }
+                    Err(error)
+                        if matches!(
+                            error.code,
+                            ErrorCode::Rejected
+                                | ErrorCode::Unsupported
+                                | ErrorCode::Conflict
+                                | ErrorCode::NotOpen
+                        ) =>
+                    {
+                        original.switch_refused = true
+                    }
+                    _ => {}
+                }
+            }
             original.status = match result {
                 // A successful application is not narrated: the observed values are
                 // the receipt, and the composer never repeats a request it settled.

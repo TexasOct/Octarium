@@ -2,13 +2,8 @@
 //! (Agent/connection and permission choices), Model/Thinking in the toolbar,
 //! queue receipts, the existing-attachment tray and slash-completion menu.
 //!
-//! Views read and act only through [`super::state::Composer`]. The app keeps page, selection
-//! and created-session navigation: it injects the agent selector's behaviour
-//! as [`AgentActions`], while the selector shares the same menu component as
-//! Model/Thinking.
+//! Agent, Model and Thinking use the same retained session settings controls.
 use std::rc::Rc;
-
-use octarium_api::snapshots::SettingChoice;
 
 mod attachments;
 mod completion;
@@ -93,14 +88,4 @@ fn tr(
     args: &[(&'static str, octarium_i18n::message::UiValue)],
 ) -> String {
     copy.with(|i18n| i18n.borrow_mut().tr(id, args))
-}
-
-/// The app-owned half of the agent selector. Creating an agent session
-/// starts app navigation to the created session, so it is not composer state.
-#[derive(Clone)]
-pub struct AgentActions {
-    /// Whether this exact advertised choice may be submitted now.
-    pub disabled: Rc<dyn Fn(&SettingChoice) -> bool>,
-    /// Submit the atomic create-session intent for this exact choice.
-    pub create: Rc<dyn Fn(SettingChoice)>,
 }

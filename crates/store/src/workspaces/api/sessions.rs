@@ -232,6 +232,37 @@ impl WorkspaceRegistryAdapter {
         Ok((agent.to_owned(), epoch))
     }
 
+    /// Called by the owning session service before a fresh resident can launch.
+    /// The membership fence prevents an old selection from changing newer ownership.
+    pub fn switch_draft_session_agent(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+        expected_epoch: u64,
+        agent: &str,
+    ) -> Result<u64, BackendError> {
+        let mut epoch = 0;
+        self.mutate(|state| {
+            state.mutate(|candidate| {
+                if candidate.session_owner(id) != Some(workspace)
+                    || candidate.session_epochs.get(id) != Some(&expected_epoch)
+                    || candidate.session_bindings.contains_key(id)
+                {
+                    return Err(BackendStateError::ConflictingSessionBinding);
+                }
+                candidate
+                    .session_agents
+                    .insert(id.clone(), agent.to_owned());
+                Ok(())
+            })?;
+            epoch = state.session_epochs[id];
+            Ok(CommandResult::Applied {
+                revision: state.revision,
+            })
+        })?;
+        Ok(epoch)
+    }
+
     pub fn find_native_binding(
         &self,
         agent: &octarium_agent_protocol::AgentKey,
@@ -246,6 +277,37 @@ impl WorkspaceRegistryAdapter {
             .find(|binding| binding.agent == *agent && binding.native.session_id == *native)
             .cloned()
     }
+    /// Capture one confirmed history source and its membership epoch under the
+    /// same in-memory registry guard. Contention is not evidence of removal.
+    pub fn try_history_binding(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+    ) -> Result<Option<(u64, crate::persistence::SessionBinding)>, BackendError> {
+        let guard = self.state.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => {
+                BackendError::new(ErrorCode::Busy, "registry ownership is contended")
+            }
+            std::sync::TryLockError::Poisoned(_) => {
+                BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
+            }
+        })?;
+        let state = &guard.state;
+        // Admitted bindings already enforce membership, owner and workspace
+        // consistency. Also require a nonzero epoch to fence remove/re-add.
+        Ok(state.session_bindings.get(id).and_then(|binding| {
+            if &binding.workspace_id != workspace || !state.workspaces.contains_key(workspace) {
+                return None;
+            }
+            let epoch = state
+                .session_epochs
+                .get(id)
+                .copied()
+                .filter(|epoch| *epoch != 0)?;
+            Some((epoch, binding.clone()))
+        }))
+    }
+
     pub fn session_binding(&self, id: &SessionId) -> Option<crate::persistence::SessionBinding> {
         self.state
             .lock()

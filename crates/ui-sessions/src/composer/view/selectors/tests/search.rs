@@ -219,14 +219,7 @@ fn SearchFixture() -> impl IntoElement {
                 action();
             }
         })
-        .child(toolbar(
-            composer,
-            AgentActions {
-                disabled: Rc::new(|_| false),
-                create: Rc::new(|_| {}),
-            },
-            copy,
-        ))
+        .child(toolbar(composer, copy))
         .child(
             text(move || format!("query:{}", query.get()))
                 .label("test query")

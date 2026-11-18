@@ -14,7 +14,7 @@ use super::super::floating_chip;
 use crate::{
     composer::{
         state::{Composer, ComposerModel},
-        view::{AgentActions, selectors},
+        view::selectors,
     },
     controller::AgentTarget,
     row::{RowRecord, SessionRow},
@@ -71,7 +71,7 @@ fn AgentChipFixture() -> impl IntoElement {
         title: "session".into(),
         state: RuntimeState::Dormant,
         revision: 1,
-        generation: Some(1),
+        generation: None,
         incarnation: Some(1),
         transcript: Default::default(),
         composer: Default::default(),
@@ -86,16 +86,17 @@ fn AgentChipFixture() -> impl IntoElement {
         permission_timeout: None,
         history_error: None,
     });
-    row.agent.target = Some(AgentTarget {
+    row.session_settings.target = Some(AgentTarget {
         service: service.clone(),
         session: key.clone(),
         incarnation: 1,
-        generation: Some(1),
+        generation: None,
         revision: 1,
         connection: 1,
         project: ProjectId::from_persisted_path(std::path::Path::new("/agent-chip")).unwrap(),
     });
-    row.agent.control = Some(SettingControl::new("Pi", true, vec![]));
+    row.session_settings.agent = Some(SettingControl::new("Pi", true, vec![]));
+    row.session_settings.enabled = true;
     let composer = Composer::new(
         signal(Model { service, row }),
         signal(Some(key)),
@@ -110,15 +111,7 @@ fn AgentChipFixture() -> impl IntoElement {
     .read_only();
     view().w(px(300.0)).h(px(150.0)).pt(px(70.0)).child(
         view().relative().child(
-            floating_chip(selectors::agent_selector(
-                composer,
-                AgentActions {
-                    disabled: Rc::new(|_| false),
-                    create: Rc::new(|_| {}),
-                },
-                copy,
-            ))
-            .label("agent chip anchor"),
+            floating_chip(selectors::agent_selector(composer, copy)).label("agent chip anchor"),
         ),
     )
 }

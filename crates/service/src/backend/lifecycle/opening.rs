@@ -39,7 +39,9 @@ pub(in crate::backend) struct OpeningState {
 }
 
 pub(in crate::backend) struct RetainedOpening {
-    incarnation: u64,
+    pub(in crate::backend) incarnation: u64,
+    /// Set only on explicit creation and consumed by the first runtime intent.
+    pub(in crate::backend) draft_agent_editable: bool,
     catalog: u64,
     catalog_context: u64,
     pub(in crate::backend) source_revision: u64,

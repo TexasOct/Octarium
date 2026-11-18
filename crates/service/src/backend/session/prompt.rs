@@ -277,6 +277,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.finish_prompt_observer(completion, Err(error));
             return;
         }
+        self.lock_draft_agent(&key);
         // The display label belongs to this exact unsent slot; a superseded
         // predecessor withdraws its own label before the replacement is noted.
         let command = crate::sessions::resource::command_name(&text).map(str::to_owned);

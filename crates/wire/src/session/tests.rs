@@ -85,6 +85,22 @@ fn settings_fenced_roundtrips_lease_and_change() {
     assert_eq!(restored, intent);
 }
 
+#[test]
+fn settings_draft_agent_preserves_owner_fence() {
+    let intent = api::commands::SettingsIntent::SwitchDraftAgent {
+        incarnation: 3,
+        membership_epoch: 9,
+        agent: "codex".into(),
+    };
+    let wire = WireSettingsIntent::try_from(&intent).unwrap();
+    let bytes = serde_json::to_vec(&wire).unwrap();
+    let decoded = serde_json::from_slice::<WireSettingsIntent>(&bytes).unwrap();
+    assert_eq!(
+        api::commands::SettingsIntent::try_from(decoded).unwrap(),
+        intent
+    );
+}
+
 fn test_lease() -> api::identity::RuntimeLease {
     api::identity::RuntimeLease {
         service: api::ServiceId {

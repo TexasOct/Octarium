@@ -28,6 +28,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) -> Result<CommandResult, BackendError> {
         self.validate_session(&session)?;
         let intent = match intent {
+            SettingsIntent::SwitchDraftAgent {
+                incarnation,
+                membership_epoch,
+                agent,
+            } => {
+                return self.switch_draft_agent(&session, incarnation, membership_epoch, &agent);
+            }
             SettingsIntent::Fenced { fence, change } => {
                 if fence.lease.session != session {
                     return Err(BackendError::new(
@@ -211,7 +218,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         match intent {
-            SettingsIntent::Fenced { .. } => unreachable!("fence normalized before admission"),
+            SettingsIntent::Fenced { .. } | SettingsIntent::SwitchDraftAgent { .. } => {
+                unreachable!("settings intent normalized before admission")
+            }
             SettingsIntent::Refresh | SettingsIntent::Retry => {
                 self.state
                     .services
@@ -506,6 +515,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .validate_intent(&session.session, &command)
             .map_err(|error| feedback_error(session, error.into()))?;
+        self.lock_draft_agent(session);
         let readiness = self
             .state
             .services
