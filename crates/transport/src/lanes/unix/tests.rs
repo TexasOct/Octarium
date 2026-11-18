@@ -1,5 +1,5 @@
 use std::{
-    io::Write,
+    io::{Read, Write},
     net::Shutdown,
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::PathBuf,
@@ -270,4 +270,40 @@ fn a_read_timeout_does_not_consume_a_partial_frame() {
         ),
         "the partial header must still be there: {truncated:?}"
     );
+}
+
+#[test]
+fn nonblocking_send_reports_backpressure_without_a_timeout_error() {
+    let (_peer, mut lane) = saturated_lane(std::time::Duration::from_millis(50));
+    let frame = [0_u8; 64 << 10];
+    let started = std::time::Instant::now();
+    assert!(matches!(
+        lane.writer.send_from(&frame, 0),
+        Err(crate::TransportError::Backpressure)
+    ));
+    assert!(started.elapsed() < std::time::Duration::from_millis(500));
+    lane.cancel.shutdown().unwrap();
+}
+
+#[test]
+fn send_frame_resumes_a_partially_written_frame() {
+    let (mut peer, stream) = UnixStream::pair().unwrap();
+    let mut lane = UnixTransport::from_stream(stream)
+        .into_lane(std::time::Duration::from_secs(1))
+        .unwrap();
+    let frame = vec![7_u8; 256 << 10];
+    let expected = frame.clone();
+    let reader = std::thread::spawn(move || {
+        let mut received = vec![0_u8; expected.len()];
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(received, expected);
+    });
+    crate::send_frame(
+        lane.writer.as_mut(),
+        &frame,
+        std::time::Duration::from_millis(5),
+    )
+    .expect("the complete frame");
+    reader.join().unwrap();
+    let _ = lane.cancel.shutdown();
 }

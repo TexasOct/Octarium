@@ -48,8 +48,11 @@ network stack. The local endpoint profile, socket path and token are owned by
 - One frame per call. A transport never splits a header from its payload, so the
   caller's buffer equals the frame the peer encoded.
 - In-memory `send` reports `Backpressure`; Unix `send` performs blocking write/flush.
-  Production business/output writers set a two-second write timeout and run off
-  the UI/parser threads. Default trait timeout/shutdown hooks do not guarantee
+  Production business/output writers use `send_frame`: it asks `send_from` for
+  nonblocking progress, waits on `wait_writable` for `Backpressure`, and resumes at
+  the exact byte offset. A temporary full socket buffer is not a terminal IO error.
+  Linux/macOS Unix lanes implement `MSG_DONTWAIT` + `poll(POLLOUT)`; cancellation
+  through `shutdown` wakes the wait. Default trait hooks do not guarantee
   cancellation: each new adapter must implement its actual I/O guarantees.
 - `receive` blocks: the caller owns the thread it waits on. Callers run these
   paths off the UI thread and report progress through their own channels.
@@ -77,7 +80,7 @@ network stack. The local endpoint profile, socket path and token are owned by
 | Entry | What to inspect |
 | --- | --- |
 | [memory tests](src/lanes/memory/tests.rs) | Both directions, bounded backpressure, cancellation of blocked reads, last-peer drain vs handle drop, capacity requirement |
-| [unix tests](src/lanes/unix/tests.rs) | Paired-lane round trip, `0600` socket, stale vs live socket, close vs truncation, partial input survives splitting, actual write timeout and cancellation waking both blocked directions |
+| [unix tests](src/lanes/unix/tests.rs) | Paired-lane round trip, `0600` socket, stale vs live socket, close vs truncation, partial input survives splitting, actual write timeout and cancellation waking both blocked directions, nonblocking backpressure without a timeout error, and offset-resumed partial frames |
 | [output tests](src/output/tests.rs) | Real Unix Bind/Ready/credit exchange through the shared lane; failed Bind cancels independently and preserves the original error |
 | [session tests](src/session/tests.rs) | Symmetric negotiated session, client-side version/limit refusal, server refusal delivery, hello-first ordering, oversized header refusal before payload |
 

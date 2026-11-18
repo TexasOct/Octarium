@@ -22,7 +22,7 @@ use octarium_protocol::{
 };
 use octarium_sync::PoisonExt;
 use octarium_transport::{
-    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError, connect_with,
+    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError, connect_with, send_frame,
 };
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
@@ -712,7 +712,8 @@ impl RemoteClient {
                 if let Some(reason) = self.closed_reason() {
                     return Err(RemoteError::Closed(reason));
                 }
-                writer.send(&frame).map_err(RemoteError::Transport)
+                send_frame(writer.as_mut(), &frame, Duration::from_millis(5))
+                    .map_err(RemoteError::Transport)
             })();
             match sent {
                 Err(RemoteError::Transport(error)) => {

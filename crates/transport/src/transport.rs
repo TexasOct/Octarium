@@ -44,10 +44,42 @@ impl From<std::io::Error> for TransportError {
     }
 }
 
+/// Write `frame` completely, waiting for writable progress instead of treating
+/// temporary backpressure as a terminal IO error.
+///
+/// A frame may be partially written by a transport that reports progress. The
+/// helper resumes at the returned offset, so callers never retry a whole frame
+/// after bytes have already reached the peer.
+pub fn send_frame(
+    transport: &mut dyn Transport,
+    frame: &[u8],
+    wait: Duration,
+) -> Result<(), TransportError> {
+    let mut offset = 0;
+    while offset < frame.len() {
+        match transport.send_from(frame, offset) {
+            Ok(0) => return Err(TransportError::Closed),
+            Ok(written) => offset += written.min(frame.len() - offset),
+            Err(TransportError::Backpressure) => match transport.wait_writable(wait) {
+                Ok(()) | Err(TransportError::Timeout) => {}
+                Err(error) => return Err(error),
+            },
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 // Borrowing a lane keeps cancellation ownership with the caller during setup.
 impl<T: Transport + ?Sized> Transport for &mut T {
     fn send(&mut self, frame: &[u8]) -> Result<(), TransportError> {
         (**self).send(frame)
+    }
+    fn send_from(&mut self, frame: &[u8], offset: usize) -> Result<usize, TransportError> {
+        (**self).send_from(frame, offset)
+    }
+    fn wait_writable(&mut self, timeout: Duration) -> Result<(), TransportError> {
+        (**self).wait_writable(timeout)
     }
     fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
         (**self).receive()
@@ -70,6 +102,29 @@ impl<T: Transport + ?Sized> Transport for &mut T {
 pub trait Transport: Send {
     /// Send one complete frame.
     fn send(&mut self, frame: &[u8]) -> Result<(), TransportError>;
+
+    /// Write as much of `frame[offset..]` as the native lane accepts without
+    /// blocking, returning the number of bytes written.
+    ///
+    /// [`TransportError::Backpressure`] means no byte was accepted. Implementations
+    /// that can write a frame partially must override this; the default only
+    /// supports the first attempt.
+    fn send_from(&mut self, frame: &[u8], offset: usize) -> Result<usize, TransportError> {
+        if offset != 0 {
+            return Err(TransportError::Backpressure);
+        }
+        self.send(frame)?;
+        Ok(frame.len())
+    }
+
+    /// Wait until the lane can accept more bytes or `timeout` elapses.
+    ///
+    /// `Timeout` means the caller should retry. A closed lane returns
+    /// [`TransportError::Closed`] rather than waiting for the full deadline.
+    fn wait_writable(&mut self, timeout: Duration) -> Result<(), TransportError> {
+        std::thread::sleep(timeout);
+        Ok(())
+    }
 
     /// Receive one complete frame, blocking until one arrives or the lane closes.
     fn receive(&mut self) -> Result<Vec<u8>, TransportError>;

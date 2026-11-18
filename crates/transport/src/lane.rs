@@ -19,6 +19,14 @@ impl Transport for FrameLane {
         self.writer.send(frame)
     }
 
+    fn send_from(&mut self, frame: &[u8], offset: usize) -> Result<usize, TransportError> {
+        self.writer.send_from(frame, offset)
+    }
+
+    fn wait_writable(&mut self, timeout: Duration) -> Result<(), TransportError> {
+        self.writer.wait_writable(timeout)
+    }
+
     fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
         self.reader.receive()
     }

@@ -22,7 +22,7 @@ use octarium_protocol::{
     encode, encode_payload, serialize, split_borrowed,
 };
 use octarium_sync::PoisonExt;
-use octarium_transport::{Transport, TransportError};
+use octarium_transport::{Transport, TransportError, send_frame};
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
     lifecycle::WireSubscriptionEvent,
@@ -461,7 +461,7 @@ pub(super) fn writer_loop(
         if closed.load(Ordering::Acquire) {
             return;
         }
-        if let Err(error) = lane.send(&frame) {
+        if let Err(error) = send_frame(lane.as_mut(), &frame, WRITER_POLL) {
             // First terminal transition owns the durable reason. Accepted work
             // continues; an undelivered outcome is unknown to this peer.
             close_lane(

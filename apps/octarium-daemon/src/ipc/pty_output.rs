@@ -10,7 +10,7 @@ use anyhow::{Result, anyhow};
 use octarium_api::events::SubscriptionPoll;
 use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputErrorCode, OutputMessage};
 use octarium_sync::PoisonExt;
-use octarium_transport::{FrameLane, Transport};
+use octarium_transport::{FrameLane, Transport, send_frame};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputMetadata, WirePtyStatus},
@@ -359,10 +359,9 @@ fn pump(
     }
 }
 fn send(lane: &mut dyn Transport, message: OutputMessage) -> Result<()> {
-    lane.send(
-        &message
-            .encode()
-            .map_err(|_| anyhow!("invalid PTY output message"))?,
-    )?;
+    let frame = message
+        .encode()
+        .map_err(|_| anyhow!("invalid PTY output message"))?;
+    send_frame(lane, &frame, Duration::from_millis(5))?;
     Ok(())
 }

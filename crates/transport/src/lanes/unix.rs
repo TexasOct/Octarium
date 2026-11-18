@@ -72,6 +72,71 @@ impl Transport for UnixTransport {
         Ok(())
     }
 
+    fn send_from(&mut self, frame: &[u8], offset: usize) -> Result<usize, TransportError> {
+        if offset > frame.len() {
+            return Err(TransportError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "write offset beyond the frame",
+            )));
+        }
+        if offset == frame.len() {
+            return Ok(0);
+        }
+        loop {
+            // SAFETY: the descriptor is owned by `self.stream`; the pointer and
+            // length describe the still-unwritten suffix of `frame`.
+            let written = unsafe {
+                libc::send(
+                    self.stream.as_raw_fd(),
+                    frame[offset..].as_ptr().cast(),
+                    frame.len() - offset,
+                    libc::MSG_DONTWAIT,
+                )
+            };
+            if written > 0 {
+                return Ok(written as usize);
+            }
+            if written == 0 {
+                return Err(TransportError::Closed);
+            }
+            let error = io::Error::last_os_error();
+            match error.kind() {
+                io::ErrorKind::Interrupted => continue,
+                io::ErrorKind::WouldBlock => return Err(TransportError::Backpressure),
+                io::ErrorKind::BrokenPipe
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::NotConnected => return Err(TransportError::Closed),
+                _ => return Err(TransportError::Io(error)),
+            }
+        }
+    }
+
+    fn wait_writable(&mut self, timeout: Duration) -> Result<(), TransportError> {
+        let milliseconds = timeout.as_millis().min(i32::MAX as u128) as i32;
+        let mut descriptor = libc::pollfd {
+            fd: self.stream.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd and a bounded millisecond value.
+        let ready = unsafe { libc::poll(&mut descriptor, 1, milliseconds) };
+        if ready == 0 {
+            return Err(TransportError::Timeout);
+        }
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                return Ok(());
+            }
+            return Err(TransportError::Io(error));
+        }
+        if descriptor.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            return Err(TransportError::Closed);
+        }
+        Ok(())
+    }
+
     fn shutdown(&mut self) -> Result<(), TransportError> {
         self.stream.shutdown(Shutdown::Both)?;
         Ok(())

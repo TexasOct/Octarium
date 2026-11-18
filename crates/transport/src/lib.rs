@@ -29,4 +29,4 @@ pub use output::{OutputConnector, OutputLane, OutputSignal, UnixOutputConnector}
 pub use session::{
     HandshakeError, Session, accept, accept_first_frame, accept_with, connect, connect_with,
 };
-pub use transport::{Transport, TransportError};
+pub use transport::{Transport, TransportError, send_frame};
