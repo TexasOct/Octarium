@@ -1,4 +1,4 @@
-//! The production `Backend` that speaks to a daemon over a local socket.
+//! The production `Backend` that speaks to a daemon over an injected connection.
 //!
 //! The adapter never stores or executes locally: commands and queries are
 //! encoded into the wire catalog, sent as correlated operations and answered
@@ -34,9 +34,7 @@ use octarium_domain::{
     },
     workspace::WorkspaceId,
 };
-use octarium_protocol::{ClientIdentity, Hello};
 use octarium_sync::PoisonExt;
-use octarium_transport::{Transport, connect_unix};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
@@ -50,11 +48,16 @@ use octarium_wire::{
     },
 };
 
-use super::remote::{
-    Invalidation, InvalidationReason, RemoteClient, RemoteError, RemoteSubscription,
-    SubscriptionFrame, hello_for_socket,
+use super::{
+    connect::BusinessConnector,
+    remote::{
+        Invalidation, InvalidationReason, RemoteClient, RemoteError, RemoteSubscription,
+        SubscriptionFrame,
+    },
 };
 
+mod history;
+pub use history::{HistoryDemand, HistoryLoad, HistoryStatus};
 mod permissions;
 mod queries;
 mod recovery;
@@ -65,10 +68,8 @@ pub struct RemoteWorkspace {
     key: WorkspaceKey,
     backend: Arc<RemoteBackend>,
     root: PathBuf,
-    endpoint: Option<PathBuf>,
-    identity: ClientIdentity,
+    connector: Arc<dyn BusinessConnector>,
     retired: bool,
-    lanes: Option<super::dial::connector::LaneFactory>,
 }
 
 impl RemoteWorkspace {
@@ -110,55 +111,47 @@ impl RemoteWorkspace {
         self.pty_opener().open(size)
     }
 
-    /// Connect to a daemon socket, resolve `root` and acquire its workspace.
-    pub fn open(
-        socket: impl AsRef<Path>,
+    /// Resolve a root and acquire its workspace through captured connection authority.
+    pub fn open_with_connector(
+        connector: Arc<dyn BusinessConnector>,
         root: impl AsRef<Path>,
-        identity: ClientIdentity,
     ) -> Result<Self, RemoteError> {
-        let socket = socket.as_ref();
-        let transport = connect_unix(socket).map_err(|error| {
-            RemoteError::Transport(octarium_transport::TransportError::Io(error))
-        })?;
-        let hello = hello_for_socket(socket, identity.name.as_str(), identity.version.as_str())?;
-        Self::connect(transport, hello, root, Some(socket.to_path_buf()))
+        let connection = connector.connect()?;
+        let backend_id = connection.bootstrap.service.backend.to_api()?;
+        let definition = connection.client.resolve_workspace(root.as_ref())?;
+        let root = definition.project.to_path_buf();
+        let key = WorkspaceKey {
+            backend: backend_id,
+            workspace: WorkspaceId::parse(definition.id.clone()).map_err(|error| {
+                RemoteError::Unsupported(format!(
+                    "the daemon returned an invalid workspace id: {error}"
+                ))
+            })?,
+        };
+        Self::acquire(
+            connection.client,
+            connection.bootstrap,
+            key,
+            root,
+            connector,
+        )
     }
 
     /// Acquire an exact registered workspace, not the first workspace sharing
     /// its project root. Workspace identity is authoritative on the daemon.
-    pub fn open_key(
-        socket: impl AsRef<Path>,
+    pub fn open_key_with_connector(
+        connector: Arc<dyn BusinessConnector>,
         key: WorkspaceKey,
-        identity: ClientIdentity,
     ) -> Result<Self, RemoteError> {
-        let socket = socket.as_ref();
-        let transport = connect_unix(socket).map_err(|error| {
-            RemoteError::Transport(octarium_transport::TransportError::Io(error))
-        })?;
-        let hello = hello_for_socket(socket, identity.name.as_str(), identity.version.as_str())?;
-        let output = Arc::new(octarium_transport::UnixOutputConnector::new(
-            socket.to_path_buf(),
-            hello.credential.clone().unwrap_or_default(),
-        ));
-        let (client, bootstrap) =
-            RemoteClient::connect_with_output(transport, &hello, Some(output))?;
-        Self::acquire_key(
-            client,
-            bootstrap,
-            key,
-            identity,
-            Some(socket.to_path_buf()),
-            None,
-        )
+        let connection = connector.connect()?;
+        Self::acquire_key(connection.client, connection.bootstrap, key, connector)
     }
 
     fn acquire_key(
         client: Arc<RemoteClient>,
         bootstrap: WireBootstrap,
         key: WorkspaceKey,
-        identity: ClientIdentity,
-        endpoint: Option<PathBuf>,
-        lanes: Option<super::dial::connector::LaneFactory>,
+        connector: Arc<dyn BusinessConnector>,
     ) -> Result<Self, RemoteError> {
         if key.backend != bootstrap.service.backend.to_api()? {
             return Err(RemoteError::Operation(BackendError::new(
@@ -184,54 +177,7 @@ impl RemoteWorkspace {
                 ))
             })?;
         let root = definition.project_id.as_path().to_path_buf();
-        let mut workspace = Self::acquire(client, bootstrap, key, root, endpoint, identity)?;
-        workspace.lanes = lanes;
-        Ok(workspace)
-    }
-
-    pub(crate) fn open_key_managed(
-        lanes: super::dial::connector::LaneFactory,
-        key: WorkspaceKey,
-        identity: ClientIdentity,
-    ) -> Result<Self, RemoteError> {
-        let connection = lanes.connect()?;
-        Self::acquire_key(
-            connection.client,
-            connection.bootstrap,
-            key,
-            identity,
-            None,
-            Some(lanes),
-        )
-    }
-
-    fn connect(
-        transport: impl Transport + 'static,
-        hello: Hello,
-        root: impl AsRef<Path>,
-        endpoint: Option<PathBuf>,
-    ) -> Result<Self, RemoteError> {
-        let identity = hello.client.clone();
-        let output = endpoint.as_ref().map(|path| {
-            Arc::new(octarium_transport::UnixOutputConnector::new(
-                path.clone(),
-                hello.credential.clone().unwrap_or_default(),
-            )) as Arc<dyn octarium_transport::OutputConnector>
-        });
-        let (client, bootstrap) = RemoteClient::connect_with_output(transport, &hello, output)?;
-        let backend_id = bootstrap.service.backend.to_api()?;
-        let definition = client.resolve_workspace(root.as_ref())?;
-        // Registry identity is canonicalized by the daemon, never by this client.
-        let root = definition.project.to_path_buf();
-        let key = WorkspaceKey {
-            backend: backend_id,
-            workspace: WorkspaceId::parse(definition.id.clone()).map_err(|error| {
-                RemoteError::Unsupported(format!(
-                    "the daemon returned an invalid workspace id: {error}"
-                ))
-            })?,
-        };
-        Self::acquire(client, bootstrap, key, root, endpoint, identity)
+        Self::acquire(client, bootstrap, key, root, connector)
     }
 
     fn acquire(
@@ -239,13 +185,12 @@ impl RemoteWorkspace {
         bootstrap: WireBootstrap,
         key: WorkspaceKey,
         root: PathBuf,
-        endpoint: Option<PathBuf>,
-        identity: ClientIdentity,
+        connector: Arc<dyn BusinessConnector>,
     ) -> Result<Self, RemoteError> {
         let wire_key = WireWorkspaceKey::from(&key);
         let service = client.acquire_workspace(&wire_key)?;
         let (reply, subscription) =
-            match client.subscribe(&wire_key, all_subscription_resources(&wire_key)) {
+            match client.subscribe_windowed(&wire_key, all_subscription_resources(&wire_key)) {
                 Ok(subscribed) => subscribed,
                 Err(error) => {
                     let _ = client.release_workspace(&wire_key);
@@ -253,6 +198,12 @@ impl RemoteWorkspace {
                 }
             };
         let snapshot = match reply.result {
+            WireSubscribeResult::MetadataSnapshot { .. } => {
+                let _ = client.release_workspace(&wire_key);
+                return Err(RemoteError::Unsupported(
+                    "metadata is not a full workspace snapshot".into(),
+                ));
+            }
             WireSubscribeResult::Snapshot { snapshot } => match snapshot.to_api() {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
@@ -284,10 +235,8 @@ impl RemoteWorkspace {
             key,
             backend,
             root,
-            endpoint,
-            identity,
+            connector,
             retired: false,
-            lanes: None,
         })
     }
 
@@ -323,18 +272,10 @@ impl RemoteWorkspace {
         self.backend.resnapshot()
     }
 
-    /// Open a neutral replacement connection to the same socket/root. The old
-    /// workspace remains usable until dropped; no operation is replayed.
+    /// Establish a replacement through the captured connection authority. The
+    /// old workspace remains usable until dropped; no operation is replayed.
     pub fn replacement(&self) -> Result<Self, RemoteError> {
-        if let Some(lanes) = &self.lanes {
-            return Self::open_key_managed(lanes.clone(), self.key.clone(), self.identity.clone());
-        }
-        let socket = self.endpoint.as_ref().ok_or_else(|| {
-            RemoteError::Unsupported(
-                "this workspace was opened over a caller-supplied transport; reconnect through that transport's owner".to_owned(),
-            )
-        })?;
-        Self::open_key(socket, self.key.clone(), self.identity.clone())
+        Self::open_key_with_connector(self.connector.clone(), self.key.clone())
     }
 
     /// Release the daemon-side slot. Already accepted execution continues on
@@ -823,6 +764,10 @@ fn apply_event(
     event: WireSubscriptionEventBody,
 ) -> Result<Option<BackendEvent>, BackendError> {
     match event {
+        WireSubscriptionEventBody::SessionMetadataChanged { .. } => Err(BackendError::new(
+            ErrorCode::InvalidInput,
+            "metadata cannot replace canonical session state",
+        )),
         WireSubscriptionEventBody::RegistryChanged { registry } => {
             let registry = registry.to_api().map_err(|error| error.to_api())?;
             snapshot.registry = registry.clone();
@@ -1058,9 +1003,15 @@ fn refresh_snapshot_locked(
     subscription: &mut Option<RemoteSubscription>,
 ) -> Result<EventWakes, BackendError> {
     let (reply, fresh_subscription) = client
-        .subscribe(workspace, all_subscription_resources(workspace))
+        .subscribe_windowed(workspace, all_subscription_resources(workspace))
         .map_err(remote_failed)?;
     let fresh = match reply.result {
+        WireSubscribeResult::MetadataSnapshot { .. } => {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "metadata cannot replace a full workspace snapshot",
+            ));
+        }
         WireSubscribeResult::Snapshot { snapshot } => {
             snapshot.to_api().map_err(|error| error.to_api())?
         }

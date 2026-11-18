@@ -24,7 +24,7 @@ use std::{
 
 use octarium_protocol::{FrameHeader, HEADER_BYTES, Limits};
 
-use crate::{Transport, TransportError};
+use crate::{DuplexTransport, FrameLane, Transport, TransportError};
 
 /// A connected Unix-domain lane.
 pub struct UnixTransport {
@@ -42,6 +42,21 @@ impl UnixTransport {
     }
 }
 
+impl DuplexTransport for UnixTransport {
+    fn into_lane(self, write_timeout: Duration) -> Result<FrameLane, TransportError> {
+        // Only the reader retains buffered input, including bytes received with
+        // the handshake. Socket duplication is a Unix implementation detail.
+        let writer = Self::from_stream(self.stream.try_clone()?);
+        writer.stream.set_write_timeout(Some(write_timeout))?;
+        let cancel = Self::from_stream(self.stream.try_clone()?);
+        Ok(FrameLane {
+            reader: Box::new(self),
+            writer: Box::new(writer),
+            cancel: Box::new(cancel),
+        })
+    }
+}
+
 impl std::fmt::Debug for UnixTransport {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -55,14 +70,6 @@ impl Transport for UnixTransport {
         self.stream.write_all(frame)?;
         self.stream.flush()?;
         Ok(())
-    }
-
-    fn try_clone(&self) -> Option<Box<dyn Transport>> {
-        let stream = self.stream.try_clone().ok()?;
-        Some(Box::new(Self {
-            stream,
-            read_buffer: self.read_buffer.clone(),
-        }))
     }
 
     fn shutdown(&mut self) -> Result<(), TransportError> {

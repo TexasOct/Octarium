@@ -21,7 +21,9 @@ use octarium_protocol::{
     ServerIdentity, deserialize, encode, serialize, split_borrowed,
 };
 use octarium_sync::PoisonExt;
-use octarium_transport::{HandshakeError, Transport, TransportError};
+use octarium_transport::{
+    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError, connect_with,
+};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
@@ -269,6 +271,7 @@ impl From<WireBackendError> for RemoteError {
 /// One live connection to a daemon, shared by every remote backend it serves.
 pub struct RemoteClient {
     writer: Mutex<Box<dyn Transport>>,
+    cancel: Arc<Mutex<Box<dyn Transport>>>,
     heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
     pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     pub(super) output_sequence: Mutex<u64>,
@@ -285,27 +288,46 @@ pub struct RemoteClient {
 impl RemoteClient {
     /// Complete the handshake, start the reader and fetch the served catalog.
     pub fn connect(
-        transport: impl Transport + 'static,
+        transport: impl DuplexTransport,
         hello: &Hello,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
         Self::connect_with_output(transport, hello, None)
     }
 
     pub(super) fn connect_with_output(
-        transport: impl Transport + 'static,
+        transport: impl DuplexTransport,
         hello: &Hello,
         output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
-        let connection = Connection::open(transport, hello)?;
-        let mut writer = connection.try_clone_transport().ok_or_else(|| {
-            RemoteError::Unsupported(
-                "this transport cannot be split into read and write halves".to_owned(),
-            )
-        })?;
-        // Unix writes must not hold the shared business writer indefinitely.
-        // Result receipts keep their existing timeout/Unknown semantics.
-        writer.set_write_timeout(Some(Duration::from_secs(2)))?;
-        let session = connection.session().clone();
+        Self::connect_lane(
+            transport.into_lane(Duration::from_secs(2))?,
+            hello,
+            output_connector,
+        )
+    }
+
+    /// Run the application protocol over native, independently owned I/O.
+    /// No socket cloning or transport-specific addressing is required here.
+    pub fn connect_lane(
+        mut lane: FrameLane,
+        hello: &Hello,
+        output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
+    ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
+        let session = match connect_with(&mut lane, hello) {
+            Ok((session, _)) => session,
+            Err(error) => {
+                let _ = lane.shutdown();
+                return Err(error.into());
+            }
+        };
+        let FrameLane {
+            reader,
+            writer,
+            cancel,
+        } = lane;
+        let connection = Connection::from_parts(reader, session.clone());
+        let cancel = Arc::new(Mutex::new(cancel));
+        let reader_cancel = cancel.clone();
         let pending = Arc::new(Mutex::new(HashMap::new()));
         let closed = Arc::new(Mutex::new(None));
         let invalidation = Arc::new(Mutex::new(None));
@@ -323,17 +345,24 @@ impl RemoteClient {
             .spawn(move || {
                 reader_loop(
                     connection,
-                    reader_pending,
-                    reader_closed,
-                    reader_invalidation,
-                    reader_subscriptions,
-                    reader_outputs,
-                    reader_heartbeat,
+                    reader::ReaderState {
+                        pending: reader_pending,
+                        closed: reader_closed,
+                        invalidation: reader_invalidation,
+                        subscriptions: reader_subscriptions,
+                        outputs: reader_outputs,
+                        heartbeat: reader_heartbeat,
+                        cancel: reader_cancel,
+                    },
                 )
             })
-            .map_err(|error| RemoteError::Closed(format!("starting the reader failed: {error}")))?;
+            .map_err(|error| {
+                let _ = cancel.lock_or_recover().shutdown();
+                RemoteError::Closed(format!("starting the reader failed: {error}"))
+            })?;
         let client = Arc::new(Self {
             writer: Mutex::new(writer),
+            cancel,
             heartbeat,
             output_connector,
             output_sequence: Mutex::new(0),
@@ -359,8 +388,8 @@ impl RemoteClient {
         match bootstrap {
             Ok(bootstrap) => Ok((client, bootstrap)),
             Err(error) => {
-                // The detached reader owns another socket clone. Dropping just
-                // this writer cannot terminate it after bootstrap refusal.
+                // A detached reader owns independent native I/O. Dropping just
+                // the writer need not terminate it after bootstrap refusal.
                 client.disconnect("backend bootstrap was refused");
                 Err(error)
             }
@@ -536,6 +565,44 @@ impl RemoteClient {
         workspace: &WireWorkspaceKey,
         resources: Vec<WireSubscriptionResource>,
     ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
+        self.subscribe_mode(
+            workspace,
+            resources,
+            octarium_wire::lifecycle::WireSubscriptionMode::Full,
+        )
+    }
+
+    /// Independent observation facts, not a canonical backend snapshot.
+    pub fn subscribe_windowed(
+        self: &Arc<Self>,
+        workspace: &WireWorkspaceKey,
+        resources: Vec<WireSubscriptionResource>,
+    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
+        self.subscribe_mode(
+            workspace,
+            resources,
+            octarium_wire::lifecycle::WireSubscriptionMode::Windowed,
+        )
+    }
+
+    pub fn subscribe_metadata(
+        self: &Arc<Self>,
+        workspace: &WireWorkspaceKey,
+        resources: Vec<WireSubscriptionResource>,
+    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
+        self.subscribe_mode(
+            workspace,
+            resources,
+            octarium_wire::lifecycle::WireSubscriptionMode::Metadata,
+        )
+    }
+
+    fn subscribe_mode(
+        self: &Arc<Self>,
+        workspace: &WireWorkspaceKey,
+        resources: Vec<WireSubscriptionResource>,
+        mode: octarium_wire::lifecycle::WireSubscriptionMode,
+    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
         let id = self.next_subscription.fetch_add(1, Ordering::Relaxed) + 1;
         let queue = Arc::new(SubscriptionQueue::new(id));
         self.subscriptions
@@ -546,6 +613,7 @@ impl RemoteClient {
             "workspace": workspace,
             "subscription": id,
             "resources": resources,
+            "mode": mode,
         });
         let reply: WireSubscribeReply = match self.call(OPERATION_SUBSCRIBE, arguments) {
             Ok(reply) => reply,
@@ -558,12 +626,27 @@ impl RemoteClient {
             self.subscriptions.lock_or_recover().remove(&id);
             return Err(RemoteError::Operation(error.to_api()));
         }
-        if let WireSubscribeResult::Snapshot { snapshot } = &reply.result
-            && snapshot.subscription != id
-        {
+        let valid = reply.subscription == id
+            && match &reply.result {
+                WireSubscribeResult::Snapshot { snapshot } => {
+                    matches!(
+                        mode,
+                        octarium_wire::lifecycle::WireSubscriptionMode::Full
+                            | octarium_wire::lifecycle::WireSubscriptionMode::Windowed
+                    ) && snapshot.subscription == id
+                        && &snapshot.workspace == workspace
+                }
+                WireSubscribeResult::MetadataSnapshot { snapshot } => {
+                    mode == octarium_wire::lifecycle::WireSubscriptionMode::Metadata
+                        && snapshot.subscription == id
+                        && &snapshot.workspace == workspace
+                }
+                WireSubscribeResult::Failed { .. } => false,
+            };
+        if !valid {
             self.subscriptions.lock_or_recover().remove(&id);
             return Err(RemoteError::Unsupported(
-                "the daemon answered a different subscription id".to_owned(),
+                "the daemon answered a different subscription identity, scope, or mode".to_owned(),
             ));
         }
         Ok((
@@ -666,7 +749,6 @@ impl RemoteClient {
     /// work is not cancelled or replayed.
     pub(crate) fn disconnect(&self, reason: &str) {
         self.mark_invalidated(InvalidationReason::Transport, None, reason.to_owned());
-        let _ = self.writer.lock_or_recover().shutdown();
     }
 
     pub fn closed_reason(&self) -> Option<String> {
@@ -696,6 +778,9 @@ impl RemoteClient {
                 detail,
             },
         );
+        // Publishing an unusable lane must also release native connection custody,
+        // including a stale-epoch refusal from a peer that keeps its I/O open.
+        let _ = self.cancel.lock_or_recover().shutdown();
     }
 
     /// Drop one observation lease without stopping daemon-owned execution.
@@ -729,11 +814,7 @@ impl Drop for RemoteClient {
     fn drop(&mut self) {
         self.output_scopes
             .revoke_all("daemon connection owner dropped");
-        let _ = self
-            .writer
-            .get_mut()
-            .unwrap_or_else(|error| error.into_inner())
-            .shutdown();
+        let _ = self.cancel.lock_or_recover().shutdown();
     }
 }
 
@@ -816,23 +897,4 @@ pub fn hello(client_name: &str, client_version: &str) -> Hello {
         limits: octarium_protocol::Limits::default(),
         credential: None,
     }
-}
-
-/// Build a hello carrying the user token beside `socket`. Missing or insecure
-/// token files surface as a typed unauthorized error before any connection is
-/// made; this helper never falls back to an unauthenticated hello.
-pub fn hello_for_socket(
-    socket: &std::path::Path,
-    client_name: &str,
-    client_version: &str,
-) -> Result<Hello, RemoteError> {
-    let credential = octarium_bootstrap::read_token(socket).map_err(|error| {
-        RemoteError::Unauthorized(format!(
-            "cannot read the daemon token beside {}: {error}; start the daemon or remove a stale socket",
-            socket.display()
-        ))
-    })?;
-    let mut hello = hello(client_name, client_version);
-    hello.credential = Some(credential);
-    Ok(hello)
 }

@@ -13,15 +13,17 @@
 //! Boundary rules:
 //! - Transports block. Callers run them off the UI thread and publish results through their own
 //!   wake mechanism.
-//! - Send never blocks for capacity: a full lane reports backpressure so the caller can shed or
-//!   queue work instead of stalling its thread.
+//! - Memory sends report backpressure immediately; native stream writes may block. Concurrent
+//!   drivers require adapter-supplied bounded writes and independent cancellation via `FrameLane`.
 //! - The handshake is bounded by the transport, not by a timer here. A caller that needs a deadline
 //!   applies it to the transport.
+mod lane;
 mod lanes;
 mod output;
 mod session;
 mod transport;
 
+pub use lane::{DuplexTransport, FrameLane};
 pub use lanes::{MemoryTransport, UnixAcceptor, UnixTransport, connect_unix, duplex};
 pub use output::{OutputConnector, OutputLane, OutputSignal, UnixOutputConnector};
 pub use session::{

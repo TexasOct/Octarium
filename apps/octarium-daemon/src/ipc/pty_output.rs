@@ -1,4 +1,5 @@
-//! Dedicated output connection: raw bytes, bounded credit and event-driven wake.
+//! Authorized PTY output: raw bytes, bounded credit and event-driven wake.
+//! Native I/O and connection admission are supplied by the composition edge.
 use std::{
     sync::{Arc, Mutex},
     thread,
@@ -9,7 +10,7 @@ use anyhow::{Result, anyhow};
 use octarium_api::events::SubscriptionPoll;
 use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputErrorCode, OutputMessage};
 use octarium_sync::PoisonExt;
-use octarium_transport::{Transport, UnixTransport};
+use octarium_transport::{FrameLane, Transport};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputMetadata, WirePtyStatus},
@@ -29,20 +30,28 @@ struct Progress {
 }
 
 pub(crate) fn serve(
-    mut lane: UnixTransport,
-    first: &[u8],
-    expected: &str,
+    lane: FrameLane,
+    lease: Arc<OutputLease>,
     state: Arc<DaemonState>,
 ) -> Result<()> {
-    lane.set_write_timeout(Some(Duration::from_secs(2)))?;
-    let lease = match authorize(first, expected, &state) {
-        Ok(lease) => lease,
-        Err(code) => {
-            crate::logging::output_refused(code);
-            send(&mut lane, OutputMessage::Error(code))?;
-            return Ok(());
-        }
-    };
+    let FrameLane {
+        reader,
+        writer,
+        mut cancel,
+    } = lane;
+    let result = serve_inner(reader, writer, cancel.as_mut(), lease, state);
+    // Setup failures must cancel native I/O too, not merely drop handle wrappers.
+    let _ = cancel.shutdown();
+    result
+}
+
+fn serve_inner(
+    mut reader: Box<dyn Transport>,
+    mut writer: Box<dyn Transport>,
+    cancel: &mut dyn Transport,
+    lease: Arc<OutputLease>,
+    state: Arc<DaemonState>,
+) -> Result<()> {
     let signal = lease.signal.clone();
     state
         .pty
@@ -89,12 +98,6 @@ pub(crate) fn serve(
         input_pending: false,
         input_result: None,
     }));
-    let mut reader = lane
-        .try_clone()
-        .ok_or_else(|| anyhow!("output lane cannot split"))?;
-    let mut cancel = lane
-        .try_clone()
-        .ok_or_else(|| anyhow!("output lane cannot cancel"))?;
     let shared = progress.clone();
     let receiver_signal = signal.clone();
     let input_state = state.clone();
@@ -162,7 +165,7 @@ pub(crate) fn serve(
         })?;
     crate::logging::client_connected(crate::logging::Lane::PtyOutput);
     let result = pump(
-        &mut lane,
+        writer.as_mut(),
         &state,
         &lease,
         &progress,
@@ -176,21 +179,6 @@ pub(crate) fn serve(
         crate::logging::client_disconnected(crate::logging::Lane::PtyOutput, "end_of_stream");
     }
     result
-}
-fn authorize(
-    first: &[u8],
-    expected: &str,
-    state: &DaemonState,
-) -> Result<Arc<OutputLease>, OutputErrorCode> {
-    let OutputMessage::Bind { grant, credential } =
-        OutputMessage::decode(first).map_err(|_| OutputErrorCode::InvalidMessage)?
-    else {
-        return Err(OutputErrorCode::InvalidMessage);
-    };
-    let credential = std::str::from_utf8(&credential).map_err(|_| OutputErrorCode::Unauthorized)?;
-    super::security::authorize(expected, Some(credential))
-        .map_err(|_| OutputErrorCode::Unauthorized)?;
-    state.outputs.redeem(&grant)
 }
 fn pump(
     lane: &mut dyn Transport,

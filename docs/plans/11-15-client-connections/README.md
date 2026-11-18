@@ -56,6 +56,9 @@ attach-only 校验和隔离测试不代表多节点 UI 已接通。下游展示�
 
 ## 协调与待确认
 
+- 2026-11-17 后续改造：[通信抽象与 Workspace 会话同步](../11-17-single-daemon-connection/README.md)。
+  后续已从强制单物理连接调整为业务／应用通信／原生承载隔离，首批实现与定向回归见其记录；
+  不再替代本计划 design §4.3 的非固定单 socket 选择，原诊断、心跳和注册流程状态不变。
 - 复用 [QUIC client-link](../11-10-quic-direct-remote/tasks/06-client-link.md) 的 BackendLink、
   identity/epoch 与 outcome 恢复边界；Unix 和 QUIC 不能各长出一套重连语义。
 - 复用 [统一 daemon 管理](../11-07-unified-daemon-management/design.md) 的权限、启动与隔离规则。

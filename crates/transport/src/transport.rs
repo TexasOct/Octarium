@@ -44,6 +44,25 @@ impl From<std::io::Error> for TransportError {
     }
 }
 
+// Borrowing a lane keeps cancellation ownership with the caller during setup.
+impl<T: Transport + ?Sized> Transport for &mut T {
+    fn send(&mut self, frame: &[u8]) -> Result<(), TransportError> {
+        (**self).send(frame)
+    }
+    fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+        (**self).receive()
+    }
+    fn receive_timeout(&mut self, timeout: Duration) -> Result<Vec<u8>, TransportError> {
+        (**self).receive_timeout(timeout)
+    }
+    fn shutdown(&mut self) -> Result<(), TransportError> {
+        (**self).shutdown()
+    }
+    fn set_write_timeout(&mut self, timeout: Option<Duration>) -> Result<(), TransportError> {
+        (**self).set_write_timeout(timeout)
+    }
+}
+
 /// One logical lane.
 ///
 /// `receive` returns exactly one frame, including its header. A transport never
@@ -60,14 +79,6 @@ pub trait Transport: Send {
     /// use the default, which blocks like [`Transport::receive`].
     fn receive_timeout(&mut self, _timeout: Duration) -> Result<Vec<u8>, TransportError> {
         self.receive()
-    }
-
-    /// A second handle on the same lane, when the transport supports it.
-    ///
-    /// The clone shares the peer and may be used from another thread; only one
-    /// half should receive, so callers split read and write responsibilities.
-    fn try_clone(&self) -> Option<Box<dyn Transport>> {
-        None
     }
 
     /// Close both directions so a blocked reader and writer wake up.

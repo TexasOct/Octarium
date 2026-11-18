@@ -75,10 +75,6 @@ impl Transport for QuicStream {
         }
     }
 
-    fn try_clone(&self) -> Option<Box<dyn Transport>> {
-        None
-    }
-
     fn shutdown(&mut self) -> Result<(), TransportError> {
         let _ = self.send.finish();
         Ok(())

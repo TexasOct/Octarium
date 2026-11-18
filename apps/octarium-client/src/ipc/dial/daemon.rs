@@ -1,5 +1,12 @@
 //! Explicit lifetime of a locally launched daemon.
-use super::*;
+use std::{
+    path::Path,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::ipc::{ClientControl, RemoteError};
 
 /// How long an owned daemon gets to drain after SIGTERM before a hard kill.
 const DAEMON_STOP_GRACE: Duration = Duration::from_secs(5);

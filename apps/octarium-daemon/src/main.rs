@@ -147,20 +147,39 @@ fn serve(path: PathBuf) -> Result<()> {
                     return;
                 }
             };
+            // Native socket setup stays at the composition edge. IPC drivers
+            // receive explicit I/O ownership, not a cloneable Unix socket.
+            let mut lane = match octarium_transport::DuplexTransport::into_lane(
+                lane,
+                Duration::from_secs(2),
+            ) {
+                Ok(lane) => lane,
+                Err(error) => {
+                    logging::transport_failed(&error);
+                    return;
+                }
+            };
             if octarium_protocol::FrameHeader::decode(&first)
                 .is_ok_and(|header| header.kind == octarium_protocol::FrameKind::OutputBind)
             {
-                match ipc::pty_output::serve(lane, &first, &expected_token, state) {
-                    Ok(()) => {}
-                    Err(error) => {
-                        logging::client_failed(logging::Lane::PtyOutput);
-                        eprintln!("PTY output connection ended: {error:#}");
-                    }
+                let result = match ipc::output_admission::accept(
+                    &mut lane,
+                    &first,
+                    &expected_token,
+                    &state.outputs,
+                ) {
+                    Ok(Some(lease)) => ipc::pty_output::serve(lane, lease, state),
+                    Ok(None) => return,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = result {
+                    logging::client_failed(logging::Lane::PtyOutput);
+                    eprintln!("PTY output connection ended: {error:#}");
                 }
                 return;
             }
-            let (session, lane) = match accept_first_frame(
-                lane,
+            let session = match accept_first_frame(
+                &mut lane,
                 &first,
                 identity,
                 Limits::default(),
@@ -174,8 +193,9 @@ fn serve(path: PathBuf) -> Result<()> {
                     })
                 },
             ) {
-                Ok(accepted) => accepted,
+                Ok((session, _)) => session,
                 Err(error) => {
+                    let _ = lane.shutdown();
                     logging::handshake_failed(&error);
                     eprintln!("handshake failed: {error}");
                     return;

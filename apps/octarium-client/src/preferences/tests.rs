@@ -191,7 +191,7 @@ fn captured_registry_callback_refuses_foreign_replacement_backend_without_overwr
     peer.control
         .client()
         .disconnect("force captured callback reconnect");
-    let socket = peer.control.socket().to_path_buf();
+    let socket = peer.socket.clone();
     std::fs::remove_file(&socket).unwrap();
     let listener = UnixListener::bind(&socket).unwrap();
     let replacement = thread::spawn(move || {

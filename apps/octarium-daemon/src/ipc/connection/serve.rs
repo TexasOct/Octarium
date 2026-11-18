@@ -14,12 +14,12 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use octarium_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, FrameKind, Limits, OperationRequest,
     OperationResult, Outcome, decode_payload, deserialize, encode_payload,
 };
-use octarium_transport::{Session, Transport, TransportError, UnixTransport};
+use octarium_transport::{FrameLane, Session, TransportError};
 use octarium_wire::{
     catalog::{OPERATION_COMMAND, OPERATION_QUERY},
     error::{WireBackendError, WireErrorCode},
@@ -41,7 +41,7 @@ use crate::{
 };
 
 /// Serve one completed handshake until the peer closes the lane.
-pub fn serve(lane: UnixTransport, session: Session, state: Arc<DaemonState>) -> Result<()> {
+pub fn serve(lane: FrameLane, session: Session, state: Arc<DaemonState>) -> Result<()> {
     let mut owned = false;
     let result = serve_inner(lane, session, state, &mut owned);
     if result.is_err() && !owned {
@@ -51,18 +51,17 @@ pub fn serve(lane: UnixTransport, session: Session, state: Arc<DaemonState>) -> 
 }
 
 fn serve_inner(
-    lane: UnixTransport,
+    lane: FrameLane,
     session: Session,
     state: Arc<DaemonState>,
     owned: &mut bool,
 ) -> Result<()> {
     let origin = NEXT_ORIGIN.fetch_add(1, Ordering::Relaxed);
-    let writer_lane = lane.try_clone().ok_or_else(|| {
-        anyhow!("the daemon cannot split this connection into read and write halves")
-    })?;
-    let shutdown_lane = lane
-        .try_clone()
-        .ok_or_else(|| anyhow!("the daemon cannot retain a shutdown half for this connection"))?;
+    let FrameLane {
+        reader: lane,
+        writer: writer_lane,
+        cancel: shutdown_lane,
+    } = lane;
     let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(WRITER_QUEUE);
     let closed = Arc::new(AtomicBool::new(false));
     let shutdown = Arc::new(Mutex::new(Some(shutdown_lane)));
@@ -81,6 +80,9 @@ fn serve_inner(
     thread::Builder::new()
         .name("octarium-daemon-writer".to_owned())
         .spawn(move || writer_loop(writer_lane, receiver, closed, shutdown, queued_bytes, pongs))
+        .inspect_err(|_| {
+            writer.close(CloseReason::WriteTransport);
+        })
         .context("spawning the connection writer")?;
     *owned = true;
     let subscriptions: Subscriptions = Arc::new(Mutex::new(HashMap::new()));

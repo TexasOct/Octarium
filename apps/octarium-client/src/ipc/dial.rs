@@ -5,3 +5,6 @@
 //! the captured profile and the lane factory declared here.
 pub(crate) mod connection;
 pub(crate) mod connector;
+mod daemon;
+mod local;
+pub use daemon::LocalDaemon;

@@ -100,6 +100,74 @@ fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
 }
 
 #[test]
+fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
+    for relative in [
+        "backend.rs",
+        "control.rs",
+        "connect.rs",
+        "remote.rs",
+        "remote/reader.rs",
+        "pty/output.rs",
+        "pty/output/input.rs",
+    ] {
+        let path = root.join(relative);
+        let words = tokens(&source(&path));
+        for forbidden in [
+            "UnixTransport",
+            "UnixStream",
+            "UnixOutputConnector",
+            "connect_unix",
+            "hello_for_socket",
+            "LocalProfile",
+            "LocalConnectionFactory",
+            "read_token",
+            "try_clone",
+        ] {
+            assert!(
+                !words.iter().any(|word| word == forbidden),
+                "{} must delegate native carrier setup ({forbidden})",
+                path.display()
+            );
+        }
+    }
+    let daemon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../octarium-daemon/src/ipc");
+    for relative in ["connection/serve.rs", "pty_output.rs"] {
+        let path = daemon.join(relative);
+        let words = tokens(&source(&path));
+        for forbidden in ["UnixTransport", "UnixStream", "try_clone", "connect_unix"] {
+            assert!(
+                !words.iter().any(|word| word == forbidden),
+                "{} must accept native I/O handles ({forbidden})",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn daemon_pty_driver_does_not_own_connection_admission() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../octarium-daemon/src/ipc/pty_output.rs");
+    let words = tokens(&source(&path));
+    for forbidden in [
+        "Bind",
+        "credential",
+        "OutputGrant",
+        "authorize",
+        "security",
+        "output_admission",
+        "redeem",
+    ] {
+        assert!(
+            !words.iter().any(|word| word == forbidden),
+            "{} must consume an authorized OutputLease, not own admission ({forbidden})",
+            path.display()
+        );
+    }
+}
+
+#[test]
 fn service_dependency_guard_checks_paths_and_imports_without_matching_prose() {
     for input in [
         "use gpui_kit::component::dock::DockAreaState;",

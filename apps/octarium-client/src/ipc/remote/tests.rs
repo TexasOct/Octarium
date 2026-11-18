@@ -173,6 +173,13 @@ fn request_chunking_respects_a_smaller_negotiated_object_limit() {
 }
 
 fn test_client(writer: impl Transport + 'static) -> RemoteClient {
+    test_client_with_cancel(writer, CapturedFrames(Arc::default()))
+}
+
+fn test_client_with_cancel(
+    writer: impl Transport + 'static,
+    cancel: impl Transport + 'static,
+) -> RemoteClient {
     let session = octarium_transport::Session {
         server: ServerIdentity {
             backend_id: "capture".to_owned(),
@@ -183,6 +190,7 @@ fn test_client(writer: impl Transport + 'static) -> RemoteClient {
     };
     RemoteClient {
         writer: Mutex::new(Box::new(writer)),
+        cancel: Arc::new(Mutex::new(Box::new(cancel))),
         heartbeat: Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now()))),
         output_connector: None,
         output_sequence: Mutex::new(0),
@@ -195,6 +203,24 @@ fn test_client(writer: impl Transport + 'static) -> RemoteClient {
         invalidation: Arc::new(Mutex::new(None)),
         subscriptions: Arc::new(Mutex::new(HashMap::new())),
     }
+}
+
+#[test]
+fn disconnect_does_not_wait_for_the_writer_lock() {
+    let client = Arc::new(test_client(CapturedFrames(Arc::default())));
+    let writer = client.writer.lock().unwrap();
+    let (done, result) = mpsc::channel();
+    let other = client.clone();
+    let disconnect = thread::spawn(move || {
+        other.disconnect("cancel independently of blocked writes");
+        done.send(()).unwrap();
+    });
+    result
+        .recv_timeout(Duration::from_secs(1))
+        .expect("disconnect must not acquire the writer lock");
+    drop(writer);
+    disconnect.join().unwrap();
+    assert!(client.closed_reason().is_some());
 }
 
 mod control_turn;
@@ -245,6 +271,7 @@ fn send_without_wait_chunks_a_large_supported_request() {
     );
 }
 
+#[derive(Clone)]
 struct PartialWriteFailure {
     attempts: Arc<AtomicU64>,
     shutdowns: Arc<AtomicU64>,
@@ -271,10 +298,11 @@ impl Transport for PartialWriteFailure {
 fn assert_write_failure_is_terminal(wait: bool) {
     let attempts = Arc::new(AtomicU64::new(0));
     let shutdowns = Arc::new(AtomicU64::new(0));
-    let client = test_client(PartialWriteFailure {
+    let failure = PartialWriteFailure {
         attempts: attempts.clone(),
         shutdowns: shutdowns.clone(),
-    });
+    };
+    let client = test_client_with_cancel(failure.clone(), failure);
     let other = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
     let (sender, receiver) = mpsc::channel();
     client.pending.lock_or_recover().insert(other, sender);
@@ -454,6 +482,56 @@ fn a_followup_eof_does_not_replace_the_original_invalidation() {
     );
     assert_eq!(observed, first);
     assert_eq!(*closed.lock().unwrap(), Some(first.detail));
+}
+
+#[test]
+fn a_stale_epoch_refusal_cancels_the_native_lane_without_waiting_for_eof() {
+    let shutdowns = Arc::new(AtomicU64::new(0));
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let client = Arc::new(test_client_with_cancel(
+        CapturedFrames(frames.clone()),
+        PartialWriteFailure {
+            attempts: Arc::default(),
+            shutdowns: shutdowns.clone(),
+        },
+    ));
+    let caller = client.clone();
+    let request = thread::spawn(move || {
+        caller.call_value(
+            octarium_wire::catalog::OPERATION_QUERY,
+            serde_json::json!({}),
+        )
+    });
+    let until = Instant::now() + Duration::from_secs(1);
+    let (id, reply) = loop {
+        if let Some(pending) = client.pending.lock().unwrap().iter().next() {
+            break (pending.0.clone(), pending.1.clone());
+        }
+        assert!(Instant::now() < until, "request was not admitted");
+        thread::sleep(Duration::from_millis(1));
+    };
+    reply
+        .send(OperationResult {
+            id,
+            outcome: Outcome::Failed {
+                error: ErrorBody::new("stale_epoch", "restarted"),
+            },
+        })
+        .unwrap();
+    assert!(matches!(
+        request.join().unwrap(),
+        Err(RemoteError::Closed(_))
+    ));
+    assert_eq!(
+        client.invalidation().unwrap().reason,
+        InvalidationReason::StaleEpoch
+    );
+    assert!(shutdowns.load(Ordering::Relaxed) > 0);
+    assert_eq!(
+        frames.lock().unwrap().len(),
+        1,
+        "never replay the original request"
+    );
 }
 
 #[test]

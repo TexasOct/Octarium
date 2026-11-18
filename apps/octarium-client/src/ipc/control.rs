@@ -5,14 +5,10 @@
 //! before any workspace backend exists. Those operations live here so the
 //! desktop never opens the backend store itself.
 use std::{
-    path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    path::Path,
     sync::{Arc, Mutex},
-    thread,
-    time::{Duration, Instant},
 };
 
-use octarium_protocol::ClientIdentity;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
@@ -33,12 +29,10 @@ use octarium_wire::{
     },
 };
 
-use super::{RemoteClient, RemoteError, RemoteSubscription};
+use super::{BusinessConnector, RemoteClient, RemoteError, RemoteSubscription};
 
-mod daemon;
 mod import;
 mod permission;
-pub use daemon::LocalDaemon;
 pub use permission::PermissionLease;
 
 #[cfg(test)]
@@ -49,48 +43,21 @@ mod tests;
 pub struct ClientControl {
     client: Arc<RemoteClient>,
     control_lane: Arc<Mutex<Arc<RemoteClient>>>,
-    socket: PathBuf,
-    identity: ClientIdentity,
     bootstrap: octarium_wire::catalog::WireBootstrap,
-    lanes: super::dial::connector::LaneFactory,
+    connector: Arc<dyn BusinessConnector>,
 }
 
 impl ClientControl {
-    /// Connect to an explicit daemon socket.
-    pub fn connect_socket(
-        socket: impl Into<PathBuf>,
-        client_name: impl Into<String>,
-        client_version: impl Into<String>,
+    /// Capture connection authority without knowing the native carrier.
+    pub fn connect_with_connector(
+        connector: Arc<dyn BusinessConnector>,
     ) -> Result<Self, RemoteError> {
-        let socket = socket.into();
-        Self::connect_profile(
-            octarium_daemon_manager::LocalProfile::attach(socket),
-            client_name,
-            client_version,
-        )
-    }
-
-    /// All new control/workspace lanes share this captured lifecycle authority.
-    /// Only an explicitly managed profile can start a local supervisor/worker.
-    pub fn connect_profile(
-        profile: octarium_daemon_manager::LocalProfile,
-        client_name: impl Into<String>,
-        client_version: impl Into<String>,
-    ) -> Result<Self, RemoteError> {
-        let socket = profile.socket().to_owned();
-        let identity = ClientIdentity {
-            name: client_name.into(),
-            version: client_version.into(),
-        };
-        let lanes = super::dial::connector::LaneFactory::new(profile, identity.clone());
-        let connection = lanes.connect()?;
+        let connection = connector.connect()?;
         Ok(Self {
             control_lane: Arc::new(Mutex::new(connection.client.clone())),
             client: connection.client,
-            socket,
-            identity,
             bootstrap: connection.bootstrap,
-            lanes,
+            connector,
         })
     }
 
@@ -104,10 +71,6 @@ impl ClientControl {
             .service
             .to_api()
             .map_err(|error| RemoteError::Closed(error.to_string()))
-    }
-
-    pub fn socket(&self) -> &Path {
-        &self.socket
     }
 
     /// The original lane, retained for connection-scoped request outcomes,
@@ -126,10 +89,10 @@ impl ClientControl {
         if lane.closed_reason().is_none() {
             return Ok(lane.clone());
         }
-        let replacement = self.lanes.connect()?.client;
+        let replacement = self.connector.connect()?.client;
         if replacement.server().backend_id != self.client.server().backend_id {
             return Err(RemoteError::Closed(
-                "the daemon at this socket belongs to another backend; reopen the client".into(),
+                "the replacement connection belongs to another backend; reopen the client".into(),
             ));
         }
         *lane = replacement.clone();
@@ -307,7 +270,7 @@ impl ClientControl {
         &self,
         key: octarium_api::WorkspaceKey,
     ) -> Result<crate::RemoteWorkspace, RemoteError> {
-        crate::RemoteWorkspace::open_key_managed(self.lanes.clone(), key, self.identity.clone())
+        crate::RemoteWorkspace::open_key_with_connector(self.connector.clone(), key)
     }
 
     /// Hold a permission consumer interest for this connection until released.

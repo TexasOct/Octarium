@@ -10,7 +10,7 @@ use std::{
 use octarium_protocol::{ChannelId, FrameKind, Limits, encode};
 
 use crate::{
-    Transport,
+    DuplexTransport, Transport,
     lanes::unix::{UnixAcceptor, UnixTransport, connect},
 };
 
@@ -137,6 +137,114 @@ fn a_frame_truncated_mid_header_is_a_malformed_lane() {
         ),
         "unexpected result: {truncated:?}"
     );
+}
+
+#[test]
+fn splitting_keeps_partial_input_only_on_the_reader() {
+    let (mut peer, stream) = UnixStream::pair().unwrap();
+    let mut transport = UnixTransport::from_stream(stream);
+    let frame = ping();
+    peer.write_all(&frame[..4]).unwrap();
+    assert!(matches!(
+        transport.receive_timeout(std::time::Duration::from_millis(20)),
+        Err(crate::TransportError::Timeout)
+    ));
+    let mut lane = transport
+        .into_lane(std::time::Duration::from_secs(1))
+        .unwrap();
+    lane.writer.send(&frame).unwrap();
+    let mut peer = UnixTransport::from_stream(peer);
+    assert_eq!(peer.receive().unwrap(), frame);
+    peer.stream.write_all(&frame[4..]).unwrap();
+    assert_eq!(lane.reader.receive().unwrap(), frame);
+    lane.cancel.shutdown().unwrap();
+    assert!(matches!(
+        lane.reader.receive(),
+        Err(crate::TransportError::Closed)
+    ));
+}
+
+#[test]
+fn cancellation_wakes_a_blocked_unix_reader_without_the_writer() {
+    let (_peer, stream) = UnixStream::pair().unwrap();
+    let mut lane = UnixTransport::from_stream(stream)
+        .into_lane(std::time::Duration::from_secs(1))
+        .unwrap();
+    let (done, result) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || done.send(lane.reader.receive()).unwrap());
+    lane.cancel.shutdown().unwrap();
+    assert!(matches!(
+        result
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap(),
+        Err(crate::TransportError::Closed)
+    ));
+    reader.join().unwrap();
+}
+
+fn saturated_lane(timeout: std::time::Duration) -> (UnixStream, crate::FrameLane) {
+    let (mut stream, peer) = UnixStream::pair().unwrap();
+    stream.set_nonblocking(true).unwrap();
+    let bytes = [0_u8; 8192];
+    let mut filled = 0;
+    loop {
+        match stream.write(&bytes) {
+            Ok(count) => {
+                assert!(count > 0);
+                filled += count;
+                assert!(filled <= 32 << 20, "unexpectedly unbounded socket buffer");
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(error) => panic!("fill socket buffer: {error}"),
+        }
+    }
+    stream.set_nonblocking(false).unwrap();
+    let lane = UnixTransport::from_stream(stream)
+        .into_lane(timeout)
+        .unwrap();
+    (peer, lane)
+}
+
+#[test]
+fn native_splitting_installs_a_real_write_deadline() {
+    let (_peer, mut lane) = saturated_lane(std::time::Duration::from_millis(50));
+    let started = std::time::Instant::now();
+    let result = lane.writer.send(&[0_u8; 64 << 10]);
+    assert!(matches!(
+        result,
+        Err(crate::TransportError::Io(error))
+            if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+    ));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    lane.cancel.shutdown().unwrap();
+}
+
+#[test]
+fn independent_cancellation_wakes_both_a_blocked_reader_and_writer() {
+    let (_peer, mut lane) = saturated_lane(std::time::Duration::from_secs(5));
+    let (done, results) = std::sync::mpsc::channel();
+    let read_done = done.clone();
+    let reader = std::thread::spawn(move || {
+        read_done.send(lane.reader.receive().is_err()).unwrap();
+    });
+    let writer = std::thread::spawn(move || {
+        done.send(lane.writer.send(&[0_u8; 64 << 10]).is_err())
+            .unwrap();
+    });
+    assert!(matches!(
+        results.recv_timeout(std::time::Duration::from_millis(20)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    ));
+    lane.cancel.shutdown().unwrap();
+    for _ in 0..2 {
+        assert!(
+            results
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+        );
+    }
+    reader.join().unwrap();
+    writer.join().unwrap();
 }
 
 #[test]

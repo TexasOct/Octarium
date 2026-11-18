@@ -27,6 +27,8 @@ use crate::ClientControl;
 pub(crate) struct ScriptedControl {
     pub(crate) control: ClientControl,
     #[cfg(feature = "nsh")]
+    pub(crate) socket: std::path::PathBuf,
+    #[cfg(feature = "nsh")]
     imports: Arc<AtomicUsize>,
     server: Option<thread::JoinHandle<()>>,
     _socket_directory: tempfile::TempDir,
@@ -149,9 +151,11 @@ impl ScriptedControl {
                 }
             }
         });
-        let control = ClientControl::connect_socket(socket, "settings-tests", "0").unwrap();
+        let control = ClientControl::connect_socket(socket.clone(), "settings-tests", "0").unwrap();
         Self {
             control,
+            #[cfg(feature = "nsh")]
+            socket,
             #[cfg(feature = "nsh")]
             imports,
             server: Some(server),

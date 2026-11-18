@@ -97,16 +97,9 @@ impl Connection {
         self.session.wire_schema
     }
 
-    /// Duplicate the transport so a reader thread can block on `receive` while
-    /// the caller keeps sending. Transports that cannot split return `None`.
-    pub(crate) fn try_clone_transport(&self) -> Option<Box<dyn Transport>> {
-        self.transport.try_clone()
-    }
-
-    /// Stop a rejected lane, including its cloned writer. Accepted daemon
-    /// execution is independent of this observation transport.
-    pub(crate) fn shutdown(&mut self) -> Result<(), TransportError> {
-        self.transport.shutdown()
+    /// The native adapter already owns I/O splitting and cancellation.
+    pub(crate) fn from_parts(transport: Box<dyn Transport>, session: Session) -> Self {
+        Self { transport, session }
     }
 
     /// Send one typed payload under the negotiated limit for `channel`.

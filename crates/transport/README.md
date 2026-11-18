@@ -26,6 +26,7 @@ network stack. The local endpoint profile, socket path and token are owned by
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
+| [lane](src/lane.rs) | `FrameLane` owns explicit reader/writer/cancel handles; `DuplexTransport` adapts native I/O without requiring socket cloning in IPC drivers | This README |
 | [transport](src/transport.rs) | `Transport` trait: blocking frame I/O, optional timeout/cancel hooks, typed `TransportError` | [Remote protocol decisions](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [session](src/session.rs) | `connect`/`accept` handshake driver, negotiated `Session`, `HandshakeError` | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 
@@ -34,11 +35,16 @@ network stack. The local endpoint profile, socket path and token are owned by
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [lanes](src/lanes.rs) | Re-exports the concrete `Transport` implementations; no protocol logic | [Remote protocol decisions](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
-| [lanes/memory](src/lanes/memory.rs) | `duplex(bound)` bounded in-memory lane pair with backpressure and closed detection | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [lanes/memory](src/lanes/memory.rs) | `duplex(bound)` bounded in-memory lane pair with backpressure, independent cancellation and peer-drop wakeup; ordinary peer drop preserves queued frames | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [lanes/unix](src/lanes/unix.rs) | `UnixAcceptor::bind` (0700 dir / 0600 socket, stale-socket replacement), `connect`, `UnixTransport` frame IO | [Remote protocol decisions](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 
 ## Rules
 
+- Concurrent IPC drivers consume `FrameLane`; `Transport` has no clone hook. Its
+  adapter must provide bounded writes and cancellation that wakes both directions
+  independently of the writer lock. `UnixTransport::into_lane` owns socket
+  duplication; other adapters may supply independent non-cloneable handles.
+  This is one lane, not a universal stream/multiplexing framework.
 - One frame per call. A transport never splits a header from its payload, so the
   caller's buffer equals the frame the peer encoded.
 - In-memory `send` reports `Backpressure`; Unix `send` performs blocking write/flush.
@@ -47,9 +53,12 @@ network stack. The local endpoint profile, socket path and token are owned by
   cancellation: each new adapter must implement its actual I/O guarantees.
 - `receive` blocks: the caller owns the thread it waits on. Callers run these
   paths off the UI thread and report progress through their own channels.
-- [output](src/output.rs) provides an explicitly injected `OutputConnector`, separate
-  reader/writer/cancel handles and coalesced `OutputSignal`. `UnixOutputConnector`
-  opens another connection to the same listener and authenticates OutputBind.
+- [output](src/output.rs) provides an explicitly injected `OutputConnector` and
+  coalesced `OutputSignal`. `OutputLane` re-exports `FrameLane`: PTY keeps its own
+  connector and protocol semantics, not a duplicate I/O ownership type.
+  `UnixOutputConnector` opens another connection to the same listener, obtains
+  handles through `into_lane`, then sends OutputBind. A failed Bind cancels that
+  lane without retrying the single-redemption grant.
   Windows Named Pipe and remote QUIC output adapters are not implemented here.
 - `accept_first_frame` continues a business handshake after a listener classifier
   has already read Hello; OutputBind does not create another business origin.
@@ -67,8 +76,9 @@ network stack. The local endpoint profile, socket path and token are owned by
 
 | Entry | What to inspect |
 | --- | --- |
-| [memory tests](src/lanes/memory/tests.rs) | Both directions, backpressure on a full lane, closed detection, capacity requirement |
-| [unix tests](src/lanes/unix/tests.rs) | Paired-lane frame round trip, `0600` socket and accept path, stale-socket replacement vs live refusal, clean close vs truncated header |
+| [memory tests](src/lanes/memory/tests.rs) | Both directions, bounded backpressure, cancellation of blocked reads, last-peer drain vs handle drop, capacity requirement |
+| [unix tests](src/lanes/unix/tests.rs) | Paired-lane round trip, `0600` socket, stale vs live socket, close vs truncation, partial input survives splitting, actual write timeout and cancellation waking both blocked directions |
+| [output tests](src/output/tests.rs) | Real Unix Bind/Ready/credit exchange through the shared lane; failed Bind cancels independently and preserves the original error |
 | [session tests](src/session/tests.rs) | Symmetric negotiated session, client-side version/limit refusal, server refusal delivery, hello-first ordering, oversized header refusal before payload |
 
 Run from the workspace root:

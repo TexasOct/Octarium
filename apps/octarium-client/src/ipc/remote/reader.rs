@@ -68,15 +68,26 @@ fn malformed_payload(kind: FrameKind) -> Invalidation {
     }
 }
 
-pub(super) fn reader_loop(
-    mut connection: Connection,
-    pending: Arc<Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>>,
-    closed: Arc<Mutex<Option<String>>>,
-    invalidation: Arc<Mutex<Option<Invalidation>>>,
-    subscriptions: Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
-    outputs: Arc<super::super::pty::output::OutputScopes>,
-    heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
-) {
+pub(super) struct ReaderState {
+    pub pending: Arc<Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>>,
+    pub closed: Arc<Mutex<Option<String>>>,
+    pub invalidation: Arc<Mutex<Option<Invalidation>>>,
+    pub subscriptions: Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
+    pub outputs: Arc<super::super::pty::output::OutputScopes>,
+    pub heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
+    pub cancel: Arc<Mutex<Box<dyn Transport>>>,
+}
+
+pub(super) fn reader_loop(mut connection: Connection, state: ReaderState) {
+    let ReaderState {
+        pending,
+        closed,
+        invalidation,
+        subscriptions,
+        outputs,
+        heartbeat,
+        cancel,
+    } = state;
     let mut chunks =
         ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, connection.limits());
     let failure = loop {
@@ -206,5 +217,5 @@ pub(super) fn reader_loop(
         &outputs,
         failure,
     );
-    let _ = connection.shutdown();
+    let _ = cancel.lock_or_recover().shutdown();
 }

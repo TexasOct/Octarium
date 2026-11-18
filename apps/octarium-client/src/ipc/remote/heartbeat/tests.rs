@@ -29,7 +29,7 @@ fn a_real_daemon_echoes_the_probe_and_monitor_does_not_keep_its_owner_alive() {
         )
         .unwrap(),
     ));
-    let hello = super::super::hello_for_socket(&socket, "heartbeat-tests", "test").unwrap();
+    let hello = crate::ipc::hello_for_socket(&socket, "heartbeat-tests", "test").unwrap();
     let (client, _) =
         RemoteClient::connect(octarium_transport::connect_unix(&socket).unwrap(), &hello).unwrap();
     let admitted = Instant::now();

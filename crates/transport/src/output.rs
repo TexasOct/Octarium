@@ -7,7 +7,10 @@ use std::{
 
 use octarium_protocol::{OutputGrant, OutputMessage};
 
-use crate::{Transport, TransportError, connect_unix};
+use crate::{DuplexTransport, Transport, TransportError, connect_unix};
+
+#[cfg(test)]
+mod tests;
 
 /// Coalescing readiness with registration-before-check semantics. Notifications
 /// remain pending until a waiter consumes them, including before `wait` starts.
@@ -49,13 +52,10 @@ impl OutputSignal {
     }
 }
 
-/// Separate reader, writer and cancellation handles. Adapters must implement
-/// bounded writes and cancellation that interrupts a pending read or write.
-pub struct OutputLane {
-    pub reader: Box<dyn Transport>,
-    pub writer: Box<dyn Transport>,
-    pub cancel: Box<dyn Transport>,
-}
+/// PTY endpoint name for the shared framed-lane ownership contract.
+/// Authentication and PTY flow control belong to the connector and its driver,
+/// not to a second I/O representation.
+pub use crate::FrameLane as OutputLane;
 
 /// Captures the endpoint and its authenticated local credential at connect
 /// time; UI and PTY code never infer a socket from a business transport.
@@ -79,21 +79,23 @@ impl UnixOutputConnector {
 
 impl OutputConnector for UnixOutputConnector {
     fn connect(&self, grant: OutputGrant) -> Result<OutputLane, TransportError> {
-        let mut lane = connect_unix(&self.path)?;
-        lane.set_write_timeout(Some(Duration::from_secs(2)))?;
         let frame = OutputMessage::Bind {
             grant,
             credential: self.credential.as_bytes().to_vec(),
         }
         .encode()
         .map_err(|_| TransportError::Closed)?;
-        lane.send(&frame)?;
-        let writer = lane.try_clone().ok_or(TransportError::Closed)?;
-        let cancel = lane.try_clone().ok_or(TransportError::Closed)?;
-        Ok(OutputLane {
-            reader: Box::new(lane),
-            writer,
-            cancel,
-        })
+        let lane = connect_unix(&self.path)?.into_lane(Duration::from_secs(2))?;
+        send_bind(lane, &frame)
     }
+}
+
+fn send_bind(mut lane: OutputLane, frame: &[u8]) -> Result<OutputLane, TransportError> {
+    if let Err(error) = lane.send(frame) {
+        // A prefix may already have reached the peer. Cancel the original lane;
+        // never retry a one-redemption grant or wait for its writer to close.
+        let _ = lane.shutdown();
+        return Err(error);
+    }
+    Ok(lane)
 }

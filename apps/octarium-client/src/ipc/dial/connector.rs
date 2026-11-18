@@ -15,9 +15,8 @@ use octarium_daemon_manager::{
 };
 use octarium_protocol::ClientIdentity;
 use octarium_transport::{TransportError, connect_unix};
-use octarium_wire::catalog::WireBootstrap;
 
-use crate::ipc::{RemoteClient, RemoteError, hello_for_socket};
+use crate::ipc::{BusinessConnection, BusinessConnector, RemoteClient, RemoteError, hello};
 
 /// The socket a daemon started without `--listen` binds.
 pub fn default_socket_path() -> PathBuf {
@@ -49,28 +48,57 @@ pub fn managed_profile_from_environment() -> LocalProfile {
     LocalProfile::managed(default_socket_path(), launch)
 }
 
-pub(crate) struct BusinessConnection {
-    pub client: Arc<RemoteClient>,
-    pub bootstrap: WireBootstrap,
+/// Build local authentication only at the native dialing boundary.
+pub fn hello_for_socket(
+    socket: &Path,
+    client_name: &str,
+    client_version: &str,
+) -> Result<octarium_protocol::Hello, RemoteError> {
+    let credential = octarium_bootstrap::read_token(socket).map_err(|error| {
+        RemoteError::Unauthorized(format!(
+            "cannot read the daemon token beside {}: {error}; start the daemon or remove a stale socket",
+            socket.display()
+        ))
+    })?;
+    let mut hello = hello(client_name, client_version);
+    hello.credential = Some(credential);
+    Ok(hello)
 }
-pub(crate) struct BusinessConnector {
+
+fn connect_local(
+    socket: &Path,
+    identity: &ClientIdentity,
+) -> Result<BusinessConnection, RemoteError> {
+    let transport =
+        connect_unix(socket).map_err(|e| RemoteError::Transport(TransportError::Io(e)))?;
+    let hello = hello_for_socket(socket, &identity.name, &identity.version)?;
+    let output = Arc::new(octarium_transport::UnixOutputConnector::new(
+        socket.to_path_buf(),
+        hello.credential.clone().unwrap_or_default(),
+    ));
+    let (client, bootstrap) = RemoteClient::connect_with_output(transport, &hello, Some(output))?;
+    Ok(BusinessConnection { client, bootstrap })
+}
+
+/// Explicit local attachment, preserving the original typed connection errors.
+/// Unlike a managed profile, this factory never launches a process.
+pub(crate) struct LocalSocketConnector {
+    pub socket: PathBuf,
+    pub identity: ClientIdentity,
+}
+impl BusinessConnector for LocalSocketConnector {
+    fn connect(&self) -> Result<BusinessConnection, RemoteError> {
+        connect_local(&self.socket, &self.identity)
+    }
+}
+
+struct LocalBusinessConnector {
     identity: ClientIdentity,
 }
-impl Connector for BusinessConnector {
+impl Connector for LocalBusinessConnector {
     type Connection = BusinessConnection;
     fn connect(&self, socket: &Path) -> Result<(Self::Connection, String), ManagementError> {
-        let result = (|| {
-            let transport =
-                connect_unix(socket).map_err(|e| RemoteError::Transport(TransportError::Io(e)))?;
-            let hello = hello_for_socket(socket, &self.identity.name, &self.identity.version)?;
-            let output = Arc::new(octarium_transport::UnixOutputConnector::new(
-                socket.to_path_buf(),
-                hello.credential.clone().unwrap_or_default(),
-            ));
-            let (client, bootstrap) =
-                RemoteClient::connect_with_output(transport, &hello, Some(output))?;
-            Ok::<_, RemoteError>(BusinessConnection { client, bootstrap })
-        })();
+        let result = connect_local(socket, &self.identity);
         match result {
             Ok(connection) => {
                 let backend = connection.client.server().backend_id.clone();
@@ -104,17 +132,18 @@ impl Connector for BusinessConnector {
         }
     }
 }
-#[derive(Clone)]
-pub(crate) struct LaneFactory {
-    manager: Arc<DaemonManager<BusinessConnector>>,
+pub(crate) struct LocalConnectionFactory {
+    manager: DaemonManager<LocalBusinessConnector>,
 }
-impl LaneFactory {
+impl LocalConnectionFactory {
     pub fn new(profile: LocalProfile, identity: ClientIdentity) -> Self {
         Self {
-            manager: Arc::new(DaemonManager::new(profile, BusinessConnector { identity })),
+            manager: DaemonManager::new(profile, LocalBusinessConnector { identity }),
         }
     }
-    pub fn connect(&self) -> Result<BusinessConnection, RemoteError> {
+}
+impl BusinessConnector for LocalConnectionFactory {
+    fn connect(&self) -> Result<BusinessConnection, RemoteError> {
         match self.manager.connect() {
             Ok(connection) => {
                 crate::logging::connected();

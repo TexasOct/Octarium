@@ -6,7 +6,9 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
     use std::os::unix::net::UnixStream;
 
     use octarium_protocol::{Epoch, Limits, WireSchemaRange, encode_payload};
-    use octarium_transport::{UnixTransport, accept_with};
+    use octarium_transport::{
+        DuplexTransport, FrameLane, UnixTransport, accept_with, connect_with,
+    };
 
     for kind in [
         FrameKind::Result,
@@ -31,11 +33,12 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
                 .unwrap();
             // EOF must not overwrite the preceding protocol failure.
         });
-        let connection = Connection::open(
-            UnixTransport::from_stream(client),
-            &hello("malformed-test", "test"),
-        )
-        .unwrap();
+        let mut lane = UnixTransport::from_stream(client)
+            .into_lane(Duration::from_secs(2))
+            .unwrap();
+        let (session, _) = connect_with(&mut lane, &hello("malformed-test", "test")).unwrap();
+        let FrameLane { reader, cancel, .. } = lane;
+        let connection = Connection::from_parts(reader, session);
         let pending = Arc::new(Mutex::new(HashMap::new()));
         let (sender, receiver) = mpsc::channel();
         pending
@@ -48,12 +51,15 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
         subscriptions.lock_or_recover().insert(1, queue.clone());
         reader_loop(
             connection,
-            pending,
-            closed,
-            invalidation.clone(),
-            subscriptions,
-            Arc::new(crate::ipc::pty::output::OutputScopes::default()),
-            Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now()))),
+            ReaderState {
+                pending,
+                closed,
+                invalidation: invalidation.clone(),
+                subscriptions,
+                outputs: Arc::new(crate::ipc::pty::output::OutputScopes::default()),
+                heartbeat: Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now()))),
+                cancel: Arc::new(Mutex::new(cancel)),
+            },
         );
         server.join().unwrap();
         assert_eq!(
