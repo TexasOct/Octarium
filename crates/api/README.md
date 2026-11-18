@@ -18,27 +18,36 @@ this API.
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [backend](src/backend.rs), [capabilities](src/capabilities.rs) | Service interface, supported operations and local lifetime policy | [Ownership](../../docs/spec/architecture/directory-structure.md), [retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
-| [session_close](src/session_close.rs) | Host-local connection custody/revocation, serialized with close execution admission; not a wire or persisted identity | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
-| [permission_consumer](src/permission_consumer.rs), [permission_decision](src/permission_decision.rs) | Nonblocking, cancellable response registration and host-local grant custody through queued/unsent decisions | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
+| [session](src/session.rs) | Session-scoped contracts; private children group close custody, drafts, input policy and history reads | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md), [saved history](../../docs/spec/sessions/saved-opening-history-contract.md) |
+| [session/close](src/session/close.rs) | Host-local connection custody/revocation, serialized with close execution admission; not a wire or persisted identity | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [permission](src/permission.rs) | Nonblocking, cancellable response registration and host-local grant custody through queued/unsent decisions | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
+| [permission/consumer](src/permission/consumer.rs), [permission/decision](src/permission/decision.rs) | Request-side polling/withdrawal and decision-side admission/withdrawal custody | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
 | [identity](src/identity.rs) | Backend/service/resource keys, service-id allocation (time/pid prefix above a per-process sequence), runtime leases, cursors, preparation and version tokens | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md), [extension versions](../../docs/spec/sessions/extension-reply-contract.md) |
-| [commands](src/commands.rs) | Typed mutations, preparation/results, delivery and queue-recovery claim/ACK receipts | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
-| [queue_recovery](src/queue_recovery.rs) | Independent recovery consumers and host-local revocable claim/ACK custody | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
-| [session_drafts](src/session_drafts.rs) | Shell-injected nonblocking client-local load/commit port; atomic composer payload and import receipts, not Backend runtime state | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
-| [session_input](src/session_input.rs) | Pure capability-aware editor slot, delivery mode and sendability policy shared by GPUI and NSH; not execution admission | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
+| [commands](src/commands.rs) | Typed command catalog; payload owners are [session](src/commands/session.rs), [queue](src/commands/queue.rs) and [workspace](src/commands/workspace.rs) | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [session/queue_recovery](src/session/queue_recovery.rs) | Independent recovery consumers and host-local revocable claim/ACK custody | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
+| [session/drafts](src/session/drafts.rs) | Shell-injected nonblocking client-local load/commit port; atomic composer payload and import receipts, not Backend runtime state | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
+| [session/input](src/session/input.rs) | Pure capability-aware editor slot, delivery mode and sendability policy shared by GPUI and NSH; not execution admission | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
 | [queries](src/queries.rs) | Registry/session/history/settings/file reads and retained outcome/progress reads | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [requests](src/requests.rs) | Bounded admission, shared request sequence, completion phases, cancellation and observer handles | [Queue sequence](../../docs/spec/sessions/queue-control-contract.md), [first-prompt ownership](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
 | [events](src/events.rs) | Atomic bootstrap, bounded listener delivery, sticky resync and wake callbacks | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite) |
-| [snapshots](src/snapshots.rs) | Retained session/opening/settings/queue/editor projections and release progress | [Settings](../../docs/spec/sessions/session-settings-contract.md), [editor observation](../../docs/spec/sessions/extension-reply-contract.md#fire-and-forget-editor-observation-boundary) |
+| [snapshots](src/snapshots.rs) | Retained projections; children are [registry](src/snapshots/registry.rs), [session](src/snapshots/session.rs), [settings](src/snapshots/settings.rs), [backend](src/snapshots/backend.rs) and [controls](src/snapshots/controls.rs). `SessionSnapshot::windowed` selects the observer history suffix and its referenced metadata; policy is the caller's limit | [Settings](../../docs/spec/sessions/session-settings-contract.md), [editor observation](../../docs/spec/sessions/extension-reply-contract.md#fire-and-forget-editor-observation-boundary) |
 | [terminal_agents](src/terminal_agents.rs) | Neutral managed-terminal lifecycle/work/coverage/turn, session-name display metadata and observed opaque restore locator; no ANSI or native CLI schema | [Archived terminal agent plan](../../.archive/11-02-terminal-agent-adaptation/README.md) |
 | [files](src/files.rs) | Contained file results, editable text, fingerprints and save targets | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [git](src/git.rs) | Disk/index observations, raw path bytes, refs/worktrees/remotes and explicit local mutations; used by the separate headless controller, not yet Backend command/query variants | [Git controller](../git/docs/git-controller.md) |
-| [history_preview](src/history_preview.rs) | Scoped immutable saved-history result, recorded selection and source provenance | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md), [subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [session/history_preview](src/session/history_preview.rs) | Scoped immutable saved-history result, recorded selection and source provenance | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md), [subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [session/history_page](src/session/history_page.rs) | Bounded read-only source-order history page and opaque continuation; never a complete-history claim | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md) |
+| [session/history_retention](src/session/history_retention.rs) | Shared session count, concurrent read count and idle TTL for client page caches and service reader registries; payload and cursor budgets stay local | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md) |
+| [session/reading](src/session/reading.rs) | Stable `MessageKey`, unknown-vs-counted `UnreadCount` and server-persisted read state projected to clients; no native path, offset or producer-response identity | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [error](src/error.rs) | Structured service refusal/error vocabulary | Read the operation's specific contract above |
 
 Published session versions are immutable `Arc<SessionSnapshot>` values shared
 by hub state, `SessionChanged`, bootstrap and retained UI readers. The atomic
-cursor/resync barrier is unchanged. Clients keep local read/unread and draft
-state separately; they must not clone the whole snapshot to change UI flags.
+cursor/resync barrier is unchanged. Clients keep local draft state separately;
+they must not clone the whole snapshot to change UI flags. `SessionReadState`
+is the server-persisted read position projected to clients. `MessageKey`
+identifies an entry by session, durable membership epoch, immutable native
+session and native entry ID, never by raw JSON, timestamp, file offset or
+producer response ID. `UnreadCount::Unknown` is distinct from zero.
 Query projections remain owned values. Pointer identity and version separation
 are covered by the Backend publication test and UI observation tests.
 
@@ -64,12 +73,12 @@ Mutations retain exact runtime-lease/revision fences; these facts are not projec
 preferences. Explicit connection uses the existing runtime-intent command and
 creates no prompt. Permission decisions have a separate exact-request API and
 consumer lifetime; they are not extension replies. Foreground clients retain a
-[`PermissionConsumerRequest`](src/permission_consumer.rs) from
+[`PermissionConsumerRequest`](src/permission/consumer.rs) from
 `Backend::request_permission_consumer`: polling and destruction do not wait for
 remote IO. Pending interest is not authority; only a validated guard may respond.
 Dropping an unclaimed result withdraws its custody, including a late registration.
 Authenticated hosts use
-[`PermissionDecisionOwner`](src/permission_decision.rs) and
+[`PermissionDecisionOwner`](src/permission/decision.rs) and
 `Backend::permission_decision_command` to retain each grant's independent
 withdrawal custody through queued and unsent work. The owner is host-local,
 never a client-supplied wire identity; unsupported implementations reject this

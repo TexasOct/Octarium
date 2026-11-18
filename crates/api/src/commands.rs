@@ -1,3 +1,4 @@
+//! Typed command catalog and domain payloads.
 use std::{path::PathBuf, sync::Arc};
 
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
@@ -5,106 +6,16 @@ use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition
 use crate::{
     files::{FileFingerprint, LineEnding, SaveTarget},
     identity::*,
+    session::MessageKey,
 };
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ModelChoice {
-    pub provider: String,
-    pub id: String,
-}
+mod queue;
+mod session;
+mod workspace;
 
-impl ModelChoice {
-    pub fn new(provider: impl Into<String>, id: impl Into<String>) -> Self {
-        Self {
-            provider: provider.into(),
-            id: id.into(),
-        }
-    }
-}
-
-/// Future level names remain verbatim. Capability validation is backend-owned.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ThinkingChoice(pub String);
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PromptMode {
-    Prompt,
-    Steer,
-    FollowUp,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ExtensionAnswer {
-    Text(String),
-    Confirm(bool),
-    Cancel,
-}
-
-/// Authority captured with the displayed session-discovered option inventory.
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct SessionSettingsFence {
-    pub lease: RuntimeLease,
-    pub revision: u64,
-}
-
-impl SessionSettingsFence {
-    pub fn new(lease: RuntimeLease, revision: u64) -> Self {
-        Self { lease, revision }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SettingsChange {
-    Model(ModelChoice),
-    Thinking(ThinkingChoice),
-    Option(octarium_domain::session::settings::SessionOptionChange),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SettingsIntent {
-    Refresh,
-    Retry,
-    Model(ModelChoice),
-    Thinking(ThinkingChoice),
-    /// Only legal inside `Fenced`; there is no dormant/local form.
-    Option(octarium_domain::session::settings::SessionOptionChange),
-    /// Session-only choices must retain their original lease and inventory.
-    Fenced {
-        fence: SessionSettingsFence,
-        change: SettingsChange,
-    },
-}
-
-/// Client-owned history provenance for restoration. A saved file stays saved
-/// when unavailable; it never falls back to a new pathless Session.
-#[derive(Clone, Debug)]
-pub enum SessionOpenSource {
-    /// Exact candidate returned by this workspace's successful discovery.
-    /// Missing or changed staged provenance is rejected, never opened fresh.
-    Discovered(octarium_domain::SessionSummary),
-    Pathless,
-    SavedFile(PathBuf),
-}
-
-/// Cached dormant display identity. Capacity is always learned from Backend's
-/// actual model sources, independently of client restoration.
-#[derive(Clone, Debug)]
-pub struct InitialModel {
-    pub identity: ModelChoice,
-    pub name: String,
-    pub reasoning: bool,
-}
-
-/// Initialization supplied on a fresh opening, before offline reads begin.
-/// An already retained Session keeps its current state.
-#[derive(Clone, Debug, Default)]
-pub struct SessionInitialState {
-    /// Immutable adapter identity requested only for a new opening.
-    pub agent: Option<String>,
-    pub name: Option<String>,
-    pub model: Option<InitialModel>,
-    pub thinking: Option<ThinkingChoice>,
-}
+pub use queue::*;
+pub use session::*;
+pub use workspace::*;
 
 #[derive(Clone, Debug)]
 pub enum Command {
@@ -188,6 +99,12 @@ pub enum Command {
     SetSessionTitle {
         session: SessionKey,
         name: Option<String>,
+    },
+    /// Persists this service's read position through a canonical branch message.
+    /// The position is service-persisted, not client-local UI progress.
+    MarkRead {
+        service: ServiceId,
+        through: MessageKey,
     },
     Settings {
         session: SessionKey,
@@ -326,148 +243,6 @@ pub enum Command {
         token: PreparationToken,
     },
     FlushPersistence,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct QueueRecoveryKey {
-    pub operation: RequestId,
-    pub lease: RuntimeLease,
-}
-
-#[derive(Clone, Debug)]
-pub struct QueueRecoverySnapshot {
-    pub key: QueueRecoveryKey,
-    pub payloads: Vec<QueuePayload>,
-}
-
-#[derive(Clone, Debug)]
-pub struct DeliveryReceipt {
-    pub lease: RuntimeLease,
-    /// Backend correlation, never a Pi envelope. Acceptance is not agent completion.
-    pub request: RequestId,
-    pub prompt_version: Option<u64>,
-}
-
-#[derive(Clone, Debug)]
-pub struct ReleasePreparation {
-    pub token: PreparationToken,
-    pub leases: Vec<RuntimeLease>,
-    pub openings: Vec<PreparedOpening>,
-    pub registry: CapturedRegistryAuthority,
-}
-
-/// Actual immutable registry observation. Missing rows are observed absence,
-/// including genuine headless releases, rather than an authority bypass.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CapturedRegistryAuthority {
-    pub backend_id: crate::BackendId,
-    pub generation: String,
-    pub revision: u64,
-    pub session_epochs: std::collections::HashMap<octarium_domain::SessionId, u64>,
-    pub projects: std::collections::HashMap<
-        octarium_domain::workspace::ProjectId,
-        octarium_domain::workspace::ProjectMetadata,
-    >,
-    pub workspaces: std::collections::HashMap<
-        octarium_domain::workspace::WorkspaceId,
-        octarium_domain::workspace::WorkspaceDefinition,
-    >,
-}
-
-/// Immutable logical transition owned by this workspace preparation.
-/// `None` is observed absence, never permission to accept an arbitrary epoch.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PreparedOpening {
-    pub session: SessionKey,
-    pub lease: Option<RuntimeLease>,
-    pub before: Option<u64>,
-    pub after: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QueueControlKind {
-    ClearQueue,
-    StopWork,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QueueItemAction {
-    Edit,
-    Delete,
-    Priority,
-    /// Rebuild the unchanged queue and explicitly authorize known-unsent items
-    /// under the current confirmed settings. The target must be its head.
-    Resume,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QueueItemDisposition {
-    Applied,
-    Recovered,
-    Stopped,
-}
-
-/// An exact original, including whitespace and duplicate image multiplicity.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct QueuePayload {
-    pub text: String,
-    pub images: Vec<octarium_domain::session::PromptImage>,
-    pub mode: PromptMode,
-}
-
-/// Terminal item-operation evidence, retained nondestructively by RequestOutcome.
-/// Apply `recovery` once per operation/lease, independently of observer reads.
-/// A StopWork takeover shares the operation with its QueueControlReceipt. In
-/// that case this item receipt is the canonical recovery batch; do not also
-/// restore the Stop receipt's clear payload. A stopped disposition describes
-/// takeover, not successful abort: inspect `error` as well.
-#[derive(Clone, Debug)]
-pub struct QueueItemReceipt {
-    pub request: RequestId,
-    pub operation: RequestId,
-    pub lease: RuntimeLease,
-    pub item: QueueItemId,
-    pub action: QueueItemAction,
-    pub disposition: QueueItemDisposition,
-    pub recovery: Vec<QueuePayload>,
-    /// Clear/rebuild/lifecycle/abort failure, if any. Refusal before admission
-    /// instead completes the command with an ordinary outer BackendError.
-    pub error: Option<crate::BackendError>,
-}
-
-/// Original queued strings in Pi order; clients own draft restoration.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct QueuedText {
-    pub steering: Vec<String>,
-    pub follow_up: Vec<String>,
-    pub steering_images: Vec<octarium_domain::session::PromptImage>,
-    pub follow_up_images: Vec<octarium_domain::session::PromptImage>,
-}
-
-/// Which original receipt owns client draft recovery. Observer request IDs can
-/// differ from the stable operation even without a queue-item takeover.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QueueControlRecovery {
-    /// `clear` is the control operation's recoverable batch. Import once per
-    /// operation/full lease, independently of an abort error.
-    ControlClear,
-    /// The original QueueItemReceipt owns the canonical batch, including any
-    /// never-sent work. Stop observers must not also import their clear payload.
-    QueueItem,
-}
-
-/// Terminal operation evidence. Inspect each phase: this result can contain errors.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct QueueControlReceipt {
-    pub kind: QueueControlKind,
-    pub recovery: QueueControlRecovery,
-    pub lease: RuntimeLease,
-    pub request: RequestId,
-    /// First admitted original request, shared by coalesced observers.
-    pub operation: RequestId,
-    pub clear: Result<QueuedText, crate::BackendError>,
-    /// None means no abort was issued or intended. See kind and clear outcome.
-    pub abort: Option<Result<(), crate::BackendError>>,
 }
 
 #[derive(Clone, Debug)]

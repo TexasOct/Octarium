@@ -66,6 +66,8 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
         unread_activity: false,
     };
     let snapshot = octarium_api::snapshots::SessionSnapshot {
+        reading_window: None,
+        read_state: Default::default(),
         queue: Vec::new(),
         queue_state: None,
         key,

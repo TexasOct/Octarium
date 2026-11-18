@@ -29,6 +29,15 @@ pub enum Query {
         session: SessionKey,
         since: Option<String>,
     },
+    /// Bounded read-only native source view; None opens a frozen tail.
+    /// `anchor` (a native entry id, tail only) starts the tail strictly before
+    /// that entry, so entries the caller already holds are not re-read. It is
+    /// ignored when `before` is set, and falls back to EOF when unresolvable.
+    SessionHistoryPage {
+        session: SessionKey,
+        before: Option<String>,
+        anchor: Option<String>,
+    },
     /// Reads scoped saved history while leaving retained-session membership
     /// unchanged. The Backend validates the source and owns the read lifecycle.
     PreviewSessionHistory {
@@ -78,8 +87,9 @@ pub enum QueryResult {
     Sessions(Vec<SessionRecord>),
     Session(Box<SessionSnapshot>),
     History(octarium_domain::session::history::HistoryBatch),
+    SessionHistoryPage(std::sync::Arc<crate::session::history_page::SessionHistoryPage>),
     /// Polls and retained receipts share the worker-projected immutable history.
-    SessionHistoryPreview(std::sync::Arc<crate::history_preview::SessionHistoryPreview>),
+    SessionHistoryPreview(std::sync::Arc<crate::session::history_preview::SessionHistoryPreview>),
     Settings(Box<SettingsSnapshot>),
     FileResolved(FileKey),
     Directory(Vec<DirectoryEntry>),
