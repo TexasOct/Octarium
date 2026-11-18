@@ -15,10 +15,8 @@ use octarium_domain::{
     TimelineItem,
     session::history::{SessionEntry, SessionEntryKind},
 };
-use octarium_wire::conversation::WireSessionEntry;
 
-/// Display retention is count-only. Payload size must not silently remove
-/// messages; encoded sizes are telemetry, not admission limits.
+/// Display retention is bounded by entry count and keeps complete payloads.
 pub const MAX_WINDOW_ENTRIES: usize = 4096;
 pub const VIEWPORT_ENTRIES: usize = 1024;
 
@@ -56,7 +54,6 @@ pub struct MessageWindow {
     bridging: bool,
     admission_error: Option<AdmissionError>,
     entries: Arc<Vec<SessionEntry>>,
-    encoded_bytes: usize,
     pinned_entries: Vec<String>,
     buffered_older: bool,
     observed_entries: HashSet<String>,
@@ -82,7 +79,6 @@ impl MessageWindow {
             bridging: false,
             admission_error: None,
             entries: Arc::default(),
-            encoded_bytes: 0,
             pinned_entries: Vec::new(),
             buffered_older: false,
             observed_entries: HashSet::new(),
@@ -114,10 +110,6 @@ impl MessageWindow {
 
     pub fn bridging(&self) -> bool {
         self.bridging
-    }
-
-    pub fn encoded_bytes(&self) -> usize {
-        self.encoded_bytes
     }
 
     pub fn entries(&self) -> &Arc<Vec<SessionEntry>> {
@@ -238,7 +230,6 @@ impl MessageWindow {
     /// project.
     pub fn jump_latest(&mut self) {
         self.entries = Arc::default();
-        self.encoded_bytes = 0;
         self.display_entries = None;
         self.last_snapshot_entries.clear();
         self.custody.clear();
@@ -310,7 +301,7 @@ impl MessageWindow {
             });
             observed.insert(id.to_owned());
         }
-        let (entries, bytes) = viewport_entries(&incoming, pins, capacity)?;
+        let entries = viewport_entries(&incoming, pins, capacity)?;
         let retained = entries
             .iter()
             .filter_map(|entry| entry.meta.id.as_ref())
@@ -319,7 +310,6 @@ impl MessageWindow {
         self.buffered_older |= older_depth(&incoming, pins) > older_depth(&entries, pins);
         if self.entries.as_ref() != &entries {
             self.entries = Arc::new(entries);
-            self.encoded_bytes = bytes;
             self.display_entries = None;
             self.content_revision += 1;
         }
@@ -401,7 +391,7 @@ impl MessageWindow {
             self.buffered_older = false;
             return Ok(OlderRefill::Remote);
         }
-        let (candidate, bytes) = older_viewport_entries(&combined, &self.pinned_entries, capacity)?;
+        let candidate = older_viewport_entries(&combined, &self.pinned_entries, capacity)?;
         self.buffered_older = true;
         if older_depth(&candidate, &self.pinned_entries) <= current_depth {
             // All room is occupied by this viewport. The user must move its
@@ -409,7 +399,6 @@ impl MessageWindow {
             return Ok(OlderRefill::Buffered);
         }
         self.entries = Arc::new(candidate);
-        self.encoded_bytes = bytes;
         self.display_entries = None;
         self.observed_entries.retain(|id| {
             self.entries
@@ -450,7 +439,7 @@ impl MessageWindow {
                 )?;
                 let candidate = older_viewport_entries(&combined, &self.pinned_entries, capacity)?;
                 self.buffered_older = older_depth(&combined, &self.pinned_entries)
-                    > older_depth(&candidate.0, &self.pinned_entries);
+                    > older_depth(&candidate, &self.pinned_entries);
                 Ok(candidate)
             })()
         } else if replacing {
@@ -458,7 +447,7 @@ impl MessageWindow {
         } else {
             merge_refresh(&self.entries, incoming)
         };
-        let (entries, bytes) = match candidate {
+        let entries = match candidate {
             Err(AdmissionError::Disconnected) => {
                 self.bridging |= new_reader && !self.entries.is_empty();
                 self.reader_revision = status.reader_revision;
@@ -472,7 +461,6 @@ impl MessageWindow {
         {
             if self.entries.as_ref() != &entries {
                 self.entries = Arc::new(entries);
-                self.encoded_bytes = bytes;
                 self.display_entries = None;
                 self.content_revision = self
                     .content_revision
@@ -588,7 +576,7 @@ pub fn viewport_entries(
     entries: &[SessionEntry],
     pins: &[String],
     limit: usize,
-) -> Result<(Vec<SessionEntry>, usize), AdmissionError> {
+) -> Result<Vec<SessionEntry>, AdmissionError> {
     select_viewport_entries(entries, pins, limit, false)
 }
 
@@ -596,7 +584,7 @@ pub fn older_viewport_entries(
     entries: &[SessionEntry],
     pins: &[String],
     limit: usize,
-) -> Result<(Vec<SessionEntry>, usize), AdmissionError> {
+) -> Result<Vec<SessionEntry>, AdmissionError> {
     select_viewport_entries(entries, pins, limit, true)
 }
 
@@ -605,7 +593,7 @@ fn select_viewport_entries(
     pins: &[String],
     limit: usize,
     older: bool,
-) -> Result<(Vec<SessionEntry>, usize), AdmissionError> {
+) -> Result<Vec<SessionEntry>, AdmissionError> {
     let by_id = entries
         .iter()
         .enumerate()
@@ -647,13 +635,12 @@ fn select_viewport_entries(
             }
         }
     }
-    let candidate = entries
+    Ok(entries
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| selected.contains(&index).then_some(entry))
-        .collect::<Vec<_>>();
-    let bytes = encoded_entry_bytes(&candidate)?;
-    Ok((candidate.into_iter().cloned().collect(), bytes))
+        .cloned()
+        .collect())
 }
 
 pub fn older_depth(entries: &[SessionEntry], pins: &[String]) -> usize {
@@ -706,7 +693,6 @@ pub fn merge_viewport(
         return Err(AdmissionError::Disconnected);
     }
     // At most the bounded retained viewport plus the bounded transport pages.
-    // Payload clones share normalized messages; final admission is byte checked.
     Ok(old
         .iter()
         .chain(incoming.iter().filter(|entry| {
@@ -722,11 +708,11 @@ pub fn merge_viewport(
 
 /// Refresh may extend an already displayed window only through exact identity
 /// and identical native records. Conflicts or a disconnected branch are not a
-/// destructive replacement. Check budgets before cloning the candidate payload.
+/// destructive replacement. Check the entry limit before cloning the payload.
 pub fn merge_refresh(
     old: &[SessionEntry],
     incoming: &[SessionEntry],
-) -> Result<(Vec<SessionEntry>, usize), AdmissionError> {
+) -> Result<Vec<SessionEntry>, AdmissionError> {
     let old_by_id: HashMap<_, _> = old
         .iter()
         .filter_map(|entry| entry.meta.id.as_deref().map(|id| (id, entry)))
@@ -754,7 +740,7 @@ pub fn merge_refresh(
 
 pub fn checked_entries<'a>(
     entries: impl Iterator<Item = &'a SessionEntry>,
-) -> Result<(Vec<SessionEntry>, usize), AdmissionError> {
+) -> Result<Vec<SessionEntry>, AdmissionError> {
     let mut references = Vec::new();
     let mut ids = HashSet::new();
     for entry in entries {
@@ -768,18 +754,7 @@ pub fn checked_entries<'a>(
         }
         references.push(entry);
     }
-    let bytes = encoded_entry_bytes(&references)?;
-    Ok((references.into_iter().cloned().collect(), bytes))
-}
-
-fn encoded_entry_bytes(entries: &[&SessionEntry]) -> Result<usize, AdmissionError> {
-    let mut total: usize = 2; // "[" + "]"
-    for (index, entry) in entries.iter().enumerate() {
-        let encoded = serde_json::to_vec(&WireSessionEntry::from(*entry))
-            .map_err(|_| AdmissionError::Invalid)?;
-        total = total.saturating_add(encoded.len() + usize::from(index > 0));
-    }
-    Ok(total)
+    Ok(references.into_iter().cloned().collect())
 }
 
 #[cfg(test)]

@@ -1,9 +1,18 @@
 //! Ports of the pre-extraction worker regressions. Exercise the real channel,
 //! admission and row projection, rather than rebuilding the retired App worker.
-use std::{path::Path, sync::atomic::Ordering};
+use std::{
+    num::NonZeroUsize,
+    path::Path,
+    sync::{Mutex, atomic::Ordering},
+    time::{Duration, Instant},
+};
 
-use octarium_api::snapshots::{
-    SessionCommandInventory, SettingAction, SettingChoice, SettingControl,
+use octarium_api::{
+    Backend, BackendError, Cancellation, Capabilities, ErrorCode, LocalLifetimePolicy, Query,
+    QueryResult, RequestHandle, RequestId, SnapshotSubscription, Wake,
+    identity::ResourceKey,
+    requests::{RequestQueue, RequestReceiver},
+    snapshots::{SessionCommandInventory, SettingAction, SettingChoice, SettingControl},
 };
 use octarium_domain::session::{
     conversation::TimelineItem,
@@ -1184,4 +1193,325 @@ fn navigation_is_fenced_by_the_published_reading_handle() {
     assert!(!navigation.following);
     assert!(navigation.anchor.is_none());
     assert_eq!(navigation.latest_revision, 3);
+}
+
+/// History paging needs a real query admission seam. `CommandBackend` only
+/// serves command requests, so these mailbox tests use a minimal backend that
+/// retains history queries for explicit answers by the test.
+struct HistoryBackend {
+    service: ServiceId,
+    queue: RequestQueue<Query, QueryResult>,
+    receiver: Mutex<RequestReceiver<Query, QueryResult>>,
+    refusal: Mutex<Option<ErrorCode>>,
+}
+
+impl HistoryBackend {
+    fn start(service: &ServiceId) -> Arc<Self> {
+        let (queue, receiver) =
+            RequestQueue::bounded(service.clone(), NonZeroUsize::new(8).unwrap());
+        Arc::new(Self {
+            service: service.clone(),
+            queue,
+            receiver: Mutex::new(receiver),
+            refusal: Mutex::new(None),
+        })
+    }
+
+    fn refuse(&self, code: ErrorCode) {
+        *self.refusal.lock().unwrap() = Some(code);
+    }
+
+    fn answer(&self, result: Result<QueryResult, BackendError>) {
+        let admitted = self
+            .receiver
+            .lock()
+            .unwrap()
+            .try_recv()
+            .expect("a history query should be admitted");
+        assert!(admitted.completion.begin_execution().unwrap());
+        admitted.completion.complete(result).unwrap();
+    }
+
+    fn has_query(&self) -> bool {
+        self.receiver.lock().unwrap().try_recv().is_ok()
+    }
+}
+
+impl Backend for HistoryBackend {
+    fn identity(&self) -> ServiceId {
+        self.service.clone()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            sessions: true,
+            settings: false,
+            extensions: false,
+            files: false,
+            file_save: false,
+            workspace_registry: false,
+            request_capacity: NonZeroUsize::new(8).unwrap(),
+            subscription_capacity: NonZeroUsize::new(1).unwrap(),
+            lifetime: LocalLifetimePolicy::desktop(),
+        }
+    }
+
+    fn command(
+        &self,
+        _: octarium_api::Command,
+    ) -> Result<RequestHandle<octarium_api::CommandResult>, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "history mailbox fixture has no commands",
+        ))
+    }
+
+    fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError> {
+        if let Some(code) = *self.refusal.lock().unwrap() {
+            return Err(BackendError::new(code, "SECRET-history-request"));
+        }
+        self.queue.submit(query)
+    }
+
+    fn snapshot_subscribe(
+        &self,
+        _: Vec<ResourceKey>,
+        _: Option<Wake>,
+    ) -> Result<SnapshotSubscription, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "history mailbox fixture has no snapshots",
+        ))
+    }
+
+    fn cancel(&self, _: &RequestId) -> Result<Cancellation, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "history mailbox fixture has no cancellation",
+        ))
+    }
+}
+
+#[test]
+fn new_unnamed_session_does_not_query_for_earlier_messages() {
+    let mut fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    let snapshot = Arc::make_mut(fixture.snapshots.get_mut(&key).unwrap());
+    assert!(snapshot.summary.name.is_none());
+    // A provider can announce a session path before it writes any history.
+    snapshot.summary.session_file = Some("announced.jsonl".into());
+    snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 0,
+        omitted_entries: 0,
+    });
+    let backend = HistoryBackend::start(&fixture.backend.service);
+    let handle: BackendHandle = backend.clone();
+
+    assert!(
+        fixture
+            .inbox
+            .history
+            .project(&key, &fixture.backend.service, snapshot)
+            .is_some()
+    );
+    fixture.mailbox.load_older(1, key.clone(), None).unwrap();
+    let project = fixture.project.clone();
+    let outcome = fixture.inbox.dispatch(
+        &mut fixture.handle,
+        Admission {
+            request: 1,
+            published: 1,
+            backend: Some(&handle),
+            owner: Some(&mut fixture.owner),
+            snapshots: &fixture.snapshots,
+            project: &|_| Some(project.clone()),
+        },
+    );
+
+    assert!(outcome.error.is_none());
+    let paging = fixture.inbox.history_paging(&key).unwrap();
+    assert!(!paging.has_older);
+    assert!(!paging.loading);
+    assert_eq!(paging.error, None);
+    assert!(!backend.has_query());
+}
+
+#[test]
+fn history_load_failure_is_published_by_the_pager_without_an_app_toast() {
+    let mut fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    fixture.snapshots.insert(
+        key.clone(),
+        Arc::new(super::super::history::paging_snapshot(&key)),
+    );
+    let backend = HistoryBackend::start(&fixture.backend.service);
+    backend.refuse(ErrorCode::ReadFailed);
+    let handle: BackendHandle = backend.clone();
+
+    fixture.mailbox.load_older(1, key.clone(), None).unwrap();
+    let project = fixture.project.clone();
+    let outcome = fixture.inbox.dispatch(
+        &mut fixture.handle,
+        Admission {
+            request: 1,
+            published: 1,
+            backend: Some(&handle),
+            owner: Some(&mut fixture.owner),
+            snapshots: &fixture.snapshots,
+            project: &|_| Some(project.clone()),
+        },
+    );
+
+    assert!(outcome.changed, "the load command dirtied its lane");
+    assert!(
+        outcome.error.is_none(),
+        "the pager owns a history failure; it must not become an App toast"
+    );
+    assert!(fixture.inbox.dirty.contains(&key));
+    let paging = fixture.inbox.history_paging(&key).unwrap();
+    assert_eq!(paging.error, Some(ErrorCode::ReadFailed));
+    assert!(!paging.loading);
+    assert_eq!(paging.pages, 0);
+    assert!(paging.has_older);
+    assert!(!backend.has_query(), "only the refused admission was made");
+}
+
+#[test]
+fn history_retry_runs_after_dispatch_navigation_and_marks_its_lane_dirty() {
+    use octarium_ui_message::navigation::{Navigation, NavigationIntent};
+
+    let mut fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    let service = fixture.backend.service.clone();
+    let backend = HistoryBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let base = Instant::now();
+    let ticks = Arc::new(AtomicU64::new(0));
+    fixture.inbox.history.set_clock({
+        let ticks = ticks.clone();
+        move || base + Duration::from_millis(ticks.load(Ordering::SeqCst))
+    });
+
+    let snapshot = Arc::new(super::super::history::paging_snapshot(&key));
+    fixture.snapshots.insert(key.clone(), snapshot.clone());
+    let wait = |inbox: &mut SessionInbox| {
+        inbox
+            .history
+            .request(&handle, &service, &snapshot, 1)
+            .unwrap();
+        backend.answer(Err(BackendError::new(
+            ErrorCode::QueueFull,
+            "SECRET-queue-full",
+        )));
+        assert!(inbox.history.poll(&key));
+        assert_eq!(inbox.history_paging(&key).unwrap().error, None);
+    };
+
+    wait(&mut fixture.inbox);
+    fixture
+        .mailbox
+        .navigate_messages(
+            1,
+            key.clone(),
+            NavigationIntent {
+                namespace: 0,
+                sequence: 1,
+                action: Navigation::JumpLatest,
+            },
+        )
+        .unwrap();
+    let project = fixture.project.clone();
+    let outcome = fixture.inbox.dispatch(
+        &mut fixture.handle,
+        Admission {
+            request: 1,
+            published: 1,
+            backend: Some(&handle),
+            owner: Some(&mut fixture.owner),
+            snapshots: &fixture.snapshots,
+            project: &|_| Some(project.clone()),
+        },
+    );
+    assert!(outcome.changed);
+    assert!(outcome.error.is_none());
+    assert!(!backend.has_query(), "JumpLatest cancels the waiting retry");
+    let paging = fixture.inbox.history_paging(&key).unwrap();
+    assert!(!paging.loading);
+    assert_eq!(paging.error, None);
+    assert_eq!(paging.pages, 0);
+
+    // A later due retry is admitted by the command pass itself; no timer wakes
+    // the worker. Its lane is marked dirty so the row republishes.
+    wait(&mut fixture.inbox);
+    ticks.store(150, Ordering::SeqCst);
+    let outcome = fixture.inbox.dispatch(
+        &mut fixture.handle,
+        Admission {
+            request: 1,
+            published: 1,
+            backend: Some(&handle),
+            owner: Some(&mut fixture.owner),
+            snapshots: &fixture.snapshots,
+            project: &|_| Some(project.clone()),
+        },
+    );
+    assert!(outcome.changed, "an admitted retry dirties its lane");
+    assert!(outcome.error.is_none());
+    assert!(fixture.inbox.dirty.contains(&key));
+    assert!(backend.has_query(), "the due retry reached the backend");
+    assert!(fixture.inbox.history_paging(&key).unwrap().loading);
+}
+
+#[test]
+fn load_older_reports_the_real_mailbox_capacity_and_carries_only_the_follow_pause() {
+    use octarium_ui_message::navigation::{Navigation, NavigationIntent};
+
+    let fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    for _ in 0..COMMANDS - 1 {
+        fixture.mailbox.load_older(1, key.clone(), None).unwrap();
+    }
+    let intent = NavigationIntent {
+        namespace: 0,
+        sequence: 1,
+        action: Navigation::Follow(false),
+    };
+    fixture
+        .mailbox
+        .load_older(1, key.clone(), Some(intent))
+        .expect("the final slot accepts the combined load");
+    assert_eq!(
+        fixture.mailbox.load_older(1, key.clone(), None),
+        Err(ErrorCode::QueueFull)
+    );
+
+    // Drain through the real worker receiver: the combined pause is the last
+    // accepted command, so it cannot be split into a refused second send.
+    let mut last = None;
+    for _ in 0..COMMANDS {
+        last = Some(fixture.inbox.commands.try_recv().expect("accepted command"));
+    }
+    assert!(matches!(
+        last,
+        Some(Command::LoadOlder(
+            _,
+            _,
+            Some(NavigationIntent {
+                action: Navigation::Follow(false),
+                ..
+            })
+        ))
+    ));
+
+    // The freed slot admits the next demand...
+    fixture
+        .mailbox
+        .load_older(2, key.clone(), None)
+        .expect("a drained slot accepts a new load");
+    // ...and closing the worker half makes every later send terminal.
+    drop(fixture.inbox);
+    assert_eq!(
+        fixture.mailbox.load_older(3, key, None),
+        Err(ErrorCode::Closed)
+    );
 }

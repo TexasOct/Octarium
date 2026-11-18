@@ -305,7 +305,13 @@ fn assert_write_failure_is_terminal(wait: bool) {
     let client = test_client_with_cancel(failure.clone(), failure);
     let other = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
     let (sender, receiver) = mpsc::channel();
-    client.pending.lock_or_recover().insert(other, sender);
+    client.pending.lock_or_recover().insert(
+        other,
+        PendingCall {
+            sender,
+            history: None,
+        },
+    );
     let subscription = Arc::new(SubscriptionQueue::new(1));
     client
         .subscriptions
@@ -337,11 +343,11 @@ fn assert_write_failure_is_terminal(wait: bool) {
     );
     assert!(shutdowns.load(Ordering::Relaxed) > 0);
     assert!(matches!(
-        receiver
-            .recv_timeout(Duration::from_millis(100))
-            .unwrap()
-            .outcome,
-        Outcome::Unknown { .. }
+        receiver.recv_timeout(Duration::from_millis(100)).unwrap(),
+        Reply::Result(OperationResult {
+            outcome: Outcome::Unknown { .. },
+            ..
+        })
     ));
     assert!(matches!(
         subscription.pop(),
@@ -397,7 +403,13 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
     ];
     let original = RequestId::new("capture", octarium_protocol::Epoch(1), 99);
     let (sender, receiver) = mpsc::channel();
-    client.pending.lock_or_recover().insert(original, sender);
+    client.pending.lock_or_recover().insert(
+        original,
+        PendingCall {
+            sender,
+            history: None,
+        },
+    );
     let receiver = Arc::new(Mutex::new(receiver));
     let wakes = Arc::new(AtomicU64::new(0));
     for fixture in &fixtures {
@@ -412,9 +424,11 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
                         .lock()
                         .unwrap()
                         .try_recv()
-                        .expect("pending Unknown before output wake")
-                        .outcome,
-                    Outcome::Unknown { .. }
+                        .expect("pending Unknown before output wake"),
+                    Reply::Result(OperationResult {
+                        outcome: Outcome::Unknown { .. },
+                        ..
+                    })
                 ));
             }
             for check in &checks {
@@ -505,18 +519,18 @@ fn a_stale_epoch_refusal_cancels_the_native_lane_without_waiting_for_eof() {
     let until = Instant::now() + Duration::from_secs(1);
     let (id, reply) = loop {
         if let Some(pending) = client.pending.lock().unwrap().iter().next() {
-            break (pending.0.clone(), pending.1.clone());
+            break (pending.0.clone(), pending.1.sender.clone());
         }
         assert!(Instant::now() < until, "request was not admitted");
         thread::sleep(Duration::from_millis(1));
     };
     reply
-        .send(OperationResult {
+        .send(Reply::Result(OperationResult {
             id,
             outcome: Outcome::Failed {
                 error: ErrorBody::new("stale_epoch", "restarted"),
             },
-        })
+        }))
         .unwrap();
     assert!(matches!(
         request.join().unwrap(),

@@ -7,7 +7,7 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode};
-use octarium_protocol::{OUTPUT_WINDOW_BYTES, OutputGrant, OutputMessage};
+use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES, OutputGrant, OutputMessage};
 use octarium_sync::PoisonExt;
 use octarium_transport::{OutputSignal, Transport};
 use octarium_wire::{
@@ -77,38 +77,48 @@ impl Shared {
         wake
     }
 }
-/// Drop the oldest contiguous data run and replace it with one gap.
-///
-/// Returns the number of bytes no longer queued. Metadata and End are never
-/// dropped, and the replacement preserves the byte cursor for later chunks.
-fn collapse_oldest_data(queue: &mut VecDeque<OutputMessage>) -> Option<usize> {
-    let (generation, from, mut next) = match queue.front()? {
-        OutputMessage::Data {
-            generation, offset, ..
-        } => (*generation, *offset, *offset),
-        _ => return None,
-    };
-    let mut dropped = 0;
-    while let Some(OutputMessage::Data {
-        generation: current,
-        offset,
-        bytes,
-    }) = queue.front()
+/// Pack a validated, contiguous byte stream within the receive window. Only
+/// the latest pending metadata snapshot matters. Removing its predecessor
+/// also lets us pack the two byte runs on either side of it again.
+fn enqueue_output(queue: &mut VecDeque<OutputMessage>, message: OutputMessage) {
+    if matches!(message, OutputMessage::Metadata(_))
+        && let Some(index) = queue
+            .iter()
+            .position(|event| matches!(event, OutputMessage::Metadata(_)))
     {
-        if *current != generation || *offset != next {
-            break;
+        queue.remove(index);
+        let suffix = queue.split_off(index);
+        for event in suffix {
+            enqueue_output(queue, event);
         }
-        dropped += bytes.len();
-        next += bytes.len() as u64;
-        queue.pop_front();
     }
-    queue.push_front(OutputMessage::Gap {
-        generation,
-        from,
-        next,
-        prelude: Vec::new(),
-    });
-    Some(dropped)
+    if let (
+        Some(OutputMessage::Data {
+            generation: previous,
+            offset: start,
+            bytes: pending,
+        }),
+        OutputMessage::Data {
+            generation,
+            offset,
+            bytes,
+        },
+    ) = (queue.back_mut(), &message)
+        && previous == generation
+        && *start + pending.len() as u64 == *offset
+    {
+        let take = (OUTPUT_DATA_BYTES - pending.len()).min(bytes.len());
+        pending.extend_from_slice(&bytes[..take]);
+        if take < bytes.len() {
+            queue.push_back(OutputMessage::Data {
+                generation: *generation,
+                offset: *offset + take as u64,
+                bytes: bytes[take..].to_vec(),
+            });
+        }
+    } else {
+        queue.push_back(message);
+    }
 }
 
 pub(super) struct OutputStream {
@@ -328,53 +338,9 @@ impl OutputStream {
                                 inbox.received_generation = generation;
                                 inbox.outstanding = 0;
                             }
-                            if matches!(message, OutputMessage::Metadata(_))
-                                && matches!(inbox.queue.back(), Some(OutputMessage::Metadata(_)))
-                            {
-                                inbox.queue.pop_back();
-                            }
-                            // Bytes remain charged by daemon credit until parsed, even
-                            // after dequeue. This cap additionally bounds zero-byte events.
-                            // PTY reads may be only a few bytes. Coalesce adjacent
-                            // chunks without adding credit or changing stream order.
-                            let merged = if let (
-                                Some(OutputMessage::Data {
-                                    generation: old,
-                                    offset,
-                                    bytes: pending,
-                                }),
-                                OutputMessage::Data {
-                                    generation,
-                                    offset: next,
-                                    bytes,
-                                },
-                            ) = (inbox.queue.back_mut(), &message)
-                            {
-                                if old == generation
-                                    && *offset + pending.len() as u64 == *next
-                                    && pending.len() + bytes.len()
-                                        <= octarium_protocol::OUTPUT_DATA_BYTES
-                                {
-                                    pending.extend_from_slice(bytes);
-                                    true
-                                } else {
-                                    false
-                                }
-                            } else {
-                                false
-                            };
-                            if !merged {
-                                if inbox.queue.len() >= 128 {
-                                    // The parser is behind. Drop the oldest contiguous
-                                    // data run into a gap instead of revoking the lane:
-                                    // the terminal resets and catches up from the next
-                                    // complete chunk, while Metadata/End stay queued.
-                                    let dropped = collapse_oldest_data(&mut inbox.queue)
-                                        .ok_or_else(|| "PTY output event budget exhausted")?;
-                                    inbox.outstanding = inbox.outstanding.saturating_sub(dropped);
-                                }
-                                inbox.queue.push_back(message);
-                            }
+                            // Pending bytes stay charged until the parser acknowledges
+                            // them. Only the daemon can advance the gap generation.
+                            enqueue_output(&mut inbox.queue, message);
                             inbox.wake.clone()
                         };
                         if let Some(wake) = wake {
@@ -408,10 +374,14 @@ impl OutputStream {
                     // Credit cannot wait behind a PTY write; input is separately
                     // bounded to one original operation and shares no JSON RPC.
                     for message in [ack, credit.input.take()].into_iter().flatten() {
-                        let result = message
-                            .encode()
+                        let result = message.encode().map_err(|_| ()).and_then(|frame| {
+                            octarium_transport::send_frame(
+                                writer.as_mut(),
+                                &frame,
+                                octarium_transport::FRAME_WRITE_TIMEOUT,
+                            )
                             .map_err(|_| ())
-                            .and_then(|frame| writer.send(&frame).map_err(|_| ()));
+                        });
                         if result.is_err() {
                             // A sealed byte stream must not lose its queued tail
                             // merely because its final credit raced a clean EOF.

@@ -6,7 +6,7 @@ use nsh_platform_gpui::{
 };
 use nsh_platform_macos::{
     NativeComponent as AppKitComponent,
-    objc2::{MainThreadMarker, MainThreadOnly, rc::Retained},
+    objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained, runtime::AnyObject},
     objc2_app_kit::NSView,
     objc2_foundation::{NSPoint, NSRect, NSSize},
 };
@@ -24,6 +24,14 @@ struct Probe {
     clipped: bool,
     size: [f32; 2],
 }
+
+fn anchor() -> gpui::Bounds<gpui::Pixels> {
+    gpui::Bounds::new(
+        gpui::point(gpui::px(0.), gpui::px(0.)),
+        gpui::size(gpui::px(0.), gpui::px(0.)),
+    )
+}
+
 impl Render for Probe {
     fn render(
         &mut self,
@@ -39,10 +47,7 @@ impl Render for Probe {
             window,
             cx,
         );
-        self.host.placed(Some(gpui::Bounds::new(
-            gpui::point(gpui::px(0.), gpui::px(0.)),
-            gpui::size(gpui::px(0.), gpui::px(0.)),
-        )));
+        self.host.placed(Some(anchor()));
         self.host.render(window, cx);
         let clicks = self.clicks.clone();
         gpui::div().size_full().children(self.clipped.then(|| {
@@ -58,6 +63,21 @@ impl Render for Probe {
         }))
     }
 }
+
+fn has_mask(parent: &NSView) -> bool {
+    let layer: Retained<AnyObject> = unsafe { msg_send![parent, layer] };
+    let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
+    mask.is_some()
+}
+
+fn assert_parked(parent: &NSView) {
+    assert!(parent.isHidden());
+    assert!(
+        !has_mask(parent),
+        "a parked GPUI attachment releases its mask"
+    );
+}
+
 fn assert_visual(input: &NSView, size: [f64; 2], covered: bool) {
     let parent = unsafe { input.superview() }.expect("same native attachment remains mounted");
     assert_eq!(
@@ -67,6 +87,7 @@ fn assert_visual(input: &NSView, size: [f64; 2], covered: bool) {
     );
     assert_eq!(input.frame().size, parent.bounds().size);
     assert!(!parent.isHidden());
+    assert_eq!(has_mask(&parent), covered);
     let point = NSPoint::new(40., size[1] - 40.);
     // NSView::hitTest takes its superview's coordinates, not its own.
     let point = parent.convertPoint_toView(point, unsafe { parent.superview() }.as_deref());
@@ -104,11 +125,37 @@ pub fn run() {
                 window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: gpui::point(gpui::px(40.),gpui::px(40.)), click_count: 1, ..Default::default() }), cx);
                 assert_eq!(observed.get(), 1, "a GPUI popup above a retained native terminal must receive its real composition hitbox click");
             }).unwrap();
-            handle.update(cx, |probe, _, cx| { probe.clipped=false; probe.size=[260.,160.]; cx.notify(); }).unwrap();
+            handle.update(cx, |probe, window, cx| {
+                let parent = unsafe { retained.superview() }.unwrap();
+                probe.host.placed(None);
+                assert_parked(&parent);
+                probe.host.placed(Some(anchor()));
+                assert_visual(&retained, [300., 200.], true);
+
+                probe.host.placed(None);
+                probe.host.set_prop(
+                    "gpuiLayout",
+                    Some(&serde_json::json!({
+                        "bounds": [0., 0., 260., 160.], "clips": [], "holes": [],
+                    })),
+                    window,
+                    cx,
+                );
+                assert_parked(&parent);
+                probe.host.placed(Some(anchor()));
+                assert_visual(&retained, [260., 160.], false);
+                let restored_parent = unsafe { retained.superview() }.unwrap();
+                assert!(std::ptr::eq(&*parent, &*restored_parent));
+            }).unwrap();
+            handle.update(cx, |probe, _, cx| {
+                probe.clipped = false;
+                probe.size = [280., 180.];
+                cx.notify();
+            }).unwrap();
             any.update(cx, |_, window, cx| {
                 window.draw(cx).clear(cx);
-                assert_visual(&retained,[260.,160.],false);
-                println!("Real hidden GPUI composition: popup click, visual bounds, size-only resize and native recovery passed");
+                assert_visual(&retained, [280., 180.], false);
+                println!("Real hidden GPUI composition: popup click, park and reveal, resize and native recovery passed");
                 window.remove_window();
                 cx.quit();
             }).unwrap();

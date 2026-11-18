@@ -10,10 +10,7 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_api::SessionKey;
-use octarium_ui_sessions::{
-    composer::{state::Composer, view::AgentActions},
-    controller::mailbox::Watermarks,
-};
+use octarium_ui_sessions::{composer::state::Composer, controller::mailbox::Watermarks};
 
 use crate::nsh::{
     ui::dock::{
@@ -142,7 +139,12 @@ impl ViewState {
     /// Reconcile only already-admitted logical tabs. No focus/Open call, selection
     /// mutation or receipt replay: publication replaces the exact resource in place.
     pub(in crate::nsh::window) fn reconcile_session_hosts(&self) {
-        let model = self.model.get_untracked();
+        self.model
+            .with_untracked(|model| self.reconcile_session_placements(model));
+        self.collect_session_hosts();
+    }
+
+    fn reconcile_session_placements(&self, model: &Model) {
         let known = self.placements.with_untracked(|p| p.resources.clone());
         for (old, leaf) in known {
             let ResourceIdentity::Session { key, .. } = &old.identity else {
@@ -199,7 +201,6 @@ impl ViewState {
             // an inactive body. The selected body above is recreated explicitly.
             self.placements.update(|p| p.place_resource(resource, leaf));
         }
-        self.collect_session_hosts();
     }
 
     fn session_replacement_admitted(&self, resource: &ResourcePlacementId, leaf: LeafId) -> bool {
@@ -391,36 +392,6 @@ impl ViewState {
             .with(|model| reconcile_selection(model, state.selected, state.selection_revision));
     }
 
-    pub(crate) fn host_agent_actions(&self, host: &SessionHost) -> AgentActions {
-        let gate = self.clone();
-        let create = self.clone();
-        let gate_host = host.clone();
-        let create_host = host.clone();
-        AgentActions {
-            disabled: Rc::new(move |choice| {
-                !gate_host.live()
-                    || gate.host_leaf(&gate_host.id).is_none_or(|leaf| {
-                        let state = gate.for_leaf(leaf.0);
-                        state.selected_host().is_none_or(|h| h.id != gate_host.id)
-                            || state.agent_disabled(choice)
-                    })
-            }),
-            create: Rc::new(move |choice| {
-                if create_host.live()
-                    && let Some(leaf) = create.host_leaf(&create_host.id)
-                {
-                    let state = create.for_leaf(leaf.0);
-                    if state
-                        .selected_host()
-                        .is_some_and(|h| h.id == create_host.id)
-                    {
-                        state.new_agent_session(choice);
-                    }
-                }
-            }),
-        }
-    }
-
     /// An old close can settle without removing a replacement placement. Native
     /// identity is key/incarnation, so a new authority sharing that body must not
     /// be retired by the old successful operation.
@@ -458,33 +429,35 @@ impl ViewState {
     }
 
     fn collect_session_hosts(&self) {
-        let model = self.model.get_untracked();
-        for host in self.hosts.get_untracked() {
-            if model.sessions.iter().any(|row| {
-                row.key == host.id.key
-                    && row.incarnation.is_some()
-                    && row.incarnation != host.id.incarnation
-            }) {
-                host.retired.set(true);
-            }
-        }
-        let mut removed = Vec::new();
-        self.hosts.with_untracked(|hosts| {
-            for h in hosts {
-                // Filtering/sync effects can still be queued inside the frame's
-                // batch. Never treat that interval as proof of native revocation.
-                if h.retired.get_untracked()
-                    && !model
-                        .sessions
-                        .iter()
-                        .any(|row| row.key == h.id.key && row.incarnation == h.id.incarnation)
-                    && h.model.with_untracked(|m| m.sessions.is_empty())
-                    && !h.composer.editor_request().editable
-                    && !h.composer.retention_pending()
-                {
-                    removed.push(h.clone());
+        let removed = self.model.with_untracked(|model| {
+            self.hosts.with_untracked(|hosts| {
+                for host in hosts {
+                    if model.sessions.iter().any(|row| {
+                        row.key == host.id.key
+                            && row.incarnation.is_some()
+                            && row.incarnation != host.id.incarnation
+                    }) {
+                        host.retired.set(true);
+                    }
                 }
-            }
+            });
+            self.hosts.with_untracked(|hosts| {
+                hosts
+                    .iter()
+                    // Filtering/sync effects can still be queued inside a frame's
+                    // batch. Removal requires the native editor to be revoked.
+                    .filter(|h| {
+                        h.retired.get_untracked()
+                            && !model.sessions.iter().any(|row| {
+                                row.key == h.id.key && row.incarnation == h.id.incarnation
+                            })
+                            && h.model.with_untracked(|m| m.sessions.is_empty())
+                            && !h.composer.editor_request().editable
+                            && !h.composer.retention_pending()
+                    })
+                    .cloned()
+                    .collect()
+            })
         });
         self.remove_session_hosts(removed);
         self.reclaim_session_hosts(HOST_SOFT_LIMIT);

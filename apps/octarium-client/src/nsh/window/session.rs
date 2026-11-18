@@ -5,20 +5,31 @@ pub(crate) mod agent;
 pub(crate) mod hosts;
 
 impl ViewState {
+    /// The one monotonic sequence for client-authored navigation. A history
+    /// admission builds its combined follow pause from the same counter, so the
+    /// pause can never overtake an earlier user jump.
+    fn navigation_intent(
+        namespace: u64,
+        action: crate::nsh::runtime::history::Navigation,
+    ) -> crate::nsh::runtime::history::NavigationIntent {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        crate::nsh::runtime::history::NavigationIntent {
+            namespace,
+            sequence: NEXT.fetch_add(1, Ordering::Relaxed),
+            action,
+        }
+    }
+
+    /// Send one user navigation action under the current dispatch generation.
     pub(crate) fn navigate_messages(
         &self,
         source: &crate::nsh::ui::conversation::ReadingSource,
         action: crate::nsh::runtime::history::Navigation,
     ) {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         let Some(namespace) = source.2 else { return };
         if let Some(connection) = &self.connection {
-            let intent = crate::nsh::runtime::history::NavigationIntent {
-                namespace,
-                sequence: NEXT.fetch_add(1, Ordering::Relaxed),
-                action,
-            };
+            let intent = Self::navigation_intent(namespace, action);
             if let Err(error) = connection.sessions().navigate_messages(
                 self.model.with_untracked(|model| model.request),
                 source.0.clone(),
@@ -29,14 +40,32 @@ impl ViewState {
         }
     }
 
-    pub(crate) fn request_history(&self, key: SessionKey, _demand: crate::HistoryDemand) {
-        let Some(connection) = &self.connection else {
-            return;
-        };
-        let request = self.model.with_untracked(|model| model.request);
-        if let Err(error) = connection.sessions().load_older(request, key) {
-            self.model.update(|model| model.error = Some(error));
+    /// Admit one history demand for `source` under its original dispatch
+    /// generation. The generation is carried into the command, where the
+    /// dispatcher's existing generation and snapshot fences cover the load and
+    /// its folded follow pause together. Admission refusal is returned to the
+    /// pager, which owns the row's retry surface; it is not an App toast.
+    pub(crate) fn request_history(
+        &self,
+        source: &crate::nsh::ui::conversation::ReadingSource,
+        _demand: crate::HistoryDemand,
+        request: u64,
+    ) -> Result<(), octarium_api::ErrorCode> {
+        if self.model.with_untracked(|model| model.request) != request {
+            return Err(octarium_api::ErrorCode::StaleGeneration);
         }
+        let Some(connection) = &self.connection else {
+            return Err(octarium_api::ErrorCode::Closed);
+        };
+        let intent = source.2.map(|namespace| {
+            Self::navigation_intent(
+                namespace,
+                crate::nsh::runtime::history::Navigation::Follow(false),
+            )
+        });
+        connection
+            .sessions()
+            .load_older(request, source.0.clone(), intent)
     }
     #[cfg(test)]
     pub(in crate::nsh) fn fixture_selection(&self) -> agent::Selection {
@@ -333,49 +362,6 @@ impl ViewState {
             None if next.creation_settled >= submission => self.session_awaiting.set(None),
             // Not yet admitted, or still open.
             None => {}
-        }
-    }
-    pub(super) fn agent_disabled(&self, choice: &octarium_api::snapshots::SettingChoice) -> bool {
-        if self.routed {
-            return self.active().agent_disabled(choice);
-        }
-        self.selected_host()
-            .is_none_or(|host| host.composer.permission_source().is_none())
-            || self.agent_awaiting.get().is_some()
-            || self
-                .current()
-                .is_none_or(|row| !octarium_ui_sessions::controller::advertised(&row.agent, choice))
-    }
-    pub(super) fn new_agent_session(&self, choice: octarium_api::snapshots::SettingChoice) {
-        if self.routed {
-            return self.active().new_agent_session(choice);
-        }
-        if self.agent_disabled(&choice) {
-            return;
-        }
-        let Some(target) = self.current().and_then(|row| row.agent.target.clone()) else {
-            return;
-        };
-        let Some(submission) = self.agent_sequence.get().checked_add(1) else {
-            return;
-        };
-        let intent = AgentIntent {
-            target,
-            choice,
-            submission,
-        };
-        if let Some(port) = &self.port {
-            match port.new_agent_session(intent.target.connection, intent.clone()) {
-                Ok(()) => {
-                    self.agent_sequence.set(submission);
-                    self.agent_awaiting.set(Some(submission));
-                    self.agent_selection.update(|selection| {
-                        selection.created = None;
-                        selection.pending = Some((intent, self.selection_revision.get()))
-                    });
-                }
-                Err(error) => self.model.update(|model| model.error = Some(error)),
-            }
         }
     }
 }

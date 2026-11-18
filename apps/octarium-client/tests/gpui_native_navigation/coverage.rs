@@ -1,7 +1,11 @@
 //! Uses the same plain NSView attachment class GPUI Fast allocates. Never opens
 //! or activates a window, and never injects events into the user's application.
 use nsh_platform_macos::{
-    objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained, runtime::AnyObject},
+    objc2::{
+        MainThreadMarker, MainThreadOnly, msg_send,
+        rc::{Retained, Weak, autoreleasepool},
+        runtime::{AnyClass, AnyObject, Bool},
+    },
     objc2_app_kit::NSView,
     objc2_foundation::{NSPoint, NSRect, NSSize},
 };
@@ -10,6 +14,69 @@ use super::native_coverage::Coverage;
 
 fn contains(r: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= r[0] && p[1] >= r[1] && p[0] < r[0] + r[2] && p[1] < r[1] + r[3]
+}
+
+fn paint_mask(attachment: &NSView) -> Option<Retained<AnyObject>> {
+    let layer: Retained<AnyObject> = unsafe { msg_send![attachment, layer] };
+    unsafe { msg_send![&*layer, mask] }
+}
+
+fn park_and_restore(
+    root: &NSView,
+    attachment: &NSView,
+    input: &NSView,
+    underlay: &NSView,
+    coverage: &mut Coverage,
+) {
+    let size = [400., 240.];
+    let hole = [[10., 20., 100., 80.]];
+    let covered = NSPoint::new(30., 200.);
+    let open = NSPoint::new(200., 140.);
+
+    attachment.setHidden(true);
+    coverage.update(size, &hole, &[], false);
+    assert!(paint_mask(attachment).is_none());
+    assert!(coverage.input_rects().is_empty());
+
+    for _ in 0..8 {
+        let (old_mask, old_tile) = autoreleasepool(|_| {
+            coverage.set_active(true);
+            attachment.setHidden(false);
+            let mask = paint_mask(attachment).expect("reveal installs the current mask");
+            let tiles: Retained<AnyObject> = unsafe { msg_send![&*mask, sublayers] };
+            let tile: Retained<AnyObject> = unsafe { msg_send![&*tiles, objectAtIndex: 0usize] };
+            assert!(std::ptr::eq(&*root.hitTest(covered).unwrap(), underlay));
+            assert!(std::ptr::eq(&*root.hitTest(open).unwrap(), input));
+
+            attachment.setHidden(true);
+            coverage.set_active(false);
+            assert!(paint_mask(attachment).is_none());
+            assert!(coverage.input_rects().is_empty());
+            assert!(std::ptr::eq(&*root.hitTest(open).unwrap(), underlay));
+            // Drain CA's pending setters before checking the detached object.
+            let transaction = AnyClass::get(c"CATransaction").unwrap();
+            unsafe {
+                let _: () = msg_send![transaction, flush];
+            }
+            (Weak::from_retained(&mask), Weak::from_retained(&tile))
+        });
+        assert!(old_mask.load().is_none(), "parking releases the mask tree");
+        assert!(old_tile.load().is_none(), "parking releases the mask tiles");
+    }
+
+    // Parked updates can replace geometry and input policy without mounting
+    // another tree. Reveal must apply the final state to the original child.
+    coverage.update(size, &hole, &[], true);
+    coverage.update(size, &[], &[[0., 0., 400., 240., 12.]], false);
+    assert!(paint_mask(attachment).is_none());
+    coverage.set_active(true);
+    assert!(paint_mask(attachment).is_some());
+    attachment.setHidden(false);
+    assert!(std::ptr::eq(&*root.hitTest(covered).unwrap(), input));
+    assert!(std::ptr::eq(
+        &*root.hitTest(NSPoint::new(1., 239.)).unwrap(),
+        underlay
+    ));
 }
 
 pub fn run() {
@@ -23,9 +90,13 @@ pub fn run() {
     root.addSubview(&attachment);
     attachment.addSubview(&input);
     attachment.setWantsLayer(true);
-    let coverage = Coverage::new(attachment.clone());
-    coverage.update([400., 240.], &[[10., 20., 100., 80.]], &[], false);
     let layer: Retained<AnyObject> = unsafe { msg_send![&*attachment, layer] };
+    unsafe {
+        let _: () = msg_send![&*layer, setMasksToBounds: Bool::YES];
+    }
+    let mut coverage = Coverage::new(attachment.clone());
+    park_and_restore(&root, &attachment, &input, &underlay, &mut coverage);
+    coverage.update([400., 240.], &[[10., 20., 100., 80.]], &[], false);
     let mask: Retained<AnyObject> = unsafe { msg_send![&*layer, mask] };
     let tiles: Retained<AnyObject> = unsafe { msg_send![&*mask, sublayers] };
     let count: usize = unsafe { msg_send![&*tiles, count] };
@@ -33,6 +104,10 @@ pub fn run() {
         count, 4,
         "paint mask subtracts the same popup rectangle as hit testing"
     );
+    coverage.update([400., 240.], &[[10., 20., 100., 80.]], &[], true);
+    assert!(coverage.input_rects().is_empty());
+    assert!(std::ptr::eq(&*paint_mask(&attachment).unwrap(), &*mask));
+    coverage.update([400., 240.], &[[10., 20., 100., 80.]], &[], false);
     let rects = coverage.input_rects();
     assert!(!rects.iter().any(|r| contains(*r, [30., 40.])));
     assert!(rects.iter().any(|r| contains(*r, [200., 100.])));
@@ -54,15 +129,17 @@ pub fn run() {
         !attachment.isHidden(),
         "a small popup cannot hide the whole terminal"
     );
-    coverage.update([400., 240.], &[], &[], false);
+    coverage.update([400., 240.], &[], &[[0., 0., 400., 240., 0.]], false);
     let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
-    assert!(mask.is_none(), "closing a popup removes its paint mask");
+    assert!(mask.is_none(), "a full-slot rectangle needs no paint mask");
     let hit = root.hitTest(covered).unwrap();
     assert_eq!(
         Retained::as_ptr(&hit),
         Retained::as_ptr(&input),
         "closing a popup restores the same native view"
     );
+    coverage.update([400., 240.], &[], &[[0., 0., 399., 240., 0.]], false);
+    assert!(paint_mask(&attachment).is_some());
     coverage.update([400., 240.], &[], &[[20., 20., 200., 120., 12.]], false);
     let mask: Retained<AnyObject> = unsafe { msg_send![&*layer, mask] };
     let clip: Retained<AnyObject> = unsafe { msg_send![&*mask, mask] };

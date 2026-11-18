@@ -1251,3 +1251,221 @@ conversation 9／9（projection 合计 16／16）、`cargo ck`/`ckt` 通过。
   payload 释放／完整 handoff 尚未成立。physical stop acknowledgement 有独立回归，
   不等于其 Exited 已投递。生产 bounded poll 未开启，B5 保持开放。
 - 仅合入工作树，未重启 client／daemon、未请求 provider、未改动其他并行文件。
+
+### 2026-11-18 当前实现的用户反馈
+
+用户确认首条 User 消失和冷开／重启后的重复尾段在当前实现中均已消失。两项专项排查
+结束，纳入阶段 E 的常规业务回归。早前记录保留当时的复现和诊断结果。本条依据用户
+实际使用反馈，P1／B5 和完整链路继续按 [实施门禁](implement.md) 验收。
+
+### 2026-11-18 快滚历史分页验收
+
+- 上滑触发的测量只保留一项。完成时复核会话、代次、方向、位置和加载状态。尾部行变化时，
+  以测得索引处的行标识、位置及缓存版本判断锚点是否仍有效。
+- 本地请求队列满时，等待 50 ms，复核作用域，再测量并尝试一次。`LoadOlder` 可以同槽携带
+  退出跟随的意图。请求获准后才记录冷却和锚点。失败在分页区展示，可由用户重试。
+- 查询句柄锁短暂竞争时继续观察同一请求。查询返回 `Busy` 或 `QueueFull` 时等待 150 ms，
+  在原游标和作用域内最多重试一次。已失效的历史游标仍按已有路径报错。
+- NSH 挂载回放中，测量等待时同会话追加尾行，需求次数由旧实现的 0 恢复到 1。接着前置
+  8 条旧消息，通过同一段实际挂载文本的窗口坐标验证位移小于 1 点，请求次数仍为 1。
+  对照中保持旧的缓存版本，从而跳过锚点恢复，实测位移 604 点。
+- 合入后相关定向测试 180／180，最终 conversation 和菜单挂载测试 25／25。日志为
+  `/tmp/session-fast-history-local-main-tests.log`、`/tmp/session-fast-history-final-client-scoped.log`
+  和 `/tmp/session-fast-history-mounted-text-control.log`。以上为离线验证，原生滚动及完整业务链路
+  仍走阶段 E。
+- 全工作区 all-target check 通过。串行测试中 client 410 项通过、3 项忽略，client 架构
+  31／31 通过。测试在 `crates/codex/tests/backend_registration.rs:502` 遇到两项 worker
+  停止超时。workspace fmt 和严格 Clippy 仍有其他路径的差异与错误。日志为
+  `/tmp/session-fast-history-final-workspace-{check,tests,fmt,clippy}.log`。
+
+### 2026-11-18 P1 FIFO 来源回放与 Pi 握手回放
+
+- 真实服务 pump 接收同一批次中的 129 条 A 会话 Start 和两条 B 会话 Start。A 的队首受
+  128 条预算阻塞时，B 保持原 owner 和 generation，native 来源经历 A→B→A。测试以受控
+  的 End 释放一个 A 的名额。修复前 B 的两条原始事件离开 FIFO，并被投影到新来源。
+  同源对照通过，两条同文、不同 producer 的 Start 各形成一条 preview。该受控 End
+  只用于复现，生产 FIFO 的控制事件投递仍需单独验收。
+- `crates/pi/src/agent/runtime/tests.rs` 的离线子进程回放通过真实解码、启动握手和轮询。
+  两条消息分别位于首次 `get_state` 回复之前、第二次 `get_state` 回复之前，各保留原
+  session、generation 和不同的 stdout observation。启动专用回复由握手消费，第二次
+  回复可由轮询取得。消息的 producer ID 仍为空。这些事实为后续设计提供进程来源证据，
+  native 文件归属还需单独证明。主线 Pi lib 248／248 通过，日志为
+  `/tmp/session-window-p1-pi-origin-main-pi-lib.log`。
+
+### 2026-11-18 P1 服务批次来源与 Pi 接收边界
+
+- `crates/sessions/src/service/poll.rs` 在接收非空批次时返回一次性信号。服务 worker
+  同步 runtime 后为批次记录各已挂载会话的 generation、owner 与 history source。
+  后续分段搬运沿用该 scope。ABA 回放比较 FIFO 后缀的完整原始事件并断言顺序，同源
+  回放保留两条不同 producer 的正文。来自当前 `get_state` 的同批已绑定文件确认可以
+  细化原 scope，随后 preview 正常进入投影。此处的来源证明始于服务接收边界。
+- Pi 身份握手的 deferred 队列已满 256 条时，在发送 `get_state` 前拒绝。回归覆盖满额
+  重试、最后一槽及已缓存身份。主线 Pi lib 251／251 通过。JSONL 在行缓冲达到配额后
+  拒绝第一个超限字节并立即释放缓冲，精确边界继续接受，遇 LF 后恢复普通解码。现有
+  16 MiB 与图像路径 384 MiB 的单条上限保持有效。
+- 首次全包执行发现两条 `projection_history` 测试通过 helper 在 worker pump 前提前
+  消费批次接收信号。改由实际 pump 取得回执，保留历史补读与消息顺序断言。`cargo ck`、
+  `cargo ckt` 及 `cargo nextest run -p octarium-pi -p octarium-sessions -p octarium-service --lib`
+  最终通过，1021／1021。日志为 `/tmp/session-window-p1-fifo-source-main-revalidated.log`。
+- Pi 上游逐条 native 归属、整体队列字节预算、阻塞后缀控制回执与 canonical payload
+  释放继续开放。生产有界拉取等待 B5 验收。
+- Pi stderr 单行最多保留 64 KiB 原始字节。遇到超限字节后释放原缓冲，行结束时交付
+  一条固定诊断。真实子进程回归覆盖精确边界、超长行后恢复 CRLF 及无末尾换行的超长
+  段。旧实现的超长行交付 70,017 字节。合入后的 supervisor 定向测试 77／77 通过，
+  日志为 `/tmp/session-window-p1-pi-stderr-main.log`。
+- Pi 共享接收 FIFO 同时限制 256 条和 384 MiB 计费字节。stdout 按原始记录计费，
+  含 CR、除 LF。两种接收路径都扣减原入队计费。回放用单条读取分别验证 EOF 尾记录
+  和退出事件，主工作树 Pi lib 261／261 通过。握手延后队列、adapter batch 和解码
+  后内存仍需单独核算。日志为 `/tmp/session-window-p1-pi-receiver-main.log`。
+- Pi 握手延后队列独立限制 256 条和 384 MiB 计费字节。借用队首检查额度，接受后
+  转移原计费，拒绝时保留队首和后缀。握手只直接消费精确匹配的 `get_state` 回执。
+  回归覆盖额度不足、回复相关性及 FIFO 的精确扣减。主工作树 Pi lib 265／265 通过，
+  日志为 `/tmp/session-window-p1-pi-deferred-byte-main.log`。
+- Pi raw poll 按条数和原始计费字节限制单次读取。stale 记录在过滤前计费，回收诊断
+  按保留的字节数计费。额度不足时保留 receiver 或 deferred 队首和后缀。回归覆盖零
+  额度、精确耗尽后的排空观察、RPC 相关状态、stale 计费及诊断先于退出事件的顺序。
+  执行超时后，主 session 复核补丁。隔离与主工作树的 Pi ck、ckt 和 lib 272／272
+  均通过。中立端口、服务队列和生产启用后续验收。
+- 本轮清理将早期实验 worktree 的补丁、未跟踪文件和旧 `/tmp` 证据集中归档，原路径
+  可通过 `~/.local/state/octarium/session-window-cleanup/20261118-213807/manifest.json`
+  查找对应备份。
+- Pi 通过中立 `AccountedPoll` 交付检查条数和原始计费字节。回归由真实 capability
+  入口触发，检查零额度及字节不足时仍保留队首。恰好用尽一条、9 字节的额度时，
+  同一 observation 的工具事件对完整交付，随后一轮读到空才确认排空。主工作树
+  协议库和 Pi 的 ck、ckt、lib 296／296 通过，日志为
+  `/tmp/session-window-p1-pi-accounted-main.log`。
+- Directory 按共享字节余额轮转。Boxed 和 Reserved 保留批次计费、违约标记与原始
+  envelopes。主工作树包装层与协议的定向测试 14／14 通过。隔离全包 446／448，
+  剩余两项为主线也可复现的 host idle／teardown 超时。
+- `RuntimeService` 接入默认关闭的 `enable_accounted_poll`。回归覆盖预算、单批所有权、
+  违约原件保留和无进展后重新配置。主工作树 sessions ck、ckt、lib 207／207 通过，
+  日志为 `/tmp/session-window-p1-accounted-service-main.log`。真实进程和调度资格仍待验收。
+
+### 计费轮询服务验收与 Codex 重开历史对照（2026-11-18）
+
+- `RuntimeService::enable_accounted_poll` 分别配置 envelope、record 和 source byte 额度。
+  违约批次按原顺序保留，拒绝其排空结论。合法零 record 且尚未读空的批次经过维护帧后
+  继续轮询。退休回归只有在下一轮观察到空后才通过。恢复旧暂停条件可复现该回归失败。
+- Codex 离线 app-server fixture 对照 live `EntryAppended`、消息结束和工具事件与重开后的
+  历史。匹配依据为完整条目键、父节点和 typed payload。持久化保证与正文释放仍待验证。
+- 主工作树两包 ck、ckt 通过。sessions 210／210，Codex app-server 29／29，另有 5 项
+  ignored。日志为 `/tmp/session-window-p1-accounted-codex-main.log`。生产配置仍默认关闭。
+- 真实离线 Pi 子进程回归覆盖 Boxed 和 Reserved。少 1 字节时，服务收到空的未排空批次，
+  保留调度需求。重新配置后，含 CR 的原始工具记录恰好占满字节预算，同一 observation
+  的两条中立事件按序交付，下一批收到独立的 `AgentStart`。显式停止通过生命周期回执
+  确认，FIFO 无退出尾项。自然退出和持续受阻时的控制进展留待独立验收。
+  主工作树 host ck、ckt 和该回归 1／1 通过，覆盖有无 Reserved 的两种组合，日志为
+  `/tmp/session-window-p1-accounted-pipe-main.log`。主工作树 Host `test(accounted)` 定向
+  复验 4／4 通过。自然退出回归的两次隔离执行均超时且未留下补丁，这项门禁保持开放。
+- Codex 反例仅改离线保存结果中的 item ID，保持正文、角色和工具结果父节点不变。新
+  catalog 重开后应用完整历史，原条目仍在 `pending_appended_entries` 且元数据是
+  `Unknown`；替代条目是 `Message`，两条正文按各自的精确来源 ID 独立保留。待确认
+  的 `EntryAppended` 也可投影为 `HistoryMessage`，不能用行类型或同文判定确认。
+  主工作树 Codex fmt、ck、ckt 和 app-server 30／30 通过，另有 5 项 ignored，日志
+  `/tmp/session-window-p1-codex-negative-main.log`。这只验证离线身份隔离，不证明真实
+  持久化或允许释放正文。
+- 工作区 all-target check 通过；全量串行测试在 client 411 通过、1 失败、3 ignored 后
+  中止，失败为 `daemon_terminal_survives_workspace_navigation_and_retires_after_close`
+  的 `terminal navigation stalled`。短时限重跑未完成，不能作为通过证据。全量 fmt 有
+  既有差异，strict clippy 卡在 Pi `stdio.rs` 的 redundant field names；未修改无关代码。
+
+### canonical 回执与 live 正文保留（2026-11-19）
+
+- 服务回归 `correlated_history_without_persistence_proof_keeps_exact_preview_custody`
+  通过真实 worker pump 关联已发出的 `ReadHistory(Head)`。回执与 live 消息的 producer、
+  raw、typed 正文一致，历史游标和 leaf 前进，且只应用一个 canonical 条目。当前与挂起
+  两种情况下，原草稿、preview 数和正文计费字节均不变。未改变生产释放逻辑；该回归
+  不证明持久化或 UI 交接。
+- 主工作树 service ck、ckt、定向 `neutral_runtime` 16／16、定向格式检查通过。日志为
+  `/tmp/session-window-p1-canonical-retention-main.log`。
+
+### 最后一轮空读后的 canonical 补齐（2026-11-19）
+
+- `late_canonical_after_empty_read_waits_for_the_next_applied_message_end` 通过真实
+  worker pump 注入相关联的离线 Pi 读回执。首轮增量历史返回空，不推进游标，也不隐藏
+  已结束的正文；两次静默结算和后续 `AgentStart` 均不读历史。下一次有效 `MessageEnd`
+  从原确认游标只发出一次新读，两个晚到条目各取得自己的 native ID，且各显示一次。
+- 主工作树 service ck、ckt、定向格式检查与 `projection_history` 52／52 通过，日志为
+  `/tmp/session-window-p1-late-canonical-main.log`。未改生产代码。该回归模拟回执的
+  先后顺序，不证明实际 JSONL 持久化、无新触发时的补齐或正文释放权威。
+
+### 同 ID 历史回执冲突保留原条目（2026-11-19）
+
+- 真实 service pump 接收已关联的 Full 历史回执。条目 ID、父节点及可见 Text 相同，
+  但 Thinking 不同；修复前原始 `pending_appended_entries` 变为空。完全匹配与回执
+  省略该 ID 的对照均通过。RED 日志为 `/tmp/session-window-p1-pending-conflict-tests.log`。
+- `crates/domain/src/session/projection/appended.rs` 按待确认原件检查同批条目。一个
+  同 ID 冲突即排除该回执对该 ID 的确认，不受批内顺序影响。普通 Message 比较完整
+  typed 内容、ID、父节点与时间戳，允许未改变消息本体的外层元数据变化；其他类型
+  仍要求原有精确比较。Full 和 Incremental 均保留唯一原件及 `Unknown` 元数据，
+  后续精确回执仍可确认；其他条目可推进游标。未改显式 `EntryUpdated` 或 live
+  payload 释放规则。
+- 隔离工作树 domain 139／139、service 572／572。主工作树两包 ck、ckt 通过，
+  domain／service 定向 19／19、Pi `domain_projection` 56／56、Codex 重开历史
+  对照 2／2；格式与补丁检查通过。日志为 `/tmp/session-window-p1-pending-conflict-main.log`。
+  本批不证明持久化或关闭 P1／B5。
+
+### Pi stdout JSONL 暂存缓冲（2026-11-19）
+
+- `partial_record_staging_growth_stays_within_non_power_of_two_limit` 在旧实现下复现
+  13 字节上限时 `Vec` 隐式扩到 16 字节。修复对暂存缓冲的扩容请求设上限，不改变
+  有效记录接受、CRLF 计费或拒绝超长记录后恢复解码的行为。另有 0／1 字节对照。
+- 主工作树 Pi ck、ckt、定向格式检查和协议测试 18／18 通过，Pi lib 276／276 通过。
+  日志 `/tmp/session-window-p1-pi-framing-cap-{main,full}.log`。这只约束暂存缓冲的
+  扩容请求；不代表堆内存或进程 RSS 的全链路上限。
+
+### 已关联的历史 RPC 不越过受阻正文（2026-11-19）
+
+- `correlated_history_response_cannot_overtake_a_blocked_preview_head` 经真实 service
+  pump 驱动同一批次：A 的第 129 条 preview 超出额度；B 的已关联历史回执在其后。
+  重复 pump 保留两个原始 envelope 及其顺序，B 的回执仍待处理、历史游标不变，A 的
+  129 份正文各有一个所有者。测试直接路由匹配的 End 空出一个位置后，原队首与回执按序
+  处理；B 的确认游标和叶节点推进，原生历史项只出现一次。
+- 主工作树 service ck、ckt、定向格式和 `preview_lane`／`projection_history` 67／67
+  通过，日志 `/tmp/session-window-p1-rpc-suffix-main.log`。未改生产代码。对照中的
+  End 不是生产旁路；该结果不证明持续受阻时的 RPC 进展或自然退出顺序。
+
+### Pi 独立文件分页不释放 live 正文（2026-11-19）
+
+- `fresh_pi_native_page_does_not_release_matching_live_preview` 通过公开历史分页请求和真实
+  Pi 文件 reader，读到在匿名 live preview 准入后追加的原生条目。页内 ID、父节点及按序的
+  Thinking／Text 正确；没有 producer 对应证据。原 preview、预算、保留 timeline、
+  游标与 leaf、opening incarnation、runtime generation 及命令计数均不变。
+- 与原有 1068 条分页回归共用测试装配；主工作树 service ck、ckt、定向格式与历史分页
+  5／5 通过，日志 `/tmp/session-window-p1-pi-native-page-main-focused.log`。仅新增测试，
+  不证明实际 writer 持久提交、preview 释放或完整 P1／B5 验收。
+
+### Pi 原始轮询报告字节拒绝（2026-11-19）
+
+- Pi 原始已计费轮询只在实际比较并拒绝队首时报告该记录的完整计费量。覆盖延后队列、
+  共享接收队列和完成队列；拒绝不移出记录，也不计入已处理条数／字节。零额度、
+  恰好耗尽额度和末尾 reap 本身不产生这个信号。
+- 主工作树 Pi ck、ckt、定向格式检查和 lib 277／277 通过，日志
+  `/tmp/session-window-p1-pi-accounted-refusal-main.log`。中立批次尚未传递该字段；
+  不改变服务策略、不启用生产有界拉取，也不证明内存上限或持续受阻时的控制进展。
+
+### 混合能力目录拒绝计费轮询且不消费队列（2026-11-19）
+
+- `crates/host/src/backend_host/runtime_dependencies/tests/accounted_directory.rs`
+  经真实 Directory → Boxed → RuntimeService 组合（有无 Reserved 包装各一次）验证：
+  先由支持计费的 adapter 正常交付一条事件，再延迟构造不支持计费的第二个 adapter。
+  下一轮报告 `Unsupported`，两个子队列原样保留，不回退到普通或仅计数轮询；后续
+  `drain` 与显式 `request_poll` 均不重新调度。adapter 由测试夹具提供，未调用真实 provider。
+- 主工作树 host `ck`、`ckt`、定向格式检查与 `runtime_dependencies` 13／13 通过，日志
+  `/tmp/session-window-p1-accounted-directory-main.log`。仅新增回归，不改变生产默认关闭策略。
+
+### 计费轮询区分剩余额度与整轮超限（2026-11-19）
+
+- `AccountedPollBatch::refused_head_source_bytes` 携带实际被拒绝队首的完整计费量。
+  Directory 仅合成已查询且有效子批次的最大值；标记违约的批次不转发该信号。
+  无信号不代表没有队首等待，拒绝不推进排空纪元。
+- 队首只超过本轮剩余额度时，已准入前缀照常交付，维护轮次后继续，原队首不丢。
+  超过整轮额度时，显式启用的服务报告 `AccountedOversizedHead` 并暂停，不靠唤醒
+  重试、不自动加额。待前缀和维护结算后，显式给足额度可恢复原序交付。
+- 主工作树五 crate `ck`、`ckt`、定向格式与 `accounted | bounded` 118／118 通过；
+  包含真实离线 Pi 子进程经 Boxed／Reserved 的暂停、恢复、工具事件对与显式停止，
+  以及混合能力目录的拒绝。workspace 全目标 locked/offline check 通过。日志
+  `/tmp/session-window-p1-accounted-head-limit-main.log`、
+  `/tmp/session-window-p1-accounted-head-limit-workspace-check.log`。隔离五 crate 全量
+  667／669，两个 host 生命周期超时在隔离基线复现。生产默认仍关闭；不证明 RSS、自然
+  退出投递顺序、持续压力下的 RPC 进展或 canonical 释放。

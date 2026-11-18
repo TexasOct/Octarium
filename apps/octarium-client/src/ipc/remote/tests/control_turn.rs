@@ -53,7 +53,7 @@ fn client_with_probe(fail_ping: bool) -> (RemoteClient, Arc<Mutex<Vec<Vec<u8>>>>
 #[test]
 fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
     struct CompleteThenClose {
-        pending: Arc<Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>>,
+        pending: Arc<Mutex<PendingCalls>>,
         closed: Arc<Mutex<Option<String>>>,
     }
     impl Transport for CompleteThenClose {
@@ -62,14 +62,14 @@ fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
                 octarium_protocol::decode_payload(frame, &octarium_protocol::Limits::default())
                     .unwrap();
             let request: OperationRequest = deserialize(payload).unwrap();
-            let sender = self.pending.lock_or_recover().remove(&request.id).unwrap();
-            sender
-                .send(OperationResult {
+            let call = self.pending.lock_or_recover().remove(&request.id).unwrap();
+            call.sender
+                .send(Reply::Result(OperationResult {
                     id: request.id,
                     outcome: Outcome::Completed {
                         body: serde_json::json!({ "settled": true }),
                     },
-                })
+                }))
                 .unwrap();
             *self.closed.lock_or_recover() = Some("EOF after delivered reply".into());
             Ok(())
@@ -171,7 +171,13 @@ fn ping_write_failure_between_chunks_fences_the_remaining_batch() {
     let (client, frames) = client_with_probe(true);
     let original = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
     let (send, receive) = mpsc::channel();
-    client.pending.lock_or_recover().insert(original, send);
+    client.pending.lock_or_recover().insert(
+        original,
+        PendingCall {
+            sender: send,
+            history: None,
+        },
+    );
     assert!(matches!(
         client.send_without_wait(
             octarium_wire::catalog::OPERATION_QUERY,
@@ -184,11 +190,11 @@ fn ping_write_failure_between_chunks_fences_the_remaining_batch() {
         InvalidationReason::Transport
     );
     assert!(matches!(
-        receive
-            .recv_timeout(Duration::from_secs(1))
-            .unwrap()
-            .outcome,
-        Outcome::Unknown { .. }
+        receive.recv_timeout(Duration::from_secs(1)).unwrap(),
+        Reply::Result(OperationResult {
+            outcome: Outcome::Unknown { .. },
+            ..
+        })
     ));
     assert_eq!(
         frames.lock_or_recover().len(),

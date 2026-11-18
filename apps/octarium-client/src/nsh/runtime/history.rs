@@ -42,9 +42,9 @@ impl Worker {
         let mut changed = previous != self.model.history.len();
         let dirtied = removed;
         for row in &mut self.model.sessions {
-            let Some(snapshot) = self.snapshots.get(&row.key) else {
+            if !self.snapshots.contains_key(&row.key) {
                 continue;
-            };
+            }
             let paging = self.inbox.history_paging(&row.key);
             let view = HistoryView {
                 status: history_status(paging, row.incarnation.unwrap_or_default()),
@@ -52,10 +52,7 @@ impl Worker {
                     .inbox
                     .history_join(&row.key)
                     .unwrap_or(HistoryJoin::NoBoundary),
-                has_earlier: paging.is_some_and(|paging| paging.has_older)
-                    || snapshot
-                        .reading_window
-                        .is_some_and(|window| window.omitted_entries > 0),
+                has_earlier: paging.is_some_and(|paging| paging.has_older),
                 unresolved: false,
                 navigation: self.inbox.history_navigation(&row.key).unwrap_or_default(),
             };

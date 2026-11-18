@@ -7,6 +7,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{
@@ -25,6 +26,50 @@ use octarium_ui_message::{
 mod logging;
 #[cfg(test)]
 mod tests;
+
+/// One failed retriable attempt is retried after this delay. It is a dispatch
+/// cadence, not a timer: a waiting lane is admitted by the next command pass
+/// that observes the due instant.
+const RETRY_DELAY: Duration = Duration::from_millis(150);
+/// Bound retry admissions in one command pass so many overdue lanes cannot
+/// monopolize the backend queue. Remaining due lanes wait for the next pass.
+const MAX_RETRY_ADMISSIONS: usize = 4;
+
+/// Local read admission for one lane. A lane owns at most one receipt or one
+/// scheduled retry, so loading is derived instead of stored separately.
+enum ReadState {
+    Idle,
+    InFlight {
+        request: RequestHandle<QueryResult>,
+        generation: u64,
+        retry_spent: bool,
+    },
+    Waiting {
+        due: Instant,
+        generation: u64,
+    },
+}
+
+impl ReadState {
+    fn loading(&self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+}
+
+/// Monotonic time seam for retry scheduling.
+struct Clock(Arc<dyn Fn() -> Instant + Send + Sync>);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self(Arc::new(Instant::now))
+    }
+}
+
+impl Clock {
+    fn now(&self) -> Instant {
+        (self.0)()
+    }
+}
 
 /// Structural projection metadata used only to suppress duplicate diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,9 +92,10 @@ struct PagedSession {
     view: Option<String>,
     join: HistoryJoin,
     revision: u64,
-    request: Option<RequestHandle<QueryResult>>,
+    read: ReadState,
     next_older: Option<String>,
-    loading: bool,
+    tail_available: bool,
+    tail_anchor: Option<String>,
     error: Option<BackendError>,
     pages: u64,
     rows: Arc<Vec<TranscriptRow>>,
@@ -78,9 +124,10 @@ impl PagedSession {
             view: None,
             join: HistoryJoin::NoBoundary,
             revision: 0,
-            request: None,
+            read: ReadState::Idle,
             next_older: None,
-            loading: false,
+            tail_available: false,
+            tail_anchor: None,
             error: None,
             pages: 0,
             rows: Arc::default(),
@@ -89,6 +136,28 @@ impl PagedSession {
             navigation_sequence: 0,
             jump_pending: false,
             summary: None,
+        }
+    }
+
+    fn has_older(&self) -> bool {
+        if self.pages == 0 {
+            self.tail_available
+        } else {
+            self.next_older.is_some()
+        }
+    }
+
+    fn update_tail(&mut self, snapshot: &SessionSnapshot) {
+        self.tail_available = tail_available(snapshot);
+        self.tail_anchor = self
+            .tail_available
+            .then(|| oldest_native_boundary(snapshot))
+            .flatten()
+            .filter(|meta| meta.parent_id.is_some())
+            .and_then(|meta| meta.id.clone());
+        if self.pages == 0 && !self.tail_available {
+            self.read = ReadState::Idle;
+            self.error = None;
         }
     }
 
@@ -132,8 +201,7 @@ impl PagedSession {
         if combined.len() > MAX_WINDOW_ENTRIES {
             combined.drain(..combined.len() - MAX_WINDOW_ENTRIES);
         }
-        let (entries, _bytes) = checked_entries(combined.iter()).map_err(admission_error)?;
-        self.entries = entries;
+        self.entries = checked_entries(combined.iter()).map_err(admission_error)?;
         self.view = Some(page.view);
         self.pages = self.pages.saturating_add(1);
         self.revision = self.revision.saturating_add(1);
@@ -160,6 +228,7 @@ pub(super) struct HistoryPager {
     transcripts: Transcripts,
     next_identity: u64,
     logger: Option<Logger>,
+    clock: Clock,
 }
 
 impl HistoryPager {
@@ -168,17 +237,26 @@ impl HistoryPager {
         self
     }
 
+    /// Replace the retry clock in tests. Production uses `Instant::now`.
+    #[cfg(test)]
+    pub(super) fn set_clock(&mut self, now: impl Fn() -> Instant + Send + Sync + 'static) {
+        self.clock = Clock(Arc::new(now));
+    }
+
     /// Admit one older-page request for `key`. The first call opens the frozen
     /// tail; later calls continue from the service-issued cursor. A repeated
-    /// call while the request is in flight is a no-op, not a second query.
+    /// call while an attempt or scheduled retry is live is a no-op, not a
+    /// second episode. `generation` is the dispatching connection fence; a
+    /// scheduled retry is only admitted while that fence is still current.
     pub(super) fn request(
         &mut self,
         backend: &BackendHandle,
-        key: &SessionKey,
         service: &ServiceId,
-        incarnation: Option<u64>,
+        snapshot: &SessionSnapshot,
+        generation: u64,
     ) -> Result<(), BackendError> {
-        let incarnation = incarnation.unwrap_or_default();
+        let key = &snapshot.key;
+        let incarnation = opening_incarnation(snapshot);
         if let Some(previous) = self.sessions.get(key)
             && (previous.service != *service || previous.incarnation != incarnation)
         {
@@ -211,51 +289,71 @@ impl HistoryPager {
             .sessions
             .get_mut(key)
             .expect("paging lane inserted above");
-        if session.loading {
+        session.update_tail(snapshot);
+        if session.read.loading() || !session.has_older() {
             return Ok(());
         }
-        if session.pages > 0 && session.next_older.is_none() {
-            return Ok(());
-        }
-        let before = session.next_older.clone();
-        let direction = if session.pages == 0 { "tail" } else { "older" };
-        let pages = session.pages;
-        let entries = session.entries.len() as u64;
-        let revision = session.revision;
-        match backend.query(Query::SessionHistoryPage {
-            session: key.clone(),
-            before,
-            anchor: None,
-        }) {
-            Ok(request) => {
-                session.request = Some(request);
-                session.loading = true;
-                session.error = None;
-                logging::page_requested(
-                    self.logger.as_ref(),
-                    &session.service,
-                    &session.key,
-                    session.incarnation,
-                    direction,
-                    pages,
-                    entries,
-                    revision,
-                );
-                Ok(())
+        admit_page(
+            self.logger.as_ref(),
+            backend,
+            session,
+            generation,
+            false,
+            self.clock.now(),
+        )
+    }
+
+    /// Admit due scheduled retries after the command pass has applied its
+    /// navigation, so JumpLatest or a lane replacement can cancel one first.
+    /// Only an unchanged generation, published model, backend identity and
+    /// opening incarnation are allowed to retry. Invalid waiting states become
+    /// idle without an error or a resubmission.
+    pub(super) fn advance_retries(
+        &mut self,
+        generation: u64,
+        published: u64,
+        backend: Option<&BackendHandle>,
+        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+    ) -> Vec<SessionKey> {
+        let now = self.clock.now();
+        let Self {
+            sessions, logger, ..
+        } = self;
+        let logger = logger.as_ref();
+        let mut affected = Vec::new();
+        let mut admitted = 0;
+        for (key, session) in sessions.iter_mut() {
+            let ReadState::Waiting {
+                due,
+                generation: waiting_generation,
+            } = session.read
+            else {
+                continue;
+            };
+            let current = waiting_generation == generation
+                && generation == published
+                && backend.is_some_and(|backend| backend.identity() == session.service)
+                && snapshots.get(key).is_some_and(|snapshot| {
+                    opening_incarnation(snapshot) == session.incarnation
+                        && (session.pages > 0 || tail_available(snapshot))
+                });
+            if !current {
+                session.read = ReadState::Idle;
+                affected.push(key.clone());
+                continue;
             }
-            Err(error) => {
-                session.error = Some(error.clone());
-                logging::page_failed(
-                    self.logger.as_ref(),
-                    &session.service,
-                    &session.key,
-                    session.incarnation,
-                    "request",
-                    Some(error.code),
-                );
-                Err(error)
+            if due > now || admitted >= MAX_RETRY_ADMISSIONS {
+                continue;
             }
+            admitted += 1;
+            let backend = backend.expect("a current retry has a backend");
+            session.update_tail(&snapshots[key]);
+            // The retry is the last attempt of this episode: a refusal or a
+            // failed receipt now publishes the lane's error.
+            let _ = admit_page(logger, backend, session, generation, true, now);
+            affected.push(key.clone());
         }
+        affected
     }
 
     /// Keys with an in-flight request, so a projection pass can observe them
@@ -263,7 +361,7 @@ impl HistoryPager {
     pub(super) fn pending(&self) -> Vec<SessionKey> {
         self.sessions
             .iter()
-            .filter(|(_, session)| session.request.is_some())
+            .filter(|(_, session)| matches!(session.read, ReadState::InFlight { .. }))
             .map(|(key, _)| key.clone())
             .collect()
     }
@@ -271,19 +369,39 @@ impl HistoryPager {
     /// Observe one lane's in-flight request. Returns true when a page was
     /// installed or a terminal error was observed, so the caller republishes.
     pub(super) fn poll(&mut self, key: &SessionKey) -> bool {
+        self.poll_with(key, |request| request.try_poll())
+    }
+
+    /// Observe the stored original with an injectable one-shot observer. The
+    /// observer borrows that exact handle, so tests exercise the production
+    /// transition without replacing a receipt or admitting another query.
+    fn poll_with(
+        &mut self,
+        key: &SessionKey,
+        poll: impl FnOnce(&RequestHandle<QueryResult>) -> Result<RequestPoll<QueryResult>, BackendError>,
+    ) -> bool {
         let Some(session) = self.sessions.get_mut(key) else {
             return false;
         };
-        let Some(request) = session.request.as_ref() else {
+        let ReadState::InFlight {
+            request,
+            generation,
+            retry_spent,
+        } = &session.read
+        else {
             return false;
         };
-        let polled = match request.try_poll() {
+        let polled = match poll(request) {
             Ok(RequestPoll::Pending) => return false,
             Ok(RequestPoll::Ready(result)) => result,
+            // Observation lock contention is not this operation's outcome.
+            // Keep the receipt; the 16 ms worker poll retries the same handle.
+            Err(error) if error.code == ErrorCode::Busy => return false,
             Err(error) => Err(error),
         };
-        session.request = None;
-        session.loading = false;
+        let generation = *generation;
+        let retry_spent = *retry_spent;
+        session.read = ReadState::Idle;
         match polled {
             Ok(QueryResult::SessionHistoryPage(page)) => {
                 let received = page.entries.len() as u64;
@@ -338,6 +456,16 @@ impl HistoryPager {
                     Some(error.code),
                 );
                 session.error = Some(error);
+                true
+            }
+            Err(error) if retryable(error.code) && !retry_spent => {
+                // The failed attempt is not the operation's outcome yet. Stay
+                // loading and publish neither an error nor a page failure.
+                session.read = ReadState::Waiting {
+                    due: self.clock.now() + RETRY_DELAY,
+                    generation,
+                };
+                session.error = None;
                 true
             }
             Err(error) => {
@@ -402,8 +530,7 @@ impl HistoryPager {
                 let previous_namespace = session.namespace;
                 let previous_pages = session.pages;
                 let previous_entries = session.entries.len() as u64;
-                session.request = None;
-                session.loading = false;
+                session.read = ReadState::Idle;
                 session.error = None;
                 session.entries.clear();
                 session.view = None;
@@ -482,8 +609,8 @@ impl HistoryPager {
         let session = self.sessions.get(key)?;
         Some(PagingView {
             pages: session.pages as usize,
-            has_older: session.next_older.is_some() || (session.pages == 0 && !session.loading),
-            loading: session.loading,
+            has_older: session.has_older(),
+            loading: session.read.loading(),
             error: session.error.as_ref().map(|error| error.code),
             revision: session.revision,
         })
@@ -511,11 +638,7 @@ impl HistoryPager {
         snapshot: &SessionSnapshot,
     ) -> Option<(Arc<Vec<TranscriptRow>>, u64)> {
         let created = !self.sessions.contains_key(key);
-        let incarnation = snapshot
-            .opening
-            .as_ref()
-            .map(|opening| opening.incarnation)
-            .unwrap_or_default();
+        let incarnation = opening_incarnation(snapshot);
         if created {
             let identity = self.next_identity;
             self.next_identity = self.next_identity.checked_add(1)?;
@@ -529,6 +652,7 @@ impl HistoryPager {
         if session.service != *service {
             return None;
         }
+        session.update_tail(snapshot);
         let previous_summary = session.summary;
         let previous_join = session.join;
         let (rows, join) = self.transcripts.project_message_window(
@@ -579,6 +703,133 @@ impl HistoryPager {
         }
         session.summary = Some(summary);
         Some((rows, namespace))
+    }
+}
+
+fn tail_available(snapshot: &SessionSnapshot) -> bool {
+    snapshot.reading_window.is_some_and(|window| {
+        // Omitted metadata includes hidden/off-branch entries. A verified root
+        // in an unclipped timeline proves there are no earlier visible rows.
+        if window.timeline_start == 0
+            && oldest_native_boundary(snapshot).is_some_and(|meta| meta.parent_id.is_none())
+        {
+            return false;
+        }
+        // The timeline can be clipped even without native metadata (e.g. an
+        // unsupported adapter); that is not proof that it is complete.
+        window.timeline_start > 0 || window.omitted_entries > 0
+    })
+}
+
+fn oldest_native_boundary(
+    snapshot: &SessionSnapshot,
+) -> Option<&octarium_domain::session::history::EntryMeta> {
+    use octarium_domain::TimelineItem;
+    let id = snapshot
+        .conversation
+        .timeline
+        .iter()
+        .find_map(|item| match item {
+            TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
+                message.source_entry_id.as_deref()
+            }
+            TimelineItem::Compaction(compaction) => compaction.producer_id(),
+            _ => None,
+        })?;
+    snapshot
+        .conversation
+        .history_entries
+        .iter()
+        .find(|meta| meta.id.as_deref() == Some(id))
+}
+
+#[cfg(test)]
+pub(super) fn paging_snapshot(key: &SessionKey) -> SessionSnapshot {
+    let mut snapshot = crate::controller::drafts::composer::test_snapshot(key);
+    snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 5,
+        omitted_entries: 5,
+    });
+    snapshot
+}
+
+fn opening_incarnation(snapshot: &SessionSnapshot) -> u64 {
+    snapshot
+        .opening
+        .as_ref()
+        .map(|opening| opening.incarnation)
+        .unwrap_or_default()
+}
+
+fn retryable(code: ErrorCode) -> bool {
+    matches!(code, ErrorCode::Busy | ErrorCode::QueueFull)
+}
+
+/// Admit one history page query for a lane. Initial and retried admissions
+/// share this path so both use the same cursor, anchor and logging fields.
+fn admit_page(
+    logger: Option<&Logger>,
+    backend: &BackendHandle,
+    session: &mut PagedSession,
+    generation: u64,
+    retry: bool,
+    now: Instant,
+) -> Result<(), BackendError> {
+    let before = session.next_older.clone();
+    let direction = if session.pages == 0 { "tail" } else { "older" };
+    let pages = session.pages;
+    let entries = session.entries.len() as u64;
+    let revision = session.revision;
+    match backend.query(Query::SessionHistoryPage {
+        session: session.key.clone(),
+        anchor: if before.is_none() {
+            session.tail_anchor.clone()
+        } else {
+            None
+        },
+        before,
+    }) {
+        Ok(request) => {
+            session.read = ReadState::InFlight {
+                request,
+                generation,
+                retry_spent: retry,
+            };
+            session.error = None;
+            logging::page_requested(
+                logger,
+                &session.service,
+                &session.key,
+                session.incarnation,
+                direction,
+                pages,
+                entries,
+                revision,
+                retry,
+            );
+            Ok(())
+        }
+        Err(error) if !retry && retryable(error.code) => {
+            session.read = ReadState::Waiting {
+                due: now + RETRY_DELAY,
+                generation,
+            };
+            session.error = None;
+            Ok(())
+        }
+        Err(error) => {
+            session.read = ReadState::Idle;
+            session.error = Some(error.clone());
+            logging::page_failed(
+                logger,
+                &session.service,
+                &session.key,
+                session.incarnation,
+                "request",
+                Some(error.code),
+            );
+            Err(error)
+        }
     }
 }
 

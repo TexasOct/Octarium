@@ -187,7 +187,7 @@ impl RemoteClient {
         );
         match frame {
             Ok(frame) => {
-                writer.send(&frame)?;
+                send_frame(writer, &frame, octarium_transport::FRAME_WRITE_TIMEOUT)?;
                 self.heartbeat
                     .lock_or_recover()
                     .sent(&nonce, Instant::now());

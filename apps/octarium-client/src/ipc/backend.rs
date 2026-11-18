@@ -745,15 +745,39 @@ fn execute_query(
     sequence: u64,
     query: &Query,
 ) -> Result<QueryResult, BackendError> {
-    let query = WireQuery::try_from(query).map_err(|error| error.to_api())?;
-    let payload = WireQueryRequest::new(workspace.clone(), query);
-    let arguments = serde_json::to_value(payload).map_err(encoding_failed)?;
-    let result = client
-        .call_at::<WireQueryResult>(sequence, OPERATION_QUERY, arguments)
-        .map_err(remote_failed)?;
+    let start = std::time::Instant::now();
+    let mut stage = "encode";
+    let result: Result<_, BackendError> = (|| {
+        let query = WireQuery::try_from(query).map_err(|error| error.to_api())?;
+        let payload = WireQueryRequest::new(workspace.clone(), query);
+        let arguments = serde_json::to_value(payload).map_err(encoding_failed)?;
+        let result = client
+            .call_at::<WireQueryResult>(sequence, OPERATION_QUERY, arguments)
+            .map_err(|error| {
+                stage = match &error {
+                    RemoteError::Operation(_) => "daemon_reply",
+                    RemoteError::Decode(_) | RemoteError::Protocol(_) => "decode",
+                    RemoteError::Timeout => "timeout",
+                    _ => "transport",
+                };
+                remote_failed(error)
+            })?;
+        stage = "decode";
+        result
+            .try_into()
+            .map_err(|error: octarium_wire::error::WireBackendError| error.to_api())
+    })();
+    if let Query::SessionHistoryPage { before, anchor, .. } = query {
+        crate::logging::history_query(
+            sequence,
+            before.is_some(),
+            anchor.is_some(),
+            if result.is_ok() { "complete" } else { stage },
+            result.as_ref().err().map(|error| error.code),
+            start.elapsed(),
+        );
+    }
     result
-        .try_into()
-        .map_err(|error: octarium_wire::error::WireBackendError| error.to_api())
 }
 
 /// Apply one daemon event to the cached snapshot and turn it into the neutral

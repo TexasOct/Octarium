@@ -42,6 +42,48 @@ The duration is not connection uptime. Terminal failures are not advisory-coales
 UI notification admission is DEBUG, not a duplicate backend ERROR. These references
 do not correlate different processes or logging runs.
 
+### Earlier-history paging
+
+Older saved-session pages contain up to 512 native records, regardless of
+individual record size or page bytes. The client still applies its display
+window by item count. The daemon streams the page in bounded frames, without
+applying the general IPC object-size limit. Byte counters in diagnostics are
+measurements, not page limits. A very large record can use more memory and take
+longer to load. Metadata validation and request deadlines still apply. General
+IPC limits still apply to other operations, including initial subscription
+snapshots. Upgrade and restart the client and daemon together (framing protocol
+6, payload schema 21).
+
+### Diagnosing earlier-history loads
+
+Reproduce after restarting both the client and daemon. With the default filter
+(`warn,octarium=info`), look for these events in the JSONL files under
+`$HOME/.octarium/logs/daily/run-*/` (or under `OCTARIUM_LOG_DIR`):
+
+- `client.history.query` and `daemon.history.query`: compare `request_sequence`
+  within the same connection and reproduction window. The client can report
+  transport/timeout failures even when the query never reaches daemon dispatch.
+- `daemon.history.delivery`: distinguishes queued fragments from a framing or queue
+  failure. `queued` means the daemon queued the entire reply, not that the client
+  received it.
+- `history.page.read`: compare `backend_sequence` with the daemon query record.
+  `stage` and `cause` distinguish admission, view expiration, anchor fallback,
+  native read errors, and publication failure. `registry_busy` means the workspace
+  registry lock was unavailable; `scope_changed` means the session scope or
+  ownership could not be confirmed and the page was refused. On `Busy`, the
+  client waits at least 150 ms and retries once with the same cursor if the
+  session scope is still current. A scope mismatch is not auto-retried.
+- `pi.history.native_failure`: gives the native open/read failure category in
+  the daemon log. This record has no request sequence; use the adjacent service
+  record to identify the failed query.
+
+For client paging decisions before and after IPC, start the client with
+`OCTARIUM_LOG='warn,octarium=info,octarium::ui::history=debug'`. These events use
+Octarium's structured logger across crates and do not need another `tracing`
+subscriber. A resubmitted query is marked `retry=true` in
+`ui.history.page.requested`. These events do not include session contents, paths,
+or cursor values.
+
 ## Connection health
 
 Each physical RemoteClient has one reader and a weak-owner liveness monitor.
@@ -257,6 +299,9 @@ NSH's native hitbox and GPUI's separate rectangular composition input barrier.
 Measured menu, drawer, tooltip and toast regions drive the same native paint mask
 and hit-test holes. Explicit ancestor viewport scopes retain rectangular/rounded
 clipping, including deferred retained Dock rows, without creating new body owners.
+Parked attachments release their Core Animation coverage masks and apply the
+latest coverage before becoming visible. Full-slot rectangular clips use the
+attachment layer's own bounds clipping.
 Full-window modals block background native input without erasing the whole
 native slot; measured dialog cards mask only their own paint regions. Other
 backends keep their original native presentation; no upstream NSH/GPUI patch is
@@ -274,11 +319,13 @@ reopening after dismissal, the keyboard handoff between the native composer and
 an overlay's text field (including text composed by an input method, which
 arrives through the window's first responder), and a toast dismissing by swipe
 over the native slot.
-The separate native navigation regression checks attachment masks, rounded clips,
-size-only resizing and unchanged input views. Neither replaces interactive
-acceptance of AppKit first-responder transitions, IME candidate windows or drag
-capture across overlays. GPUI Tab order and modal focus trapping are not integrated
-with these AppKit responders. The attachment bridge is pinned to GPUI Fast 0.1.15
+The separate native navigation regression checks mask release across park/reveal
+cycles, rounded clips, size-only resizing and retained input views. The real GPUI
+test's `basic` mode checks parking and layout updates on the same attachment.
+Neither replaces interactive acceptance of AppKit first-responder transitions,
+IME candidate windows or drag capture across overlays. GPUI Tab order and modal
+focus trapping are not integrated with these AppKit responders. The attachment
+bridge is pinned to GPUI Fast 0.1.15
 and rejects an unexpected attachment class rather than silently losing input.
 
 ```sh

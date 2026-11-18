@@ -137,6 +137,10 @@ pub(crate) fn conversation_reading(
     let message_navigation = MessageNavigation {
         state: navigation_view,
         generation: signal(0),
+        // Local epoch for the user's JumpLatest control: it advances before the
+        // command round-trip so the pager, restore and failure fences cannot
+        // mistake an in-flight jump for the previous reading position.
+        local_jump: signal(0),
         send: std::rc::Rc::new(move |action| {
             if let Some(source) = history_key.get_untracked() {
                 navigating.navigate_messages(&source, action);
@@ -144,12 +148,16 @@ pub(crate) fn conversation_reading(
         }),
     };
     let history_request = state.clone();
+    let request_generation = computed(move || model.with(|model| model.request));
     let paging = HistoryPaging {
         status: history_status,
         has_earlier: history_has_earlier,
-        request: std::rc::Rc::new(move || {
+        request_generation,
+        // A history request carries its dispatch generation: the worker must
+        // not enqueue a demand admitted under an older publication.
+        request: std::rc::Rc::new(move |generation: u64| {
             let Some(source) = history_key.get_untracked() else {
-                return;
+                return Err(octarium_api::ErrorCode::StaleGeneration);
             };
             let status = history_status.get_untracked();
             let demand = match status {
@@ -162,7 +170,7 @@ pub(crate) fn conversation_reading(
                 }
                 _ => crate::HistoryDemand::Tail,
             };
-            history_request.request_history(source.0, demand);
+            history_request.request_history(&source, demand, generation)
         }),
     };
     let follow_intents = signal(std::collections::HashMap::new());
@@ -241,6 +249,10 @@ pub(crate) fn conversation_reading(
                 let Some(source) = jump_source.get_untracked() else {
                     return;
                 };
+                // Advance the local jump epoch before changing follow or
+                // scrolling: the restore and demand fences see the user's
+                // jump immediately, without waiting for the command round-trip.
+                (jump_navigation.local_jump).update(|epoch| *epoch = epoch.wrapping_add(1));
                 // Follow is a scroll policy, not a history rewrite: keep every
                 // loaded row and its disclosure so jumping cannot fold anything.
                 set_follow(jump_intents, source, true);
@@ -284,6 +296,8 @@ pub(crate) fn conversation_reading(
         }
     });
     let create = state.clone();
+    let link_window = state.clone();
+    let link_feedback = use_context::<crate::nsh::ui::notifications::Notifications>();
     let root = view()
         .flex_col()
         .flex_1()
@@ -371,6 +385,37 @@ pub(crate) fn conversation_reading(
             },
             |source| source.clone(),
             move |captured, _| {
+                let reading = captured.get_untracked();
+                let window = link_window.clone();
+                provide_context(octarium_ui_text::markdown::FileOpenHost {
+                    label: "session".into(),
+                    anchor: None,
+                    open: std::rc::Rc::new(move |target| {
+                        if admitted.get_untracked().as_ref() != Some(&reading)
+                            || opening.get_untracked()
+                        {
+                            return false;
+                        }
+                        let leaf = hosts.with_untracked(|hosts| {
+                            hosts.iter().find_map(|host| {
+                                if host.id.key != reading.0 || !window.can_focus_host(host) {
+                                    return None;
+                                }
+                                let id = window.host_leaf(&host.id)?;
+                                let leaf = window.for_leaf(id.0);
+                                (leaf.session_surface.get_untracked()
+                                    && leaf
+                                        .selected_host()
+                                        .is_some_and(|current| current.id == host.id))
+                                .then_some(leaf)
+                            })
+                        });
+                        let Some(leaf) = leaf else {
+                            return false;
+                        };
+                        leaf.open_file_link(&reading.0.workspace, target, link_feedback)
+                    }),
+                });
                 view().flex_col().flex_1().min_h(px(0.0)).child(transcript(
                     captured.get_untracked(),
                     TranscriptContext {
@@ -445,7 +490,6 @@ pub(crate) fn conversation_reading(
                 .px(move || px(inset.get()))
                 .child(panel(
                     host.composer.clone(),
-                    state.host_agent_actions(&host),
                     jump_latest(),
                     available_height,
                     short,
@@ -467,13 +511,19 @@ pub(crate) type ReadingSource = (octarium_api::SessionKey, Option<u64>, Option<u
 pub(crate) struct HistoryPaging {
     pub(crate) status: Memo<Option<crate::HistoryStatus>>,
     pub(crate) has_earlier: Memo<bool>,
-    pub(crate) request: std::rc::Rc<dyn Fn()>,
+    /// Dispatch generation published with the status. A request admitted under
+    /// an older generation is rejected without enqueueing.
+    pub(crate) request_generation: Memo<u64>,
+    pub(crate) request: std::rc::Rc<dyn Fn(u64) -> Result<(), octarium_api::ErrorCode>>,
 }
 
 #[derive(Clone)]
 pub(crate) struct MessageNavigation {
     pub(crate) state: Memo<Option<crate::nsh::runtime::history::NavigationView>>,
     pub(crate) generation: Signal<u64>,
+    /// Local epoch advanced by the JumpLatest control before its command and
+    /// scroll are issued, so effects need not wait for the round-trip.
+    pub(crate) local_jump: Signal<u64>,
     pub(crate) send: std::rc::Rc<dyn Fn(crate::nsh::runtime::history::Navigation)>,
 }
 
@@ -520,6 +570,9 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
     let navigation = message_navigation
         .as_ref()
         .map_or_else(|| signal(0_u64), |navigation| navigation.generation);
+    let local_jump = message_navigation
+        .as_ref()
+        .map_or_else(|| signal(0_u64), |navigation| navigation.local_jump);
     let restoring_position = std::rc::Rc::new(std::cell::Cell::new(false));
     let follow_source = captured.clone();
     if let Some(saved) = message_navigation
@@ -555,6 +608,16 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
         let Some(anchor) = edge_anchor.get() else {
             return;
         };
+        // The JumpLatest click advances its epoch before the command or the
+        // splice, so drop the old anchor here instead of keeping it alive until
+        // the page arrives.
+        let local_jump_epoch = restore_navigation
+            .as_ref()
+            .map_or(0, |navigation| navigation.local_jump.get());
+        if anchor.local_jump_epoch != local_jump_epoch {
+            edge_anchor.set(None);
+            return;
+        }
         let status = restore_paging
             .as_ref()
             .and_then(|paging| paging.status.get());
@@ -579,10 +642,14 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
         reading_owner.run(|| {
             spawn(async move {
                 let _ = list_ref.measure_scroll_position().await;
+                let local_jump_epoch = restore_navigation
+                    .as_ref()
+                    .map_or(0, |navigation| navigation.local_jump.get_untracked());
                 let jumped = restore_navigation
                     .as_ref()
                     .and_then(|navigation| navigation.state.get_untracked())
-                    .is_some_and(|state| state.latest_revision > anchor.latest_revision);
+                    .is_some_and(|state| state.latest_revision > anchor.latest_revision)
+                    || local_jump_epoch != anchor.local_jump_epoch;
                 if source.get_untracked().as_ref() != Some(&restore_source)
                     || jumped
                     || anchor.scroll_y > 1.0
@@ -788,94 +855,265 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
     let demand_source = captured.clone();
     let demand_paging = scroll_paging.clone();
     let demand_navigation = message_navigation.clone();
-    let requested_at = std::cell::Cell::new(None::<std::time::Instant>);
+    let requested_at = std::rc::Rc::new(std::cell::Cell::new(None::<(std::time::Instant, u64)>));
+    // Direction is its own revision: continued upward motion advances the
+    // general navigation generation, but only a downward reversal may cancel
+    // an automatic demand.
+    let direction_revision = std::rc::Rc::new(std::cell::Cell::new(0_u64));
+    let request_direction = direction_revision.clone();
+    let measuring = std::rc::Rc::new(std::cell::Cell::new(false));
+    // A refused admission never reaches the pager lane, so its retry surface
+    // reads this scope instead of a load status. It names the generation, cache
+    // revision and local JumpLatest epoch that refused: a later page, connection
+    // or user jump makes it stale and dismisses the surface.
+    let local_failure = signal(None::<paging::FailureScope>);
+    let failure_paging = scroll_paging.clone();
+    let failure_navigation = message_navigation.clone();
+    let local_failed = computed(move || {
+        let Some(stored) = local_failure.get() else {
+            return false;
+        };
+        let Some(paging) = failure_paging.as_ref() else {
+            return false;
+        };
+        let status = paging.status.get();
+        stored
+            == paging::FailureScope {
+                request: paging.request_generation.get(),
+                cache_revision: status.as_ref().map_or(0, |status| status.cache_revision),
+                reader_revision: status.as_ref().map(|status| status.reader_revision),
+                jump_epoch: failure_navigation
+                    .as_ref()
+                    .and_then(|navigation| navigation.state.get())
+                    .map_or(0, |state| state.latest_revision),
+                local_jump_epoch: local_jump.get(),
+            }
+    });
     let request: std::rc::Rc<dyn Fn(bool)> = std::rc::Rc::new(move |explicit_retry| {
+        // One measurement per source: overlapping wheel and offset callbacks,
+        // including explicit retry, must not queue a second page demand.
+        let Some(measurement) = paging::MeasurementGuard::acquire(measuring.clone()) else {
+            return;
+        };
+        let Some(paging) = demand_paging.clone() else {
+            return;
+        };
         if source.get_untracked().as_ref() != Some(&demand_source)
-            || !demand_paging.as_ref().is_some_and(|paging| {
-                paging::can_request(
-                    paging.has_earlier.get_untracked(),
-                    paging.status.get_untracked().map(|status| status.load),
-                    explicit_retry,
-                )
-            })
+            || !paging::can_request(
+                paging.has_earlier.get_untracked(),
+                paging.status.get_untracked().map(|status| status.load),
+                explicit_retry,
+            )
         {
             return;
         }
-        let now = std::time::Instant::now();
+        let revision = paging
+            .status
+            .get_untracked()
+            .map(|status| status.cache_revision)
+            .unwrap_or(0);
         // Wheel and offset callbacks can describe the same gesture before the
-        // worker publishes Loading. Keep only one admission in that interval.
+        // worker publishes Loading. The same cache revision inside the window
+        // is still one gesture; a page that advances the revision is new
+        // progress and lets the next upward gesture demand immediately. The
+        // cooldown is stamped after an accepted send, so an attempt cancelled
+        // by its measurement cannot silence the reader's next one.
         if !explicit_retry
-            && requested_at.get().is_some_and(|previous| {
-                now.duration_since(previous) < std::time::Duration::from_millis(250)
-            })
+            && paging::within_cooldown(requested_at.get(), std::time::Instant::now(), revision)
         {
             return;
         }
-        requested_at.set(Some(now));
-        set_follow(intents, demand_source.clone(), false);
-        if let Some(navigation) = &demand_navigation {
-            // Older-page demand pauses follow before the page arrives, so a
-            // late navigation publication cannot scroll the reader back down.
-            (navigation.send)(crate::nsh::runtime::history::Navigation::Follow(false));
-        }
-        let paging = demand_paging.as_ref().unwrap().clone();
-        let demand_source = demand_source.clone();
-        let demand_keys =
-            rows.with_untracked(|rows| rows.iter().map(|row| row.id).collect::<Vec<_>>());
-        let demand_latest_revision = demand_navigation
-            .as_ref()
-            .and_then(|navigation| navigation.state.get_untracked())
-            .map_or(0, |state| state.latest_revision);
-        let request_id = edge_request.get().wrapping_add(1);
-        edge_request.set(request_id);
-        spawn(async move {
-            let before_y = last_offset.get_untracked().y.0;
-            let revision = paging
+        // Everything one demand is fenced by is snapshotted here, before the
+        // measurement awaits: the published JumpLatest epoch, the local one the
+        // jump button advances synchronously, the dispatch generation the
+        // command must carry, and the cache revision the measurement names.
+        let admission = paging::DemandFence {
+            jump_epoch: demand_navigation
+                .as_ref()
+                .and_then(|navigation| navigation.state.get_untracked())
+                .map_or(0, |state| state.latest_revision),
+            local_jump_epoch: local_jump.get_untracked(),
+            request: paging.request_generation.get_untracked(),
+            cache_revision: revision,
+            reader_revision: paging
                 .status
                 .get_untracked()
-                .map(|status| status.cache_revision)
-                .unwrap_or(0);
-            if let Some(position) = list_ref.measure_scroll_position().await
-                && source.get_untracked().as_ref() == Some(&demand_source)
-                && (last_offset.get_untracked().y.0 - before_y).abs() <= 1.0
-            {
-                // The earliest un-restored anchor wins across rapid page
-                // loads: it names the row the reader actually held before the
-                // first splice. A later request only adopts it for cleanup.
-                let mut anchor = edge_anchor.get_untracked();
-                match &mut anchor {
-                    Some(anchor) => anchor.request = request_id,
-                    None => {
-                        if let Some(row) = rows.with_untracked(|rows| {
-                            rows.get(position.index as usize).map(|row| row.id)
-                        }) {
-                            anchor = Some(paging::EdgeAnchor {
-                                row,
-                                intra: position.offset.0,
-                                scroll_y: before_y,
-                                revision,
-                                latest_revision: demand_latest_revision,
-                                request: request_id,
+                .map(|status| status.reader_revision),
+            direction_revision: request_direction.get(),
+        };
+        let scope = paging::FailureScope {
+            request: admission.request,
+            cache_revision: admission.cache_revision,
+            reader_revision: admission.reader_revision,
+            jump_epoch: admission.jump_epoch,
+            local_jump_epoch: admission.local_jump_epoch,
+        };
+        // A refusal stays refused for its own scope; re-demanding it on every
+        // wheel tick would just refill the mailbox. Explicit retry is the
+        // reader's decision and bypasses this gate.
+        if paging::locally_failed(local_failure.get_untracked(), scope, explicit_retry) {
+            return;
+        }
+        let demand_navigation = demand_navigation.clone();
+        let demand_source = demand_source.clone();
+        let demand_direction = request_direction.clone();
+        let demand_edge_request = edge_request.clone();
+        let demand_requested_at = requested_at.clone();
+        // The reading owner, not the admitting callback, owns the measurement.
+        reading_owner.run(|| {
+            spawn(async move {
+                // Cleared on every exit, including this task's cancellation.
+                let _measurement = measurement;
+                // One admission retry: a mailbox that was full when the demand
+                // was measured may have space by now.
+                let mut attempts = 0_u32;
+                // One fence test for this demand, reused at each asynchronous
+                // boundary. The current optional status is read once per check
+                // so its fences and eligibility come from one observation.
+                let still_wanted = || {
+                    let status = paging.status.get_untracked();
+                    paging::demand_accepted(
+                        admission,
+                        paging::DemandFence {
+                            jump_epoch: demand_navigation
+                                .as_ref()
+                                .and_then(|navigation| navigation.state.get_untracked())
+                                .map_or(0, |state| state.latest_revision),
+                            local_jump_epoch: local_jump.get_untracked(),
+                            request: paging.request_generation.get_untracked(),
+                            cache_revision: status
+                                .as_ref()
+                                .map_or(0, |status| status.cache_revision),
+                            reader_revision: status.as_ref().map(|status| status.reader_revision),
+                            direction_revision: demand_direction.get(),
+                        },
+                        source.get_untracked().as_ref() == Some(&demand_source),
+                        explicit_retry,
+                        at_start.get_untracked(),
+                        paging.has_earlier.get_untracked(),
+                        status.map(|status| status.load),
+                    )
+                };
+                loop {
+                    let mut before_y = last_offset.get_untracked().y.0;
+                    let mut measured_ids = rows
+                        .with_untracked(|rows| rows.iter().map(|row| row.id).collect::<Vec<_>>());
+                    let mut measured_revision = paging
+                        .status
+                        .get_untracked()
+                        .map(|status| status.cache_revision)
+                        .unwrap_or(0);
+                    let mut remeasured = false;
+                    let position = loop {
+                        let position = list_ref.measure_scroll_position().await;
+                        if !still_wanted() {
+                            return;
+                        }
+                        // Reaching the hard top while the sample was pending leaves
+                        // it naming a row from the old offset. Only the hard top
+                        // lacks native splice compensation, so remeasure once; the
+                        // next iteration retests every fence above.
+                        let current_y = last_offset.get_untracked().y.0;
+                        if paging::needs_remeasurement(before_y, current_y, remeasured) {
+                            remeasured = true;
+                            before_y = current_y;
+                            measured_revision = paging
+                                .status
+                                .get_untracked()
+                                .map(|status| status.cache_revision)
+                                .unwrap_or(0);
+                            measured_ids = rows.with_untracked(|rows| {
+                                rows.iter().map(|row| row.id).collect::<Vec<_>>()
                             });
+                            continue;
+                        }
+                        break position;
+                    };
+                    // The admission is attempted before the anchor, the follow
+                    // mode or the cooldown move: a refused demand leaves all
+                    // three exactly as the reader left them.
+                    match (paging.request)(admission.request) {
+                        Ok(()) => {}
+                        Err(code) if paging::may_retry_admission(attempts, code) => {
+                            attempts = attempts.saturating_add(1);
+                            // 50 ms is only a delay, not a deadline: the mailbox
+                            // may still be full. Recheck every fence after it,
+                            // then remeasure while keeping this one guard.
+                            nsh_core::element::timer(std::time::Duration::from_millis(50)).await;
+                            if !still_wanted() {
+                                return;
+                            }
+                            continue;
+                        }
+                        Err(_) => {
+                            local_failure.set(Some(scope));
+                            return;
                         }
                     }
+                    // An anchor from another JumpLatest epoch, published or
+                    // local, names a row the new epoch may have replaced; do
+                    // not restore it.
+                    if edge_anchor.get_untracked().is_some_and(|anchor| {
+                        anchor.latest_revision != admission.jump_epoch
+                            || anchor.local_jump_epoch != admission.local_jump_epoch
+                    }) {
+                        edge_anchor.set(None);
+                    }
+                    // A valid demand sends even when the measurement cannot safely
+                    // name a row. The earliest un-restored anchor wins across rapid
+                    // page loads: it names the row the reader actually held before
+                    // the first splice, and a later request adopts it for cleanup.
+                    let request_id = demand_edge_request.get().wrapping_add(1);
+                    let mut anchor = edge_anchor.get_untracked();
+                    if let Some(anchor) = &mut anchor {
+                        anchor.request = request_id;
+                        demand_edge_request.set(request_id);
+                    } else if let Some(position) = position
+                        && (last_offset.get_untracked().y.0 - before_y).abs() <= 1.0
+                        && paging
+                            .status
+                            .get_untracked()
+                            .map(|status| status.cache_revision)
+                            .unwrap_or(0)
+                            == measured_revision
+                        && let Some(row) = rows.with_untracked(|rows| {
+                            let index = position.index as usize;
+                            let current = rows.iter().map(|row| row.id).collect::<Vec<_>>();
+                            paging::anchor_row_preserved(&measured_ids, &current, index)
+                                .then(|| current[index])
+                        })
+                    {
+                        demand_edge_request.set(request_id);
+                        anchor = Some(paging::EdgeAnchor {
+                            row,
+                            intra: position.offset.0,
+                            scroll_y: before_y,
+                            revision: measured_revision,
+                            latest_revision: admission.jump_epoch,
+                            local_jump_epoch: admission.local_jump_epoch,
+                            request: request_id,
+                        });
+                    }
+                    if let Some(anchor) = anchor {
+                        edge_anchor.set(Some(anchor));
+                    }
+                    // The pause rides the accepted history command itself, so
+                    // this action never enqueues a second command here.
+                    set_follow(intents, demand_source.clone(), false);
+                    demand_requested_at.set(Some((std::time::Instant::now(), revision)));
+                    local_failure.set(None);
+                    return;
                 }
-                if let Some(anchor) = anchor {
-                    edge_anchor.set(Some(anchor));
-                }
-            }
-            if source.get_untracked().as_ref() == Some(&demand_source)
-                && rows.with_untracked(|rows| rows.iter().map(|row| row.id).eq(demand_keys))
-            {
-                (paging.request)();
-            }
+            })
         });
     });
     let prefetch = request.clone();
     let wheel_prefetch = request.clone();
     let wheel_source = captured.clone();
+    let wheel_direction = direction_revision.clone();
     let scroll_reporting = report_viewport.clone();
     let scroll_navigation = message_navigation.clone();
+    let scroll_direction = direction_revision.clone();
     let scroll_restoring = restoring_position;
     let stream = scroll()
         .scrollbar(true)
@@ -884,6 +1122,7 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
         .on_wheel(move |event: &WheelEvent| {
             if event.delta.xy().1 > 0.0 {
                 navigation.update(|generation| *generation = generation.wrapping_add(1));
+                wheel_direction.set(wheel_direction.get().wrapping_add(1));
             }
             if !protocol_controls_scroll
                 && source.get_untracked().as_ref() == Some(&wheel_source)
@@ -914,6 +1153,11 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
                 // Also invalidate an old top anchor for keyboard/scrollbar
                 // navigation, even when the reader later returns to that offset.
                 navigation.update(|generation| *generation = generation.wrapping_add(1));
+            }
+            if stable_geometry && event.offset.y.0 > old_offset.y.0 && !scroll_restoring.get() {
+                // Downward movement is the only reading reversal that cancels
+                // an automatic demand; continued upward motion keeps its value.
+                scroll_direction.set(scroll_direction.get().wrapping_add(1));
             }
             // A top approach is demand. Layout, page arrival and background
             // revisions alone must not drain every page of a large session.
@@ -1067,6 +1311,7 @@ pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) ->
         .child(stream)
         .child(paging::feedback(
             feedback_paging,
+            local_failed,
             at_start,
             std::rc::Rc::new(move || request(true)),
             copy,

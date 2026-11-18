@@ -13,10 +13,7 @@ fn active_file(
     if &scope.workspace != workspace || scope.request != model.request {
         return None;
     }
-    let view = connection.editor(workspace)?.view();
-    (view.scope.as_ref() == Some(scope))
-        .then_some(view.active)
-        .flatten()
+    connection.editor(workspace)?.active_file(scope)
 }
 
 impl ViewState {
@@ -64,7 +61,6 @@ impl ViewState {
         let file_composing = signal(false);
         let agent_selection = signal(agent::Selection::default());
         let selection_revision = signal(0_u64);
-        let agent_sequence = signal(0_u64);
         let agent_awaiting = signal(None::<u64>);
         let session_sequence = signal(0_u64);
         let session_awaiting = signal(None::<u64>);
@@ -110,7 +106,6 @@ impl ViewState {
             workspace_selection,
             agent_selection,
             selection_revision,
-            agent_sequence,
             agent_awaiting,
             session_sequence,
             session_awaiting,

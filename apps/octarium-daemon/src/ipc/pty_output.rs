@@ -10,7 +10,9 @@ use anyhow::{Result, anyhow};
 use octarium_api::events::SubscriptionPoll;
 use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputErrorCode, OutputMessage};
 use octarium_sync::PoisonExt;
-use octarium_transport::{FrameLane, Transport, send_frame};
+use octarium_transport::{
+    FRAME_WRITE_TIMEOUT, FrameLane, Transport, TransportError, send_frame_interruptible,
+};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputMetadata, WirePtyStatus},
@@ -175,6 +177,14 @@ fn serve_inner(
     );
     let _ = cancel.shutdown();
     let _ = receiver.join();
+    let result = match result {
+        Err(error)
+            if lease.revoked() && matches!(error.downcast_ref(), Some(TransportError::Closed)) =>
+        {
+            Ok(())
+        }
+        result => result,
+    };
     if result.is_ok() {
         crate::logging::client_disconnected(crate::logging::Lane::PtyOutput, "end_of_stream");
     }
@@ -190,7 +200,7 @@ fn pump(
     mut cursor: u64,
 ) -> Result<()> {
     if lease.revoked() {
-        send(lane, OutputMessage::Error(OutputErrorCode::Revoked))?;
+        send(lane, lease, OutputMessage::Error(OutputErrorCode::Revoked))?;
         return Ok(());
     }
     let mapping = state
@@ -199,6 +209,7 @@ fn pump(
         .map_err(|_| anyhow!("PTY unavailable"))?;
     send(
         lane,
+        lease,
         OutputMessage::Ready {
             stream: lease.terminal,
             generation: 1,
@@ -218,14 +229,20 @@ fn pump(
     let mut metadata_closed = false;
     loop {
         if lease.revoked() {
-            send(lane, OutputMessage::Error(OutputErrorCode::Revoked))?;
+            send(lane, lease, OutputMessage::Error(OutputErrorCode::Revoked))?;
             return Ok(());
         }
         let (generation, available, input_result) = {
             let mut p = progress.lock_or_recover();
             if p.closed {
-                if p.invalid {
-                    send(lane, OutputMessage::Error(OutputErrorCode::InvalidCursor))?;
+                let invalid = p.invalid;
+                drop(p);
+                if invalid {
+                    send(
+                        lane,
+                        lease,
+                        OutputMessage::Error(OutputErrorCode::InvalidCursor),
+                    )?;
                 }
                 return Ok(());
             }
@@ -241,7 +258,7 @@ fn pump(
         };
         // Input completion is never gated by parser-consumed output credit.
         if let Some((sequence, result)) = input_result {
-            send(lane, OutputMessage::InputResult { sequence, result })?;
+            send(lane, lease, OutputMessage::InputResult { sequence, result })?;
         }
         let mut retry_metadata = false;
         while !metadata_closed {
@@ -289,7 +306,7 @@ fn pump(
             agent: output.agent,
         })?;
         if new_metadata != metadata {
-            send(lane, OutputMessage::Metadata(new_metadata.clone()))?;
+            send(lane, lease, OutputMessage::Metadata(new_metadata.clone()))?;
             metadata = new_metadata;
         }
         if output.gap {
@@ -306,6 +323,7 @@ fn pump(
             }
             send(
                 lane,
+                lease,
                 OutputMessage::Gap {
                     generation,
                     from,
@@ -322,6 +340,7 @@ fn pump(
             progress.lock_or_recover().sent = cursor;
             send(
                 lane,
+                lease,
                 OutputMessage::Data {
                     generation,
                     offset,
@@ -343,6 +362,7 @@ fn pump(
             if cursor == mapping.next {
                 send(
                     lane,
+                    lease,
                     OutputMessage::End {
                         generation,
                         next: cursor,
@@ -358,10 +378,10 @@ fn pump(
             .wait(retry_metadata.then(|| std::time::Instant::now() + Duration::from_millis(1)));
     }
 }
-fn send(lane: &mut dyn Transport, message: OutputMessage) -> Result<()> {
+fn send(lane: &mut dyn Transport, lease: &OutputLease, message: OutputMessage) -> Result<()> {
     let frame = message
         .encode()
         .map_err(|_| anyhow!("invalid PTY output message"))?;
-    send_frame(lane, &frame, Duration::from_millis(5))?;
+    send_frame_interruptible(lane, &frame, FRAME_WRITE_TIMEOUT, || lease.revoked())?;
     Ok(())
 }

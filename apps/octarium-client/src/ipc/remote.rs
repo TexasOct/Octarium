@@ -17,8 +17,8 @@ use std::{
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkTarget, CodecError, ErrorBody,
-    FrameKind, Hello, OperationName, OperationRequest, OperationResult, Outcome, RequestId,
-    ServerIdentity, deserialize, encode, serialize, split_borrowed,
+    FrameKind, Hello, HistoryData, OperationName, OperationRequest, OperationResult, Outcome,
+    RequestId, ServerIdentity, deserialize, encode, serialize, split_borrowed,
 };
 use octarium_sync::PoisonExt;
 use octarium_transport::{
@@ -131,7 +131,7 @@ fn record_invalidation(
 /// reader failures use this path: adapters may not provide a shutdown wakeup,
 /// and pending originals must become Unknown even before the reader sees EOF.
 fn invalidate_lane(
-    pending: &Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>,
+    pending: &Mutex<PendingCalls>,
     closed: &Mutex<Option<String>>,
     invalidation: &Mutex<Option<Invalidation>>,
     subscriptions: &Mutex<HashMap<u64, Arc<SubscriptionQueue>>>,
@@ -144,11 +144,11 @@ fn invalidate_lane(
     // holding these locks, and no closed subscriber can pull stale PTY bytes.
     let mut pending = pending.lock_or_recover();
     let wakes = outputs.revoke_all_deferred(&failure.detail);
-    for (id, sender) in pending.drain() {
-        let _ = sender.send(OperationResult::new(
+    for (id, call) in pending.drain() {
+        let _ = call.sender.send(Reply::Result(OperationResult::new(
             id,
             Outcome::unknown(failure.detail.clone()),
-        ));
+        )));
     }
     let queues: Vec<_> = subscriptions
         .lock_or_recover()
@@ -268,6 +268,20 @@ impl From<WireBackendError> for RemoteError {
     }
 }
 
+enum Reply {
+    Result(OperationResult),
+    History(Vec<u8>),
+}
+
+struct PendingCall {
+    sender: mpsc::Sender<Reply>,
+    // Only a solicited history query may assemble a stream; timeout or lane
+    // invalidation drops the partial page along with its waiter.
+    history: Option<Vec<u8>>,
+}
+
+type PendingCalls = HashMap<RequestId, PendingCall>;
+
 /// One live connection to a daemon, shared by every remote backend it serves.
 pub struct RemoteClient {
     writer: Mutex<Box<dyn Transport>>,
@@ -279,7 +293,7 @@ pub struct RemoteClient {
     session: octarium_transport::Session,
     next_sequence: AtomicU64,
     next_subscription: AtomicU64,
-    pending: Arc<Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>>,
+    pending: Arc<Mutex<PendingCalls>>,
     closed: Arc<Mutex<Option<String>>>,
     invalidation: Arc<Mutex<Option<Invalidation>>>,
     subscriptions: Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
@@ -333,6 +347,7 @@ impl RemoteClient {
         let invalidation = Arc::new(Mutex::new(None));
         let subscriptions = Arc::new(Mutex::new(HashMap::new()));
         let reader_pending = pending.clone();
+        let reader_server = session.server.clone();
         let reader_closed = closed.clone();
         let reader_invalidation = invalidation.clone();
         let reader_subscriptions = subscriptions.clone();
@@ -347,6 +362,7 @@ impl RemoteClient {
                     connection,
                     reader::ReaderState {
                         pending: reader_pending,
+                        server: reader_server,
                         closed: reader_closed,
                         invalidation: reader_invalidation,
                         subscriptions: reader_subscriptions,
@@ -415,8 +431,8 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<T, RemoteError> {
-        let value = self.call_value(operation, arguments)?;
-        Ok(serde_json::from_value(value)?)
+        let sequence = self.next_sequence.fetch_add(1, Ordering::Relaxed) + 1;
+        self.call_at(sequence, operation, arguments)
     }
 
     /// Send one operation using the caller's sequence. The `Backend` adapter
@@ -428,8 +444,10 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<T, RemoteError> {
-        let value = self.call_value_at(sequence, operation, arguments)?;
-        Ok(serde_json::from_value(value)?)
+        match self.call_reply_at(sequence, operation, arguments)? {
+            Reply::Result(result) => Ok(serde_json::from_value(self.checked_body(result)?)?),
+            Reply::History(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        }
     }
 
     /// Send one operation and return its completed body without interpreting it.
@@ -439,15 +457,15 @@ impl RemoteClient {
         arguments: serde_json::Value,
     ) -> Result<serde_json::Value, RemoteError> {
         let sequence = self.next_sequence.fetch_add(1, Ordering::Relaxed) + 1;
-        self.call_value_at(sequence, operation, arguments)
+        self.call_at(sequence, operation, arguments)
     }
 
-    fn call_value_at(
+    fn call_reply_at(
         &self,
         sequence: u64,
         operation: &str,
         arguments: serde_json::Value,
-    ) -> Result<serde_json::Value, RemoteError> {
+    ) -> Result<Reply, RemoteError> {
         if let Some(reason) = self.closed_reason() {
             return Err(RemoteError::Closed(reason));
         }
@@ -458,6 +476,8 @@ impl RemoteClient {
             self.session.server.epoch,
             sequence,
         );
+        let history = operation == octarium_wire::catalog::OPERATION_QUERY
+            && arguments["query"]["kind"].as_str() == Some("session_history_page");
         let request = OperationRequest {
             id: id.clone(),
             name,
@@ -470,7 +490,18 @@ impl RemoteClient {
             if pending.len() >= MAX_PENDING {
                 return Err(RemoteError::PendingFull { limit: MAX_PENDING });
             }
-            pending.insert(id.clone(), sender);
+            if pending.contains_key(&id) {
+                return Err(RemoteError::Unsupported(
+                    "request sequence is already in flight".into(),
+                ));
+            }
+            pending.insert(
+                id.clone(),
+                PendingCall {
+                    sender,
+                    history: history.then(Vec::new),
+                },
+            );
         }
         if let Some(reason) = self.closed_reason() {
             self.pending.lock_or_recover().remove(&id);
@@ -487,6 +518,10 @@ impl RemoteClient {
                 return Err(RemoteError::Timeout);
             }
         };
+        Ok(result)
+    }
+
+    fn checked_body(&self, result: OperationResult) -> Result<serde_json::Value, RemoteError> {
         let result = completed_body(result);
         if let Err(RemoteError::Operation(error)) = &result
             && error.code == ErrorCode::StaleService
@@ -669,7 +704,7 @@ impl RemoteClient {
 
     /// Send a request without registering a pending reply. Payloads that do
     /// not fit one control frame use the same adaptive chunking as
-    /// [`Self::call_value_at`].
+    /// [`Self::call_at`].
     pub(crate) fn send_without_wait(
         &self,
         operation: &str,
@@ -712,8 +747,12 @@ impl RemoteClient {
                 if let Some(reason) = self.closed_reason() {
                     return Err(RemoteError::Closed(reason));
                 }
-                send_frame(writer.as_mut(), &frame, Duration::from_millis(5))
-                    .map_err(RemoteError::Transport)
+                send_frame(
+                    writer.as_mut(),
+                    &frame,
+                    octarium_transport::FRAME_WRITE_TIMEOUT,
+                )
+                .map_err(RemoteError::Transport)
             })();
             match sent {
                 Err(RemoteError::Transport(error)) => {

@@ -398,39 +398,65 @@ fn unix_slow_observer_gets_explicit_gap_and_detach_does_not_close_process() {
 }
 
 #[test]
-fn a_full_inbox_collapses_oldest_data_into_a_gap_without_dropping_metadata() {
-    let mut queue = VecDeque::from([
-        OutputMessage::Data {
+fn fragmented_output_and_metadata_stay_bounded_without_skipping_bytes() {
+    let mut queue = VecDeque::new();
+    let end = u64::from(OUTPUT_WINDOW_BYTES);
+    let mut offset = 0;
+    while offset < end {
+        let count = (end - offset).min(509) as usize;
+        enqueue_output(
+            &mut queue,
+            OutputMessage::Data {
+                generation: 1,
+                offset,
+                bytes: vec![(offset % 251) as u8; count],
+            },
+        );
+        enqueue_output(
+            &mut queue,
+            OutputMessage::Metadata(offset.to_le_bytes().to_vec()),
+        );
+        offset += count as u64;
+    }
+    enqueue_output(
+        &mut queue,
+        OutputMessage::End {
             generation: 1,
-            offset: 0,
-            bytes: vec![1, 2],
+            next: end,
         },
-        OutputMessage::Data {
+    );
+
+    assert_eq!(
+        queue.len(),
+        OUTPUT_WINDOW_BYTES as usize / OUTPUT_DATA_BYTES + 2
+    );
+    assert_eq!(
+        queue.pop_back(),
+        Some(OutputMessage::End {
             generation: 1,
-            offset: 2,
-            bytes: vec![3],
-        },
-        OutputMessage::Metadata(b"{}".to_vec()),
-        OutputMessage::Data {
-            generation: 1,
-            offset: 3,
-            bytes: vec![4],
-        },
-    ]);
-    let dropped = collapse_oldest_data(&mut queue).expect("a data run");
-    assert_eq!(dropped, 3);
-    assert!(matches!(
-        queue.front(),
-        Some(OutputMessage::Gap {
-            generation: 1,
-            from: 0,
-            next: 3,
-            ..
+            next: end
         })
-    ));
-    assert!(matches!(queue.get(1), Some(OutputMessage::Metadata(_))));
-    assert!(matches!(
-        queue.get(2),
-        Some(OutputMessage::Data { offset: 3, .. })
-    ));
+    );
+    let last_offset = (end - 1) / 509 * 509;
+    assert_eq!(
+        queue.pop_back(),
+        Some(OutputMessage::Metadata(last_offset.to_le_bytes().to_vec()))
+    );
+    let mut cursor = 0;
+    for message in queue {
+        let OutputMessage::Data {
+            generation: 1,
+            offset,
+            bytes,
+        } = message
+        else {
+            panic!("unexpected output event: {message:?}");
+        };
+        assert_eq!(offset, cursor);
+        for byte in bytes {
+            assert_eq!(byte, ((cursor / 509 * 509) % 251) as u8);
+            cursor += 1;
+        }
+    }
+    assert_eq!(cursor, end);
 }

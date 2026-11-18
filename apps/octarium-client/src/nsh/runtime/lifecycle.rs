@@ -324,9 +324,12 @@ impl Worker {
             }
             changed |= self.apply_locale();
             changed |= self.inbox.poll_history();
-            changed |= self.project_history();
             if changed {
                 self.project_sessions();
+            }
+            // Publish paging availability from the same snapshot as the reading.
+            changed |= self.project_history();
+            if changed {
                 self.publish();
             }
             thread::sleep(POLL_INTERVAL);

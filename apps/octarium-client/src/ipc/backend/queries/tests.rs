@@ -6,10 +6,13 @@ use octarium_domain::SessionId;
 use super::*;
 
 #[test]
-fn bounded_history_page_roundtrips_through_the_remote_query_lane() {
+fn count_bounded_history_page_roundtrips_in_fragments() {
     use octarium_api::SessionHistoryPage;
+    use octarium_domain::session::history::{EntryMeta, SessionEntry, SessionEntryKind};
+    use octarium_protocol::{ChannelId, HistoryData};
+    use octarium_transport::Transport as _;
 
-    use super::super::permissions::tests::{pair, reply, request, workspace};
+    use super::super::permissions::tests::{pair, request, workspace};
     let workspace = workspace();
     let key = SessionKey {
         workspace: workspace.to_api().unwrap(),
@@ -23,10 +26,21 @@ fn bounded_history_page_roundtrips_through_the_remote_query_lane() {
         },
         incarnation: 9,
         view: "opaque-view".into(),
-        entries: Vec::new(),
+        entries: vec![SessionEntry {
+            meta: EntryMeta::new(
+                Some("large-record".into()),
+                None,
+                None,
+                serde_json::json!({
+                    "type": "message", "id": "large-record", "parentId": null,
+                    "message": { "role": "user", "content": "雪🦀".repeat(220_000) }
+                }),
+            ),
+            kind: SessionEntryKind::Usage,
+        }],
         next_older: Some("opaque-older".into()),
-        source_bytes: 0,
-        scanned_bytes: 0,
+        source_bytes: 1_540_000,
+        scanned_bytes: 1_550_000,
     };
     let server_page = page.clone();
     let expected_key = key.clone();
@@ -39,12 +53,23 @@ fn bounded_history_page_roundtrips_through_the_remote_query_lane() {
             matches!(query, Query::SessionHistoryPage { session, before: Some(token), anchor: None } if session == expected_key && token == "opaque-before")
         );
         let result = QueryResult::SessionHistoryPage(Arc::new(server_page));
-        reply(
-            &mut lane,
-            &session,
-            call,
-            serde_json::to_value(WireQueryResult::try_from(&result).unwrap()).unwrap(),
-        );
+        let encoded = serde_json::to_vec(&WireQueryResult::try_from(&result).unwrap()).unwrap();
+        let capacity = HistoryData::fragment_capacity(&session.limits, ChannelId::CONTROL);
+        assert!(encoded.len() > capacity);
+        let mut offset = 0;
+        for bytes in encoded.chunks(capacity).chain(std::iter::once(&[][..])) {
+            lane.send(
+                &HistoryData {
+                    sequence: call.id.sequence,
+                    offset,
+                    bytes,
+                }
+                .encode(ChannelId::CONTROL, &session.limits)
+                .unwrap(),
+            )
+            .unwrap();
+            offset += bytes.len() as u64;
+        }
     });
     let result = execute_query(
         &client,
@@ -65,6 +90,7 @@ fn bounded_history_page_roundtrips_through_the_remote_query_lane() {
     assert_eq!(actual.incarnation, 9);
     assert_eq!(actual.view, page.view);
     assert_eq!(actual.next_older, page.next_older);
+    assert_eq!(actual.entries, page.entries);
     server.join().unwrap();
     client.disconnect("test complete");
 }

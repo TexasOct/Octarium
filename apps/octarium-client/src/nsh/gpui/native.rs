@@ -131,6 +131,9 @@ impl Host {
                 platform
                     .set_visible(false)
                     .expect("hide parked native host");
+                if let Some(coverage) = &mut self.coverage {
+                    coverage.set_active(false);
+                }
             }
             return;
         };
@@ -171,6 +174,9 @@ impl Host {
             ));
         }
         if self.placement.visibility_changed(true) {
+            if let Some(coverage) = &mut self.coverage {
+                coverage.set_active(true);
+            }
             platform.set_visible(true).expect("show placed native host");
         }
     }
@@ -261,12 +267,14 @@ impl NativeComponent for Host {
                         ),
                     )
                 });
-            self.place_managed();
             let holes = value
                 .and_then(|v| v.get("holes"))
                 .and_then(|v| serde_json::from_value::<Vec<[f32; 4]>>(v.clone()).ok())
                 .unwrap_or_default();
-            if let (Some(coverage), Some(bounds)) = (&self.coverage, self.managed_bounds) {
+            if let (Some(coverage), Some(bounds)) = (&mut self.coverage, self.managed_bounds)
+                && f32::from(bounds.size.width) > 0.0
+                && f32::from(bounds.size.height) > 0.0
+            {
                 coverage.update(
                     [f32::from(bounds.size.width), f32::from(bounds.size.height)],
                     &holes,
@@ -277,6 +285,7 @@ impl NativeComponent for Host {
                         .unwrap_or(false),
                 );
             }
+            self.place_managed();
             return;
         }
         if name == "focusBlocked" || name == "occluded" {

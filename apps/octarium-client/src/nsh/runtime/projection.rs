@@ -26,6 +26,7 @@ impl Connection {
 fn session_source_changed(previous: &SessionSnapshot, next: &SessionSnapshot) -> bool {
     previous.revision != next.revision
         || previous.opening != next.opening
+        || previous.reading_window != next.reading_window
         || previous.runtime != next.runtime
         || previous.generation != next.generation
         || previous.summary.name_display != next.summary.name_display
@@ -80,13 +81,17 @@ fn merge_sessions(
     let mut tabs_built = 0;
     for session in sessions {
         next_snapshots.insert(session.key.clone(), session.clone());
-        let unchanged = !reset
-            && previous_snapshots
-                .get(&session.key)
-                .is_some_and(|previous| !session_source_changed(previous, session))
+        if !reset
+            && let Some(previous) = previous_snapshots.get(&session.key)
+            && !session_source_changed(previous, session)
             && previous_rows.contains_key(&session.key)
-            && previous_tabs.contains_key(&session.key);
-        if unchanged {
+            && previous_tabs.contains_key(&session.key)
+        {
+            // Settings confirmations advance independently of the transcript. Reproject
+            // the controls (including their submission authority) on the retained row.
+            if !Arc::ptr_eq(previous, session) && previous.settings != session.settings {
+                dirty.push(session.key.clone());
+            }
             rows.push(previous_rows.remove(&session.key).unwrap());
             tabs.insert(
                 session.key.clone(),
@@ -524,6 +529,61 @@ mod tests {
         );
         Arc::make_mut(&mut previous).summary.last_activity = 42;
         assert!(!session_source_changed(&previous, &next));
+    }
+
+    #[test]
+    fn model_switch_reprojects_the_picker_without_a_transcript_change() {
+        use octarium_api::{
+            commands::{ModelChoice, SettingsIntent},
+            snapshots::{SettingAction, SettingChoice, SettingControl},
+        };
+
+        let control = |selected: &str| {
+            let choices = ["A", "B"]
+                .map(|id| {
+                    let action =
+                        SettingAction::Settings(SettingsIntent::Model(ModelChoice::new("p", id)));
+                    let mut choice = SettingChoice::new(id, id, action);
+                    choice.selected = id == selected;
+                    choice
+                })
+                .into();
+            SettingControl::new(selected, true, choices)
+        };
+        let mut source = snapshot("picker");
+        Arc::make_mut(&mut source).settings.controls.model = Some(control("A"));
+        let other = snapshot("other");
+        let mut merged = merge_sessions(
+            &HashMap::new(),
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &[source.clone(), other.clone()],
+            &service(),
+            false,
+        );
+        let mut pending = control("A");
+        pending.loading = true;
+        // The original click and its receipt may both have been processed before
+        // confirmation. Only the settings snapshot can invalidate the picker now.
+        for (model, dirty) in [(pending, true), (control("B"), true), (control("B"), false)] {
+            Arc::make_mut(&mut source).settings.controls.model = Some(model);
+            let mut rows = merged
+                .sessions
+                .into_iter()
+                .map(|row| (row.key.clone(), row))
+                .collect();
+            merged = merge_sessions(
+                &merged.snapshots,
+                &mut rows,
+                &mut merged.tabs,
+                &[source.clone(), other.clone()],
+                &service(),
+                false,
+            );
+            let expected: Vec<_> = dirty.then(|| source.key.clone()).into_iter().collect();
+            assert_eq!(merged.dirty, expected, "reproject only the changed picker");
+            assert_eq!((merged.rows_built, merged.tabs_built), (0, 0));
+        }
     }
 
     #[test]

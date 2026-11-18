@@ -192,7 +192,20 @@ fn live_projection_creates_a_lane_before_any_page() {
     assert!(rows.is_empty());
     assert_ne!(namespace, 0);
     assert_eq!(pager.view(&key).unwrap().pages, 0);
+    assert!(!pager.view(&key).unwrap().has_older);
+
+    let snapshot = paging_snapshot(&key);
+    assert!(pager.project(&key, &service, &snapshot).is_some());
     assert!(pager.view(&key).unwrap().has_older);
+
+    let lane = pager.sessions.get_mut(&key).unwrap();
+    lane.apply_page(page(&key, &service, 1, vec![entry("oldest", None)], None))
+        .unwrap();
+    assert!(pager.project(&key, &service, &snapshot).is_some());
+    assert!(
+        !pager.view(&key).unwrap().has_older,
+        "the cursor is exhausted"
+    );
 }
 
 #[test]

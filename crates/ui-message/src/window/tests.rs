@@ -159,7 +159,7 @@ fn viewport_keeps_large_pins_and_neighbours() {
         large_entry("large", Some("one"), 17 * 1024 * 1024),
         entry("three", Some("large")),
     ];
-    let (kept, _) = viewport_entries(&entries, &["one".into()], MAX_WINDOW_ENTRIES).unwrap();
+    let kept = viewport_entries(&entries, &["one".into()], MAX_WINDOW_ENTRIES).unwrap();
     assert_eq!(
         kept.iter()
             .map(|entry| entry.meta.id.as_deref())
@@ -167,8 +167,7 @@ fn viewport_keeps_large_pins_and_neighbours() {
         [Some("one"), Some("large"), Some("three")],
         "payload size clipped the viewport neighbourhood"
     );
-    let (kept, _) =
-        older_viewport_entries(&entries, &["large".into()], MAX_WINDOW_ENTRIES).unwrap();
+    let kept = older_viewport_entries(&entries, &["large".into()], MAX_WINDOW_ENTRIES).unwrap();
     assert_eq!(
         kept.iter()
             .map(|entry| entry.meta.id.as_deref())

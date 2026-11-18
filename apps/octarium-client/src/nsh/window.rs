@@ -33,10 +33,9 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_api::SessionKey;
-use octarium_ui_sessions::{
-    composer::{port::SessionPort, state::ComposerSequencer},
-    controller::AgentIntent,
-};
+use octarium_ui_sessions::composer::{port::SessionPort, state::ComposerSequencer};
+#[cfg(test)]
+use octarium_ui_sessions::controller::AgentIntent;
 
 use crate::nsh::{
     model::{Model, Status, WorkspaceRow},
@@ -96,7 +95,6 @@ pub(crate) struct ViewState {
     workspace_selection: Signal<WorkspaceSelection>,
     agent_selection: Signal<agent::Selection>,
     selection_revision: Signal<u64>,
-    agent_sequence: Signal<u64>,
     agent_awaiting: Signal<Option<u64>>,
     /// Explicit "new session" submissions and the one the App awaits.
     session_sequence: Signal<u64>,

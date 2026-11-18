@@ -116,7 +116,8 @@ fn attachment_class() -> &'static AnyClass {
 
 pub(crate) struct Coverage {
     parent: Retained<NSView>,
-    previous: RefCell<Option<([f32; 2], Regions)>>,
+    layout: Option<([f32; 2], Regions)>,
+    active: bool,
 }
 impl Coverage {
     pub(crate) fn new(parent: Retained<NSView>) -> Self {
@@ -135,7 +136,8 @@ impl Coverage {
         assert_eq!(previous, NSView::class());
         Self {
             parent,
-            previous: RefCell::new(None),
+            layout: None,
+            active: false,
         }
     }
 
@@ -164,14 +166,14 @@ impl Coverage {
     /// Keep NSH's surface-wide mouse handler outside the native input area.
     /// This changes hit eligibility only; AppKit still dispatches original events.
     pub(crate) fn input_rects(&self) -> Vec<Rect> {
-        let Some((size, regions)) = self.previous.borrow().clone() else {
+        let Some((size, regions)) = self.layout.as_ref().filter(|_| self.active) else {
             return Vec::new();
         };
         if regions.input_blocked {
             return Vec::new();
         }
-        let mut rects = visible_rects(size, &regions.holes);
-        for clip in regions.clips {
+        let mut rects = visible_rects(*size, &regions.holes);
+        for &clip in &regions.clips {
             rects = rects
                 .into_iter()
                 .flat_map(|r| intersect_clip(r, clip))
@@ -181,7 +183,7 @@ impl Coverage {
     }
 
     pub(crate) fn update(
-        &self,
+        &mut self,
         size: [f32; 2],
         holes: &[Rect],
         clips: &[Clip],
@@ -196,20 +198,55 @@ impl Coverage {
                 .collect(),
             clips: clips.to_vec(),
         };
-        if self
-            .previous
-            .borrow()
-            .as_ref()
-            .is_some_and(|p| p.0 == size && p.1 == regions)
-        {
+        let old = self.layout.as_ref();
+        if old.is_some_and(|(old_size, old_regions)| *old_size == size && *old_regions == regions) {
             return;
         }
+        let paint_changed = old.is_none_or(|(old_size, old_regions)| {
+            *old_size != size
+                || old_regions.holes != regions.holes
+                || old_regions.clips != regions.clips
+        });
+        self.layout = Some((size, regions));
+        if self.active {
+            self.apply_layout(paint_changed);
+        }
+    }
+
+    /// The caller hides the attachment before parking and restores coverage
+    /// before showing it. Keep the latest layout even when no mask is mounted.
+    pub(crate) fn set_active(&mut self, active: bool) {
+        if self.active == active {
+            return;
+        }
+        self.active = active;
+        if active {
+            self.apply_layout(true);
+        } else {
+            REGIONS.with(|all| {
+                all.borrow_mut()
+                    .remove(&(Retained::as_ptr(&self.parent) as usize));
+            });
+            self.apply_mask(None);
+        }
+    }
+
+    fn apply_layout(&self, paint_changed: bool) {
+        let Some((size, regions)) = &self.layout else {
+            return;
+        };
         REGIONS.with(|all| {
             all.borrow_mut()
                 .insert(Retained::as_ptr(&self.parent) as usize, regions.clone());
         });
         // Regional holes/clips drive both paint and hit testing. A modal
         // additionally blocks all native input without erasing background paint.
+        if paint_changed {
+            self.apply_mask(Some((*size, regions)));
+        }
+    }
+
+    fn apply_mask(&self, layout: Option<([f32; 2], &Regions)>) {
         let layer: Option<Retained<AnyObject>> = unsafe { msg_send![&*self.parent, layer] };
         if let Some(layer) = layer {
             unsafe {
@@ -217,9 +254,13 @@ impl Coverage {
                     AnyClass::get(c"CATransaction").expect("AppKit loaded QuartzCore");
                 let _: () = msg_send![transaction, begin];
                 let _: () = msg_send![transaction, setDisableActions: true];
-                if regions.holes.is_empty() && regions.clips.is_empty() {
-                    let _: () = msg_send![&*layer, setMask: std::ptr::null::<AnyObject>()];
-                } else {
+                // GPUI's layer already clips to the attachment's bounds.
+                // Keep partial or rounded clips, which change the visible area.
+                let mask_geometry = layout.filter(|(size, regions)| {
+                    !regions.holes.is_empty()
+                        || regions.clips.iter().any(|r| !clip_covers_slot(*size, *r))
+                });
+                if let Some((size, regions)) = mask_geometry {
                     let class = AnyClass::get(c"CALayer").expect("AppKit loaded QuartzCore");
                     let mask: Retained<AnyObject> = msg_send![class, new];
                     let _: () = msg_send![&*mask, setFrame: NSRect::new(NSPoint::new(0.,0.), NSSize::new(f64::from(size[0]), f64::from(size[1])))];
@@ -238,7 +279,11 @@ impl Coverage {
                     // Intersect the visible pieces with each real ancestor
                     // viewport. Rounded geometry is shared with hit testing.
                     let mut tail = mask.clone();
-                    for r in &regions.clips {
+                    for r in regions
+                        .clips
+                        .iter()
+                        .filter(|r| !clip_covers_slot(size, **r))
+                    {
                         let clip: Retained<AnyObject> = msg_send![class, new];
                         let _: () = msg_send![&*clip, setFrame: NSRect::new(NSPoint::new(0.,0.), NSSize::new(f64::from(size[0]), f64::from(size[1])))];
                         if r[2] > 0. && r[3] > 0. {
@@ -258,23 +303,26 @@ impl Coverage {
                         tail = clip;
                     }
                     let _: () = msg_send![&*layer, setMask: &*mask];
+                } else {
+                    let _: () = msg_send![&*layer, setMask: std::ptr::null::<AnyObject>()];
                 }
                 let _: () = msg_send![transaction, commit];
             }
         }
-        *self.previous.borrow_mut() = Some((size, regions));
     }
 }
 impl Drop for Coverage {
     fn drop(&mut self) {
+        self.set_active(false);
         let address = Retained::as_ptr(&self.parent) as usize;
-        REGIONS.with(|all| {
-            all.borrow_mut().remove(&address);
-        });
         VISUAL_SIZES.with(|sizes| {
             sizes.borrow_mut().remove(&address);
         });
     }
+}
+
+fn clip_covers_slot([width, height]: [f32; 2], [x, y, w, h, radius]: Clip) -> bool {
+    radius == 0. && x <= 0. && y <= 0. && x + w >= width && y + h >= height
 }
 
 fn intersect_clip(rect: Rect, clip: Clip) -> Vec<Rect> {

@@ -1,6 +1,6 @@
 # 实施与测试门禁
 
-**状态：部分消息流基础已合入；增量链路与完整验收仍未完成。**
+**截至 2026-11-18，P1 的生产 FIFO 防丢失回归已验收，B5 仍开放。**
 
 ## 当前实施范围（2026-11-17）
 
@@ -23,9 +23,9 @@
 一段真实 Pi SDK 观察代替完整交付。每阶段先固定不变量和失败用例，再实现；
 前一阶段不能证明可恢复／身份／连续性时，后一阶段不得假装成功。
 
-当前工作树包含大量未提交分页及通信改动：先确认整合基线，再逐层替换 owner，
-不并行重写同一文件，不删除原测试以适配新实现。生产入口与测试使用相同查询、
-reducer、投影和导航协议；测试 seam 仅为受控 I/O、时钟、任务调度、测量结果。
+每批从当前源码确认整合基线与 owner。并发执行按文件划分写入范围并保留既有回归。
+生产入口与测试共用查询、reducer、投影和导航协议，测试 seam 限于受控 I/O、时钟、
+任务调度和测量结果。
 
 ## 阶段 A：底层范围与身份协议
 
@@ -58,8 +58,9 @@ reducer、投影和导航协议；测试 seam 仅为受控 I/O、时钟、任务
 
 ## 阶段 B：service custody 与 stream 交接
 
-**所有者**：`crates/domain/src/session`、`crates/service/src/backend/history`、
-`crates/service/src/backend/lifecycle/opening`；daemon 承载按现有业务 owner 接入。
+**所有者**：`crates/domain/src/session` 负责 payload 与合并，`crates/sessions/src/service`
+负责接收调度及 FIFO，`crates/service/src/backend` 下的 worker、preview、history 与
+lifecycle/opening 负责执行侧准入、来源 fence 和交接。适配器提供接收端的来源事实与能力。
 
 - 规范 Streaming／EndedAwaitingCanonical／Committed／Interrupted 状态；tool end
   与 tool-result message 分离。原子提交 canonical body、alias、contributor map。
@@ -76,10 +77,10 @@ reducer、投影和导航协议；测试 seam 仅为受控 I/O、时钟、任务
 | B2 重排／重复 | 有序号的重复 delta、重复 end/history、canonical 先于 end、多个 producer 交错 | 仅在 scope／序号／身份足以证明重复时幂等；无序号 delta 按原顺序保留，不能按正文去重；稳定 block/row 身份；歧义不错误合并 |
 | B3 工具 | tool start/update/end、并发完成反序、缺结果、error/abort | 原始执行顺序及配对不乱；tool end 不冒充 message commit |
 | B4 断链 | disconnect/abort、opening/service 变化、旧 completion 迟到 | 已读内容保留；状态真实；旧任务不能写入新 scope 或授权 SEND |
-| B5 custody | sole uncommitted body、恢复证明缺失、resident budget 满 | 不误淘汰；显式受限；有 durable proof 后才释放；每 body 只计一次共享成本 |
+| B5 custody | sole uncommitted body、批次／raw 超量、阻塞队首、source ABA、迟到或不完整 canonical | 原正文保留且来源不变；各持有阶段的计量上限可验证；受限结果可观察；共享正文计费一次；精确 durable proof 到达后只释放一次 |
 | B6 调度 | 超时后旧原始任务仍在途、新需求抢占、关闭 reader | 全局原始任务数始终受限；废弃逻辑 request 不虚增可用槽；worker 销毁不阻塞 service |
 
-接入生产背压前，还必须按同一真实 runtime → sessions → worker 路径验收：
+启用生产有界拉取前，沿真实 runtime → sessions → worker 路径验证以下约束。
 
 - 每个拒绝 envelope 只有一个执行侧 owner，原 observation／generation／source 不变；
   holder 必须有 count／byte 上限，满时不能继续取正文，也不能经过有副作用的前置路由再重试。
@@ -99,8 +100,9 @@ transport seq／offset，重复的同文 token 仍可能是真实追加；不能
 
 ## 阶段 C：客户端窗口，而非历史前缀缓存
 
-**所有者**：`apps/octarium-client/src/ipc/backend/history`、
-`apps/octarium-client/src/nsh/runtime/history`、`crates/ui-message/src/transcripts`。
+**所有者**：`apps/octarium-client/src/ipc/backend/history.rs` 负责读取承载，
+`crates/ui-sessions/src/controller/history.rs` 的 `HistoryPager` 负责当前分页和窗口状态，
+`crates/ui-message/src/transcripts` 负责投影，NSH runtime 接线负责界面意图。
 
 - 引入独立 MessageWindow 状态；先选择范围再投影。把 retained prefix + 全 tail
   改为一个连续阅读 slice，双侧 refill，远端 live 只更新轻量生成／变化提示。
@@ -152,6 +154,7 @@ sequence 及 page/stream 时间线；目视录像和结构断言相互补充。�
    client store/window → NSH row/anchor 的关联事实。原始 credential/prompt 不入日志。
 3. 主链：Latest → Reading(old) → 持续 delta/tool/commit → After → JumpLatest。
    断言无重复／无消失／不跳锚、后台继续观察、最新范围最终可达、请求及预算有界。
+   常规回归覆盖首条 User 在流式更新及交接后仍可读，冷开／重启后到达最新处时尾段只出现一次。
 4. 故障链：end 后断链、canonical 延迟、cursor reset、native file 替换、旧 opening
    响应迟到、page 超时后恢复、发消息时仍在旧历史。每个预期错误有业务表现断言。
 5. 录制脱敏 events + native entries + receipt ordering，离线 replay 必须走生产 reducer；
@@ -167,7 +170,7 @@ sequence 及 page/stream 时间线；目视录像和结构断言相互补充。�
 
 | 子批次 | 内容与所有者 | 前置条件／验收 |
 | --- | --- | --- |
-| P1 身份与共享 reducer | `crates/pi`、`crates/domain`、`crates/service`：贯通 producer 事实，抽取纯 streaming reducer，明确 ended／committed 与 custody | A5、B1–B5；精确链路未成立前保留可诊断的旧 reconciliation |
+| P1 身份与共享 reducer | `pi`／adapter、`domain`、`sessions`、`service`：以已合入的纯 reducer 与 FIFO 准入为基线，补足来源、接收预算和 canonical 交接 | 依下方顺序验收 A5、B1–B5。精确交接成立前保留可诊断的旧 reconciliation |
 | P2 增量传输 | `crates/wire`、daemon、client IPC：冻结 StreamDelta、seq／offset／revision，基于现有快照处理缺口 | P1；S-G3、S-G6；不得借 MessageEnd 提前提交 |
 | P3 阅读范围与发布 | Pi/history、client message window、ui-message：positioned 读取与连续范围、dirty publication、live row patch | A1–A4／A6、B6、C1–C6；不把 tail／older 冒充双向恢复 |
 | P4 Markdown 与原生连续性 | ui-text／ui-message、NSH conversation：准备复用、follow、anchor、selection 与 source Copy | S-G2、D1–D6；以真实 runtime／几何和生产入口计数验收 |
@@ -177,6 +180,48 @@ P3 的底层定位及 P4 的 preparation 可独立准备，但不得在依赖门
 完整消息流已可恢复。具体执行拆分、文件边界和验收由主 session 负责；若派发实施
 子 agent，只使用 `magpie/opencode-go/deepseek-v4.1-flash:max`，不让执行者另定规划。
 并发写入使用独立 worktree；不提交、不暂存、不覆盖主工作树的其他改动。
+开批前同步 `origin/main` 并核对本地基线。批次验收后清理已结束的 worktree 和临时
+产物，保留恢复所需的补丁、证据及仍在执行的工作树。
+
+### P1 执行顺序
+
+服务已在批次接收处记录 owner、generation 与 history source。生产入口回放覆盖
+同批 head 与 suffix、source ABA、同源不同 producer 和同批 `get_state` 文件确认。
+Pi 离线握手回放证明 stdout observation 的连续保留。真实离线子进程回归验证工具事件对
+经 Boxed／Reserved 进入服务 FIFO 并按序路由。它不证明逐条 native 文件归属，也不要求
+两个 envelope 在 reducer 中作为一次原子提交。
+Pi 共享接收 FIFO 与握手延后队列各自限制 256 条和 384 MiB 计费字节。握手延后
+保留原入队计费。stdout JSONL 暂存缓冲的扩容请求受单条记录上限约束；这不包含
+解码后的对象、批次中间值或进程 RSS。Pi `AccountedPoll` 将单次读取检查的条数和原始计费字节带入中立
+批次，工具事件对完整交付。多 agent 目录按全局字节余额轮转，逐个检查子批次的额度，
+Boxed 和 Reserved 包装层传递计费结果及违约标记。`RuntimeService` 已提供显式 opt-in，
+每轮分别限制 envelope 数、源记录数和原始计费字节；in-flight 与两级 FIFO 同时只持有
+一个原始批次。违约批次保留原事件、拒绝排空证明并暂停，等待显式重新配置。实际
+被字节比较拒绝的队首报告完整计费量；多 agent 目录取已查询且有效的子批次中的最大值。
+若该值超过整轮额度，服务报告 `AccountedOversizedHead` 并暂停；若只是超过剩余额度，
+或未读到空且无证据表明整轮额度不足，则经过维护帧后继续轮询。两种情况都不把原记录
+丢弃或当作排空。真实离线回归已区分显式停止回执与 FIFO 退出事件，
+自然退出顺序和持续受阻时的控制回执仍待验证。合成 adapter 通过真实服务组合验证：
+目录延迟构造不支持计费轮询的第二个运行时后，`Unsupported` 不消费任一子队列，
+也不回退；有无预约包装均如此。daemon 注册的 Codex 与 ACP 尚无计费轮询能力，
+生产保持默认关闭。
+
+历史回执不能仅凭 native ID 确认待交接的 `EntryAppended`。同一回执里任一同 ID 条目
+与原始待确认内容冲突时，保留原条目，不阻止同批无冲突条目、游标或 leaf 的更新。
+后续无冲突的精确历史可确认该条目，但不构成独立持久化证明，也不释放 live preview。
+`Query::SessionHistoryPage` 的独立 Pi 文件读取也不是交接回执：回归覆盖后写入文件的
+同 typed 正文，返回正确条目但不改变 live preview、预算、游标或 runtime 请求。
+
+| 顺序 | 交付物 | 进入下一步的证据 |
+| --- | --- | --- |
+| 1. 来源与所有权（A5、B4、B5） | 在 runtime／adapter 能确认原 observation、generation、lease 与 source 的边界绑定相应事实，并随已接收事件传到 worker。主 session 用脱敏 Pi 录制和受控 adapter 区分已有证明与缺失能力 | 从生产 pump 验证 head 及 suffix 在 pressure、换源和 ABA 后仍按原 scope 处理。事实不足以绑定时进入可诊断的 unresolved／受限路径。同文不同 producer 保持独立 |
+| 2. 接收预算与受限时的推进（B3、B5） | 利用 `AccountedPoll` 和 FIFO，逐段落实 raw、neutral batch、队列与 admitted preview 的 count／byte 预算及最大 fanout。审计 scratch 和实测资源峰值。明确超大单件、额度用尽、unsupported adapter 的处理，以及该 adapter 可独立推进的物理停止与控制回执 | 用生产入口覆盖超大单件、长期 pressure、工具事件对、额度耗尽与实际排空。分别断言 stop/reap/release 与 RPC／Exited 投递。若控制回执依赖被阻塞的 FIFO 后缀，须给出可验证的有限进展方案，或将该路径记录为启用阻塞项 |
+| 3. canonical 交接和释放（A5、B1–B5） | 在串行、可合并且带 fence 的 history owner 内证明晚到 canonical 的可达条件，保留既有 idle 权威。在原 source scope 里将已持久正文与 live payload 精确对应，同时交接 alias／contributor 并结算共享成本 | 用离线生产回放覆盖最后一轮空读后的迟到、反序、重复 history、部分覆盖、歧义、断链和旧回执。完整证明才释放一次，未知保持未交接和有界受限。普通 Pi 缺乏权威事实的路径明确标为开放 |
+| 4. 生产启用与 P1 验收 | 按 adapter 能力启用已验证的有界拉取，让生产用例走同一接收和交接路径，记录实际能力、日志、预算和失败结果 | A5、B1–B5 各自有生产入口回放和负例证据。生产仍关闭或未通过的能力保留开放，P2 继续等待 |
+
+第 2、3 步在第 1 步的来源契约稳定后可以独立准备。接收侧按进程存活期的 custody
+验收。精确交接证据或必要控制进展任一缺失时，主 session 记录复现与能力缺口，
+据此确定需要补的上游能力。持久 journal 保留为未来设计选项。
 
 ### 当前消息流检查点（2026-11-18）
 
@@ -190,18 +235,18 @@ P3 的底层定位及 P4 的 preparation 可独立准备，但不得在依赖门
 | P1 纯 reducer 与回放 | 纯 `StreamingMessage::apply_delta` 已接生产入口；10 个 merge 测试与两个录制生命周期回放 | wire/client 尚未接入；未提供 seq／offset 去重或精确 producer 证明 |
 | P1 匿名中断 | 切换后保留有正文的匿名预览；domain 116／116、UI 顺序 13／13、Pi 回放 56／56 | 呈现局部 key 不是 native ID；legacy 淘汰未改，生产增长现由固定预算预检阻止越界，B5 未关闭 |
 | P1 受限反序交接 | 唯一 producer／观察顺序／role-tool 及既有 reconciliation 同时成立时，canonical 先于 End 不再追加同一 live；domain 127／127、Pi 全包 224／224 | 不证明普通 Pi 无 producer 情形；保留 raw／授权 normalized fallback，不按正文新建身份 |
-| P1 canonical payload 覆盖 | 唯一身份对应后，只有相等 typed blocks 被显示抑制；未覆盖 sparse slot／不同正文及 ambiguous IDs 保留；tool aggregate 只整份比较；canonical 不夺走仍显示的 preview key；新增 9 项通过，client history 27／27、Pi 回放 56／56 | 主线 ui-message 213／214，既有 reactive-runtime panic 仍失败；不是 payload custody 释放，不关闭真实首消息／重复尾部及完整 handoff |
-| P1 事件补读 | 仅 Applied MessageEnd 触发原有串行读；多个 End 合并；service 542／542 | settled、quiet completion 不触发或重置 idle；最后空读后的迟到 canonical 尚无自动保证 |
+| P1 canonical payload 覆盖 | 唯一身份对应后，只有相等 typed blocks 被显示抑制；未覆盖 sparse slot／不同正文及 ambiguous IDs 保留；tool aggregate 只整份比较；canonical 不夺走仍显示的 preview key；新增 9 项通过，client history 27／27、Pi 回放 56／56 | 该次 ui-message 213／214，既有 reactive-runtime panic 仍失败。验收范围是显示覆盖，payload 释放和完整 handoff 待验证 |
+| P1 事件补读 | 仅 Applied MessageEnd 触发原有串行读；多个 End 合并。晚到回放验证空读后保留游标和正文，两次 settle 与后续 start 不补读，下一次有效 End 补齐；service `projection_history` 52／52 | settled、quiet completion 不触发或重置 idle；没有新触发时尚无自动保证，离线读回执也不证明实际持久化 |
 | P1 history source fence | native/file 变更轮换 token；accepted／deferred 绑定原 lease／owner／source，完成前消费精确 request；source ABA、旧 settings context、release、真实 mutex contention 均有回归；service 550／550、sessions 169／169 | source 失效即拒绝旧结果，不自动重读；不是 wire/source epoch 或 producer handoff，也不关闭完整 B4／B5 |
 | P1 原子 preview admission | 共享只读预检和 opt-in `try_apply`；资源层固定默认预算在副作用前拒绝并返还原始 envelope；128 个 sparse previews／8 MiB＋1／Batch 原子性回归；domain 137／137、sessions 176／176；生产 forced fallback 已删除，真实 count／byte sole-body RED 现通过 | 生产固定预算保护 admitted previews，不等于限制已 poll 的 batch、scratch、raw、timeline 或 RSS；legacy 直接调用仍可能淘汰，不关闭 B5 |
-| P1 队列原子准入 | borrowed `check_runtime_event_admission` 与 `try_take_event` 已接生产串行 FIFO；拒绝或 panic 保留原 front／suffix；单份 metadata pressure 对 unchanged head 不重复 scratch，source ABA 不误放行，End／Settled 不越过。真实 pump／实际日志回归通过，主线 sessions 200＋service 566＝766／766 | 测试中外部 End 仅是受控容量释放，不证明 FIFO 控制进展；physical stop acknowledgement 有回归但不等于 Exited／RPC 已交付。所有 suffix 的 source stamping、整体工具事件应用、byte／RSS 上限及 canonical 释放仍开放 |
+| P1 队列原子准入 | borrowed `check_runtime_event_admission` 与 `try_take_event` 已接生产串行 FIFO；拒绝或 panic 保留原 front／suffix；单份 metadata pressure 对 unchanged head 不重复 scratch。批次收到时的 scope 同样约束后缀，真实 pump 的 source ABA 回归保留逐条原始事件；同源和受信文件确认通过。主线 Pi、sessions、service 1021／1021 | 服务接收时的 scope 只覆盖服务侧，逐条 native 文件归属仍需证据。测试中外部 End 提供受控容量释放。physical stop acknowledgement 已验证，FIFO 上 Exited／RPC 的推进、整体工具事件应用、byte／RSS 上限及 canonical 释放仍开放 |
 | P1 Pi 接收额度与中立端口 | raw `poll_bounded` 限制 examined 记录及 completion 数；可选 `BoundedPoll` 按 source record 公布 fanout、整体交付工具事件对并复用 normalization；显式 `BoundedPollBatch` 与包装层证明已合入，agent-protocol 23／23、Pi 243／243、agents 21／21、host bounded 8／8 | quota／partial-empty 不冒充 empty proof；drained 不证明 join、consumer custody 或 commit。生产 caller 未迁移；不是字节、完整内存或 B5 边界 |
 | P1 有界调度 | 默认关闭的 `enable_bounded_poll`、typed refusal、完整 batch 保留、partial 无 wake 续拉、true 后静默；显式调用不绕过维护轮次，in-flight 期间的 extension／retirement readiness 不被旧回执覆盖；隔离 sessions 192／192，主线后续 sessions 194／194，lib clippy／test-support／workspace check 通过 | 未启用生产、未持有拒绝的资源事件；count 不等于 byte／RSS 上限，没有受阻正文之后的独立控制回执进展；不关闭 B5 |
 | P1 bounded 包装层 | Directory 所有 child 能力预检、全局额度预分配与轮转；Boxed 直接转发，Reserved 保留零额度无副作用和正额度 reservation cleanup；新增 13 项定向回归通过，workspace check 通过 | host 全包仍有 teardown／idle 超时，另一次 registry contention 仅串行重放通过；不由包装层局部通过关闭 B5 或全包门禁 |
-| 窗口／历史与 daemon 分级日志 | [日志方案](logging.md) 的 owner-local 事件、HMAC 关联、结构去重、投递采样与恢复分级已合入；ui-sessions 146／146、daemon 97／97，关闭日志行为等价与隐私断言通过 | 初始订阅 callsite 尚无完整 E2E fixture；日志不证明重复问题修复、客户端恢复完成或 P1／B5 关闭，未重启运行进程 |
+| 窗口／历史与 daemon 分级日志 | [日志方案](logging.md) 的 owner-local 事件、HMAC 关联、结构去重、投递采样与恢复分级已合入；ui-sessions 146／146、daemon 97／97，关闭日志行为等价与隐私断言通过 | 初始订阅 callsite 尚无完整 E2E fixture。客户端恢复与 P1／B5 分别按对应门禁验收 |
 
-2026-11-18 用户要求回到统一消息流；独立 JumpLatest 诊断已停止。重复尾消息与
-首条 User 消失继续作为统一流的回归要求，已有纯投影或 headless 控制不构成关闭。
+2026-11-18 用户确认当前实现中首条 User 消失和冷开／重启后的重复尾段均已消失。
+专项排查结束，后续在阶段 E 检查这两项常规回归。P1 按现有执行顺序推进。
 此前 30 秒／16 次补读只是历史提案，未实施；不能借 quiet completion 重新武装 idle。
 
 其他历史改动不列为消息流交付项。token 发布仍存在 canonical branch 扫描，不能

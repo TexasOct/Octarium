@@ -24,12 +24,12 @@ use std::{
 };
 
 use octarium_api::{
-    BackendHandle, ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot,
+    BackendHandle, ErrorCode, ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot,
 };
 use octarium_domain::{session::DraftMode, workspace::ProjectId};
 use octarium_logging::Logger;
 use octarium_sync::PoisonExt;
-use octarium_ui_message::navigation::NavigationIntent;
+use octarium_ui_message::navigation::{Navigation, NavigationIntent};
 use octarium_ui_subagents::view_model::InspectionIntent;
 
 use super::{
@@ -79,7 +79,7 @@ enum Command {
     DiscoverCommands(u64, DiscoveryIntent),
     Bound(u64, SessionKey, u64, u64),
     InspectChild(u64, InspectionIntent),
-    LoadOlder(u64, SessionKey),
+    LoadOlder(u64, SessionKey, Option<NavigationIntent>),
     NavigateMessages(u64, SessionKey, NavigationIntent),
 }
 
@@ -100,7 +100,7 @@ impl Command {
             Command::ChangeQueueItem(_, intent) => &intent.target.lease.session,
             Command::DiscoverCommands(_, intent) => &intent.target.session,
             Command::InspectChild(_, intent) => &intent.scope.lease.session,
-            Command::LoadOlder(_, key) | Command::NavigateMessages(_, key, _) => key,
+            Command::LoadOlder(_, key, _) | Command::NavigateMessages(_, key, _) => key,
         }
     }
 }
@@ -248,11 +248,20 @@ impl SessionMailbox {
     /// Request the next older saved-history page for a retained session. The
     /// first request opens the frozen tail; later requests continue its
     /// service-issued cursor. Outcomes arrive through the published row.
-    /// Extend the selected session's saved-history prefix by one service page.
-    pub fn load_older(&self, request: u64, key: SessionKey) -> Result<(), String> {
+    /// `intent` folds the follow pause into the same admission, so a load that
+    /// takes the final slot is never followed by a refused second send.
+    pub fn load_older(
+        &self,
+        request: u64,
+        key: SessionKey,
+        intent: Option<NavigationIntent>,
+    ) -> Result<(), ErrorCode> {
         self.commands
-            .try_send(Command::LoadOlder(request, key))
-            .map_err(|_| "History paging mailbox is full or closed; no page requested".into())
+            .try_send(Command::LoadOlder(request, key, intent))
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => ErrorCode::QueueFull,
+                mpsc::TrySendError::Disconnected(_) => ErrorCode::Closed,
+            })
     }
 
     /// One namespaced viewport/follow/jump request for a published reading.
@@ -615,7 +624,7 @@ impl SessionInbox {
                 | Command::StopWork(request, _)
                 | Command::ChangeQueueItem(request, _)
                 | Command::InspectChild(request, _)
-                | Command::LoadOlder(request, _)
+                | Command::LoadOlder(request, _, _)
                 | Command::NavigateMessages(request, _, _)
                 | Command::DiscoverCommands(request, _)
                 | Command::Bound(request, _, _, _) => *request,
@@ -639,14 +648,25 @@ impl SessionInbox {
             self.apply_into(session, &mut outcome);
             let snapshots = admission.snapshots;
             match command {
-                Command::LoadOlder(_, key) => {
+                Command::LoadOlder(request, key, intent) => {
                     let Some(snapshot) = snapshots.get(&key) else {
                         continue;
                     };
                     let service = backend.identity();
-                    let incarnation = snapshot.opening.as_ref().map(|opening| opening.incarnation);
-                    if let Err(error) = self.history.request(backend, &key, &service, incarnation) {
-                        outcome.fail(error.to_string());
+                    // The pager owns the lane's local failure status and its
+                    // structured page log. Converting that into an App toast
+                    // would duplicate an error the row already publishes.
+                    let _ = self.history.request(backend, &service, snapshot, request);
+                    // The follow pause rides this admission: the page request
+                    // opened the lane, so the pause only lowers its mode. A
+                    // Follow action cannot refuse, so it never becomes a
+                    // second send that the final slot could reject. Only the
+                    // pause form belongs on a load; any other action is a
+                    // client sequencing error and must not move state.
+                    if let Some(intent) = intent
+                        && matches!(intent.action, Navigation::Follow(false))
+                    {
+                        let _ = self.history.navigate(&key, intent);
                     }
                     self.dirty.insert(key);
                 }
@@ -735,7 +755,14 @@ impl SessionInbox {
                     let result = snapshots
                         .get(&key)
                         .ok_or_else(|| "Session is no longer observed".into())
-                        .and_then(|snapshot| session.send(backend, snapshot, intent));
+                        .and_then(|snapshot| {
+                            let service = backend.identity();
+                            let project = (admission.project)(&key.workspace);
+                            if session.settings_view(snapshot, Some(&service), request, project.as_ref()).agent_switch_pending {
+                                return Err("Wait for the Agent switch before sending. Your draft was kept.".into());
+                            }
+                            session.send(backend, snapshot, intent)
+                        });
                     if let Err(error) = result {
                         session.feedback(&key, error);
                     }
@@ -811,6 +838,19 @@ impl SessionInbox {
                     unreachable!("handled local mutation")
                 }
             }
+        }
+        // Navigation above may have canceled a waiting retry, and a command
+        // pass is the only clock tick history paging has. Admit due retries
+        // last so a JumpLatest in this pass always wins.
+        let retried = self.history.advance_retries(
+            admission.request,
+            admission.published,
+            admission.backend,
+            admission.snapshots,
+        );
+        if !retried.is_empty() {
+            self.dirty.extend(retried);
+            outcome.changed = true;
         }
         outcome
     }
