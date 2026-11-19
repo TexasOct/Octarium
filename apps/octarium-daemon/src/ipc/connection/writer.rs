@@ -515,7 +515,7 @@ pub(super) fn writer_loop(
     queued_bytes: Arc<AtomicUsize>,
     priority: Arc<PriorityFrames>,
 ) {
-    use mpsc::{RecvTimeoutError, TryRecvError};
+    use mpsc::TryRecvError;
     let mut pongs = 0;
     let mut receipts = 0;
     let mut waiting_frame = None;
@@ -556,10 +556,7 @@ pub(super) fn writer_loop(
                         receipts = 1;
                         frame
                     } else {
-                        waiting_frame = match receiver.recv_timeout(WRITER_POLL) {
-                            Ok(frame) => Some(frame),
-                            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
-                        };
+                        waiting_frame = receiver.recv_timeout(WRITER_POLL).ok();
                         // Wake up through the priority arbiter even when bulk
                         // work was what woke the writer. Keep its bytes charged.
                         continue;

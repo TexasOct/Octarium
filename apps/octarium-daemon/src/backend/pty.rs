@@ -478,8 +478,11 @@ impl PtyService {
         service: &ServiceId,
         id: u64,
     ) -> Result<(), WireBackendError> {
-        self.get(workspace, service, id)?.close();
-        Ok(())
+        let terminal = self.get(workspace, service, id)?;
+        terminal.close();
+        // The client may retire the tab only after the child and adapter
+        // configuration have been cleaned up, not merely signalled.
+        terminal.join_until(Instant::now() + Duration::from_secs(4))
     }
     pub fn retire(&self, workspace: &WorkspaceKey) {
         let state = self.state.lock_or_recover();
@@ -508,25 +511,7 @@ impl PtyService {
             .cloned()
             .collect();
         for terminal in terminals {
-            loop {
-                let mut worker = terminal.worker.lock_or_recover();
-                if worker.as_ref().is_none_or(JoinHandle::is_finished) {
-                    if let Some(worker) = worker.take() {
-                        worker
-                            .join()
-                            .map_err(|_| failure(WireErrorCode::WorkerFailed, "PTY join failed"))?;
-                    }
-                    break;
-                }
-                drop(worker);
-                if Instant::now() >= deadline {
-                    return Err(failure(
-                        WireErrorCode::DeadlineExceeded,
-                        "workspace PTY drain deadline exceeded",
-                    ));
-                }
-                thread::sleep(Duration::from_millis(2));
-            }
+            terminal.join_until(deadline)?;
         }
         self.state
             .lock_or_recover()
@@ -551,25 +536,7 @@ impl PtyService {
             .cloned()
             .collect();
         for terminal in terminals {
-            loop {
-                let mut worker = terminal.worker.lock_or_recover();
-                if worker.as_ref().is_none_or(JoinHandle::is_finished) {
-                    if let Some(worker) = worker.take() {
-                        worker
-                            .join()
-                            .map_err(|_| failure(WireErrorCode::WorkerFailed, "PTY join failed"))?;
-                    }
-                    break;
-                }
-                drop(worker);
-                if Instant::now() >= deadline {
-                    return Err(failure(
-                        WireErrorCode::DeadlineExceeded,
-                        "PTY drain deadline exceeded",
-                    ));
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
+            terminal.join_until(deadline)?;
         }
         Ok(())
     }
@@ -580,6 +547,33 @@ impl Drop for PtyService {
     }
 }
 impl Terminal {
+    fn join_until(&self, deadline: Instant) -> Result<(), WireBackendError> {
+        loop {
+            let worker = match self.worker.try_lock() {
+                Ok(worker) => Some(worker),
+                Err(std::sync::TryLockError::Poisoned(error)) => Some(error.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => None,
+            };
+            if let Some(mut worker) = worker
+                && worker.as_ref().is_none_or(JoinHandle::is_finished)
+            {
+                return worker.take().map_or(Ok(()), |worker| {
+                    worker
+                        .join()
+                        .map_err(|_| failure(WireErrorCode::WorkerFailed, "PTY join failed"))
+                });
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(failure(
+                    WireErrorCode::DeadlineExceeded,
+                    "PTY cleanup deadline exceeded",
+                ));
+            }
+            thread::sleep(remaining.min(Duration::from_millis(2)));
+        }
+    }
+
     fn output_changed(&self) {
         self.observers.lock_or_recover().retain(|observer| {
             if let Some(signal) = observer.upgrade() {
@@ -600,14 +594,13 @@ impl Terminal {
                 // not necessarily the fresh/resume intent used to start this PTY.
                 // Once selection is observed, even an exact original intent must
                 // not reattach to a different (or explicitly cleared) session.
-                if let Some(locator) = &requested.restore
-                    && let Some(reporter) = self.agent.lock_or_recover().as_ref()
-                {
-                    let snapshot = reporter.snapshot();
-                    if snapshot.resume_observed {
-                        return snapshot.kind == requested.kind.into()
-                            && snapshot.resume_locator.as_ref() == Some(locator);
-                    }
+                if let Some(locator) = &requested.restore {
+                    return self.agent.lock_or_recover().as_ref().is_some_and(|reporter| {
+                        let snapshot = reporter.snapshot();
+                        snapshot.resume_observed
+                            && snapshot.kind == requested.kind.into()
+                            && snapshot.resume_locator.as_ref() == Some(locator)
+                    });
                 }
                 initial == requested
             }
@@ -971,21 +964,13 @@ pub fn answer(
             schema(body.schema)?;
             let workspace = body.workspace.to_api()?;
             state.handle(origin, &workspace)?;
-            let registry = state.registry_snapshot()?.to_api()?;
-            let definition = registry
-                .workspaces
-                .iter()
-                .find(|w| w.id == workspace.workspace)
-                .ok_or_else(|| {
-                    failure(
-                        WireErrorCode::NotFound,
-                        "PTY workspace is no longer registered",
-                    )
-                })?;
+            // Resolve only the pre-effect registry read under bounded Busy
+            // observation. Never retry an admitted PTY open/spawn.
+            let root = state.file_workspace_root(&workspace)?;
             let mapping = state.open_pty(
                 origin,
                 workspace.clone(),
-                definition.project_id.as_path().to_path_buf(),
+                root,
                 body.size,
                 body.terminal,
                 body.agent,
