@@ -29,6 +29,7 @@ pub mod catalog;
 pub mod clock;
 pub mod conversation;
 pub mod error;
+pub mod file_create;
 pub mod files;
 pub mod git;
 pub mod ids;

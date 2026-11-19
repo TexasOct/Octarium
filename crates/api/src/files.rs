@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::FileKey;
 
+mod epoch;
+pub mod operations;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EditableText {
     pub file: FileKey,

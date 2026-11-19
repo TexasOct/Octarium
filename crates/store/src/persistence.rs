@@ -1,9 +1,12 @@
 //! Client-local persistence domains and the split-store lifecycle.
 
+mod draft_io;
 mod drafts;
+mod file_operations;
 pub mod instrumentation;
 mod metadata;
 mod preferences;
+mod private_directory;
 mod split_store;
 mod state;
 
@@ -11,6 +14,7 @@ pub use drafts::{
     DraftAdapterError, DraftScope, DraftSourceState, DraftStore, FileDraft, FilesClientPersistence,
     GenerationDraftStore, SessionDraftStore, copy_workspace_drafts, prepare_client_draft_dir,
 };
+pub use file_operations::{FileOperationJournal, FileOperationLease};
 pub use metadata::{
     MAX_METADATA_BYTES, METADATA_VERSION, MetadataLoadError, MetadataValidationError,
     RecoveryDiagnostic, RecoveryKind, SelectedWorkspaceRestore, UiMetadataStore, UiStateV3,

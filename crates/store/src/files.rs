@@ -14,6 +14,8 @@ pub use resource::{
     FileResourceActionError, FileResourceCommand, FileResourceOperation, FileResourceState,
     FileSaveRequest, FileSaveTarget, FileStatRequest, RecreateDecision, SavedBaseline,
 };
+#[cfg(unix)]
+pub use service::FileCreateGrant;
 pub use service::{
     DEFAULT_HISTORY_PREVIEW_BYTES, EditableText, FileConflict, FileFingerprint, FileImage,
     FileOperationError, LineEnding, MAX_IMAGE_BYTES, MAX_PREVIEW_BYTES, PreviewState,

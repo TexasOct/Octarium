@@ -27,6 +27,10 @@ pub use image::{FileImage, MAX_IMAGE_BYTES, is_image_path};
 use snapshot::same_file;
 pub use text::encode_line_endings;
 pub(crate) use text::validate_text_for_save;
+#[cfg(unix)]
+mod live_create;
+#[cfg(unix)]
+pub use live_create::FileCreateGrant;
 
 pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 pub const MAX_EDITABLE_BYTES: u64 = 1024 * 1024;
