@@ -3,6 +3,7 @@
 // it without a persistent stream parser.
 import { createConnection } from "node:net";
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { linkAssistantFiles } from "./markdown-links.mjs";
 
 export default function (pi) {
@@ -28,6 +29,7 @@ export default function (pi) {
   const send = (event, request = "", state) => {
     if (!socket || !token) return queue;
     const frameSeq = ++seq;
+    const transcript = sessionFile();
     const frame = JSON.stringify({
       token,
       event,
@@ -35,7 +37,7 @@ export default function (pi) {
       request,
       seq: frameSeq,
       stream,
-      ...(sessionFile() === undefined ? {} : { transcript: sessionFile() }),
+      ...(transcript === undefined ? {} : { transcript }),
       ...(state === undefined ? {} : { state }),
     });
     const revision = generation;
@@ -64,7 +66,10 @@ export default function (pi) {
   const sessionFile = () => {
     try {
       const file = current?.sessionManager?.getSessionFile?.();
-      return typeof file === "string" && file.startsWith("/") ? file : undefined;
+      // Pi may allocate the path before writing a transcript. Its periodic
+      // state frames will advertise the path once there is a file to resume.
+      return typeof file === "string" && file.startsWith("/") && statSync(file).isFile()
+        ? file : undefined;
     } catch { return undefined; }
   };
   const sessionId = (ctx) => {

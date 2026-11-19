@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -504,11 +504,18 @@ test("Pi rejects a missing-file replacement session instead of accepting prompt 
   const valid = piApi();
   (await load("pi/extension.mjs"))(valid.api);
   const loaded = valid.context("expected-session");
-  loaded.sessionManager.getSessionFile = () => "/synthetic/native-session.jsonl";
+  const dir = await mkdtemp("/tmp/octarium-pi-session-");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const transcript = join(dir, "native-session.jsonl");
+  loaded.sessionManager.getSessionFile = () => transcript;
   t.after(() => valid.emit("session_shutdown", {}, loaded));
   await valid.emit("session_start", {}, loaded);
   const frame = await wire.next((f) => state(f) && f.session === "expected-session", mark);
-  assert.equal(frame.transcript, "/synthetic/native-session.jsonl");
+  assert.equal(frame.transcript, undefined);
+  await writeFile(transcript, '{"type":"session","id":"expected-session"}
+');
+  const saved = await wire.next((f) => state(f) && f.transcript === transcript, mark);
+  assert.equal(saved.session, "expected-session");
   assert.deepEqual(await valid.emit("input", {}, loaded), { action: "continue" });
 });
 
