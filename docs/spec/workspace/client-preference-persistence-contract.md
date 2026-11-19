@@ -115,7 +115,7 @@ preferences, so a later theme selection cannot discard a tab close. Snapshot
 patches leave client ordering, selection, unrelated workspaces and unscheduled
 preferences intact. Validate the entire candidate before writing. New dormant
 session membership in an existing workspace enters through
-`BackendStateV1::assign_session`; foreign ownership is rejected. These additions
+`BackendStateV2::assign_session`; foreign ownership is rejected. These additions
 preserve the previous client's validity and are published before the client
 snapshot. Do not remove membership when a tab closes, or mutate project/workspace
 definitions through this snapshot seam. Invalid snapshots publish neither file.
@@ -161,6 +161,312 @@ begins. Neither component's expiry truncates the other's remaining budget.
 The optional finalizer's `None` branch
 alone returns success; production close must first pass the mandatory preference
 scheduling check, which rejects a missing writer.
+
+### File-tree presentation preferences
+
+`ClientStateV4::file_tree` (`fileTree` in JSON) is an additive client-only
+`FileTreePreferences { field, direction, show_hidden }` value. A missing field
+in an otherwise valid v4 document defaults to Name/Ascending/show hidden; null,
+unknown keys and invalid enum values fail closed without replacing the input.
+Type means the final case-insensitive extension; extensionless files and
+dotfiles without a further extension share the empty type. Sorting keeps
+directories first in either direction, unknown Modified times last, then stable
+name/path ties. Hiding dot-prefixed rows preserves cached expansion/watch and
+editor ownership. These choices confer no disk mutation authority.
+
+`load_file_tree`, `apply_file_tree` and `schedule_file_tree` are narrow patches
+on the existing store/coordinator, outside the unchanged three-field
+`ClientPreferences` API. Coalescing with appearance, fonts, syntax and workspace
+snapshots preserves each independently. No backend or activation file is written.
+The mounted tree waits for validated `LocalStateHandle::file_tree` hydration;
+failed startup neither publishes a default tree nor saves defaults over input.
+Ordinary session/editor access is not blocked by tree preference failure.
+
+A choice is admitted to the preference worker before its absolute desired value
+is coalesced into the tree actor. Refused admission changes neither value.
+Rapid field/toggle changes compose against current effective state, not an old
+rendered snapshot, and do not compete with the bounded disclosure queue. Request
+retirement can withdraw an old tree without undoing the admitted global choice;
+the next tree hydrates that choice. Admission is not durable acknowledgement.
+Persistence/bootstrap diagnostics remain independent from directory/admission
+errors and use the window notification policy, including failures after initial
+hydration. Reopen uses only validated durable bytes.
+
+### Backend schema and workspace naming
+
+The activated backend document is `BackendStateV5` (`version: 5`). It retains the
+physical filename `backend-state-v1.json`: do not publish a parallel sidecar that
+an old reader could bypass in favor of stale authority. Both backend read paths
+use the same strict, version-dispatched decoder. Valid v1–v4 input upgrades in
+memory without a write; names, registry revision, membership, session epochs,
+agent owners, native bindings and existing original/dispatch ledgers remain
+unchanged. Each v1 name receives `LegacyPreserved`, naming revision `0` and
+`autoNameSettled: true`. V2 and later require a complete `workspaceNaming` map.
+The next backend mutation atomically publishes v5 at the existing path. Client
+preference writes never publish this upgrade. Activation, client document, legacy
+input and draft namespaces do not change. Unknown fields, future/mixed versions
+and invalid registries fail closed; old strict readers refuse newer versions
+rather than silently dropping authority.
+
+Naming metadata belongs to the backend, not `WorkspaceDefinition` or writable
+client preferences. `RegistrySnapshot::workspace_naming` exposes a read-only map
+captured atomically with the definitions; clients must retain that exact fence
+instead of inferring it from a title. `WorkspaceRegistryAdapter::workspace_naming` captures the durable
+workspace naming revision; `rename_workspace(id, expected_revision, name)`
+rereads the current generation under the registry write lock and changes only
+its name and naming metadata. Unrelated membership changes do not stale this
+fence and cannot be overwritten by rename. A user rename, including unchanged
+text, sets `User`, settles automatic naming and increments the naming revision.
+Stale fences return `StaleRevision`; invalid/colliding names publish nothing.
+Registration uses the new registry revision as the initial naming fence so
+removing/recreating the same ID cannot revive an old dialog. Existing registration
+with a supplied name is user-settled. The store now separately allocates
+project-local Placeholder names and reduces trusted accepted-user-text evidence
+against the full workspace/session key and admission-time membership epoch.
+It settles at most once, preserves user/legacy names, normalizes controls and
+whitespace, and bounds the source base to 32 whole graphemes and the final name
+including collision suffix to 256 bytes. Unrepresentable/empty sources defer
+without writing; skipped events do not advance the durable revision. New-row
+registration always assigns the current generation fence, even if a generic
+mutation restores older naming metadata. This store seam does not itself prove
+native acceptance or connect first-Send provisioning. Full-definition
+`UpdateWorkspace` rejects changed names with
+`NameMutationRequiresCas` rather than accepting a stale membership replacement
+masquerading as rename.
+
+`Command::RenameWorkspace { workspace, expected_revision, name }` crosses the API
+and schema-14 wire as one name-only operation. The full backend/workspace key is
+validated before a preselection daemon command strips the local ID; a composed
+service also validates its exact workspace scope at admission and execution and
+obeys retirement. `WorkspaceRenamed` returns that full key, the committed name,
+committed naming metadata and the independent global registry revision. Registry
+publication carries the same naming fence; retained outcome reads preserve the
+original receipt. If publication fails after the durable registry commit, close
+the failed event stream instead of returning an apparent mutation failure or
+admitting a fresh bootstrap with stale registry state. The committed receipt
+remains authoritative and readable through retained outcomes. Wire decoding requires an exact complete naming map and rejects
+unsettled/non-user/zero-revision rename receipts, invalid names and naming
+revisions beyond the receipt's global revision. Older peers fail schema
+negotiation rather than supplying a guessed fence. The NSH sidebar captures its
+exact row without selecting it. The command opens a retained naming dialog and
+captures the original service/request/workspace/naming fence, not a later selection.
+The window owns the form signals even after the originating context menu closes;
+a replacement form retires its predecessor's callbacks. The dialog trims input,
+distinguishes invalid and project-local duplicate names, and leaves native marked
+text editable while blocking submission/cancellation during composition.
+
+Preparation reserves the original request identity before the single off-UI
+execution. `registry.command` retains typed command outcomes on that captured
+lane; receipt checking never selects a replacement lane or resends the mutation.
+Only an exact committed rename receipt updates the label. Pending/Unknown forms
+may be dismissed and reopened through the header status action; dismissal does
+not cancel, settle or permit another rename. A late hidden success does not steal
+focus. This bounded workspace UI mount does not implement session/terminal alias
+renaming or prove first-message acceptance or native OS input/focus behavior.
+
+Original rename custody is partitioned by BackendId, not profile label, endpoint
+or a replacement service epoch. Another backend may proceed while the first
+original is Unknown; the same backend cannot bypass it by reconnecting. The runtime
+retains at most eight unresolved originals without eviction. Unsent mailbox work
+is refused on shutdown, and preparation rechecks stop/request fences before
+dispatch. Started executors retain their ticket independently of BackendOwner and
+worker lifetime. A late original receipt cannot publish into another service.
+
+### Client file creation
+
+The client keeps the immutable creation intent and its observed result in memory
+only. It does not write a client ledger, discover past operations, or restore file
+creation history after restart. The daemon retains its own effect journal for
+idempotency and receipt inspection.
+
+A separate pool allows at most eight preparations, one per backend. It owns the
+non-cloneable directory grant and acquired workspace off the UI thread, and
+captures the selected directory before asking for a name. The conservative
+25-second deadline starts before Capture. Invalid names and Busy execution
+admission preserve the existing grant and deadline. Confirmation consumes that
+grant once after validating the captured target; expired or withdrawn work
+cannot dispatch. There is no automatic confirmation, retry, or recapture.
+
+The window-owned form never trims file names. Losing the target revokes
+confirmation without interrupting native marked text. Hiding withdraws only
+unsent work; admitted work and its original remain available to the window.
+Explicit resume rotates the presentation token without recapturing authority.
+Close confirmation waits behind the visible naming form. Hidden completion does
+not reopen the form or restore stale focus.
+
+After execution finishes, the form can explicitly check its in-memory original
+with the matching backend, including after reconnecting. The form reserves one
+query before mailbox admission and keeps it reserved until settlement. Polling,
+reopening and navigation do not query or resend. The window validates the full
+original and retains the strongest receipt; Missing, Busy, Unknown and query
+errors do not overwrite a confirmed terminal receipt.
+
+An exact Completed receipt can schedule one best-effort refresh of the original
+parent while its browser scope remains current; later selection cannot retarget
+it. New folder remains disabled with an Unsupported reason.
+
+
+### Local pre-workspace drafts
+
+> **Superseded.** The client no longer persists a pre-workspace draft, window
+> document catalog, lease or provisioning custody. The new-workspace page keeps its
+> form in memory and the first send is one in-memory Reserve then Execute
+> (`runtime/provisioning.rs`). The text below describes the removed design and is
+> kept only until this section is rewritten.
+
+`WorkspaceDraftPersistence` is client-owned, separate from the activated backend
+registry and from real-session composer drafts. A stable logical-window key
+addresses at most one retained draft. Window, draft and original provisioning
+operation identities are distinct random IDs, not workspace/session/request IDs.
+The shared NSH App (AppKit and alternate host) mounts `ui/workspace_draft.rs` and
+`logical_window.rs`: default startup restores the first catalog record or, only
+after observing an absent catalog, retains one proposed new ID. Busy never skips
+that record or allocates a replacement. Catalog errors remain errors with explicit
+Retry. Draft access starts only after exclusive lease acquisition.
+
+The retained client worker canonicalizes and validates the captured absolute,
+private client directory C off-engine. Every process uses fixed sibling roots
+C/window-documents-v1 and C/window-locks-v1; drafts use C/workspace-drafts-v1.
+C, its ancestors, the lock anchor and lock inode bindings must remain stable:
+the client performs no reset/delete/migration. Arbitrary same-UID replacement is
+outside this trusted owner premise. The namespace and non-Clone lease outlive
+all admitted draft IO, including final drain after UI/port destruction. Both
+native launchers join this drain after the App exits.
+
+A full-content bounded/coalescing save ingress retains draft ID/revision and
+preserves loaded selection, attachment order, duplicates, unresolved intent and
+append-only provisioning custody.
+Unknown save outcomes require explicit reload and exact original save retry.
+The mounted status is nonmodal and polls payload-free status rather than cloning
+draft bodies. The standalone native editor and read-only target discovery are
+mounted. The Pi text first-Send coordinator uses the same lease-owning worker.
+Merely opening or
+editing the page creates no backend/workspace or fake session key/controller,
+and the existing eager project/workspace route is unchanged. Coverage exercises the
+mounted status helper, worker and App mount seam, not full native startup, IME or
+desktop performance acceptance.
+
+Save retains the exact selection and ordered text/image/file payload, including
+duplicates. Editable content retains either a typed project-only selection
+(`project_selection`) or a complete `target`, never both. Choosing a project
+before agent discovery must survive failed lookup and offline restart, without
+inventing an agent or creating backend resources. Project-only content cannot
+be frozen; the original intent target always retains its required agent and
+settings. The structural limit is 256 attachments and 4 MiB of raw payload per
+editable or frozen body, not an agent capability promise. Freeze requires a
+previously durable, selected, nonempty revision and records its original operation,
+source revision, target and payload atomically. Subsequent edits cannot mutate or
+clear that original while it is active. A second operation is refused until the
+active one settles. Re-observing the same frozen
+operation is not another Send. No backend effects or acceptance are implied.
+
+Before Reserve, `prepare_provisioning` durably retains the exact frozen original’s
+proposed workspace/session identities under the same stable document lock. The
+compact `provisioning` record references the immutable intent by operation rather
+than copying its payload again. The supplied complete intent must match exactly,
+including selection, source revision, attachment order and duplicate occurrences.
+An existing identical proposal is observed before stale revision CAS; a changed
+intent or proposed identity is refused. Later edits and freeze retries preserve
+both intent and proposal. This is local custody, not authentication, registry
+membership, Reserve, dispatch or acceptance proof. An uncertain write requires
+reload of the same original, never substitution or replay based on Missing.
+
+After a complete reservation reply matches the entire frozen original and proposed
+identities, `retain_reservation` appends only the compact non-original receipt
+facts. The original payload is not copied again and no daemon client namespace is
+invented. An identical receipt retry observes existing custody before stale CAS;
+conflicting receipt facts are refused. `begin_execution` appends the exact backend,
+service epoch and sequence of a live prepared Execute request before that same
+non-Clone request is consumed. Only a newly acknowledged append paired with that
+live request can precede execution. Every duplicate append, including identical
+facts, conflicts; reload, observer loss, uncertain writes and Inspect Missing or
+Reserved never reconstruct a send permit or substitute a new identity. Epochs
+are strict decimal strings preserving the full nonzero u128 range. Freeze,
+proposal, reservation and execution each require a separate revision advance.
+Later editable content preserves all custody. After an exact correlated native
+Prompt acknowledgement, `retain_acceptance` appends the operation, destination,
+historical native service epoch, generation, opening incarnation, request ID and
+dispatch revision. It requires an existing execution marker and a separate local
+revision advance. An identical acceptance observes the retained proof without
+rewriting it. Conflicting proof is refused. A failed local append is reported
+separately from the positive native observation and requires checked reload.
+
+The `LocalWindow::provision` barrier orders the submitted complete
+Save → Freeze → Proposal before one Reserve, exact correlated receipt retention
+and one new execution append. It consumes the same prepared request only after
+checking the entire returned document and its separate revision advance. The
+local preparation stages alone retain explicit Retry; once Reserve is consumed,
+the remote tail is not retained for retry. Local custody uncertainty drops the
+prepared request and blocks stale-base saves until checked reload. A reload
+refuses missing, regressed or substituted previously confirmed custody; the same
+revision must reproduce the entire known document. Internal recovery with queued
+edits does not advance editor hydration or overwrite those edits. Newer content
+can then drain while preserving the frozen original and all appended custody.
+Observer loss does not cancel work. Last-port destruction retains the lease
+through bounded final IO, including save-only recovery after uncertain custody
+appends; it never resumes Reserve or Execute. Permanent IO failure is reported
+as incomplete drain, not claimed as persisted. `LocalWindow::inspect_provisioning`
+is explicit and single-flight on the same worker. It reads a saved acceptance
+locally when available. Otherwise it queries the exact operation on the supplied
+service of the original backend, using reservation Inspect before receipt
+retention and execution Inspect afterward. A fully correlated positive execution
+reply can append proof only with a retained execution marker. Opening, restarting,
+polling and Retry initiate no new observation call. After a checked durable
+acceptance, the logical-window worker retains the exact `WorkspaceDraftHandoff`
+in the target session's private composer document. It binds the window, draft,
+frozen source revision, reservation revision and complete native ACK. The
+receipt contains no prompt text or attachments and is invisible to the composer
+and queue import paths. The append uses the regular draft document lock and
+atomic writer. It does not advance the editable composer revision. Exact repeats
+confirm directory durability, and conflicting evidence is refused. Explicit
+Inspect on a saved acceptance can finish this destination write without a
+working daemon connection. Once the destination write is confirmed, a separate
+source CAS archives the exact intent, proposal, receipt, execution identity and
+handoff before releasing the active operation. The same draft and window keep
+up to 64 settled originals within the document byte limit. The worker clears
+only the submitted payload when the saved edit fence and mailbox both permit it.
+Any save after freeze invalidates the fence, including a coalesced edit back to
+the same body. Legacy active drafts conservatively retain the editable payload.
+Checked reload reconciles the exact attempted settlement and preserves queued
+edits. Explicit Inspect can return archived proof locally without replay.
+
+The NSH Draft page enables first Send for an adopted text-only Pi composer with
+confirmed project and model settings on the current daemon. Check original send
+queries the retained operation. After durable settlement, the page requests a
+best-effort registry refresh. Automatic selection requires the same editor and
+foreground intent, the listed project and workspace, the observed native opening,
+and the current restored dock. Switching away and back ends the captured
+foreground intent even if the eventual view looks the same.
+
+The bounded worker keeps admitted IO independent of observation lifetime. Stable
+process locking, revision CAS, atomic replacement and directory sync protect the
+local document; an uncertain write requires reload before further action. The
+writer uses local draft document version 6. Strict v1–v5 input upgrades in memory
+without read-time rewriting or revision changes. Versions 1 and 2 lack the
+proposal, versions 1–3 lack reservation and execution, and versions 1–4 lack
+acceptance. Version 6 adds the edit fence and settled originals. No-op saves
+and original freeze retries preserve legacy bytes. A real mutation publishes v6.
+The older decoders
+reject newer fields even when relabeled as legacy versions. Unknown fields,
+duplicate fields and future versions fail closed; dispatch reparses the original
+bytes without normalization through a JSON value. Missing `intent`, v3+
+`provisioning`, v4+ `reservation`/`execution`, v5+ `acceptance`, or v6
+`source_unchanged`/`settled` is invalid.
+Explicit null represents not-yet-appended
+custody. The receipt also rejects unknown nested destination fields and omitted
+nullable settings. The 64 MiB document bound is unchanged. Older strict readers
+refuse v6. Corrupt,
+foreign and future documents are preserved and refused. Dedicated Unix roots
+must be current-user-owned and private; private atomic files use mode 0600.
+Public or symlink roots are refused without chmod of ancestors. Document symlinks,
+FIFOs and directories are refused without replacement. Unix no-follow/nonblocking
+open plus descriptor type checks prevent a raced FIFO from blocking the sole IO
+worker. Session draft format v1 continues to represent composer-only documents.
+Format v2 requires a handoff and permits revision zero only for an empty composer
+without queue receipts. Composer commits preserve the receipt and accept their
+original editable revision across the append. These
+local guarantees do not establish backend idempotence, external first-input
+acceptance or arbitrary-crash exactly-once execution.
 
 ## 4. Validation and error matrix
 
@@ -306,3 +612,227 @@ or terminate retained daemon PTYs. Headless regressions submit a terminal layout
 and drop the worker immediately, then wait and reload the document; real-daemon
 client tests independently prove logical-ID reconnection without replacing the
 shell or managed process.
+
+## First-Send reservation foundation
+
+The backend registry emits strict schema v5 at the existing
+`backend-state-v1.json` generation path. Read-only strict v1–v4 migration
+preserves registry revision, membership, native bindings, epochs, naming fences
+and existing reservation/dispatch originals; v1 names remain conservatively
+settled. `BackendStateV5` is canonical; historical `BackendStateV2`/`BackendStateV3`/
+`BackendStateV4` names are source aliases, not old serializers. Old strict readers
+must refuse newer versions rather than dropping authority. Missing v5
+`provisioning`, `provisioningDispatch` or `provisioningNativeAcks` is corruption,
+not an empty ledger. V3 requires its original reservation list, v4 additionally
+requires dispatch, and neither permits the new ACK field. Migration supplies an
+empty native-ACK list and reparses original bytes so duplicate fields are not
+normalized away.
+
+A trusted backend caller supplies a stable client correlation after authentication
+and one retained original `WorkspaceProvisioningId`, complete frozen draft intent
+and workspace/session proposal. The parser does not authenticate that correlation;
+there is no client-authoritative wire field. The additive authenticated
+`workspace.provisioning.v1` route, gated by `workspace.provisioning.reserve.v1`,
+binds the daemon-owned shared-token correlation. Reserve requires the full current
+service; original-only Inspect allows a new epoch of the same backend and never
+allocates or executes. Client preparation sends nothing; consuming Execute sends
+once on the captured control lane, without reconnect or retry. Missing/Busy/Unknown
+are not permission to replay. Reserved session identities follow existing durable
+metadata rules (1–512 UTF-8 bytes, no controls; whitespace preserved); session-agent
+keys are 1–128 ASCII alphanumeric/`-_.` bytes. API/store/wire reservation paths
+validate the same facts without changing general editable-label semantics.
+
+Side-effect-free trusted preflight must refuse unavailable/unsupported agents,
+settings and payloads before admission. It runs outside registry locks and may
+read a snapshot; those observations are not authority. After the callback, the
+committing transaction revalidates backend identity, registered project,
+destination, duplicate/conflict and capacity. Only ordinary session reservations
+are implemented; terminal requests fail Unsupported. Requested/effective settings
+and agent are identical and immutable; no implicit normalization or project-default
+change occurs. The host captures bounded evidence from explicit project settings
+reads (64 project/agent keys, 512 models per catalog). A refresh invalidates old
+evidence before discovery and older reads cannot revive it. Preflight itself
+performs no discovery, process spawn, SDK read or acquisition. It requires cached
+exact provider/model identity and known supported thinking, with a static
+default-denied input policy. Text-file framing is shared with ordinary delivery;
+Codex checks 64 KiB of raw framed UTF-8, Pi has no invented text ceiling, and
+images remain Unsupported without model-specific capability evidence.
+
+One existing adapter transaction reserves the original, project-local unique
+Placeholder workspace, session membership/epoch and effective agent/settings.
+The immutable reservation state remains Reserved, with reservation revision and
+exact destination. A separate append-only dispatch ledger is described below.
+The reservation is not an executor lease, native startup, Send, acceptance or
+handoff proof.
+Duplicate same-original/same-intent/proposal returns exactly the retained record
+without appending, even if later preflight is unavailable or resources were
+explicitly removed. Changing any immutable part conflicts. Historical originals
+survive removal and cannot be used to recreate removed resources automatically.
+They are correlation records, not live-ID reservations: a later explicit client
+snapshot may admit a removed destination's session ID; generated IDs make
+accidental reuse a caller defect rather than a store allocation.
+
+Retain at most 64 originals without eviction; that ledger bound is separate from
+the existing 16-live-workspace limit, so all 64 are reachable only by removing
+destination workspaces while originals remain. The entire pretty-serialized v5
+registry has a 32 MiB budget, checked before candidate publication or disk write;
+v3/v4 retain that same budget while v1/v2 reads keep the existing 1 MiB limit. Payloads retain the workspace-draft
+4 MiB and 256-attachment limits, including mixed ordered duplicates. Client and
+activation documents keep their old limits. Rejected validation/capacity writes
+create no registry resources; ledger-capacity and budget refusals use `Oversized`,
+while the existing live-workspace cap remains `Unsupported`. Missing after an
+uncertain write is only observation: never allocate a new proposal or automatically
+replay. Exact retries retain IDs; the atomic writer's synced temporary file,
+rename and platform-supported generation-directory sync are the durability
+receipt, so duplicates perform no second write or directory sync.
+
+The existing registry-owner premise remains explicit: only one backend process
+may write a generation; process mutexes serialize in-process adapters, not
+independent writers. This foundation does not add cross-process locking or claim
+arbitrary crash exactly-once delivery. Unopened reserved destinations still need
+the existing acquire/committed-release flow before captured removal; missing
+owner slots do not bypass release proofs.
+
+### Durable dispatch-slot marker
+
+The trusted blocking store arm seam receives the exact immutable reservation,
+not merely caller-supplied IDs. Before appending a marker it checks the current
+registered project, original workspace/project relationship, destination member
+owner, original membership epoch and effective session agent under the same
+registry transaction. Unrelated global revisions and user naming do not replace
+the membership fence. The append-only marker correlates client, operation,
+reservation revision and its later commit revision; neither list can be erased
+or edited by subsequent generic mutations. Historical markers survive deletion.
+
+Only a successful NEW durable write acknowledgment returns a private non-Clone,
+nonserializable `WorkspaceDispatchWinner` from that call. The marker itself is
+serializable observation, not execution permission: duplicate calls return
+AlreadyArmed, read/restart never reconstruct a winner, and dropping it never
+rearms. Any write error supplies no winner, including a lost receipt after durable
+publication. Missing or Armed after uncertainty never authorizes automatic replay
+or new IDs. A consumed-but-unused slot is conservatively unknown, not a proof of
+nondelivery. This slice adds no retry/reset transition.
+
+The winner does not prove runtime readiness, a service lease, durable draft
+handoff or native acceptance. Its consuming `with_current_member` operation is
+bound to the adapter that produced it, rereads activation and exact original/
+marker/live membership, and holds the cooperative process writer lock through a
+single callback. Strictly increasing marker revisions preserve commit order.
+The operation includes disk IO and must run on a trusted background worker, not
+a UI/service event pump; the callback must be bounded, nonblocking and must not
+re-enter registry/activation IO. Refusal or callback error still consumes the
+winner without clearing its marker. An executor must independently fence the
+retained service and runtime lease through the actual effect. This store
+operation alone provides neither runtime dispatch nor native acceptance.
+
+The sessions owner now implements a trusted one-attempt dispatcher for an
+already-attached Pi text destination. It consumes the winner, requires exact
+settled settings from the same retained resource, and holds original membership
+and runtime-generation guards through bounded send. Withdrawal and send entry
+share one atomic ordering point; winning work retains its producer until drain.
+The original result is published and receipt correlation registered before
+native event intake resumes. This currently uses a conservative global intake
+gate while dispatch work is outstanding. This attached dispatcher does not
+provide attachments, startup, replacement, reconnect or automatic retry. Empty
+or ambiguous receipts and
+worker loss are unknown, not replay permission.
+
+The concrete local service now has a non-wire intake that consumes this winner
+with the exact already-attached lease and opening incarnation. That attached
+entrypoint admits no Open/Create/Ensure continuation. The shared intake retains
+at most 64 original attempts. Its
+observer completes only on the matching positive native Prompt response, after
+actual transport receipt registration and before generic response consumption.
+Malformed payloads, foreign verbs, stale generations and replaced retained owners
+are not acceptance. Dropping the observer does not transfer or replay custody.
+
+Native-acceptance timeout notifies that observer once with UnknownOutcome; it is
+not nondelivery. Bounded original-response custody and the runtime pending prompt
+remain until exact late correlation or attachment invalidation. This uncertainty
+blocks idle release. A late response must still satisfy the original correlation
+before clearing runtime bookkeeping, and cannot rewrite the timed-out observer.
+Shutdown retains physical producer drain separately from observer completion.
+
+A separate local service fresh-start entrypoint consumes the same private winner
+for a new Pathless retained owner of the existing reserved member. It captures
+the exact settings and nonzero membership epoch, uses the existing runtime-intent
+startup continuation, and waits for the original attachment, correlated bootstrap
+and confirmed synchronized settings before entering the dispatcher. Ordinary
+startup-producing intents cannot take over that continuation. Saved/confirmed
+native substitution, existing-generation adoption and competing final native
+confirmation are refused. The final transaction checks current membership, owner,
+agent and epoch; an identical competing binding is still not this launch's receipt.
+
+Failure cancels only the captured retained owner, preserving close-preparation and
+late-producer custody. A speculative process may start before final confirmation,
+but no reserved Prompt is sent before it. Failed confirmation initiates one
+bounded stop on the startup worker and retains the exact child/generation and
+private custody. Reaping requires both NotRunning and its custody drain proof;
+missing proof keeps the owner retained. Runtime compositions forward hidden cleanup
+independently of output exhaustion, and service retirement/polling stays eligible
+even with no resident sessions and drained output. Runtime-lock contention is
+conservative and nonblocking on the service pump.
+
+The host now forwards this consuming original through the exact retained workspace
+acquisition and ready host, with no acquisition, Open/Create/Ensure, arm or retry
+inside that forwarding call. Foreign or stale tokens, unattached leases, retiring
+or transitioning hosts and absent/unready slots cannot create a replacement.
+Forwarding performs no durable registry read on the caller; the existing service
+and background dispatcher retain the actual effect fences. Admission retirement
+reports uncertainty but does not force semantic settlement or stop a generation.
+Exact release and original source/producer drain remain independent requirements.
+
+A separate host `start_reserved_prompt` forwarding call exposes the fresh-start
+service continuation through the same exact retained-acquisition guards; the host
+does not implement another startup state machine. The daemon
+`workspace.provisioning.execute.v1` operation, gated by
+`workspace.provisioning.execute_pi_text.v1` at schema 21, checks the exact durable
+reservation and arms before acquisition or startup. Its 64 retained process
+originals are not evicted. At most two Execute calls wait on its existing four
+request workers, leaving capacity for Inspect and explicit control. Acquisition
+and ticket promotion share one lock order; internal interest has no fabricated
+client origin and invalidates prior release proof. Retirement, release publication
+and removal refuse while that interest remains.
+
+Duplicate Execute and same-backend Inspect never arm, start or resend. They read
+durable native-ACK evidence before process-cache or marker fallback. Only a
+marker without durable ACK or retained attempt evidence is Unknown. Post-arm
+uncertainty retains the workspace interest for the daemon lifetime; observer
+disconnect and late ACK do not turn it into replay permission. Only exact original
+native acceptance durably recorded by the worker releases the submission interest
+and returns `AcceptedInProcess`. This does not stop the task or settle the draft.
+The existing Reserve/Inspect operation remains non-executing. First-Send NSH
+integration, proven-nondelivery retry and exact durable client draft handoff remain
+separate acceptance gates.
+
+### Durable historical native ACK
+
+A live-fenced transport send returns private original-adapter- and generation-
+bound `WorkspaceNativeAckRecorder` custody, not native acceptance. The service
+retains it with the exact runtime lease, retained owner, opening incarnation,
+native request and Prompt verb. Only a matching positive native Prompt response
+with the expected payload produces privately constructed `ReservedPromptAccepted`.
+Transport admission, synthetic response, wrong verb, timeout and a replacement
+owner cannot produce that proof. Its consuming `record_native_ack` performs
+blocking IO only on a trusted worker, never the UI or service event pump.
+
+Recording rereads the activated durable generation and appends a strict
+`WorkspaceNativeAckReceipt` to v5 `provisioningNativeAcks`. It binds the exact
+original/dispatch marker, backend/workspace/session, historical nonzero service
+epoch, runtime generation, opening incarnation, native request and later commit
+revision. The full-range `u128` epoch is a decimal JSON string; unknown/duplicate
+fields and malformed correlations fail closed. Entries have strictly increasing
+commit revisions, unique original correlations, no eviction and the existing
+64-original/32 MiB limits. Generic mutation cannot erase or edit them. An identical
+receipt is a no-write historical read; conflicting evidence cannot replace it.
+
+Recording checks original authority, not current live membership: accepted history
+survives subsequent removal. Uncertain writes return Unknown even if replacement
+committed. Missing observations never authorize another send; later original-only
+reads can discover a committed receipt without reconstructing a winner. Execute
+and Inspect project that durable receipt through the existing `AcceptedInProcess`
+tag, overriding stale Pending/Unknown and working after a new daemon epoch. Those
+identities describe the historical acceptance, not current runtime authority.
+This closes the recorded-native-ACK restart gap, not the crash interval between
+native acceptance and its durable commit, client draft handoff or ordinary
+accepted-text naming recovery. No arbitrary-crash exactly-once claim is made.

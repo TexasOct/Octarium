@@ -13,9 +13,9 @@ PTY lane to this crate's one I/O seam ([`pty`](src/pty.rs)) in
 Read here for terminal launch/close receipts, generation fences, parser
 reset/prelude rules, input encoding, frame capture or the grid protocol.
 
-- [Manifest](Cargo.toml): NSH/AppKit edges are macOS-only, for `view`
-- [Facade](src/lib.rs): `controller`, `frame`, `input_protocol`, `palette`, `pty`,
-  `runtime`, `settlement`, `view` (macOS)
+- [Manifest](Cargo.toml): NSH, AppKit and localization edges are macOS-only, for `view`
+- [Facade](src/lib.rs): `controller`, `focus`, `frame`, `input_protocol`, `palette`,
+  `pty`, `runtime`, `settlement`, `view` (macOS)
 - [Terminal/Dock contract](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys)
 
 ## Module groups
@@ -25,6 +25,8 @@ reset/prelude rules, input encoding, frame capture or the grid protocol.
 | [pty.rs](src/pty.rs) | The one PTY I/O seam: `Pty` (mapped cursor, nonblocking output/wake/parsed credit, split control; legacy read for fixtures) and `PtyOpen` (open a named terminal, attach an id), with `PtyRead`/`PtyStatus` in this crate's terms |
 | [controller.rs](src/controller.rs), [controller/](src/controller/) | `TerminalController`: explicit launch/attach custody for event-driven PTYs with receipts retained verbatim and fenced by generation, a bounded command queue and `TerminalView` publication. `control` applies an accepted command to the runtime it already holds; `lifecycle` owns the one launch attempt and the one close settlement; `observation` folds runtime state into the published snapshot; `runtime` owns the emulator and the daemon PTY (parser, gap reset and fresh prelude, bounded parse turns, replies drained outside the emulator lock, sync deadline/EOF flush, resize adopted only after the remote succeeds, close attempted once), with `runtime::control` for the bounded input queue and `runtime::observe` for the bounded parse turn; `operation` carries applied-input completions; `pointer` holds remote pointer custody; `wait` is the coalesced wake |
 | [view.rs](src/view.rs), [view/](src/view/) | macOS: the retained terminal leaf (`TerminalLeaf`), header-free body/tab state (`TerminalPageCopy`, `TerminalPageText`) split into shell-facing decisions (`body::actions`) and the body itself (`body::render`), official terminal-agent marks (`agent_icon`), `observation` as the bounded input/geometry boundary between controller and grid (it owns no process, PTY, emulator or AppKit surface), the bounded grid protocol, and the retained AppKit grid (`appkit`, with `draw`/`input`/`text`; `register`, `COMPONENT`). Mounting only observes; explicit open/validated restore admits launch once, confirmed Close acts |
+| [view/tab.rs](src/view/tab.rs), [view/page.rs](src/view/page.rs) | macOS: terminal title, close label, accessible status and agent presentation plus body copy. The client supplies locale and exact binding identity and keeps placement, close and window focus authority |
+| [focus.rs](src/focus.rs) | One explicit terminal focus handoff: wait for the command's exact popup exit, expire after three ready seconds, and consume only when focus is observed. The client supplies popup observations and all window/placement/IME guards and owns the focus registry |
 | [input_protocol](src/input_protocol.rs) | Toolkit-neutral key, paste and mouse encoding driven by Alacritty modes |
 | [frame.rs](src/frame.rs) | Owned visible-grid capture from the emulator, consumed after the lock is released |
 | [palette.rs](src/palette.rs) | Emulator default colors and color-request replies |

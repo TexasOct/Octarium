@@ -5,9 +5,9 @@
 ## Current NSH interpretation
 
 Current rendering APIs and known gaps are owned by
-[ui-text](../../../crates/ui-text/README.md), with row routing in
-[ui-message](../../../crates/ui-message/README.md) and file custody in
-[ui-files](../../../crates/ui-files/README.md). The adopted
+[ui-text](../../../ui/ui-text/README.md), with row routing in
+[ui-message](../../../ui/ui-message/README.md) and file custody in
+[ui-files](../../../ui/ui-files/README.md). The adopted
 [file-presentation contract](file-presentation-contract.md) distinguishes normal
 highlighted code from rendered documents: using a rich `Document` or syntax
 renderer internally does not create a Preview mode for ordinary code files.
@@ -35,7 +35,7 @@ the following GPUI counts or commands establishes that acceptance.
 
 ## Scope and entry points
 
-Apply this contract to the retained Markdown adapter in `crates/ui-text/src/markdown.rs` and its `crates/ui-text/src/markdown/` children, plus conversational text routing. `crates/ui-message/src/rows.rs::prose_row_with_images` renders assistant prose through the Markdown adapter. User messages render literal, selectable text (including Markdown punctuation and original line breaks), retaining their existing bubble and image gallery. Strictly valid assistant-authored JSON also uses literal selectable text. `crates/ui-message/src/information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
+Apply this contract to the retained Markdown adapter in `ui/ui-text/src/markdown.rs` and its `ui/ui-text/src/markdown/` children, plus conversational text routing. `ui/ui-message/src/rows.rs::prose_row_with_images` renders assistant prose through the Markdown adapter. User messages render literal, selectable text (including Markdown punctuation and original line breaks), retaining their existing bubble and image gallery. Strictly valid assistant-authored JSON also uses literal selectable text. `ui/ui-message/src/information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
 
 The presentation, provenance, source navigation and scroller owners retain their existing contracts. Markdown does not decode protocol records or mutate normalized source data.
 

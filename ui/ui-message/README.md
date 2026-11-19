@@ -22,6 +22,7 @@ It has no session host, command dispatch or prompt authority.
 | Exact-parent older-page joining and bounded rollover proof | [transcripts/history.rs](src/transcripts/history.rs) |
 | Saved-history window admission, custody, viewport and reader continuity | [window.rs](src/window.rs) |
 | The one NSH message-row renderer (`RowStyle::Session` / `RowStyle::Child`) | [view.rs](src/view.rs) |
+| Retained transcript, follow, viewport and prepend anchoring over injected rows, history status and commands | [view/transcript.rs](src/view/transcript.rs) |
 | Single-owner activity disclosure, source revalidation and factual running clock | [view/header.rs](src/view/header.rs) |
 | Per-document Modern typography, headings, links and code/quote parts | [view/reading.rs](src/view/reading.rs) |
 
@@ -55,7 +56,9 @@ and older-page merges. The client supplies fetched pages, entry-count allowances
 and logging, and keeps request scheduling and cache policy; the crate decides
 whether a candidate may replace the displayed reading. Admission failures are
 typed and leave the displayed payload untouched. `window::MessageWindow` does no
-I/O and owns no transport cursor.
+I/O and owns no transport cursor. Display retention is entry-count-only; the
+window neither serializes wire DTOs nor computes transport-byte telemetry. Wire
+round-trip fixtures use a test-only dependency, not a production feature edge.
 
 Parent `Transcripts::project_message_window` is called by the client's
 message-window adapter. Its display identity is independent of native composer

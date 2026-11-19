@@ -5,7 +5,7 @@
 Modern 是 Octarium 的视觉方向：暖纸／石墨的中性表面、细边界、小圆角、安静的强调色，
 不靠阴影、渐变或装饰层次建立结构。数值来自设计决策，不是 NSH 或任何框架的默认值。
 
-**唯一取值表是 [`crates/ui-theme/src/design.rs`](../../../crates/ui-theme/src/design.rs)。**
+**唯一取值表是 [`ui/ui-theme/src/design.rs`](../../../ui/ui-theme/src/design.rs)。**
 本页约定这些取值的**语义和用途**，不复制数值；改数值改源码，改用途改这里。
 
 ## 谁拥有什么
@@ -76,11 +76,11 @@ Modern 是 Octarium 的视觉方向：暖纸／石墨的中性表面、细边界
 - 材质只作用于**背景填充**，前景文字和控件不透明；alpha 不在整棵内容子树上累乘。
 - macOS 外壳通过 NSH 的窗口 backdrop 属性安装一张原生 `BehindWindow` 材质，统一覆盖
   标题栏、导航和内容卡片外的留白；窗口与宿主 layer 背景的清除／恢复由平台层管理。
-- 内容卡片保持不透明，不逐面板叠加模糊。背景固定到根节点四边，覆盖安全区域；前景布局
+- 工作区阅读面沿用 Pane 底色，在同一张窗口材质上只着色一次；分栏不重复铺底。输入框和浮层保持不透明，不逐面板叠加模糊。背景固定到根节点四边，覆盖安全区域；前景布局
   仍遵循 safe area。macOS 全屏使用同色 Shell 实底，退出全屏后在辅助功能允许时恢复材质，
   不依赖全屏 Space 背后的桌面内容。
 - 外观设置提供「透明外壳」开关和 0–100% 连续磨砂强度拖动条，默认开启、72%。数值表示
-  Shell 背景色覆盖程度：0% 显露原生材质，100% 为实色覆盖，不调整系统模糊半径。
+  Shell 背景色覆盖程度：0% 显露原生材质，100% 为实色覆盖。工作区随同一滑块变化，深／浅色分别保留至少 70%／78% 的底色以便阅读。滑块不调整系统模糊半径。
   拖动的每次变化立即发布并重绘，不等待松手或保存回执。**用户选择**与**有效模式**分离：
   关闭、全屏或辅助功能降级均使用实底，保留用户选择；不支持或原生验收失败时不伪称已生效。
 - 系统「减少透明效果」转为实底（shell、pane、输入、popover、modal、手机抽屉都保持实底）。
@@ -109,13 +109,13 @@ Modern 是 Octarium 的视觉方向：暖纸／石墨的中性表面、细边界
 
 | 要改的 | 改这里 |
 | --- | --- |
-| 共享角色、成对字号／行高、间距、圆角、尺寸、断点 | [`crates/ui-theme/src/design.rs`](../../../crates/ui-theme/src/design.rs) |
-| 共享 NSH 控件外观、导航选中、textarea 呈现 | [`ui-theme::style`](../../../crates/ui-theme/src/style.rs) |
+| 共享角色、成对字号／行高、间距、圆角、尺寸、断点 | [`ui/ui-theme/src/design.rs`](../../../ui/ui-theme/src/design.rs) |
+| 共享 NSH 控件外观、导航选中、textarea 呈现 | [`ui-theme::style`](../../../ui/ui-theme/src/style.rs) |
 | 原生窗口材质与降级 | [`nsh/ui/shell/material.rs`](../../../apps/octarium-client/src/nsh/ui/shell/material.rs) |
 | 响应式几何与面板预算 | [`nsh/ui/shell/layout.rs`](../../../apps/octarium-client/src/nsh/ui/shell/layout.rs) |
-| 旧 Quiet 预设与角色表（GPUI 兼容，非 Modern） | [`crates/ui-theme/src/quiet.rs`](../../../crates/ui-theme/src/quiet.rs) |
-| 字体族解析 | [`crates/ui-theme/src/fonts.rs`](../../../crates/ui-theme/src/fonts.rs) |
-| 图标绘制 | [`crates/ui-theme/src/icons.rs`](../../../crates/ui-theme/src/icons.rs) |
+| 旧 Quiet 预设与角色表（GPUI 兼容，非 Modern） | [`ui/ui-theme/src/quiet.rs`](../../../ui/ui-theme/src/quiet.rs) |
+| 字体族解析 | [`ui/ui-theme/src/fonts.rs`](../../../ui/ui-theme/src/fonts.rs) |
+| 图标绘制 | [`ui/ui-theme/src/icons.rs`](../../../ui/ui-theme/src/icons.rs) |
 | 某个功能自己的组合与内容 | 该 feature 模块 |
 | 动作怎么工作（选择、持久化、命令） | 既有 feature／state owner |
 

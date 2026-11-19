@@ -11,8 +11,8 @@ The contract keeps these owners separate:
 - Pi owns session JSONL and conversation history.
 - `crates/pi/src/` owns subprocess I/O and raw protocol decoding.
 - `crates/domain/src/session/` owns replayable GUI projections and state transitions.
-- `crates/backend/src/files/` owns containment, the tree model, file resource policy and background I/O. The retained GPUI editor lives in `crates/ui-files/src/editor.rs`.
-- Feature crates render typed state and dispatch commands: `crates/ui-app/src/` composes the application (`app`, `launch`, `hosting`), while `crates/ui-shell/src/`, `crates/ui-workspace/src/` and `crates/ui-sessions/src/` own their views. Desktop uses `octarium_ui_app::launch::open_app`, the application-owned window seam.
+- `crates/backend/src/files/` owns containment, the tree model, file resource policy and background I/O. The retained GPUI editor lives in `crates/ui/ui-files/src/editor.rs`.
+- Feature crates render typed state and dispatch commands: `crates/ui-app/src/` composes the application (`app`, `launch`, `hosting`), while `crates/ui-shell/src/`, `crates/ui-workspace/src/` and `crates/ui/ui-sessions/src/` own their views. Desktop uses `octarium_ui_app::launch::open_app`, the application-owned window seam.
 
 ## 2. Signatures
 
@@ -79,8 +79,8 @@ containment/platform-write internals live in `files/service.rs`, the path-indexe
 tree model in `files/tree.rs`, the neutral resource state machine in
 `files/resource.rs`, and background I/O in `files/editor/io.rs`, all within
 backend's `src/`. Retained GPUI input and save-action routing stay in
-`crates/ui-files/src/editor.rs` (action in `crates/ui-files/src/save.rs`), and
-editor close coordination stays in `crates/ui-files/src/surface.rs`. Do not
+`crates/ui/ui-files/src/editor.rs` (action in `crates/ui/ui-files/src/save.rs`), and
+editor close coordination stays in `crates/ui/ui-files/src/surface.rs`. Do not
 widen nested implementation paths instead of adding a selected facade export.
 
 ## 3. Contracts
@@ -324,7 +324,7 @@ settings, typed context-window/editor-text consumption and native/Pi/provider
 behavior remain separate open gates. The headless editor DTO/retirement contract
 has the bounded independent acceptance recorded above.
 
-- Read Pi session JSONL but never migrate or modify it. Header `id` and startup `get_state.sessionId` identify the agent-native session, not the local UI `SessionId`. Fresh Pi starts without `--session-id`; a private correlated `get_state` confirms native ID and `sessionFile` before startup succeeds. Resume uses `--session <path>` and checks the returned native ID/path against the native header and immutable binding. Discovery translates native identities through the application-data `BackendStateV1.session_bindings`, allocating a new local ID only after current discovery admission. Later identity changes quarantine the generation; they never rename a tab or silently replace its binding.
+- Read Pi session JSONL but never migrate or modify it. Header `id` and startup `get_state.sessionId` identify the agent-native session, not the local UI `SessionId`. Fresh Pi starts without `--session-id`; a private correlated `get_state` confirms native ID and `sessionFile` before startup succeeds. Resume uses `--session <path>` and checks the returned native ID/path against the native header and immutable binding. Discovery translates native identities through the application-data `BackendStateV2.session_bindings`, allocating a new local ID only after current discovery admission. Later identity changes quarantine the generation; they never rename a tab or silently replace its binding.
 - Rename through `set_session_name`.
 - GUI metadata version 3 (`UiStateV3`) stores application preferences, project/workspace definitions and ordering, active workspace and snapshots. Workspace extraction preserves this existing version; it introduces no migration. A workspace snapshot stores a validated, GPUI-neutral `DockSnapshot`, navigator state, and expanded workspace-relative directory paths. [Workspace Dock Snapshot](../workspace/workspace-dock-snapshot-contract.md) defines its compatibility and UI conversion rules.
 - Treat version 1 as retired. Quarantine legacy, corrupt, unsupported, or unrestorable metadata before loading defaults; never partially hydrate or overwrite the invalid source. Recovery defaults have `active_workspace = None` and no workspace snapshots; they never adopt the process current directory.

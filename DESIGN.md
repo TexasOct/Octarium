@@ -7,8 +7,8 @@
 仍遵守有效行为契约，不因演示文案或布局扩权。实现映射见
 [Modern 样式与响应式规范](docs/plans/11-06-nsh-ui-migration/design.md)。
 
-NSH 的公共取值由 [ui-theme/src/design.rs](crates/ui-theme/src/design.rs) 唯一维护，
-[原生样式适配](crates/ui-theme/src/style.rs)只映射这些角色并组合标准控件。
+NSH 的公共取值由 [ui-theme/src/design.rs](ui/ui-theme/src/design.rs) 唯一维护，
+[原生样式适配](ui/ui-theme/src/style.rs)只映射这些角色并组合标准控件。
 下文涉及 Quiet、GPUI Kit、`MaterialTokens` 与旧组件构造器的具体规则属于**历史**，
 只用于追溯 Git 中的 GPUI 实现；当前没有 GPUI 临时回退。
 不据此给 NSH 再建一套 Quiet 皮肤，也不顺带重绘旧视图。
@@ -45,15 +45,15 @@ NSH 框架层以官方 [Design Guides](https://nsh.dev/docs/design-guides) 与
 
 | 要修改的内容 | 统一入口 | 职责边界 |
 | --- | --- | --- |
-| Quiet 调色板与预设 | [quiet.rs](crates/ui-theme/src/quiet.rs) | 中立的 8 个预设与两套 27 role 取值；不在页面中另建颜色表 |
+| Quiet 调色板与预设 | [quiet.rs](ui/ui-theme/src/quiet.rs) | 中立的 8 个预设与两套 27 role 取值；不在页面中另建颜色表 |
 | 主题应用 | 渲染适配层（GPUI 实现已移除） | 主题注册、模式切换与刷新属于渲染器；取值仍由 `quiet.rs` 提供 |
-| NSH 颜色角色、间距、圆角、文字、尺寸与断点 | [ui-theme/src/design.rs](crates/ui-theme/src/design.rs) | Modern 公共取值，字重使用 NSH `FontWeight`；feature 不另建 token 表 |
-| NSH 主题映射和重复控件配方 | [ui-theme/src/style.rs](crates/ui-theme/src/style.rs) | 返回标准 NSH 控件，不持有选择、草稿、命令或持久化状态 |
+| NSH 颜色角色、间距、圆角、文字、尺寸与断点 | [ui-theme/src/design.rs](ui/ui-theme/src/design.rs) | Modern 公共取值，字重使用 NSH `FontWeight`；feature 不另建 token 表 |
+| NSH 主题映射和重复控件配方 | [ui-theme/src/style.rs](ui/ui-theme/src/style.rs) | 返回标准 NSH 控件，不持有选择、草稿、命令或持久化状态 |
 | NSH 原生窗口材质 | [nsh/ui/shell/material.rs](apps/octarium-client/src/nsh/ui/shell/material.rs) | app-local BehindWindow、背景条件恢复、实时减少透明效果降级；不改前景 opacity 或偏好状态 |
-| 旧视图的间距、圆角、文字和尺寸 | [ui-theme/src/lib.rs](crates/ui-theme/src/lib.rs) | 中立数值（逻辑像素／rem 倍数），渲染适配层负责转成自身类型 |
-| 字体选择与阅读族替换 | [fonts.rs](crates/ui-theme/src/fonts.rs) | 偏好与继承留在 domain；本文件只保留 macOS 虚拟系统族的替换规则 |
-| 产品图标族 | [icons.rs](crates/ui-theme/src/icons.rs) 与 [resources/icons](crates/ui-theme/resources/icons) | 24 网格、1.65 描边的统一轮廓图标；名称、字节与网格断言，不持有渲染器 asset source |
-| 重复控件的样式 | [ui-theme/src/style.rs](crates/ui-theme/src/style.rs) | NSH adapter 返回标准控件；旧 `octarium-component` 控件包已删除 |
+| 旧视图的间距、圆角、文字和尺寸 | [ui-theme/src/lib.rs](ui/ui-theme/src/lib.rs) | 中立数值（逻辑像素／rem 倍数），渲染适配层负责转成自身类型 |
+| 字体选择与阅读族替换 | [fonts.rs](ui/ui-theme/src/fonts.rs) | 偏好与继承留在 domain；本文件只保留 macOS 虚拟系统族的替换规则 |
+| 产品图标族 | [icons.rs](ui/ui-theme/src/icons.rs) 与 [resources/icons](ui/ui-theme/resources/icons) | 24 网格、1.65 描边的统一轮廓图标；名称、字节与网格断言，不持有渲染器 asset source |
+| 重复控件的样式 | [ui-theme/src/style.rs](ui/ui-theme/src/style.rs) | NSH adapter 返回标准控件；旧 `octarium-component` 控件包已删除 |
 | 页面结构与响应式布局 | 各功能 crate 的视图 | 决定分栏、内容宽度、局部间距和滚动区域 |
 | 状态、命令与副作用 | 原有功能或服务所有者 | 不转移到样式 helper 中 |
 
@@ -103,8 +103,8 @@ accent。状态色独立于强调色。普通元信息保持普通文字，Badge
 ## 4. 间距、圆角、文字与尺寸
 
 以下是历史 Quiet 实现的参考刻度；当前 NSH 取值以
-[`ui-theme::design`](crates/ui-theme/src/design.rs) 为准。Quiet 取值与别名以
-[主题源码](crates/ui-theme/src/lib.rs)为准。页面通过 token 引用，不复制表中数值。
+[`ui-theme::design`](ui/ui-theme/src/design.rs) 为准。Quiet 取值与别名以
+[主题源码](ui/ui-theme/src/lib.rs)为准。页面通过 token 引用，不复制表中数值。
 
 | 系统 | 当前刻度或角色 | 使用规则 |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ GPUI 中圆角父级不自动裁切子背景。裁切方案不得隐藏键盘焦
 ## 5. 组件约定
 
 高频控件的统一构造要求在 `octarium-component` 于 2026-11-09 删除后失效；
-现行入口是 NSH adapter（[`ui-theme/src/style.rs`](crates/ui-theme/src/style.rs)）。
+现行入口是 NSH adapter（[`ui-theme/src/style.rs`](ui/ui-theme/src/style.rs)）。
 下面按**语义角色**约定表现，不再绑定具体构造函数。
 
 | 角色 | 统一表现 | 调用方保留 |

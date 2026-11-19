@@ -35,7 +35,7 @@ this API.
 | [events](src/events.rs) | Atomic bootstrap, bounded listener delivery, sticky resync and wake callbacks | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite) |
 | [snapshots](src/snapshots.rs) | Retained projections; children are [registry](src/snapshots/registry.rs), [session](src/snapshots/session.rs), [settings](src/snapshots/settings.rs), [backend](src/snapshots/backend.rs) and [controls](src/snapshots/controls.rs). `SessionSnapshot::windowed` selects the observer history suffix and its referenced metadata; policy is the caller's limit | [Settings](../../docs/spec/sessions/session-settings-contract.md), [editor observation](../../docs/spec/sessions/extension-reply-contract.md#fire-and-forget-editor-observation-boundary) |
 | [terminal_agents](src/terminal_agents.rs) | Neutral managed-terminal lifecycle/work/coverage/turn, session-name display metadata and observed opaque restore locator; no ANSI or native CLI schema | [Archived terminal agent plan](../../.archive/11-02-terminal-agent-adaptation/README.md) |
-| [files](src/files.rs), [original operations](src/files/operations.rs) | Contained file results, editable text, fingerprints and save targets; immutable original-operation/receipt facts, not live directory grants | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [Files redesign](../../docs/plans/11-15-workspace-session-files/design.md#filesystem-authority-and-failure) |
+| [files](src/files.rs), [original operations](src/files/operations.rs) | Contained file results, editable text, fingerprints and save targets; immutable original-operation/receipt facts and observations, not live directory grants | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [Files redesign](../../docs/plans/11-15-workspace-session-files/design.md#filesystem-authority-and-failure) |
 | [git](src/git.rs) | Disk/index observations, raw path bytes, refs/worktrees/remotes and explicit local mutations; used by the separate headless controller, not yet Backend command/query variants | [Git controller](../git/docs/git-controller.md) |
 | [session/history_preview](src/session/history_preview.rs) | Scoped immutable saved-history result, recorded selection and source provenance | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md), [subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [session/history_page](src/session/history_page.rs) | Bounded read-only source-order history page and opaque continuation; never a complete-history claim | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md) |
@@ -65,6 +65,13 @@ plus the independent global registry revision. Membership/project updates do not
 replace names or invalidate a naming fence; a stale rename cannot overwrite them.
 The current command is explicit user naming, not first-input acceptance or
 automatic naming. See the [persistence contract](../../docs/spec/workspace/client-preference-persistence-contract.md#backend-schema-and-workspace-naming).
+
+## File-create originals and receipts
+
+`files::operations` defines immutable intents, daemon receipts and observations.
+The client retains the original in memory for explicit inspection; an observation
+is not a grant and does not authorize re-execution.
+
 
 ## Pre-workspace draft custody
 

@@ -10,9 +10,9 @@ UI 方向是 **Modern + NSH**：一个 Rust 客户端，一套设计取值，跨
 
 | 契约 | 约束什么 | 唯一取值来源 |
 | --- | --- | --- |
-| [Modern visual contract](ui-style-system.md) | 颜色角色、字号／行高、间距、圆角、边界、材质与降级 | [`octarium_ui_theme::design`](../../../crates/ui-theme/src/design.rs) |
+| [Modern visual contract](ui-style-system.md) | 颜色角色、字号／行高、间距、圆角、边界、材质与降级 | [`octarium_ui_theme::design`](../../../ui/ui-theme/src/design.rs) |
 | [Modern layout contract](ui-layout-contract.md) | 断点、面板预算、短屏、各尺寸任务路径、布局切换时的状态保留 | `design::breakpoint` / `design::dimension` |
-| [Modern controls contract](ui-controls-contract.md) | 共享控件配方、状态矩阵、触控目标、输入法、覆盖层 | [`ui-theme::style`](../../../crates/ui-theme/src/style.rs) |
+| [Modern controls contract](ui-controls-contract.md) | 共享控件配方、状态矩阵、触控目标、输入法、覆盖层 | [`ui-theme::style`](../../../ui/ui-theme/src/style.rs) |
 | [UI module guidelines](ui-module-guidelines.md) | 模块职责、可见性、文件内聚、测试位置、禁止模式 | 各 crate README + [目录结构](../architecture/directory-structure.md) |
 | [File presentation](file-presentation-contract.md) | 常规高亮源码阅读／编辑；仅有独立渲染结果的文档提供源码／预览 | `ui-files` + `ui-syntax`；Markdown 渲染用 `ui-text` |
 | [Conversational Markdown](markdown-rendering-contract.md) | 原文、富文本选择、安全链接、文件打开与 Markdown 渲染 | `ui-text` + NSH 阅读层 |

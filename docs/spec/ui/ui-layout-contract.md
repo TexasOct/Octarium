@@ -3,7 +3,7 @@
 [UI contracts](README.md) · [Visual](ui-style-system.md) · [Controls](ui-controls-contract.md) · [Workspace contracts](../workspace/README.md)
 
 布局按**扣除安全区后的可用空间**决定，不按设备型号、UA 或平台判断。
-取值来自 [`design::breakpoint` / `design::dimension`](../../../crates/ui-theme/src/design.rs)，
+取值来自 [`design::breakpoint` / `design::dimension`](../../../ui/ui-theme/src/design.rs)，
 几何所有者是 [`nsh/ui/shell/layout.rs`](../../../apps/octarium-client/src/nsh/ui/shell/layout.rs)。
 
 ## 模式
@@ -42,14 +42,21 @@
 平铺窗格与右侧 inspector 共用一个工作区容器：外框沿用 `shape::CARD`（12 pt）的
 四角与裁剪，内部窗格不再各自绘制圆角边框。窗格之间和 inspector 左侧使用单条
 `BORDER` 分隔线；细线不缩小 resize 热区，也不改变拖拽、键盘调整或原生输入组件的持有关系。
+导航、设置和 inspector 抽屉共用居中的短圆角拖拽指示条：静止时弱化，悬停时加粗，拖拽时使用强调色。键盘焦点仅为短握把加描边，指针焦点不点亮全高边界。全高拖拽热区与辅助功能调整仍由同一控件提供。
 紧凑模式沿用无外框、无圆角的贴边样式；覆盖式 inspector 仍在同一工作区内显示。
+
+工作区侧栏可在项目树和会话状态分组之间切换，不丢失项目的折叠状态。工作区名优先显示；次要信息用图标表示 daemon、Git 分支和 worktree，状态视图额外显示项目名。工作区名称和元数据各占一行；每个元数据值在自己的区域内尾部省略，不遮挡相邻图标，悬停可查看原值。会话摘要以待处理优先于活跃，只有已有会话观测的工作区才能标为空闲；未观测不等于空闲。Git 元数据可显示当前 daemon 实例内上次观测到的信息，不用注册路径冒充 Git worktree。
 工具栏空间不足时把次要命令放进同源「更多」菜单；发送、停止、返回、保存等当前关键动作
 不藏进 hover。
 
 Dock 以 tab 拖拽为主：边缘分割、中心合并、header 按实测边界重排。源 pane
 仅有一个 tab 时迁移整个 pane，不留空 pane；工作区仅剩一个 tab 时不能分割。
 header 保留 tab 关闭、添加与更多菜单；分割命令放在更多菜单，不提供 pane X、
-方向箭头或独立 split 按钮。不因 NSH demo 的默认能力引入浮动窗口。
+方向箭头或独立 split 按钮。Tab 右键／键盘上下文菜单与 header 更多菜单共用
+捕获目标的命令；打开菜单不激活非当前 tab，Split 只移动已有资源。目标身份、
+布局、选中事务或尺寸变更后，旧命令须失效并反映为不可用，不重新捕获当前选择。
+输入法组合开始时撤销已打开的菜单，结束组合不自动重开。
+不因 NSH demo 的默认能力引入浮动窗口。
 会话、文件、子代理各自恢复焦点；拖拽不是切换面板的唯一方式。
 
 ### 平板 Expanded／Medium

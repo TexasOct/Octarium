@@ -1,6 +1,6 @@
 # File reading, editing and rendered previews
 
-[UI contracts](README.md) · [Files owner](../../../crates/ui-files/README.md) · [Development tasks](../../plans/11-06-nsh-ui-migration/ui-development-backlog.md#files)
+[UI contracts](README.md) · [Files owner](../../../ui/ui-files/README.md) · [Development tasks](../../plans/11-06-nsh-ui-migration/ui-development-backlog.md#files)
 
 ## Scope and authority
 
@@ -55,7 +55,7 @@ own approved scope.
 
 ## Syntax, links and copy
 
-[ui-syntax](../../../crates/ui-syntax/README.md) owns accepted resources and
+[ui-syntax](../../../ui/ui-syntax/README.md) owns accepted resources and
 worker parsing. A source surface must consume highlights for its exact source,
 revision, canonical language and document incarnation; theme-only repaint must
 not reset the editor or substitute text. Unknown/failed resources retain editable

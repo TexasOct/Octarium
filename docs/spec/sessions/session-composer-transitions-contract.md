@@ -137,7 +137,7 @@ Transfer only current-session jobs for the automatically adopted source slot wit
 
 To keep the writing surface compact without changing draft ownership, the Quiet
 composer uses a local 4.5 rem initial textarea minimum (`COMPOSER_MIN_HEIGHT` in
-`crates/ui-sessions/src/panel/composer.rs`), replacing this caller's former 92px
+`crates/ui/ui-sessions/src/panel/composer.rs`), replacing this caller's former 92px
 minimum. The shared legacy `sizing::TEXTAREA_HEIGHT` remains for other consumers.
 Keep the retained textarea content-sized with the existing 240px cap; further
 lines scroll internally and shrinking reuses the same entity. Its outer frame

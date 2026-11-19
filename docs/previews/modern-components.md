@@ -7,7 +7,7 @@
 - 预览：单文件，内联 CSS / JS / SVG，无构建、无外部请求。
 - Git 相关条目对应另一 worktree `octarium-ui-git-files-ui`（分支 `feat/git-files-ui`）；
   本 checkout 的生产源码尚未合入这些文件，其余条目仍对应当前 `main`。
-- 生产依据：`crates/ui-theme`、`ui-component`、`ui-composer`、`ui-sessions`、
+- 生产依据：`crates/ui/ui-theme`、`ui-component`、`ui-composer`、`ui-sessions`、
   `ui-shell`、`ui-files`、`ui-subagents`、`ui-settings` 及其 README 与
   [UI 模块约定](../spec/ui/ui-module-guidelines.md)。
 - 状态标记：**✅ 对齐**＝语义和几何接近；**◐ 差异**＝同一角色但参数或结构
@@ -98,7 +98,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | 阅读宽度 `--reading-width` | 52rem | 同左 | `SESSION_CONTENT_MAX_WIDTH = 760px` | ◐ 预览更宽 |
 | 材质 / 抬升 | 整窗不透明／透明／背景模糊、窗口柔影 | 同左 | 生产不透明、禁止新增阴影（`DESIGN.md`） | ○ 浏览器模拟三档与降级，非已实现原生设置 |
 
-生产 token 位置：`crates/ui-theme/src/lib.rs`（`sizing`、`shape`、`typography`）；
+生产 token 位置：`crates/ui/ui-theme/src/lib.rs`（`sizing`、`shape`、`typography`）；
 颜色规则见 `DESIGN.md`「No raw hex / no new shadow」。
 
 ## 2. 组件清单
@@ -337,14 +337,14 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 - 输入区专项检查 **97 项通过**，无运行时错误：实底输入框与 1px 分隔工具行、12.8px 圆角／4.8rem 文本区、聚焦外环、禁用发送与运行中入队、停止按钮、附件、选择器与补全键盘、草稿／标签往返保留、四个场景克隆、减少动态效果。报告 `/tmp/octarium-composer-style-check-report.json`、脚本 `/tmp/octarium-composer-style-check.cjs`、截图 `/tmp/octarium-composer-{dark,light}-{390,900,1600}.jpg`。
 - 内容区继续做排版收敛：阅读列改为 28px 顶部、14.25px／1.82 正文；用户气泡放宽到 10px 圆角、88% 上限；折叠行 36px 透明，工具行 31px，命令用等宽字体、耗时右对齐，列表与说明行均无底色、无边框、无分隔线，说明行退为静音小字。计算样式核对深浅色下 `summary`、`tool-list`、`tool-row`、`detail-note` 均无填充与边线。
 - 浏览器检查复跑 **892 项通过**（材质、几何、场景与保留状态）与输入区 **97 项通过**，无运行时错误。
-- 本轮 workspace 验证：check、clippy 通过；fmt 仅报未改动的 `crates/backend/src/terminal*` 与 `crates/ui-terminal/src/panel/paint/glyph.rs`；全量测试 1015 通过、4 项未改动的 backend 文件监听测试失败（`crates/backend/src/backend/child_history/watch/tests.rs:120`，`crates/backend/src/files/watch/tests.rs:17` ×3）。日志 `/tmp/octarium-composer-workspace-{fmt,check,clippy,test}.log`。
+- 本轮 workspace 验证：check、clippy 通过；fmt 仅报未改动的 `crates/backend/src/terminal*` 与 `crates/ui/ui-terminal/src/panel/paint/glyph.rs`；全量测试 1015 通过、4 项未改动的 backend 文件监听测试失败（`crates/backend/src/backend/child_history/watch/tests.rs:120`，`crates/backend/src/files/watch/tests.rs:17` ×3）。日志 `/tmp/octarium-composer-workspace-{fmt,check,clippy,test}.log`。
 - 浏览器截图只证明预览；原生 GPUI／macOS 材质、Safari／WebKit 与真实输入法仍未验收。
 
 ### 2026-11-04 · 单一工作区容器
 
 - Chromium 本地 HTTP 检查 **892 项通过**：深浅色 × 三档材质 × 390／900／1600px，九个场景。新增断言要求工作区只有一个背景与 1px 外框，内部面板均无底色、圆角与上／右／下边线，内容贴齐共享框且面板间零间隙，每个可见边界只有一条左分隔线；窄窗口覆盖式辅助面板保持实底并落在共享框内。
 - 复验材质切换、滑块夹限、URL 规范化、降级、键盘与回焦、草稿／滚动／模型保留、无运行时与资源错误；几何带宽保持 42／39px。截图核对深浅桌面与 390px 覆盖面板；报告 `/tmp/octarium-merged-workspace-check-report.json`、脚本 `/tmp/octarium-merged-workspace-check.cjs`、截图 `/tmp/octarium-merged-*.png`。
-- 本轮 workspace 验证：check、clippy 通过；fmt 报未改动的 `crates/backend/src/terminal*` 与 `crates/ui-terminal/src/panel/paint/glyph.rs` 格式差异；全量测试仅未改动的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush` 失败（`apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`）。“合并容器修正前”一节的 Rust 缺失模块与未使用字段阻塞已随仓库改动消失，故该段仅作历史记录。日志 `/tmp/octarium-merged-workspace-{fmt,check,clippy,test}.log`、结果 `/tmp/octarium-merged-workspace-validation.json`；未修改任何 Rust 文件，也未证明该失败属于基线。
+- 本轮 workspace 验证：check、clippy 通过；fmt 报未改动的 `crates/backend/src/terminal*` 与 `crates/ui/ui-terminal/src/panel/paint/glyph.rs` 格式差异；全量测试仅未改动的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush` 失败（`apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`）。“合并容器修正前”一节的 Rust 缺失模块与未使用字段阻塞已随仓库改动消失，故该段仅作历史记录。日志 `/tmp/octarium-merged-workspace-{fmt,check,clippy,test}.log`、结果 `/tmp/octarium-merged-workspace-validation.json`；未修改任何 Rust 文件，也未证明该失败属于基线。
 - 以下材质记录早于合并容器，几何与分栏断言不代表当前实现。
 
 ### 2026-11-04 · GPUI 可行材质模型（合并容器修正前 · 历史）
@@ -353,7 +353,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 - 验证整窗单一模糊层、单层外壳 alpha、实底面板头／辅助面板／输入、阅读区固定 alpha；材质切换保留草稿、滚动和模型。设置／快捷面板状态同步、滑块键盘操作、夹限、恢复默认、Escape 回焦均通过。
 - 验证减少透明效果和不支持模糊时的不透明降级，保留所选材质与强度；旧 `glass`／未知 URL 规范化、无运行时／资源错误。模拟不支持模糊通过注入能力检测结果，不等于已测试所有旧浏览器。
 - 截图核对深／浅色桌面与 390px 材质对话框；报告 `/tmp/octarium-gpui-material-check-report.json`、脚本 `/tmp/octarium-gpui-material-check.cjs`、截图 `/tmp/octarium-gpui-*.png`。内联脚本与九个 `.mjs` 语法检查、`git diff --check` 通过。
-- 本轮重跑 workspace 验证未通过，阻塞位于未改动的 Rust 文件：fmt 报告已有格式差异；check／test 遇到 `crates/ui-files/src/git/changes.rs:5` 缺失测试模块与 `crates/ui-files/src/git/tests/controls.rs:303` 引用不存在的 `GitPane.list`；clippy 遇到 `crates/backend/src/backend/prompt.rs:43–48` 的未使用字段／方法。结果见 `/tmp/octarium-gpui-material-workspace.json` 与同前缀日志；没有为通过检查而修改这些文件，也未证明其基线是否失败。
+- 本轮重跑 workspace 验证未通过，阻塞位于未改动的 Rust 文件：fmt 报告已有格式差异；check／test 遇到 `crates/ui/ui-files/src/git/changes.rs:5` 缺失测试模块与 `crates/ui/ui-files/src/git/tests/controls.rs:303` 引用不存在的 `GitPane.list`；clippy 遇到 `crates/backend/src/backend/prompt.rs:43–48` 的未使用字段／方法。结果见 `/tmp/octarium-gpui-material-workspace.json` 与同前缀日志；没有为通过检查而修改这些文件，也未证明其基线是否失败。
 - 该轮仅修改 HTML 与说明；原生 GPUI／macOS、系统减少透明效果、WebKit／Safari 与真实输入法仍未验收。首次 Modern 检查及其 workspace 结果同样仅作历史记录。
 
 ### 2026-11-04 · 首次 Modern 材质预览（历史）

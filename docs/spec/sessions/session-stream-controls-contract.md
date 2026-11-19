@@ -6,7 +6,7 @@ Current acceptance uses Rust unit and GPUI production virtual-window tests, with
 
 ## 1. Scope and triggers
 
-Use this contract when changing session display names, handling Pi session-name metadata, rendering Jump latest, adapting transcript input, exposing workspace-tab closure, retaining long information bodies, switching language, or suppressing metadata presentation. The source owners include `domain/session/catalog.rs`, `pi/protocol`, `pi/history`, `sessions/resource`, `ui/sessions/controller`, `ui/sessions/panel`, `ui/settings/locale.rs`, `ui/app.rs`, and `ui/workspace/dock/presentation.rs`.
+Use this contract when changing session display names, handling Pi session-name metadata, rendering Jump latest, adapting transcript input, exposing workspace-tab closure, retaining long information bodies, switching language, or suppressing metadata presentation. The source owners include `domain/session/catalog.rs`, `pi/protocol`, `pi/history`, `sessions/resource`, `ui/sessions/controller`, `ui/sessions/panel`, `ui/settings/locale.rs`, `apps/octarium-client/src/nsh/app/preferences.rs`, and `ui/workspace/dock/presentation.rs`.
 
 The title contract follows the installed Pi 1.0.2 SDK. A title is display data; it does not authorize starting Pi, issuing `set_session_name`, or writing a session file. Stream navigation changes must preserve pending grouping and anchor cancellation. Dock controls request closure through the existing resource owners.
 
@@ -170,7 +170,7 @@ dragging, close controls and snapshot behavior.
 
 `crates/ui-component/src/activity/tests.rs` checks accessible labels, reduced
 motion and stopped animation for steady states. Terminal title regressions live
-in `crates/ui-terminal/src/panel/tests/title.rs` and check status refresh without
+in `crates/ui/ui-terminal/src/panel/tests/title.rs` and check status refresh without
 PTY output plus icon-corner placement, appearances, rem scaling and narrow/wide
 windows. These are helper/real-title GPUI TestPlatform controls, not evidence of
 an inactive production Session Dock tab or native compositor pixels.
@@ -275,7 +275,7 @@ selection and Copy. Per-tool elapsed times are not available in the current
 information model: show no invented duration or filename to imitate sample data;
 the existing work-duration owner remains separate.
 
-The shared `crates/ui-message/src/groups.rs` projects canonical `Presentation.rows`
+The shared `crates/ui/ui-message/src/groups.rs` projects canonical `Presentation.rows`
 into the visible list. Group identity comes from the first child, independently
 of its latest summary. The approved larger reading region is capped at
 `min(616px, 70% of the native window viewport height)`; short chains use their

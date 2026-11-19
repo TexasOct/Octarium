@@ -24,7 +24,7 @@ tree copy.
 | Group / source | Responsibility | Contract route |
 | --- | --- | --- |
 | [navigator/model.rs](src/navigator/model.rs) | Lazy tree nodes, expansion/currentness, load requests, error states, projection revision and the watch-directory set (no filesystem enumeration) | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [navigator/projection.rs](src/navigator/projection.rs) | Ordered visible rows and the projection-model trait | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [navigator/projection.rs](src/navigator/projection.rs), [navigator/sorting.rs](src/navigator/sorting.rs) | Filtered, deterministically sorted visible rows and the projection-model trait | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [ports.rs](src/ports.rs) | `WorkspaceService` (`list_dir`, `watch`), node and error values, the `DirectoryWatch` trait — the tree's I/O seam | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [browser.rs](src/browser.rs) | `FileBrowser`: one directory actor per observation over a `WorkspaceService`; disclosure, manual refresh, watch invalidation, the request fence and `FilesScope`/`FilesView`/`FilesIntent` | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [editor.rs](src/editor.rs), [editor/](src/editor/) | `Editor`: retained canonical buffers per workspace, one `store::FileResource` per `Document`, ordered draft writer, edits applied before close retirement. [`editor/source.rs`](src/editor/source.rs) is the source I/O seam (`SourceFiles`: resolve/load/save/stat); [`editor/access.rs`](src/editor/access.rs) restores a draft before asking for source text | [Draft and delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
@@ -83,10 +83,13 @@ permanently keyed input per `(Editor identity, workspace, file, incarnation)`,
 sharing the same canonical Editor Actor and pending edit acknowledgements. Actor
 identity is part of native custody because document incarnation counters are
 actor-local. The caller positions that host by its resource placement instead
-of reparenting it or copying its text. `DocumentAdmission` receives both the
-logical document key and its exact Editor; native callbacks recheck registered
-actor identity, current placement and acknowledged activation. A replacement
-actor cannot inherit a marked transaction or an unacknowledged edit: the old
+of reparenting it or copying its text. The window supplies `DocumentScope` only
+for the selected placement and its current registered Editor. The host binds
+its exact Editor and document key, and compares its last observed scope with
+that window scope and the actor's live scope and activation on callbacks. Text
+edits recheck editability and identity at mailbox admission, without changing
+how an already-admitted edit settles. A replacement actor cannot inherit a
+marked transaction or an unacknowledged edit: the old
 host remains with its original actor until its own composition and ACK fences
 clear, and rejects further edits once no longer registered. Unavailable editor
 enumeration preserves retained rows; it does not mean those documents closed. `editor_body`
@@ -122,22 +125,65 @@ live reads of the current model, so retaining content cannot authorize a stale
 row or refresh action. Equal-content comparisons still traverse the tree; this
 is not a revision/pointer shortcut or a claim of zero-cost model publication.
 
-Refresh is one pane-level ellipsis menu with only the workspace root action,
-not per-directory entries or a row action column. Tab focuses the trigger;
-Return/Space/Down opens the menu, and Return refreshes the whole expanded tree.
-Admission revalidates the exact root scope and key, connection and composition state.
+The pane-level toolbar is one horizontally scrollable row, in this order: sort
+field (Name/Type/Modified), direction, New file, New folder, Show hidden, Refresh.
+Its controls are borderless with visible keyboard focus. Open and Copy path
+remain in the row context menu; there is no separate resource menu or action
+column. Sort choices use icon-and-label radio items.
+New file hands the exact activated row (or explicit root with no selection) and
+trigger ElementRef to the App’s captured naming owner. File targets use the clicked
+lexical parent, never the active editor referent. Stale rows/scopes refuse, not
+fallback to root. New folder stays disabled: exact-object exclusive directory
+publication is missing. The App owns daemon entry authority, mutation
+receipts and retained-editor preflight; they are not simulated local effects.
+Admission revalidates the exact root scope and key, connection and composition.
+Refresh reloads expanded directories; a collapsed root instead invalidates its
+lazy cache and waits for expansion without opening it or adopting an old read.
 Normal updates still use daemon-owned filesystem observation consumed through
-WatchOpen/WatchPoll; manual refresh is only a fallback. Folder-chain compaction
+WatchOpen/WatchPoll; manual refresh is only a fallback.
+
+Resource menus freeze the exact scope, entry key, lexical path, kind and symlink
+status when opened. Context opening does not activate, select or expand its row.
+Open, Copy absolute path and Copy relative path revalidate that captured entry
+both for availability and invocation. The header uses the activated selection or
+an explicit hidden root when nothing was selected; a stale selection never
+falls back to root. Relative root copies as `.`. Absolute copy uses the typed
+workspace root, never its display label or a canonical editor referent; missing
+or non-UTF-8 roots are unavailable rather than replacement-encoded. Clipboard
+dispatch is not an OS success acknowledgement. Rename, Copy resource and Paste
+remain disabled with localized missing-contract reasons.
+
+Each opening retains its original popup witness after the lazy occlusion guard
+mounts. IME, disconnect or a competing overlay cancels it, including an overlay
+acquired and released in one reactive batch. A pending Open notification alone
+is not a missing-authority failure; enabled actions still require the committed
+sole-owner witness. Mounted regressions pump real framework events and tasks,
+not synthesized lifecycle notifications. Native focus and OS clipboard
+acceptance remain separate gates.
+
+`settings::file_tree::FileTreePreferences` defaults to Name ascending with dotfiles
+shown. Sorting is per directory, directory-first in both directions; Type uses
+the case-insensitive final extension, Modified leaves unknown times last in both
+directions, and name/path ties are deterministic. Filtering preserves retained
+keys, expansion, cache and watches; it neither closes editors nor changes IO
+authority. Modified-only updates invalidate a Modified projection.
+
+The client waits for validated `LocalStateHandle` hydration before the first
+tree projection and submits narrow preferences on the existing sole writer.
+Refused preference admission does not change the tree. Admitted choices coalesce
+into an absolute actor-owned value, independently of its disclosure queue; rapid
+clicks compose against current desired state, not a stale UI projection. This
+is not a durable-save receipt. Preference errors remain separate from tree and
+admission errors and reach the window notification policy even after hydration. Folder-chain compaction
 is deliberately not simulated: each ancestor currently owns a distinct key,
 expanded state and intent, which a joined label alone cannot preserve. These
 are NSH content changes, not a GPUI renderer dependency.
 
 ### Read-only Git pane
 
-[`view/git.rs`](src/view/git.rs) exposes `git_panel_localized(model, admit,
-blocked, visible, copy)` for the window's reactive
-`ReadSignal<Rc<RefCell<I18n>>>`. The English-only compatibility wrapper was
-removed once its last caller migrated. The pane retains the reader's scope,
+[`view/git.rs`](src/view/git.rs) contributes `GitDrawerPage` through `GIT_DRAWER`.
+The window injects its published model, exact Git intent admission, composition
+and visibility, and reactive locale. The pane retains the reader's scope,
 generation and immutable commit/file fences.
 
 [`view/git/status.rs`](src/view/git/status.rs) projects conflicts, unstaged and
@@ -148,6 +194,12 @@ The pane shows only Observe, commit-change and commit-diff controls, never Git
 write actions. Retained observations are marked stale on read failure. Because
 `GitView.error` is untyped, failed repository discovery is described cautiously;
 it cannot conclusively distinguish a non-repository from unsupported Git.
+
+### New file and original receipt
+
+[`view/new_file.rs`](src/view/new_file.rs) renders the New File form and its
+original receipt. The client owns placement, focus, operation tickets and
+matching the receipt to the in-memory original.
 
 ## Boundaries that must not move
 
@@ -195,7 +247,7 @@ establish real daemon I/O, native IME/focus or an OS window.
 ## Delivery status
 
 Moved from the client on 2026-11-11 without behaviour changes; the
-[ledger](../../.archive/nsh-client-ui-boundary/README.md) records what moved and
+[ledger](../../../.archive/nsh-client-ui-boundary/README.md) records what moved and
 which seam replaced which transport call. The source surface is not yet highlighted; registered syntax resources do not
 close that gap. The normal highlighted-source surface, Markdown-only rendered
 mode switch, per-document syntax binding, authorized preview links/images and
@@ -203,5 +255,5 @@ the App-owned Cmd-S shortcut remain tracked in
 [UI-FIL-01–06](../../docs/plans/11-06-nsh-ui-migration/ui-development-backlog.md#files).
 Syntax highlighting must be available in the normal code surface, not only an
 optional preview. The
-[archived file/preview plan](../../.archive/10-12-file-preview-git/implement.md)
+[archived file/preview plan](../../../.archive/10-12-file-preview-git/implement.md)
 records the historical delivery reference.

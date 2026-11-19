@@ -19,7 +19,7 @@ removed; the directory name of this index is retained for existing links.
 
 1. [Client main](../../../apps/octarium-client/src/main.rs) calls the official
    [NSH launch](../../../apps/octarium-client/src/nsh.rs), which mounts the native UI.
-2. [The NSH App runtime startup](../../../apps/octarium-client/src/nsh/runtime/lifecycle.rs) captures the
+2. [The NSH App runtime startup](../../../apps/octarium-client/src/runtime/lifecycle.rs) captures the
    shared [managed profile](../../../apps/octarium-client/src/ipc/connector.rs).
    Default local startup uses the existing daemon manager; an explicit socket is attach-only.
 3. The [headless IPC module](../../../apps/octarium-client/src/ipc.rs) connects to
@@ -28,35 +28,36 @@ removed; the directory name of this index is retained for existing links.
    [product profiles](../../../apps/octarium-daemon/src/agents.rs),
    [backend resources](../../../apps/octarium-daemon/src/backend.rs) and
    [IPC dispatch](../../../apps/octarium-daemon/src/ipc.rs).
-5. [The NSH app](../../../apps/octarium-client/src/nsh/ui/app.rs) assembles the native
-   panes. [View state](../../../apps/octarium-client/src/nsh/window.rs) owns reactive
+5. [The NSH app](../../../apps/octarium-client/src/nsh/app.rs) injects feature and
+   platform capabilities. [Surface composition](../../../apps/octarium-client/src/nsh/app/surfaces.rs)
+   registers and mounts the retained pages. [View state](../../../apps/octarium-client/src/nsh/window.rs) owns reactive
    bindings; [layout](../../../apps/octarium-client/src/nsh/ui/shell/layout.rs) owns geometry;
-   [native styles](../../../crates/ui-theme/src/style.rs) adapt the shared
-   [Modern tokens](../../../crates/ui-theme/src/design.rs). Feature panels retain their
+   [native styles](../../../ui/ui-theme/src/style.rs) adapt the shared
+   [Modern tokens](../../../ui/ui-theme/src/design.rs). Feature panels retain their
    controls; the worker retains observations and original command handles.
-6. [Transcript projection](../../../crates/ui-message/src/transcripts.rs), called by the
-   [App runtime projection](../../../apps/octarium-client/src/nsh/runtime/projection.rs), consumes
-   the original [Presentation and ActivityGroups](../../../crates/ui-message/README.md).
-   [Native text/image reading](../../../crates/ui-text/README.md) replaces their GPUI
+6. [Transcript projection](../../../ui/ui-message/src/transcripts.rs), called by the
+   [App runtime projection](../../../apps/octarium-client/src/runtime/projection.rs), consumes
+   the original [Presentation and ActivityGroups](../../../ui/ui-message/README.md).
+   [Native text/image reading](../../../ui/ui-text/README.md) replaces their GPUI
    painting; it does not replace source identity or business authority. The former
    GPUI executable initializer and AppView/Shell/Dock reference sources are removed;
    their history is migration evidence, not a second runnable client or fallback.
 
 7. [NSH workspace navigation](../../../apps/octarium-client/src/nsh/ui/shell/sidebar.rs)
    delegates hydration/disclosure to the shared neutral `NavigationModel` and keeps
-   exact backend-qualified actions in the adapter. [SettingsPanel](../../../crates/ui-settings/src/view/panel.rs)
+   exact backend-qualified actions in the adapter. [SettingsPanel](../../../ui/ui-settings/src/view/panel.rs)
    owns retained category/search/font state and the preference worker; the client
    mounts its sidebar/page/title/effective-appearance projections once.
-   [Agent picker](../../../crates/ui-sessions/src/controller/actions/picker.rs)
+   [Agent picker](../../../ui/ui-sessions/src/controller/actions/picker.rs)
    retains one atomic creation request; native selection never mutates source ownership.
-8. [App runtime composition](../../../apps/octarium-client/src/nsh/runtime/lifecycle.rs)
+8. [App runtime composition](../../../apps/octarium-client/src/runtime/lifecycle.rs)
    captures draft storage policy once and injects a lazily opened persistence factory
-   into the [draft owner](../../../crates/ui-sessions/src/controller/drafts/composer.rs).
-   Recovery keeps claim/ACK protocol in [queue/recovery](../../../crates/ui-sessions/src/controller/queue/recovery.rs)
+   into the [draft owner](../../../ui/ui-sessions/src/controller/drafts/composer.rs).
+   Recovery keeps claim/ACK protocol in [queue/recovery](../../../ui/ui-sessions/src/controller/queue/recovery.rs)
    and local durable import proofs in the draft owner.
 
-9. [Workspace Editor](../../../crates/ui-files/src/view/editor/body.rs) is a
-   Pane peer of Sessions and Terminal. [Its actor](../../../crates/ui-files/src/editor.rs)
+9. [Workspace Editor](../../../ui/ui-files/src/view/editor/body.rs) is a
+   Pane peer of Sessions and Terminal. [Its actor](../../../ui/ui-files/src/editor.rs)
    retains canonical file buffers across navigation, owns a separate acquired
    file lane and uses the original store FileResource transitions. File drafts
    use the detached client's existing scoped generation, not the session

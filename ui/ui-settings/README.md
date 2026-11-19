@@ -14,7 +14,7 @@ page layout.
 
 - [Manifest](Cargo.toml)
 - [Facade](src/lib.rs): `SettingsState`, `SettingsPreferences`, `SettingsIntent`,
-  `PreferenceChange`; modules `preferences`, `selection`, `view`
+  `PreferenceChange`; window contribution `view::SettingsPage`
 - [Activated preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md)
 
 ## Module groups
@@ -24,7 +24,7 @@ page layout.
 | [state.rs](src/state.rs) | Preference snapshot/intents, pending explicit overrides, late adoption, closing refusal and save feedback | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [selection.rs](src/selection.rs) | `Selection`: one custody per persisted category (submission, admitted revision, durable watermark, outstanding Flush), so one category's write never clears another's | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [preferences.rs](src/preferences.rs) | `Preferences`: the worker. `start(open)` runs the injected store opener on its thread, publishes validated hydration once, then schedules each category on the one coordinator and routes receipts by category; bounded Flush receipts; Drop requests retirement and `PreferenceShutdown::wait` supplies a receipt-backed executable-exit barrier with one two-second deadline | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| [view.rs](src/view.rs), [view/](src/view/) | The Settings NSH page: `panel::SettingsPanel` (destination, trigger, appearance, toast feedback, unified Save, read-only live projections) and the preset, fonts, locale and syntax-theme sections | [Modern preview](../../docs/previews/modern.html) |
+| [view.rs](src/view.rs), [view/](src/view/) | The Settings `WindowPage`: `SettingsPage` wraps `panel::SettingsPanel` (destination, trigger, appearance, toast feedback, unified Save, read-only live projections) and the preset, fonts, locale and syntax-theme sections | [Modern preview](../../docs/previews/modern.html) |
 
 ## Rules that must not change
 
@@ -60,8 +60,8 @@ The additive integration projections are:
   workspace. Filtering the directory does not hide or rebuild document controls,
   select a destination, scroll, or submit preferences.
 - `SettingsPanel::page(&self) -> impl IntoElement + use<>`: one Modern card and
-  vertical scroll region; a centered, token-defined 1120pt form column with
-  responsive insets and compact category groups/rows. Each group has its own
+  vertical scroll region; a centered form column capped at 864pt including
+  responsive insets, with compact category groups/rows. Each group has its own
   explicit Reset group action, bound to that category rather than scroll position. Theme
   choices and font fields align beside their labels on wide windows and stack
   below them at the Settings row breakpoint. Accent choices use compact circular
@@ -129,16 +129,21 @@ custom drafts, search and composition state remain independent.
   on the existing sole coordinator; layout restore is mounted. Scheduling
   admission is not durable-save acknowledgement. Full-window exit coordination
   remains open.
-- The client attaches its shared syntax worker through `attach_syntax_resources`,
-  `publish_syntax_operation` and `set_syntax_preview`. Light/dark choices use the
-  existing preference writer; the two code previews project accepted scopes with
-  the selected themes, including missing-ID fallback diagnostics. Native import
-  cancellation admits nothing and pins navigation only while the dialog is live.
-  Reload/import receipts come from the resource owner, independently of preference
-  persistence. `syntax_preview_active` lets the client release preview bindings
-  when Settings closes. Directory highlighting does not deactivate either
-  preview in the retained document. The native source editor
-  palette is a separate framework limitation, not established by these previews.
+- `LocalStateHandle::file_tree` exposes a validated effective tree preference;
+  it is absent until hydration succeeds. `save_file_tree` uses the same bounded
+  worker and sole coordinator, without inventing a Settings category. Refused
+  admission leaves the effective value unchanged. Successful admission updates
+  desired state, not durable state; worker failure remains visible through
+  `LocalStateHandle::error`, including backend identity/bootstrap failures.
+  File-tree changes preserve unrelated categories and workspace snapshots.
+- The client starts the shared `ui-syntax` worker and passes it and a platform
+  file picker to `SettingsPanel::attach_syntax_service`. Settings adopts the
+  catalog, claims reload/import receipts and renders the light/dark previews
+  from accepted scopes. Light/dark choices use the existing preference writer.
+  Picker cancellation admits nothing and pins navigation only while the dialog
+  is live. Settings releases preview bindings when closed. Directory
+  highlighting does not deactivate either preview in the retained document.
+  The native source editor palette is a separate framework limitation.
 - `SettingsPanel::set_font_catalog(Result<Vec<String>, String>)` accepts actual
   platform family names independently of preferences. The client copies AppKit
   `NSFontManager::availableFontFamilies` on the main thread and publishes owned

@@ -12,21 +12,24 @@ facade, meaningful module groups, behavioral contracts and verification owners.
 
 | Task | Crate page | Responsibility |
 | --- | --- | --- |
-| Change a shared visual role, palette, font resolution or product icon family | [ui-theme](../../../crates/ui-theme/README.md) | Material identity, tokens, Quiet palette data, icon family and the reading-family rule |
-| Change repeated controls, fields or composer surfaces | [ui-theme/src/style.rs](../../../crates/ui-theme/src/style.rs) | The NSH adapter owns the live recipes; the retired widget kit (`octarium-component`) and composer skin were removed on 2026-11-09 |
-| Compose retained Modern Pane tabs, Settings sidebar/page or fenced terminal actions | [client NSH implementation](../../../apps/octarium-client/src/nsh/README.md) | `ui/app.rs`, `ui/dock/tabs.rs`, `ui/dock/pane.rs`; dock presentation stays separate from `window/closing.rs` receipt custody and `window/persistence.rs` restore; `ui-framework` was [retired](../../../.archive/nsh-client-ui-boundary/README.md) and its legacy GPUI reference sources have been removed (available in Git history) |
-| Change file navigation, canonical editor lifetime, save, preview or the Git pane | [ui-files](../../../crates/ui-files/README.md) | Tree actor, retained buffers, Git reader, their I/O seams and NSH panes; Wire adapters in client `ipc/` |
-| Change appearance, font, language or syntax-theme settings | [ui-settings](../../../crates/ui-settings/README.md) | Preference state, per-category custody, the coordinator worker and the Settings page |
-| Change grammar/theme resources or background highlighting | [ui-syntax](../../../crates/ui-syntax/README.md) | Validated resource registry, parsing, the syntax service and the NSH editor highlighter |
-| Change terminal rendering, input, launch settlement or retirement | [ui-terminal](../../../crates/ui-terminal/README.md) | Runtime-neutral terminal view and retained lifecycle |
-| Change literal/Markdown rendering, selection, Copy or preview anchors | [ui-text](../../../crates/ui-text/README.md) | Original-source rendering, retained text geometry and Markdown adapters |
+| Change a shared visual role, palette, font resolution or product icon family | [ui-theme](../../../ui/ui-theme/README.md) | Material identity, tokens, Quiet palette data, icon family and the reading-family rule |
+| Change repeated controls, fields or composer surfaces | [ui-theme/src/style.rs](../../../ui/ui-theme/src/style.rs) | The NSH adapter owns the live recipes; the retired widget kit (`octarium-component`) and composer skin were removed on 2026-11-09 |
+| Compose retained Modern Pane tabs, Settings sidebar/page or fenced terminal actions | [client NSH implementation](../../../apps/octarium-client/src/nsh/README.md) | `app/surfaces.rs`, `ui/dock/tabs.rs`, `window/pane/projection.rs`; dock presentation stays separate from `window/closing.rs` receipt custody and `window/persistence.rs` restore; `ui-framework` was [retired](../../../.archive/nsh-client-ui-boundary/README.md) and its legacy GPUI reference sources have been removed (available in Git history) |
+| Change file navigation, canonical editor lifetime, save, preview or the Git pane | [ui-files](../../../ui/ui-files/README.md) | Tree actor, retained buffers, Git reader, their I/O seams and NSH panes; Wire adapters in client `ipc/` |
+| Change appearance, font, language or syntax-theme settings | [ui-settings](../../../ui/ui-settings/README.md) | Preference state, per-category custody, the coordinator worker and the Settings page |
+| Change grammar/theme resources or background highlighting | [ui-syntax](../../../ui/ui-syntax/README.md) | Validated resource registry, parsing, the syntax service and the NSH editor highlighter |
+| Change terminal rendering, input, launch settlement or retirement | [ui-terminal](../../../ui/ui-terminal/README.md) | Runtime-neutral terminal view and retained lifecycle |
+| Change literal/Markdown rendering, selection, Copy or preview anchors | [ui-text](../../../ui/ui-text/README.md) | Original-source rendering, retained text geometry and Markdown adapters |
 
 ## Boundaries and contracts
 
 The [directory contract](../../spec/architecture/directory-structure.md) and
 [UI module guidelines](../../spec/ui/ui-module-guidelines.md) define package
 ownership. Features keep commands and resource policy; shared widgets compose
-presentation. Framework host identities do not authorize backend operations.
+presentation. [Dock splitter](../../../ui/ui-surface/src/dock/splitter.rs)
+and [drawer resize](../../../ui/ui-surface/src/drawer/resize.rs) interactions
+live in `ui-surface`; topology, shell width projection, and layout persistence
+stay in the client. Framework host identities do not authorize backend operations.
 
 For visual work, start with [DESIGN.md](../../../DESIGN.md) and the
 [shared UI style system](../../spec/ui/ui-style-system.md), then load the relevant

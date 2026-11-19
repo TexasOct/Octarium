@@ -16,5 +16,5 @@ the authored Claude or Pi fills into the generic icon color.
 - `pi.svg`: Pi three-block mark, from <https://pi.dev/logo-auto.svg>.
   The official coral, blue and yellow fills are kept.
 
-Fetched 2026-11-02; Pi mark fetched 2026-11-03. Do not add these to `crates/ui-theme/resources/icons`; that
+Fetched 2026-11-02; Pi mark fetched 2026-11-03. Do not add these to `crates/ui/ui-theme/resources/icons`; that
 family has a single outline grid and tint contract.

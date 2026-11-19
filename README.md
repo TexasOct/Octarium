@@ -28,8 +28,8 @@ their consumed values live with the client App
 `octarium-ui-message` retains the production transcript projection without GPUI;
 `octarium-ui-text` now paints selectable rich text and bounded images with NSH.
 Shared libraries sit below them: `octarium_ui_theme` in
-`crates/ui-theme` owns the Material theme identity, design tokens and the one NSH
-style adapter, and `octarium_ui_syntax` in `crates/ui-syntax` owns syntax resources with the retained
+`crates/ui/ui-theme` owns the Material theme identity, design tokens and the one NSH
+style adapter, and `octarium_ui_syntax` in `crates/ui/ui-syntax` owns syntax resources with the retained
 editor highlight adapter. Legacy GPUI reference sources have been removed;
 Git history retains them, not a supported rollback product. The NSH UI lives in `apps/octarium-client/src/nsh/`
 and reuses production behavior owners instead of maintaining a parallel message

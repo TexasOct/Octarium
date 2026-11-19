@@ -25,24 +25,24 @@
 
 ## 会话发送与观察
 
-[Sessions mailbox](../../crates/ui-sessions/src/controller/mailbox.rs) →
-[original-request custody](../../crates/ui-sessions/src/controller/custody.rs) 与
-[actions](../../crates/ui-sessions/src/controller/actions.rs) / [drafts](../../crates/ui-sessions/src/controller/drafts.rs) / [queue](../../crates/ui-sessions/src/controller/queue.rs) →
+[Sessions mailbox](../../ui/ui-sessions/src/controller/mailbox.rs) →
+[original-request custody](../../ui/ui-sessions/src/controller/custody.rs) 与
+[actions](../../ui/ui-sessions/src/controller/actions.rs) / [drafts](../../ui/ui-sessions/src/controller/drafts.rs) / [queue](../../ui/ui-sessions/src/controller/queue.rs) →
 [API commands](../../crates/api/src/commands.rs) →
 [prompt admission](../../crates/service/src/prompt.rs) →
 [session runtime service](../../crates/sessions/src/service.rs) →
 [Pi supervisor](../../crates/pi/src/process/supervisor.rs)。
 
 回程从 Pi 解码与 [Domain projection](../../crates/domain/README.md#module-routes)
-到保留快照，经 [workspace client](../../crates/ui-sessions/src/controller/workspace/client.rs)
-和 [mailbox](../../crates/ui-sessions/src/controller/mailbox.rs) 发布到 client，
-再由 [Message](../../crates/ui-message/README.md) / [Text](../../crates/ui-text/README.md) 呈现。
+到保留快照，经 [workspace client](../../ui/ui-sessions/src/controller/workspace/client.rs)
+和 [mailbox](../../ui/ui-sessions/src/controller/mailbox.rs) 发布到 client，
+再由 [Message](../../ui/ui-message/README.md) / [Text](../../ui/ui-text/README.md) 呈现。
 Runtime owner 与 client 观察／草稿 owner 不同；这里不再存在旧 typed-client/resource 层。
 saved opening 走 [opening](../../crates/service/src/opening.rs) 和
 [Pi saved history](../../crates/pi/src/history/saved.rs)，不从只读历史入口推断已启动进程。
 
 规范：[会话操作契约](../spec/sessions/README.md)、[Pi boundary](../spec/architecture/pi-rpc-gui-contract.md)。
-验证：[Sessions](../../crates/ui-sessions/README.md#tests)、
+验证：[Sessions](../../ui/ui-sessions/README.md#tests)、
 [Service tests](../../crates/service/README.md#tests)、
 [Pi projection](../../crates/pi/tests/domain_projection.rs)。
 
@@ -51,9 +51,9 @@ saved opening 走 [opening](../../crates/service/src/opening.rs) 和
 [Pi bridge](../../crates/pi/assets/subagents_bridge.mjs) →
 [wire observation](../../crates/pi/src/protocol/subagents/observation.rs) →
 [Domain observation](../../crates/domain/src/session/subagents/observation.rs) → 保留 observation。
-展示侧由 [Subagents pane/reading](../../crates/ui-subagents/README.md#current-compiled-boundary) 负责。
+展示侧由 [Subagents pane/reading](../../ui/ui-subagents/README.md#current-compiled-boundary) 负责。
 
-主动 inspection/child history 反向经过 [Sessions inspections](../../crates/ui-sessions/src/controller/inspections.rs) →
+主动 inspection/child history 反向经过 [Sessions inspections](../../ui/ui-sessions/src/controller/inspections.rs) →
 [Service](../../crates/service/src/lib.rs)、
 [child history](../../crates/service/src/child_history.rs) 与
 [watch invalidation](../../crates/service/src/child_history/watch.rs)。
@@ -62,7 +62,7 @@ saved opening 走 [opening](../../crates/service/src/opening.rs) 和
 观察或视图存在不赋予 runtime start/stop 权限。
 
 规范：[subagent observation](../spec/sessions/subagent-observation-contract.md)。
-验证：[Subagents](../../crates/ui-subagents/README.md#tests-and-scoped-verification)、
+验证：[Subagents](../../ui/ui-subagents/README.md#tests-and-scoped-verification)、
 [Service inspection tests](../../crates/service/src/tests/inspection.rs)、
 [Pi bridge tests](../../crates/pi/tests/node/subagents_bridge.test.mjs)。
 
@@ -98,18 +98,18 @@ host key 不是 Backend 操作权限。
 
 ## 文件编辑与预览
 
-[Files surface/editor](../../crates/ui-files/README.md#module-groups) → `WorkspaceService`/`SourceFiles`/`GitService` seams →
+[Files surface/editor](../../ui/ui-files/README.md#module-groups) → `WorkspaceService`/`SourceFiles`/`GitService` seams →
 [file IPC adapters](../../apps/octarium-client/src/ipc/files.rs) →
 [Daemon file service](../../apps/octarium-daemon/src/backend/files.rs) →
 [Store file mechanics](../../crates/store/src/files/service.rs)。
 路径验证、冲突检测、图像分块和 native watch 资源由 daemon 负责；client 保留 buffer、draft 和呈现。
 保存、draft delivery 和 close 保留原请求与 canonical buffer 的身份。
-Markdown/Mermaid preview 由 Files 请求并交给 [Text renderer](../../crates/ui-text/README.md)。
+Markdown/Mermaid preview 由 Files 请求并交给 [Text renderer](../../ui/ui-text/README.md)。
 
 规范：[syntax binding](../spec/ui/syntax-resource-binding-contract.md)、
 [Markdown/file links](../spec/ui/markdown-rendering-contract.md)、
 [file admission](../spec/architecture/pi-rpc-gui-contract.md)。
-验证：[Files](../../crates/ui-files/README.md#tests-and-scoped-checks)、
+验证：[Files](../../ui/ui-files/README.md#tests-and-scoped-checks)、
 [Daemon file checks](../../apps/octarium-daemon/README.md#tests-and-checks)（旧独立集成包已退役）。
 
 ## 终端输出：Unix当前链与跨平台计划
@@ -117,7 +117,7 @@ Markdown/Mermaid preview 由 Files 请求并交给 [Text renderer](../../crates/
 当前Unix：daemon [PTY owner](../../apps/octarium-daemon/src/backend/pty.rs) →
 [独立二进制output lane](../../apps/octarium-daemon/src/ipc/pty_output.rs) →
 client [有界inbox／异步credit](../../apps/octarium-client/src/ipc/pty/output.rs) →
-[VT runtime](../../crates/ui-terminal/src/controller/runtime.rs) → retained native terminal host。
+[VT runtime](../../ui/ui-terminal/src/controller/runtime.rs) → retained native terminal host。
 `pty.output.attach` 经控制RPC取得一次性grant；`Consumed`只确认实际VT应用字节。
 `pty.read` 保留诊断，不是生产runtime自动回退路径；输入、resize、close仍走控制RPC。
 

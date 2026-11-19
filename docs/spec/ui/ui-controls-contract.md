@@ -3,7 +3,7 @@
 [UI contracts](README.md) · [Visual](ui-style-system.md) · [Layout](ui-layout-contract.md)
 
 一套共享配方覆盖桌面和触控：尺寸和密度可变，**业务组件不复制两套**。
-配方当前在 [`ui-theme::style`](../../../crates/ui-theme/src/style.rs)；
+配方当前在 [`ui-theme::style`](../../../ui/ui-theme/src/style.rs)；
 随各 `ui-*` 模块替换，配方可以迁到对应 owner，但不复制 token 表。
 
 ## 配方层提供的

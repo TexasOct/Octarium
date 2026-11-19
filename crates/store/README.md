@@ -24,8 +24,9 @@ not make the execution Backend the owner of client drafts.
 | [metadata](src/persistence/metadata.rs), [state](src/persistence/state.rs), [preferences](src/persistence/preferences.rs) | `UiStateV3` metadata store and validation, backend/client state documents and client preference store | [Client preference](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [drafts](src/persistence/drafts.rs), [file_drafts](src/persistence/drafts/file_drafts.rs) | File editor draft format and scoped generation adapter; preserve migration/rollback input | [Workspace switch](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [session_drafts](src/persistence/drafts/session_drafts.rs) | Client-local composer payload plus import receipts through `api::SessionDraftPersistence`; not part of Backend metadata | [Late recovery custody](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
-| [file_operations](src/persistence/file_operations.rs) | Daemon effect journal; not a live directory grant | [Files original custody](../../docs/spec/workspace/client-preference-persistence-contract.md#client-file-create-custody) |
-| [private_directory](src/persistence/private_directory.rs) | Shared pinned-directory, stable-lock and bounded atomic-replacement IO; not operation policy | [Files original custody](../../docs/spec/workspace/client-preference-persistence-contract.md#client-file-create-custody) |
+| [workspace_drafts](src/persistence/drafts/workspace_drafts.rs) | Client-local pre-workspace draft and immutable first-Send custody | [Local workspace drafts](../../docs/spec/workspace/client-preference-persistence-contract.md#local-pre-workspace-drafts) |
+| [file_operations](src/persistence/file_operations.rs) | Daemon effect journal, separate from live directory grants | [Client file creation](../../docs/spec/workspace/client-preference-persistence-contract.md#client-file-creation) |
+| [private_directory](src/persistence/private_directory.rs) | Shared pinned-directory, stable-lock and bounded atomic-replacement IO; not operation policy | [Client file creation](../../docs/spec/workspace/client-preference-persistence-contract.md#client-file-creation) |
 | [draft_scope](src/persistence/drafts/draft_scope.rs) | Shared backend/workspace key validation for both draft domains | [Typed identities](../api/README.md) |
 | [workspaces](src/workspaces.rs) | Registry admission/removal and dock snapshot validation | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [switch](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [registry api](src/workspaces/api.rs) | Adapter facade over [removal](src/workspaces/api/removal.rs), [membership](src/workspaces/api/registry.rs) and [sessions](src/workspaces/api/sessions.rs) change domains | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
@@ -96,6 +97,64 @@ Revision CAS uses a stable process lock, and an identical transaction can retry
 an uncertain post-rename receipt. Directory durability is retried even when mkdir
 already succeeded. Sending/clearing payloads retains import proofs. Independent
 client namespaces do not share proofs; non-Unix locking is currently unsupported.
+The logical-window worker can append a `WorkspaceDraftHandoff` under the same
+document lock. This upgrades the destination to session draft format v2 and
+keeps the composer revision and all payload and queue receipt fields intact.
+Version 2 requires one exact handoff. Revision zero is valid in v2 only for an
+empty composer with no queue receipts. Ordinary composer loads and commits
+expose the same draft model and preserve the handoff on disk. An identical
+handoff append confirms directory durability, while a different proof conflicts.
+See [store regressions](src/persistence/drafts/session_drafts/tests.rs) for process-lock,
+kill/restart, retained-proof and directory-sync retry evidence.
+
+Pre-workspace drafts use `WorkspaceDraftStore` in a separate private namespace.
+Save and freeze reread under a stable process lock, apply revision CAS, and
+atomically persist the complete document. The v6 writer retains required nullable
+provisioning, reservation, execution and acceptance alongside the immutable intent.
+The compact proposal
+references that intent and stores its original operation/workspace/session IDs;
+it does not duplicate the payload or authenticate a backend client.
+`prepare_provisioning` checks the full frozen original, retains an exact proposal
+before Reserve, and returns an identical retry before stale revision CAS without
+overwriting later edits. Different intent or identities are refused. Neither a
+proposal nor Missing after uncertainty permits execution or replacement IDs.
+`retain_reservation` preserves the compact fully correlated reply; its identical
+retry is a read-only observation. `begin_execution` appends the exact reserved
+transport identity before consumption of the same live prepared request. Every
+duplicate execution append conflicts, even with identical facts. Acknowledgement
+loss, observer drop and restart cannot recreate a request or permit replay.
+`retain_acceptance` requires a retained execution marker and validates the native
+proof against the original reservation. Identical acceptance is a read-only
+observation. Conflicting acceptance is refused. A separate settlement CAS archives
+the exact active chain after the destination handoff is confirmed. It preserves
+newer editable content and retires at most 64 originals within the same document
+limit. All custody appends advance revision separately. The strict version dispatcher reads
+v1–v5 without rewriting bytes or advancing revisions. A real mutation publishes v6. Older
+readers fail closed on the new version. Editable project-only selection remains
+separate from a complete target; mixed versions, duplicate/unknown fields and
+competing selections fail closed. Frozen intent targets remain complete and
+immutable.
+Freeze retains the original selection,
+ordered payload and operation through later edits/restarts; another Send cannot
+replace it. Missing intent fields, corrupt/future/foreign documents and unsafe
+roots fail closed, never hydrate defaults over input. Unix roots must be owned
+by the current user with private permissions; private atomic temporaries/documents
+use mode 0600. Ancestor permissions are not changed. Nonregular documents, including
+symlinks, are refused; Unix no-follow/nonblocking open and descriptor checks keep
+a FIFO replacement from blocking the sole worker. The bounded IO worker
+validates payload limits before admission, drains accepted work after observers
+are dropped, and never fabricates a backend resource identity. Reload resolves
+uncertain local durability; no backend creation or first-input delivery is
+implemented. See [draft regressions](src/persistence/drafts/workspace_drafts/tests.rs).
+
+File-tree choices are an additive `ClientStateV4::file_tree` preference, defaulted
+only when absent in a valid document. `load_file_tree`/`apply_file_tree` and
+`ClientPreferenceCoordinator::schedule_file_tree` share the existing client
+writer. Narrow patches reread and validate the document, preserving appearance,
+fonts, syntax and workspace snapshots in either coalescing order. They do not
+write backend authority or bypass corrupt/foreign input. See
+[file-tree regressions](src/persistence/preferences/client_store/remote/tests/file_tree.rs).
+
 ## Files original-operation journal
 
 `FileOperationJournal` is a blocking daemon/worker API, not client persistence or
@@ -117,7 +176,7 @@ precede a Completed receipt; post-effect uncertainty remains Unknown, not a
 cleanup/existence-based success claim. Directory intent is durably Unsupported
 until exact-created-identity publication is available. Daemon origin/generation
 grants and its typed route consume this service separately from editor Save;
-client-side custody and feature/dialog
+the separate client custody store is implemented below, but feature/dialog
 integration is still pending and creation controls stay unavailable.
 See [journal regressions](src/persistence/file_operations/tests.rs) for killed
 process recovery, Busy custody, strict damaged-input refusal and sync uncertainty.

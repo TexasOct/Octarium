@@ -149,8 +149,8 @@ tests read. Rust helpers, builders, harnesses and executable tests belong to
 source modules or support modules, not to a fixtures directory.
 
 Fixture data is owned by the capability that consumes it. Keep an asset next to
-the tests that read it, for example `crates/ui-text/tests/fixtures/` and
-`crates/ui-sessions/tests/fixtures/`. Move an asset into shared support only
+the tests that read it, for example `crates/ui/ui-text/tests/fixtures/` and
+`crates/ui/ui-sessions/tests/fixtures/`. Move an asset into shared support only
 when several owners genuinely reuse it and the shared owner is meaningful; do
 not force unrelated fixtures into one directory.
 
@@ -162,7 +162,7 @@ directories to satisfy this contract.
 A target that disables the default harness keeps an explicit `[[test]]` Cargo
 registration with its `name`, `path` and `harness = false`, and documents the
 platform or run conditions it requires. The existing `native_markdown_width` and
-`native_input_width` targets are registered in `crates/ui-theme/Cargo.toml` under
+`native_input_width` targets are registered in `crates/ui/ui-theme/Cargo.toml` under
 `octarium-ui-theme` with `harness = false`; no other member registers them.
 
 Node and Python checks keep their existing owners and runners, including the Pi
@@ -174,8 +174,8 @@ The only permitted `include!` of executable test code is the existing
 performance fixture:
 `include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/session_performance_fixture.rs"))`
 in the `#[cfg(test)] performance` module of
-`crates/ui-sessions/src/controller/tests.rs`, with its data file at
-`crates/ui-sessions/tests/fixtures/session_performance_fixture.rs`. It shares a
+`crates/ui/ui-sessions/src/controller/tests.rs`, with its data file at
+`crates/ui/ui-sessions/tests/fixtures/session_performance_fixture.rs`. It shares a
 pre-existing measurement fixture with that controller harness, is not a
 production module or an arbitrary test shard, and the existing architecture
 check permits exactly that expression and scope.

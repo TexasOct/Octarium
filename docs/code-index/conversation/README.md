@@ -10,9 +10,9 @@ the linked contracts retain behavioral authority and their own evidence scope.
 
 | Task trigger | Start here | Continue when the change crosses owners |
 | --- | --- | --- |
-| Message classification, tool pairing and action-chain projection | [ui-message](../../../crates/ui-message/README.md) | [NSH reader](../../../apps/octarium-client/src/nsh/README.md) owns native disclosure/layout; [ui-text](../../../crates/ui-text/README.md) owns native rich payloads; child history remains with [ui-subagents](../../../crates/ui-subagents/README.md) |
-| Composer drafts/images, model/thinking controls, extension replies, typed observations, command receipts or session close presentation | [ui-sessions](../../../crates/ui-sessions/README.md) | [Service](../../../crates/service/README.md) for execution/admission; [API](../../../crates/api/README.md) for typed contracts |
-| Workspace conversation selector, subagent tree/inspector, exact child Dock identity, child transcript or steer draft | [ui-subagents](../../../crates/ui-subagents/README.md) | [ui-sessions](../../../crates/ui-sessions/README.md) for inspection dispatch; [Pi](../../../crates/pi/README.md) for protocol/history decoding |
+| Message classification, tool pairing and action-chain projection | [ui-message](../../../ui/ui-message/README.md) | [NSH reader](../../../apps/octarium-client/src/nsh/README.md) owns native disclosure/layout; [ui-text](../../../ui/ui-text/README.md) owns native rich payloads; child history remains with [ui-subagents](../../../ui/ui-subagents/README.md) |
+| Composer drafts/images, model/thinking controls, extension replies, typed observations, command receipts or session close presentation | [ui-sessions](../../../ui/ui-sessions/README.md) | [Service](../../../crates/service/README.md) for execution/admission; [API](../../../crates/api/README.md) for typed contracts |
+| Workspace conversation selector, subagent tree/inspector, exact child Dock identity, child transcript or steer draft | [ui-subagents](../../../ui/ui-subagents/README.md) | [ui-sessions](../../../ui/ui-sessions/README.md) for inspection dispatch; [Pi](../../../crates/pi/README.md) for protocol/history decoding |
 
 The current feature dependency direction is `ui-sessions → ui-subagents → ui-message`,
 with `ui-sessions → ui-message` as well. Both feature crates contain NSH views;

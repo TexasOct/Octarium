@@ -80,19 +80,20 @@
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23636366' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9.5 6 6 6-6'/%3E%3C/svg%3E");
 }
 /* Browser simulation of GPUI's whole-window backing, not per-pane glass.
-   Exactly one shell tint owns the adjustable alpha. Reading has fixed high
-   opacity shared by conversations and auxiliary content; chrome, inputs and
+   The workspace reading tint follows shell intensity with a higher contrast floor; chrome, inputs and
    overlays keep separate solid semantic roles.
    Effective material may fall back to opaque without losing the user's choice. */
 :root[data-effective-material="transparent"],
 :root[data-effective-material="blurred"] {
   --shell: rgb(23 26 28 / var(--material-opacity));
+  --workspace-reading: rgb(15 17 19 / calc(.70 + .30 * var(--material-opacity)));
   --surface: rgb(15 17 19 / .92);
   --shell-muted: #d8dcd9; --shell-quiet: #d8dcd9;
 }
 :root[data-theme="light"][data-effective-material="transparent"],
 :root[data-theme="light"][data-effective-material="blurred"] {
   --shell: rgb(238 236 231 / var(--material-opacity));
+  --workspace-reading: rgb(252 251 247 / calc(.78 + .22 * var(--material-opacity)));
   --surface: rgb(252 251 247 / .94);
   --shell-muted: #222725; --shell-quiet: #222725;
 }
@@ -189,7 +190,7 @@ kbd { color: var(--quiet); font-size: .78rem; }
    Adjacent panes draw a single separator, never a gutter or nested frame. */
 .workspace-card { grid-column: 2 / 4; grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr) var(--inspector-width); gap: var(--card-gap); margin: 0; padding: var(--card-gap); min-height: 0; min-width: 0; position: relative; background: transparent; border: 0; border-radius: 0; overflow: hidden; }
 .workspace-area { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--card-gap); min-height: 0; min-width: 0; background: transparent; overflow: hidden; }
-.conversation-pane { display: grid; grid-template-rows: var(--tab-height) minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-large); overflow: hidden; }
+.conversation-pane { display: grid; grid-template-rows: var(--tab-height) minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: var(--workspace-reading, var(--surface)); border: 1px solid var(--line); border-radius: var(--r-large); overflow: hidden; }
 .transcript:focus-visible { outline-offset: -3px; }
 .pane-header { display: flex; align-items: center; gap: .2rem; padding: 0 .35rem 0 var(--pane-inset); background: transparent; min-width: 0; }
 .tabs { display: flex; gap: .15rem; flex: 1; min-width: 0; overflow: auto; scrollbar-width: none; padding: .1rem; }
@@ -768,7 +769,7 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
 </style>
 </head>
 <body>
-<!-- Product icon paths are embedded below from crates/ui-theme/resources/icons. -->
+<!-- Product icon paths are embedded below from crates/ui/ui-theme/resources/icons. -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true"><defs id="icon-definitions">
 <symbol id="i-panel-left-close" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/><path d="m16 15-3-3 3-3"/></symbol>
 <symbol id="i-panel-right-close" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/><path d="m8 9 3 3-3 3"/></symbol>
@@ -973,7 +974,7 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
         <div class="settings-group">
           <label class="settings-row"><span>界面字号<small>同时调整导航、正文和控件</small></span><select class="quiet-select" id="ui-size"><option value="14">紧凑 · 14</option><option value="15" selected>默认 · 15</option><option value="16">舒适 · 16</option></select></label>
           <label class="settings-row" for="window-material"><span>窗口材质<small>仅外壳透出背景；阅读区保持高不透明度，输入与菜单使用实底</small></span><select class="quiet-select" id="window-material" data-material-select><option value="opaque">不透明</option><option value="transparent">透明</option><option value="blurred" selected>背景模糊</option></select></label>
-          <label class="settings-row" for="material-opacity"><span>外壳不透明度<small>只调整背景填充，不改变文字、光标或模糊强度</small></span><span class="material-control"><input type="range" id="material-opacity" data-material-opacity min="50" max="95" value="72" step="1"><output id="material-opacity-value" data-material-output for="material-opacity">72%</output></span></label>
+          <label class="settings-row" for="material-opacity"><span>磨砂强度<small>调整外壳与工作区的底色，不改变文字、光标或模糊半径</small></span><span class="material-control"><input type="range" id="material-opacity" data-material-opacity min="0" max="100" value="72" step="1"><output id="material-opacity-value" data-material-output for="material-opacity">72%</output></span></label>
           <label class="settings-row" for="reduce-transparency"><span>减少透明效果<small>在本页模拟不透明降级，保留所选材质；不读取系统设置</small></span><input type="checkbox" id="reduce-transparency" data-reduce-transparency></label>
           <label class="settings-row"><span>减少动态效果<small>停止状态图标的循环动画</small></span><input type="checkbox" id="reduce-motion"></label>
           <p class="material-status" data-material-status aria-live="polite"></p>
@@ -1030,7 +1031,7 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
   <div class="dialog-header"><h2 id="material-title">窗口材质</h2><button class="icon-button" data-close aria-label="关闭窗口材质"><svg class="icon"><use href="#i-x"/></svg></button></div>
   <div class="dialog-content">
     <label class="settings-row" for="quick-window-material"><span>材质<small>透明保留背景细节，背景模糊柔化窗口后方</small></span><select class="quiet-select" id="quick-window-material" data-material-select><option value="opaque">不透明</option><option value="transparent">透明</option><option value="blurred" selected>背景模糊</option></select></label>
-    <label class="settings-row" for="quick-material-opacity"><span>外壳不透明度<small>文字、阅读区与输入不受滑块影响</small></span><span class="material-control"><input type="range" id="quick-material-opacity" data-material-opacity min="50" max="95" value="72" step="1"><output data-material-output for="quick-material-opacity">72%</output></span></label>
+    <label class="settings-row" for="quick-material-opacity"><span>磨砂强度<small>工作区背景同步变化，文字与输入不受影响</small></span><span class="material-control"><input type="range" id="quick-material-opacity" data-material-opacity min="0" max="100" value="72" step="1"><output data-material-output for="quick-material-opacity">72%</output></span></label>
     <label class="settings-row" for="quick-reduce-transparency"><span>减少透明效果<small>模拟不透明降级，不读取系统设置</small></span><input type="checkbox" id="quick-reduce-transparency" data-reduce-transparency></label>
     <p class="material-status" data-material-status aria-live="polite"></p>
     <p class="material-note" id="material-preview-note"><strong>浏览器模拟 · 未接入原生窗口</strong><br>本地山景只作背景对照。模糊仅作用于整窗后方；原生强度由系统决定，不模拟逐面板模糊或玻璃折射。</p>
@@ -1088,7 +1089,7 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
     <div class="commit-body">
       <nav class="commit-tree" id="commit-tree" aria-label="提交变更文件"></nav>
       <div class="commit-main">
-        <div class="commit-file-head"><svg class="icon" aria-hidden="true"><use href="#i-file-text"/></svg><span class="file-path" id="commit-file">crates/ui-files/src/git.rs</span><button class="icon-button" id="commit-copy-patch" aria-label="复制原始补丁" title="复制原始补丁"><svg class="icon"><use href="#i-copy"/></svg></button><button class="icon-button" id="commit-copy-file" aria-label="复制完整路径" title="复制完整路径"><svg class="icon"><use href="#i-copy"/></svg></button></div>
+        <div class="commit-file-head"><svg class="icon" aria-hidden="true"><use href="#i-file-text"/></svg><span class="file-path" id="commit-file">crates/ui/ui-files/src/git.rs</span><button class="icon-button" id="commit-copy-patch" aria-label="复制原始补丁" title="复制原始补丁"><svg class="icon"><use href="#i-copy"/></svg></button><button class="icon-button" id="commit-copy-file" aria-label="复制完整路径" title="复制完整路径"><svg class="icon"><use href="#i-copy"/></svg></button></div>
         <div class="commit-meta" id="commit-meta">100644 1a2b3c4d → 100644 9e8f7a6b</div>
         <div class="commit-sides">
           <div class="commit-side-labels"><div class="commit-side-label"><span class="label-text">提交前</span><button class="icon-button" data-copy-side="before" aria-label="复制提交前原文" title="复制提交前原文"><svg class="icon"><use href="#i-copy"/></svg></button></div><div class="commit-side-label"><span class="label-text">提交后</span><button class="icon-button" data-copy-side="after" aria-label="复制提交后原文" title="复制提交后原文"><svg class="icon"><use href="#i-copy"/></svg></button></div></div>
@@ -1159,7 +1160,7 @@ function setMaterial(mode) {
 }
 function setMaterialOpacity(value) {
   const number = Number(value);
-  const opacity = Math.round(Math.min(95, Math.max(50, Number.isFinite(number) ? number : 72)));
+  const opacity = Math.round(Math.min(100, Math.max(0, Number.isFinite(number) ? number : 72)));
   document.documentElement.style.setProperty('--material-opacity', String(opacity / 100));
   $$('[data-material-opacity]').forEach(input => { input.value = String(opacity); });
   $$('[data-material-output]').forEach(output => { output.value = `${opacity}%`; });
@@ -1310,10 +1311,10 @@ const gitRepo = {
   branch: 'feat/git-files-ui', oid: '4dea515', upstream: null,
   changes: [
     { path: 'src/merge.rs', symbol: 'U', label: '冲突', tone: 'deleted', staged: false, conflict: true },
-    { path: 'crates/ui-files/src/git/changes.rs', symbol: 'M', label: '修改', tone: 'modified', staged: false },
+    { path: 'crates/ui/ui-files/src/git/changes.rs', symbol: 'M', label: '修改', tone: 'modified', staged: false },
     { path: 'docs/git-notes.md', symbol: '?', label: '未跟踪', tone: 'added', staged: false },
     { path: 'crates/ui-shell/src/view.rs', symbol: 'M', label: '修改', tone: 'modified', staged: false },
-    { path: 'crates/ui-files/src/git.rs', symbol: 'M', label: '修改', tone: 'modified', staged: true },
+    { path: 'crates/ui/ui-files/src/git.rs', symbol: 'M', label: '修改', tone: 'modified', staged: true },
     { path: 'docs/previews/modern.html', symbol: 'A', label: '新增', tone: 'added', staged: true }
   ],
   log: [
@@ -1672,7 +1673,7 @@ const agentData = {
 };
 const fileData = {
   'README.md': { language: 'Markdown', source: '# Octarium\n\n一个让会话、文件和子代理在同一空间中协作的桌面工作区。\n\n## 从项目开始\n\n打开项目后，为每项工作创建独立的工作区。\n会话可以拆分并排显示，文件始终与当前任务保持关联。\n\n## 工作区结构\n\n- 会话：消息、工具结果与输入队列\n- 文件：源代码与文档阅读\n- 子代理：任务状态与独立会话\n\n## 开始开发\n\n```sh\ncargo ck -p octarium-ui-shell\n```\n\n' },
-  'Cargo.toml': { language: 'TOML', source: '# Illustrative workspace for the design preview\n\n[workspace]\nresolver = "2"\nmembers = [\n    "crates/ui-shell",\n    "crates/ui-sessions",\n    "crates/ui-files",\n    "crates/ui-subagents",\n]\n\n[workspace.package]\nedition = "2024"\nlicense = "MIT"' },
+  'Cargo.toml': { language: 'TOML', source: '# Illustrative workspace for the design preview\n\n[workspace]\nresolver = "2"\nmembers = [\n    "crates/ui-shell",\n    "crates/ui/ui-sessions",\n    "crates/ui/ui-files",\n    "crates/ui/ui-subagents",\n]\n\n[workspace.package]\nedition = "2024"\nlicense = "MIT"' },
   'crates/ui-shell/src/chrome.rs': { language: 'Rust', source: '// Design preview: illustrative source, not a repository read.\n\nconst NATIVE_BUTTON_HEIGHT: f32 = 14.0;\nconst TITLEBAR_HEIGHT: f32 = 48.0;\n\nfn button_offset(titlebar_height: f32) -> f32 {\n    (titlebar_height - NATIVE_BUTTON_HEIGHT) / 2.0\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn buttons_share_titlebar_center() {\n        let y = button_offset(TITLEBAR_HEIGHT);\n        assert_eq!(y + NATIVE_BUTTON_HEIGHT / 2.0, 24.0);\n    }\n}' },
 };
 function revealInspector() { app.classList.remove('inspector-hidden'); if (innerWidth <= 1080) app.classList.add('inspector-overlay'); syncPanels(); }
@@ -1775,8 +1776,8 @@ function mountSceneComposer(page, name) {
   enhanceComposer(form);
 }
 const commitFiles = [
-  { path: 'crates/ui-files/src/git.rs', letter: 'M', meta: '100644 1a2b3c4d → 100644 9e8f7a6b' },
-  { path: 'crates/ui-files/src/git/changes.rs', letter: 'M', meta: '100644 7c1d2e3f → 100644 4a5b6c7d' },
+  { path: 'crates/ui/ui-files/src/git.rs', letter: 'M', meta: '100644 1a2b3c4d → 100644 9e8f7a6b' },
+  { path: 'crates/ui/ui-files/src/git/changes.rs', letter: 'M', meta: '100644 7c1d2e3f → 100644 4a5b6c7d' },
   { path: 'docs/plans/git-files-ui/README.md', letter: 'A', meta: '000000 0000000 → 100644 8f9e0a1b' }
 ];
 const diffPairs = [

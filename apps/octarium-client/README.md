@@ -157,7 +157,7 @@ Default startup still uses the captured local managed profile, without loading a
 registration catalog or requiring `daemons check`. Explicit `--socket PATH`
 remains attach-only. Only the optional `--daemon ID` path reads a verified
 registration. The real managed-worker regression in
-`src/nsh/runtime/backend_owner/tests/managed.rs` covers startup without a client
+`src/runtime/workspace/backend/tests/managed.rs` covers startup without a client
 registration directory, authenticated registry access, explicit attach and reuse
 of the same worker on reconnect. It owns a fixture supervisor; detached
 supervisor bootstrap is not exercised by that test.
@@ -171,20 +171,45 @@ to the owner that actually holds the connection; offline lists cannot attest
 to another process's connection. No native display work needs to start a daemon
 or implement remote transport merely to render registrations.
 
+## Find code by workspace UI area
+
+| Change | Start here |
+| --- | --- |
+| Workspace landing, split layout or mounting retained editors | [Workspace page](src/nsh/ui/pages/workspace.rs); [native hosts](src/nsh/ui/hosts/) keep editor and terminal identity independent of tab position |
+| Pane card or tab strip | [Dock card](src/nsh/ui/dock/card.rs) and [tabs](src/nsh/ui/dock/tabs.rs); pane selection and placement belong to [window/pane](src/nsh/window/pane.rs) |
+| Inspector frame or its panel lineup | [Shell inspector](src/nsh/ui/shell/inspector.rs) supplies the frame; [workspace inspector](src/nsh/ui/pages/workspace/inspector.rs) mounts Files, Subagents and Git and connects their actions |
+| Rename or New File dialog | [Shared naming form](../../ui/ui-surface/src/naming.rs); [client binding](src/nsh/ui/shell/naming.rs) supplies operation identity, validation and actions |
+| Local draft editing surface | [Draft composer panel](../../ui/ui-sessions/src/composer/view/draft_panel.rs); the [draft page](src/nsh/ui/pages/workspace_draft/page.rs) owns persistence, settings discovery and first-send wiring |
+| Content inside an inspector panel | [ui-files](../../ui/ui-files/README.md) owns the file tree and Git panel; [ui-subagents](../../ui/ui-subagents/README.md) owns the Subagents panel |
+
 ## Source map
 
 | Entry | Responsibility |
 | --- | --- |
 | [src/main.rs](src/main.rs), [src/nsh.rs](src/nsh.rs), [src/nsh/README.md](src/nsh/README.md) | Official NSH executable, CLI/native launch and session UI; no agent hooks or product registrations |
 | [src/gpui_main.rs](src/gpui_main.rs), [src/nsh/gpui.rs](src/nsh/gpui.rs), [src/nsh/gpui/native.rs](src/nsh/gpui/native.rs) | Opt-in `octarium-ui-gpui` validation host for the same NSH App; GPUI Fast native surfaces retain the AppKit composer/terminal |
-| [src/nsh/ui.rs](src/nsh/ui.rs), [src/nsh/ui/](src/nsh/ui/) | App root, shell chrome, dock topology/tabs, conversation and retained-host mounting; window state is separate; feature panes are mounted from their crates in [ui/app.rs](src/nsh/ui/app.rs) |
-| [src/nsh/runtime.rs](src/nsh/runtime.rs), [src/nsh/runtime/](src/nsh/runtime/), [src/nsh/model.rs](src/nsh/model.rs) | App runtime (worker lifecycle, workspace acquisition, feature composition, intent admission and session close) and the App's published model; no native controls or daemon execution |
-| [src/nsh/window.rs](src/nsh/window.rs), [src/nsh/window/session/agent.rs](src/nsh/window/session/agent.rs) | Window-owned Pane/selection and composition pins, lifecycle/session/pane submodules, created-session navigation for an agent change (`AgentActions` injected into the `ui-sessions` selector) and the frame poll |
+| [src/nsh/app.rs](src/nsh/app.rs), [src/nsh/app/](src/nsh/app/) | Composition root for feature registration, preferences, feedback and key bindings |
+| [src/nsh/ui.rs](src/nsh/ui.rs), [src/nsh/ui/](src/nsh/ui/) | Client-specific shell, Dock tabs, conversation adapters and retained-host mounting; shared presentation lives in the UI crates |
+| [src/runtime.rs](src/runtime.rs), [src/runtime/](src/runtime/), [src/runtime/snapshot.rs](src/runtime/snapshot.rs) | App runtime (worker lifecycle, workspace acquisition, feature composition, intent admission and session close) and the App's published model; no native controls or daemon execution |
+| [src/nsh/window.rs](src/nsh/window.rs), [src/nsh/window/session/agent.rs](src/nsh/window/session/agent.rs) | Window-owned Pane/selection, BSP topology, resource placement, close custody and composition pins; dock values are window-owned and UI only renders them, created-session navigation for an agent change (`AgentActions` injected into the `ui-sessions` selector) and the frame poll |
+| [src/runtime/rename.rs](src/runtime/rename.rs), [src/nsh/window/rename.rs](src/nsh/window/rename.rs), [src/nsh/ui/shell/naming.rs](src/nsh/ui/shell/naming.rs) | Captured workspace name-only CAS, retained original outcome, window-owned naming state and shared Modern dialog; sidebar context and header actions share the owner |
+| [src/nsh/window/files/create.rs](src/nsh/window/files/create.rs), [receipts](src/nsh/window/files/create/receipts.rs) | Retained New File form and explicit inspection of its in-memory original; the runtime owns grants and queries. |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Carrier-independent headless IPC client, correlation, remote Backend, workspace observation, Git and PTY adapters |
 | [src/ipc/connect.rs](src/ipc/connect.rs), [tests](src/ipc/connect/tests.rs) | Injected `BusinessConnector` supplies authenticated business connections to control/workspace adapters; the same path is tested with non-cloneable in-memory handles |
 | [src/ipc/files/](src/ipc/files/), [src/ipc/git/service.rs](src/ipc/git/service.rs) | Files seams over the acquired lane: tree `WorkspaceService` + daemon watch, editor `SourceFiles`, Git `GitService`; all Wire encoding stays here |
 | [src/ipc/dial/connector.rs](src/ipc/dial/connector.rs), [local composition](src/ipc/dial/local.rs), [daemon lifecycle](src/ipc/dial/daemon.rs) | Native Unix dialing, token lookup, output connector and captured local management/startup authority; local convenience constructors delegate to the injected factory |
-| [src/ipc/control.rs](src/ipc/control.rs), [src/ipc/control/import.rs](src/ipc/control/import.rs), [src/ipc/remote.rs](src/ipc/remote.rs), [framed connection](src/ipc/dial/connection.rs) | Typed control/custody and migration envelope validation, request correlation and handshake; concurrent driver consumes explicit `FrameLane` reader/writer/cancel handles, never clones a native socket; no App document codec or local preference store |
+| [src/ipc/control.rs](src/ipc/control.rs), [src/ipc/control/import.rs](src/ipc/control/import.rs), [src/ipc/remote.rs](src/ipc/remote.rs), [framed connection](src/ipc/framed_connection.rs) | Typed control/custody and migration envelope validation, request correlation and handshake; concurrent driver consumes explicit `FrameLane` reader/writer/cancel handles, never clones a native socket; no App document codec or local preference store |
+| [src/ipc/remote/control_lane.rs](src/ipc/remote/control_lane.rs) | Lifetime of one control connection: the reader and writer share its first failure, pending calls, subscriptions and PTY output scopes. On disconnect, calls and subscriptions settle before PTY callbacks run. |
+| [src/ipc/control/provisioning/execution.rs](src/ipc/control/provisioning/execution.rs) | Headless consuming Execute on one captured control lane and full-reservation-correlated Inspect; exact prepared identity projects into append-only local custody, not a restorable send permit; no local draft settlement or mounted Send |
+| [src/ipc/control/provisioning.rs](src/ipc/control/provisioning.rs), [registry](src/ipc/control/registry.rs), [provisioning/execution](src/ipc/control/provisioning/execution.rs) | Prepared original registry mutation, captured-lane receipts and consuming Execute custody; missing, reserved, busy and unknown never replay. |
+| [src/runtime/files/create/coordinator.rs](src/runtime/files/create/coordinator.rs) | Bounded off-UI file-create custody: admission and leaseless preparation, original-only receipts, and no Execute path on recovery. |
+| [src/nsh/window/provisioning.rs](src/nsh/window/provisioning.rs) | Window-facing handles for the in-memory first-send attempt and project-settings discovery; nothing is persisted. |
+| [Daemon CLI](src/nsh/launch/daemons.rs) | AppKit and GPUI launch commands for daemon registrations; the reusable catalog and connection API live in [daemon](src/daemon.rs). |
+| [Conversation view](src/nsh/ui/conversation_view.rs) | Presents the selected session’s transcript and composer; the workspace page owns their placement. |
+| [Workspace page](src/nsh/ui/pages/workspace.rs) | Workspace landing, the retained pane frame and native host placement. |
+| [src/nsh/ui/pages/workspace_draft.rs](src/nsh/ui/pages/workspace_draft.rs), [page](src/nsh/ui/pages/workspace_draft/page.rs), [document](src/nsh/ui/pages/workspace_draft/document.rs), [target](src/nsh/ui/pages/workspace_draft/target.rs), [choices](src/nsh/ui/pages/workspace_draft/choices.rs) | Standalone pre-workspace draft page: composition, restored editor document and saved payload, project target, and agent/model/thinking choices; Send stays in [first_send](src/nsh/ui/pages/workspace_draft/first_send.rs). |
+| [src/runtime/provisioning.rs](src/runtime/provisioning.rs) | One in-memory first send: Reserve then Execute on a worker thread, reporting the native acceptance used to open the destination. No client-side draft store, lease or recovery. |
+| [src/nsh/ui/pages/workspace_draft/first_send.rs](src/nsh/ui/pages/workspace_draft/first_send.rs) | Mounted Pi text Send and Check original send. Correlates settlement with the draft editor and the current workspace presentation. |
 | [src/logging.rs](src/logging.rs) | Executable-scoped client logging: process role, default log root, lifecycle/connect/worker events and the 500 ms shutdown budget |
 | [src/daemon_profiles.rs](src/daemon_profiles.rs), [src/daemon_profiles/](src/daemon_profiles/) | Saved registration validation, bounded versioned catalog, explicit attach-only connection flow and shared CLI; no remote deployment or native panel |
 | [src/preferences.rs](src/preferences.rs) | App-owned worker-only preference bootstrap: missing-only import, document decoding, local store assembly and the Settings store opener; remote operations use typed IPC contracts |
@@ -418,6 +443,28 @@ watches belong to the daemon. The client retains editing state, drafts, display
 and bounded invalidation mailboxes. Image transfer uses bounded chunks, not a
 larger global frame ceiling. Watch destruction on the UI thread only revokes the
 mailbox and wakes its worker; daemon EOF/scope release also reclaims resources.
+[`ipc/files/create.rs`](src/ipc/files/create.rs) is the background-only exclusive
+file-create adapter. Capture checks the acquired lane's advertised feature and
+full daemon identity. Non-cloneable preparation freezes the operation ID, name,
+parent evidence and reserved request ID before sending; consuming Execute uses
+only that exact acquired socket and never selects a replacement. The feature
+owner must durably retain `FileCreateOriginal` before sending. Inspection may use
+a replacement control lane for the same backend, but compares the entire frozen
+intent, not just the operation ID. It preserves receipt phases and Missing/Busy/
+Unknown without converting them into success or permission to retry. This adapter
+does not itself persist client operation custody or mount the New file dialog.
+[`ipc/control/provisioning.rs`](src/ipc/control/provisioning.rs) provides bounded
+Reserve/Inspect adaptation. Preparation validates the served feature and full
+expected service, freezes the original intent/workspace/session and request ID,
+and sends nothing. Non-cloneable Execute consumes the exact admitted control
+lane once, with no reconnect or automatic retry. Original-only Inspect may use a
+same-backend replacement lane/new epoch; it validates the complete original and
+receipt, preserving Missing/Busy/Unknown without execution permission. This
+adapter alone does not durably retain client custody, mount Send or deliver a prompt.
+The headless [`runtime/provisioning.rs`](src/runtime/provisioning.rs) runs one
+first send from memory: a fresh operation ID, one Reserve, then one consuming
+Execute on the same prepared lane. Nothing is persisted on the client; a failed or
+unknown attempt leaves the page form intact and the user sends again.
 
 Captured registry removal flushes client references, validates the original
 registry authority and daemon-observed release proof, retires captured execution
@@ -428,6 +475,18 @@ New registry/settings operations also replace a closed control lane before sendi
 with a backend-identity check. Original request outcomes, subscriptions and permission
 grants stay bound to their original lane. A failed operation is never resubmitted.
 There is no invisible automatic UI rebind or infinite background reconnect loop.
+`ipc/control/registry.rs` prepares a registry mutation with its selected lane and
+reserved original request ID before executing once off the UI/coordination
+worker. Its observer checks only that lane's retained command outcome. Unknown
+workspace rename results keep custody across dialog dismissal/navigation; the
+header status action reopens the observer, never retries the mutation. Runtime
+custody is independent of `BackendOwner`: an unresolved rename blocks another
+rename for that BackendId, including a replacement epoch, but not another backend.
+At most eight unresolved backend originals are retained; capacity refuses new
+work without evicting old observers. Unsent queued work is definitively refused
+on shutdown, including stop during blocking preparation. Already-started original
+executors deliver their validated outcome to the ticket even after worker teardown;
+only current exact-service observations may publish a label.
 
 Permission interest follows the last responding controller guard, not the socket
 or backend object's lifetime. Foreground clients retain the nonblocking
@@ -512,7 +571,7 @@ activation acknowledgement→placement publication and exact replacement locks
 remain the navigation/ownership authority, not close submission.
 
 Production-path in-memory regressions are in
-[`runtime/closing/tests.rs`](src/nsh/runtime/closing/tests.rs) and
+[`runtime/session/closing/tests.rs`](src/runtime/session/closing/tests.rs) and
 [`window/closing/tests.rs`](src/nsh/window/closing/tests.rs), with real Editor
 actor decisions in `window/closing/tests/files.rs`. They cover original handles,
 replacement, exact cancellation, typed refusal/Unknown, post-confirmation revision

@@ -4,9 +4,10 @@
 
 ## Current compiled boundary
 
-This crate owns the Subagents feature's state projection and its NSH views.
-It does not depend on `ui-sessions`; the client mounts the pane and routes its
-intents to the request owner.
+This crate owns the Subagents feature's state projection, NSH views and drawer
+page descriptor. The client registers the page with the selected session's
+source, drawer visibility, composition state and locale, and routes Inspect
+intents to the `ui-sessions` request owner.
 
 | Module | Responsibility |
 | --- | --- |
@@ -89,10 +90,10 @@ composition freezes selection, disclosure, tabs and inspection.
 The client mounts this pane through its
 [NSH composition](../../apps/octarium-client/src/nsh/README.md).
 Inspection requests go through the `ui-sessions` owner above into the
-[Backend API](../api/README.md) and [service](../service/README.md).
+[Backend API](../../api/README.md) and [service](../../service/README.md).
 Protocol normalization and complete child-history capture belong to the
-[AgentCatalog](../agent-protocol/src/catalog.rs) adapter and
-[service child history](../service/src/child_history.rs), not to this view.
+[AgentCatalog](../../agent-protocol/src/catalog.rs) adapter and
+[service child history](../../service/src/child_history.rs), not to this view.
 
 Canonical child reading uses the shared [Message](../ui-message/README.md)
 projection and keeps live rows separate from committed ancestry. Unchanged
@@ -129,13 +130,13 @@ are not current regression commands.
 
 The old GPUI renderers, browser, Dock adapters and their uncompiled reference
 sources have been removed; Git history retains their module maps and tests.
-The [cleanup record](../../.archive/nsh-reference-cleanup/README.md) identifies
+The [cleanup record](../../../.archive/nsh-reference-cleanup/README.md) identifies
 replacements and remaining gaps. Former client-mounted panel tests depended on
 removed client fixtures (`AgentFixture`, `picker::tests::fixture`); historical
 results do not establish current acceptance.
 
-The archived [child Stream plan](../../.archive/10-16-subagent-stream-window/prd.md)
-and its [verification record](../../.archive/10-16-subagent-stream-window/research/verification.md)
+The archived [child Stream plan](../../../.archive/10-16-subagent-stream-window/prd.md)
+and its [verification record](../../../.archive/10-16-subagent-stream-window/research/verification.md)
 retain earlier package paths and blocked test-target evidence. They are not
 instructions to restore GPUI or proof that browser, steering, Dock, real-model
 or native compositor gates are complete. See

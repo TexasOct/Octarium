@@ -18,6 +18,6 @@ Subagents 保留观察、浏览和子会话视图。只加载当前任务涉及�
 | [Subagent observation](subagent-observation-contract.md) | all-run 身份/admission、dormant/child history、浏览器、exact child control | 当前；runner 与 native 验收另计 |
 | [Legacy continuation](legacy-session-continuation-contract.md) | former controller 协议与原始凭据 | 历史；已被上表取代 |
 
-代码和测试从 [Sessions](../../../crates/ui-sessions/README.md)、
-[Subagents](../../../crates/ui-subagents/README.md) 进入；Pi wire/history 由
+代码和测试从 [Sessions](../../../crates/ui/ui-sessions/README.md)、
+[Subagents](../../../crates/ui/ui-subagents/README.md) 进入；Pi wire/history 由
 [Pi](../../../crates/pi/README.md) 导航。检查命令见[验证入口](../../code-index/verification.md)。

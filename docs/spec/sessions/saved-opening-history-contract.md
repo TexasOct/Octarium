@@ -85,7 +85,7 @@ opening starts no conversational runtime, setter or rename. Codex catalog reads
 use a bounded catalog-only App Server connection, never thread/start or resume.
 
 Bindings live beside membership and `session_agents` in activated
-`BackendStateV1`, not in workspace sidecars. An explicit legacy Pi source without
+`BackendStateV2`, not in workspace sidecars. An explicit legacy Pi source without
 a binding is captured read-only, checked by its adapter, and admitted only after
 the original opening incarnation/source fences and membership epoch still match.
 Pre-v3 history requiring native migration is refused. Codex locators encode the

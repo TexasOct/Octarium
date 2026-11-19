@@ -14,7 +14,7 @@ storage and Pi extension/provider discovery.
 `crates/backend/src/sessions/resource/settings.rs` owns transient local
 choices, recorded ancestry settings and runtime confirmation separately;
 `crates/backend/src/sessions/runtime/host.rs` owns accepted receipts and
-unsent work. Under `crates/ui-sessions/src/`, `controller/opening.rs`
+unsent work. Under `crates/ui/ui-sessions/src/`, `controller/opening.rs`
 loads history and catalogs independently, `controller/settings.rs` coordinates
 local intents and attached-runtime requests, `panel/settings.rs` renders the
 retained controls, and `resource.rs` remains a compatibility facade.
@@ -65,7 +65,7 @@ native source policy and runtime dispatch. `octarium-agent-protocol` is only the
 neutral vocabulary/ports crate, not the access service. UI and Desktop never
 reinterpret native messages to select an implementation.
 
-`BackendStateV1.project_agents` stores a mutable new-session default keyed by
+`BackendStateV5.project_agents` stores a mutable new-session default keyed by
 canonical `ProjectId`. `session_agents` stores ownership separately; only a fresh,
 resident draft can change it before runtime use.
 Missing old bindings resolve through the explicitly injected legacy key, never

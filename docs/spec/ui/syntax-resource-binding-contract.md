@@ -10,10 +10,10 @@ Only documents with a distinct rendered result, currently Markdown, offer a
 Source/Preview switch. See the adopted
 [file-presentation contract](file-presentation-contract.md).
 
-Current ownership is [ui-syntax](../../../crates/ui-syntax/README.md)
+Current ownership is [ui-syntax](../../../ui/ui-syntax/README.md)
 (`SyntaxService`, `SyntaxBinding`, accepted resource registry, worker parsing and
-NSH highlighter), [ui-files](../../../crates/ui-files/README.md) (canonical
-buffers and source surface) and [ui-settings](../../../crates/ui-settings/README.md)
+NSH highlighter), [ui-files](../../../ui/ui-files/README.md) (canonical
+buffers and source surface) and [ui-settings](../../../ui/ui-settings/README.md)
 (preferences and resource controls), composed by the
 [NSH App](../../../apps/octarium-client/src/nsh/README.md).
 The service/highlighter exists, but registration alone does not highlight the
@@ -190,8 +190,8 @@ must prove cancellation ownership cleanup, actual channel disconnection and
 unique control Drop after real successful Syntect parsing. These are bounded
 virtual controls; they do not complete all L5 or whole-task/native acceptance.
 
-Existing controls are in `ui/settings/syntax/tests.rs`, engine controls in
-`ui/syntax/tests.rs` and neutral persistence controls in
+Settings controls are in `ui-settings/src/view/syntax/`, engine controls in
+`ui-syntax/src/` and neutral persistence controls in
 `persistence/tests/client_store.rs`. Preserve genuine reds and full workspace
 gate exits. Scoped virtual controls establish neither native pixels nor OS picker
 interaction. Quiet-frame/session controls are separate open regressions until

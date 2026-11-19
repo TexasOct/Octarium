@@ -38,7 +38,7 @@ the enum for state-dependent UI.
 | [composer/edits.rs](src/composer/edits.rs) | `LocalEdit` FIFO and `EditAck`: head-only submission, coalescing of unsent same-source edits, retirement only on an exact ACK once the observed row caught up, Adopted proofs only after every edit reached the worker |
 | [composer/completion.rs](src/composer/completion.rs) | Agent slash completion: UTF-16 query bounds, menu generations, advertised rows only, explicit Accept, insertion awaiting correlated adoption. Unchanged scope/catalog publications reuse filtered rows; keyboard selection changes keep mounted row owners while actions read the current menu claim |
 | [composer/state.rs](src/composer/state.rs) | `Composer<M>`: the retained composer half split from the client `ViewState` — binding, edit FIFO, Adopted proofs, completion, composition pin, pending submissions — and the per-frame steps `submit_pending` → (app adopts model, `observe_watermarks`) → `retire_applied`. Reads app-owned facts through `ComposerModel`, directly or from a narrow retained-host projection; page/selection/navigation stay with the app |
-| [composer/view.rs](src/composer/view.rs), [composer/view/](src/composer/view/) | macOS only: Modern presentation — `panel` keeps one retained native editor inside the reading-width, token-styled composer; its transparent toolbar wraps whole advertised Model/Thinking chips instead of truncating them (Thinking uses the brain icon); a chip's focus ring follows the keyboard only, so choosing a value leaves no highlight border on it; the Agent and Model menus use a wide popup whose advertised rows alone scroll inside a region that grows to 400 points or half the window, so Model's search field and key hint stay pinned, while the Thinking menu sizes to its content with no scroll; Model's search takes the keyboard as its popup lays out (Menu itself never focuses a popup field) and its text is owned by `Composer` through `PickerSearch`, so a re-render cannot rebuild the field empty and a reopened menu starts from an empty query; running-only `stop_action` and `send_action`, with the existing composition/adoption gates. The Agent selector and the app's jump-to-latest control use separate left/right content-sized floating chips above the surface: it sits outside the input, hangs over the end of the stream by one control height plus the surface's top inset, so rows scroll beneath it while the stream's final inset keeps the last row above it, and the input starts directly where the stream's viewport ends; Connect and Cancel-first permission cards remain in a separately bounded shelf; borderless queue rows share the composer surface color and highlight on hover inside their independently bounded viewport; the row insets follow the composer's hint and toolbar, and long summaries truncate before the trailing actions; queue/recovery feedback goes to toast without a status-only layout slot. Attachment occurrences and slash completion keep their source keys, source fences and keyboard policy. Slash suggestions use a left-aligned selected-command preview above 32-point command/inline-description rows, a window-budgeted viewport capped at 320 points, and minimal selected-row reveal instead of jumping visible rows to the top; complete labels remain accessible even when visual text is truncated. The bilingual hint truthfully states Enter inserts a newline and Send requires an explicit click. Local presentation copy reads the existing locale signal; backend labels and receipts remain verbatim. All take `Composer<M>`. The Agent chip submits the advertised in-place setting for a fresh session and disappears when the backend withdraws it; `panel` also takes the app's `reading_action` element. Native image/UTF-8 text-file acquisition and pending previews use the attachment worker; no context-usage indicator or queue-item actions are fabricated without backend capabilities |
+| [composer/view.rs](src/composer/view.rs), [composer/view/](src/composer/view/) | macOS only: Modern presentation — `panel` keeps one retained native editor inside the reading-width, token-styled composer; its transparent toolbar wraps whole advertised Model/Thinking chips instead of truncating them (Thinking uses the brain icon); a chip's focus ring follows the keyboard only, so choosing a value leaves no highlight border on it; the Agent and Model menus use a wide popup whose advertised rows alone scroll inside a region that grows to 400 points or half the window, so Model's search field and key hint stay pinned, while the Thinking menu sizes to its content with no scroll; Model's search takes the keyboard as its popup lays out (Menu itself never focuses a popup field) and its text is owned by `Composer` through `PickerSearch`, so a re-render cannot rebuild the field empty and a reopened menu starts from an empty query; running-only `stop_action` and `send_action`, with the existing composition/adoption gates. The Agent selector and the app's jump-to-latest control use separate left/right content-sized floating chips above the surface: it sits outside the input, hangs over the end of the stream by one control height plus the surface's top inset, so rows scroll beneath it while the stream's final inset keeps the last row above it, and the input starts directly where the stream's viewport ends; Connect and Cancel-first permission cards remain in a separately bounded shelf; borderless queue rows share the composer surface color and highlight on hover inside their independently bounded viewport; the row insets follow the composer's hint and toolbar, and long summaries truncate before the trailing actions; queue/recovery feedback goes to toast without a status-only layout slot. Attachment occurrences and slash completion keep their source keys, source fences and keyboard policy. Slash suggestions use a left-aligned selected-command preview above 32-point command/inline-description rows, a window-budgeted viewport capped at 320 points, and minimal selected-row reveal instead of jumping visible rows to the top; complete labels remain accessible even when visual text is truncated. The bilingual hint truthfully states Enter inserts a newline and Send requires an explicit click. Local presentation copy reads the existing locale signal; backend labels and receipts remain verbatim. Session controls take `Composer<M>`. The shared `SourceEditor` takes proposal/event callbacks and can retain a keyless local source. The Agent chip submits the advertised in-place setting for a fresh session and disappears when the backend withdraws it; `panel` also takes the app's `reading_action` element. Native image/UTF-8 text-file acquisition and pending previews use the attachment worker; no context-usage indicator or queue-item actions are fabricated without backend capabilities |
 | [composer/macos.rs](src/composer/macos.rs) | macOS only: the retained NSTextView host (`NAME`, `register`) speaking `composer::protocol`; correlated readback, IME marked text, quarantine on failed readback, completion key claims |
 | [composer/port.rs](src/composer/port.rs) | `SessionPort`: the admission-only intents the composer submits (edit, EditAck drain, Bound, composing, send, stop, attachment import/removal, discovery, permission decision, new agent session, settings). `controller::mailbox::SessionMailbox` implements it |
 
@@ -73,6 +73,8 @@ correlated Changed snapshot must match the rejection and differ from the capture
 predecessor. This grants no adoption or Bound proof and does not settle local
 edits. Unproven/cross-source refusals, lost one-shot actions and readback quarantine
 remain visible; persistence and delivery errors keep their existing reporting.
+
+The [local draft panel](src/composer/view/draft_panel.rs) mounts a retained editor, its keyed attachment tiles and toolbar without requiring a live session. The caller supplies model/thinking selectors and Send actions; it owns discovery, draft persistence and navigation.
 
 ## Composer presentation invalidation
 
@@ -110,6 +112,27 @@ remain intact.
 `ComposerOptions`. They are the existing presentation handles: focus registration
 still targets the exact retained native editor, without remounting it or creating
 a second focus owner.
+
+`composer/view/source_editor.rs` owns that shared native host. Its `SourceEditor`
+callbacks expose proposals, completion policy and typed editor, measurement,
+attachment-paste and completion observations without requiring a `Composer<M>`,
+`SessionController` or session row. A pre-workspace owner can use the existing
+`Source { key: None, .. }` protocol rather than manufacturing a `SessionKey`.
+Rendering a proposal or receiving a measurement grants no editing, sending or
+backend authority. The session `panel` delegates to the same host, including
+native focus registration, occlusion, font and measured-height rules.
+[`composer::local_draft::LocalDraftEditor`](src/composer/local_draft.rs) owns the
+Local Draft page's keyless binding, UTF-16 restore/reset proposals and current
+paste fence. It sends correlated edits, composition and errors to client
+callbacks; the client owns the document, attachment intake and receipt policy.
+A restore proposal is not ready until the exact native adoption is observed.
+Workspace Draft and the session panel also share the composer column, surface,
+toolbar, picker (including Model search), and attachment tray and tiles. The
+shared views own presentation; the two callers still own their selections,
+attachment removal and Send commands.
+This seam alone does not mount a local draft page or enable first Send. Scoped
+binding, host-protocol and panel tests are headless evidence, not native IME,
+focus or clipboard acceptance.
 
 Attachment acquisition is one paperclip icon. Native text paste falls through
 to NSTextView; files and image gestures freeze the adopted proposal and native
@@ -196,6 +219,9 @@ Sessions mailbox: missing snapshots can admit an original Open once per service
 identity. Stale or not-yet-published attempts release their queue marker so the
 next reconciliation can retry admission; admitted outcomes are not replayed.
 
+The NSH reading column mounts [`history_feedback`](src/history_feedback.rs)
+with the transcript’s paging state and retry action.
+
 History paging is mounted here: [`controller/history.rs`](src/controller/history.rs)
 owns the per-session page cursor, bounded saved-history prefix and in-flight
 query, while `SessionMailbox::load_older(request, key)` is the UI entry point
@@ -219,7 +245,7 @@ Rename, extension replies, input-mode policy and child steering are still not
 mounted. Dock close and logical restore have their current owners in the NSH
 window modules. The former legacy implementations were deleted with their host
 generic. The
-[behavior ledger](../../.archive/nsh-client-ui-boundary/README.md#行为账本删除了什么以后落到哪里)
+[behavior ledger](../../../.archive/nsh-client-ui-boundary/README.md#行为账本删除了什么以后落到哪里)
 records each one, its archived source and target owner. Implement them on this
 controller when the UI mounts them; do not restore the host generic or
 `SessionResource`.

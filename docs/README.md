@@ -7,7 +7,7 @@
 | --- | --- | --- | --- |
 | 理解架构、调整依赖或公共 API | [架构契约](spec/architecture/README.md) | [Core](code-index/core/README.md)、[完整 crate 地图](code-index/README.md) | [依赖与架构](code-index/verification.md#依赖与架构) |
 | 修改 prompt、队列、扩展回复、模型或 session close | [会话契约](spec/sessions/README.md) | [会话调用链](code-index/flows.md#会话发送与观察)、[Conversation](code-index/conversation/README.md) | [会话与子代理](code-index/verification.md#会话与子代理) |
-| 修改子代理观察、浏览器或子会话 | [Subagent observation](spec/sessions/subagent-observation-contract.md) | [子代理调用链](code-index/flows.md#子代理观察与子会话)、[Subagents](../crates/ui-subagents/README.md) | [会话与子代理](code-index/verification.md#会话与子代理) |
+| 修改子代理观察、浏览器或子会话 | [Subagent observation](spec/sessions/subagent-observation-contract.md) | [子代理调用链](code-index/flows.md#子代理观察与子会话)、[Subagents](../ui/ui-subagents/README.md) | [会话与子代理](code-index/verification.md#会话与子代理) |
 | 修改启动、工作区切换、Dock 恢复或持久化关闭 | [工作区契约](spec/workspace/README.md)、[依赖组合](spec/architecture/runtime-dependency-composition-contract.md) | [Client / daemon](code-index/desktop/README.md)、[选择/关闭调用链](code-index/flows.md#工作区选择与显式关闭) | [启动与工作区](code-index/verification.md#启动与工作区) |
 | 修改文件、编辑器、预览、语法资源或终端 | [UI/内容契约](spec/ui/README.md)、[Dock/PTY](spec/workspace/workspace-dock-snapshot-contract.md) | [Surfaces](code-index/surfaces/README.md)、[文件调用链](code-index/flows.md#文件编辑与预览) | [文件与内容](code-index/verification.md#文件与内容) |
 | 修改共享外观、组件、窗口或本地化 | [项目设计](../DESIGN.md)、[UI 契约](spec/ui/README.md) | [Surfaces](code-index/surfaces/README.md) | [共享 UI 与本地化](code-index/verification.md#共享-ui-与本地化) |

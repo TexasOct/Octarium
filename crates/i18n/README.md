@@ -30,8 +30,8 @@ set of identifiers and variables.
 | [diagnostics](src/diagnostics.rs) | Sanitized/deduplicated catalog and timezone fallback diagnostics | [Typed key/fallback boundary](../../docs/spec/ui/i18n-key-contract.md) |
 
 The facade owns its resolved locale; [domain locale values](../domain/src/settings/locale.rs)
-define identities. [Client composition](../../apps/octarium-client/src/nsh/ui/app.rs)
-and the [Settings preference owner](../ui-settings/README.md) resolve and supply
+define identities. [Client preference injection](../../apps/octarium-client/src/nsh/app/preferences.rs)
+and the [Settings preference owner](../ui/ui-settings/README.md) resolve and supply
 client locale preferences before presentation. Fluent formatting is separate from external
 message content and runtime selection policy.
 
@@ -72,7 +72,7 @@ locked dependency cache and require no GUI startup for this crate.
 ## Related owners and evidence limits
 
 [Domain](../domain/README.md) owns locale preference values;
-[UI Settings](../ui-settings/README.md) and the client own preference resolution
+[UI Settings](../ui/ui-settings/README.md) and the client own preference resolution
 and client-document persistence, not the execution Backend. The
 [client preference contract](../../docs/spec/workspace/client-preference-persistence-contract.md)
 and [live-locale contract](../../docs/spec/sessions/session-stream-controls-contract.md)

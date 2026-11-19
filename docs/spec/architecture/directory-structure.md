@@ -32,13 +32,13 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 | `octarium-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
 | `octarium-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
 | `octarium-i18n` | `crates/i18n` | Typed messages, formatting, embedded Fluent catalogs |
-| `octarium-ui-theme` | `crates/ui-theme` | Material theme identity, embedded theme set, design tokens, font preferences, the one NSH style adapter (`style`) |
+| `octarium-ui-theme` | `ui/ui-theme` | Material theme identity, embedded theme set, design tokens, font preferences, the one NSH style adapter (`style`) |
 | ~~`octarium-component`~~ | ~~`crates/ui-component`~~ | Deleted 2026-11-09 with the GPUI renderer; shortcuts moved to `octarium-domain::settings::shortcuts` |
 | ~~`octarium-ui-framework`~~, ~~`octarium-ui-app`~~, ~~`octarium-ui-shell`~~, ~~`octarium-ui-workspace`~~ | ~~`crates/ui-*`~~ | Deleted 2026-11-11; consumed values moved to the client App, see the [ledger](../../../.archive/nsh-client-ui-boundary/README.md) |
-| `octarium-ui-syntax` | `crates/ui-syntax` | Syntax resources, worker-local incremental parsing, the syntax service and the NSH editor highlighter |
-| `octarium-ui-files` | `crates/ui-files` | Files tree actor, retained canonical editor, read-only Git reader, their I/O seams and NSH panes |
-| `octarium-ui-settings` | `crates/ui-settings` | Preference selection, per-category save custody, the coordinator worker and the Settings page |
-| `octarium-ui-terminal` | `crates/ui-terminal` | Terminal controller and VT observer, the PTY I/O seam, input encoding, frames, launch settlement and the macOS terminal leaf |
+| `octarium-ui-syntax` | `ui/ui-syntax` | Syntax resources, worker-local incremental parsing, the syntax service and the NSH editor highlighter |
+| `octarium-ui-files` | `ui/ui-files` | Files tree actor, retained canonical editor, read-only Git, NSH drawers, New file validation and receipt recovery presentation |
+| `octarium-ui-settings` | `ui/ui-settings` | Preference selection, per-category save custody, the coordinator worker and the Settings page |
+| `octarium-ui-terminal` | `ui/ui-terminal` | Terminal controller and VT observer, the PTY I/O seam, input encoding, frames, launch settlement, the macOS terminal leaf and localized terminal tab projection |
 
 The client is the sole default member. The former desktop package and shared
 builtin-agents composition crate have been removed. Production modules follow
@@ -83,7 +83,7 @@ not a cross-package API.
   build and dev dependency graphs.
 - Files, drafts, persistence and workspace validation remain together in
   backend. The retained GPUI editor/controller lives in
-  `crates/ui-files/src/editor.rs`; backend owns file resource policy
+  `ui/ui-files/src/editor.rs`; backend owns file resource policy
   and `crates/backend/src/files/editor/io.rs`.
 - Persisted `AppearancePreference` and `ThemePreset` identities live in
   `crates/domain/src/settings/appearance.rs`. The `octarium-ui-theme` traits supply
@@ -125,15 +125,15 @@ not a cross-package API.
 - Pi/domain integration tests live in `crates/pi/tests/`, including
   the saved-entry and session-title fixtures. UI architecture guards live in
   `apps/octarium-client/tests/architecture.rs`; humanizer fixture data is owned by
-  `crates/ui-text/tests/fixtures/` and `crates/ui-sessions/tests/fixtures/`, and
-  the performance fixture data by `crates/ui-sessions/tests/fixtures/`.
+  `ui/ui-text/tests/fixtures/` and `ui/ui-sessions/tests/fixtures/`, and
+  the performance fixture data by `ui/ui-sessions/tests/fixtures/`.
 - The sole performance `include!` exception remains the exact
   `CARGO_MANIFEST_DIR` plus `/tests/fixtures/session_performance_fixture.rs`
   expression under the test-only performance module in
-  `crates/ui-sessions/src/controller/tests.rs`; do not add another.
+  `ui/ui-sessions/src/controller/tests.rs`; do not add another.
 - The `native_markdown_width` and `native_input_width` targets belong to
   `octarium-ui-theme` with `harness = false` and read their source/width/theme inputs
-  from `crates/ui-theme/tests/`. Preserve those inputs.
+  from `ui/ui-theme/tests/`. Preserve those inputs.
 - Inherit existing runtime dependencies from the workspace without changing
   versions or features. UI's dev GPUI dependency stays exactly `=0.7.0` with
   `test-support`; registry GPUI Base 0.7.0 stays unpatched. Update only local

@@ -57,8 +57,8 @@ handoff and paired admin endpoint are not implemented.
 
 Tests: `cargo ck -p octarium-daemon-manager`, `cargo ckt -p octarium-daemon-manager`,
 `cargo nextest run -p octarium-daemon-manager --lib`. Real local connection
-regressions live in `apps/octarium-client/src/nsh/runtime/backend_owner/tests.rs`
+regressions live in `apps/octarium-client/src/runtime/workspace/backend/tests.rs`
 and its `tests/managed.rs`: attach/owner isolation and a managed cold worker with
 an explicitly owned fixture supervisor (not detached supervisor bootstrap). Run
 with `python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-client
---lib -E 'test(nsh::runtime::backend_owner)'` to supply real companion artifacts.
+--lib -E 'test(runtime::workspace::backend::tests)'` to supply real companion artifacts.

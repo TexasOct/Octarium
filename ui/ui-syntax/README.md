@@ -29,7 +29,7 @@ diagnostics, binding fences, or the highlighter NSH editors use.
 | [registry/io.rs](src/registry/io.rs) | Bounded resource reads, directory discovery and atomic import of one user resource file | [Resource acceptance](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [parsing.rs](src/parsing.rs) | Neutral UTF-8 source, color-independent scopes, line checkpoints and cancelable worker-owned parsing | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [highlight.rs](src/highlight.rs) | Toolkit-neutral theme projection of accepted scopes: a theme change repaints without another parse | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
-| [preview.rs](src/preview.rs) | Retained sample binding and light/dark theme projection, with exact source and missing-theme diagnostics; client composition owns visibility and native rendering | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [preview.rs](src/preview.rs) | Retained sample binding and light/dark theme projection, with exact source and missing-theme diagnostics; ui-settings owns visibility and native rendering | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [service.rs](src/service.rs) | `SyntaxService` facade: the shared worker handle and admission budgets (binding/source/receipt quotas), catalog/status/diagnostic reads and open/reload/import. One owner of the accepted registry and every parser checkpoint, on its own worker; resource receipts become `Unknown` on abnormal worker exit | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [service/acceptance.rs](src/service/acceptance.rs) | Source/grammar identity, accepted values (`AcceptedHighlight`, `ScopeView`, `ParseUpdate`) and the fences that reject stale worker updates | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [service/binding.rs](src/service/binding.rs) | `SyntaxBinding`: revision allocation, retained-update poll/settle, the worker-lost terminal and the accept/paint gate; publishes only for the newest attempted edit revision, its incarnation, canonical language and accepted grammar allocation | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
@@ -89,7 +89,7 @@ cargo clippy -p octarium-ui-syntax --all-targets -- -D warnings
 The binding contract separates current NSH boundaries from historical GPUI
 adapters and bounded controls; neither establishes complete language-task/native
 acceptance. The
-[archived parent plan](../../.archive/10-12-file-preview-git/implement.md) records the
+[archived parent plan](../../../.archive/10-12-file-preview-git/implement.md) records the
 historical language-child delivery reference with missing archive evidence.
 This index does not reconstruct that evidence or turn the source into a broader
 acceptance claim. Resource provenance also limits format/grammar compatibility;

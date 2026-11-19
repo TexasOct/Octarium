@@ -53,7 +53,7 @@ headless default and an explicitly selected `ui` feature for consumer tests.
 
 The [sessions crate](../../../crates/sessions/README.md) owns retained headless
 session resources; the typed backend composes it and
-[Sessions](../../../crates/ui-sessions/README.md) keeps separate client presentation.
+[Sessions](../../../ui/ui-sessions/README.md) keeps separate client presentation.
 Follow the specific facade and caller before changing execution or close ownership.
 For implemented workspace selection retention, follow
 [current B3 status](../../plans/current-status.md#后端当前完成到哪里) and the
