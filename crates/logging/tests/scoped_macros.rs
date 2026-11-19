@@ -75,6 +75,18 @@ fn expected(scope: &LogScope) -> serde_json::Value {
     serde_json::to_value(scope.context()).unwrap()
 }
 
+fn observe_uncontended(mut emit: impl FnMut() -> EmitOutcome) -> EmitOutcome {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let outcome = emit();
+        if outcome != EmitOutcome::Contended {
+            return outcome;
+        }
+        assert!(Instant::now() < deadline, "logger remained contended");
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
     octarium_logging::validate_inventory(consumer::INVENTORY).unwrap();
@@ -117,31 +129,35 @@ fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
             EmitOutcome::LevelMismatch
         );
         assert_eq!(
-            octarium_logging::trace!(&consumer::DETAIL, {
+            observe_uncontended(|| octarium_logging::trace!(&consumer::DETAIL, {
                 fields.set(99);
                 |_: &mut octarium_logging::EventFields| {}
-            }),
+            })),
             EmitOutcome::Filtered
         );
         assert_eq!(fields.get(), 0);
         let _ = octarium_logging::warn!(&consumer::NOTICE);
         let _ = octarium_logging::error!(&consumer::FAILURE);
         assert_eq!(
-            octarium_logging::debug!(&consumer::DECISION),
+            observe_uncontended(|| octarium_logging::debug!(&consumer::DECISION)),
             EmitOutcome::Filtered
         );
-        let _ = octarium_logging::info!(
-            {
-                metadata.set(metadata.get() + 1);
-                &consumer::COMPLETE
-            },
-            count = unsigned({
-                fields.set(fields.get() + 1);
-                3
-            })
-        );
+        observe_uncontended(|| {
+            metadata.set(0);
+            let outcome = octarium_logging::info!(
+                {
+                    metadata.set(metadata.get() + 1);
+                    &consumer::COMPLETE
+                },
+                count = unsigned({
+                    fields.set(fields.get() + 1);
+                    3
+                })
+            );
+            assert_eq!(metadata.get(), 1);
+            outcome
+        });
     });
-    assert_eq!(metadata.get(), 1);
     assert_eq!(fields.get(), 1);
     let logger_evals = Cell::new(0);
     let context_evals = Cell::new(0);
