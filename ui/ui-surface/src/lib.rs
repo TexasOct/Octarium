@@ -1,0 +1,43 @@
+//! In-process page contributions from feature crates to the NSH shell.
+
+use nsh_core::prelude::AnyElement;
+use octarium_i18n::message::MessageId;
+
+pub mod dock;
+pub mod drawer;
+pub mod menu;
+pub mod naming;
+pub mod notifications;
+mod registry;
+pub mod window;
+pub use registry::{DuplicatePage, Registry};
+
+/// Stable, namespaced contribution identifier, such as `octarium.files/explorer`.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct PageId(pub &'static str);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PageDescriptor {
+    pub id: PageId,
+    pub title: MessageId,
+    pub icon: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Surface {
+    Window,
+    Dock,
+    Drawer,
+}
+
+/// A page configured with the feature state and callbacks supplied by its host.
+pub trait Page: 'static {
+    const DESCRIPTOR: PageDescriptor;
+
+    /// Build the element under the host's current NSH owner.
+    fn mount(self) -> AnyElement;
+}
+
+pub trait WindowPage: Page {}
+pub trait DockPage: Page {}
+pub trait DrawerPage: Page {}

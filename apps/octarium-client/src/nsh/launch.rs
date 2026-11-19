@@ -1,6 +1,6 @@
 use std::{ffi::OsString, path::PathBuf};
 
-pub(super) use crate::daemon_profiles::cli as daemons;
+pub(super) mod daemons;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ScrollMemoryOptions {
@@ -12,7 +12,7 @@ pub(super) struct ScrollMemoryOptions {
 pub(super) enum Launch {
     Help,
     Normal { socket: Option<PathBuf> },
-    Registered(crate::daemon_profiles::ProfileId),
+    Registered(crate::daemon::ProfileId),
     Daemons(daemons::Command),
     ScrollMemory(ScrollMemoryOptions),
 }
@@ -28,9 +28,9 @@ pub(super) fn help(scroll_memory_enabled: bool) -> &'static str {
 pub(super) const DAEMON_HELP: &str = "\nDaemon registrations (offline; no remote daemon required):\n  daemons list\n  daemons add-local ID LABEL /absolute/daemon.sock\n  daemons edit-local ID LABEL /absolute/daemon.sock\n  daemons add-remote ID LABEL HOST PORT [SPKI_SHA256]\n  daemons edit-remote ID LABEL HOST PORT [SPKI_SHA256]\n  daemons remove ID\n  daemons check ID        Verify local daemon identity, then disconnect\n  --daemon ID             Open a previously verified local registration\n\nRemote profiles are saved as unavailable until remote transport is ready. Local registrations are attach-only. Removal never stops a daemon or deletes its data.";
 
 pub(super) fn registered_profile(
-    id: &crate::daemon_profiles::ProfileId,
+    id: &crate::daemon::ProfileId,
 ) -> Result<octarium_daemon_manager::LocalProfile, String> {
-    crate::daemon_profiles::ProfileStore::new(crate::preferences::client_directory())
+    crate::daemon::ProfileStore::new(crate::preferences::client_directory())
         .and_then(|store| store.local_profile(id))
         .map_err(|e| e.to_string())
 }
@@ -65,8 +65,7 @@ pub(super) fn parse(
                 .ok_or("--daemon requires a profile ID")?
                 .into_string()
                 .map_err(|_| "profile ID must be UTF-8")?;
-            registered =
-                Some(crate::daemon_profiles::ProfileId::parse(value).map_err(|e| e.to_string())?);
+            registered = Some(crate::daemon::ProfileId::parse(value).map_err(|e| e.to_string())?);
         } else if argument == "--socket" {
             if socket.is_some() {
                 return Err("Duplicate argument: --socket".into());

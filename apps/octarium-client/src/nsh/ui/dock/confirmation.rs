@@ -11,12 +11,10 @@ use octarium_i18n::{
 use octarium_ui_terminal::view::TerminalClosePhase;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};
 
-use crate::nsh::{
-    ui::dock::{
-        closing::{CloseCapture, ClosePhase},
-        pane::{Pane, PaneItem},
-    },
-    window::ViewState,
+use crate::nsh::window::{
+    ViewState,
+    closing::queue::{CloseCapture, ClosePhase},
+    pane::{item::PaneItem, projection::Pane},
 };
 
 fn close_action(capture: &CloseCapture) -> MessageId {
@@ -51,7 +49,18 @@ mod tests;
 pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> impl IntoElement {
     let queue = state.closes;
     let projection = state.terminal_projection;
+    let naming = state.naming;
+    let files = state.file_naming;
+    let naming_visible = computed(move || {
+        naming.with(|n| n.as_ref().is_some_and(|n| n.visible.get()))
+            || files.with(|f| f.as_ref().is_some_and(|f| f.visible.get()))
+    });
     let top = computed(move || {
+        // A foreground form keeps focus until it is dismissed. Deferral does not
+        // cancel a close or discard its original receipt/decision custody.
+        if naming_visible.get() {
+            return None;
+        }
         queue
             .with(|q| {
                 q.requests
@@ -74,7 +83,7 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
             octarium_ui_theme::occlusion::modal();
             let decision = decision.get_untracked();
             let guard = state.clone();
-            let blocked = computed(move || guard.navigation_blocked());
+            let blocked = computed(move || naming_visible.get() || guard.navigation_blocked());
             let request = computed(move || {
                 queue.with(|q| match decision {
                     Decision::Close(id) => q.requests.iter().find(|r| r.id == id).cloned(),

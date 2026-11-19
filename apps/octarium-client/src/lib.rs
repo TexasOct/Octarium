@@ -12,7 +12,7 @@
 //!   peer cannot widen its own bound after the handshake.
 //! - Protocol values stay wire values: `octarium-api` types are mapped before they reach this crate
 //!   and after they leave it.
-pub mod daemon_profiles;
+pub mod daemon;
 mod ipc;
 mod logging;
 #[cfg(feature = "nsh")]
@@ -20,6 +20,8 @@ mod preferences;
 
 #[cfg(feature = "nsh")]
 pub mod nsh;
+#[cfg(all(feature = "nsh", target_os = "macos"))]
+mod runtime;
 #[cfg(all(feature = "nsh", target_os = "macos"))]
 pub use nsh::App;
 

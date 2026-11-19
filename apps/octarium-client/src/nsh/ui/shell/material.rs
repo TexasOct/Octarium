@@ -1,5 +1,4 @@
-//! One native BehindWindow material under the entire shell. Content cards and
-//! controls keep their opaque fills; only this background receives the tint.
+//! One native BehindWindow material, with separate shell and workspace tint coverage.
 //! Full screen, unknown window state and Reduce Transparency use a solid shell.
 
 use std::time::Duration;
@@ -62,8 +61,22 @@ fn surface(enabled: Memo<bool>, preferences: Memo<MaterialPreferences>) -> View 
     })
 }
 
-/// The window's background layer, also covering full-screen safe-area margins.
-pub(crate) fn mount(preferences: Memo<MaterialPreferences>) -> impl IntoElement {
+fn workspace_opacity(
+    enabled: Memo<bool>,
+    preferences: Memo<MaterialPreferences>,
+    dark: Memo<bool>,
+) -> Memo<f32> {
+    computed(move || {
+        if enabled.get() {
+            tokens::workspace_tint(preferences.get().intensity, dark.get())
+        } else {
+            1.0
+        }
+    })
+}
+
+/// Install one window backdrop and share its effective mode with the reading plane.
+pub(crate) fn mount(preferences: Memo<MaterialPreferences>, dark: Memo<bool>) -> (View, Memo<f32>) {
     // Fail closed until AppKit has supplied its accessibility setting. NSH's
     // environment exposes Reduce Motion, but not Reduce Transparency yet.
     let reduce_transparency = signal(true);
@@ -86,9 +99,10 @@ pub(crate) fn mount(preferences: Memo<MaterialPreferences>) -> impl IntoElement 
             timer(Duration::from_millis(500)).await;
         }
     });
-    surface(
-        install(reduce_transparency.read_only(), preferences),
-        preferences,
+    let enabled = install(reduce_transparency.read_only(), preferences);
+    (
+        surface(enabled, preferences),
+        workspace_opacity(enabled, preferences, dark),
     )
 }
 

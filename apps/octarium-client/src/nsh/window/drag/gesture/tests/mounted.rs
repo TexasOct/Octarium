@@ -1,12 +1,15 @@
 //! Public Core responder negotiation; native AppKit hit-testing is a separate gate.
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+};
 
 use nsh_core::{
     ApproxTextEngine, Command, Core, EventKind, EventPayload, MountItem, NodeId, PointerType,
     ROOT_ID, TouchEvent, TouchPhase, TouchPoint, element::Root,
 };
 
-use crate::nsh::{ui::dock::pane::Pane, window::drag::gesture::*};
+use crate::nsh::window::{drag::gesture::*, pane::projection::Pane};
 
 type EngineAction = Box<dyn FnOnce(ViewState)>;
 
@@ -27,6 +30,8 @@ fn GestureFixture() -> impl IntoElement {
     let gap = computed(|| 6.0);
     let action_state = state.clone();
     let grip_state = state.clone();
+    let has_second = state.model;
+    let second = state.clone();
     view()
         .w(px(1800.0))
         .h(px(1400.0))
@@ -66,6 +71,23 @@ fn GestureFixture() -> impl IntoElement {
                         .h(px(38.0))
                         .accessibility_label("sibling close"),
                 )
+                .child(when(
+                    move || has_second.with(|m| m.sessions.len() > 1),
+                    move || {
+                        let item = PaneItem::Session(
+                            second.model.with_untracked(|m| m.sessions[1].key.clone()),
+                        );
+                        let span = element_ref();
+                        second.dock_drag.register_tab(LeafId(0), item, span);
+                        view()
+                            .absolute()
+                            .left(px(240.0))
+                            .top(px(0.0))
+                            .w(px(160.0))
+                            .h(px(dimension::PANE_HEADER))
+                            .element_ref(&span)
+                    },
+                ))
                 .child(crate::nsh::window::drag::gesture::overlay(
                     state,
                     root,
@@ -160,12 +182,26 @@ impl Mounted {
         }
     }
     fn engine(&mut self, action: impl FnOnce(ViewState) + 'static) {
-        ACTION.with(|a| *a.borrow_mut() = Some(Box::new(action)));
+        // Core catches listener panics; propagate assertions to the Rust test.
+        let result = Rc::new(RefCell::new(None));
+        let output = result.clone();
+        ACTION.with(|a| {
+            *a.borrow_mut() = Some(Box::new(move |state| {
+                *output.borrow_mut() = Some(catch_unwind(AssertUnwindSafe(|| action(state))));
+            }));
+        });
         let id = self.labels["engine action"];
         assert!(
             self.core
                 .component_event(id, EventKind::Press, &EventPayload::None)
         );
+        if let Err(panic) = result
+            .borrow_mut()
+            .take()
+            .expect("engine action not invoked")
+        {
+            resume_unwind(panic);
+        }
     }
     fn touch(&mut self, label: &str, phase: TouchPhase, page: (f32, f32)) {
         let target = self.labels[label];
@@ -209,8 +245,9 @@ fn native_move_claim_keeps_latest_page_position_until_async_measurement_and_rele
         "sub-threshold movement must not claim"
     );
     mounted.touch("drag tab", TouchPhase::Move, (160.0, 100.0));
-    // Do not commit: the production root measurement remains pending.
-    mounted.touch("drag tab", TouchPhase::Move, (1699.0, 680.0));
+    // Do not commit: the production root measurement remains pending. Only
+    // the release lands at the split edge; the last move was in the centre.
+    mounted.touch("drag tab", TouchPhase::Move, (900.0, 680.0));
     mounted.touch("drag tab", TouchPhase::End, (1699.0, 680.0));
     let claims = mounted.commit();
     assert!(claims.iter().any(|(_, block)| *block));
@@ -222,7 +259,7 @@ fn native_move_claim_keeps_latest_page_position_until_async_measurement_and_rele
         assert!(
             matches!(&destination[0], PaneItem::Session(key) if key.session.to_string() == "a")
         );
-        assert!(!state.dock_drag.active.get());
+        assert!(!state.dock_drag.gesture.active().get());
     });
 }
 
@@ -235,7 +272,68 @@ fn cancelled_pending_measurement_cannot_later_create_a_pane() {
     mounted.settle();
     mounted.engine(|state| {
         assert_eq!(state.topology.get().leaves(), vec![LeafId(0)]);
-        assert!(!state.dock_drag.active.get());
-        assert!(state.dock_drag.preview.get().is_none());
+        assert!(!state.dock_drag.gesture.active().get());
+        assert!(state.dock_drag.gesture.preview().get().is_none());
+    });
+}
+
+#[test]
+fn sibling_close_has_no_drag_responder() {
+    let mut mounted = Mounted::new();
+    mounted.touch("sibling close", TouchPhase::Start, (120.0, 175.0));
+    mounted.touch("sibling close", TouchPhase::Move, (1699.0, 680.0));
+    assert!(mounted.commit().is_empty());
+    mounted.touch("sibling close", TouchPhase::End, (1699.0, 680.0));
+    mounted.settle();
+    mounted.engine(|state| {
+        assert_eq!(state.topology.get().leaves(), vec![LeafId(0)]);
+        assert!(!state.dock_drag.gesture.active().get());
+    });
+}
+
+#[test]
+fn composition_cancels_pending_release_even_if_it_ends_before_measurement() {
+    let mut mounted = Mounted::new();
+    mounted.touch("drag tab", TouchPhase::Start, (150.0, 95.0));
+    mounted.touch("drag tab", TouchPhase::Move, (1699.0, 680.0));
+    mounted.touch("drag tab", TouchPhase::End, (1699.0, 680.0));
+    mounted.engine(|state| state.file_composing.set(true));
+    mounted.engine(|state| state.file_composing.set(false));
+    mounted.settle();
+    mounted.engine(|state| {
+        assert_eq!(state.topology.get().leaves(), vec![LeafId(0)]);
+        assert!(!state.dock_drag.gesture.active().get());
+        assert!(state.dock_drag.gesture.preview().get().is_none());
+    });
+}
+
+#[test]
+fn measured_header_marker_and_commit_use_the_same_drop_slot() {
+    let mut mounted = Mounted::new();
+    mounted.touch("drag tab", TouchPhase::Start, (150.0, 95.0));
+    // B spans page x=340..500. Drop on its right half.
+    mounted.touch("drag tab", TouchPhase::Move, (470.0, 95.0));
+    mounted.settle();
+    mounted.engine(|state| {
+        let preview = state
+            .dock_drag
+            .gesture
+            .preview()
+            .get()
+            .expect("header preview");
+        assert_eq!(preview.target, LeafId(0));
+        assert_eq!(preview.edge, None);
+        assert_eq!(preview.index, Some(2));
+        assert_eq!(preview.rect.x, 400.0);
+    });
+    mounted.touch("drag tab", TouchPhase::End, (470.0, 95.0));
+    mounted.settle();
+    mounted.engine(|state| {
+        assert_eq!(state.topology.get().leaves(), vec![LeafId(0)]);
+        let expected = state
+            .model
+            .with(|m| [1, 0].map(|i| PaneItem::Session(m.sessions[i].key.clone())));
+        assert_eq!(Pane::new(&state).items().get(), expected);
+        assert!(state.dock_drag.gesture.preview().get().is_none());
     });
 }

@@ -425,15 +425,37 @@ pub(in crate::persistence) fn write_atomic(destination: &Path, bytes: &[u8]) -> 
     write_atomic_with_names(destination, bytes, || temporary_path(destination))
 }
 
+pub(in crate::persistence) fn write_atomic_private(destination: &Path, bytes: &[u8]) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    write_atomic_with_options(destination, bytes, || temporary_path(destination), options)
+}
+
 pub(in crate::persistence) fn write_atomic_with_names(
     destination: &Path,
     bytes: &[u8],
+    next_name: impl FnMut() -> PathBuf,
+) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    write_atomic_with_options(destination, bytes, next_name, options)
+}
+
+fn write_atomic_with_options(
+    destination: &Path,
+    bytes: &[u8],
     mut next_name: impl FnMut() -> PathBuf,
+    options: OpenOptions,
 ) -> Result<()> {
     let (temporary, mut file) = (0..32)
         .find_map(|_| {
             let path = next_name();
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
+            match options.open(&path) {
                 Ok(file) => Some(Ok((path, file))),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
                 Err(error) => Some(Err(error)),

@@ -1,6 +1,8 @@
 //! Retained, Backend-scoped workspace navigation over the shared disclosure owner.
 mod binding;
 mod model;
+mod presentation;
+mod summary;
 #[cfg(test)]
 mod tests;
 
@@ -16,15 +18,13 @@ use octarium_ui_theme::style::{
 use crate::nsh::{
     ui::shell::{
         layout::Layout,
-        sidebar::binding::{Binding, Row, Target},
+        sidebar::binding::{Binding, Mode, Row, Target},
     },
     window::ViewState,
 };
 
-/// The workspace sidebar (Modern C04–C06): heading, project groups with their
-/// workspaces, and a footer with the connection status, Reconnect and
-/// Settings. Visibility and width remain style changes to this one mounted
-/// tree.
+/// Retained workspace sidebar: a project tree or activity-grouped list,
+/// plus connection and settings controls.
 pub(crate) fn navigation(
     state: ViewState,
     layout: Layout,
@@ -34,18 +34,20 @@ pub(crate) fn navigation(
     let model = state.model;
     let footer = footer(state.clone(), settings_open, copy);
     let handle = layout.drawer_handle(
-        crate::nsh::ui::shell::layout::Drawer::Navigation,
+        octarium_ui_surface::drawer::resize::DrawerSide::Left,
         state.clone(),
         copy,
     );
     let binding = Rc::new(RefCell::new(Binding::default()));
     let disclosure_revision = signal(0_u64);
+    let mode = signal(Mode::Projects);
     let projection = binding.clone();
     let rows = computed(move || {
         disclosure_revision.get();
-        model.with(|model| projection.borrow_mut().rows(model))
+        model.with(|model| projection.borrow_mut().rows(model, mode.get()))
     });
     let empty = computed(move || rows.get().is_empty());
+    let has_projects = computed(move || model.with(|model| !model.projects.is_empty()));
     let connected = computed(move || model.with(|model| model.connected));
     // "No projects" is a fact only once this connection's registry arrived.
     let registry_read = computed(move || {
@@ -55,13 +57,17 @@ pub(crate) fn navigation(
     let composing = state.composition_blocked();
     let adding_blocked = computed(move || add_unavailable || !connected.get() || composing.get());
     let (heading_add, empty_add) = (state.clone(), state.clone());
+    let open_draft = state.clone();
+    let draft_layout = layout.clone();
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
     let compact = layout.compact;
     let width = layout.navigation_width;
     let visible = layout.navigation_visible;
     let overlay_open = layout.navigation_overlay_open;
     view()
-        .element_ref(&octarium_ui_theme::occlusion::region(move || compact.get() && visible.get()))
+        .element_ref(&octarium_ui_theme::occlusion::region(move || {
+            compact.get() && visible.get()
+        }))
         .relative()
         .flex_col()
         .flex_none()
@@ -87,6 +93,7 @@ pub(crate) fn navigation(
             view()
                 .flex_row()
                 .items_center()
+                .gap(px(4.0))
                 .h(px(dimension::PANE_HEADER))
                 .flex_shrink_0()
                 .pl(px(dimension::SIDEBAR_HEADING_INSET_LEFT))
@@ -94,18 +101,42 @@ pub(crate) fn navigation(
                 .child(view().flex_1().min_w(px(0.0)).child(dynamic(move || {
                     style::sidebar_heading_text(tr(MessageId::NavigatorWorkspaces))
                 })))
+                .child(presentation::view_switcher(mode, copy))
                 .child(
-                    style::icon_action("plus")
-                        .accessibility_label(move || {
-                            Some(tr(MessageId::NavigatorAddProjectFolder).into())
-                        })
-                        .disabled(move || adding_blocked.get())
+                    view()
+                        .tooltip(presentation::hint(move || {
+                            tr(MessageId::NavigatorAddProjectFolder)
+                        }))
+                        .child(
+                            style::icon_action("folder-plus")
+                                .accessibility_label(move || {
+                                    Some(tr(MessageId::NavigatorAddProjectFolder).into())
+                                })
+                                .disabled(move || adding_blocked.get())
+                                .on_press(move || {
+                                    heading_add.add_project(
+                                        tr(MessageId::NavigatorAddProjectFolder),
+                                        tr(MessageId::NavigatorAddProject),
+                                    )
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            view()
+                .px(px(dimension::SIDEBAR_HEADING_INSET_RIGHT))
+                .pb(px(dimension::SIDEBAR_ROW_INSET_Y))
+                .child(
+                    style::label_action("plus")
+                        .w_full()
+                        .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
+                        .disabled(move || composing.get())
                         .on_press(move || {
-                            heading_add.add_project(
-                                tr(MessageId::NavigatorAddProjectFolder),
-                                tr(MessageId::NavigatorAddProject),
-                            )
-                        }),
+                            if open_draft.open_draft() {
+                                draft_layout.open_session(&open_draft);
+                            }
+                        })
+                        .child(text(move || tr(MessageId::WorkspaceDraftOpen))),
                 ),
         )
         .child(when(
@@ -116,6 +147,10 @@ pub(crate) fn navigation(
                     if connected.get() && !registry_read.get() {
                         // Still loading: keep the footer at the bottom.
                         view().flex_1().into_element()
+                    } else if connected.get() && has_projects.get() {
+                        // An empty activity list is not an empty project registry.
+                        style::empty_state("list", &tr(MessageId::NavigatorNoWorkspaces), "")
+                            .into_element()
                     } else if connected.get() {
                         let add = add.clone();
                         style::empty_state(
@@ -172,6 +207,104 @@ pub(crate) fn navigation(
                         let guarded = state.clone();
                         let workspace_layout = layout.clone();
                         let binding = binding.clone();
+                        let trigger = element_ref();
+                        let row_button = button()
+                            .element_ref(&trigger)
+                            .w_full()
+                            .min_w(px(0.0))
+                            .min_h(px(dimension::WORKSPACE_ROW_MIN))
+                            .flex_col()
+                            .items_start()
+                            .gap(px(3.0))
+                            .py(px(dimension::SIDEBAR_ROW_INSET_Y))
+                            .pr(px(dimension::SIDEBAR_ROW_INSET_X))
+                            .pl(move || {
+                                px(if !project && mode.get() == Mode::Projects {
+                                    dimension::WORKSPACE_INDENT
+                                } else {
+                                    dimension::SIDEBAR_ROW_INSET_X
+                                })
+                            })
+                            .rounded(px(shape::CONTROL))
+                            .modern_type(if project {
+                                typography::PROJECT
+                            } else {
+                                typography::WORKSPACE
+                            })
+                            .text_color(style::color(ColorRole::Muted))
+                            // A reserved inset bar, so selection never shifts the row.
+                            .border_l(px(dimension::SELECTED_MARK))
+                            .border_color(AdaptiveColor::TRANSPARENT)
+                            .hover(|s| {
+                                s.bg(style::color(ColorRole::Hover))
+                                    .text_color(style::color(ColorRole::Text))
+                            })
+                            .active(|s| s.bg(style::color(ColorRole::Raised)))
+                            .focus(|s| {
+                                s.outline(px(dimension::BORDER))
+                                    .outline_color(style::color(ColorRole::Focus))
+                                    .outline_offset(px(0.0))
+                            })
+                            // Admission remains guarded without dimming navigation facts.
+                            .disabled_style(|s| s.opacity(1.0))
+                            .selected(move || row.get().selected)
+                            .selected_style(|s| {
+                                s.bg(style::color(ColorRole::Hover))
+                                    .text_color(style::color(ColorRole::Text))
+                                    .font_weight(weight::EMPHASIS)
+                                    .border_color(style::color(ColorRole::Accent))
+                            })
+                            .accessibility_label(move || Some(label(&row.get(), copy).into()))
+                            .disabled(move || {
+                                row.get().diagnostic.is_some()
+                                    || !model.with(|model| model.connected)
+                                    || guarded.navigation_blocked()
+                            })
+                            .on_press(move || {
+                                // Rehydrate from CURRENT facts before interpreting a queued
+                                // callback, including service epoch and exact parent/key.
+                                if select.navigation_blocked() {
+                                    return;
+                                }
+                                let eligible = model.with(|model| {
+                                    model.connected
+                                        && model.registry_service == captured.service
+                                        && model.request == captured.request
+                                        && model.registry_request == Some(captured.request)
+                                        && binding
+                                            .borrow_mut()
+                                            .rows(model, mode.get_untracked())
+                                            .iter()
+                                            .any(|current| {
+                                                current.target == captured.target
+                                                    && current.occurrence == captured.occurrence
+                                                    && current.diagnostic.is_none()
+                                            })
+                                });
+                                if !eligible {
+                                    return;
+                                }
+                                match &captured.target {
+                                    Target::Project(id) => {
+                                        binding.borrow_mut().toggle(id);
+                                        disclosure_revision.update(|revision| *revision += 1);
+                                    }
+                                    Target::Workspace(_, key) => {
+                                        select.select_workspace(key.clone());
+                                        workspace_layout.open_session(&select);
+                                        overlay_open.set(false);
+                                    }
+                                }
+                            })
+                            .child(presentation::row_content(row, project, copy))
+                            .child(when(
+                                move || row.get().diagnostic.is_some(),
+                                move || {
+                                    text(move || row.get().diagnostic.unwrap_or_default())
+                                        .modern_secondary()
+                                },
+                            ));
+                        let row_button = rename_menu(state.clone(), row, trigger, row_button, copy);
                         view()
                             .flex_col()
                             .w_full()
@@ -179,170 +312,83 @@ pub(crate) fn navigation(
                                 expanded: project.then(|| row.get().expanded),
                                 ..AccessibilityState::default()
                             })
-                            .child(
-                                button()
-                                    .w_full()
-                                    .min_w(px(0.0))
-                                    .min_h(px(dimension::WORKSPACE_ROW_MIN))
-                                    .py(px(dimension::SIDEBAR_ROW_INSET_Y))
-                                    .pr(px(dimension::SIDEBAR_ROW_INSET_X))
-                                    .pl(px(if project {
-                                        dimension::SIDEBAR_ROW_INSET_X
-                                    } else {
-                                        dimension::WORKSPACE_INDENT
-                                    }))
-                                    .rounded(px(shape::CONTROL))
-                                    .modern_type(if project {
-                                        typography::PROJECT
-                                    } else {
-                                        typography::WORKSPACE
-                                    })
-                                    .text_color(style::color(ColorRole::Muted))
-                                    // A reserved inset bar, so selection never shifts the row.
-                                    .border_l(px(dimension::SELECTED_MARK))
-                                    .border_color(AdaptiveColor::TRANSPARENT)
-                                    .hover(|s| {
-                                        s.bg(style::color(ColorRole::Hover))
-                                            .text_color(style::color(ColorRole::Text))
-                                    })
-                                    .active(|s| s.bg(style::color(ColorRole::Raised)))
-                                    .focus(|s| {
-                                        s.outline(px(dimension::BORDER))
-                                            .outline_color(style::color(ColorRole::Focus))
-                                            .outline_offset(px(0.0))
-                                    })
-                                    // Admission remains guarded without dimming navigation facts.
-                                    .disabled_style(|s| s.opacity(1.0))
-                                    .selected(move || row.get().selected)
-                                    .selected_style(|s| {
-                                        s.bg(style::color(ColorRole::Hover))
-                                            .text_color(style::color(ColorRole::Text))
-                                            .font_weight(weight::EMPHASIS)
-                                            .border_color(style::color(ColorRole::Accent))
-                                    })
-                                    .accessibility_label(move || {
-                                        Some(label(&row.get(), copy).into())
-                                    })
-                                    .disabled(move || {
-                                        row.get().diagnostic.is_some()
-                                            || !model.with(|model| model.connected)
-                                            || guarded.navigation_blocked()
-                                    })
-                                    .on_press(move || {
-                                        // Rehydrate from CURRENT facts before interpreting a queued
-                                        // callback, including service epoch and exact parent/key.
-                                        if select.navigation_blocked() {
-                                            return;
-                                        }
-                                        let eligible = model.with(|model| {
-                                            model.connected
-                                                && model.registry_service == captured.service
-                                                && model.request == captured.request
-                                                && model.registry_request == Some(captured.request)
-                                                && binding.borrow_mut().rows(model).iter().any(
-                                                    |current| {
-                                                        current.target == captured.target
-                                                            && current.occurrence
-                                                                == captured.occurrence
-                                                            && current.diagnostic.is_none()
-                                                    },
-                                                )
-                                        });
-                                        if !eligible {
-                                            return;
-                                        }
-                                        match &captured.target {
-                                            Target::Project(id) => {
-                                                binding.borrow_mut().toggle(id);
-                                                disclosure_revision
-                                                    .update(|revision| *revision += 1);
-                                            }
-                                            Target::Workspace(_, key) => {
-                                                select.select_workspace(key.clone());
-                                                workspace_layout.open_session(&select);
-                                                overlay_open.set(false);
-                                            }
-                                        }
-                                    })
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .w_full()
-                                            .gap(px(dimension::SIDEBAR_ROW_GAP))
-                                            .child(if project {
-                                                dynamic(move || {
-                                                    style::icon(if row.get().expanded {
-                                                        "folder-open"
-                                                    } else {
-                                                        "folder"
-                                                    })
-                                                })
-                                                .into_element()
-                                            } else {
-                                                style::icon("git-branch").into_element()
-                                            })
-                                            .child(
-                                                text(move || row.get().title)
-                                                    .flex_1()
-                                                    .min_w(px(0.0)),
-                                            )
-                                            .child(when(
-                                                move || {
-                                                    row.with(|row| {
-                                                        let Target::Workspace(_, key) = &row.target
-                                                        else {
-                                                            return false;
-                                                        };
-                                                        model.with(|model| {
-                                                            model.connected
-                                                                && model.selected.as_ref()
-                                                                    == Some(key)
-                                                                && model.sessions.iter().any(
-                                                                    |session| {
-                                                                        &session.key.workspace
-                                                                            == key
-                                                                            && session.state
-                                                                                == octarium_domain::RuntimeState::Running
-                                                                    },
-                                                                )
-                                                        })
-                                                    })
-                                                },
-                                                move || {
-                                                    style::status_dot(style::StatusDot::Running)
-                                                        .label(move || -> SharedString {
-                                                            tr(MessageId::SessionRuntimeRunning)
-                                                                .into()
-                                                        })
-                                                },
-                                            ))
-                                            .child(when(
-                                                move || project,
-                                                move || {
-                                                    dynamic(move || {
-                                                        style::icon(if row.get().expanded {
-                                                            "chevron-down"
-                                                        } else {
-                                                            "chevron-right"
-                                                        })
-                                                    })
-                                                },
-                                            )),
-                                    )
-                                    .child(when(
-                                        move || row.get().diagnostic.is_some(),
-                                        move || {
-                                            text(move || row.get().diagnostic.unwrap_or_default())
-                                                .modern_secondary()
-                                        },
-                                    )),
-                            )
+                            .child(when(
+                                move || row.with(|row| row.section_start),
+                                move || presentation::section_heading(row, copy),
+                            ))
+                            .child(row_button)
                     },
                 )),
         )
         .child(footer)
         .child(handle)
+}
+
+// Context-menu handlers retain this exact row identity; opening never selects it.
+fn rename_menu(
+    state: ViewState,
+    row: ReadSignal<Row>,
+    trigger: ElementRef,
+    button: impl IntoElement,
+    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    let guarded = state.clone();
+    nsh_base::context_menu()
+        .disabled(move || !row_can_rename(&guarded, &row.get()))
+        .popup_style(|s| s.modern_overlay_card())
+        .trigger(button)
+        .child(when(|| true, octarium_ui_theme::occlusion::modal))
+        .child(dynamic(move || {
+            let guarded = state.clone();
+            let select = state.clone();
+            octarium_ui_surface::menu::action(
+                "pencil",
+                copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorRenameOpen, &[])),
+            )
+            .disabled(move || !row_can_rename(&guarded, &row.get()))
+            .on_select(move || {
+                let captured = row.get_untracked();
+                if !row_can_rename(&select, &captured) {
+                    return;
+                }
+                match captured.target {
+                    Target::Project(project) => {
+                        if let Some(capture) = select.project_rename_capture(
+                            captured.request,
+                            captured.service,
+                            &project,
+                            &captured.title,
+                        ) {
+                            select.rename_project(capture, trigger);
+                        }
+                    }
+                    Target::Workspace(_, key) => {
+                        select.rename_workspace(captured.request, captured.service, key, trigger)
+                    }
+                }
+            })
+        }))
+}
+
+fn row_can_rename(state: &ViewState, row: &Row) -> bool {
+    if row.diagnostic.is_some() || row.occurrence != 0 {
+        return false;
+    }
+    if let Target::Project(project) = &row.target {
+        return state
+            .project_rename_capture(row.request, row.service.clone(), project, &row.title)
+            .is_some();
+    }
+    let Target::Workspace(project, key) = &row.target else {
+        return false;
+    };
+    state.can_rename_workspace(row.request, &row.service, key)
+        && state.model.with(|model| {
+            model
+                .workspaces
+                .iter()
+                .any(|current| &current.key == key && &current.project_id == project)
+        })
 }
 
 /// The sidebar footer keeps non-healthy connection facts and explicit
@@ -357,10 +403,17 @@ fn footer(
     let composing = state.composition_blocked();
     let reconnect_unavailable = state.connection.is_none();
     let reconnect = state;
+    let hostname = move || {
+        model
+            .with(|m| m.server_hostname.clone())
+            .unwrap_or_else(|| tr(MessageId::CoreUnavailable))
+    };
     view()
         .flex_col()
         .flex_none()
-        .gap(px(dimension::SIDEBAR_FOOTER_GAP))
+        .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+        .border_t(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::InputBorder))
         .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
         .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
         .child(
@@ -370,45 +423,75 @@ fn footer(
                 .min_w(px(0.0))
                 .gap(px(dimension::SIDEBAR_ROW_GAP))
                 .pl(px(dimension::SIDEBAR_ROW_INSET_X))
-                .child(view().flex_1().min_w(px(0.0)).child(when(
-                    move || {
-                        model.with(|m| {
-                            !matches!(
-                                m.status,
-                                crate::nsh::model::Status::Observing
-                                    | crate::nsh::model::Status::OpeningWorkspace
-                            )
-                        })
-                    },
-                    move || {
-                        text(move || {
-                            let status =
-                                model.with(|model| model.status.text(model.sessions.len()));
-                            copy.with(|i18n| i18n.borrow_mut().render(&status))
-                        })
-                        .modern_type(typography::SIDEBAR_FOOTER)
-                        .text_color(style::color(ColorRole::Quiet))
-                        .min_w(px(0.0))
-                    },
-                )))
+                .text_color(style::color(ColorRole::Quiet))
+                .child(style::icon("server"))
                 .child(
-                    style::icon_action("refresh-cw")
-                        .accessibility_label(move || Some(tr(MessageId::ShellReconnect).into()))
-                        .disabled(move || reconnect_unavailable || composing.get())
-                        .on_press(move || reconnect.reconnect()),
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .tooltip(presentation::hint(hostname))
+                        .child(
+                            text(hostname)
+                                .modern_type(typography::SIDEBAR_FOOTER)
+                                .truncate(),
+                        ),
+                )
+                .child(
+                    view()
+                        .tooltip(presentation::hint(move || tr(MessageId::ShellReconnect)))
+                        .child(
+                            style::icon_action("refresh-cw")
+                                .accessibility_label(move || {
+                                    Some(tr(MessageId::ShellReconnect).into())
+                                })
+                                .disabled(move || reconnect_unavailable || composing.get())
+                                .on_press(move || reconnect.reconnect()),
+                        ),
                 ),
         )
-        .child(
-            style::label_action("settings-2")
-                .w_full()
-                .accessibility_label(move || Some(tr(MessageId::SettingsTitle).into()))
-                .disabled(move || composing.get())
-                .on_press(move || {
-                    if !composing.get() {
-                        settings_open.set(true);
-                    }
+        .child(when(
+            move || {
+                model.with(|m| {
+                    !matches!(
+                        m.status,
+                        crate::nsh::window::model::Status::Observing
+                            | crate::nsh::window::model::Status::OpeningWorkspace
+                    )
                 })
-                .child(text(move || tr(MessageId::SettingsTitle))),
+            },
+            move || {
+                view().px(px(dimension::SIDEBAR_ROW_INSET_X)).child(
+                    text(move || {
+                        let status = model.with(|model| model.status.text(model.sessions.len()));
+                        copy.with(|i18n| i18n.borrow_mut().render(&status))
+                    })
+                    .modern_type(typography::SIDEBAR_FOOTER)
+                    .text_color(style::color(ColorRole::Quiet)),
+                )
+            },
+        ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(dimension::SIDEBAR_ROW_GAP))
+                .child(
+                    view()
+                        .tooltip(presentation::hint(move || tr(MessageId::SettingsTitle)))
+                        .child(
+                            style::icon_action("settings-2")
+                                .bg(style::color(ColorRole::Inset))
+                                .accessibility_label(move || {
+                                    Some(tr(MessageId::SettingsTitle).into())
+                                })
+                                .disabled(move || composing.get())
+                                .on_press(move || {
+                                    if !composing.get() {
+                                        settings_open.set(true);
+                                    }
+                                }),
+                        ),
+                ),
         )
 }
 

@@ -14,7 +14,7 @@ fn run(test: impl FnOnce(ViewState, octarium_api::SessionKey, octarium_api::Sess
 }
 
 #[test]
-fn explicit_terminal_focus_waits_for_registration_then_runs_once() {
+fn explicit_terminal_focus_waits_for_registration_and_consumes_only_on_ack() {
     run(|state, _, selected| {
         let workspace = selected.workspace;
         let item = PaneItem::Terminal(42);
@@ -43,13 +43,18 @@ fn explicit_terminal_focus_waits_for_registration_then_runs_once() {
             FocusTarget::Terminal,
             Rc::new(move || {
                 count.set(count.get() + 1);
-                observed.observe_content_focus(&w, &i, FocusTarget::Terminal);
+                if count.get() == 2 {
+                    observed.observe_content_focus(&w, &i, FocusTarget::Terminal);
+                }
             }),
         );
         state.try_terminal_focus(42, true);
+        assert!(state.terminal_focus_request.get_untracked().is_some());
+        assert_eq!(calls.get(), 1, "dispatch is not acknowledgement");
+        state.try_terminal_focus(42, true);
         assert!(state.terminal_focus_request.get_untracked().is_none());
         state.try_terminal_focus(42, true);
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.get(), 2);
         state.request_terminal_focus(42);
         state.terminal_focus_blocked.set(true);
         state.try_terminal_focus(42, true);
@@ -67,11 +72,11 @@ fn explicit_terminal_focus_waits_for_registration_then_runs_once() {
         state.model.update(|m| m.request += 1);
         state.try_terminal_focus(42, true);
         assert!(state.terminal_focus_request.get_untracked().is_none());
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.get(), 2);
         state.request_terminal_focus(42);
         state.try_terminal_focus(42, false);
         assert!(state.terminal_focus_request.get_untracked().is_none());
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.get(), 2);
     });
 }
 

@@ -11,15 +11,19 @@
     dead_code,
     reason = "view-state helpers consumed once the composer is wired"
 )]
-mod closing;
+pub(crate) mod closing;
 pub(crate) mod drag;
-mod files;
+pub(crate) mod files;
 pub(crate) mod focus;
 mod lifecycle;
-mod pane;
+pub(in crate::nsh) mod model;
+pub(crate) mod pane;
 mod persistence;
+pub(crate) mod provisioning;
+pub(crate) mod rename;
+mod selection;
 pub(crate) mod session;
-mod tab_activity;
+pub(super) mod tab_activity;
 mod workspace;
 use session::{agent, hosts as session_hosts, reconcile_selection};
 
@@ -28,37 +32,52 @@ mod tests;
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
+use model::{Model, Status};
 use nsh_core::{
     element::reactive::{Owner, create_root},
     prelude::*,
 };
 use octarium_api::SessionKey;
+/// Focus target persisted with the window layout. UI emits this value; only
+/// window/persistence writes it into the layout document.
+pub(crate) use octarium_store::workspaces::layout::FocusTarget;
 use octarium_ui_sessions::composer::{port::SessionPort, state::ComposerSequencer};
 #[cfg(test)]
 use octarium_ui_sessions::controller::AgentIntent;
+use octarium_ui_surface::dock::tiling::{Axis, LeafId, Tiling};
+use selection::{SelectionPublication, WorkspaceSelection};
 
-use crate::nsh::{
-    model::{Model, Status, WorkspaceRow},
-    runtime::Connection,
-    selection::{SelectionPublication, WorkspaceSelection},
-    ui::dock::{
-        closing::CloseQueue,
-        placement::Placements,
-        tree::{Axis, LeafId, Tiling},
-    },
-};
+use self::{closing::queue::CloseQueue, pane::placement::Placements};
+use crate::runtime::{Connection, snapshot::WorkspaceRow};
+
+/// Window-owned feedback sink; the UI host supplies the concrete toast.
+pub(crate) type LinkFeedback =
+    Rc<dyn Fn(octarium_i18n::message::UiText, octarium_ui_theme::design::FeedbackLevel)>;
 
 type ShellCopy = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
 type ReadingRenderer = Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>;
 type LayoutCheckpoint = Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>;
+pub(in crate::nsh) use workspace::DockSelectionStamp;
+
+/// Explicit shell destination. Backend model selection never changes this.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Page {
+    #[default]
+    Workspace,
+    LocalDraft,
+}
 
 #[derive(Clone)]
 pub(crate) struct ViewState {
     pub(crate) model: Signal<Model>,
     /// Dock navigation observes workspace changes, not transcript publications.
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
-    pub(crate) tab_activity: Signal<crate::nsh::tab_activity::Ledger>,
+    pub(crate) page: Signal<Page>,
+    /// The local draft composer is the only other navigation-blocking owner.
+    pub(crate) draft_composing: Signal<bool>,
+    tab_activity: Signal<tab_activity::Ledger>,
     pub(crate) tab_foreground: Signal<bool>,
+    pub(crate) tab_foreground_revision: Signal<u64>,
     pub(crate) selected: Signal<Option<SessionKey>>,
     /// Presentation pin only; the Pane derives its selected Session from `selected`.
     pub(crate) session_surface: Signal<bool>,
@@ -76,7 +95,7 @@ pub(crate) struct ViewState {
     copy: Rc<Cell<Option<ShellCopy>>>,
     pub(crate) terminal_pins: Signal<Vec<(u64, Signal<bool>)>>,
     pub(crate) terminal_projection:
-        Signal<std::collections::HashMap<u64, crate::nsh::ui::hosts::terminal::Projection>>,
+        Signal<std::collections::HashMap<u64, crate::nsh::window::pane::terminal::Projection>>,
     pub(crate) connection: Option<Rc<Connection>>,
     #[cfg(test)]
     pub(in crate::nsh) fixture_editors: Rc<
@@ -107,9 +126,13 @@ pub(crate) struct ViewState {
     pub(in crate::nsh) closed_tabs: Signal<
         Vec<(
             octarium_api::WorkspaceKey,
-            crate::nsh::ui::dock::pane::PaneItem,
+            crate::nsh::window::pane::item::PaneItem,
         )>,
     >,
+    pub(crate) naming: Signal<Option<rename::Naming>>,
+    naming_fields: rename::Fields,
+    pub(crate) file_naming: Signal<Option<files::create::Naming>>,
+    file_naming_fields: files::create::Fields,
     pub(crate) closes: Signal<CloseQueue>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,
@@ -117,8 +140,7 @@ pub(crate) struct ViewState {
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,
     pub(crate) content_focus: focus::Registry,
     pub(crate) terminal_focus_blocked: Signal<bool>,
-    pub(crate) terminal_focus_request:
-        Signal<Option<(octarium_api::WorkspaceKey, u64, u64, std::time::Instant)>>,
+    pub(crate) terminal_focus_request: Signal<Option<focus::Request>>,
     pub(crate) focused_content: Signal<
         Option<(
             octarium_api::WorkspaceKey,
@@ -126,6 +148,7 @@ pub(crate) struct ViewState {
         )>,
     >,
     layout_checkpoint: LayoutCheckpoint,
+    layout_ready: Signal<Option<workspace::LayoutReady>>,
     leaf_owner: Owner,
     leaf_index: usize,
     routed: bool,

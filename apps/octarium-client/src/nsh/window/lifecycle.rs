@@ -35,6 +35,7 @@ impl ViewState {
     pub(crate) fn navigation_blocked(&self) -> bool {
         self.file_composing.get()
             || self.file_activating.get()
+            || self.draft_composing.get()
             || self.terminal_composing.get()
             || self
                 .hosts
@@ -84,8 +85,11 @@ impl ViewState {
         let state = Self {
             model,
             selected_workspace,
+            page: signal(Page::Workspace),
+            draft_composing: signal(false),
             tab_activity: signal(Default::default()),
             tab_foreground: signal(true),
+            tab_foreground_revision: signal(0),
             selected,
             session_surface,
             file_composing,
@@ -114,6 +118,10 @@ impl ViewState {
             topology: signal(Tiling::default()),
             placements: signal(Placements::default()),
             closed_tabs: signal(Vec::new()),
+            naming: signal_with(None, SignalEquals::Never),
+            naming_fields: rename::Fields::new(),
+            file_naming: signal_with(None, SignalEquals::Never),
+            file_naming_fields: files::create::Fields::new(),
             closes: signal(CloseQueue::default()),
             close_jobs: Default::default(),
             close_decisions: signal(Vec::new()),
@@ -123,6 +131,7 @@ impl ViewState {
             terminal_focus_request: signal(None),
             focused_content: signal(None),
             layout_checkpoint: Default::default(),
+            layout_ready: signal(None),
             leaf_owner,
             leaf_index: 0,
             routed: true,
@@ -172,6 +181,8 @@ impl ViewState {
     pub(in crate::nsh) fn poll_connection(&self) {
         self.poll_drag_activation();
         self.poll_close_jobs();
+        self.poll_name();
+        self.poll_file_name();
         self.reconcile_session_hosts();
         let Some(poller) = &self.connection else {
             return;
@@ -191,7 +202,7 @@ impl ViewState {
             // Publish the rebased worker bytes before releasing overlays.
             // Old observation models may be discarded, but their local
             // edit success proofs travel independently of observation.
-            let mut next = next;
+            let mut next = Model::from(next);
             next.files_composing = self.navigation_blocked();
             next.active_file = active_file(&next, poller);
             self.publish_accepted_model(next);

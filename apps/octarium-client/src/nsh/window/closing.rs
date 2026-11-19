@@ -1,19 +1,23 @@
 //! Window-retained close operations, independent of the mounted pane body.
+pub(crate) mod queue;
+
 use std::{cell::RefCell, rc::Rc};
 
 use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
 use octarium_ui_terminal::controller::TerminalState;
+use queue::CloseCapture;
 
-use crate::nsh::{
-    runtime::{SessionCloseResult, TerminalBinding},
-    ui::dock::{
-        closing::CloseCapture,
-        pane::Pane,
-        placement::{ResourceIdentity, ResourcePlacementId},
+use crate::{
+    nsh::window::{
+        ViewState,
+        pane::{
+            placement::{ResourceIdentity, ResourcePlacementId},
+            projection::Pane,
+        },
     },
-    window::ViewState,
+    runtime::{SessionCloseResult, TerminalBinding},
 };
 
 pub(super) type Jobs = Rc<RefCell<Vec<Job>>>;
@@ -178,7 +182,16 @@ impl ViewState {
                 }
             }
             let Some((workspace, identity)) = job.remaining.pop() else {
-                return !pane.resolve_close(job.id, &job.capture);
+                let resolved = pane.resolve_close(job.id, &job.capture);
+                if resolved
+                    && job.completed.iter().any(|resource| {
+                        matches!(resource.identity, ResourceIdentity::Terminal { .. })
+                    })
+                    && let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref()
+                {
+                    checkpoint();
+                }
+                return !resolved;
             };
             let resource = ResourcePlacementId {
                 workspace: workspace.clone(),

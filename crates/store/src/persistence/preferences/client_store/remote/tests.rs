@@ -12,6 +12,8 @@ use super::{
     *,
 };
 
+mod file_tree;
+
 fn backend() -> BackendId {
     BackendId::parse("detached-test").unwrap()
 }

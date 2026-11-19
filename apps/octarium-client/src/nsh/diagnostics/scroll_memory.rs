@@ -15,7 +15,7 @@ mod windowing;
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     io::{self, Write},
     process::ExitCode,
     rc::Rc,
@@ -30,14 +30,15 @@ use driver::{Action, Driver, Geometry};
 use metrics::{MemorySample, Metrics, Phase};
 use nsh_core::{element::ScrollEvent, prelude::*};
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_message::transcripts::Transcripts;
+use octarium_ui_message::{
+    transcripts::Transcripts,
+    view::transcript::{ReadingState, TranscriptContext, TranscriptProbe, transcript},
+};
+use octarium_ui_sessions::history_feedback::history_feedback;
 use octarium_ui_theme::style;
 use serde_json::json;
 
-use crate::nsh::{
-    launch::ScrollMemoryOptions,
-    ui::conversation::{TranscriptContext, transcript},
-};
+use crate::nsh::launch::ScrollMemoryOptions;
 
 static OPTIONS: OnceLock<ScrollMemoryOptions> = OnceLock::new();
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -180,10 +181,10 @@ impl ProbeState {
 
 /// A no-op outside the diagnostic root, even in feature-enabled product builds.
 #[derive(Clone)]
-pub(crate) struct Probe(Rc<RefCell<ProbeState>>);
+struct Probe(Rc<RefCell<ProbeState>>);
 
 impl Probe {
-    pub(crate) fn observe_scroll(&self, event: &ScrollEvent) {
+    fn observe_scroll(&self, event: &ScrollEvent) {
         let mut state = self.0.borrow_mut();
         let now = state.started.elapsed();
         let geometry = scroll_geometry(event);
@@ -198,7 +199,7 @@ impl Probe {
         state.driver.observe(geometry, now);
     }
 
-    pub(crate) fn observe_content_layout(&self, bounds: &Bounds<Points>) {
+    fn observe_content_layout(&self, bounds: &Bounds<Points>) {
         let mut state = self.0.borrow_mut();
         let size = (bounds.size.height.0, bounds.size.width.0);
         if state.content_layout == Some(size) {
@@ -238,10 +239,7 @@ impl Probe {
     }
 }
 
-pub(crate) fn mount_row_probe() {
-    let Some(probe) = use_context::<Probe>() else {
-        return;
-    };
+fn mount_row_probe(probe: Probe) {
     {
         let mut state = probe.0.borrow_mut();
         state.scopes.live += 1;
@@ -317,7 +315,6 @@ fn ScrollMemory() -> impl IntoElement {
         done: false,
         tearing_down: false,
     })));
-    provide_context(probe.clone());
     // Keep the real source and retained projector alive throughout S1. Mounted
     // reader disposal below is deliberately measured separately from source data.
     cleanup(move || {
@@ -460,22 +457,31 @@ fn ScrollMemory() -> impl IntoElement {
                     ))),
                     SignalEquals::Never,
                 );
+                let reading = ReadingState::new(scroll_ref);
+                // Paused start: layout callbacks must not fight the protocol.
+                reading.set_follow(captured.clone(), false);
+                let scrolling = probe.clone();
+                let layout = probe.clone();
+                let row = probe.clone();
                 transcript(
                     captured.clone(),
                     TranscriptContext {
                         source,
                         rows,
-                        disclosures: signal(HashMap::new()),
-                        // Paused start: layout callbacks must not fight the protocol.
-                        intents: signal(HashMap::from([(captured.clone(), false)])),
-                        at_latest: signal(true),
-                        transcript_ref: scroll_ref,
-                        list_ref: element_ref(),
+                        reading,
                         paging: None,
                         message_navigation: None,
                         inset: computed(|| style::space::LG),
                         copy: copy.read_only(),
+                        probe: Some(TranscriptProbe {
+                            scroll: Rc::new(move |event| scrolling.observe_scroll(event)),
+                            content_layout: Rc::new(move |bounds| {
+                                layout.observe_content_layout(bounds)
+                            }),
+                            mount_row: Rc::new(move || mount_row_probe(row.clone())),
+                        }),
                     },
+                    history_feedback,
                 )
             },
         ))

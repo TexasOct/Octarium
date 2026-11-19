@@ -49,6 +49,114 @@ fn typed_control_decodes_registry_identity_and_registration() {
 }
 
 #[test]
+fn typed_project_settings_decode_at_the_ipc_seam_and_preserve_domain_errors() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use octarium_protocol::Outcome;
+    use octarium_wire::lifecycle::{
+        OPERATION_PROJECT_SETTINGS, WireProjectAgentSettings, WireSettingsSnapshot,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    for invalid in [false, true] {
+        let (_, artifact) = artifact();
+        let project = if invalid {
+            std::path::Path::new("relative-project")
+        } else {
+            root.path()
+        };
+        let response = WireProjectAgentSettings {
+            agents: vec![],
+            selected_agent: "pi".into(),
+            settings: WireSettingsSnapshot {
+                agent: Some("pi".into()),
+                project: Some(octarium_wire::ids::WirePath::from_path(project).unwrap()),
+                ..WireSettingsSnapshot::default()
+            },
+        };
+        let body = serde_json::to_value(&response).unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let observed = reads.clone();
+        let peer = ScriptedControl::with_registry(artifact, move |request| {
+            if request.name.as_str() != OPERATION_PROJECT_SETTINGS {
+                return None;
+            }
+            assert_eq!(request.arguments["agent"], "pi");
+            observed.fetch_add(1, Ordering::SeqCst);
+            Some(Outcome::Completed { body: body.clone() })
+        });
+        let raw = peer
+            .control
+            .project_settings(root.path(), Some("pi".into()))
+            .unwrap();
+        let typed = peer
+            .control
+            .project_settings_snapshot(root.path(), Some("pi".into()));
+        if invalid {
+            assert_eq!(
+                typed.unwrap_err().to_string(),
+                raw.to_api().unwrap_err().to_string()
+            );
+        } else {
+            let typed = typed.unwrap();
+            assert_eq!(typed.selected_agent, "pi");
+            assert_eq!(typed.settings.agent.as_deref(), Some("pi"));
+            assert_eq!(typed.settings.project.unwrap().as_path(), root.path());
+        }
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[test]
+fn typed_control_retains_optional_server_hostname_not_backend_identity() {
+    let (backend, artifact) = artifact();
+    let peer = ScriptedControl::with_hostname(artifact.clone(), Some("fixture-daemon-host".into()));
+    assert_eq!(peer.control.server_hostname(), Some("fixture-daemon-host"));
+    assert_eq!(peer.control.daemon_service_id().unwrap().backend, backend);
+    let legacy = ScriptedControl::with_hostname(artifact, None);
+    assert_eq!(legacy.control.server_hostname(), None);
+    assert_eq!(legacy.control.daemon_service_id().unwrap().backend, backend);
+}
+
+#[test]
+fn hostname_snapshot_tracks_admitted_lane_without_rebinding_original_custody() {
+    let (_, artifact) = artifact();
+    let original = ScriptedControl::with_hostname(artifact.clone(), Some("original-host".into()));
+    let replacement =
+        ScriptedControl::with_hostname(artifact.clone(), Some("replacement-host".into()));
+    let unknown = ScriptedControl::with_hostname(artifact, None);
+    let control = &original.control;
+    assert_eq!(
+        control.server_hostname_snapshot(),
+        Some(Some("original-host".into()))
+    );
+    {
+        let mut lane = control.control_lane.lock().unwrap();
+        assert_eq!(
+            control.server_hostname_snapshot(),
+            None,
+            "must never wait for a dial"
+        );
+        *lane = replacement.control.client().clone();
+    }
+    assert_eq!(
+        control.server_hostname_snapshot(),
+        Some(Some("replacement-host".into()))
+    );
+    assert_eq!(control.server_hostname(), Some("original-host"));
+    assert!(std::sync::Arc::ptr_eq(
+        control.client(),
+        original.control.client()
+    ));
+    *control.control_lane.lock().unwrap() = unknown.control.client().clone();
+    assert_eq!(control.server_hostname_snapshot(), Some(None));
+    assert_eq!(control.server_hostname(), Some("original-host"));
+}
+
+#[test]
 fn typed_control_fetches_opaque_client_import() {
     let (backend, mut artifact) = artifact();
     artifact.bytes = b"not a JSON document".to_vec();
@@ -69,6 +177,7 @@ fn typed_control_refuses_invalid_domain_registry_values() {
         serde_json::json!({
             "projects": [{"id": "relative-forged-project", "display_name": "Invalid"}],
             "workspaces": [],
+            "workspace_naming": {},
         }),
     );
     let registry_error = peer

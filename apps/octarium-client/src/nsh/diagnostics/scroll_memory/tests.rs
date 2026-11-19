@@ -88,14 +88,3 @@ fn virtualized_fixture_requires_partial_scopes_conservation_and_complete_disposa
         .released(1000)
     );
 }
-
-#[test]
-fn diagnostic_context_exclusively_controls_scroll_without_affecting_normal_follow() {
-    let source = include_str!("../../ui/conversation.rs");
-    assert!(source.contains("let protocol_controls_scroll = memory_probe.is_some();"));
-    assert!(source.contains("let protocol_controls_scroll = false;"));
-    assert!(source.contains("if !protocol_controls_scroll"));
-    let observe = source.find("probe.observe_scroll(event);").unwrap();
-    let follow_update = source[observe..].find("set_follow(").unwrap();
-    assert!(source[observe..observe + follow_update].contains("return;"));
-}

@@ -1,0 +1,95 @@
+{
+  "_fixture": "Source-derived synthetic fixtures, not captured sessions. pi-subagents 0.88.1: ControlEvent, SubagentNotifyDetails, SteeringNotice, IncrementalChildCompletion.",
+  "entries": [
+    {
+      "type": "custom_message",
+      "id": "control-fixture",
+      "parentId": null,
+      "timestamp": "2026-11-15T00:00:00Z",
+      "customType": "subagent_control_notice",
+      "display": true,
+      "content": "Subagent needs attention: scout\nRun: 3edff039-2133-47cc-add3-a4f43e6a76d5 step 1\nSignal: scout needs attention (no observed activity for 60s)\nFacts: elapsed 60s\nHint: Inspect status first unless the run is clearly blocked.\nTop-level live async nudge: subagent({ action: \"steer\", id: \"3edff039-2133-47cc-add3-a4f43e6a76d5\", message: \"Continue 中文任务\", options: { index: 0 } })\nStatus: subagent({ action: \"status\", id: \"3edff039-2133-47cc-add3-a4f43e6a76d5\" })\nInterrupt: subagent({ action: \"interrupt\", id: \"3edff039-2133-47cc-add3-a4f43e6a76d5\" })\n  trailing whitespace  \n\n",
+      "details": {
+        "event": {
+          "type": "needs_attention",
+          "to": "needs_attention",
+          "from": "active_long_running",
+          "ts": 1794700800000,
+          "runId": "3edff039-2133-47cc-add3-a4f43e6a76d5",
+          "index": 0,
+          "agent": "scout",
+          "message": "scout needs attention (no observed activity for 60s)",
+          "reason": "idle",
+          "elapsedMs": 60000,
+          "taskPreview": "中文任务"
+        },
+        "source": "async",
+        "childIntercomTarget": "subagent-scout-3edff039-2133-47cc-add3-a4f43e6a76d5-1",
+        "futureField": {
+          "preserve": true
+        }
+      }
+    },
+    {
+      "type": "custom_message",
+      "id": "result-fixture",
+      "parentId": "control-fixture",
+      "timestamp": "2026-11-15T00:01:00Z",
+      "customType": "subagent-notify",
+      "display": true,
+      "content": "Background tasks completed (2):\nscout: completed\nSummary: inspected 中文文件\ndeveloper: failed\nError: fixture failure\n",
+      "details": {
+        "runs": [
+          {
+            "agent": "scout",
+            "status": "completed",
+            "runId": "run-one",
+            "durationMs": 12000,
+            "source": "async"
+          },
+          {
+            "agent": "developer",
+            "status": "failed",
+            "runId": "run-two",
+            "taskInfo": "中文文件",
+            "futureField": 42
+          }
+        ]
+      }
+    },
+    {
+      "type": "custom_message",
+      "id": "steering-fixture",
+      "parentId": "result-fixture",
+      "timestamp": "2026-11-15T00:02:00Z",
+      "customType": "subagent_steering_notice",
+      "display": true,
+      "content": "Subagent steering failed\nThe follow-up could not be delivered.\nRun: run-two\nRequest: steer-request\n",
+      "details": {
+        "type": "subagent.steering.notice",
+        "ts": 1794700920000,
+        "runId": "run-two",
+        "requestId": "steer-request",
+        "state": "failed",
+        "message": "The follow-up could not be delivered."
+      }
+    },
+    {
+      "type": "custom_message",
+      "id": "child-fixture",
+      "parentId": "steering-fixture",
+      "timestamp": "2026-11-15T00:03:00Z",
+      "customType": "subagent-incremental-child-notify",
+      "display": true,
+      "content": "Workflow child completed: inspect\nOutput reference: /tmp/workflow/inspect.md\nWorkflow is still running.\n",
+      "details": {
+        "workflowRunId": "workflow-run",
+        "childKey": "inspect",
+        "childRunId": "run-one",
+        "outcome": "completed",
+        "outputReference": "/tmp/workflow/inspect.md",
+        "workflowRunning": true
+      }
+    }
+  ]
+}

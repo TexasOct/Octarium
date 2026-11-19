@@ -1,0 +1,295 @@
+//! One captured command inventory for tab context menus and the pane header.
+//! Opening it never activates a tab. Splits reuse the existing move transaction.
+use super::*;
+use crate::nsh::window::pane::placement::ResourcePlacementId;
+
+#[derive(Clone)]
+struct Target {
+    row: TabRow,
+    resource: Option<ResourcePlacementId>,
+    terminal_projected: bool,
+    rename: Option<crate::nsh::window::rename::SessionCapture>,
+}
+impl Target {
+    fn capture(state: &ViewState, row: TabRow) -> Self {
+        let rename = row.menu.identity().and_then(|id| {
+            state.model.with_untracked(|model| {
+                Some(crate::nsh::window::rename::SessionCapture {
+                    request: id.request,
+                    service: id.service.clone()?,
+                    session: id.key.clone(),
+                    opening_incarnation: id.incarnation?,
+                    agent: model.session_tabs.get(&id.key)?.settings_agent.clone()?,
+                })
+            })
+        });
+        Self {
+            rename,
+            resource: state.observed_drag_resource(&row.item),
+            terminal_projected: row.menu.terminal().is_some_and(|id| {
+                state
+                    .terminal_projection
+                    .with_untracked(|p| p.contains_key(&id))
+            }),
+            row,
+        }
+    }
+
+    fn present(&self, state: &ViewState, pane: &Pane) -> bool {
+        if state.navigation_blocked()
+            || state.leaf_close_locked()
+            || !state.topology.with(|t| t.contains(state.leaf_id()))
+            || !state.model.with(|m| self.row.scope.present(m))
+            || !pane.items().with(|items| items.contains(&self.row.item))
+        {
+            return false;
+        }
+        if matches!(self.row.menu, resource::Menu::Session(_))
+            && !self.row.menu.identity().is_some_and(|id| {
+                state.model.with(|m| {
+                    id.present(m) && m.sessions.iter().filter(|r| r.key == id.key).count() == 1
+                })
+            })
+        {
+            return false;
+        }
+        if let Some(resource) = &self.resource {
+            if !state
+                .observed_drag_resource(&self.row.item)
+                .is_some_and(|current| current.same_close_owner(resource))
+                || !state.placements.with(|p| {
+                    p.resources.iter().any(|(current, leaf)| {
+                        *leaf == state.leaf_id() && current.same_close_owner(resource)
+                    })
+                })
+            {
+                return false;
+            }
+        } else {
+            // Logical restored files can close without mounting an editor, but
+            // must not acquire the authority of a subsequently opened document.
+            let PaneItem::File(file) = &self.row.item else {
+                return false;
+            };
+            if !state.placements.with(|p| {
+                self.row.scope.workspace.as_ref().is_some_and(|workspace| {
+                    p.unopened_files
+                        .contains(&(workspace.clone(), file.clone()))
+                })
+            }) {
+                return false;
+            }
+        }
+        !self.terminal_projected
+            || self.row.menu.terminal().is_some_and(|id| {
+                state.terminal_projection.with(|p| {
+                    p.get(&id)
+                        .is_some_and(|projection| projection.request == id)
+                })
+            })
+    }
+}
+
+pub(super) fn context(
+    state: ViewState,
+    pane: Pane,
+    row: ReadSignal<TabRow>,
+    trigger: ElementRef,
+    button: impl IntoElement,
+    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    let open = signal(false);
+    let popup = octarium_ui_theme::occlusion::Popup::new();
+    let opening_popup = popup.clone();
+    let opened = popup.clone();
+    let closed = popup.clone();
+    let canceled = popup.clone();
+    let blocked = state.clone();
+    let revoke = state.clone();
+    let opening = state.clone();
+    // Starting composition revokes an already open popup, not just its trigger.
+    effect(move || {
+        if revoke.navigation_blocked() && open.get() {
+            open.set(false);
+        }
+    });
+    nsh_base::context_menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &nsh_base::MenuEvent| {
+            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                let next = *next && !opening.navigation_blocked();
+                opening_popup.open_change(next);
+                open.set(next);
+            }
+        })
+        .on_open(move || opened.opened())
+        .on_close(move || closed.closed())
+        .on_cancel(move || canceled.canceled())
+        .disabled(move || blocked.navigation_blocked())
+        .popup_style(|s| s.modern_overlay_card())
+        .trigger(button)
+        // The popup-content owner retains this lease through animated exit.
+        .child(popup.guard())
+        .child(dynamic(move || {
+            // The lazy context-menu child is mounted once per opening. Do not
+            // read the live row in any of the resulting command callbacks.
+            view().flex_col().children(untracked(|| {
+                inventory(
+                    state.clone(),
+                    pane.clone(),
+                    row.get_untracked(),
+                    false,
+                    Some(trigger),
+                    copy,
+                    popup.clone(),
+                )
+            }))
+        }))
+}
+
+pub(super) fn inventory(
+    state: ViewState,
+    pane: Pane,
+    row: TabRow,
+    header: bool,
+    trigger: Option<ElementRef>,
+    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+    popup: octarium_ui_theme::occlusion::Popup,
+) -> Vec<AnyElement> {
+    let target = Target::capture(&state, row);
+    let close_state = state.clone();
+    let close_pane = pane.clone();
+    let close_target = target.clone();
+    let disabled_state = state.clone();
+    let disabled_pane = pane.clone();
+    let disabled_target = target.clone();
+    let mut items = vec![
+        menu::action(
+            "close",
+            tr(
+                copy,
+                if header {
+                    MessageId::ShellCloseCurrentTab
+                } else {
+                    MessageId::WorkspaceCloseTab
+                },
+            ),
+        )
+        .disabled(move || !disabled_target.present(&disabled_state, &disabled_pane))
+        .on_select(move || {
+            if close_target.present(&close_state, &close_pane) {
+                close_pane.close(&close_target.row.item);
+            }
+        })
+        .into_element(),
+    ];
+    if target.row.menu.offers_rename() {
+        let available = state.clone();
+        let available_pane = pane.clone();
+        let captured = target.clone();
+        let action = state.clone();
+        let action_pane = pane.clone();
+        let original = target.clone();
+        let unavailable = trigger.is_none();
+        items.push(
+            menu::action("pencil", tr(copy, MessageId::NavigatorRenameOpen))
+                .disabled(move || {
+                    unavailable
+                        || !captured.present(&available, &available_pane)
+                        || captured
+                            .rename
+                            .as_ref()
+                            .is_none_or(|capture| !available.can_rename_session(capture))
+                })
+                .on_select(move || {
+                    if original.present(&action, &action_pane)
+                        && let (Some(capture), Some(trigger)) = (&original.rename, trigger)
+                    {
+                        action.rename_session(capture.clone(), trigger);
+                    }
+                })
+                .into_element(),
+        );
+    }
+    let capture = state.capture_tab_drag(target.row.item.clone());
+    for (edge, caption) in tab_edges() {
+        let origin = state.clone();
+        let pane = pane.clone();
+        let target = target.clone();
+        let capture = capture.clone();
+        let available = {
+            let origin = origin.clone();
+            let pane = pane.clone();
+            let target = target.clone();
+            let capture = capture.clone();
+            move || {
+                target.present(&origin, &pane)
+                    && capture.as_ref().is_some_and(|capture| {
+                        origin.drag_fresh(capture) && capture.can_drop(capture.source, edge)
+                    })
+            }
+        };
+        items.push(
+            menu::action(split_icon(edge), tr(copy, caption))
+                .disabled(move || !available())
+                .on_select(move || {
+                    if target.present(&origin, &pane)
+                        && let Some(capture) = &capture
+                    {
+                        origin.drop_tab_at(capture, capture.source, edge);
+                    }
+                })
+                .into_element(),
+        );
+    }
+    if let Some(id) = target.row.menu.terminal()
+        && let Some(projection) = state
+            .terminal_projection
+            .with_untracked(|p| p.get(&id).cloned())
+    {
+        for (icon, caption, enabled, action) in [
+            (
+                "square-terminal",
+                MessageId::TerminalStartAction,
+                projection.actions.can_launch,
+                projection.actions.launch.clone(),
+            ),
+            (
+                "import",
+                MessageId::TerminalAttachAction,
+                projection.actions.can_attach,
+                projection.actions.attach.clone(),
+            ),
+        ] {
+            let origin = state.clone();
+            let pane = pane.clone();
+            let target = target.clone();
+            let disabled_origin = origin.clone();
+            let disabled_pane = pane.clone();
+            let disabled_target = target.clone();
+            let popup = popup.clone();
+            items.push(
+                menu::action(icon, tr(copy, caption))
+                    .disabled(move || {
+                        !enabled.get() || !disabled_target.present(&disabled_origin, &disabled_pane)
+                    })
+                    .on_select(move || {
+                        if enabled.get()
+                            && target.present(&origin, &pane)
+                            && let Some(next) = pane.plan_navigation(PaneItem::Terminal(id))
+                        {
+                            pane.publish_navigation(next);
+                            if let Some(exit) = popup.exit()
+                                && let Some(resource) = target.resource.clone()
+                            {
+                                origin.request_terminal_focus_after_popup(id, resource, exit);
+                            }
+                            action();
+                        }
+                    })
+                    .into_element(),
+            );
+        }
+    }
+    items
+}

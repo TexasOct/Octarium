@@ -22,7 +22,7 @@ use octarium_ui_sessions::{
 };
 
 use super::{Notifications, ToastId};
-use crate::nsh::model::Model;
+use crate::nsh::window::model::Model;
 
 const STALE: &str = "Native editor deferred a stale proposal; retaining its current input";
 

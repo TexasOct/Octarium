@@ -1,12 +1,11 @@
 //! Retained presentation choices and width-only geometry; never resource custody.
 use nsh_core::prelude::*;
-use octarium_ui_theme::design::breakpoint;
+use octarium_i18n::message::MessageId;
+use octarium_ui_surface::drawer::resize::{DrawerSide, ResizeState, resize_grip};
+use octarium_ui_theme::{design::breakpoint, style::dimension};
 
 mod projection;
 use projection::{drawer_widths, project_layout};
-mod resizing;
-pub(crate) use resizing::Drawer;
-use resizing::Resize;
 #[cfg(test)]
 mod tests;
 fn escape_admitted(
@@ -19,9 +18,9 @@ fn escape_admitted(
     overlay && !composer && !file && !terminal && !decision
 }
 
-use crate::nsh::{
-    ui::dock::pane::{Pane, PaneItem},
-    window::ViewState,
+use crate::nsh::window::{
+    ViewState,
+    pane::{item::PaneItem, projection::Pane},
 };
 
 /// Compact navigation switches between the workspace drawer and the existing
@@ -62,8 +61,8 @@ pub(crate) struct Layout {
     pub(crate) inset: Memo<f32>,
     pub(crate) gap: Memo<f32>,
     size: Signal<(f32, f32)>,
-    navigation_resize: Signal<Resize>,
-    inspector_resize: Signal<Resize>,
+    navigation_resize: Signal<ResizeState>,
+    inspector_resize: Signal<ResizeState>,
     pub(crate) navigation_trigger: ElementRef,
     pub(crate) inspector_trigger: ElementRef,
 }
@@ -109,13 +108,13 @@ impl Layout {
         });
         let auxiliary = signal(Some(AuxiliaryPage::Files));
         let inspector_overlay_open = signal(false);
-        let navigation_resize = signal(Resize::default());
-        let inspector_resize = signal(Resize::default());
+        let navigation_resize = signal(ResizeState::default());
+        let inspector_resize = signal(ResizeState::default());
         let widths = computed(move || {
             drawer_widths(
                 size.get().0,
-                navigation_resize.with(Resize::wanted),
-                inspector_resize.with(Resize::wanted),
+                navigation_resize.with(ResizeState::wanted),
+                inspector_resize.with(ResizeState::wanted),
                 navigation_visible.get(),
                 auxiliary.get().is_some() && !inspector_overlay.get(),
             )
@@ -161,6 +160,36 @@ impl Layout {
         let lease = octarium_ui_theme::occlusion::Lease::focus_only();
         effect(move || lease.set(overlay.focus_overlay_open()));
         layout
+    }
+
+    pub(crate) fn drawer_handle(
+        &self,
+        side: DrawerSide,
+        state: ViewState,
+        copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    ) -> impl IntoElement + use<> {
+        let (resize, width, limits, label) = match side {
+            DrawerSide::Left => (
+                self.navigation_resize,
+                self.navigation_width,
+                (dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX),
+                MessageId::ShellResizeNavigation,
+            ),
+            DrawerSide::Right => (
+                self.inspector_resize,
+                self.inspector_width,
+                (dimension::INSPECTOR_MIN, dimension::INSPECTOR_MAX),
+                MessageId::ShellResizeInspector,
+            ),
+        };
+        resize_grip(
+            side,
+            resize,
+            width,
+            limits,
+            computed(move || state.navigation_blocked()),
+            move || copy.with(|i18n| i18n.borrow_mut().tr(label, &[])),
+        )
     }
 
     pub(crate) fn for_pane(&self, state: &ViewState, pane: &Pane) -> Self {
@@ -283,8 +312,8 @@ impl Layout {
                         || q.requests.last().is_some_and(|r| {
                             matches!(
                                 r.phase,
-                                crate::nsh::ui::dock::closing::ClosePhase::Confirming
-                                    | crate::nsh::ui::dock::closing::ClosePhase::Failed(_)
+                                crate::nsh::window::closing::queue::ClosePhase::Confirming
+                                    | crate::nsh::window::closing::queue::ClosePhase::Failed(_)
                             )
                         })
                 });

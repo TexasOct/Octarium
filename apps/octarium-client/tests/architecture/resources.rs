@@ -1,10 +1,10 @@
 use std::{
     collections::{BTreeSet, HashSet},
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
-use super::scanner::{rust_files, source, tokens};
+use super::scanner::{MEMBER_GROUPS, member_path, rust_files, source, tokens, workspace_root};
 
 // Kit names one drawing per Lucide file; the product family owns one drawing
 // per name any UI crate renders. The variant rule inverts Kit's build script
@@ -27,7 +27,7 @@ fn icon_file_name(variant: &str) -> String {
 }
 
 fn product_icon_drawings() -> HashSet<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/ui-theme/resources/icons");
+    let dir = member_path("octarium-ui-theme").join("resources/icons");
     let drawings: HashSet<String> = fs::read_dir(&dir)
         .unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
         .flatten()
@@ -39,8 +39,8 @@ fn product_icon_drawings() -> HashSet<String> {
 }
 
 fn workspace_sources() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    ["crates", "apps"]
+    let root = workspace_root();
+    MEMBER_GROUPS
         .iter()
         .flat_map(|owner| rust_files(&root.join(owner)))
         .collect()
@@ -85,7 +85,7 @@ fn style_icon_names_have_product_drawings() {
     }
     assert!(
         missing.is_empty(),
-        "add drawings under crates/ui-theme/resources/icons for: {missing:?}"
+        "add drawings under ui/ui-theme/resources/icons for: {missing:?}"
     );
 }
 
@@ -106,6 +106,6 @@ fn ui_crates_render_the_product_icon_family() {
     }
     assert!(
         missing.is_empty(),
-        "add Octarium drawings under crates/ui-theme/resources/icons for: {missing:?}"
+        "add Octarium drawings under ui/ui-theme/resources/icons for: {missing:?}"
     );
 }

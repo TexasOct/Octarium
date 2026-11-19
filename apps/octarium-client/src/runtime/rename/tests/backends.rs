@@ -1,0 +1,281 @@
+//! Backend replacement may change publication, never the original receipt lane.
+mod preparation;
+use octarium_wire::{
+    catalog::OPERATION_REGISTRY_COMMAND,
+    ids::{WireBackendId, WireServiceId},
+    lifecycle::{
+        OPERATION_REQUEST_OUTCOME, WireCommandOutcome, WireRequestOutcomeRequest,
+        WireRetainedOutcome,
+    },
+};
+
+use super::*;
+
+fn at(backend: &str, epoch: u128) -> (Snapshot, Capture) {
+    let (mut model, mut capture) = model();
+    let backend = octarium_api::BackendId::parse(backend).unwrap();
+    capture.service.backend = backend.clone();
+    capture.service.epoch = epoch;
+    capture.workspace.backend = backend;
+    model.registry_service = Some(capture.service.clone());
+    model.workspaces[0].key = capture.workspace.clone();
+    (model, capture)
+}
+fn peer_at(
+    capture: &Capture,
+    operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
+) -> ScriptedControl {
+    let service = WireServiceId {
+        backend: WireBackendId {
+            value: capture.service.backend.as_str().into(),
+        },
+        epoch: capture.service.epoch,
+    };
+    ScriptedControl::with_registry_at(
+        WireClientImport {
+            schema: octarium_wire::WIRE_SCHEMA_VERSION,
+            backend: service.backend.clone(),
+            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
+            bytes: vec![],
+        },
+        service,
+        operations,
+    )
+}
+fn completed(value: impl serde::Serialize) -> Outcome {
+    Outcome::Completed {
+        body: serde_json::to_value(value).unwrap(),
+    }
+}
+
+#[test]
+fn unknown_backend_a_does_not_block_b_or_probe_through_b_and_same_backend_reconnect_never_replays()
+{
+    let (model_a, capture_a) = at("backend-a", 7);
+    let (model_b, capture_b) = at("backend-b", 9);
+    let calls_a = Arc::new(Mutex::new(Vec::new()));
+    let calls_b = Arc::new(Mutex::new(Vec::new()));
+    let log = calls_a.clone();
+    let result_a = WireCommandResult::try_from(&receipt(&capture_a)).unwrap();
+    let peer_a = peer_at(&capture_a, move |request| match request.name.as_str() {
+        OPERATION_REGISTRY_COMMAND => {
+            log.lock().unwrap().push(request.clone());
+            Some(Outcome::Unknown {
+                reason: "original response lost".into(),
+            })
+        }
+        OPERATION_REQUEST_OUTCOME => {
+            let probe: WireRequestOutcomeRequest =
+                serde_json::from_value(request.arguments.clone()).unwrap();
+            let mut calls = log.lock().unwrap();
+            assert_eq!(request.id.backend, "backend-a");
+            assert_eq!(request.id.epoch.0, 7);
+            assert_eq!(probe.sequence, calls[0].id.sequence);
+            calls.push(request.clone());
+            Some(completed(WireRetainedOutcome::Command {
+                result: WireCommandOutcome::Completed {
+                    body: Box::new(result_a.clone()),
+                },
+            }))
+        }
+        _ => None,
+    });
+    let log = calls_b.clone();
+    let result_b = WireCommandResult::try_from(&receipt(&capture_b)).unwrap();
+    let peer_b = peer_at(&capture_b, move |request| {
+        assert_ne!(
+            request.name.as_str(),
+            OPERATION_REQUEST_OUTCOME,
+            "A must not be inspected through B"
+        );
+        if request.name.as_str() != OPERATION_REGISTRY_COMMAND {
+            return None;
+        }
+        log.lock().unwrap().push(request.clone());
+        Some(completed(&result_b))
+    });
+    let mut h = Harness::new(peer_a.control.clone());
+    h.worker.model = model_a;
+    let ticket_a = Ticket::pending();
+    h.worker
+        .begin_workspace_rename(capture_a.clone(), "New name".into(), ticket_a.clone());
+    until(|| matches!(ticket_a.phase(), Phase::Unknown(_)));
+    h.worker.poll_workspace_rename();
+    assert_eq!(h.worker.renames.len(), 1);
+
+    h.worker.backend.disconnect();
+    h.worker
+        .backend
+        .install_test_control(peer_b.control.clone());
+    h.worker.model = model_b;
+    let ticket_b = Ticket::pending();
+    h.worker
+        .begin_workspace_rename(capture_b.clone(), "New name".into(), ticket_b.clone());
+    until(|| ticket_b.phase() == Phase::Completed);
+    h.worker.poll_workspace_rename();
+    assert_eq!(h.worker.model.workspaces[0].title, "New name");
+    assert_eq!(
+        h.worker.renames.len(),
+        1,
+        "A's unknown outcome remains owned"
+    );
+    let replacement_attempt = Ticket::pending();
+    let mut next_epoch = capture_a.clone();
+    next_epoch.service.epoch += 1;
+    h.worker.begin_workspace_rename(
+        next_epoch,
+        "Replacement name".into(),
+        replacement_attempt.clone(),
+    );
+    assert!(matches!(replacement_attempt.phase(), Phase::Failed(_)));
+
+    h.worker.model.workspaces[0].title = "B stays current".into();
+    ticket_a.check().unwrap();
+    until(|| ticket_a.phase() == Phase::Completed);
+    h.worker.poll_workspace_rename();
+    assert_eq!(h.worker.model.workspaces[0].title, "B stays current");
+    assert!(h.worker.renames.is_empty());
+    let calls_a = calls_a.lock().unwrap();
+    let calls_b = calls_b.lock().unwrap();
+    assert_eq!(
+        calls_a.len(),
+        2,
+        "one original mutation and one original receipt probe"
+    );
+    assert_eq!(calls_b.len(), 1);
+    assert_eq!(calls_a[0].id.backend, "backend-a");
+    assert_eq!(calls_b[0].id.backend, "backend-b");
+}
+
+#[test]
+fn original_ticket_completes_or_can_be_inspected_after_its_worker_is_gone() {
+    for unknown in [false, true] {
+        let (_, capture) = at("settings-import", 7);
+        let result = WireCommandResult::try_from(&receipt(&capture)).unwrap();
+        let (entered, arrived) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let released = Mutex::new(released);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let log = calls.clone();
+        let peer = peer(move |request| match request.name.as_str() {
+            OPERATION_REGISTRY_COMMAND => {
+                log.lock().unwrap().push(request.clone());
+                entered.send(()).unwrap();
+                released.lock().unwrap().recv().unwrap();
+                Some(if unknown {
+                    Outcome::Unknown {
+                        reason: "lost direct response".into(),
+                    }
+                } else {
+                    completed(&result)
+                })
+            }
+            OPERATION_REQUEST_OUTCOME => {
+                log.lock().unwrap().push(request.clone());
+                Some(completed(WireRetainedOutcome::Command {
+                    result: WireCommandOutcome::Completed {
+                        body: Box::new(result.clone()),
+                    },
+                }))
+            }
+            _ => None,
+        });
+        let mut h = Harness::new(peer.control.clone());
+        let ticket = Ticket::pending();
+        h.worker
+            .begin_workspace_rename(capture, "New name".into(), ticket.clone());
+        arrived.recv_timeout(Duration::from_secs(3)).unwrap();
+        drop(h);
+        release.send(()).unwrap();
+        if unknown {
+            until(|| matches!(ticket.phase(), Phase::Unknown(_)));
+            ticket.check().unwrap();
+        }
+        until(|| ticket.phase() == Phase::Completed);
+        assert_eq!(calls.lock().unwrap().len(), if unknown { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn queued_rename_is_refused_without_sending_when_stopping_or_losing_its_worker() {
+    for mode in ["stopping-dispatch", "shutdown-drain", "receiver-drop"] {
+        let calls = Arc::new(Mutex::new(0));
+        let log = calls.clone();
+        let peer = peer(move |request| {
+            if request.name.as_str() == OPERATION_REGISTRY_COMMAND {
+                *log.lock().unwrap() += 1;
+            }
+            None
+        });
+        let mut h = Harness::new(peer.control.clone());
+        let connection = h.detach();
+        let ticket = connection
+            .rename_workspace(model().1, "New name".into())
+            .unwrap();
+        assert_eq!(ticket.phase(), Phase::Pending);
+        match mode {
+            "receiver-drop" => {
+                // Keep both the original observer and mailbox sender alive while
+                // the receiver goes away before dispatch.
+                drop(h);
+            }
+            "shutdown-drain" => {
+                connection.stop();
+                h.worker.refuse_queued_panes();
+            }
+            _ => {
+                connection.stop();
+                h.pump();
+            }
+        }
+        assert!(
+            matches!(ticket.phase(), Phase::Failed(_)),
+            "an unsent rename must not remain pending"
+        );
+        assert!(ticket.check().is_err(), "nothing was sent to inspect");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            0,
+            "shutdown cannot execute the queued mutation"
+        );
+    }
+}
+
+#[test]
+fn unresolved_backend_capacity_refuses_without_evicting_any_original() {
+    let mut worker = session::closing::tests::worker();
+    let mut retained = Vec::new();
+    for index in 0..MAX_UNRESOLVED_RENAMES {
+        let (_, capture) = at(&format!("pending-{index}"), 7);
+        let ticket = Ticket::pending();
+        ticket.0.lock().unwrap().phase = Phase::Unknown("original receipt unavailable".into());
+        worker.renames.insert(
+            capture.workspace.backend.clone(),
+            Job {
+                capture: RegistryCapture::Workspace(capture.clone()),
+                name: "New name".into(),
+                ticket: ticket.clone(),
+            },
+        );
+        retained.push((capture, ticket));
+    }
+    let calls = Arc::new(Mutex::new(0));
+    let log = calls.clone();
+    let peer = peer(move |request| {
+        if request.name.as_str() == OPERATION_REGISTRY_COMMAND {
+            *log.lock().unwrap() += 1;
+        }
+        None
+    });
+    worker.backend.install_test_control(peer.control.clone());
+    worker.model = model().0;
+    let refused = Ticket::pending();
+    worker.begin_workspace_rename(model().1, "New name".into(), refused.clone());
+    assert!(matches!(refused.phase(), Phase::Failed(detail) if detail.contains("capacity")));
+    assert_eq!(*calls.lock().unwrap(), 0);
+    assert_eq!(worker.renames.len(), MAX_UNRESOLVED_RENAMES);
+    for (capture, ticket) in retained {
+        assert!(worker.renames.contains_key(&capture.workspace.backend));
+        assert!(matches!(ticket.phase(), Phase::Unknown(_)));
+    }
+}

@@ -1,0 +1,138 @@
+use super::*;
+
+mod output;
+
+fn events() -> TerminalEvents {
+    TerminalEvents {
+        state: Arc::new(State {
+            dirty: AtomicBool::new(false),
+            sync_pending: AtomicUsize::new(0),
+            parser_present: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
+            title: Mutex::new(String::new()),
+            agent: Mutex::new(None),
+            resume_selection: Mutex::new(None),
+            error: Mutex::new(None),
+            exit_code: Mutex::new(None),
+            size: Mutex::new(TerminalSize::default()),
+            colors: Mutex::new([
+                Rgb {
+                    r: 220,
+                    g: 220,
+                    b: 220,
+                },
+                Rgb {
+                    r: 20,
+                    g: 20,
+                    b: 20,
+                },
+            ]),
+            close_receipt: Mutex::new(None),
+            control_error: Mutex::new(None),
+            replies_drained: AtomicBool::new(false),
+        }),
+        replies: ReplySink(Arc::new(Mutex::new(Vec::new()))),
+    }
+}
+
+#[test]
+fn metadata_updates_rename_clear_and_replace_without_dirtying_the_emulator() {
+    use octarium_api::{
+        BackendId, ServiceId, WorkspaceKey,
+        terminal_agents::{TerminalAgentKind, TerminalAgentRunId},
+    };
+    use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+    let events = events();
+    let terminal = WorkspaceTerminalId::new();
+    let backend = BackendId::parse("local").unwrap();
+    let mut agent = TerminalAgentSnapshot::starting(
+        TerminalAgentRunId::new(
+            ServiceId {
+                backend: backend.clone(),
+                epoch: 1,
+            },
+            terminal.clone(),
+            1,
+        ),
+        WorkspaceKey {
+            backend,
+            workspace: WorkspaceId::new(),
+        },
+        TerminalAgentKind::ClaudeCode,
+    );
+    for name in [Some("first"), Some("renamed"), None] {
+        agent.session_name = name.map(str::to_owned);
+        events
+            .state
+            .observe_agent(Some(agent.clone()), &terminal)
+            .unwrap();
+        assert_eq!(
+            events
+                .state
+                .agent
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .session_name
+                .as_deref(),
+            name
+        );
+        assert!(!events.state.dirty.load(Ordering::Acquire));
+    }
+    agent.resume_observed = true;
+    agent.resume_locator = Some("native-locator".into());
+    events.state.observe_agent(Some(agent.clone()), &terminal).unwrap();
+    events.state.observe_agent(None, &terminal).unwrap();
+    assert!(events.state.agent.lock().unwrap().is_none());
+    assert_eq!(*events.state.resume_selection.lock().unwrap(), Some(Some("native-locator".into())));
+    agent.resume_locator = None;
+    events.state.observe_agent(Some(agent.clone()), &terminal).unwrap();
+    assert_eq!(*events.state.resume_selection.lock().unwrap(), Some(None));
+    agent.run.generation += 1;
+    agent.kind = TerminalAgentKind::Codex;
+    events
+        .state
+        .observe_agent(Some(agent.clone()), &terminal)
+        .unwrap();
+    assert_eq!(events.state.agent.lock().unwrap().as_deref(), Some(&agent));
+    assert!(
+        events
+            .state
+            .observe_agent(Some(agent), &WorkspaceTerminalId::new())
+            .is_err()
+    );
+}
+
+#[test]
+fn real_parser_default_color_requests_are_immediate_fifo_and_lock_safe() {
+    let events = events();
+    let replies = events.replies.clone();
+    let term = Mutex::new(Term::new(
+        Config::default(),
+        &TerminalSize::default(),
+        events,
+    ));
+    let mut processor: Processor = Processor::new();
+    // Real OSC callbacks run while the terminal is locked. No handler may relock it.
+    processor.advance(
+        &mut *term.lock().unwrap(),
+        b"\x1b]10;?\x07\x1b]11;?\x07\x1b]4;1;?\x07",
+    );
+    assert_eq!(replies.0.lock().unwrap().as_slice(), b"\x1b]10;rgb:dcdc/dcdc/dcdc\x07\x1b]11;rgb:1414/1414/1414\x07\x1b]4;1;rgb:cccc/4444/4444\x07");
+}
+
+#[test]
+fn reply_overflow_preserves_fifo_and_reports_error_without_partial_append() {
+    let events = events();
+    events.send_event(Event::PtyWrite("x".repeat(REPLY_LIMIT - 1)));
+    events.send_event(Event::PtyWrite("yz".into()));
+    assert_eq!(events.replies.0.lock().unwrap().len(), REPLY_LIMIT - 1);
+    assert!(events.replies.0.lock().unwrap().iter().all(|b| *b == b'x'));
+    assert_eq!(
+        events.state.error.lock().unwrap().as_deref(),
+        Some("Terminal reply buffer is full")
+    );
+    assert!(events.state.dirty.load(Ordering::Acquire));
+}

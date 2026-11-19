@@ -74,9 +74,9 @@ fn bootstrap_pair(
         let (session, mut lane) = accept_with(
             UnixTransport::from_stream(server),
             ServerIdentity {
-                hostname: None,
                 backend_id: "local".into(),
                 epoch: Epoch(7),
+                hostname: None,
             },
             Limits::default(),
             WireSchemaRange::new(

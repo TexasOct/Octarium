@@ -1,5 +1,5 @@
 //! Source-level guardrails for the client and UI crate boundaries. These tests
-//! use only std; the composition root owns them because it is the one package
+//! mostly use std; the composition root owns them because it is the one package
 //! that depends on every UI feature crate. Moved here when the shallow
 //! `ui-app`/`ui-shell`/`ui-workspace`/`ui-framework` crates were retired.
 
@@ -12,6 +12,7 @@ const UI_CRATES: &[&str] = &[
     "octarium-ui-files",
     "octarium-ui-settings",
     "octarium-ui-subagents",
+    "octarium-ui-surface",
     "octarium-ui-syntax",
 ];
 
@@ -31,6 +32,9 @@ mod dependencies;
 mod features;
 #[path = "architecture/modules.rs"]
 mod modules;
+#[cfg(feature = "nsh")]
+#[path = "architecture/palette.rs"]
+mod palette;
 #[path = "architecture/resources.rs"]
 mod resources;
 #[path = "architecture/scanner.rs"]

@@ -33,7 +33,15 @@ use super::{BusinessConnector, RemoteClient, RemoteError, RemoteSubscription};
 
 mod import;
 mod permission;
+mod provisioning;
+mod registry;
 pub use permission::PermissionLease;
+pub use provisioning::{
+    PreparedWorkspaceExecution, PreparedWorkspaceReservation, WorkspaceExecutionOriginal,
+    WorkspaceExecutionOutcome, WorkspaceNativeAcceptance, WorkspaceProvisioningOutcome,
+    WorkspaceReservation, WorkspaceReservationOriginal,
+};
+pub use registry::{PreparedRegistryCommand, RegistryCommandObservation, RegistryCommandOutcome};
 
 #[cfg(test)]
 mod tests;
@@ -61,6 +69,11 @@ impl ClientControl {
         })
     }
 
+    #[cfg(all(test, feature = "nsh"))]
+    pub(super) fn connector_for_test(&self) -> Arc<dyn BusinessConnector> {
+        self.connector.clone()
+    }
+
     pub fn bootstrap(&self) -> &octarium_wire::catalog::WireBootstrap {
         &self.bootstrap
     }
@@ -71,6 +84,22 @@ impl ClientControl {
             .service
             .to_api()
             .map_err(|error| RemoteError::Closed(error.to_string()))
+    }
+
+    /// Original-lane display metadata, not backend identity or connection health.
+    pub fn server_hostname(&self) -> Option<&str> {
+        self.client.server().hostname.as_deref()
+    }
+
+    /// Last admitted control lane metadata without dialing or waiting for a dial.
+    /// Outer None means temporarily unavailable; Some(None) is an unknown hostname
+    /// and must clear any previous display value. Original request custody stays
+    /// attached to `client`, even when this display snapshot changes.
+    pub(crate) fn server_hostname_snapshot(&self) -> Option<Option<String>> {
+        self.control_lane
+            .try_lock()
+            .ok()
+            .map(|lane| lane.server().hostname.clone())
     }
 
     /// The original lane, retained for connection-scoped request outcomes,
@@ -116,6 +145,29 @@ impl ClientControl {
         self.registry()?
             .to_api()
             .map_err(|error| RemoteError::Closed(error.to_string()))
+    }
+
+    /// Read the registry on the original control lane without reconnecting.
+    pub(crate) fn registry_snapshot_at(
+        &self,
+        expected: &octarium_api::ServiceId,
+    ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
+        if &self.daemon_service_id()? != expected
+            || self.client.server().backend_id != expected.backend.as_str()
+            || self.client.server().epoch.0 != expected.epoch
+        {
+            return Err(RemoteError::Operation(octarium_api::BackendError::new(
+                octarium_api::ErrorCode::StaleService,
+                "registry belongs to a different daemon service",
+            )));
+        }
+        let registry: WireRegistrySnapshot = self.client.call(
+            OPERATION_REGISTRY_SNAPSHOT,
+            serde_json::to_value(WireRegistrySnapshotRequest {
+                schema: WIRE_SCHEMA_VERSION,
+            })?,
+        )?;
+        Ok(registry.to_api()?)
     }
 
     /// Capture daemon registry identity for a background transaction. A UI may
@@ -235,6 +287,17 @@ impl ClientControl {
             .call(OPERATION_PROJECT_SETTINGS, serde_json::to_value(request)?)
     }
 
+    /// Decode the project read model at the IPC seam without acquiring a workspace.
+    pub fn project_settings_snapshot(
+        &self,
+        project: impl AsRef<Path>,
+        agent: Option<String>,
+    ) -> Result<octarium_api::snapshots::ProjectAgentSettings, RemoteError> {
+        self.project_settings(project, agent)?
+            .to_api()
+            .map_err(|error| RemoteError::Closed(error.to_string()))
+    }
+
     /// Choose the agent a project uses. This does not acquire a workspace.
     pub fn select_project_agent(
         &self,
@@ -271,6 +334,15 @@ impl ClientControl {
         key: octarium_api::WorkspaceKey,
     ) -> Result<crate::RemoteWorkspace, RemoteError> {
         crate::RemoteWorkspace::open_key_with_connector(self.connector.clone(), key)
+    }
+
+    pub(crate) fn open_workspace_key_at(
+        &self,
+        key: octarium_api::WorkspaceKey,
+        expected: &octarium_api::ServiceId,
+        project: &octarium_domain::workspace::ProjectId,
+    ) -> Result<crate::RemoteWorkspace, RemoteError> {
+        crate::RemoteWorkspace::open_key_at(self.connector.clone(), key, expected, project)
     }
 
     /// Hold a permission consumer interest for this connection until released.

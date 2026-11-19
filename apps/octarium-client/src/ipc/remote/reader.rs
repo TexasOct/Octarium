@@ -43,7 +43,7 @@ fn receive_history(
 
 fn deliver_event(
     event: WireSubscriptionEvent,
-    subscriptions: &Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
+    subscriptions: &Mutex<HashMap<u64, Arc<SubscriptionQueue>>>,
 ) {
     if let Some(queue) = subscriptions.lock_or_recover().get(&event.subscription) {
         queue.push(SubscriptionFrame::Event(event));
@@ -54,7 +54,7 @@ fn fail_chunked_target(
     target: &ChunkTarget,
     detail: String,
     pending: &Mutex<PendingCalls>,
-    subscriptions: &Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
+    subscriptions: &Mutex<HashMap<u64, Arc<SubscriptionQueue>>>,
 ) {
     match target {
         ChunkTarget::Result(id) => {
@@ -98,12 +98,8 @@ fn malformed_payload(kind: FrameKind) -> Invalidation {
 }
 
 pub(super) struct ReaderState {
-    pub pending: Arc<Mutex<PendingCalls>>,
+    pub control_lane: Arc<ControlLane>,
     pub server: ServerIdentity,
-    pub closed: Arc<Mutex<Option<String>>>,
-    pub invalidation: Arc<Mutex<Option<Invalidation>>>,
-    pub subscriptions: Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
-    pub outputs: Arc<super::super::pty::output::OutputScopes>,
     pub heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
     pub cancel: Arc<Mutex<Box<dyn Transport>>>,
 }
@@ -152,14 +148,7 @@ pub(super) fn reader_loop(connection: Connection, state: ReaderState) {
     };
     // Release a producer blocked on a full queue before cancelling native IO.
     drop(rx);
-    invalidate_lane(
-        &state.pending,
-        &state.closed,
-        &state.invalidation,
-        &state.subscriptions,
-        &state.outputs,
-        failure,
-    );
+    state.control_lane.invalidate(failure);
     let _ = state.cancel.lock_or_recover().shutdown();
 }
 
@@ -168,12 +157,9 @@ fn decode_frames(
     limits: &Limits,
     state: &ReaderState,
 ) -> Invalidation {
-    let ReaderState {
-        pending,
-        subscriptions,
-        heartbeat,
-        ..
-    } = state;
+    let pending = &state.control_lane.pending_calls;
+    let subscriptions = &state.control_lane.subscriptions;
+    let heartbeat = &state.heartbeat;
     let mut chunks = ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, limits);
     loop {
         let incoming = rx.recv_timeout(READ_POLL);

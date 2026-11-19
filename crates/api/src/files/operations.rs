@@ -6,6 +6,15 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::{BackendError, BackendId, ErrorCode};
 
+/// Observation of an original operation; none permits a replay.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FileCreateObservation {
+    Record { record: Box<FileOperationRecord> },
+    Missing,
+    Busy { detail: String },
+    Unknown { detail: String },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct FileOperationId(String);

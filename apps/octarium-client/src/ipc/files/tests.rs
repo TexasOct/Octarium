@@ -15,7 +15,7 @@ fn peer(workspace: WorkspaceKey, path: WorkspaceFileId, reply: WireFileReply) ->
     };
     ScriptedControl::with_files(
         artifact,
-        serde_json::json!({"projects": [], "workspaces": []}),
+        serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
         move |request| {
             assert_eq!(request.schema, WIRE_SCHEMA_VERSION);
             assert_eq!(request.workspace.to_api().unwrap(), workspace);
@@ -55,7 +55,11 @@ fn persisted_file_identity_decodes_relative_and_absolute_paths() {
                 }),
             },
         );
-        let files = RemoteFiles::new(peer.control.client().clone(), workspace);
+        let files = RemoteFiles::new(
+            peer.control.client().clone(),
+            workspace,
+            peer.control.bootstrap(),
+        );
         assert_eq!(files.resolve_file(&file).unwrap().as_path(), resolved);
     }
 }
@@ -86,7 +90,11 @@ fn persisted_file_identity_preserves_failures_and_rejects_foreign_replies() {
         (foreign, "file response names another workspace or schema"),
     ] {
         let peer = peer(workspace.clone(), file.clone(), reply);
-        let files = RemoteFiles::new(peer.control.client().clone(), workspace.clone());
+        let files = RemoteFiles::new(
+            peer.control.client().clone(),
+            workspace.clone(),
+            peer.control.bootstrap(),
+        );
         assert_eq!(files.resolve_file(&file).unwrap_err(), expected);
     }
 }

@@ -1,4 +1,7 @@
 //! Session selection, creation and host custody.
+use octarium_ui_message::navigation::{Navigation, NavigationIntent};
+pub(crate) use octarium_ui_message::view::transcript::ReadingSource;
+
 use super::*;
 
 pub(crate) mod agent;
@@ -8,13 +11,10 @@ impl ViewState {
     /// The one monotonic sequence for client-authored navigation. A history
     /// admission builds its combined follow pause from the same counter, so the
     /// pause can never overtake an earlier user jump.
-    fn navigation_intent(
-        namespace: u64,
-        action: crate::nsh::runtime::history::Navigation,
-    ) -> crate::nsh::runtime::history::NavigationIntent {
+    fn navigation_intent(namespace: u64, action: Navigation) -> NavigationIntent {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        crate::nsh::runtime::history::NavigationIntent {
+        NavigationIntent {
             namespace,
             sequence: NEXT.fetch_add(1, Ordering::Relaxed),
             action,
@@ -22,11 +22,7 @@ impl ViewState {
     }
 
     /// Send one user navigation action under the current dispatch generation.
-    pub(crate) fn navigate_messages(
-        &self,
-        source: &crate::nsh::ui::conversation::ReadingSource,
-        action: crate::nsh::runtime::history::Navigation,
-    ) {
+    pub(crate) fn navigate_messages(&self, source: &ReadingSource, action: Navigation) {
         let Some(namespace) = source.2 else { return };
         if let Some(connection) = &self.connection {
             let intent = Self::navigation_intent(namespace, action);
@@ -47,7 +43,7 @@ impl ViewState {
     /// pager, which owns the row's retry surface; it is not an App toast.
     pub(crate) fn request_history(
         &self,
-        source: &crate::nsh::ui::conversation::ReadingSource,
+        source: &ReadingSource,
         demand: crate::HistoryDemand,
         request: u64,
     ) -> Result<(), octarium_api::ErrorCode> {
@@ -57,12 +53,9 @@ impl ViewState {
         let Some(connection) = &self.connection else {
             return Err(octarium_api::ErrorCode::Closed);
         };
-        let intent = source.2.map(|namespace| {
-            Self::navigation_intent(
-                namespace,
-                crate::nsh::runtime::history::Navigation::Follow(false),
-            )
-        });
+        let intent = source
+            .2
+            .map(|namespace| Self::navigation_intent(namespace, Navigation::Follow(false)));
         connection.sessions().request_history(
             request,
             source.0.clone(),
@@ -145,8 +138,8 @@ impl ViewState {
     /// The one admitted path for manual, ordinary creation and agent receipts.
     /// No selection changes until every equivalent owner/capture is unlocked.
     pub(super) fn admit_session(&self, key: SessionKey) -> bool {
-        use crate::nsh::ui::dock::{
-            pane::PaneItem,
+        use crate::nsh::window::pane::{
+            item::PaneItem,
             placement::{ResourceIdentity, ResourcePlacementId},
         };
         if self.navigation_blocked()
@@ -190,7 +183,7 @@ impl ViewState {
                             (workspace == &key.workspace
                                 && self.topology.with_untracked(|t| t.contains(*id))
                                 && d.items.contains(
-                                    &crate::nsh::ui::dock::pane::PaneItem::Session(key.clone()),
+                                    &crate::nsh::window::pane::item::PaneItem::Session(key.clone()),
                                 ))
                             .then_some(id.0)
                         })

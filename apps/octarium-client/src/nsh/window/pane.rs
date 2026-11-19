@@ -1,6 +1,11 @@
 //! Leaf selection, splits and retained resource placement.
 use super::*;
 
+pub(crate) mod item;
+pub(crate) mod placement;
+pub(crate) mod projection;
+pub(crate) mod terminal;
+
 impl ViewState {
     pub(super) fn leaf(&self) -> LeafState {
         LeafState {
@@ -44,12 +49,15 @@ impl ViewState {
         self.cancel_file_preparation();
         self.topology.update(|tree| {
             let leaves = tree.leaves();
-            let index = leaves.iter().position(|id| *id == tree.active).unwrap_or(0);
+            let index = leaves
+                .iter()
+                .position(|id| *id == tree.active())
+                .unwrap_or(0);
             tree.focus(leaves[(index + 1) % leaves.len()]);
         });
     }
     pub(crate) fn active(&self) -> Self {
-        self.for_leaf(self.topology.with(|tree| tree.active.0))
+        self.for_leaf(self.topology.with(|tree| tree.active().0))
     }
     pub(crate) fn active_session(&self) -> Memo<Option<SessionKey>> {
         let state = self.clone();
@@ -64,13 +72,13 @@ impl ViewState {
     pub(crate) fn is_active(&self) -> Memo<bool> {
         let topology = self.topology;
         let id = self.leaf_id();
-        computed(move || topology.with(|tree| tree.active == id))
+        computed(move || topology.with(|tree| tree.active() == id))
     }
     /// Additive real-resource placement admission for the next resource owner.
     /// Call only with an observed identity, not a label or active-workspace guess.
     pub(crate) fn place_resource(
         &self,
-        resource: crate::nsh::ui::dock::placement::ResourcePlacementId,
+        resource: crate::nsh::window::pane::placement::ResourcePlacementId,
         leaf: LeafId,
     ) -> bool {
         if !self.resource_admitted(&resource, leaf) {
@@ -81,7 +89,7 @@ impl ViewState {
     }
     pub(super) fn resource_admitted(
         &self,
-        resource: &crate::nsh::ui::dock::placement::ResourcePlacementId,
+        resource: &crate::nsh::window::pane::placement::ResourcePlacementId,
         leaf: LeafId,
     ) -> bool {
         !(self.navigation_blocked()
@@ -101,7 +109,7 @@ impl ViewState {
                         || r.capture.workspace.as_ref() == Some(&resource.workspace)
                             && r.capture.resources.iter().any(|(_, identity)| {
                                 resource.replaces(
-                                    &crate::nsh::ui::dock::placement::ResourcePlacementId {
+                                    &crate::nsh::window::pane::placement::ResourcePlacementId {
                                         workspace: resource.workspace.clone(),
                                         identity: identity.clone(),
                                     },
@@ -142,14 +150,18 @@ impl ViewState {
             return None;
         }
         let mut tree = self.topology.get_untracked();
-        let id = tree.split(self.leaf_id(), axis)?;
+        let id = tree.split(
+            self.leaf_id(),
+            axis,
+            octarium_domain::workspace::MAX_LAYOUT_NODES,
+        )?;
         self.append_leaf(id);
         self.topology.set(tree);
         Some(id)
     }
     #[allow(dead_code)]
     pub(crate) fn split_selected_tab(&self, axis: Axis) -> Option<LeafId> {
-        let item = crate::nsh::ui::dock::pane::Pane::new(self)
+        let item = crate::nsh::window::pane::projection::Pane::new(self)
             .selected()
             .get_untracked()?;
         let capture = self.capture_tab_drag(item)?;
@@ -157,8 +169,8 @@ impl ViewState {
             &capture,
             self.leaf_id(),
             match axis {
-                Axis::Horizontal => crate::nsh::ui::dock::tree::Edge::Right,
-                Axis::Vertical => crate::nsh::ui::dock::tree::Edge::Bottom,
+                Axis::Horizontal => octarium_ui_surface::dock::tiling::Edge::Right,
+                Axis::Vertical => octarium_ui_surface::dock::tiling::Edge::Bottom,
             },
         )
     }

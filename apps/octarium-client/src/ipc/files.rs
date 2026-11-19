@@ -18,6 +18,11 @@ use octarium_wire::{
 
 use super::remote::{RemoteClient, RemoteError};
 
+mod create;
+pub use create::{
+    CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
+};
+
 #[cfg(feature = "nsh")]
 mod source;
 #[cfg(feature = "nsh")]
@@ -30,10 +35,25 @@ mod tests;
 pub struct RemoteFiles {
     client: Arc<RemoteClient>,
     workspace: WorkspaceKey,
+    daemon: octarium_wire::ids::WireServiceId,
+    create_file: bool,
 }
 impl RemoteFiles {
-    pub(crate) fn new(client: Arc<RemoteClient>, workspace: WorkspaceKey) -> Self {
-        Self { client, workspace }
+    pub(crate) fn new(
+        client: Arc<RemoteClient>,
+        workspace: WorkspaceKey,
+        bootstrap: &octarium_wire::catalog::WireBootstrap,
+    ) -> Self {
+        Self {
+            client,
+            workspace,
+            daemon: bootstrap.service.clone(),
+            create_file: bootstrap
+                .capabilities
+                .features
+                .iter()
+                .any(|feature| feature == octarium_wire::file_create::FEATURE_FILE_CREATE),
+        }
     }
     pub fn workspace(&self) -> &WorkspaceKey {
         &self.workspace

@@ -5,15 +5,23 @@ use std::collections::HashMap;
 use octarium_api::{BackendId, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 
+use super::summary::{Activity, GitFacts, Summary};
 use crate::nsh::{
-    model::Model,
     ui::shell::sidebar::model::{NavigationModel, ProjectRow},
+    window::model::Model,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Target {
     Project(ProjectId),
     Workspace(ProjectId, WorkspaceKey),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Mode {
+    #[default]
+    Projects,
+    Activity,
 }
 
 #[derive(Clone, PartialEq)]
@@ -26,11 +34,23 @@ pub(super) struct Row {
     pub(super) diagnostic: Option<&'static str>,
     pub(super) expanded: bool,
     pub(super) selected: bool,
+    pub(super) summary: Option<Summary>,
+    pub(super) section_start: bool,
+}
+
+impl Row {
+    fn activity(&self) -> Activity {
+        self.summary
+            .as_ref()
+            .map_or(Activity::Unobserved, |summary| summary.activity)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Binding {
     backend: Option<BackendId>,
+    git_service: Option<ServiceId>,
+    git: HashMap<WorkspaceKey, GitFacts>,
     projects: HashMap<ProjectId, ProjectId>,
     next_project: u64,
     navigation: NavigationModel,
@@ -58,7 +78,7 @@ impl Binding {
             .clone()
     }
 
-    pub(super) fn rows(&mut self, model: &Model) -> Vec<Row> {
+    pub(super) fn rows(&mut self, model: &Model, mode: Mode) -> Vec<Row> {
         let backend = model
             .registry_service
             .as_ref()
@@ -69,6 +89,17 @@ impl Binding {
                 ..Self::default()
             };
         }
+        // Retain last observed Git facts within this daemon epoch. Unlike Git
+        // identity, activity is live and is never carried across observation scopes.
+        if self.git_service != model.registry_service {
+            self.git_service = model.registry_service.clone();
+            self.git.clear();
+        }
+        if let Some((key, git)) = GitFacts::observed(model) {
+            self.git.insert(key.clone(), git);
+        }
+        self.git
+            .retain(|key, _| model.workspaces.iter().any(|row| &row.key == key));
         let mut groups = Vec::new();
         let mut shared = Vec::new();
         for project in &model.projects {
@@ -139,17 +170,21 @@ impl Binding {
                 || virtual_id
                     .as_ref()
                     .is_some_and(|id| self.navigation.is_expanded(id));
-            rows.push(Row {
-                service: model.registry_service.clone(),
-                request: model.request,
-                target: Target::Project(project.id.clone()),
-                occurrence: 0,
-                title: project.title.clone(),
-                diagnostic,
-                expanded,
-                selected: false,
-            });
-            if expanded {
+            if mode == Mode::Projects {
+                rows.push(Row {
+                    service: model.registry_service.clone(),
+                    request: model.request,
+                    target: Target::Project(project.id.clone()),
+                    occurrence: 0,
+                    title: project.title.clone(),
+                    diagnostic,
+                    expanded,
+                    selected: false,
+                    summary: None,
+                    section_start: false,
+                });
+            }
+            if expanded || mode == Mode::Activity {
                 rows.extend(children.into_iter().map(|row| Row {
                     service: model.registry_service.clone(),
                     request: model.request,
@@ -157,6 +192,14 @@ impl Binding {
                     occurrence: 0,
                     title: row.title.clone(),
                     diagnostic,
+                    summary: Some(Summary::for_workspace(
+                        model,
+                        row,
+                        &self.git,
+                        mode,
+                        diagnostic.is_none(),
+                    )),
+                    section_start: false,
                     expanded: false,
                     selected: diagnostic.is_none()
                         && self.navigation.is_active(&row.key.workspace)
@@ -182,6 +225,8 @@ impl Binding {
                     occurrence: 0,
                     title: row.title.clone(),
                     diagnostic: Some("Project authority unavailable"),
+                    summary: Some(Summary::for_workspace(model, row, &self.git, mode, false)),
+                    section_start: false,
                     expanded: false,
                     selected: false,
                 }),
@@ -194,6 +239,15 @@ impl Binding {
             row.occurrence = *occurrence;
             *occurrence += 1;
         }
+        if mode == Mode::Activity {
+            rows.sort_by_key(Row::activity);
+            let mut previous = None;
+            for row in &mut rows {
+                let activity = row.activity();
+                row.section_start = previous != Some(activity);
+                previous = Some(activity);
+            }
+        }
         rows
     }
 
@@ -203,3 +257,6 @@ impl Binding {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -258,7 +258,7 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
     // Drive the production queue/worker receipts. Never inject resolve_close.
     use octarium_domain::workspace::WorkspaceFileId;
 
-    use crate::nsh::ui::dock::pane::{Pane, PaneItem};
+    use crate::nsh::window::pane::projection::{Pane, PaneItem};
     macro_rules! wait_close {
         ($check:expr) => {{
             let until = Instant::now() + Duration::from_secs(30);
@@ -305,9 +305,9 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
         );
         let expected = s.model.with(|model| {
             let row = model.sessions.iter().find(|row| row.key == key).unwrap();
-            crate::nsh::ui::dock::placement::ResourcePlacementId {
+            crate::nsh::window::pane::placement::ResourcePlacementId {
                 workspace: key.workspace.clone(),
-                identity: crate::nsh::ui::dock::placement::ResourceIdentity::Session {
+                identity: crate::nsh::window::pane::placement::ResourceIdentity::Session {
                     key: key.clone(),
                     authority_request: model.request,
                     service: model.service.clone(),
@@ -390,6 +390,12 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
         .controller
         .latest()
         .is_some_and(|v| v.state == octarium_ui_terminal::controller::TerminalState::Running));
+    // The default slot is not the pane's identity. Keep an idle sibling current
+    // so this check deterministically covers a retained, nondefault terminal.
+    let sibling = run(&mut core, driver, |s| {
+        s.connection.as_ref().unwrap().create_terminal().unwrap()
+    });
+    assert_ne!(sibling.request, binding.request);
     // A → B → A must reuse the exact binding/controller and keep A's acquired
     // PTY lane alive even after session close authorities for A are withdrawn.
     let other = daemon
@@ -404,31 +410,67 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
         .workspace
         .to_api()
         .unwrap();
-    let target = other.clone();
-    run(&mut core, driver, move |s| s.select_workspace(target));
-    wait_close!(
-        move |s| s.model.get().selected.as_ref() == Some(&other) && s.model.get().service.is_some()
-    );
-    let target = workspace.clone();
-    run(&mut core, driver, move |s| s.select_workspace(target));
-    let expected = workspace.clone();
-    wait_close!(move |s| s.model.get().selected.as_ref() == Some(&expected)
-        && s.model.get().service.is_some());
+    // Registry snapshots may refuse while the durable read-index refresh owns
+    // the mutex. The production worker does not replay failed business calls.
+    // Simulate a fresh explicit selection only for this exact pre-acquire read
+    // refusal; never retry acquisition failures or unknown outcomes.
+    for destination in [other, workspace.clone()] {
+        let target = destination.clone();
+        run(&mut core, driver, move |s| s.select_workspace(target));
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            tick(&mut core, driver, &mut host);
+            let expected = destination.clone();
+            let (ready, refused_snapshot) = run(&mut core, driver, move |s| {
+                let model = s.model.get();
+                let current = model.selected.as_ref() == Some(&expected);
+                (
+                    current && model.service.is_some(),
+                    current
+                        && model.status == Status::ObservationUnavailable
+                        && model.error.as_deref()
+                            == Some(
+                                "the daemon refused the operation: Busy: the workspace registry is contended; retry",
+                            ),
+                )
+            });
+            if ready {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "explicit workspace selection stalled: {:?}",
+                run(&mut core, driver, |s| s.model.get().error)
+            );
+            if refused_snapshot {
+                let target = destination.clone();
+                run(&mut core, driver, move |s| s.select_workspace(target));
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
     let parked = binding.clone();
+    let restored = run(&mut core, driver, move |s| {
+        s.connection
+            .as_ref()
+            .unwrap()
+            .retained_terminal(parked.request)
+    })
+    .expect("the original terminal tab must remain retained");
+    assert_eq!(restored.request, binding.request);
+    assert_eq!(restored.scope, binding.scope);
+    assert_eq!(
+        restored.controller.generation(),
+        binding.controller.generation()
+    );
+    assert_ne!(restored.authority_request, binding.authority_request);
+    assert_eq!(
+        restored.controller.latest().unwrap().state,
+        octarium_ui_terminal::controller::TerminalState::Running
+    );
+    let request = binding.request;
     run(&mut core, driver, move |s| {
-        let restored = s.connection.as_ref().unwrap().terminal().unwrap();
-        assert_eq!(restored.request, parked.request);
-        assert_eq!(restored.scope, parked.scope);
-        assert_eq!(
-            restored.controller.generation(),
-            parked.controller.generation()
-        );
-        assert_ne!(restored.authority_request, parked.authority_request);
-        assert_eq!(
-            restored.controller.latest().unwrap().state,
-            octarium_ui_terminal::controller::TerminalState::Running
-        );
-        Pane::new(&s.active()).select(PaneItem::Terminal(parked.request));
+        Pane::new(&s.active()).select(PaneItem::Terminal(request));
     });
     let closing_request = binding.request;
     run(&mut core, driver, move |s| {

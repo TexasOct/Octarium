@@ -2,10 +2,9 @@
 
 mod mounted;
 
-use crate::nsh::{
-    ui::dock::tree::Axis,
-    window::drag::{gesture::*, tests::run},
-};
+use octarium_ui_surface::dock::tiling::Axis;
+
+use crate::nsh::window::drag::{gesture::*, tests::run};
 
 fn capture_with_geometry(state: &ViewState, item: PaneItem, size: (f32, f32)) -> Capture {
     let mut capture = state.capture_tab_drag(item).unwrap();
@@ -29,7 +28,8 @@ fn every_edge_preview_is_the_exact_admitted_candidate_rectangle() {
             (Edge::Top, (800.0, 39.0)),
             (Edge::Bottom, (800.0, 1199.0)),
         ] {
-            let preview = target_at(&capture, point, &[]).expect("visible edge must offer a split");
+            let preview = target_at(&capture, point, &MeasuredTabs::default())
+                .expect("visible edge must offer a split");
             assert_eq!(preview.edge, Some(edge));
             let (tree, moved) = capture.proposal(LeafId(0), edge).unwrap();
             let projection = tree.project(1600.0, 1200.0, 6.0, dimension::SPLIT_PANE_MIN);
@@ -46,7 +46,7 @@ fn every_edge_preview_is_the_exact_admitted_candidate_rectangle() {
         }
         for point in [(800.0, 600.0), (-1.0, 600.0), (1601.0, 600.0)] {
             assert!(
-                target_at(&capture, point, &[]).is_none(),
+                target_at(&capture, point, &MeasuredTabs::default()).is_none(),
                 "same-pane centre and outside must cancel"
             );
         }
@@ -90,7 +90,7 @@ fn relocating_a_pane_previews_its_expanded_candidate_not_half_the_old_target() {
             size: (1600.0, 1200.0),
             gap: 6.0,
         });
-        let preview = target_at(&capture, (1200.0, 39.0), &[]).unwrap();
+        let preview = target_at(&capture, (1200.0, 39.0), &MeasuredTabs::default()).unwrap();
         assert_eq!((preview.target, preview.edge), (target, Some(Edge::Top)));
         assert_eq!(preview.rect.width, 1600.0);
         assert_eq!(preview.rect.height, 597.0);

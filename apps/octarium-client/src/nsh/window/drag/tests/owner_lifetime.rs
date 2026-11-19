@@ -121,7 +121,7 @@ fn TerminalDragFixture() -> impl IntoElement {
             let tree = state.topology.get_untracked();
             assert_eq!(tree.leaves().len(), 2);
             assert!(tree.contains(LeafId(0)) && tree.contains(LeafId(1)));
-            assert_eq!(tree.active, LeafId(1));
+            assert_eq!(tree.active(), LeafId(1));
             let destination = Pane::new(&state.for_leaf(1));
             assert_eq!(destination.items().get(), vec![PaneItem::Terminal(10)]);
             assert_eq!(destination.selected().get(), Some(PaneItem::Terminal(10)));

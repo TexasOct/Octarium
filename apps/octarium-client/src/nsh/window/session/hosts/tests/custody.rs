@@ -4,13 +4,12 @@
 //! merely constructed `ensure_session_host` body has not adopted its editor
 //! binding yet, so retention pins it until the frame runs; the mounted fixture
 //! is the honest way to exercise ordinary inactive bodies.
-use crate::nsh::{
-    ui::dock::{
-        closing::ClosePhase,
-        pane::{Pane, PaneItem},
-        tree::Axis,
-    },
-    window::session::hosts::{tests::*, *},
+use octarium_ui_surface::dock::tiling::Axis;
+
+use crate::nsh::window::{
+    closing::queue::ClosePhase,
+    pane::{item::PaneItem, projection::Pane},
+    session::hosts::{tests::*, *},
 };
 
 fn split_leaf(core: &mut nsh_core::Core<nsh_core::ApproxTextEngine>) -> LeafId {

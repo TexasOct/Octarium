@@ -21,6 +21,7 @@ nsh = [
     "dep:octarium-ui-message",
     "dep:octarium-ui-settings",
     "dep:octarium-ui-subagents",
+    "dep:octarium-ui-surface",
     "dep:octarium-ui-syntax",
     "dep:octarium-ui-terminal",
     "dep:octarium-ui-text",
@@ -61,6 +62,7 @@ octarium-ui-message               = { workspace = true, optional = true }
 octarium-ui-sessions              = { workspace = true, optional = true }
 octarium-ui-settings              = { workspace = true, optional = true }
 octarium-ui-subagents             = { workspace = true, optional = true }
+octarium-ui-surface               = { workspace = true, optional = true }
 octarium-ui-syntax                = { workspace = true, optional = true }
 octarium-ui-terminal              = { workspace = true, optional = true }
 octarium-ui-text                  = { workspace = true, optional = true }

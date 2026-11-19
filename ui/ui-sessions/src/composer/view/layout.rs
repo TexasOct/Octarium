@@ -1,0 +1,96 @@
+//! Shared composer layout, independent of draft or session state.
+use nsh_core::{element::View, prelude::*};
+use octarium_ui_theme::style::{self, ColorRole, dimension};
+
+use crate::composer::protocol::EditorMeasure;
+
+/// Reading-width column surrounding the composer surface.
+pub fn composer_column() -> View {
+    view()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .min_w(px(0.0))
+        .max_w(px(dimension::READING_MAX))
+        .mx(auto())
+        // No band above the surface: the input starts where the stream's
+        // viewport ends, and the floating controls hang over the stream.
+        .px(px(dimension::COMPOSER_WRAP_INSET_X))
+        .pb(px(dimension::COMPOSER_WRAP_INSET_BOTTOM))
+        .gap(px(dimension::COMPOSER_HINT_INSET_TOP))
+        .relative()
+}
+
+/// Card surface shared by draft and active session.
+pub fn composer_surface() -> View {
+    view()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .min_w(px(0.0))
+        .bg(style::color(ColorRole::Composer))
+        .border(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::ComposerBorder))
+        .rounded(px(style::shape::COMPOSER))
+}
+
+/// Toolbar geometry below the native text area.
+pub fn composer_toolbar() -> View {
+    view()
+        .flex_row()
+        .flex_none()
+        .min_w(px(0.0))
+        .items_center()
+        .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
+        .pt(px(dimension::COMPOSER_TOOLBAR_INSET_TOP))
+        .px(px(dimension::COMPOSER_TOOLBAR_INSET_X))
+        .pb(px(dimension::COMPOSER_TOOLBAR_INSET_BOTTOM))
+}
+
+/// Wrap whole picker chips when the available width is narrow.
+pub fn composer_picker_group() -> View {
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
+        .gap(px(dimension::COMPOSER_TOOLBAR_GAP))
+}
+
+/// Size the native editor from its measured content and available viewport.
+pub fn composer_textarea_height(
+    native_content: Option<EditorMeasure>,
+    available_height: f32,
+    short: bool,
+    measured_extras: f32,
+) -> f32 {
+    // Real measured shelves include permission/queue/completion, attachments and
+    // the hint. Toolbar/outer insets are construction metrics, not fake lines.
+    let reserved = dimension::COMPOSER_ACTION
+        + dimension::COMPOSER_TOOLBAR_INSET_TOP
+        + dimension::COMPOSER_TOOLBAR_INSET_BOTTOM
+        + dimension::BORDER * 2.0
+        + dimension::COMPOSER_WRAP_INSET_BOTTOM
+        + dimension::COMPOSER_HINT_INSET_TOP * 2.0
+        + if measured_extras.is_finite() {
+            measured_extras.max(0.0)
+        } else {
+            0.0
+        };
+    let budget = if available_height.is_finite() {
+        available_height.max(0.0) * if short { 0.45 } else { 0.55 } - reserved
+    } else {
+        0.0
+    };
+    let measured = native_content.filter(|measure| measure.valid());
+    let minimum = measured
+        .map(|measure| measure.minimum_height + dimension::COMPOSER_NATIVE_TOP)
+        .unwrap_or(dimension::COMPOSER_LINE_MIN)
+        .min(dimension::COMPOSER_TEXTAREA_MAX);
+    let cap = budget.clamp(minimum, dimension::COMPOSER_TEXTAREA_MAX);
+    measured
+        .map(|measure| measure.height + dimension::COMPOSER_NATIVE_TOP)
+        .unwrap_or(minimum)
+        .clamp(minimum, cap)
+}

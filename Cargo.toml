@@ -1,6 +1,10 @@
 [workspace]
 default-members = ["apps/octarium-client", "apps/octarium-daemon", "apps/octarium-supervisor"]
-members         = ["apps/*", "crates/*"]
+members         = [
+    "apps/*",
+    "crates/*",
+    "ui/*",
+]
 resolver        = "3"
 
 [workspace.package]
@@ -31,15 +35,16 @@ octarium-telemetry       = { path = "crates/telemetry" }
 octarium-terminal-agents = { path = "crates/terminal-agents" }
 octarium-test-support    = { path = "crates/test-support" }
 octarium-transport       = { path = "crates/transport" }
-octarium-ui-files        = { path = "crates/ui-files" }
-octarium-ui-message      = { path = "crates/ui-message" }
-octarium-ui-sessions     = { path = "crates/ui-sessions" }
-octarium-ui-settings     = { path = "crates/ui-settings" }
-octarium-ui-subagents    = { path = "crates/ui-subagents" }
-octarium-ui-syntax       = { path = "crates/ui-syntax" }
-octarium-ui-terminal     = { path = "crates/ui-terminal" }
-octarium-ui-text         = { path = "crates/ui-text" }
-octarium-ui-theme        = { path = "crates/ui-theme" }
+octarium-ui-files        = { path = "ui/ui-files" }
+octarium-ui-message      = { path = "ui/ui-message" }
+octarium-ui-sessions     = { path = "ui/ui-sessions" }
+octarium-ui-settings     = { path = "ui/ui-settings" }
+octarium-ui-subagents    = { path = "ui/ui-subagents" }
+octarium-ui-surface      = { path = "ui/ui-surface" }
+octarium-ui-syntax       = { path = "ui/ui-syntax" }
+octarium-ui-terminal     = { path = "ui/ui-terminal" }
+octarium-ui-text         = { path = "ui/ui-text" }
+octarium-ui-theme        = { path = "ui/ui-theme" }
 octarium-wire            = { path = "crates/wire" }
 
 alacritty_terminal = "=0.25.1"

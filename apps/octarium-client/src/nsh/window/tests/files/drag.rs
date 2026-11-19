@@ -1,8 +1,7 @@
 //! Real Editor Actor activation/placement regressions; no physical PTY evidence.
-use crate::nsh::{
-    ui::dock::tree::{Edge, LeafId},
-    window::tests::files::*,
-};
+use octarium_ui_surface::dock::tiling::{Edge, LeafId};
+
+use crate::nsh::window::tests::files::*;
 
 #[test]
 fn inactive_file_drag_waits_for_actor_ack_and_moves_only_the_captured_file() {
@@ -49,13 +48,12 @@ fn inactive_file_drag_waits_for_actor_ack_and_moves_only_the_captured_file() {
         assert!(editor.view().documents == before_documents);
         let current = state.placements.get();
         for (identity, original) in &placements.resources {
-            let expected =
-                match &identity.identity {
-                    crate::nsh::ui::dock::placement::ResourceIdentity::File {
-                        file: moved, ..
-                    } if moved == &file("x") => target,
-                    _ => *original,
-                };
+            let expected = match &identity.identity {
+                crate::nsh::window::pane::placement::ResourceIdentity::File {
+                    file: moved, ..
+                } if moved == &file("x") => target,
+                _ => *original,
+            };
             assert_eq!(current.resources.get(identity), Some(&expected));
         }
         assert!(!state.session_surface.get());
@@ -187,7 +185,7 @@ fn terminal_drag_selects_the_remaining_file_without_moving_its_resource() {
         for (resource, leaf) in &before.resources {
             if matches!(
                 resource.identity,
-                crate::nsh::ui::dock::placement::ResourceIdentity::File { .. }
+                crate::nsh::window::pane::placement::ResourceIdentity::File { .. }
             ) {
                 assert_eq!(after.resources.get(resource), Some(leaf));
             }

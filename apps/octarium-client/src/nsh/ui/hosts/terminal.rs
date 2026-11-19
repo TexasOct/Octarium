@@ -2,38 +2,24 @@
 use std::{rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_terminal::{
-    controller::TerminalReceiptKind,
-    view::{
-        TerminalActions, TerminalFont, TerminalLeaf, TerminalPageText, TerminalTabState,
-        terminal_actions, terminal_body, terminal_input_recovery, terminal_tab_state,
-    },
+use octarium_ui_terminal::view::{
+    TerminalFont, TerminalLeaf, localize_terminal_page_text, observe_terminal_tab_agent,
+    terminal_actions, terminal_body, terminal_input_recovery, terminal_tab_state,
 };
 
 use crate::nsh::window::ViewState;
-
-#[derive(Clone)]
-pub(crate) struct Projection {
-    pub(crate) request: u64,
-    pub(crate) actions: TerminalActions,
-    pub(crate) state: Memo<TerminalTabState>,
-    pub(crate) agent_kind: Option<octarium_api::terminal_agents::TerminalAgentKind>,
-    pub(crate) agent:
-        Memo<Option<std::sync::Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>>>,
-}
+pub(crate) use crate::nsh::window::pane::terminal::Projection;
 
 /// One permanently parented native host per exact binding, never per active tab.
 pub(crate) fn retained(
     state: ViewState,
-    geometry: Memo<crate::nsh::ui::dock::tree::Projection>,
+    geometry: Memo<octarium_ui_surface::dock::tiling::Projection>,
     family: Memo<String>,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
-    use crate::nsh::ui::dock::{
-        pane::PaneItem,
+    use crate::nsh::window::pane::{
+        item::PaneItem,
         placement::{ResourceIdentity, ResourcePlacementId},
-        projection as tiles,
     };
     let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
     let notifications = use_context::<crate::nsh::ui::notifications::Notifications>()
@@ -99,7 +85,7 @@ pub(crate) fn retained(
                 if host_state.model.with(|m| {
                     m.selected.as_ref() != Some(&workspace)
                         || m.request != live_binding.get().authority_request
-                        || !matches!(m.status, crate::nsh::model::Status::Observing)
+                        || !matches!(m.status, crate::nsh::window::model::Status::Observing)
                 }) {
                     return false;
                 }
@@ -113,7 +99,7 @@ pub(crate) fn retained(
                     })
             });
             let bounds = computed(move || {
-                let rect = owner
+                owner
                     .get()
                     .and_then(|id| {
                         geometry.with(|g| {
@@ -123,8 +109,7 @@ pub(crate) fn retained(
                                 .map(|(_, r)| *r)
                         })
                     })
-                    .unwrap_or_default();
-                tiles::terminal_body_bounds(rect)
+                    .unwrap_or_default()
             });
             let register = state.clone();
             let observe = state.clone();
@@ -134,17 +119,7 @@ pub(crate) fn retained(
                 .agent_intent
                 .as_ref()
                 .and_then(|intent| intent.kind());
-            let controller = binding.controller.clone();
-            let agent = signal(controller.latest().and_then(|view| view.agent.clone()));
-            // The body helper hides metadata outside Running. Tabs must also
-            // observe failed/exited outcomes; a busy latest() is not a reset.
-            set_interval(Duration::from_millis(16), move || {
-                if let Some(view) = controller.latest()
-                    && agent.get_untracked() != view.agent
-                {
-                    agent.set(view.agent.clone());
-                }
-            });
+            let agent = observe_terminal_tab_agent(binding.controller.clone());
             let link_window = state.clone();
             let link_workspace = workspace.clone();
             let leaf = TerminalLeaf::new(binding.controller, binding.scope, binding.opener)
@@ -161,14 +136,20 @@ pub(crate) fn retained(
                     {
                         return false;
                     }
-                    leaf.open_file_link(&link_workspace, target, Some(notifications))
+                    leaf.open_file_link(
+                        &link_workspace,
+                        target,
+                        Some(std::rc::Rc::new(move |message, level| {
+                            notifications.publish_at(message, level)
+                        })),
+                    )
                 }))
                 .with_focus(octarium_ui_terminal::view::TerminalFocus {
                     register: Rc::new(move |element| {
                         register.register_content_focus(
                             workspace.clone(),
                             PaneItem::Terminal(request),
-                            octarium_store::workspaces::layout::FocusTarget::Terminal,
+                            crate::nsh::window::FocusTarget::Terminal,
                             Rc::new(move || {
                                 element.command("restoreFocus", serde_json::Value::Null)
                             }),
@@ -178,7 +159,7 @@ pub(crate) fn retained(
                         observe.observe_content_focus(
                             &observed_workspace,
                             &PaneItem::Terminal(request),
-                            octarium_store::workspaces::layout::FocusTarget::Terminal,
+                            crate::nsh::window::FocusTarget::Terminal,
                         )
                     }),
                 })
@@ -191,7 +172,9 @@ pub(crate) fn retained(
                     size: None,
                 });
             notifications.terminal_input(request, terminal_input_recovery(leaf.clone(), None));
-            let translations = Rc::new(move |message| translate(copy, message));
+            let translations = Rc::new(move |message| {
+                copy.with(|i18n| localize_terminal_page_text(&mut i18n.borrow_mut(), message))
+            });
             let actions = terminal_actions(leaf.clone(), None, translations.clone());
             let tab_state = terminal_tab_state(leaf.clone(), None, translations.clone());
             projections.update(|p| {
@@ -202,7 +185,7 @@ pub(crate) fn retained(
                         actions,
                         state: tab_state,
                         agent_kind,
-                        agent: computed(move || agent.get()),
+                        agent,
                     },
                 );
             });
@@ -220,123 +203,19 @@ pub(crate) fn retained(
                     active.for_leaf(id.0).activate();
                 }
             });
-            view()
-                .element_ref(&focus)
-                .absolute()
-                .z_index(1)
-                .left(move || px(bounds.get().x))
-                .top(move || px(bounds.get().y))
-                .w(move || px(bounds.get().width))
-                .h(move || px(bounds.get().height))
-                .overflow_hidden()
-                .style_when(move || !visible.get(), |s| s.hidden())
-                .child(octarium_ui_theme::native::clip_scope(
-                    focus,
-                    || 0.0,
-                    move || terminal_body(leaf.clone(), None, translations.clone()).into_element(),
-                ))
+            octarium_ui_surface::dock::retained_tile_body(
+                &focus,
+                move || {
+                    let rect = bounds.get();
+                    [rect.x, rect.y, rect.width, rect.height]
+                },
+                move || visible.get(),
+            )
+            .child(octarium_ui_theme::native::clip_scope(
+                focus,
+                || 0.0,
+                move || terminal_body(leaf.clone(), None, translations.clone()).into_element(),
+            ))
         },
     )
-}
-
-fn translate(
-    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
-    message: TerminalPageText,
-) -> String {
-    copy.with(|i18n| translate_with(i18n, message))
-}
-
-fn translate_with(
-    copy: &std::cell::RefCell<octarium_i18n::I18n>,
-    message: TerminalPageText,
-) -> String {
-    use MessageId as M;
-    use TerminalPageText as T;
-    let mut args = Vec::new();
-    let id = match message {
-        T::Title => M::TerminalTitle,
-        T::NotStarted => M::TerminalNotStarted,
-        T::Starting => M::TerminalStarting,
-        T::Running => M::TerminalRunning,
-        T::Exited(None) => M::TerminalExited,
-        T::Exited(Some(code)) => {
-            args.push(("code", UiValue::Unsigned(code.into())));
-            M::TerminalExitedCode
-        }
-        T::Closing => M::TerminalClosing,
-        T::Closed => M::TerminalClosed,
-        T::CloseFailed => M::TerminalCloseFailed,
-        T::Failed => M::TerminalObservationFailed,
-        T::Start => M::TerminalStartAction,
-        T::Attach => M::TerminalAttachAction,
-        T::Resume => M::TerminalResumeAction,
-        T::Close => M::TerminalCloseAction,
-        T::Cancel => M::NoticeCancel,
-        T::ConfirmCloseTitle => M::TerminalConfirmCloseTitle,
-        T::ConfirmCloseDetail => M::TerminalConfirmCloseDetail,
-        T::IdleDetail => M::TerminalIdleDetail,
-        T::AttachDetail => M::TerminalAttachDetail,
-        T::StartingDetail => M::TerminalStartingDetail,
-        T::EndedDetail => M::TerminalEndedDetail,
-        T::Unavailable => M::TerminalUnavailable,
-        T::InputPaused => M::TerminalInputPaused,
-        T::WaitingForInputOwner => M::TerminalWaitingForInputOwner,
-        T::WaitingForInputOperation => M::TerminalWaitingForInputOperation,
-        T::Error(reason) => {
-            args.push(("reason", UiValue::Text(reason)));
-            M::TerminalFailed
-        }
-        T::Receipt(receipt) => {
-            let operation = match receipt.kind {
-                TerminalReceiptKind::Launch => M::TerminalReceiptLaunch,
-                TerminalReceiptKind::Attach => M::TerminalReceiptAttach,
-                TerminalReceiptKind::Close => M::TerminalReceiptClose,
-            };
-            args.push((
-                "operation",
-                UiValue::Text(copy.borrow_mut().tr(operation, &[])),
-            ));
-            args.push(("request", UiValue::Unsigned(receipt.request)));
-            args.push(("generation", UiValue::Unsigned(receipt.generation)));
-            match receipt.result {
-                Ok(()) => M::TerminalReceiptAccepted,
-                Err(reason) => {
-                    args.push(("reason", UiValue::Text(reason)));
-                    M::TerminalReceiptRejected
-                }
-            }
-        }
-    };
-    copy.borrow_mut().tr(id, &args)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-
-    use octarium_domain::settings::locale::SupportedLocale;
-    use octarium_i18n::I18n;
-    use octarium_ui_terminal::controller::TerminalReceipt;
-
-    use super::*;
-
-    #[test]
-    fn terminal_copy_follows_locale_without_changing_external_payloads() {
-        let copy = RefCell::new(I18n::new(SupportedLocale::EnUs));
-        let english = translate_with(&copy, TerminalPageText::Title);
-        copy.borrow_mut().set_locale(SupportedLocale::ZhCn);
-        assert_ne!(english, translate_with(&copy, TerminalPageText::Title));
-        let message = translate_with(
-            &copy,
-            TerminalPageText::Receipt(TerminalReceipt {
-                kind: TerminalReceiptKind::Launch,
-                request: 123,
-                generation: 456,
-                result: Err("verbatim daemon payload".into()),
-            }),
-        );
-        assert!(message.contains("123"));
-        assert!(message.contains("456"));
-        assert!(message.contains("verbatim daemon payload"));
-    }
 }

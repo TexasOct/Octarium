@@ -48,12 +48,18 @@ fn MaterialFixture() -> impl IntoElement {
     let preferences = signal(MaterialPreferences::default());
     let live = computed(move || preferences.get());
     let enabled = install(reduce.read_only(), live);
+    let coverage = workspace_opacity(enabled, live, computed(dark));
     view()
         .relative()
         .w_full()
         .h_full()
         .p_safe_area()
         .child(surface(enabled, live).optional_label(Some("Shell material".into())))
+        .child(
+            octarium_ui_surface::dock::frame(computed(|| false))
+                .bg(move || style::tint(ColorRole::Pane, coverage.get()))
+                .optional_label(Some("Workspace material".into())),
+        )
         .child(
             view()
                 .flex_1()
@@ -104,7 +110,7 @@ fn environment(mode: WindowMode, dark: bool) -> Environment {
 }
 
 #[test]
-fn live_intensity_and_toggle_keep_content_opaque_and_survive_fallbacks() {
+fn shell_and_workspace_follow_intensity_while_controls_stay_opaque() {
     use octarium_domain::settings::material::MaterialIntensity;
     let mut app = MenuHarness::new(&Root::new::<MaterialFixture>(|| ()), 1200.0, 800.0);
     let shell = app.labels["Shell material"];
@@ -118,14 +124,25 @@ fn live_intensity_and_toggle_keep_content_opaque_and_survive_fallbacks() {
         for percent in [0, 37, 72, 88, 100] {
             let intensity = MaterialIntensity::new(percent).unwrap();
             app.press(&format!("{percent}% frosting"));
+            let workspace_alpha = |app: &MenuHarness| {
+                app.styles[&app.labels["Workspace material"]]
+                    .background_color
+                    .0
+                    & 0xff
+            };
+            let expected_workspace =
+                (tokens::workspace_tint(intensity, dark) * 255.0).round() as u32;
+            assert_eq!(workspace_alpha(&app), expected_workspace);
             let expected = (tokens::shell_tint(intensity) * 255.0).round() as u32;
             assert_eq!(alpha(&app), expected);
             app.press("Toggle material");
             assert_eq!(alpha(&app), 255);
             app.press("Toggle material");
+            assert_eq!(workspace_alpha(&app), expected_workspace);
             assert_eq!(alpha(&app), expected, "toggle retains intensity");
             app.press("Reduce transparency");
             assert_eq!(alpha(&app), 255);
+            assert_eq!(workspace_alpha(&app), 255);
             app.press("Allow transparency");
             assert_eq!(alpha(&app), expected, "accessibility retains intensity");
             app.core
@@ -135,6 +152,7 @@ fn live_intensity_and_toggle_keep_content_opaque_and_survive_fallbacks() {
             app.core
                 .set_environment(environment(WindowMode::Normal, dark));
             app.settle();
+            assert_eq!(workspace_alpha(&app), expected_workspace);
             assert_eq!(alpha(&app), expected, "full screen retains intensity");
             assert_eq!(app.labels["Shell material"], shell);
             assert_eq!(app.labels["Opaque content"], content);

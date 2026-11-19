@@ -4,10 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use nsh_core::{
     Accessibility, ApproxTextEngine, Command, Core, EventKind, EventPayload, MountItem, NodeId,
-    PayloadValue, Points, Size, ViewKind, ViewStyle, element::Root, keymap::Keymap,
+    PayloadValue, Points, Size, ViewKind, ViewStyle, element::Root, keymap::Keymap, prelude::*,
 };
-
-use super::*;
+use octarium_ui_surface::menu::*;
 
 pub(crate) struct MenuHarness {
     pub(crate) core: Core<ApproxTextEngine>,
@@ -21,6 +20,11 @@ pub(crate) struct MenuHarness {
     drawings: HashMap<NodeId, std::sync::Arc<nsh_core::canvas::Drawing>>,
     pub(crate) vertical_scrolls: HashSet<NodeId>,
     pub(crate) focused: Option<NodeId>,
+    pub(crate) inputs: HashMap<NodeId, nsh_core::InputConfig>,
+    pub(crate) modals: HashMap<NodeId, nsh_core::ModalConfig>,
+    pub(crate) selections: Vec<(NodeId, u32, u32)>,
+    pub(crate) input_values: HashMap<NodeId, String>,
+    pub(crate) context_hosts: HashSet<NodeId>,
     keys: Keymap,
     pub(crate) components: HashMap<NodeId, String>,
     pub(crate) component_props: HashMap<NodeId, HashMap<String, serde_json::Value>>,
@@ -51,6 +55,11 @@ impl MenuHarness {
             drawings: Default::default(),
             vertical_scrolls: Default::default(),
             focused: None,
+            inputs: Default::default(),
+            modals: Default::default(),
+            selections: Default::default(),
+            input_values: Default::default(),
+            context_hosts: Default::default(),
             keys: Default::default(),
             components: Default::default(),
             component_props: Default::default(),
@@ -113,6 +122,13 @@ impl MenuHarness {
                             }
                         }
                     }
+                    MountItem::Events { id, events } => {
+                        if events.contains(EventKind::ContextMenu) {
+                            self.context_hosts.insert(id);
+                        } else {
+                            self.context_hosts.remove(&id);
+                        }
+                    }
                     MountItem::ViewProps { id, props } => {
                         self.labels.retain(|_, node| *node != id);
                         if let Some(label) = &props.accessibility.label {
@@ -128,6 +144,29 @@ impl MenuHarness {
                         if let Some(accessibility) = self.accessibility.get_mut(&id) {
                             accessibility.label = label;
                         }
+                    }
+                    MountItem::Input { id, config } => {
+                        let first = !self.inputs.contains_key(&id);
+                        let focus = config.auto_focus;
+                        self.inputs.insert(id, *config);
+                        if first && focus {
+                            self.focus(id);
+                        }
+                    }
+                    MountItem::InputValue { id, text, .. } => {
+                        self.input_values.insert(id, text);
+                    }
+                    MountItem::Text { id, text, .. } => {
+                        self.texts.insert(id, text.text.clone());
+                    }
+                    MountItem::ModalConfig { id, config } => {
+                        self.modals.insert(id, config);
+                    }
+                    MountItem::Command {
+                        id,
+                        command: Command::SetSelection { start, end },
+                    } => {
+                        self.selections.push((id, start, end));
                     }
                     MountItem::Create {
                         id,
@@ -158,15 +197,16 @@ impl MenuHarness {
                         self.images.remove(&id);
                         self.drawings.remove(&id);
                         self.vertical_scrolls.remove(&id);
+                        self.inputs.remove(&id);
+                        self.modals.remove(&id);
+                        self.input_values.remove(&id);
+                        self.context_hosts.remove(&id);
                     }
                     MountItem::ViewStyle { id, style } => {
                         self.styles.insert(id, *style);
                     }
                     MountItem::Frame { id, frame } => {
                         self.frames.insert(id, frame);
-                    }
-                    MountItem::Text { id, text, .. } => {
-                        self.texts.insert(id, text.text.to_string());
                     }
                     MountItem::Keymap(keys) => self.keys = (*keys).clone(),
                     MountItem::Command {

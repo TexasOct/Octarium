@@ -1,9 +1,4 @@
-//! Dialing the daemon: one lifecycle authority, one handshake, bounded frames.
-//!
-//! Both children stay transport-level. Registry, workspace and control
-//! contracts live in the sibling IPC modules and reach this seam only through
-//! the captured profile and the lane factory declared here.
-pub(crate) mod connection;
+//! Native daemon dialing: local endpoint selection, startup authority and lane construction.
 pub(crate) mod connector;
 mod daemon;
 mod local;

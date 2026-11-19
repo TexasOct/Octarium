@@ -1,0 +1,739 @@
+//! Captured rename receipts, not optimistic labels or current selection.
+use octarium_api::{BackendError, ErrorCode, snapshots::RegistrySnapshot};
+use octarium_domain::workspace::{
+    ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance, WorkspaceNaming,
+};
+use octarium_protocol::{OperationRequest, Outcome};
+use octarium_ui_sessions::row::SessionRow;
+use octarium_wire::{
+    catalog::{
+        OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_RELEASE, WireCommandResult,
+        WireRegistryCommandRequest, WireRegistrySnapshot, WireRetired, WireWorkspacePoll,
+    },
+    lifecycle::{
+        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_SUBSCRIBE,
+        OPERATION_UNSUBSCRIBE, WirePermissionGrant, WirePermissionReleased, WireSubscribeReply,
+        WireSubscribeResult, WireSubscriptionSnapshot, WireUnsubscribed,
+    },
+    registry::WireClientImport,
+};
+
+use super::*;
+use crate::{ipc::fixtures::ScriptedControl, runtime::snapshot::WorkspaceRow};
+
+mod backends;
+
+pub(crate) fn model() -> (Snapshot, Capture) {
+    let service = ServiceId {
+        backend: octarium_api::BackendId::parse("settings-import").unwrap(),
+        epoch: 7,
+    };
+    let workspace = WorkspaceKey {
+        backend: service.backend.clone(),
+        workspace: WorkspaceId::parse("captured").unwrap(),
+    };
+    let naming = WorkspaceNaming {
+        revision: 3,
+        ..WorkspaceNaming::legacy_preserved()
+    };
+    let capture = Capture {
+        request: 1,
+        service: service.clone(),
+        workspace: workspace.clone(),
+        naming: naming.clone(),
+    };
+    let mut model = Snapshot::connecting(1);
+    model.connected = true;
+    model.registry_service = Some(service);
+    model.registry_request = Some(1);
+    model.workspaces = vec![WorkspaceRow {
+        key: workspace,
+        title: "Old name".into(),
+        project: "Project".into(),
+        project_id: ProjectId::from_persisted_path(std::path::Path::new("/rename-fixture"))
+            .unwrap(),
+        naming: Some(naming),
+    }];
+    (model, capture)
+}
+
+pub(crate) fn peer(
+    operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
+) -> ScriptedControl {
+    ScriptedControl::with_registry(
+        WireClientImport {
+            schema: octarium_wire::WIRE_SCHEMA_VERSION,
+            backend: octarium_wire::ids::WireBackendId {
+                value: "settings-import".into(),
+            },
+            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
+            bytes: vec![],
+        },
+        operations,
+    )
+}
+
+fn registry(workspace: &WorkspaceKey) -> WireRegistrySnapshot {
+    let definition = WorkspaceDefinition {
+        id: workspace.workspace.clone(),
+        project_id: ProjectId::from_persisted_path(std::path::Path::new("/captured-project"))
+            .unwrap(),
+        name: "Captured".into(),
+        session_ids: vec![],
+    };
+    WireRegistrySnapshot::from(&RegistrySnapshot {
+        workspaces: vec![definition.clone()],
+        workspace_naming: [(definition.id, WorkspaceNaming::legacy_preserved())].into(),
+        ..Default::default()
+    })
+}
+
+fn completed(value: impl serde::Serialize) -> Outcome {
+    Outcome::Completed {
+        body: serde_json::to_value(value).unwrap(),
+    }
+}
+
+/// Acquire/subscribe a session-visible workspace at the captured daemon epoch.
+/// Registry-only rename tests use `peer`; session lanes need this real lease.
+pub(crate) fn session_peer(
+    operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
+) -> ScriptedControl {
+    let workspace = model().1.workspace;
+    let wire_workspace = octarium_wire::ids::WireWorkspaceKey::from(&workspace);
+    let wire_service = octarium_wire::ids::WireServiceId::from(&ServiceId {
+        backend: workspace.backend.clone(),
+        epoch: 7,
+    });
+    ScriptedControl::with_registry(
+        WireClientImport {
+            schema: octarium_wire::WIRE_SCHEMA_VERSION,
+            backend: octarium_wire::ids::WireBackendId {
+                value: workspace.backend.as_str().into(),
+            },
+            format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
+            bytes: vec![],
+        },
+        move |request| {
+            if let Some(outcome) = operations(request) {
+                return Some(outcome);
+            }
+            match request.name.as_str() {
+                OPERATION_WORKSPACE_ACQUIRE => Some(completed(WireWorkspacePoll::Ready {
+                    ticket: 1,
+                    service: wire_service.clone(),
+                    workspace: wire_workspace.clone(),
+                })),
+                OPERATION_SUBSCRIBE => {
+                    let subscription = request.arguments["subscription"].as_u64()?;
+                    Some(completed(WireSubscribeReply {
+                        subscription,
+                        result: WireSubscribeResult::Snapshot {
+                            snapshot: Box::new(WireSubscriptionSnapshot {
+                                subscription,
+                                workspace: wire_workspace.clone(),
+                                service: wire_service.clone(),
+                                revision: 1,
+                                registry: registry(&workspace),
+                                terminal_agents: vec![],
+                                queue_recoveries: vec![],
+                                sessions: vec![],
+                            }),
+                        },
+                    }))
+                }
+                OPERATION_UNSUBSCRIBE => Some(completed(WireUnsubscribed {
+                    subscription: request.arguments["subscription"].as_u64()?,
+                    removed: true,
+                })),
+                OPERATION_PERMISSION_ACQUIRE => Some(completed(WirePermissionGrant {
+                    grant: 9,
+                    workspace: wire_workspace.clone(),
+                })),
+                OPERATION_PERMISSION_RELEASE => Some(completed(WirePermissionReleased {
+                    grant: request.arguments["grant"].as_u64()?,
+                })),
+                OPERATION_WORKSPACE_RELEASE => Some(completed(WireRetired {
+                    workspace: wire_workspace.clone(),
+                })),
+                _ => None,
+            }
+        },
+    )
+}
+
+pub(crate) struct Harness {
+    worker: Worker,
+    connection: Option<Connection>,
+    _directory: Option<tempfile::TempDir>,
+}
+impl Harness {
+    pub(crate) fn new(control: ClientControl) -> Self {
+        let mut worker = session::closing::tests::worker();
+        worker.backend.install_test_control(control);
+        worker.model = model().0;
+        let (panes, inbox) = mpsc::sync_channel(16);
+        worker.pane_intents = inbox;
+        let (sessions, _) = mailbox::channel();
+        let connection = Connection {
+            terminal: worker.terminal.clone(),
+            terminals: worker.terminals.clone(),
+            actions: worker.actions.clone(),
+            latest: worker.latest.clone(),
+            request: worker.request.clone(),
+            stop: worker.stop.clone(),
+            local_preferences: worker.local_preferences.clone(),
+            sessions: Rc::new(sessions),
+            locale: worker.locale.clone(),
+            panes,
+            file_creates: worker.file_creates.clone(),
+            projects: mpsc::sync_channel(1).0,
+            creations: mpsc::sync_channel(1).0,
+            editors: worker.editors.clone(),
+        };
+        Self {
+            worker,
+            connection: Some(connection),
+            _directory: None,
+        }
+    }
+    /// Attach the real acquired lane used by session commands. The scripted
+    /// peer must answer acquire/subscribe and the command operation.
+    pub(crate) fn install_session_observation(&mut self) {
+        let directory = tempfile::tempdir().unwrap();
+        let remote = RemoteWorkspace::acquire_for_test(
+            self.worker.backend.control().unwrap(),
+            model().1.workspace,
+            directory.path().to_path_buf(),
+        )
+        .unwrap();
+        self.worker.observation = Some(match Observation::subscribe(remote) {
+            Ok(observation) => observation,
+            Err(error) => panic!("session observation subscription failed: {}", error.detail),
+        });
+        self.worker.model = session_model().0;
+        self._directory = Some(directory);
+    }
+    pub(crate) fn detach(&mut self) -> Connection {
+        self.connection.take().unwrap()
+    }
+    pub(crate) fn pump(&mut self) {
+        self.worker.pane_commands();
+        self.worker.poll_workspace_rename();
+    }
+}
+
+fn receipt(capture: &Capture) -> CommandResult {
+    CommandResult::WorkspaceRenamed {
+        workspace: capture.workspace.clone(),
+        name: "New name".into(),
+        naming: WorkspaceNaming {
+            revision: 4,
+            ..WorkspaceNaming::user()
+        },
+        revision: 29,
+    }
+}
+fn pending() -> (Worker, Ticket, Capture) {
+    let (model, capture) = model();
+    let mut worker = session::closing::tests::worker();
+    worker.model = model;
+    let ticket = Ticket::pending();
+    worker.renames.insert(
+        capture.workspace.backend.clone(),
+        Job {
+            capture: RegistryCapture::Workspace(capture.clone()),
+            name: "New name".into(),
+            ticket: ticket.clone(),
+        },
+    );
+    (worker, ticket, capture)
+}
+fn complete(ticket: &Ticket, outcome: RegistryCommandOutcome) {
+    *ticket_results(ticket).lock().unwrap() = Some(outcome);
+}
+fn until(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !ready() {
+        assert!(Instant::now() < deadline, "rename fixture timed out");
+        thread::sleep(Duration::from_millis(3));
+    }
+}
+
+#[test]
+fn exact_receipt_updates_only_the_captured_row_without_selection_or_older_rollback() {
+    let (mut worker, ticket, capture) = pending();
+    let other = WorkspaceKey {
+        workspace: WorkspaceId::parse("selected-other").unwrap(),
+        ..capture.workspace.clone()
+    };
+    worker.model.selected = Some(other.clone());
+    complete(
+        &ticket,
+        RegistryCommandOutcome::Completed(Box::new(receipt(&capture))),
+    );
+    assert!(worker.poll_workspace_rename());
+    assert_eq!(ticket.phase(), Phase::Completed);
+    assert!(worker.renames.is_empty());
+    assert_eq!(worker.model.workspaces[0].title, "New name");
+    assert_eq!(worker.model.selected, Some(other));
+    assert!(!worker.poll_workspace_rename());
+    for replaced_service in [false, true] {
+        let (mut worker, ticket, capture) = pending();
+        worker.model.workspaces[0].title = "Newer name".into();
+        worker.model.workspaces[0].naming.as_mut().unwrap().revision = 5;
+        if replaced_service {
+            worker.model.registry_service.as_mut().unwrap().epoch += 1;
+        }
+        complete(
+            &ticket,
+            RegistryCommandOutcome::Completed(Box::new(receipt(&capture))),
+        );
+        worker.poll_workspace_rename();
+        assert_eq!(worker.model.workspaces[0].title, "Newer name");
+        assert_eq!(
+            ticket.phase(),
+            Phase::Completed,
+            "original success remains known across navigation"
+        );
+    }
+}
+
+#[test]
+fn mismatched_or_ambiguous_receipts_keep_custody_without_changing_the_name() {
+    for kind in 0..8 {
+        let (mut worker, ticket, capture) = pending();
+        let mut result = receipt(&capture);
+        let CommandResult::WorkspaceRenamed {
+            workspace,
+            name,
+            naming,
+            revision,
+        } = &mut result
+        else {
+            unreachable!()
+        };
+        match kind {
+            0 => workspace.workspace = WorkspaceId::parse("other").unwrap(),
+            1 => *name = "Another name".into(),
+            2 => naming.revision = 5,
+            3 => naming.provenance = WorkspaceNameProvenance::LegacyPreserved,
+            4 => naming.auto_name_settled = false,
+            5 => *revision = 3,
+            _ => {}
+        }
+        let outcome = match kind {
+            6 => RegistryCommandOutcome::Pending,
+            7 => RegistryCommandOutcome::Unknown("lost reply".into()),
+            _ => RegistryCommandOutcome::Completed(Box::new(result)),
+        };
+        complete(&ticket, outcome);
+        worker.poll_workspace_rename();
+        assert!(matches!(ticket.phase(), Phase::Unknown(_)));
+        assert!(!worker.renames.is_empty());
+        assert_eq!(worker.model.workspaces[0].title, "Old name");
+        let second = Ticket::pending();
+        worker.begin_workspace_rename(capture, "Third name".into(), second.clone());
+        assert!(matches!(second.phase(), Phase::Failed(_)));
+        assert!(!worker.renames.is_empty());
+    }
+    let (mut worker, ticket, _) = pending();
+    complete(
+        &ticket,
+        RegistryCommandOutcome::Failed(BackendError::new(ErrorCode::StaleRevision, "name changed")),
+    );
+    worker.poll_workspace_rename();
+    assert!(matches!(ticket.phase(), Phase::Failed(_)));
+    assert!(worker.renames.is_empty());
+    assert_eq!(worker.model.workspaces[0].title, "Old name");
+}
+
+#[test]
+fn stale_capture_and_ambiguous_identity_are_refused_before_any_rpc() {
+    for kind in 0..5 {
+        let calls = Arc::new(Mutex::new(0));
+        let captured = calls.clone();
+        let peer = peer(move |request| {
+            if request.name.as_str() == octarium_wire::catalog::OPERATION_REGISTRY_COMMAND {
+                *captured.lock().unwrap() += 1;
+            }
+            None
+        });
+        let mut h = Harness::new(peer.control.clone());
+        let mut capture = model().1;
+        match kind {
+            0 => capture.request += 1,
+            1 => capture.service.epoch += 1,
+            2 => capture.naming.revision += 1,
+            3 => h
+                .worker
+                .model
+                .workspaces
+                .push(h.worker.model.workspaces[0].clone()),
+            4 => h.worker.model.connected = false,
+            _ => unreachable!(),
+        }
+        let ticket = Ticket::pending();
+        h.worker
+            .begin_workspace_rename(capture, "New name".into(), ticket.clone());
+        assert!(matches!(ticket.phase(), Phase::Failed(_)));
+        assert!(h.worker.renames.is_empty());
+        assert_eq!(*calls.lock().unwrap(), 0);
+    }
+}
+
+#[test]
+fn original_execution_is_nonblocking_and_selection_changes_never_retarget_it() {
+    let (entered, arrived) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let released = Mutex::new(released);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = calls.clone();
+    let expected = model().1;
+    let result = WireCommandResult::try_from(&receipt(&expected)).unwrap();
+    let peer = peer(move |request| {
+        if request.name.as_str() != octarium_wire::catalog::OPERATION_REGISTRY_COMMAND {
+            return None;
+        }
+        let request: WireRegistryCommandRequest =
+            serde_json::from_value(request.arguments.clone()).unwrap();
+        captured
+            .lock()
+            .unwrap()
+            .push(Command::try_from(request.command).unwrap());
+        entered.send(()).unwrap();
+        released.lock().unwrap().recv().unwrap();
+        Some(Outcome::Completed {
+            body: serde_json::to_value(&result).unwrap(),
+        })
+    });
+    let mut h = Harness::new(peer.control.clone());
+    let ticket = h
+        .connection
+        .as_ref()
+        .unwrap()
+        .rename_workspace(expected.clone(), "New name".into())
+        .unwrap();
+    h.pump();
+    arrived.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(ticket.phase(), Phase::Pending);
+    assert_eq!(h.worker.model.workspaces[0].title, "Old name");
+    h.worker.model.selected = None;
+    h.worker.model.request = 2;
+    h.worker.request.store(2, Ordering::Release);
+    release.send(()).unwrap();
+    until(|| {
+        h.pump();
+        ticket.phase() == Phase::Completed
+    });
+    assert_eq!(h.worker.model.selected, None);
+    assert_eq!(h.worker.model.workspaces[0].title, "New name");
+    let commands = calls.lock().unwrap();
+    assert_eq!(commands.len(), 1);
+    assert!(
+        matches!(&commands[0], Command::RenameWorkspace { workspace, expected_revision: 3, name } if workspace == &expected.workspace && name == "New name")
+    );
+}
+
+#[test]
+fn validation_distinguishes_project_collision_from_invalid_text() {
+    let (mut model, capture) = model();
+    for invalid in [
+        "",
+        " ",
+        " leading",
+        "trailing ",
+        "line\nbreak",
+        &"界".repeat(86),
+    ] {
+        assert_eq!(
+            validate_name(&model.workspaces, &capture.workspace, invalid),
+            Err(NameError::Invalid)
+        );
+    }
+    assert!(validate_name(&model.workspaces, &capture.workspace, &"界".repeat(85)).is_ok());
+    let mut other = model.workspaces[0].clone();
+    other.key.workspace = WorkspaceId::parse("other").unwrap();
+    other.title = "Duplicate".into();
+    model.workspaces.push(other);
+    assert_eq!(
+        validate_name(&model.workspaces, &capture.workspace, "duplicate"),
+        Err(NameError::Duplicate)
+    );
+    assert!(validate_name(&model.workspaces, &capture.workspace, "Old name").is_ok());
+    model.workspaces[1].project_id =
+        ProjectId::from_persisted_path(std::path::Path::new("/other-project")).unwrap();
+    assert!(validate_name(&model.workspaces, &capture.workspace, "duplicate").is_ok());
+}
+
+pub(crate) fn session_model() -> (Snapshot, SessionCapture) {
+    let (mut model, capture) = model();
+    model.service = Some(capture.service.clone());
+    model.selected = Some(capture.workspace.clone());
+    let key = SessionKey {
+        workspace: capture.workspace.clone(),
+        session: octarium_domain::SessionId::new("session-a"),
+    };
+    model.sessions = vec![SessionRow::from_record(
+        octarium_ui_sessions::row::RowRecord {
+            reading_namespace: 0,
+            key: key.clone(),
+            title: "Session A".into(),
+            state: octarium_domain::RuntimeState::Running,
+            revision: 1,
+            generation: Some(1),
+            incarnation: Some(1),
+            transcript: Default::default(),
+            composer: Default::default(),
+            completion: Default::default(),
+            agent: Default::default(),
+            session_settings: Default::default(),
+            subagents: Default::default(),
+            stop: Default::default(),
+            queue: Default::default(),
+            recovery_status: String::new(),
+            permissions: Vec::new(),
+            permission_timeout: None,
+            history_error: None,
+        },
+    )];
+    model.session_tabs.insert(
+        key.clone(),
+        NativeTab {
+            agent: Some(octarium_api::terminal_agents::TerminalAgentKind::Pi),
+            settings_agent: Some("pi".into()),
+            ..NativeTab::default()
+        },
+    );
+    let capture = SessionCapture {
+        request: capture.request,
+        service: capture.service,
+        session: key,
+        opening_incarnation: 1,
+        agent: "pi".into(),
+    };
+    (model, capture)
+}
+
+#[test]
+fn session_capture_requires_exact_exposed_agent_and_original_observation() {
+    let (mut model, capture) = session_model();
+    assert!(session_current(&capture, &model));
+    let mut codex = capture.clone();
+    codex.agent = "codex".into();
+    model
+        .session_tabs
+        .get_mut(&capture.session)
+        .unwrap()
+        .settings_agent = Some("codex".into());
+    assert!(
+        session_current(&codex, &model),
+        "both supported agents use the same caveat"
+    );
+    let mut acp = capture.clone();
+    acp.agent = "codex-acp".into();
+    assert!(
+        !session_current(&acp, &model),
+        "ACP Codex has no native rename lane"
+    );
+    model
+        .session_tabs
+        .get_mut(&capture.session)
+        .unwrap()
+        .settings_agent = Some("codex-acp".into());
+    assert!(!session_current(&codex, &model));
+    model
+        .session_tabs
+        .get_mut(&capture.session)
+        .unwrap()
+        .settings_agent = Some("pi".into());
+
+    let mut stale_request = capture.clone();
+    stale_request.request += 1;
+    assert!(!session_current(&stale_request, &model));
+    let mut stale_service = capture.clone();
+    stale_service.service.epoch += 1;
+    assert!(!session_current(&stale_service, &model));
+    let mut stale_incarnation = capture.clone();
+    stale_incarnation.opening_incarnation += 1;
+    assert!(!session_current(&stale_incarnation, &model));
+    let wrong_backend = {
+        let mut capture = capture.clone();
+        capture.session.workspace.backend = octarium_api::BackendId::parse("other").unwrap();
+        capture
+    };
+    assert!(!session_current(&wrong_backend, &model));
+    model.selected = Some(WorkspaceKey {
+        backend: capture.service.backend.clone(),
+        workspace: WorkspaceId::parse("other").unwrap(),
+    });
+    assert!(!session_current(&capture, &model));
+    model.selected = Some(capture.session.workspace.clone());
+    model.connected = false;
+    assert!(!session_current(&capture, &model));
+    model.connected = true;
+    let duplicate = model.sessions[0].clone();
+    model.sessions.push(duplicate);
+    assert!(!session_current(&capture, &model));
+}
+
+#[test]
+fn pending_or_unknown_session_rename_refuses_a_duplicate_before_dispatch() {
+    for phase in [Phase::Pending, Phase::Unknown("lost reply".into())] {
+        let (model, capture) = session_model();
+        let mut worker = session::closing::tests::worker();
+        worker.model = model;
+        let original = Ticket::pending();
+        original.0.lock().unwrap().phase = phase;
+        worker.session_rename = Some(original);
+        let ticket = Ticket::pending();
+        SessionQueued(Some((capture, "New name".into(), ticket.clone()))).dispatch(&mut worker);
+        assert!(matches!(
+            ticket.phase(),
+            Phase::Failed(message) if message == "An original session rename is still unresolved"
+        ));
+    }
+    let (model, capture) = session_model();
+    let mut worker = session::closing::tests::worker();
+    worker.model = model;
+    let ticket = Ticket::pending();
+    SessionQueued(Some((capture.clone(), "New name".into(), ticket.clone()))).dispatch(&mut worker);
+    assert!(matches!(
+        ticket.phase(),
+        Phase::Failed(message) if message == "The captured acquired workspace is unavailable"
+    ));
+
+    for changed in [
+        SessionCapture {
+            request: capture.request + 1,
+            ..capture.clone()
+        },
+        SessionCapture {
+            service: ServiceId {
+                epoch: capture.service.epoch + 1,
+                ..capture.service.clone()
+            },
+            ..capture.clone()
+        },
+        SessionCapture {
+            opening_incarnation: capture.opening_incarnation + 1,
+            ..capture.clone()
+        },
+    ] {
+        let (model, _) = session_model();
+        let mut worker = session::closing::tests::worker();
+        worker.model = model;
+        let ticket = Ticket::pending();
+        SessionQueued(Some((changed, "New name".into(), ticket.clone()))).dispatch(&mut worker);
+        assert!(matches!(
+            ticket.phase(),
+            Phase::Failed(message) if message == "The captured session observation changed"
+        ));
+        assert!(
+            worker.session_rename.is_none(),
+            "a stale capture must not leave a ticket or dispatch"
+        );
+    }
+}
+
+#[test]
+fn session_reply_maps_only_a_native_applied_ack_to_completion() {
+    assert_eq!(session_phase(Ok(RequestPoll::Pending)), Phase::Pending);
+    assert_eq!(
+        session_phase(Ok(RequestPoll::Ready(Ok(CommandResult::Applied {
+            revision: 0
+        })))),
+        Phase::Completed
+    );
+    let (_, capture) = model();
+    let ambiguous = [
+        receipt(&capture),
+        CommandResult::Applied { revision: 9 },
+        CommandResult::SessionOpened(SessionKey {
+            workspace: capture.workspace.clone(),
+            session: octarium_domain::SessionId::new("other"),
+        }),
+    ];
+    for result in ambiguous {
+        assert!(matches!(
+            session_phase(Ok(RequestPoll::Ready(Ok(result)))),
+            Phase::Unknown(_)
+        ));
+    }
+    for code in [
+        ErrorCode::InvalidInput,
+        ErrorCode::Unsupported,
+        ErrorCode::Denied,
+        ErrorCode::NotOpen,
+        ErrorCode::StaleGeneration,
+        ErrorCode::Busy,
+        ErrorCode::QueueFull,
+    ] {
+        assert!(matches!(
+            session_phase(Ok(RequestPoll::Ready(Err(BackendError::new(
+                code, "refused"
+            ))))),
+            Phase::Failed(_)
+        ));
+    }
+    for result in [
+        Ok(RequestPoll::Ready(Err(BackendError::new(
+            ErrorCode::DeadlineExceeded,
+            "late",
+        )))),
+        Err(BackendError::new(ErrorCode::Closed, "gone")),
+    ] {
+        assert!(matches!(session_phase(result), Phase::Unknown(_)));
+    }
+}
+
+#[test]
+fn session_rename_uses_the_acquired_original_and_completes_only_on_native_ack() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = calls.clone();
+    let peer = session_peer(move |request| {
+        if request.name.as_str() != octarium_wire::catalog::OPERATION_COMMAND {
+            return None;
+        }
+        let request: octarium_wire::catalog::WireCommandRequest =
+            serde_json::from_value(request.arguments.clone()).unwrap();
+        captured
+            .lock()
+            .unwrap()
+            .push(Command::try_from(request.command).unwrap());
+        Some(Outcome::Completed {
+            body: serde_json::to_value(WireCommandResult::Applied { revision: 0 }).unwrap(),
+        })
+    });
+    let mut harness = Harness::new(peer.control.clone());
+    let (model, capture) = session_model();
+    harness.worker.model = model;
+    harness.install_session_observation();
+    let ticket = harness
+        .connection
+        .as_ref()
+        .unwrap()
+        .rename_session(capture.clone(), "Renamed".into())
+        .unwrap();
+    harness.pump();
+    until(|| {
+        harness.pump();
+        ticket.phase() == Phase::Completed
+    });
+    let commands = calls.lock().unwrap();
+    assert_eq!(commands.len(), 1);
+    match &commands[0] {
+        Command::RenameSession {
+            session,
+            name,
+            expected_service,
+            expected_opening_incarnation,
+        } => {
+            assert_eq!(session, &capture.session);
+            assert_eq!(name, "Renamed");
+            assert_eq!(expected_service, &capture.service);
+            assert_eq!(*expected_opening_incarnation, capture.opening_incarnation);
+        }
+        other => panic!("unexpected command {other:?}"),
+    }
+}

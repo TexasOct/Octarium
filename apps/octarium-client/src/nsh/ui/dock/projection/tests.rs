@@ -11,31 +11,10 @@ use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
     element::{Root, reactive::create_root},
 };
+use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_theme::style::dimension;
 
-use crate::nsh::ui::dock::{pane::Pane, projection::*, tree::LeafId};
-
-#[test]
-fn terminal_body_fills_square_tile_below_header_inside_shared_frame() {
-    let rect = Rect {
-        x: 17.0,
-        y: 29.0,
-        width: 800.0,
-        height: 600.0,
-    };
-    let body = terminal_body_bounds(rect);
-    assert_eq!(body.x, rect.x);
-    assert_eq!(body.y, rect.y + dimension::PANE_HEADER);
-    assert_eq!(body.width, rect.width);
-    assert_eq!(body.height, rect.height - dimension::PANE_HEADER);
-    assert_eq!(body.x + body.width, rect.x + rect.width);
-    assert_eq!(body.y + body.height, rect.y + rect.height);
-    let tiny = terminal_body_bounds(Rect {
-        width: 1.0,
-        height: 1.0,
-        ..rect
-    });
-    assert_eq!((tiny.width, tiny.height), (1.0, 0.0));
-}
+use crate::nsh::{ui::dock::projection::*, window::pane::projection::Pane};
 
 type NativeInputs = Rc<RefCell<HashMap<LeafId, (ElementRef, Signal<String>)>>>;
 #[derive(Clone)]

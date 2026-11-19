@@ -4,15 +4,16 @@ use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, ViewKind, element::Root,
 };
 use octarium_domain::settings::locale::SupportedLocale;
+use octarium_ui_surface::dock::tiling::LeafId;
 
-use crate::nsh::ui::dock::{closing::CloseQueue, confirmation::*, tree::LeafId};
+use crate::nsh::{ui::dock::confirmation::*, window::closing::queue::CloseQueue};
 
 thread_local! { static STATE: RefCell<Option<ViewState>> = const { RefCell::new(None) }; }
 #[component]
 fn Fixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
     assert_eq!(
-        state.split_leaf(crate::nsh::ui::dock::tree::Axis::Horizontal),
+        state.split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal),
         Some(LeafId(1))
     );
     let capture = CloseCapture {

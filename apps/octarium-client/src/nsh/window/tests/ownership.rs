@@ -12,12 +12,10 @@ use octarium_ui_sessions::{
     row::{RowRecord, SessionRow},
 };
 
-use crate::nsh::{
-    ui::dock::{
-        closing::ClosePhase,
-        pane::{Pane, PaneItem},
-    },
-    window::tests::*,
+use crate::nsh::window::{
+    closing::queue::ClosePhase,
+    pane::{item::PaneItem, projection::Pane},
+    tests::*,
 };
 
 fn run(test: impl FnOnce()) {
@@ -156,6 +154,7 @@ fn receipt_fixture() -> (ViewState, CreatedSession, SessionKey) {
         m.workspaces = vec![WorkspaceRow {
             key: workspace,
             title: "workspace".into(),
+            naming: None,
             project: "project".into(),
             project_id: project.clone(),
         }];
@@ -274,7 +273,7 @@ fn production_receipt_dispatch_focuses_existing_owner_instead_of_duplicating() {
             .select_session(receipt.session.clone());
         state.dispatch_created_sessions(vec![receipt.clone()]);
         assert_eq!(state.selected.get(), Some(source));
-        assert_eq!(state.topology.get().active, right);
+        assert_eq!(state.topology.get().active(), right);
         assert_eq!(
             state.for_leaf(right.0).selected.get(),
             Some(receipt.session.clone())

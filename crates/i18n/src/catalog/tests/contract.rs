@@ -197,6 +197,7 @@ fn fixture(name: &str, number: i64) -> Option<UiValue> {
         "name" => Some(UiValue::Text("name".into())),
         "project" => Some(UiValue::Text("project".into())),
         "workspace" => Some(UiValue::Text("workspace".into())),
+        "backend" => Some(UiValue::Text("backend".into())),
         "panel" => Some(UiValue::Text("panel".into())),
         "coverage" => Some(UiValue::Text("coverage".into())),
         "turn" => Some(UiValue::Text("turn".into())),

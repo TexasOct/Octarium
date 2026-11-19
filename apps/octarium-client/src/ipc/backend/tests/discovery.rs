@@ -14,15 +14,18 @@ impl Drop for Daemon {
     }
 }
 
+#[track_caller]
 fn complete<T: Clone>(request: RequestHandle<T>) -> T {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     loop {
         match request.try_poll() {
             Ok(octarium_api::RequestPoll::Ready(result)) => return result.unwrap(),
             Ok(octarium_api::RequestPoll::Pending) => {}
-            // Retry observation of this receipt, never resubmit the operation.
-            Err(error) if error.code == ErrorCode::Busy => {}
-            Err(error) => panic!("request observation failed: {error:?}"),
+            // The receipt mutex can be held by its original completion worker.
+            // Observe the SAME receipt again; never resubmit the operation or
+            // retry a terminal Ready(Err(Busy)) result.
+            Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
+            Err(error) => panic!("original receipt observation failed: {error}"),
         }
         assert!(std::time::Instant::now() < deadline, "request deadline");
         thread::sleep(Duration::from_millis(2));

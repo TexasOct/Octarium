@@ -1,0 +1,687 @@
+//! Real authenticated lanes: complete correlation and no replacement replay.
+use std::sync::{Arc, Mutex, mpsc};
+
+use octarium_api::{
+    BackendId, SessionKey, WorkspaceKey,
+    workspace::{
+        drafts::{
+            WorkspaceDraftAgent, WorkspaceDraftId, WorkspaceDraftIntent, WorkspaceDraftModel,
+            WorkspaceDraftPayload, WorkspaceDraftSettings, WorkspaceDraftTarget,
+            WorkspaceProvisioningId,
+        },
+        provisioning::WorkspaceReservationState,
+    },
+};
+use octarium_domain::{SessionId, workspace::WorkspaceId};
+use octarium_protocol::{OperationRequest, Outcome};
+use octarium_wire::{
+    error::{WireBackendError, WireErrorCode},
+    ids::WireBackendId,
+    registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
+};
+
+use super::*;
+use crate::ipc::fixtures::ScriptedControl;
+
+fn service(epoch: u128) -> ServiceId {
+    ServiceId {
+        backend: BackendId::parse("settings-import").unwrap(),
+        epoch,
+    }
+}
+
+fn original() -> WorkspaceExecutionOriginal {
+    let workspace = WorkspaceId::parse("reserved-workspace").unwrap();
+    let session = SessionId::new("reserved-session");
+    let target = WorkspaceDraftTarget {
+        backend: service(7).backend,
+        project: octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new(
+            "/tmp/project",
+        ))
+        .unwrap(),
+        agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
+        settings: WorkspaceDraftSettings {
+            model: Some(WorkspaceDraftModel {
+                provider: "provider".into(),
+                id: "model".into(),
+            }),
+            thinking: Some("high".into()),
+        },
+    };
+    WorkspaceExecutionOriginal::new(WorkspaceReservation {
+        intent: WorkspaceDraftIntent {
+            operation: WorkspaceProvisioningId::generate().unwrap(),
+            draft: WorkspaceDraftId::generate().unwrap(),
+            source_revision: 4,
+            target: target.clone(),
+            payload: WorkspaceDraftPayload {
+                text: "hello once".into(),
+                attachments: vec![],
+            },
+        },
+        workspace: workspace.clone(),
+        session: session.clone(),
+        state: WorkspaceReservationState::Reserved,
+        revision: 5,
+        destination: SessionKey {
+            workspace: WorkspaceKey {
+                backend: target.backend,
+                workspace,
+            },
+            session,
+        },
+        membership_epoch: 5,
+        effective_agent: "pi".into(),
+        effective_settings: target.settings,
+    })
+    .unwrap()
+}
+
+fn completed(value: impl serde::Serialize) -> Outcome {
+    Outcome::Completed {
+        body: serde_json::to_value(value).unwrap(),
+    }
+}
+
+fn bootstrap(expected: &ServiceId, feature: bool) -> WireBootstrap {
+    let mut capabilities = octarium_wire::catalog::WireCapabilities::catalog();
+    capabilities.backend = WireBackendId {
+        value: expected.backend.as_str().into(),
+    };
+    capabilities.epoch = expected.epoch;
+    if feature {
+        capabilities
+            .features
+            .push(FEATURE_WORKSPACE_EXECUTION.into());
+    }
+    WireBootstrap {
+        schema: WIRE_SCHEMA_VERSION,
+        service: expected.into(),
+        capabilities,
+    }
+}
+
+fn peer(
+    expected: ServiceId,
+    feature: bool,
+    operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
+) -> ScriptedControl {
+    let artifact = WireClientImport {
+        schema: WIRE_SCHEMA_VERSION,
+        backend: WireBackendId {
+            value: expected.backend.as_str().into(),
+        },
+        format: CLIENT_IMPORT_FORMAT.into(),
+        bytes: vec![],
+    };
+    ScriptedControl::with_registry_at(artifact, (&expected).into(), move |request| {
+        operations(request).or_else(|| {
+            (request.name.as_str() == OPERATION_BOOTSTRAP)
+                .then(|| completed(bootstrap(&expected, feature)))
+        })
+    })
+}
+
+fn reply(
+    original: &WorkspaceExecutionOriginal,
+    execution: WireWorkspaceExecutionState,
+) -> WireWorkspaceExecutionReply {
+    WireWorkspaceExecutionReply {
+        schema: WIRE_SCHEMA_VERSION,
+        operation: original.reservation.intent.operation.as_str().to_owned(),
+        record: (!matches!(execution, WireWorkspaceExecutionState::Missing))
+            .then(|| original.wire_record()),
+        execution,
+    }
+}
+
+fn accepted(epoch: u128) -> WireWorkspaceExecutionState {
+    WireWorkspaceExecutionState::AcceptedInProcess {
+        service: (&service(epoch)).into(),
+        generation: 2,
+        opening_incarnation: 3,
+        request_id: "native-prompt-4".into(),
+        dispatch_revision: 6,
+    }
+}
+
+#[test]
+fn preparation_captures_complete_record_and_only_consuming_execute_sends() {
+    let original = original();
+    let wire = original.wire_record();
+    let expected_wire = wire.clone();
+    let calls = Arc::new(Mutex::new(0));
+    let seen = calls.clone();
+    let response = reply(&original, accepted(7));
+    let peer = peer(service(7), true, move |request| {
+        if request.name.as_str() != OPERATION_WORKSPACE_EXECUTION {
+            return None;
+        }
+        let value: WireWorkspaceExecutionRequest =
+            serde_json::from_value(request.arguments.clone()).unwrap();
+        value.validate().unwrap();
+        let WireWorkspaceExecutionAction::Execute {
+            expected_service,
+            record,
+        } = value.action
+        else {
+            panic!("Execute only")
+        };
+        assert_eq!(expected_service.to_api().unwrap(), service(7));
+        assert_eq!(*record, expected_wire);
+        assert!(
+            !request
+                .arguments
+                .to_string()
+                .contains("wire-client-omitted")
+        );
+        *seen.lock().unwrap() += 1;
+        Some(completed(response.clone()))
+    });
+    assert!(peer.control.supports_workspace_execution());
+    let prepared = peer
+        .control
+        .prepare_workspace_execution(&service(7), original.clone())
+        .unwrap();
+    assert_eq!(prepared.original(), original);
+    assert_eq!(prepared.id().epoch.0, 7);
+    let execution = prepared.draft_execution().unwrap();
+    assert_eq!(execution.backend, service(7).backend);
+    assert_eq!(execution.service_epoch, prepared.id().epoch.0);
+    assert_eq!(execution.sequence, prepared.id().sequence);
+    assert_eq!(*calls.lock().unwrap(), 0);
+    let WorkspaceExecutionOutcome::Accepted(acceptance) = prepared.execute() else {
+        panic!("accepted original")
+    };
+    assert_eq!(acceptance.service, service(7));
+    assert_eq!(acceptance.request_id, "native-prompt-4");
+    assert_eq!(*calls.lock().unwrap(), 1);
+    let dropped = peer
+        .control
+        .prepare_workspace_execution(&service(7), original)
+        .unwrap();
+    drop(dropped);
+    assert_eq!(*calls.lock().unwrap(), 1, "drop must not send");
+}
+
+#[test]
+fn compact_reservation_requires_complete_local_original_before_dropping_payload() {
+    use octarium_api::workspace::drafts::{
+        WorkspaceDraftAttachment, WorkspaceDraftProvisioningOriginal,
+    };
+    let mut receipt = original().reservation;
+    receipt.intent.payload.attachments = vec![
+        WorkspaceDraftAttachment::TextFile {
+            name: "a".into(),
+            text: "first".into(),
+        },
+        WorkspaceDraftAttachment::TextFile {
+            name: "b".into(),
+            text: "second".into(),
+        },
+        WorkspaceDraftAttachment::TextFile {
+            name: "a".into(),
+            text: "first".into(),
+        },
+    ];
+    let local = WorkspaceDraftProvisioningOriginal {
+        intent: receipt.intent.clone(),
+        workspace: receipt.workspace.clone(),
+        session: receipt.session.clone(),
+    };
+    let compact = receipt.draft_reservation(&local).unwrap();
+    assert_eq!(compact.revision, receipt.revision);
+    assert_eq!(compact.destination, receipt.destination);
+    assert_eq!(compact.membership_epoch, receipt.membership_epoch);
+    assert_eq!(compact.effective_settings, receipt.effective_settings);
+    let encoded = serde_json::to_value(&compact).unwrap();
+    assert_eq!(encoded.as_object().unwrap().len(), 6);
+    assert!(encoded.get("intent").is_none());
+    assert!(encoded.get("payload").is_none());
+    assert!(encoded.get("client").is_none());
+    for case in 0..18 {
+        let mut changed = receipt.clone();
+        match case {
+            0 => changed.intent.operation = WorkspaceProvisioningId::generate().unwrap(),
+            1 => changed.intent.draft = WorkspaceDraftId::generate().unwrap(),
+            2 => changed.intent.source_revision += 1,
+            3 => changed.intent.target.backend = BackendId::parse("other").unwrap(),
+            4 => {
+                changed.intent.target.project =
+                    octarium_domain::workspace::ProjectId::from_persisted_path(
+                        std::path::Path::new("/other"),
+                    )
+                    .unwrap()
+            }
+            5 => {
+                changed.intent.target.agent = WorkspaceDraftAgent::Session {
+                    agent: "codex".into(),
+                }
+            }
+            6 => changed.intent.target.settings.thinking = None,
+            7 => changed.intent.payload.text.push('!'),
+            8 => changed.intent.payload.attachments.swap(0, 1),
+            9 => {
+                changed.intent.payload.attachments.pop();
+            }
+            10 => changed.workspace = WorkspaceId::new(),
+            11 => changed.session = SessionId::new("other"),
+            12 => changed.revision = 0,
+            13 => changed.membership_epoch += 1,
+            14 => changed.destination.workspace.workspace = WorkspaceId::new(),
+            15 => changed.destination.session = SessionId::new("other"),
+            16 => changed.effective_agent = "codex".into(),
+            _ => changed.effective_settings.thinking = None,
+        }
+        assert!(changed.draft_reservation(&local).is_err(), "case {case}");
+    }
+}
+
+#[test]
+fn prepared_request_projection_preserves_full_epoch_and_never_sends() {
+    let peer = peer(service(7), true, |request| {
+        assert_ne!(request.name.as_str(), OPERATION_WORKSPACE_EXECUTION);
+        None
+    });
+    let mut prepared = peer
+        .control
+        .prepare_workspace_execution(&service(7), original())
+        .unwrap();
+    // The projection copies the live protocol identity without a narrowing cast;
+    // full-range wire bootstrap serialization is a separate transport contract.
+    prepared.id.epoch.0 = u128::MAX;
+    let fact = prepared.draft_execution().unwrap();
+    assert_eq!(fact.service_epoch, u128::MAX);
+    assert_eq!(
+        serde_json::to_value(&fact).unwrap()["service_epoch"],
+        u128::MAX.to_string()
+    );
+    prepared.id.sequence = 0;
+    assert!(prepared.draft_execution().is_err());
+    prepared.id.sequence = 1;
+    prepared.id.epoch.0 = 0;
+    assert!(prepared.draft_execution().is_err());
+    prepared.id.epoch.0 = 1;
+    prepared.id.backend.clear();
+    assert!(prepared.draft_execution().is_err());
+    drop(prepared);
+}
+
+#[test]
+fn preparation_checks_current_lane_feature_identity_and_replacement_not_cached_hint() {
+    for (cached, current) in [(true, false), (false, true)] {
+        let bootstraps = Arc::new(Mutex::new(0));
+        let seen = bootstraps.clone();
+        let peer = peer(service(7), cached, move |request| {
+            if request.name.as_str() != OPERATION_BOOTSTRAP {
+                assert_ne!(request.name.as_str(), OPERATION_WORKSPACE_EXECUTION);
+                return None;
+            }
+            let mut n = seen.lock().unwrap();
+            *n += 1;
+            Some(completed(bootstrap(
+                &service(7),
+                if *n == 1 { cached } else { current },
+            )))
+        });
+        assert_eq!(peer.control.supports_workspace_execution(), cached);
+        let result = peer
+            .control
+            .prepare_workspace_execution(&service(7), original());
+        if current {
+            assert!(result.is_ok());
+        } else {
+            assert!(matches!(result, Err(RemoteError::Unsupported(_))));
+        }
+    }
+    for corrupt in 0..5 {
+        let bootstraps = Arc::new(Mutex::new(0));
+        let seen = bootstraps.clone();
+        let peer = peer(service(7), true, move |request| {
+            assert_ne!(request.name.as_str(), OPERATION_WORKSPACE_EXECUTION);
+            if request.name.as_str() != OPERATION_BOOTSTRAP {
+                return None;
+            }
+            let mut n = seen.lock().unwrap();
+            *n += 1;
+            let mut response = bootstrap(&service(7), true);
+            if *n > 1 {
+                match corrupt {
+                    0 => response.service.epoch += 1,
+                    1 => response.capabilities.epoch += 1,
+                    2 => {
+                        response.capabilities.backend = WireBackendId {
+                            value: "foreign".into(),
+                        }
+                    }
+                    3 => response.schema += 1,
+                    _ => {
+                        response.service.backend = WireBackendId {
+                            value: "foreign".into(),
+                        }
+                    }
+                }
+            }
+            Some(completed(response))
+        });
+        assert!(
+            peer.control
+                .prepare_workspace_execution(&service(7), original())
+                .is_err()
+        );
+    }
+    let original_peer = peer(service(7), true, |_| None);
+    let replacement = peer(service(8), false, |request| {
+        assert_ne!(request.name.as_str(), OPERATION_WORKSPACE_EXECUTION);
+        None
+    });
+    *original_peer.control.control_lane.lock().unwrap() = replacement.control.client().clone();
+    assert!(
+        original_peer
+            .control
+            .prepare_workspace_execution(&service(7), original())
+            .is_err()
+    );
+    assert!(matches!(
+        original_peer
+            .control
+            .prepare_workspace_execution(&service(8), original()),
+        Err(RemoteError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn lost_execute_reply_never_replays_and_replacement_only_inspects_historical_ack() {
+    let original = original();
+    let (entered, received) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let released = Mutex::new(released);
+    let executes = Arc::new(Mutex::new(0));
+    let seen = executes.clone();
+    let response = reply(&original, accepted(7));
+    let old_reply = response.clone();
+    let peer = peer(service(7), true, move |request| {
+        if request.name.as_str() != OPERATION_WORKSPACE_EXECUTION {
+            return None;
+        }
+        assert_eq!(request.arguments["action"]["kind"], "execute");
+        *seen.lock().unwrap() += 1;
+        entered.send(()).unwrap();
+        released.lock().unwrap().recv().unwrap();
+        Some(completed(old_reply.clone()))
+    });
+    let prepared = peer
+        .control
+        .prepare_workspace_execution(&service(7), original.clone())
+        .unwrap();
+    let inspections = Arc::new(Mutex::new(0));
+    let seen = inspections.clone();
+    let operation = original.reservation.intent.operation.as_str().to_owned();
+    let replacement = self::peer(service(8), false, move |request| {
+        if request.name.as_str() != OPERATION_WORKSPACE_EXECUTION {
+            return None;
+        }
+        assert_eq!(request.arguments["action"]["kind"], "inspect");
+        assert_eq!(request.arguments["action"]["operation"], operation);
+        *seen.lock().unwrap() += 1;
+        Some(completed(response.clone()))
+    });
+    *peer.control.control_lane.lock().unwrap() = replacement.control.client().clone();
+    let executing = std::thread::spawn(move || prepared.execute());
+    received
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    peer.control
+        .client()
+        .disconnect("lost after Execute entered");
+    release.send(()).unwrap();
+    assert!(matches!(
+        executing.join().unwrap(),
+        WorkspaceExecutionOutcome::Unknown(_)
+    ));
+    assert_eq!(*executes.lock().unwrap(), 1);
+    assert!(matches!(
+        original.inspect(&peer.control, &service(7)),
+        WorkspaceExecutionOutcome::Unknown(_)
+    ));
+    assert_eq!(
+        *inspections.lock().unwrap(),
+        0,
+        "stale expected lane cannot send"
+    );
+    for _ in 0..2 {
+        let WorkspaceExecutionOutcome::Accepted(acceptance) =
+            original.inspect(&peer.control, &service(8))
+        else {
+            panic!("historical ACK")
+        };
+        assert_eq!(
+            acceptance.service,
+            service(7),
+            "never rebase historical identity"
+        );
+    }
+    assert_eq!(*inspections.lock().unwrap(), 2);
+    assert_eq!(*executes.lock().unwrap(), 1);
+}
+
+#[test]
+fn every_complete_reservation_field_is_correlated_not_only_operation() {
+    let original = original();
+    for changed in 0..13 {
+        let mut response = reply(&original, accepted(7));
+        let record = response.record.as_mut().unwrap();
+        match changed {
+            0 => {
+                record.revision += 1;
+                record.membership_epoch += 1;
+                response.execution = accepted(7);
+                if let WireWorkspaceExecutionState::AcceptedInProcess {
+                    dispatch_revision, ..
+                } = &mut response.execution
+                {
+                    *dispatch_revision += 1;
+                }
+            }
+            1 => record.original.intent.payload.text.push('!'),
+            2 => record.original.intent.source_revision += 1,
+            3 => {
+                record.original.intent.draft = WorkspaceDraftId::generate().unwrap().as_str().into()
+            }
+            4 => {
+                record.original.workspace = "another-workspace".into();
+                record.destination.workspace.workspace = "another-workspace".into();
+            }
+            5 => {
+                record.original.session = "another-session".into();
+                record.destination.session = "another-session".into();
+            }
+            6 => {
+                record.original.intent.target.settings.thinking = Some("low".into());
+                record.effective_settings.thinking = Some("low".into());
+            }
+            7 => {
+                record
+                    .original
+                    .intent
+                    .target
+                    .settings
+                    .model
+                    .as_mut()
+                    .unwrap()
+                    .id
+                    .push('2');
+                record
+                    .effective_settings
+                    .model
+                    .as_mut()
+                    .unwrap()
+                    .id
+                    .push('2');
+            }
+            8 => {
+                record.original.intent.target.agent =
+                    octarium_wire::workspace_provisioning::WireWorkspaceDraftAgent::Session {
+                        agent: "other".into(),
+                    };
+                record.effective_agent = "other".into();
+            }
+            9 => {
+                let operation = WorkspaceProvisioningId::generate()
+                    .unwrap()
+                    .as_str()
+                    .to_owned();
+                record.original.intent.operation = operation.clone();
+                response.operation = operation;
+            }
+            10 => record.original.intent.payload.attachments.push(
+                octarium_wire::workspace_provisioning::WireWorkspaceDraftAttachment::TextFile {
+                    name: "extra".into(),
+                    text: "text".into(),
+                },
+            ),
+            11 => record.membership_epoch += 1,
+            _ => record.destination.session = "unrelated".into(),
+        }
+        // First eleven cases remain independently valid, but belong to another
+        // complete original. The final two exercise malformed correlation too.
+        if changed < 11 {
+            response.validate().unwrap();
+        }
+        assert!(
+            matches!(
+                original.observe_reply(Ok(response), false),
+                WorkspaceExecutionOutcome::Unknown(_)
+            ),
+            "case {changed}"
+        );
+    }
+}
+
+#[test]
+fn observation_preserves_phases_without_missing_or_errors_authorizing_replay() {
+    let original = original();
+    let states = [
+        WireWorkspaceExecutionState::Missing,
+        WireWorkspaceExecutionState::Reserved,
+        WireWorkspaceExecutionState::Pending,
+        WireWorkspaceExecutionState::Refused {
+            error: WireBackendError::new(WireErrorCode::Unsupported, "unsupported original"),
+        },
+        WireWorkspaceExecutionState::Unknown {
+            error: WireBackendError::new(WireErrorCode::UnknownOutcome, "uncertain original"),
+        },
+    ];
+    for state in states {
+        let expected = match state {
+            WireWorkspaceExecutionState::Missing => 0,
+            WireWorkspaceExecutionState::Reserved => 1,
+            WireWorkspaceExecutionState::Pending => 2,
+            WireWorkspaceExecutionState::Refused { .. } => 3,
+            _ => 4,
+        };
+        let response = reply(&original, state);
+        let outcome = original.observe_reply(Ok(response.clone()), false);
+        let actual = match outcome {
+            WorkspaceExecutionOutcome::Missing => 0,
+            WorkspaceExecutionOutcome::Reserved => 1,
+            WorkspaceExecutionOutcome::Pending => 2,
+            WorkspaceExecutionOutcome::Refused(error) => {
+                assert_eq!(error.code, ErrorCode::Unsupported);
+                3
+            }
+            WorkspaceExecutionOutcome::Unknown(_) => 4,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(actual, expected);
+        if expected == 0 {
+            assert!(matches!(
+                original.observe_reply(Ok(response), true),
+                WorkspaceExecutionOutcome::Unknown(_)
+            ));
+        }
+    }
+    for code in [
+        ErrorCode::Busy,
+        ErrorCode::NotFound,
+        ErrorCode::UnknownOutcome,
+        ErrorCode::Denied,
+    ] {
+        let outcome = original.observe_reply(
+            Err(RemoteError::Operation(BackendError::new(
+                code,
+                "operation failed",
+            ))),
+            true,
+        );
+        assert!(if code == ErrorCode::Busy {
+            matches!(outcome, WorkspaceExecutionOutcome::Busy(_))
+        } else {
+            matches!(outcome, WorkspaceExecutionOutcome::Unknown(_))
+        });
+    }
+    for damaged in 0..8 {
+        let mut response = reply(&original, accepted(7));
+        match damaged {
+            0 => response.schema += 1,
+            1 => response.record = None,
+            2 => response.execution = WireWorkspaceExecutionState::Missing,
+            _ => {
+                let WireWorkspaceExecutionState::AcceptedInProcess {
+                    generation,
+                    opening_incarnation,
+                    request_id,
+                    dispatch_revision,
+                    service,
+                } = &mut response.execution
+                else {
+                    unreachable!()
+                };
+                match damaged {
+                    3 => *generation = 0,
+                    4 => *opening_incarnation = 0,
+                    5 => request_id.push('\n'),
+                    6 => *dispatch_revision = 5,
+                    _ => service.backend.value = "foreign".into(),
+                }
+            }
+        }
+        assert!(
+            matches!(
+                original.observe_reply(Ok(response), false),
+                WorkspaceExecutionOutcome::Unknown(_)
+            ),
+            "damaged {damaged}"
+        );
+    }
+}
+
+#[test]
+fn invalid_capture_or_foreign_backend_never_sends() {
+    let peer = peer(service(7), true, |request| {
+        assert_ne!(request.name.as_str(), OPERATION_WORKSPACE_EXECUTION);
+        None
+    });
+    let mut reservation = original().reservation;
+    reservation.membership_epoch += 1;
+    assert!(WorkspaceExecutionOriginal::new(reservation).is_err());
+    let original = original();
+    let foreign = ServiceId {
+        backend: BackendId::parse("foreign").unwrap(),
+        epoch: 7,
+    };
+    assert!(
+        peer.control
+            .prepare_workspace_execution(&foreign, original.clone())
+            .is_err()
+    );
+    assert!(matches!(
+        original.inspect(&peer.control, &foreign),
+        WorkspaceExecutionOutcome::Unknown(_)
+    ));
+    assert!(
+        peer.control
+            .prepare_workspace_execution(&service(0), original)
+            .is_err()
+    );
+}

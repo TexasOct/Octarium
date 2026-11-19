@@ -10,6 +10,46 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typogra
 
 use crate::nsh::{ui::shell::layout::Layout, window::ViewState};
 
+#[cfg(test)]
+mod tests;
+
+// Centering the line box leaves the title text looking slightly high next to
+// the icons and native window controls. Keep the optical correction local.
+const LABEL_OPTICAL_OFFSET_Y: f32 = 0.5;
+
+fn title_label(label: impl Fn() -> String + 'static) -> Text {
+    text(label)
+        .truncate()
+        .translate_y(px(LABEL_OPTICAL_OFFSET_Y))
+}
+
+/// Reopen a hidden rename without selecting a different workspace.
+fn naming_status(
+    state: ViewState,
+    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    let naming = state.naming;
+    let resume = state.clone();
+    let resume_guard = state;
+    view().flex_row().flex_none().child(
+        style::icon_action("clock")
+            .accessibility_label(move || {
+                Some(
+                    copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorRenameStatus, &[]))
+                        .into(),
+                )
+            })
+            .style_when(
+                move || naming.with(|n| n.as_ref().is_none_or(|n| n.visible.get())),
+                |s| s.hidden(),
+            )
+            .disabled(move || !resume_guard.can_resume_name())
+            .on_press(move || {
+                resume.resume_name();
+            }),
+    )
+}
+
 fn titlebar_attributes(height: f32) -> WindowAttributes {
     // Both public structs are non-exhaustive: leave every unrelated window
     // attribute untouched, including the platform's traffic-light offset.
@@ -68,7 +108,7 @@ pub(crate) fn titlebar(
         .pl(move || window::title_bar().left)
         .pr(move || window::title_bar().right)
         .child(
-            text(move || tr(MessageId::ShellBrand))
+            title_label(move || tr(MessageId::ShellBrand))
                 .modern_type(typography::BRAND)
                 .font_weight(weight::BRAND)
                 .text_color(style::color(ColorRole::Text))
@@ -109,17 +149,19 @@ pub(crate) fn titlebar(
                         .on_press(move || navigation.toggle_navigation(&navigate)),
                 )
                 .child(
-                    text(move || {
+                    title_label(move || {
                         workspace
                             .get()
                             .map_or_else(String::new, |workspace| workspace.project)
                     })
                     .modern_type(typography::BREADCRUMB)
                     .text_color(style::color(ColorRole::Quiet))
+                    .min_w(px(0.0))
                     .style_when(move || compact.get() || settings_open.get(), |s| s.hidden()),
                 )
                 .child(
-                    text(move || tr(MessageId::ShellSeparator))
+                    title_label(move || tr(MessageId::ShellSeparator))
+                        .flex_none()
                         .modern_type(typography::BREADCRUMB)
                         .text_color(style::color(ColorRole::Quiet))
                         .style_when(
@@ -130,7 +172,7 @@ pub(crate) fn titlebar(
                         ),
                 )
                 .child(
-                    text(move || {
+                    title_label(move || {
                         if settings_open.get() {
                             tr(settings_title.get())
                         } else {
@@ -152,6 +194,7 @@ pub(crate) fn titlebar(
                 .items_center()
                 .gap(px(dimension::TITLE_ACTION_GAP))
                 .px(px(dimension::TITLE_ACTION_INSET))
+                .child(naming_status(state.clone(), copy))
                 .child(
                     style::icon_action("sun")
                         .disabled(move || blocked.get())

@@ -1,7 +1,11 @@
-//! App-owned navigation intent. Preparing a buffer never selects it. Only a
+//! App-owned file navigation, create and recovery custody.
+//!
+//! Navigation intent: preparing a buffer never selects it. Only a
 //! fresh admission followed by the actor's exact activation acknowledgement may
 //! publish placement. Superseded, locked, retired or stale preparations are
 //! discarded (not replayed); dropping them does not close shared buffers.
+pub(crate) mod create;
+
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
@@ -13,24 +17,19 @@ use octarium_ui_files::{
         files::Open,
     },
 };
+use octarium_ui_surface::dock::tiling::LeafId;
 use octarium_ui_text::markdown::FileTarget;
 use octarium_ui_theme::design::FeedbackLevel;
 
-use crate::nsh::{
-    ui::{
-        dock::{
-            pane::{Pane, PaneItem},
-            tree::LeafId,
-        },
-        notifications::Notifications,
-    },
-    window::ViewState,
+use crate::nsh::window::{
+    ViewState,
+    pane::{item::PaneItem, projection::Pane},
 };
 
 pub(super) struct Navigation {
     origin: LeafId,
     restoring: bool,
-    link_feedback: Option<Notifications>,
+    link_feedback: Option<super::LinkFeedback>,
     line: Option<usize>,
     revision: u64,
     scope: FilesScope,
@@ -71,7 +70,7 @@ impl ViewState {
         &self,
         workspace: &WorkspaceKey,
         target: &FileTarget,
-        feedback: Option<Notifications>,
+        feedback: Option<super::LinkFeedback>,
     ) -> bool {
         let result = (|| {
             let unavailable = || UiText::message(MessageId::ShellFilesUnavailable);
@@ -82,7 +81,7 @@ impl ViewState {
                 .model
                 .with_untracked(|m| {
                     if m.selected.as_ref() != Some(workspace)
-                        || !matches!(m.status, crate::nsh::model::Status::Observing)
+                        || !matches!(m.status, crate::nsh::window::model::Status::Observing)
                     {
                         return None;
                     }
@@ -101,7 +100,7 @@ impl ViewState {
             self.activate();
             self.open_file_intent(scope, file)?;
             if let Some(nav) = self.file_navigation.borrow_mut().as_mut() {
-                nav.link_feedback = feedback;
+                nav.link_feedback = feedback.clone();
                 nav.line = target.line;
             }
             Ok::<_, UiText>(())
@@ -109,7 +108,7 @@ impl ViewState {
         if let Err(message) = result
             && let Some(feedback) = feedback
         {
-            feedback.publish_at(message, FeedbackLevel::Error);
+            (feedback)(message, FeedbackLevel::Error);
         }
         // This was a valid file action. Errors never fall through to the clipboard.
         true
@@ -120,7 +119,7 @@ impl ViewState {
                 m.selected.as_ref() == Some(&nav.scope.workspace) && m.request == nav.scope.request
             })
             && self.topology.with_untracked(|t| {
-                t.contains(nav.origin) && (nav.restoring || t.active == nav.origin)
+                t.contains(nav.origin) && (nav.restoring || t.active() == nav.origin)
             })
             && !self.for_leaf(nav.origin.0).leaf_close_locked()
             && self
@@ -240,7 +239,7 @@ impl ViewState {
         let target = if focus_owner && !nav.restoring {
             self.placements.with_untracked(|p| p.resources.iter().find_map(|(r, owner)| {
                 (r.workspace == nav.scope.workspace && matches!(&r.identity,
-                    crate::nsh::ui::dock::placement::ResourceIdentity::File { file, .. } if file == &opened.file)).then_some(*owner)
+                    crate::nsh::window::pane::placement::ResourceIdentity::File { file, .. } if file == &opened.file)).then_some(*owner)
             })).unwrap_or(nav.origin)
         } else {
             nav.origin
@@ -359,7 +358,7 @@ impl ViewState {
                                     if let Some(feedback) = nav.link_feedback
                                         && opened.file.as_path().is_absolute()
                                     {
-                                        feedback.publish_at(
+                                        feedback(
                                             UiText::message(MessageId::FileOutsideWorkspace)
                                                 .with_arg(
                                                     "path",

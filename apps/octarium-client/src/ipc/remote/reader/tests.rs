@@ -3,9 +3,9 @@ use super::*;
 #[test]
 fn history_fragments_require_a_contiguous_matching_reply() {
     let server = ServerIdentity {
-        hostname: None,
         backend_id: "history-test".into(),
         epoch: octarium_protocol::Epoch(1),
+        hostname: None,
     };
     let id = RequestId::new(&server.backend_id, server.epoch, 7);
     let (sender, receiver) = mpsc::channel();
@@ -59,9 +59,9 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
             let (session, mut lane) = accept_with(
                 UnixTransport::from_stream(server),
                 ServerIdentity {
-                    hostname: None,
                     backend_id: "malformed-test".into(),
                     epoch: Epoch(1),
+                    hostname: None,
                 },
                 Limits::default(),
                 WireSchemaRange::new(octarium_wire::MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
@@ -79,36 +79,32 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
         let FrameLane { reader, cancel, .. } = lane;
         let server_identity = session.server.clone();
         let connection = Connection::from_parts(reader, session);
-        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let control_lane = Arc::new(ControlLane::default());
         let (sender, receiver) = mpsc::channel();
-        pending.lock_or_recover().insert(
+        control_lane.pending_calls.lock_or_recover().insert(
             RequestId::new("malformed-test", Epoch(1), 1),
             PendingCall {
                 sender,
                 history: None,
             },
         );
-        let closed = Arc::new(Mutex::new(None));
-        let invalidation = Arc::new(Mutex::new(None));
-        let subscriptions = Arc::new(Mutex::new(HashMap::new()));
         let queue = Arc::new(SubscriptionQueue::new(1));
-        subscriptions.lock_or_recover().insert(1, queue.clone());
+        control_lane
+            .subscriptions
+            .lock_or_recover()
+            .insert(1, queue.clone());
         reader_loop(
             connection,
             ReaderState {
-                pending,
+                control_lane: control_lane.clone(),
                 server: server_identity,
-                closed,
-                invalidation: invalidation.clone(),
-                subscriptions,
-                outputs: Arc::new(crate::ipc::pty::output::OutputScopes::default()),
                 heartbeat: Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now()))),
                 cancel: Arc::new(Mutex::new(cancel)),
             },
         );
         server.join().unwrap();
         assert_eq!(
-            invalidation.lock_or_recover().as_ref().unwrap().reason,
+            control_lane.first_failure().unwrap().reason,
             InvalidationReason::Protocol,
             "{kind:?}"
         );

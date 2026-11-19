@@ -6,7 +6,7 @@
 use octarium_api::SessionKey;
 use octarium_ui_sessions::controller::{AgentIntent, CreatedSession};
 
-use crate::nsh::model::Model;
+use crate::nsh::window::model::Model;
 
 /// A submitted agent change, with the selection revision it was built from,
 /// and the created session once its receipt arrived.

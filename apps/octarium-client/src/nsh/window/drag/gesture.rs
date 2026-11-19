@@ -1,17 +1,18 @@
-//! Native move claims feed the same transaction as explicit split commands.
+//! Client adapter from native Dock input to the pane placement transaction.
 #[cfg(test)]
 mod tests;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::{keymap::When, prelude::*};
+use octarium_ui_surface::dock::{
+    drag::{DragSession, MeasuredTabs, TabDrag},
+    tiling::{Edge, LeafId, Projection, Rect, Tiling},
+};
 use octarium_ui_theme::style::{self, ColorRole, dimension, shape};
 
-use crate::nsh::{
-    ui::dock::{
-        pane::PaneItem,
-        tree::{Edge, LeafId, Projection, Rect, Tiling},
-    },
-    window::drag::{Capture, ViewState},
+use crate::nsh::window::{
+    drag::{Capture, ViewState},
+    pane::item::PaneItem,
 };
 
 #[derive(Clone, Copy)]
@@ -70,16 +71,6 @@ impl Geometry {
     }
 }
 
-struct Flight {
-    nonce: u64,
-    capture: Capture,
-    at: (f32, f32),
-    origin: Option<(f32, f32)>,
-    projection: Projection,
-    released: bool,
-    tabs: Vec<(LeafId, PaneItem, Rect)>,
-}
-
 #[derive(Clone, Copy, PartialEq)]
 struct Preview {
     target: LeafId,
@@ -91,177 +82,74 @@ struct Preview {
 #[derive(Clone)]
 pub(crate) struct Coordinator {
     surface: Rc<RefCell<Option<Surface>>>,
-    flight: Rc<RefCell<Option<Flight>>>,
-    task: Rc<RefCell<Option<Spawned<()>>>>,
-    sequence: Rc<std::cell::Cell<u64>>,
-    tabs: Rc<RefCell<Vec<(LeafId, PaneItem, ElementRef)>>>,
-    preview: Signal<Option<Preview>>,
-    active: Signal<bool>,
+    gesture: TabDrag<LeafId, PaneItem, Preview>,
 }
 
 impl Coordinator {
     pub(crate) fn new() -> Self {
         Self {
             surface: Rc::default(),
-            flight: Rc::default(),
-            task: Rc::default(),
-            sequence: Rc::default(),
-            tabs: Rc::default(),
-            preview: signal(None),
-            active: signal(false),
+            gesture: TabDrag::new(),
         }
     }
 
+    /// The mounted tab may be absent while an animated menu or a close
+    /// transaction still refers to it; callers must not assume a focus target.
+    pub(crate) fn tab_ref(&self, leaf: LeafId, item: Option<&PaneItem>) -> Option<ElementRef> {
+        self.gesture.tab_ref(&leaf, item?)
+    }
     pub(crate) fn register_tab(&self, leaf: LeafId, item: PaneItem, element: ElementRef) {
-        self.tabs.borrow_mut().push((leaf, item.clone(), element));
-        let tabs = self.tabs.clone();
-        cleanup(move || {
-            tabs.borrow_mut()
-                .retain(|(id, key, _)| *id != leaf || key != &item)
-        });
+        self.gesture.register_tab(leaf, item, element);
     }
 
     pub(super) fn geometry(&self) -> Option<Geometry> {
         let surface = (*self.surface.borrow())?;
         Some(Geometry {
-            projection: surface.projection.get_untracked(),
-            size: surface.size.get_untracked(),
-            gap: surface.gap.get_untracked(),
+            projection: surface.projection.get(),
+            size: surface.size.get(),
+            gap: surface.gap.get(),
         })
     }
 
     pub(crate) fn cancel(&self) {
-        self.flight.borrow_mut().take();
-        self.preview.set(None);
-        self.active.set(false);
-        // Keeping the single bounded task until completion lets an outstanding
-        // measurement resolve safely. Its nonce can no longer publish anything.
+        self.gesture.cancel();
     }
 
-    fn start(&self, state: ViewState, item: Option<PaneItem>, at: Point<Points>) {
-        self.cancel();
+    fn begin(
+        &self,
+        state: &ViewState,
+        item: Option<PaneItem>,
+    ) -> Option<(ElementRef, DragSession<LeafId, PaneItem, Preview>)> {
         let capture = match item {
             Some(item) => state.capture_tab_drag(item),
             None => state.capture_pane_drag(),
-        };
-        let Some(capture) = capture else {
-            return;
-        };
-        let Some(surface) = *self.surface.borrow() else {
-            return;
-        };
-        let Some(nonce) = self.sequence.get().checked_add(1) else {
-            return;
-        };
-        self.sequence.set(nonce);
-        let projection = surface.projection.get_untracked();
-        if !projection
+        }?;
+        let surface = (*self.surface.borrow())?;
+        if !capture
+            .geometry
+            .as_ref()?
+            .projection
             .leaves
             .iter()
             .any(|(id, _)| *id == capture.source)
         {
-            return;
+            return None;
         }
-        *self.flight.borrow_mut() = Some(Flight {
-            nonce,
-            capture,
-            at: (at.x.0, at.y.0),
-            origin: None,
-            projection,
-            released: false,
-            tabs: Vec::new(),
-        });
-        self.active.set(true);
-        // Ask before awaiting. Never infer a root origin from a tab's local x/y.
-        let measured = surface.root.measure();
-        let tabs: Vec<_> = self
-            .tabs
-            .borrow()
-            .iter()
-            .map(|(leaf, item, element)| (*leaf, item.clone(), element.measure()))
-            .collect();
-        let coordinator = self.clone();
-        *self.task.borrow_mut() = Some(spawn(async move {
-            let Some(measurement) = measured.await else {
-                if coordinator
-                    .flight
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|f| f.nonce == nonce)
-                {
-                    coordinator.cancel();
-                }
-                return;
-            };
-            let mut bounds = Vec::new();
-            for (leaf, item, measured) in tabs {
-                if let Some(tab) = measured.await {
-                    bounds.push((
-                        leaf,
-                        item,
-                        Rect {
-                            x: tab.page.x.0 - measurement.page.x.0,
-                            y: tab.page.y.0 - measurement.page.y.0,
-                            width: tab.frame.size.width.0,
-                            height: tab.frame.size.height.0,
-                        },
-                    ));
-                }
-            }
-            {
-                let mut current = coordinator.flight.borrow_mut();
-                let Some(flight) = current.as_mut().filter(|f| f.nonce == nonce) else {
-                    return;
-                };
-                flight.origin = Some((measurement.page.x.0, measurement.page.y.0));
-                flight.tabs = bounds;
-            }
-            coordinator.update(&state);
-        }));
-    }
-
-    fn moved(&self, state: &ViewState, at: Point<Points>, released: bool) {
-        if let Some(flight) = self.flight.borrow_mut().as_mut() {
-            flight.at = (at.x.0, at.y.0);
-            flight.released = released;
-        }
-        self.update(state);
-    }
-
-    fn update(&self, state: &ViewState) {
-        let Some(surface) = *self.surface.borrow() else {
-            self.cancel();
-            return;
-        };
-        let outcome = {
-            let flight = self.flight.borrow();
-            let Some(flight) = flight.as_ref() else {
-                return;
-            };
-            if !state.drag_fresh(&flight.capture)
-                || surface.projection.get_untracked() != flight.projection
-            {
-                // The RefCell guard ends with this block, before cancellation.
-                None
-            } else if let Some(origin) = flight.origin {
-                let point = (flight.at.0 - origin.0, flight.at.1 - origin.1);
-                let preview = target_at(&flight.capture, point, &flight.tabs);
-                Some((flight.capture.clone(), flight.released, preview))
-            } else {
-                return;
-            }
-        };
-        let Some((capture, released, preview)) = outcome else {
-            self.cancel();
-            return;
-        };
-        self.preview.set(preview);
-        if released {
-            self.cancel();
-            if let Some(preview) = preview {
-                state.drop_tab_to(&capture, preview.target, preview.edge, preview.index);
-            }
-        }
+        let capture = Rc::new(capture);
+        let freshness_state = state.clone();
+        let fresh = capture.clone();
+        let decision = capture.clone();
+        let commit_state = state.clone();
+        Some((
+            surface.root,
+            DragSession::new(
+                move || freshness_state.drag_fresh(&fresh),
+                move |at, tabs| target_at(&decision, at, tabs),
+                move |preview: Preview| {
+                    commit_state.drop_tab_to(&capture, preview.target, preview.edge, preview.index);
+                },
+            ),
+        ))
     }
 }
 
@@ -270,7 +158,7 @@ impl Coordinator {
 fn target_at(
     capture: &Capture,
     at: (f32, f32),
-    bounds: &[(LeafId, PaneItem, Rect)],
+    bounds: &MeasuredTabs<LeafId, PaneItem>,
 ) -> Option<Preview> {
     let geometry = capture.geometry.as_ref()?;
     for (target, rect) in &geometry.projection.leaves {
@@ -288,32 +176,13 @@ fn target_at(
                 .get(&(capture.workspace.clone(), *target))?
                 .items;
             capture.item.as_ref()?;
-            // Native measurements include real title widths and scroll offsets.
-            // Never guess slots by dividing the available header width.
-            let mut hit = None;
-            for (index, item) in items.iter().enumerate() {
-                let Some((_, _, tab)) = bounds
-                    .iter()
-                    .find(|(id, key, _)| id == target && key == item)
-                else {
-                    continue;
-                };
-                if at.0 >= tab.x && at.0 <= tab.x + tab.width {
-                    let after = at.0 >= tab.x + tab.width * 0.5;
-                    hit = Some((
-                        index + usize::from(after),
-                        if after { tab.x + tab.width } else { tab.x },
-                    ));
-                    break;
-                }
-            }
-            let (index, marker) = hit?;
+            let insertion = bounds.insertion_at(target, items, at.0)?;
             return Some(Preview {
                 target: *target,
                 edge: None,
-                index: Some(index.min(items.len())),
+                index: Some(insertion.index),
                 rect: Rect {
-                    x: marker,
+                    x: insertion.marker,
                     y: rect.y + dimension::TAB_INSET_Y,
                     width: 2.0,
                     height: dimension::PANE_HEADER - 2.0 * dimension::TAB_INSET_Y,
@@ -376,33 +245,14 @@ fn claimed(
     button: nsh_base::ButtonElement,
 ) -> nsh_core::element::View {
     let claim = state.clone();
-    let start = state.clone();
-    let moving = state.clone();
-    let release = state.clone();
-    let cancel = state;
-    view()
-        .flex_none()
-        .child(button)
-        .claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
-            let moved = request.event.gesture.delta;
-            if !claim.navigation_blocked()
-                && claim.closes.with_untracked(|q| q.requests.is_empty())
-                && moved.x.0.hypot(moved.y.0) >= 4.0
-            {
-                request.claim();
-            }
-        }))
-        .keep_touches(true)
-        .on_responder_grant(move |event: &ResponderEvent| {
-            start.dock_drag.start(start.clone(), item(), event.page);
-        })
-        .on_responder_move(move |event: &ResponderEvent| {
-            moving.dock_drag.moved(&moving, event.page, false)
-        })
-        .on_responder_release(move |event: &ResponderEvent| {
-            release.dock_drag.moved(&release, event.page, true)
-        })
-        .on_responder_terminate(move |_: &ResponderEvent| cancel.dock_drag.cancel())
+    let gesture = state.dock_drag.gesture.clone();
+    gesture.trigger(
+        button,
+        move || {
+            !claim.navigation_blocked() && claim.closes.with_untracked(|q| q.requests.is_empty())
+        },
+        move || state.dock_drag.begin(&state, item()),
+    )
 }
 
 pub(crate) fn overlay(
@@ -423,26 +273,20 @@ pub(crate) fn overlay(
         released.cancel();
         released.surface.borrow_mut().take();
     });
-    let guarded = state.clone();
+    let gesture = state.dock_drag.gesture.clone();
+    let active = gesture.active();
+    let preview = gesture.preview();
+    let cancel = gesture.clone();
     effect(move || {
-        // Subscribe to invalidating facts, including begin-and-cancel close
-        // decisions and composition that ends before pointer release.
-        guarded.topology.get();
-        guarded.placements.get();
-        guarded.closes.get();
-        guarded
-            .model
-            .with(|m| (m.request, m.service.clone(), m.selected.clone()));
-        guarded.navigation_blocked();
-        projection.get();
-        gap.get();
-        size.get();
-        guarded.dock_drag.update(&guarded);
+        if active.get() {
+            // Observe the client freshness predicates for this exact capture,
+            // even if the pointer stops moving while waiting for measurements.
+            gesture.refresh();
+        }
     });
-    let escape = state.dock_drag.clone();
     effect(move || {
-        if escape.active.get() {
-            let cancel = escape.clone();
+        if active.get() {
+            let cancel = cancel.clone();
             on_key_with(
                 "escape",
                 KeyOptions {
@@ -453,7 +297,6 @@ pub(crate) fn overlay(
             );
         }
     });
-    let preview = state.dock_drag.preview;
     view()
         .absolute()
         .inset(px(0.0))

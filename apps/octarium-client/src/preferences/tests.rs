@@ -75,9 +75,9 @@ fn detached_store_rejects_corrupt_generation_and_registry_without_partial_write(
     let registry = || {
         Ok(octarium_api::snapshots::RegistrySnapshot {
             version: None,
-            workspace_naming: Default::default(),
             projects: vec![],
             workspaces: vec![],
+            workspace_naming: Default::default(),
         })
     };
     let store =
@@ -204,9 +204,9 @@ fn captured_registry_callback_refuses_foreign_replacement_backend_without_overwr
         let (session, mut lane) = accept_with(
             UnixTransport::from_stream(stream),
             ServerIdentity {
-                hostname: None,
                 backend_id: "foreign".into(),
                 epoch: Epoch(9),
+                hostname: None,
             },
             Limits::default(),
             WireSchemaRange::new(
@@ -277,7 +277,7 @@ fn public_bootstrap_invalid_captured_registry_preserves_valid_existing_document(
     std::fs::write(&path, &before).unwrap();
     let peer = ScriptedControl::new(
         artifact,
-        serde_json::json!({"projects": [{"id": "relative-forged-project", "display_name": "Invalid", "description": null}], "workspaces": []}),
+        serde_json::json!({"projects": [{"id": "relative-forged-project", "display_name": "Invalid", "description": null}], "workspaces": [], "workspace_naming": {}}),
     );
     assert!(open_remote_preferences(&peer.control, directory.path(), backend).is_err());
     assert_eq!(peer.count(), 0);

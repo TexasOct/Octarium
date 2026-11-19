@@ -1,6 +1,9 @@
 //! Disposable NSH capability probe. Never selected by the production reader.
 //! Real projected message rows; no native selection, paint or accessibility claim.
-use std::sync::{Arc, Mutex, mpsc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, mpsc},
+};
 
 use nsh_core::{ApproxTextEngine, EventKind, EventPayload, ListViewport, MountBatch, NodeId};
 use nsh_engine::{Engine, EngineConfig, MountSink, Root};

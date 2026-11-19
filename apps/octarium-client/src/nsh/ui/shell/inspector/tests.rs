@@ -5,7 +5,7 @@ use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
 
 use super::*;
-use crate::nsh::ui::{dock::pane::Pane, shell::menu::tests::MenuHarness};
+use crate::nsh::{ui::shell::menu::tests::MenuHarness, window::pane::projection::Pane};
 
 #[component]
 fn InspectorFixture() -> impl IntoElement {

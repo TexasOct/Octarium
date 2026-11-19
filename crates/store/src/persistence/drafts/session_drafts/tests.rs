@@ -4,6 +4,8 @@ use tempfile::tempdir;
 
 use super::*;
 
+mod handoff;
+
 fn fixture(root: &Path) -> (SessionDraftStore, SessionKey, QueueRecoveryKey) {
     let backend = BackendId::parse("draft-test").unwrap();
     let workspace = WorkspaceId::parse("draft-workspace").unwrap();
@@ -187,7 +189,7 @@ fn unreadable_and_foreign_documents_are_not_replaced_or_adopted() {
         ErrorCode::InvalidInput
     );
     let path = store.document_path(&key);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    private_directory(path.parent().unwrap()).unwrap();
     fs::write(&path, b"partial document").unwrap();
     assert_eq!(store.load(&key).unwrap_err().code, ErrorCode::ReadFailed);
     assert_eq!(

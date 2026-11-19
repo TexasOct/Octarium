@@ -4,15 +4,16 @@ pub(crate) use gesture::{Coordinator, overlay, tab};
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_ui_files::editor::{ActivationTicket, Editor, EditorAction, EditorIntent};
+use octarium_ui_surface::dock::tiling::{Edge, LeafId, Tiling};
 
-use crate::nsh::{
-    ui::dock::{
-        closing::CloseQueue,
-        pane::{Pane, PaneItem},
+use crate::nsh::window::{
+    ViewState,
+    closing::queue::CloseQueue,
+    pane::{
+        item::PaneItem,
         placement::{CanonicalHost, Placements, ResourceIdentity, ResourcePlacementId},
-        tree::{Edge, LeafId, Tiling},
+        projection::Pane,
     },
-    window::ViewState,
 };
 
 #[derive(Clone, PartialEq)]
@@ -47,7 +48,7 @@ impl Capture {
             }
             self.source
         } else if self.item.is_some() {
-            topology.split_at(target, edge)?
+            topology.split_at(target, edge, octarium_domain::workspace::MAX_LAYOUT_NODES)?
         } else {
             if !topology.relocate(self.source, target, edge) {
                 return None;
@@ -156,23 +157,25 @@ impl ViewState {
     }
 
     fn drag_selections(&self) -> Vec<(Option<octarium_api::SessionKey>, bool, u64)> {
-        self.leaves.with_untracked(|leaves| {
+        self.leaves.with(|leaves| {
             leaves
                 .iter()
                 .map(|leaf| {
                     (
-                        leaf.selected.get_untracked(),
-                        leaf.session_surface.get_untracked(),
-                        leaf.selection_revision.get_untracked(),
+                        leaf.selected.get(),
+                        leaf.session_surface.get(),
+                        leaf.selection_revision.get(),
                     )
                 })
                 .collect()
         })
     }
 
+    /// Also reactive: menu availability must reflect this same captured
+    /// transaction, never silently recapture after a selection or layout change.
     pub(crate) fn drag_fresh(&self, capture: &Capture) -> bool {
         !self.navigation_blocked()
-            && self.model.with_untracked(|m| {
+            && self.model.with(|m| {
                 m.selected.as_ref() == Some(&capture.workspace)
                     && m.request == capture.request
                     && m.service == capture.service
@@ -185,11 +188,11 @@ impl ViewState {
                         && editor.view().scope.as_ref() == Some(scope)
                         && self
                             .model
-                            .with_untracked(|model| model.files.scope.as_ref() == Some(scope))
+                            .with(|model| model.files.scope.as_ref() == Some(scope))
                 })
-            && self.topology.get_untracked() == capture.topology
-            && self.placements.get_untracked() == capture.placements
-            && self.closes.get_untracked() == capture.closes
+            && self.topology.get() == capture.topology
+            && self.placements.get() == capture.placements
+            && self.closes.get() == capture.closes
             && self.drag_selections() == capture.selections
             && capture
                 .geometry
@@ -209,8 +212,8 @@ impl ViewState {
             })
     }
 
-    fn observed_drag_resource(&self, item: &PaneItem) -> Option<ResourcePlacementId> {
-        self.model.with_untracked(|m| {
+    pub(crate) fn observed_drag_resource(&self, item: &PaneItem) -> Option<ResourcePlacementId> {
+        self.model.with(|m| {
             let workspace = m.selected.clone()?;
             let identity = match item {
                 PaneItem::Session(key) => {
@@ -429,7 +432,7 @@ impl ViewState {
                 .destinations
                 .remove(&(capture.workspace.clone(), capture.source));
         }
-        topology.active = next;
+        topology.focus(next);
         self.cancel_file_preparation();
         if allocated {
             self.append_leaf(next);
@@ -488,4 +491,4 @@ impl ViewState {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(in crate::nsh) mod tests;

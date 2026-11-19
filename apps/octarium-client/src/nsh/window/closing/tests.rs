@@ -3,11 +3,14 @@
 use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root, prelude::*};
 use octarium_api::{Backend, BackendError, Command, CommandResult, ErrorCode};
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
+use octarium_ui_surface::dock::tiling::LeafId;
 
-use crate::nsh::{
-    runtime::closing::tests::{Harness, Transport, finish, key, prepared},
-    ui::dock::{closing::ClosePhase, pane::PaneItem, tree::LeafId},
-    window::closing::*,
+use crate::{
+    nsh::window::{
+        closing::{queue::ClosePhase, *},
+        pane::item::PaneItem,
+    },
+    runtime::session::closing::tests::{Harness, Transport, finish, key, prepared},
 };
 
 mod files;

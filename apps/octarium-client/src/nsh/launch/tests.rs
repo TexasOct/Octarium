@@ -52,7 +52,7 @@ fn daemon_registration_plans_never_fall_back_to_managed_startup() {
     assert_eq!(
         plan(&["--daemon", "local"], false),
         Ok(Launch::Registered(
-            crate::daemon_profiles::ProfileId::parse("local").unwrap()
+            crate::daemon::ProfileId::parse("local").unwrap()
         ))
     );
     for arguments in [

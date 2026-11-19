@@ -7,7 +7,8 @@ use std::{
 use super::{
     RETIRED_UI_CRATES,
     scanner::{
-        has_sequence, is_test_module_file, member_dir, member_source, rust_files, source, tokens,
+        MEMBER_GROUPS, has_sequence, is_test_module_file, member_dir, member_path, member_source,
+        rust_files, source, tokens, workspace_root,
     },
 };
 
@@ -68,8 +69,8 @@ fn app_wire_guard_rejects_raw_control_adaptation() {
 #[test]
 fn app_coordination_uses_typed_ipc_without_owning_wire_adapters() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut paths = rust_files(&root.join("nsh/runtime"));
-    paths.push(root.join("nsh/runtime.rs"));
+    let mut paths = rust_files(&root.join("runtime"));
+    paths.push(root.join("runtime.rs"));
     paths.push(root.join("preferences.rs"));
     for path in paths.into_iter().filter(|path| !is_test_module_file(path)) {
         assert!(
@@ -212,20 +213,22 @@ fn retired_flat_ui_package_is_gone() {
     // capability owners. Each capability now lives with its real owner, so a
     // reintroduced facade crate, dependency edge or feature gate is a
     // regression rather than a build convenience.
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let legacy = workspace.join("crates/ui");
-    assert!(
-        !legacy.exists(),
-        "{} must stay retired; edit the owning crate instead",
-        legacy.display()
-    );
+    let workspace = workspace_root();
+    for name in ["crates/ui/Cargo.toml", "ui/Cargo.toml"] {
+        let legacy = workspace.join(name);
+        assert!(
+            !legacy.exists(),
+            "{} must stay retired; edit the owning crate instead",
+            legacy.display()
+        );
+    }
     let root = fs::read_to_string(workspace.join("Cargo.toml")).unwrap();
     assert!(
         !root.lines().any(declares_flat_ui_package),
         "the root workspace must not declare the retired octarium-ui package"
     );
     let mut manifests: Vec<PathBuf> = Vec::new();
-    for group in ["apps", "crates"] {
+    for group in MEMBER_GROUPS {
         for entry in fs::read_dir(workspace.join(group)).unwrap().flatten() {
             let manifest = entry.path().join("Cargo.toml");
             if manifest.is_file() {
@@ -329,10 +332,15 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-i18n",
                 "octarium-store",
                 "octarium-sync",
+                "octarium-ui-surface",
                 "octarium-ui-syntax",
                 "octarium-ui-text",
                 "octarium-ui-theme",
             ],
+        ),
+        (
+            "octarium-ui-surface",
+            &["nsh-base", "nsh-core", "octarium-i18n", "octarium-ui-theme"],
         ),
         // Terminal observes daemon PTYs through its own `pty` seam; Wire stays in
         // the client's IPC adapter. NSH/AppKit edges are macOS-only, for `view`.
@@ -342,6 +350,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "alacritty_terminal",
                 "octarium-api",
                 "octarium-domain",
+                // Terminal owns its localized tab and body presentation.
+                "octarium-i18n",
                 "octarium-logging",
                 // Runtime/readiness/mailbox locks share neutral recovery.
                 "octarium-sync",
@@ -354,8 +364,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "serde_json",
             ],
         ),
-        // Settings uses API workspace identities to write through the store's
-        // one coordinator; it never reaches a daemon, wire or the client.
+        // Settings writes through the store's coordinator and mounts its own
+        // window page over the shared syntax service.
         (
             "octarium-ui-settings",
             &[
@@ -365,6 +375,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-domain",
                 "octarium-i18n",
                 "octarium-store",
+                "octarium-ui-surface",
+                "octarium-ui-syntax",
                 "octarium-ui-theme",
             ],
         ),
@@ -399,7 +411,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-ui-theme",
             ],
         ),
-        // Subagents emits exact intents; it never reaches back into Sessions.
+        // Subagents implements the shared drawer contract and emits exact
+        // intents; it never reaches back into Sessions.
         (
             "octarium-ui-subagents",
             &[
@@ -409,6 +422,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-domain",
                 "octarium-i18n",
                 "octarium-ui-message",
+                "octarium-ui-surface",
                 "octarium-ui-theme",
                 "serde_json",
             ],
@@ -430,10 +444,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
         ),
     ];
     for (owner, allowed) in owners {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../crates")
-            .join(member_dir(owner))
-            .join("Cargo.toml");
+        let path = member_path(owner).join("Cargo.toml");
         let manifest = fs::read_to_string(&path).unwrap();
         let declared = production_dependencies(&manifest);
         let allowed: BTreeSet<_> = allowed.iter().map(|name| name.to_string()).collect();
@@ -486,13 +497,15 @@ octarium-ui-terminal.workspace = true
 fn retired_shallow_ui_crates_stay_gone() {
     // App selection, shell layout and navigation values live with the client;
     // shared NSH recipes live in ui-theme. A revived crate is a second owner.
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace = workspace_root();
     for retired in RETIRED_UI_CRATES {
-        let dir = workspace.join("crates").join(member_dir(retired));
-        assert!(!dir.exists(), "{} must stay retired", dir.display());
+        for group in ["crates", "crates/ui", "ui"] {
+            let dir = workspace.join(group).join(member_dir(retired));
+            assert!(!dir.exists(), "{} must stay retired", dir.display());
+        }
     }
     let mut manifests = vec![workspace.join("Cargo.toml")];
-    for group in ["apps", "crates"] {
+    for group in MEMBER_GROUPS {
         for entry in fs::read_dir(workspace.join(group)).unwrap().flatten() {
             let manifest = entry.path().join("Cargo.toml");
             if manifest.is_file() {
@@ -512,4 +525,120 @@ fn retired_shallow_ui_crates_stay_gone() {
             );
         }
     }
+}
+
+fn imports_path_word(input: &str, forbidden: &[&str]) -> bool {
+    let words = tokens(input);
+    words.iter().enumerate().any(|(index, word)| {
+        word == "use"
+            && words[index + 1..]
+                .iter()
+                .take_while(|word| word.as_str() != ";")
+                .any(|word| forbidden.contains(&word.as_str()))
+    })
+}
+
+fn references_app(input: &str) -> bool {
+    imports_path_word(input, &["app"]) || has_sequence(&tokens(input), &["nsh", ":", ":", "app"])
+}
+
+fn references_crate_module(input: &str, module: &str) -> bool {
+    imports_path_word(input, &[module])
+        || has_sequence(&tokens(input), &["crate", ":", ":", module])
+}
+
+#[test]
+fn client_owner_layers_import_one_way() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut window = rust_files(&root.join("nsh/window"));
+    window.push(root.join("nsh/window.rs"));
+    let mut ui = rust_files(&root.join("nsh/ui"));
+    ui.push(root.join("nsh/ui.rs"));
+    let mut runtime = rust_files(&root.join("runtime"));
+    runtime.push(root.join("runtime.rs"));
+    let mut app = rust_files(&root.join("nsh/app"));
+    app.push(root.join("nsh/app.rs"));
+    for path in ui
+        .iter()
+        .chain(&window)
+        .chain(&runtime)
+        .filter(|path| !is_test_module_file(path))
+    {
+        assert!(
+            !references_app(&source(path)),
+            "{} must not point back to the composition root",
+            path.display()
+        );
+    }
+    for path in window.iter().filter(|path| !is_test_module_file(path)) {
+        assert!(
+            !imports_path_word(&source(path), &["ui"]),
+            "{} is window state and must not import the ui layer; move the value to window",
+            path.display()
+        );
+    }
+    for path in ui
+        .iter()
+        .chain(&app)
+        .filter(|path| !is_test_module_file(path))
+    {
+        let text = source(path);
+        assert!(
+            !references_crate_module(&text, "runtime"),
+            "{} is ui and must reach worker state through window, not runtime",
+            path.display()
+        );
+        assert!(
+            !imports_path_word(&text, &["octarium_store", "octarium_wire"]),
+            "{} is ui and must receive layout/transport values through window, not persistence or wire",
+            path.display()
+        );
+    }
+    for path in runtime.iter().filter(|path| !is_test_module_file(path)) {
+        assert!(
+            !references_crate_module(&source(path), "nsh"),
+            "{} is runtime and must not depend on the NSH desktop implementation",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn layer_guard_detects_grouped_and_inline_imports() {
+    assert!(references_app("use crate::nsh::{app::App, window};"));
+    assert!(references_app("crate::nsh::app::app();"));
+    assert!(!references_app("// use crate::nsh::app;\nlet app = 1;"));
+    assert!(imports_path_word(
+        "use crate::nsh::{window::ViewState, ui::dock::pane::Pane};",
+        &["ui"]
+    ));
+    assert!(references_crate_module(
+        "fn f() { use crate::runtime::session::history::Navigation; }",
+        "runtime"
+    ));
+    assert!(references_crate_module(
+        "use crate::{runtime::Connection, ipc};",
+        "runtime"
+    ));
+    assert!(references_crate_module(
+        "crate::runtime::Connection::new()",
+        "runtime"
+    ));
+    assert!(references_crate_module(
+        "use crate::{nsh::window, ipc};",
+        "nsh"
+    ));
+    assert!(references_crate_module("crate::nsh::window::open()", "nsh"));
+    assert!(!references_crate_module(
+        "use octarium_ui_files::view;",
+        "nsh"
+    ));
+    assert!(!imports_path_word(
+        "use crate::nsh::window::ViewState; use octarium_ui_files::view;",
+        &["ui"]
+    ));
+    assert!(!references_crate_module(
+        "// use crate::runtime::Connection;",
+        "runtime"
+    ));
 }

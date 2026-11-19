@@ -7,11 +7,9 @@ use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_api::{BackendId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
+use octarium_ui_surface::dock::tiling::Axis;
 
-use crate::nsh::{
-    ui::dock::{closing::ClosePhase, tree::Axis},
-    window::drag::*,
-};
+use crate::nsh::window::{closing::queue::ClosePhase, drag::*};
 
 pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
     let runtime = Runtime::default();
@@ -22,7 +20,7 @@ pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
     owner.dispose();
 }
 
-pub(in crate::nsh::window) fn populate(state: ViewState) -> (ViewState, SessionKey, SessionKey) {
+pub(in crate::nsh) fn populate(state: ViewState) -> (ViewState, SessionKey, SessionKey) {
     let workspace = WorkspaceKey {
         backend: BackendId::parse("tab-drag").unwrap(),
         workspace: WorkspaceId::parse("one").unwrap(),

@@ -26,8 +26,11 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
-            .expect("run through scripts/test_client_daemon.py -- <test command>");
+        Self::with_pi(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 0.84.4; exit; fi\nprintf 'run\\n' >> \"$0.runs\"\nprintf '__FAKE_READY__\\n'\nn=0\nwhile IFS= read -r line; do n=$((n+1)); printf '__REPLY_%s__\\n' \"$n\"; done\n",
+        )
+    }
+    fn with_pi(script: &str) -> Self {
         let directory = tempfile::Builder::new()
             .prefix("tty-stream-")
             .tempdir_in("/tmp")
@@ -38,22 +41,9 @@ impl Fixture {
         let socket = directory.path().join("d.sock");
         // Explicit override: these tests must never discover an installed agent.
         let fake_pi = directory.path().join("fake-pi");
-        std::fs::write(&fake_pi, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 0.84.4; exit; fi\nprintf 'run\\n' >> \"$0.runs\"\nprintf '__FAKE_READY__\\n'\nn=0\nwhile IFS= read -r line; do n=$((n+1)); printf '__REPLY_%s__\\n' \"$n\"; done\n").unwrap();
+        std::fs::write(&fake_pi, script).unwrap();
         std::fs::set_permissions(&fake_pi, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let daemon = LocalDaemon::start_with_environment(
-            PathBuf::from(program),
-            &socket,
-            directory.path().join("data"),
-            None,
-            "output-tests",
-            "test",
-            &[
-                ("SHELL", "/bin/sh"),
-                ("HOME", directory.path().to_str().unwrap()),
-                ("OCTARIUM_PI_BIN", fake_pi.to_str().unwrap()),
-            ],
-        )
-        .unwrap();
+        let daemon = Self::start_daemon(directory.path());
         let daemon = DaemonGuard(Some(daemon));
         let control = daemon.0.as_ref().unwrap().control();
         control.register_project(&root, "Output", None).unwrap();
@@ -79,6 +69,24 @@ impl Fixture {
             _daemon: daemon,
             _directory: directory,
         }
+    }
+    fn start_daemon(dir: &std::path::Path) -> LocalDaemon {
+        let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+            .expect("run through scripts/test_client_daemon.py -- <test command>");
+        LocalDaemon::start_with_environment(
+            PathBuf::from(program),
+            dir.join("d.sock"),
+            dir.join("data"),
+            None,
+            "output-tests",
+            "test",
+            &[
+                ("SHELL", "/bin/sh"),
+                ("HOME", dir.to_str().unwrap()),
+                ("OCTARIUM_PI_BIN", dir.join("fake-pi").to_str().unwrap()),
+            ],
+        )
+        .unwrap()
     }
     fn terminal(&self) -> super::super::RemotePty {
         self.workspace
@@ -168,6 +176,104 @@ fn unix_new_client_restores_logical_shell_without_replacing_process() {
         .unwrap();
     pull_until(&restored, b"preserved_shell_state");
     restored.close().unwrap();
+}
+
+#[test]
+fn unix_managed_agent_resumes_exact_session_after_daemon_and_client_restart() {
+    use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentRestore};
+    let Fixture {
+        workspace,
+        mut _daemon,
+        _directory,
+    } = Fixture::with_pi(
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 0.84.4; exit; fi
+exec python3 -c '
+import json, os, pathlib, socket, sys
+path = pathlib.Path(os.environ["HOME"]) / "native-session.jsonl"
+args = sys.argv[1:]
+restoring = "--session" in args
+if restoring:
+    assert args[args.index("--session") + 1] == str(path)
+    assert os.environ["OCTARIUM_RESUME_SESSION_ID"] == "native-id"
+    assert json.loads(path.read_text())["id"] == "native-id"
+else:
+    path.write_text(json.dumps({"type": "session", "id": "native-id"}) + "\n")
+with open(path.with_suffix(".runs"), "a") as runs:
+    print("restore" if restoring else "fresh", file=runs)
+with socket.socket(socket.AF_UNIX) as channel:
+    channel.connect(os.environ["OCTARIUM_PI_OBSERVER_SOCKET"])
+    channel.sendall(json.dumps({"token": os.environ["OCTARIUM_PI_OBSERVER_TOKEN"],
+        "event": "observer.state", "stream": "test-pi", "seq": 1,
+        "session": "native-id", "transcript": str(path),
+        "state": {"working": False, "input": [], "permission": []}}).encode())
+path.with_suffix(".pid").write_text(str(os.getpid()))
+print("__READY__", flush=True)
+for line in sys.stdin:
+    print("__REPLY__", flush=True)
+' "$@"
+"#,
+    );
+    let logical = WorkspaceTerminalId::new();
+    let kind = TerminalAgentKind::Pi;
+    let size = PtySize {
+        rows: 24,
+        columns: 80,
+        pixel_width: 640,
+        pixel_height: 480,
+    };
+    let key = workspace.key().clone();
+    let remote = workspace
+        .pty_opener()
+        .open_agent(size, &logical, kind, None)
+        .unwrap();
+    pull_until(&remote, b"__READY__");
+    let mut locator = None;
+    wait(|| {
+        locator = remote
+            .read(0)
+            .unwrap()
+            .agent
+            .and_then(|agent| agent.resume_locator);
+        locator.is_some()
+    });
+    let saved = TerminalAgentRestore::new(kind).with_locator(locator);
+    drop(remote);
+    drop(workspace);
+    _daemon.0.take().unwrap().shutdown();
+    _daemon.0 = Some(Fixture::start_daemon(_directory.path()));
+    let workspace = RemoteWorkspace::open_key(
+        _directory.path().join("d.sock"),
+        key,
+        ClientIdentity {
+            name: "restarted-output-tests".into(),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    let restored = workspace
+        .pty_opener()
+        .open_agent(size, &logical, kind, Some(&saved))
+        .unwrap();
+    pull_until(&restored, b"__READY__");
+    restored.write(b"one new input\n").unwrap();
+    pull_until(&restored, b"__REPLY__");
+    let pid = std::fs::read_to_string(_directory.path().join("native-session.pid")).unwrap();
+    restored.close().unwrap();
+    assert!(
+        !std::process::Command::new("/bin/kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success(),
+        "close acknowledged before the restored process was reaped"
+    );
+    assert_eq!(
+        std::fs::read_to_string(_directory.path().join("native-session.runs")).unwrap(),
+        "fresh\nrestore\n"
+    );
+    assert!(_directory.path().join("native-session.jsonl").is_file());
 }
 
 #[test]
@@ -321,7 +427,7 @@ fn unix_release_clears_queued_output_and_old_handles_stay_revoked_after_reacquir
         client.clone(),
         key.clone(),
         service,
-        client.output_scopes.scope(&key),
+        client.workspace_output_scope(&key),
     );
     let fresh = new_opener.attach(remote.id()).unwrap();
     fresh.write(b"printf '__NEW_OBSERVER__'\n").unwrap();

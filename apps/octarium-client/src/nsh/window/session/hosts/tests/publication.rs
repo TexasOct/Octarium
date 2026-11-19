@@ -1,14 +1,15 @@
 //! Accepted-publication regressions: never reselect/ensure after publication.
 use nsh_core::element::reactive::{Runtime, create_root};
+use octarium_ui_surface::dock::tiling::Axis;
 
-use crate::nsh::{
-    ui::dock::{pane::PaneItem, tree::Axis},
-    window::session::hosts::{tests::*, *},
+use crate::nsh::window::{
+    pane::item::PaneItem,
+    session::hosts::{tests::*, *},
 };
 
 #[test]
 fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
-    use crate::nsh::ui::dock::pane::Pane;
+    use crate::nsh::window::pane::projection::Pane;
 
     for (generation, revision) in [(Some(1), 11), (Some(2), 12), (None, 13)] {
         reactive(|state| {
@@ -61,7 +62,7 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
             );
             assert_eq!(
                 queue.requests[0].phase,
-                crate::nsh::ui::dock::closing::ClosePhase::Confirming
+                crate::nsh::window::closing::queue::ClosePhase::Confirming
             );
             assert_eq!(queue.requests[0].capture.resources[0].1, expected.identity);
         });
@@ -70,7 +71,7 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
 
 #[test]
 fn same_host_observation_refresh_preserves_every_original_close_capture() {
-    use crate::nsh::ui::dock::{closing::ClosePhase, pane::Pane};
+    use crate::nsh::window::{closing::queue::ClosePhase, pane::projection::Pane};
 
     for phase in [
         ClosePhase::Confirming,
@@ -205,7 +206,7 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
     reactive(|state| {
         let initial = fixture_session(&state, LeafId(0));
         state.topology.update(|tree| {
-            tree.split(LeafId(0), Axis::Horizontal);
+            tree.split(LeafId(0), Axis::Horizontal, usize::MAX);
         });
         state.append_leaf(LeafId(1));
         let key = initial.id.key.clone();
@@ -223,7 +224,7 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
         owner.select_session(key.clone());
         let cold = owner.selected_host().unwrap();
         assert_eq!(cold.id.incarnation, None);
-        let active = state.topology.with(|tree| tree.active);
+        let active = state.topology.with(|tree| tree.active());
         let revision = owner.selection_revision.get();
         let tabs = state.placements.with(|p| p.destinations.clone());
         for incarnation in [7, 8] {
@@ -255,7 +256,7 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
                 Some(LeafId(1))
             );
             assert_eq!(state.placements.with(|p| p.resources.iter().filter(|(r, _)| matches!(&r.identity, ResourceIdentity::Session { key: k, .. } if k == &key)).count()), 1);
-            assert_eq!(state.topology.with(|tree| tree.active), active);
+            assert_eq!(state.topology.with(|tree| tree.active()), active);
             assert_eq!(owner.selection_revision.get(), revision);
             assert!(state.placements.with(|p| p.destinations == tabs));
             assert!(state.placements.with(|p| {
@@ -271,7 +272,7 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
 fn accepted_publication_defers_every_close_phase_and_recovers_on_poll() {
     use octarium_i18n::message::MessageId;
 
-    use crate::nsh::ui::dock::{closing::ClosePhase, pane::Pane};
+    use crate::nsh::window::{closing::queue::ClosePhase, pane::projection::Pane};
     for phase in [
         ClosePhase::Confirming,
         ClosePhase::Pending,
@@ -328,7 +329,7 @@ fn accepted_publication_defers_every_close_phase_and_recovers_on_poll() {
 fn accepted_publication_respects_duplicate_tab_and_selection_close_reservations() {
     use octarium_i18n::message::MessageId;
 
-    use crate::nsh::ui::dock::{closing::ClosePhase, pane::Pane};
+    use crate::nsh::window::{closing::queue::ClosePhase, pane::projection::Pane};
     for selected_reservation in [false, true] {
         for phase in [
             ClosePhase::Confirming,
@@ -339,7 +340,7 @@ fn accepted_publication_respects_duplicate_tab_and_selection_close_reservations(
             reactive(|state| {
                 let old = fixture_session(&state, LeafId(0));
                 state.topology.update(|tree| {
-                    tree.split(LeafId(0), Axis::Horizontal);
+                    tree.split(LeafId(0), Axis::Horizontal, usize::MAX);
                 });
                 state.append_leaf(LeafId(1));
                 let other = state.for_leaf(1);

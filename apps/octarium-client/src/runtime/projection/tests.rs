@@ -1,0 +1,177 @@
+//! Production Worker projection/intent regressions without a daemon or native window.
+use octarium_api::{BackendId, snapshots::RegistrySnapshot};
+use octarium_domain::settings::file_tree::{
+    FileTreePreferenceChange as Change, FileTreePreferences, FileTreeSortDirection as Direction,
+    FileTreeSortField as Field,
+};
+use octarium_ui_files::{FilesTreePath, TreeProjectionKey, WorkspaceService, browser::FilesAction};
+use octarium_ui_settings::preferences::{Preferences, Update};
+
+use super::*;
+
+fn store(path: &std::path::Path) -> octarium_store::persistence::ClientPreferenceStore {
+    octarium_store::persistence::ClientPreferenceStore::remote(
+        path,
+        BackendId::parse("close-custody").unwrap(),
+        None,
+        || Ok(RegistrySnapshot::default()),
+    )
+    .unwrap()
+}
+fn until(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !ready() {
+        assert!(Instant::now() < deadline, "Files projection timed out");
+        thread::sleep(Duration::from_millis(4));
+    }
+}
+fn scope() -> FilesScope {
+    FilesScope {
+        workspace: session::closing::tests::key().workspace,
+        request: 1,
+        incarnation: 1,
+    }
+}
+fn actor(worker: &mut Worker) {
+    let scope = scope();
+    worker.model.files.scope = Some(scope.clone());
+    worker.files = Some(
+        FileBrowser::start_with_preferences(
+            scope.clone(),
+            "root".into(),
+            WorkspaceService::new(scope.workspace.workspace, |_| Ok(vec![])),
+            worker.request.clone(),
+            FileTreePreferences::default(),
+        )
+        .unwrap(),
+    );
+    until(|| {
+        worker.project_files();
+        worker.model.files.tree.is_some() && worker.model.files.loading.is_none()
+    });
+}
+
+#[test]
+fn bootstrap_preference_failure_is_projected_without_replacing_tree_error() {
+    let preferences = Preferences::start(|| Err("preference bootstrap refused".into())).unwrap();
+    let local = preferences.local_state();
+    until(|| matches!(preferences.take(), Some(Update::Error(_))));
+    let mut worker = session::closing::tests::worker();
+    *worker.local_preferences.lock().unwrap() = Some(local);
+    worker.model.files.scope = Some(scope());
+    worker.model.files.error = Some("tree observation failed".into());
+    assert!(worker.project_files());
+    assert_eq!(
+        worker.model.files.error.as_deref(),
+        Some("tree observation failed")
+    );
+    assert_eq!(
+        worker.model.files.preferences_error.as_deref(),
+        Some("preference bootstrap refused")
+    );
+    assert!(
+        !worker.project_files(),
+        "same error must not republish on every frame"
+    );
+}
+
+#[test]
+fn writer_failure_survives_actor_progress_and_keeps_exact_admission_diagnostic() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("client-state-v4.json");
+    let original = store(&path);
+    let preferences = Preferences::start(move || Ok(original)).unwrap();
+    until(|| matches!(preferences.take(), Some(Update::Loaded(_))));
+    let local = preferences.local_state();
+    let mut worker = session::closing::tests::worker();
+    *worker.local_preferences.lock().unwrap() = Some(local.clone());
+    actor(&mut worker);
+    std::fs::write(&path, b"corrupt input").unwrap();
+    let expected = FileTreePreferences {
+        field: Field::Modified,
+        ..Default::default()
+    };
+    local.save_file_tree(expected).unwrap();
+    until(|| local.error().is_some());
+    worker.files_admission_error = Some((scope(), "original command refused".into()));
+    worker
+        .files
+        .as_ref()
+        .unwrap()
+        .set_preferences(&scope(), expected)
+        .unwrap();
+    until(|| {
+        worker.project_files();
+        worker.model.files.preferences == expected
+    });
+    assert_eq!(
+        worker.model.files.error.as_deref(),
+        Some("original command refused")
+    );
+    assert_eq!(worker.model.files.preferences_error, local.error());
+    assert!(worker.model.files.preferences_error.is_some());
+    assert_eq!(std::fs::read(path).unwrap(), b"corrupt input");
+}
+
+#[test]
+fn runtime_rapid_preference_intents_compose_from_owner_and_reject_stale_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = store(&dir.path().join("client-state-v4.json"));
+    let preferences = Preferences::start(move || Ok(original)).unwrap();
+    until(|| matches!(preferences.take(), Some(Update::Loaded(_))));
+    let local = preferences.local_state();
+    let mut worker = session::closing::tests::worker();
+    *worker.local_preferences.lock().unwrap() = Some(local.clone());
+    actor(&mut worker);
+    let (send, receive) = mpsc::sync_channel(16);
+    worker.pane_intents = receive;
+    let intent = |scope, key, change| {
+        PaneIntent::Files(FilesIntent {
+            scope,
+            key,
+            action: FilesAction::SetPreferences(change),
+        })
+    };
+    let root = TreeProjectionKey::Node(FilesTreePath::Root);
+    for change in [
+        Change::SortField(Field::Type),
+        Change::ToggleDirection,
+        Change::ToggleHidden,
+        Change::ToggleHidden,
+    ] {
+        send.try_send(intent(scope(), root.clone(), change))
+            .unwrap();
+    }
+    worker.pane_commands();
+    let expected = FileTreePreferences {
+        field: Field::Type,
+        direction: Direction::Descending,
+        show_hidden: true,
+    };
+    assert_eq!(local.file_tree(), Some(expected));
+    until(|| {
+        worker.project_files();
+        worker.model.files.preferences == expected
+    });
+    let mut stale = scope();
+    stale.incarnation += 1;
+    send.try_send(intent(stale, root, Change::ToggleHidden))
+        .unwrap();
+    send.try_send(intent(
+        scope(),
+        TreeProjectionKey::Node(FilesTreePath::entry("foreign").unwrap()),
+        Change::ToggleHidden,
+    ))
+    .unwrap();
+    worker.pane_commands();
+    assert_eq!(local.file_tree(), Some(expected));
+    assert!(
+        worker
+            .model
+            .files
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("current root")
+    );
+}

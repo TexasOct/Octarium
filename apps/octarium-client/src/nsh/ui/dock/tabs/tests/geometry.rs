@@ -82,8 +82,25 @@ fn creation_commands_are_in_custom_plus_not_the_options_menu() {
                     .disabled
             );
         } else {
-            // This unavailable fixture cannot admit a split transaction.
-            assert_eq!(labels, ["Close current tab".to_owned()].into());
+            // Keep the shared inventory stable; this unavailable fixture
+            // cannot admit any of its captured-resource transactions.
+            assert_eq!(
+                labels,
+                [
+                    "Close current tab",
+                    "Rename…",
+                    "Move tab into a new pane on the left",
+                    "Move tab into a new pane on the right",
+                    "Move tab into a new pane above",
+                    "Move tab into a new pane below",
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            );
+            for label in &labels {
+                assert!(app.accessibility[&app.labels[label]].state.disabled);
+            }
             assert!(!labels.contains(LONG_TITLE));
             for action in &labels {
                 assert_eq!(

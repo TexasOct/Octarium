@@ -1,6 +1,7 @@
 //! Window-owned workspace layouts. Disk contains logical tabs, never runtime receipts.
 #[cfg(test)]
 mod tests;
+mod topology;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -19,12 +20,13 @@ use octarium_store::workspaces::{
 };
 use octarium_ui_settings::preferences::LocalStateHandle;
 
-use crate::nsh::{
-    ui::dock::{
-        pane::{Pane, PaneItem},
+use crate::nsh::window::{
+    LeafId, Status, Tiling, ViewState,
+    pane::{
+        item::PaneItem,
         placement::{Placements, ResourceIdentity, ResourcePlacementId},
+        projection::Pane,
     },
-    window::{LeafId, Status, Tiling, ViewState},
 };
 
 #[derive(Default)]
@@ -78,6 +80,9 @@ impl ViewState {
     /// Restore before reconciling defaults. A separate workspace tree keeps parked
     /// resources out of another workspace's split/collapse transaction.
     pub(crate) fn install_local_topology(&self, local: LocalStateHandle) {
+        if let Some(connection) = &self.connection {
+            connection.install_local_preferences(local.clone());
+        }
         let retained = Rc::new(RefCell::new(Retained::default()));
         let checkpoint_state = self.clone();
         let checkpoint_retained = retained.clone();
@@ -208,6 +213,7 @@ impl ViewState {
             if binding.authority_request != model.request {
                 return;
             }
+            let before = state.active_selection_revision();
             if retained.active.as_ref() != Some(&workspace) {
                 let snapshot = retained
                     .snapshots
@@ -236,7 +242,7 @@ impl ViewState {
                     }
                 } else {
                     state
-                        .restore_dock(&workspace, &Tiling::default().snapshot())
+                        .restore_dock(&workspace, &topology::snapshot(&Tiling::default()))
                         .expect("empty layout");
                 }
                 retained.navigation_pending = Some(workspace.clone());
@@ -247,7 +253,7 @@ impl ViewState {
                     .and_then(|layout| layout.focus.clone())
                     .or_else(|| {
                         Some(LayoutFocus {
-                            leaf: state.topology.with_untracked(|tree| tree.active.0 as u32),
+                            leaf: state.topology.with_untracked(|tree| tree.active().0 as u32),
                             target: FocusTarget::Pane,
                         })
                     });
@@ -264,7 +270,7 @@ impl ViewState {
             }
             state.reconcile_dock_tabs();
             if let Some(focus) = &retained.focus_pending
-                && (state.topology.with_untracked(|tree| tree.active.0 as u32) != focus.leaf
+                && (state.topology.with_untracked(|tree| tree.active().0 as u32) != focus.leaf
                     || state
                         .focused_content
                         .with_untracked(|focused| focused.is_some())
@@ -272,6 +278,20 @@ impl ViewState {
             {
                 retained.focus_pending = None;
             }
+            let focus_pending = retained.focus_pending.is_some();
+            let layout_ready = match state.layout_ready.get_untracked() {
+                Some(ready) if ready.request == model.request => super::workspace::LayoutReady {
+                    focus_pending,
+                    ..ready
+                },
+                _ => super::workspace::LayoutReady {
+                    request: model.request,
+                    before,
+                    after: state.active_selection_revision(),
+                    focus_pending,
+                },
+            };
+            state.layout_ready.set(Some(layout_ready));
             let Some(layout) = retained.snapshot(&state, &workspace) else {
                 return;
             };
@@ -300,7 +320,7 @@ impl ViewState {
             .expect("all retained terminal owners available")
     }
     fn try_dock_snapshot(&self, workspace: &WorkspaceKey) -> Option<DesktopLayout> {
-        let mut layout = self.topology.with_untracked(Tiling::snapshot);
+        let mut layout = self.topology.with_untracked(topology::snapshot);
         fn fill(state: &ViewState, node: &mut LayoutNode) -> Option<()> {
             match node {
                 LayoutNode::Split { first, second, .. } => {
@@ -328,12 +348,12 @@ impl ViewState {
                                         state.connection.as_ref()?.retained_terminal(*request)?;
                                     let id = b.scope.terminal().clone();
                                     match b.agent_intent.map(|intent| {
-                                        let observed =
-                                            b.controller.latest().and_then(|v| v.agent.clone());
-                                        match observed.filter(|a| a.resume_observed) {
-                                            Some(agent) => {
-                                                intent.with_locator(agent.resume_locator.clone())
-                                            }
+                                        match b
+                                            .controller
+                                            .latest()
+                                            .and_then(|v| v.resume_selection.clone())
+                                        {
+                                            Some(locator) => intent.with_locator(locator),
                                             None => intent,
                                         }
                                     }) {
@@ -381,7 +401,7 @@ impl ViewState {
     }
 
     fn restore_dock(&self, workspace: &WorkspaceKey, layout: &DesktopLayout) -> Result<(), String> {
-        let mut tree = Tiling::restore(layout)?;
+        let mut tree = topology::restore(layout)?;
         let mut placements = self.placements.get_untracked();
         placements
             .destinations
@@ -554,12 +574,12 @@ impl ViewState {
             .retain(|_, resource| placements.resources.contains_key(resource));
         placements.editor = placements
             .canonical
-            .get(&crate::nsh::ui::dock::placement::CanonicalHost::Editor)
+            .get(&crate::nsh::window::pane::placement::CanonicalHost::Editor)
             .and_then(|r| placements.resources.get(r))
             .copied();
         placements.terminal = placements
             .canonical
-            .get(&crate::nsh::ui::dock::placement::CanonicalHost::Terminal)
+            .get(&crate::nsh::window::pane::placement::CanonicalHost::Terminal)
             .and_then(|r| placements.resources.get(r))
             .copied();
         // Never recycle retired registry indices when restoring a smaller tree.
@@ -749,7 +769,7 @@ impl ViewState {
                     (key == &workspace && tree.contains(*leaf) && d.items.contains(&item))
                         .then_some(*leaf)
                 })
-                .unwrap_or(tree.active);
+                .unwrap_or(tree.active());
             let tabs = next
                 .destinations
                 .entry((workspace.clone(), leaf))
@@ -793,9 +813,9 @@ impl ViewState {
                     if model.sessions.iter().any(|row| row.key == key)
                         && owner.selected_host().is_none() =>
                 {
-                    let active = self.topology.with_untracked(|tree| tree.active);
+                    let active = self.topology.with_untracked(|tree| tree.active());
                     owner.admit_session(key);
-                    self.topology.update(|tree| tree.active = active);
+                    self.topology.update(|tree| tree.focus(active));
                 }
                 Some(PaneItem::File(file)) => {
                     if let Some(editor) = owner.file_editor(&workspace) {
@@ -815,9 +835,9 @@ impl ViewState {
                         })
                     });
                     if !placed {
-                        let active = self.topology.with_untracked(|tree| tree.active);
+                        let active = self.topology.with_untracked(|tree| tree.active());
                         Pane::new(&owner).open(PaneItem::Terminal(request));
-                        self.topology.update(|tree| tree.active = active);
+                        self.topology.update(|tree| tree.focus(active));
                     }
                 }
                 _ => (),

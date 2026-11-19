@@ -32,7 +32,7 @@ use octarium_domain::{
             observation::{ObservationInspectRequest, ObservationSteerRequest, ObservationTarget},
         },
     },
-    workspace::WorkspaceId,
+    workspace::{ProjectId, WorkspaceId},
 };
 use octarium_sync::PoisonExt;
 use octarium_wire::{
@@ -83,7 +83,7 @@ impl RemoteWorkspace {
 
     /// Filesystem work is evaluated by the daemon on this acquired lane.
     pub fn files(&self) -> crate::RemoteFiles {
-        crate::RemoteFiles::new(self.client.clone(), self.key.clone())
+        crate::RemoteFiles::new(self.client.clone(), self.key.clone(), &self.bootstrap())
     }
     /// Git work uses this acquired lane, never an unleased control connection.
     pub fn git(&self) -> crate::RemoteGit {
@@ -144,7 +144,38 @@ impl RemoteWorkspace {
         key: WorkspaceKey,
     ) -> Result<Self, RemoteError> {
         let connection = connector.connect()?;
-        Self::acquire_key(connection.client, connection.bootstrap, key, connector)
+        Self::acquire_key(
+            connection.client,
+            connection.bootstrap,
+            key,
+            connector,
+            None,
+        )
+    }
+
+    pub(crate) fn open_key_at(
+        connector: Arc<dyn BusinessConnector>,
+        key: WorkspaceKey,
+        expected: &ServiceId,
+        project: &ProjectId,
+    ) -> Result<Self, RemoteError> {
+        let connection = connector.connect()?;
+        if connection.bootstrap.service.to_api()? != *expected
+            || connection.client.server().epoch.0 != expected.epoch
+            || connection.client.server().backend_id != expected.backend.as_str()
+        {
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::StaleService,
+                "workspace destination belongs to a different daemon service",
+            )));
+        }
+        Self::acquire_key(
+            connection.client,
+            connection.bootstrap,
+            key,
+            connector,
+            Some(project),
+        )
     }
 
     fn acquire_key(
@@ -152,6 +183,7 @@ impl RemoteWorkspace {
         bootstrap: WireBootstrap,
         key: WorkspaceKey,
         connector: Arc<dyn BusinessConnector>,
+        project: Option<&ProjectId>,
     ) -> Result<Self, RemoteError> {
         if key.backend != bootstrap.service.backend.to_api()? {
             return Err(RemoteError::Operation(BackendError::new(
@@ -176,6 +208,12 @@ impl RemoteWorkspace {
                     "workspace is not registered on this daemon",
                 ))
             })?;
+        if project.is_some_and(|project| project != &definition.project_id) {
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::Conflict,
+                "workspace destination project changed",
+            )));
+        }
         let root = definition.project_id.as_path().to_path_buf();
         Self::acquire(client, bootstrap, key, root, connector)
     }
@@ -238,6 +276,21 @@ impl RemoteWorkspace {
             connector,
             retired: false,
         })
+    }
+
+    #[cfg(all(test, feature = "nsh"))]
+    pub(crate) fn acquire_for_test(
+        control: &crate::ClientControl,
+        key: WorkspaceKey,
+        root: PathBuf,
+    ) -> Result<Self, RemoteError> {
+        Self::acquire(
+            control.client().clone(),
+            control.bootstrap().clone(),
+            key,
+            root,
+            control.connector_for_test(),
+        )
     }
 
     pub fn key(&self) -> &WorkspaceKey {
@@ -382,7 +435,7 @@ impl RemoteBackend {
         ));
         let subscription = Arc::new(Mutex::new(Some(subscription)));
         let observation_invalidation = Arc::new(Mutex::new(None));
-        let output_scope = client.output_scopes.scope(&key);
+        let output_scope = client.workspace_output_scope(&key);
         let bridge = thread::Builder::new()
             .name("octarium-client-events".to_owned())
             .spawn({

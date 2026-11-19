@@ -1,5 +1,6 @@
 //! The business adapters and protocol driver run without a socket or cloneable I/O.
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicUsize, Ordering},
@@ -22,6 +23,7 @@ use octarium_wire::{
     lifecycle::{
         WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult, WireSubscriptionSnapshot,
     },
+    workspace_naming::{WireWorkspaceNameProvenance, WireWorkspaceNaming},
 };
 
 use super::*;
@@ -47,6 +49,8 @@ impl Transport for NativeHandle {
 struct MemoryConnector {
     registry: WireRegistrySnapshot,
     connections: AtomicUsize,
+    registry_busy: Arc<AtomicUsize>,
+    acquisitions: Arc<AtomicUsize>,
     clients: Mutex<Vec<Weak<RemoteClient>>>,
     servers: Mutex<Vec<thread::JoinHandle<()>>>,
 }
@@ -69,13 +73,15 @@ impl BusinessConnector for MemoryConnector {
     fn connect(&self) -> Result<BusinessConnection, RemoteError> {
         let (client, server) = duplex(32);
         let registry = self.registry.clone();
+        let registry_busy = self.registry_busy.clone();
+        let acquisitions = self.acquisitions.clone();
         let server = thread::spawn(move || {
             let (session, mut lane) = accept_with(
                 server,
                 ServerIdentity {
-                    hostname: None,
                     backend_id: "memory-backend".into(),
                     epoch: Epoch(7),
+                    hostname: None,
                 },
                 Limits::default(),
                 WireSchemaRange::new(MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION),
@@ -86,6 +92,12 @@ impl BusinessConnector for MemoryConnector {
                 let (header, payload) = decode_payload(&frame, &session.limits).unwrap();
                 assert_eq!(header.kind, FrameKind::Request);
                 let request: OperationRequest = deserialize(payload).unwrap();
+                let refused_snapshot = request.name.as_str() == "registry.snapshot"
+                    && registry_busy
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+                            remaining.checked_sub(1)
+                        })
+                        .is_ok();
                 let body = match request.name.as_str() {
                     "backend.bootstrap" => serde_json::to_value(WireBootstrap {
                         schema: WIRE_SCHEMA_VERSION,
@@ -95,6 +107,7 @@ impl BusinessConnector for MemoryConnector {
                     .unwrap(),
                     "registry.snapshot" => serde_json::to_value(&registry).unwrap(),
                     "workspace.acquire" => {
+                        acquisitions.fetch_add(1, Ordering::SeqCst);
                         serde_json::json!({"state": "ready", "ticket": 1, "service": service(23), "workspace": workspace()})
                     }
                     "workspace.release" => serde_json::json!({"workspace": workspace()}),
@@ -129,7 +142,16 @@ impl BusinessConnector for MemoryConnector {
                 };
                 let result = OperationResult {
                     id: request.id,
-                    outcome: Outcome::Completed { body },
+                    outcome: if refused_snapshot {
+                        Outcome::Failed {
+                            error: octarium_protocol::ErrorBody::new(
+                                "busy",
+                                "the workspace registry is contended; retry",
+                            ),
+                        }
+                    } else {
+                        Outcome::Completed { body }
+                    },
                 };
                 // A client may revoke the connection while an unsubscribe is queued.
                 if lane
@@ -192,7 +214,6 @@ fn injected_connector_drives_control_workspace_and_replacement_without_unix() {
     let connector = Arc::new(MemoryConnector {
         registry: WireRegistrySnapshot {
             version: None,
-            workspace_naming: Default::default(),
             projects: vec![],
             workspaces: vec![WireWorkspaceDefinition {
                 id: "memory-workspace".into(),
@@ -200,16 +221,47 @@ fn injected_connector_drives_control_workspace_and_replacement_without_unix() {
                 name: "Memory".into(),
                 sessions: vec![],
             }],
+            workspace_naming: HashMap::from([(
+                "memory-workspace".into(),
+                WireWorkspaceNaming {
+                    provenance: WireWorkspaceNameProvenance::LegacyPreserved,
+                    revision: 0,
+                    auto_name_settled: true,
+                },
+            )]),
         },
         connections: AtomicUsize::new(0),
+        registry_busy: Arc::default(),
+        acquisitions: Arc::default(),
         clients: Mutex::default(),
         servers: Mutex::default(),
     });
     let control = ClientControl::connect_with_connector(connector.clone()).unwrap();
-    assert_eq!(control.registry_snapshot().unwrap().workspaces.len(), 1);
+    let registry = control.registry_snapshot().unwrap();
+    assert_eq!(registry.workspaces.len(), 1);
+    assert_eq!(registry.workspace_naming.len(), 1);
+    assert_eq!(
+        registry.workspace_naming[&workspace().to_api().unwrap().workspace].revision,
+        0
+    );
+    // This read-only refusal precedes workspace acquisition. No operation is
+    // replayed: recovery is a new, explicit key-open call from the caller.
+    connector.registry_busy.store(1, Ordering::SeqCst);
+    let error = match control.open_workspace_key(workspace().to_api().unwrap()) {
+        Ok(_) => panic!("a refused registry snapshot must not acquire a workspace"),
+        Err(error) => error,
+    };
+    let RemoteError::Operation(error) = error else {
+        panic!("the exact structured snapshot refusal must reach the caller");
+    };
+    assert_eq!(error.code, octarium_api::ErrorCode::Busy);
+    assert_eq!(error.detail, "the workspace registry is contended; retry");
+    assert_eq!(connector.acquisitions.load(Ordering::SeqCst), 0);
+    assert_eq!(connector.registry_busy.load(Ordering::SeqCst), 0);
     let acquired = control
         .open_workspace_key(workspace().to_api().unwrap())
         .unwrap();
+    assert_eq!(connector.acquisitions.load(Ordering::SeqCst), 1);
     assert_eq!(acquired.workspace_root(), root);
     assert_eq!(acquired.backend().identity().epoch, 23);
     acquired.resnapshot().unwrap();
@@ -222,7 +274,7 @@ fn injected_connector_drives_control_workspace_and_replacement_without_unix() {
         .client()
         .disconnect("explicit old control disconnect");
     assert_eq!(control.registry_snapshot().unwrap().workspaces.len(), 1);
-    assert_eq!(connector.connections.load(Ordering::SeqCst), 4);
+    assert_eq!(connector.connections.load(Ordering::SeqCst), 5);
     assert!(
         control.client().closed_reason().is_some(),
         "original custody is not replaced"

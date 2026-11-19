@@ -1,0 +1,302 @@
+//! Worker-owned publication facts. Native display state and presentation-only
+//! errors never enter the mailbox or the worker's authority checks.
+use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
+use octarium_domain::workspace::ProjectId;
+use octarium_ui_files::{browser::FilesView, git::reader::GitView};
+use octarium_ui_sessions::{controller::mailbox::Watermarks, row::SessionRow};
+
+mod tab;
+pub(crate) use tab::{NativeTab, Outcome};
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct WorkspaceRow {
+    pub(crate) key: WorkspaceKey,
+    pub(crate) title: String,
+    pub(crate) project: String,
+    pub(crate) project_id: ProjectId,
+    pub(crate) naming: Option<octarium_domain::workspace::WorkspaceNaming>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ProjectRow {
+    pub(crate) id: ProjectId,
+    pub(crate) title: String,
+    pub(crate) version: Option<octarium_api::snapshots::RegistryVersion>,
+}
+
+/// Connection and workspace observation status; the window owns its copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    Connecting,
+    NoWorkspaces,
+    SelectWorkspace,
+    OpeningWorkspace,
+    Observing,
+    ObservationUnavailable,
+    ProjectAdded(String),
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct Snapshot {
+    pub(crate) request: u64,
+    /// Processing watermarks of the composer's submissions, from the session
+    /// inbox. Processing, never success.
+    pub(crate) watermarks: Watermarks,
+    pub(crate) service: Option<octarium_api::ServiceId>,
+    /// Control bootstrap authority for registry navigation, not observation IO.
+    pub(crate) registry_service: Option<octarium_api::ServiceId>,
+    pub(crate) registry_request: Option<u64>,
+    pub(crate) status: Status,
+    pub(crate) error: Option<String>,
+    pub(crate) connected: bool,
+    /// Last admitted handshake metadata; never grants connection authority.
+    pub(crate) server_hostname: Option<String>,
+    pub(crate) projects: Vec<ProjectRow>,
+    pub(crate) workspaces: Vec<WorkspaceRow>,
+    pub(crate) selected: Option<WorkspaceKey>,
+    pub(crate) files: FilesView,
+    pub(crate) git: GitView,
+    pub(crate) sessions: Vec<SessionRow>,
+    /// Native session facts changed since the last publication. Only these
+    /// rows rebuild their row and tab views; unchanged rows share their Arc.
+    pub(crate) sessions_dirty: Vec<octarium_api::SessionKey>,
+    /// The whole session scope was replaced (service or workspace), so every
+    /// retained row and tab is stale regardless of its revision.
+    pub(crate) sessions_reset: bool,
+    pub(crate) history:
+        std::collections::HashMap<octarium_api::SessionKey, super::session::history::HistoryView>,
+    pub(crate) session_tabs: std::collections::HashMap<octarium_api::SessionKey, NativeTab>,
+    /// The App submission whose CreateSession request is still open.
+    pub(crate) creating: Option<u64>,
+    /// The latest created session and the submission that asked for it.
+    pub(crate) created: Option<(u64, octarium_api::SessionKey)>,
+    /// The latest submission the worker settled: refused, created or failed.
+    pub(crate) creation_settled: u64,
+}
+
+impl Snapshot {
+    pub(super) fn observed_scope(&self) -> Option<(&ServiceId, &WorkspaceKey)> {
+        self.service
+            .as_ref()
+            .zip(self.selected.as_ref())
+            .filter(|_| self.connected)
+    }
+
+    /// Whether this projection still belongs to the captured workspace registry.
+    pub(super) fn matches_registry(&self, request: u64, service: &ServiceId) -> bool {
+        self.connected
+            && self.request == request
+            && self.registry_request == Some(request)
+            && self.registry_service.as_ref() == Some(service)
+    }
+
+    pub(crate) fn connecting(request: u64) -> Self {
+        Self {
+            request,
+            watermarks: Watermarks::default(),
+            service: None,
+            registry_service: None,
+            registry_request: None,
+            status: Status::Connecting,
+            error: None,
+            connected: false,
+            server_hostname: None,
+            projects: Vec::new(),
+            workspaces: Vec::new(),
+            selected: None,
+            files: Default::default(),
+            git: Default::default(),
+            sessions: Vec::new(),
+            sessions_dirty: Vec::new(),
+            sessions_reset: false,
+            history: Default::default(),
+            session_tabs: Default::default(),
+            creating: None,
+            created: None,
+            creation_settled: 0,
+        }
+    }
+
+    pub(super) fn registry(
+        &mut self,
+        backend: &octarium_api::BackendId,
+        registry: &RegistrySnapshot,
+    ) {
+        self.projects = registry
+            .projects
+            .iter()
+            .map(|project| ProjectRow {
+                id: project.id.clone(),
+                title: project.display_name.clone(),
+                version: registry.version.clone(),
+            })
+            .collect();
+        // Keep registry project order, including empty projects. An unlisted
+        // parent still gets a group, in first-workspace order, without inventing
+        // a label-based identity or hiding a registered workspace.
+        for workspace in &registry.workspaces {
+            if !self
+                .projects
+                .iter()
+                .any(|project| project.id == workspace.project_id)
+            {
+                self.projects.push(ProjectRow {
+                    id: workspace.project_id.clone(),
+                    title: workspace.project_id.as_path().display().to_string(),
+                    version: None,
+                });
+            }
+        }
+        self.workspaces = registry
+            .workspaces
+            .iter()
+            .map(|workspace| WorkspaceRow {
+                key: WorkspaceKey {
+                    backend: backend.clone(),
+                    workspace: workspace.id.clone(),
+                },
+                title: workspace.name.clone(),
+                naming: registry.workspace_naming.get(&workspace.id).cloned(),
+                project_id: workspace.project_id.clone(),
+                project: registry
+                    .projects
+                    .iter()
+                    .find(|project| project.id == workspace.project_id)
+                    .map(|project| project.display_name.clone())
+                    .unwrap_or_else(|| workspace.project_id.as_path().display().to_string()),
+            })
+            .collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+
+    use super::*;
+
+    #[test]
+    fn registry_projection_requires_connection_request_and_exact_service() {
+        let service = ServiceId {
+            backend: BackendId::parse("registry-test").unwrap(),
+            epoch: 7,
+        };
+        let mut model = Snapshot::connecting(42);
+        model.registry_service = Some(service.clone());
+        model.registry_request = Some(42);
+        assert!(!model.matches_registry(42, &service));
+
+        model.connected = true;
+        assert!(model.matches_registry(42, &service));
+        assert!(!model.matches_registry(41, &service));
+        let previous_service = ServiceId {
+            epoch: 6,
+            ..service.clone()
+        };
+        assert!(!model.matches_registry(42, &previous_service));
+
+        model.registry_request = Some(41);
+        assert!(!model.matches_registry(42, &service));
+    }
+
+    fn project(path: &str, title: &str) -> ProjectMetadata {
+        ProjectMetadata {
+            id: ProjectId::from_persisted_path(std::path::Path::new(path)).unwrap(),
+            display_name: title.into(),
+            description: None,
+        }
+    }
+
+    fn workspace(id: &str, project: &ProjectMetadata) -> WorkspaceDefinition {
+        WorkspaceDefinition {
+            id: WorkspaceId::parse(id).unwrap(),
+            project_id: project.id.clone(),
+            name: id.into(),
+            session_ids: Vec::new(),
+        }
+    }
+
+    fn registry(
+        projects: Vec<ProjectMetadata>,
+        workspaces: Vec<WorkspaceDefinition>,
+    ) -> RegistrySnapshot {
+        RegistrySnapshot {
+            version: None,
+            workspace_naming: workspaces
+                .iter()
+                .map(|row| {
+                    (
+                        row.id.clone(),
+                        octarium_domain::workspace::WorkspaceNaming::user(),
+                    )
+                })
+                .collect(),
+            projects,
+            workspaces,
+        }
+    }
+
+    #[test]
+    fn registry_preserves_project_identity_order_empty_groups_and_exact_workspace_keys() {
+        let first = project("/tmp/nav-first", "Same label");
+        let second = project("/tmp/nav-second", "Same label");
+        let empty = project("/tmp/nav-empty", "Empty");
+        let registry = registry(
+            vec![second.clone(), empty.clone(), first.clone()],
+            vec![
+                workspace("first-b", &first),
+                workspace("second-a", &second),
+                workspace("first-a", &first),
+            ],
+        );
+        let backend = BackendId::parse("navigation-test").unwrap();
+        let mut model = Snapshot::connecting(0);
+        model.registry(&backend, &registry);
+        assert!(
+            model
+                .projects
+                .iter()
+                .map(|row| &row.id)
+                .eq([&second.id, &empty.id, &first.id,])
+        );
+        assert_eq!(model.projects[0].title, model.projects[2].title);
+        for (row, original) in model.workspaces.iter().zip(&registry.workspaces) {
+            assert_eq!(row.project_id, original.project_id);
+            assert_eq!(row.key.backend, backend);
+            assert_eq!(row.key.workspace, original.id);
+            assert_eq!(row.title, original.name);
+            assert_eq!(row.project, "Same label");
+        }
+        // Reprojection cannot select a workspace or overwrite runtime rows.
+        assert!(model.selected.is_none());
+        assert!(model.sessions.is_empty());
+    }
+
+    #[test]
+    fn registry_keeps_unlisted_parents_after_registered_projects_in_first_occurrence_order() {
+        let registered = project("/tmp/nav-registered", "Registered");
+        let unlisted_b = project("/tmp/nav-unlisted-b", "Ignored metadata");
+        let unlisted_a = project("/tmp/nav-unlisted-a", "Ignored metadata");
+        let mut model = Snapshot::connecting(0);
+        model.registry(
+            &BackendId::parse("navigation-test").unwrap(),
+            &registry(
+                vec![registered.clone()],
+                vec![
+                    workspace("b-1", &unlisted_b),
+                    workspace("a-1", &unlisted_a),
+                    workspace("b-2", &unlisted_b),
+                ],
+            ),
+        );
+        assert!(model.projects.iter().map(|row| &row.id).eq([
+            &registered.id,
+            &unlisted_b.id,
+            &unlisted_a.id,
+        ]));
+        assert_eq!(model.projects[1].title, "/tmp/nav-unlisted-b");
+        assert_eq!(model.workspaces[0].project, "/tmp/nav-unlisted-b");
+        assert_eq!(model.projects.len(), 3);
+    }
+}

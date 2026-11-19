@@ -11,11 +11,23 @@ pub(super) fn member_dir(member: &str) -> &str {
 }
 
 pub(super) fn member_source(member: &str, relative: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates")
-        .join(member_dir(member))
-        .join("src")
-        .join(relative)
+    member_path(member).join("src").join(relative)
+}
+
+pub(super) const MEMBER_GROUPS: [&str; 3] = ["apps", "crates", "ui"];
+
+pub(super) fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+pub(super) fn member_path(member: &str) -> PathBuf {
+    let name = member_dir(member);
+    let root = workspace_root();
+    if name.starts_with("ui-") {
+        root.join("ui").join(name)
+    } else {
+        root.join("crates").join(name)
+    }
 }
 
 pub(super) fn source(path: &Path) -> String {
@@ -158,7 +170,7 @@ pub(super) fn is_test_module_file(path: &Path) -> bool {
 // Production sources of every crate and app, excluding test-module files.
 pub(super) fn production_rust_files(workspace: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    for group in ["crates", "apps"] {
+    for group in MEMBER_GROUPS {
         let group_dir = workspace.join(group);
         let entries = fs::read_dir(&group_dir)
             .unwrap_or_else(|error| panic!("{}: {error}", group_dir.display()));

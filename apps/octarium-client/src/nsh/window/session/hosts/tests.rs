@@ -178,7 +178,7 @@ impl SessionPort for Mailbox {
     }
 }
 
-pub(crate) fn publish_fixture_model(state: &ViewState, next: crate::nsh::model::Model) {
+pub(crate) fn publish_fixture_model(state: &ViewState, next: crate::nsh::window::model::Model) {
     state.publish_accepted_model(next);
 }
 
@@ -385,7 +385,7 @@ fn Fixture() -> impl IntoElement {
             transitions.borrow_mut().insert(
                 host.id.clone(),
                 computed(move || {
-                    crate::nsh::ui::conversation::conversation_transition(
+                    crate::nsh::ui::conversation_view::conversation_transition(
                         &presentation_state,
                         Some(&presentation_host),
                     )
@@ -510,7 +510,7 @@ fn retained_host_round_trip(reverse: bool) {
         let a = fixture_session(&p.state, LeafId(0));
         let right = p
             .state
-            .split_leaf(crate::nsh::ui::dock::tree::Axis::Horizontal)
+            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
             .unwrap();
         let b = fixture_session(&p.state, right);
         (a, b, right)
@@ -578,7 +578,7 @@ fn retained_host_round_trip(reverse: bool) {
     let nodes = run(&mut core, move || {
         let p = probe();
         assert_eq!(
-            p.state.topology.get().active,
+            p.state.topology.get().active(),
             right,
             "native focus resolves current owner"
         );
@@ -601,7 +601,7 @@ fn retained_host_round_trip(reverse: bool) {
         assert_eq!(
             p.state
                 .for_leaf(0)
-                .split_leaf(crate::nsh::ui::dock::tree::Axis::Vertical),
+                .split_leaf(octarium_ui_surface::dock::tiling::Axis::Vertical),
             None
         );
         p.state
@@ -796,7 +796,7 @@ fn publication_during_native_composition_defers_then_poll_recovers_with_old_cust
         let old = fixture_session(&p.state, LeafId(0));
         let right = p
             .state
-            .split_leaf(crate::nsh::ui::dock::tree::Axis::Horizontal)
+            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
             .unwrap();
         p.state.for_leaf(0).activate();
         (old, right)
@@ -880,7 +880,7 @@ fn publication_during_native_composition_defers_then_poll_recovers_with_old_cust
             tree.focus(right);
         });
         p.state.focus_host(&h);
-        assert_eq!(p.state.topology.with(|tree| tree.active), right);
+        assert_eq!(p.state.topology.with(|tree| tree.active()), right);
         let mut wrong = p.mailbox.edits.borrow()[0].0.clone();
         wrong.version += 1;
         p.state.acknowledge_session_hosts(vec![wrong]);
@@ -907,7 +907,9 @@ fn publication_during_native_composition_defers_then_poll_recovers_with_old_cust
 fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() {
     use octarium_i18n::message::MessageId;
 
-    use crate::nsh::ui::{conversation::conversation_transition, dock::pane::Pane};
+    use crate::nsh::{
+        ui::conversation_view::conversation_transition, window::pane::projection::Pane,
+    };
     for a_in_right in [false, true] {
         let mut core = core();
         let (a, b, owner, parked) = run(&mut core, move || {
@@ -915,7 +917,7 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
             let left = fixture_session(&p.state, LeafId(0));
             let right = p
                 .state
-                .split_leaf(crate::nsh::ui::dock::tree::Axis::Horizontal)
+                .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
                 .unwrap();
             let right_host = fixture_session(&p.state, right);
             let (a, b, owner) = if a_in_right {
@@ -1018,14 +1020,14 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
 fn conversation_preparing_copy_follows_moved_host_and_real_composition() {
     use octarium_i18n::message::MessageId;
 
-    use crate::nsh::ui::conversation::conversation_transition;
+    use crate::nsh::ui::conversation_view::conversation_transition;
     let mut core = core();
     let (a, b, right) = run(&mut core, || {
         let p = probe();
         let a = fixture_session(&p.state, LeafId(0));
         let right = p
             .state
-            .split_leaf(crate::nsh::ui::dock::tree::Axis::Horizontal)
+            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
             .unwrap();
         let b = fixture_session(&p.state, right);
         (a, b, right)

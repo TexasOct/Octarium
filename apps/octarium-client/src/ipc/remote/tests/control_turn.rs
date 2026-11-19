@@ -5,7 +5,7 @@ struct ProbeDuringBatch {
     heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
     frames: Arc<Mutex<Vec<Vec<u8>>>>,
     fail_ping: bool,
-    close_on_ping: Option<Arc<Mutex<Option<String>>>>,
+    close_on_ping: Option<Arc<ControlLane>>,
 }
 
 impl Transport for ProbeDuringBatch {
@@ -23,9 +23,13 @@ impl Transport for ProbeDuringBatch {
             state.queue_test_probe(now, [9; 16]);
         }
         if header.kind == FrameKind::Ping
-            && let Some(closed) = &self.close_on_ping
+            && let Some(lane) = &self.close_on_ping
         {
-            *closed.lock_or_recover() = Some("reader fenced during Ping write".into());
+            lane.record_first_failure(Invalidation {
+                reason: InvalidationReason::EndOfStream,
+                error_code: None,
+                detail: "reader fenced during Ping write".into(),
+            });
         }
         if self.fail_ping && header.kind == FrameKind::Ping {
             return Err(TransportError::Timeout);
@@ -53,8 +57,7 @@ fn client_with_probe(fail_ping: bool) -> (RemoteClient, Arc<Mutex<Vec<Vec<u8>>>>
 #[test]
 fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
     struct CompleteThenClose {
-        pending: Arc<Mutex<PendingCalls>>,
-        closed: Arc<Mutex<Option<String>>>,
+        lane: Arc<ControlLane>,
     }
     impl Transport for CompleteThenClose {
         fn send(&mut self, frame: &[u8]) -> Result<(), TransportError> {
@@ -62,7 +65,12 @@ fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
                 octarium_protocol::decode_payload(frame, &octarium_protocol::Limits::default())
                     .unwrap();
             let request: OperationRequest = deserialize(payload).unwrap();
-            let call = self.pending.lock_or_recover().remove(&request.id).unwrap();
+            let call = self
+                .lane
+                .pending_calls
+                .lock_or_recover()
+                .remove(&request.id)
+                .unwrap();
             call.sender
                 .send(Reply::Result(OperationResult {
                     id: request.id,
@@ -71,7 +79,11 @@ fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
                     },
                 }))
                 .unwrap();
-            *self.closed.lock_or_recover() = Some("EOF after delivered reply".into());
+            self.lane.record_first_failure(Invalidation {
+                reason: InvalidationReason::EndOfStream,
+                error_code: None,
+                detail: "EOF after delivered reply".into(),
+            });
             Ok(())
         }
         fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
@@ -80,8 +92,7 @@ fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
     }
     let mut client = test_client(CapturedFrames(Arc::new(Mutex::new(Vec::new()))));
     client.writer = Mutex::new(Box::new(CompleteThenClose {
-        pending: client.pending.clone(),
-        closed: client.closed.clone(),
+        lane: client.control_lane.clone(),
     }));
     let reply = client
         .call_value(
@@ -100,7 +111,7 @@ fn a_reader_fence_during_ping_prevents_the_next_business_frame() {
         heartbeat: client.heartbeat.clone(),
         frames: frames.clone(),
         fail_ping: false,
-        close_on_ping: Some(client.closed.clone()),
+        close_on_ping: Some(client.control_lane.clone()),
     }));
     assert!(matches!(
         client.send_without_wait(
@@ -171,7 +182,7 @@ fn ping_write_failure_between_chunks_fences_the_remaining_batch() {
     let (client, frames) = client_with_probe(true);
     let original = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
     let (send, receive) = mpsc::channel();
-    client.pending.lock_or_recover().insert(
+    client.control_lane.pending_calls.lock_or_recover().insert(
         original,
         PendingCall {
             sender: send,

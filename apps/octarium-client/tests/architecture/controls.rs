@@ -1,6 +1,6 @@
-use std::{collections::HashSet, fs, path::Path};
+use std::{collections::HashSet, fs};
 
-use super::scanner::{has_sequence, rust_files, source, tokens};
+use super::scanner::{MEMBER_GROUPS, has_sequence, rust_files, source, tokens, workspace_root};
 
 fn production_control_tokens(input: &str) -> Vec<String> {
     let words = tokens(input);
@@ -147,9 +147,9 @@ fn common_control_bypasses(input: &str) -> Vec<String> {
 
 #[test]
 fn production_common_controls_use_shared_recipes() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = workspace_root();
     let mut files = Vec::new();
-    for group in ["apps", "crates"] {
+    for group in MEMBER_GROUPS {
         for entry in fs::read_dir(root.join(group)).unwrap().flatten() {
             let owner = entry.path();
             files.extend(rust_files(&owner.join("src")).into_iter().filter(|file| {
@@ -179,18 +179,8 @@ fn production_common_controls_use_shared_recipes() {
     let violations: Vec<_> = files
         .iter()
         .flat_map(|path| {
-            // These roles deliberately differ from ordinary commands. New
-            // general-purpose button skins belong in octarium-component instead.
-            let feature_style_owner = [
-                "crates/ui-sessions/src/panel/settings.rs", // Model/Thinking trigger.
-                "crates/ui-subagents/src/controls.rs",      // Placement affordances.
-                "crates/ui-subagents/src/subagents/tree.rs", // Row-owned fills/disclosure.
-            ]
-            .iter()
-            .any(|owner| path == &root.join(owner));
             common_control_bypasses(&source(path))
                 .into_iter()
-                .filter(move |item| !(feature_style_owner && item == "ButtonCustomVariant::new"))
                 .map(|item| format!("{}: {item}", path.strip_prefix(&root).unwrap().display()))
         })
         .collect();
@@ -262,21 +252,16 @@ fn declares_shortcut_bindings(input: &str) -> bool {
 
 #[test]
 fn production_shortcut_bindings_have_one_shared_owner() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let owner = root.join("crates/ui-component/src/shortcuts.rs");
-    let children = root.join("crates/ui-component/src/shortcuts");
+    let root = workspace_root();
     let mut violations = Vec::new();
     let mut checked = 0;
-    for group in ["apps", "crates"] {
+    for group in MEMBER_GROUPS {
         for entry in fs::read_dir(root.join(group)).unwrap().flatten() {
             for path in rust_files(&entry.path().join("src")) {
                 let stem = path.file_stem().unwrap().to_string_lossy();
-                if path == owner || path.starts_with(&children)
-                    || path.components().any(|part| part.as_os_str() == "tests")
-                    || matches!(stem.as_ref(), "tests" | "test_support") || stem.ends_with("_tests")
-                    // These whole modules are mounted under #[cfg(test)] by
-                    // ui-text's facade, not production keyboard declarations.
-                    || path.starts_with(root.join("crates/ui-text/src/controls"))
+                if path.components().any(|part| part.as_os_str() == "tests")
+                    || matches!(stem.as_ref(), "tests" | "test_support")
+                    || stem.ends_with("_tests")
                 {
                     continue;
                 }
@@ -290,7 +275,7 @@ fn production_shortcut_bindings_have_one_shared_owner() {
     assert!(checked > 0);
     assert!(
         violations.is_empty(),
-        "Declare and bind Octarium shortcuts in octarium_component::shortcuts:\n{}",
+        "Do not reintroduce legacy GPUI shortcut bindings:\n{}",
         violations.join("\n")
     );
 }

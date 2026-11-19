@@ -2,7 +2,7 @@ name: Internal desktop artifacts
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['packaging/**', '.github/workflows/desktop-artifacts.yml', 'Cargo.lock', 'Cargo.toml', 'apps/**', 'crates/**']
+    paths: ['packaging/**', '.github/workflows/desktop-artifacts.yml', 'Cargo.lock', 'Cargo.toml', 'apps/**', 'crates/**', 'ui/**']
 permissions:
   contents: read
 jobs:

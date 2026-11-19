@@ -1,0 +1,709 @@
+//! Advertised Model/Thinking in the toolbar, Agent in the composer's reading
+//! footer. All three use the same retained settings submission path.
+use std::rc::Rc;
+
+use nsh_core::{AccessibilityRole, prelude::*};
+use octarium_api::{
+    commands::SettingsIntent,
+    snapshots::{SettingAction, SettingChoice, SettingConnection, SettingControl},
+};
+use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+
+use super::{Translations, tr};
+use crate::{
+    composer::state::{Composer, ComposerModel},
+    controller::{AgentTarget, SettingsInput, SettingsSlot, SettingsSubmission},
+};
+
+mod search;
+
+use search::ModelSearch;
+
+type ChoiceGroup = (String, Option<String>, Vec<(usize, ComposerPickerOption)>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Agent,
+    Model,
+    Thinking,
+}
+
+impl From<Slot> for ComposerPickerKind {
+    fn from(slot: Slot) -> Self {
+        match slot {
+            Slot::Agent => Self::Agent,
+            Slot::Model => Self::Model,
+            Slot::Thinking => Self::Thinking,
+        }
+    }
+}
+#[derive(Clone, PartialEq, Eq)]
+struct MenuScope {
+    target: AgentTarget,
+    control: SettingControl,
+    slot: Slot,
+}
+
+pub(super) fn session_controls<M: ComposerModel>(
+    state: Composer<M>,
+    copy: Translations,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(space::XS))
+        .min_w_0()
+        .child(connection_rows(state, copy))
+}
+
+/// The Agent selector alone: one small control in the composer's reading footer,
+/// beside the app's jump-to-latest control, so neither covers a transcript row.
+pub(super) fn agent_selector<M: ComposerModel>(
+    state: Composer<M>,
+    copy: Translations,
+) -> impl IntoElement {
+    let rows = state.clone();
+    each(
+        move || {
+            rows.current()
+                .get()
+                .and_then(|row| {
+                    Some(MenuScope {
+                        target: row.session_settings.target.clone()?,
+                        control: row.session_settings.agent.clone()?,
+                        slot: Slot::Agent,
+                    })
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+        },
+        |_| 0_u8,
+        move |scope, _| selector(state.clone(), scope, copy),
+    )
+}
+
+/// Model and thinking choices for the current session.
+pub(super) fn toolbar<M: ComposerModel>(
+    state: Composer<M>,
+    copy: Translations,
+) -> impl IntoElement {
+    super::composer_picker_group().child(selector_rows(state, copy))
+}
+
+pub(super) fn settings_feedback<M: ComposerModel>(state: Composer<M>) -> Memo<String> {
+    computed(move || {
+        let Some(row) = state.current().get() else {
+            return String::new();
+        };
+        if !row.session_settings.status.is_empty() {
+            return row.session_settings.status.clone();
+        }
+        let mut messages = Vec::new();
+        // Admission flags also cover normal in-flight and unsupported controls.
+        // Only producer-authored diagnostics are notification evidence.
+        if let Some(error) = row
+            .session_settings
+            .connect
+            .as_ref()
+            .and_then(|c| c.error.as_ref())
+        {
+            messages.push(error.clone());
+        }
+        for control in [
+            row.session_settings.model.clone(),
+            row.session_settings.thinking.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let message = control.error.unwrap_or_default();
+            if !message.is_empty() && !messages.contains(&message) {
+                messages.push(message);
+            }
+        }
+        messages.join("\n")
+    })
+}
+
+fn selector_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
+    let rows = state.clone();
+    each(
+        move || {
+            rows.current()
+                .get()
+                .map(|row| {
+                    let mut slots = Vec::new();
+                    if let Some(target) = row.session_settings.target.clone() {
+                        let loading = row
+                            .session_settings
+                            .model
+                            .as_ref()
+                            .is_some_and(|control| control.loading);
+                        if let Some(control) = row.session_settings.model.clone() {
+                            slots.push(MenuScope {
+                                target: target.clone(),
+                                control,
+                                slot: Slot::Model,
+                            });
+                        }
+                        if let Some(mut control) = row.session_settings.thinking.clone() {
+                            control.loading |= loading;
+                            slots.push(MenuScope {
+                                target,
+                                control,
+                                slot: Slot::Thinking,
+                            });
+                        }
+                    }
+                    slots
+                })
+                .unwrap_or_default()
+        },
+        |scope| match scope.slot {
+            Slot::Agent => 0_u8,
+            Slot::Model => 1,
+            Slot::Thinking => 2,
+        },
+        move |scope, _| selector(state.clone(), scope, copy),
+    )
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ConnectionScope {
+    target: AgentTarget,
+    control: SettingConnection,
+}
+impl ConnectionScope {
+    fn submission(&self) -> SettingsSubmission {
+        SettingsSubmission {
+            target: self.target.clone(),
+            input: SettingsInput::Connect(self.control.clone()),
+            submission: 0,
+        }
+    }
+}
+
+fn connection_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
+    let rows = state.clone();
+    each(
+        move || {
+            rows.current()
+                .get()
+                .and_then(|row| {
+                    Some(ConnectionScope {
+                        target: row.session_settings.target.clone()?,
+                        control: row.session_settings.connect.clone()?,
+                    })
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+        },
+        |scope| {
+            let target = &scope.target;
+            (
+                target.service.clone(),
+                target.session.clone(),
+                target.incarnation,
+                target.generation,
+                target.connection,
+                target.project.clone(),
+            )
+        },
+        move |scope, _| {
+            // Same-key rows retain one session authority while ordinary revisions and
+            // advertisements update. Capture the full immutable intent at activation,
+            // never retarget a queued intent or infer an action from its label.
+            let disabled = state.clone();
+            let press = state.clone();
+            view().gap(px(space::XXS)).child(
+                style::row()
+                    .accessibility_state(move || AccessibilityState {
+                        disabled: scope.get().control.loading,
+                        ..AccessibilityState::default()
+                    })
+                    .role(AccessibilityRole::Button)
+                    .w(auto())
+                    .disabled(move || disabled.session_settings_disabled(&scope.get().submission()))
+                    .on_press(move || press.session_settings(scope.get_untracked().submission()))
+                    .child(
+                        text(move || match scope.get().control.action {
+                            SettingAction::Settings(SettingsIntent::Retry) => {
+                                tr(copy, MessageId::ComposerRetryConnection, &[])
+                            }
+                            _ => tr(copy, MessageId::SessionSettingsConnect, &[]),
+                        })
+                        .modern_type(typography::UI)
+                        .text_color(style::color(ColorRole::Body)),
+                    ),
+            )
+        },
+    )
+}
+
+fn selector<M: ComposerModel>(
+    state: Composer<M>,
+    scope: ReadSignal<MenuScope>,
+    copy: Translations,
+) -> impl IntoElement {
+    let picker_search = state.picker_search();
+    composer_picker(
+        move || scope.get().slot.into(),
+        copy,
+        picker_search,
+        move || scope.get().control.loading,
+        move || {
+            let scope = scope.get();
+            if scope.control.loading {
+                return tr(copy, MessageId::ComposerLoadingChoices, &[]);
+            }
+            match scope.slot {
+                Slot::Agent => tr(copy, MessageId::SessionAgentSelect, &[]),
+                Slot::Model => tr(
+                    copy,
+                    MessageId::SessionModelSelect,
+                    &[("model", UiValue::Text(scope.control.value))],
+                ),
+                Slot::Thinking => tr(
+                    copy,
+                    MessageId::SessionThinkingSelect,
+                    &[("level", UiValue::Text(scope.control.value))],
+                ),
+            }
+        },
+        move || {
+            let scope = scope.get();
+            if scope.control.loading {
+                tr(copy, MessageId::ComposerLoadingChoices, &[])
+            } else {
+                scope.control.value
+            }
+        },
+        move || {
+            // Capture this opening's target and source; never retarget a stale row.
+            let captured = scope.get();
+            let source = state.permission_source();
+            captured
+                .control
+                .choices
+                .iter()
+                .map(|choice| {
+                    let command = submission(&captured, choice);
+                    let enabled_state = state.clone();
+                    let enabled_source = source.clone();
+                    let enabled_command = command.clone();
+                    let press_state = state.clone();
+                    let press_source = source.clone();
+                    ComposerPickerOption {
+                        id: choice.id.clone(),
+                        label: choice.label.clone(),
+                        description: choice.description.clone(),
+                        tooltip: choice.tooltip.clone(),
+                        aria_label: choice.aria_label.clone(),
+                        group: choice.group.clone(),
+                        selected: choice.selected,
+                        enabled: Rc::new(move || {
+                            enabled_source.is_some()
+                                && enabled_state.permission_source() == enabled_source
+                                && !enabled_state.session_settings_disabled(&enabled_command)
+                        }),
+                        select: Rc::new(move || {
+                            if press_source.is_some()
+                                && press_state.permission_source() == press_source
+                            {
+                                press_state.session_settings(command.clone());
+                            }
+                        }),
+                    }
+                })
+                .collect()
+        },
+    )
+}
+
+/// A displayed option and its source-owned, live admission and selection callbacks.
+#[derive(Clone)]
+pub struct ComposerPickerOption {
+    pub id: String,
+    pub label: String,
+    pub description: Option<String>,
+    pub tooltip: Option<String>,
+    pub aria_label: Option<String>,
+    pub group: Option<String>,
+    pub selected: bool,
+    pub enabled: Rc<dyn Fn() -> bool>,
+    pub select: Rc<dyn Fn()>,
+}
+
+impl PartialEq for ComposerPickerOption {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.label == other.label
+            && self.description == other.description
+            && self.tooltip == other.tooltip
+            && self.aria_label == other.aria_label
+            && self.group == other.group
+            && self.selected == other.selected
+            && Rc::ptr_eq(&self.enabled, &other.enabled)
+            && Rc::ptr_eq(&self.select, &other.select)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ComposerPickerKind {
+    Project,
+    Agent,
+    Model,
+    Thinking,
+}
+
+pub use crate::composer::state::PickerSearch as ComposerPickerSearch;
+
+/// The session and workspace draft share the same trigger, popup, rows and search UI.
+pub fn composer_picker(
+    kind: impl Fn() -> ComposerPickerKind + Copy + 'static,
+    copy: Translations,
+    picker_search: ComposerPickerSearch,
+    loading: impl Fn() -> bool + Copy + 'static,
+    label: impl Fn() -> String + 'static,
+    value: impl Fn() -> String + 'static,
+    inventory: impl Fn() -> Vec<ComposerPickerOption> + 'static,
+) -> impl IntoElement {
+    let thinking = move || kind() == ComposerPickerKind::Thinking;
+    let model = move || kind() == ComposerPickerKind::Model;
+    let open = signal(false);
+    view().min_w(px(0.0)).gap(px(space::XXS)).child(
+        picker_menu(thinking)
+            .open(move || Some(open.get() && !loading()))
+            .on_open_change(move |event: &nsh_base::MenuEvent| {
+                if let nsh_base::MenuEvent::OpenChange(value, _) = event {
+                    open.set(*value && !loading());
+                    if !*value {
+                        // The next open starts from an empty field, as a menu's search does.
+                        picker_search.clear();
+                    }
+                }
+            })
+            .trigger(
+                style::menu_trigger()
+                    .accessibility_state(move || AccessibilityState {
+                        disabled: loading(),
+                        ..AccessibilityState::default()
+                    })
+                    .label(label)
+                    .w(auto())
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .min_h(px(dimension::COMPOSER_ACTION))
+                    .px(px(dimension::COMPOSER_PICKER_INSET_X))
+                    .py(px(dimension::COMPOSER_PICKER_INSET_Y))
+                    .gap(px(dimension::COMPOSER_PICKER_GAP))
+                    .rounded(px(style::shape::CONTROL))
+                    .bg(move || {
+                        if open.get() {
+                            style::color(ColorRole::Hover).into()
+                        } else {
+                            AdaptiveColor::TRANSPARENT
+                        }
+                    })
+                    .child(when(
+                        move || kind() == ComposerPickerKind::Project,
+                        || {
+                            style::icon("folder")
+                                .w(px(dimension::COMPOSER_THINKING_ICON))
+                                .h(px(dimension::COMPOSER_THINKING_ICON))
+                                .text_color(style::color(ColorRole::Muted))
+                        },
+                    ))
+                    .child(when(thinking, || {
+                        style::icon("brain")
+                            .w(px(dimension::COMPOSER_THINKING_ICON))
+                            .h(px(dimension::COMPOSER_THINKING_ICON))
+                            .text_color(style::color(ColorRole::Muted))
+                    }))
+                    .child(
+                        text(value)
+                            .min_w(px(0.0))
+                            .modern_type(typography::COMPOSER_PICKER)
+                            .text_color(style::color(ColorRole::Body)),
+                    )
+                    .child(
+                        style::icon("chevron-down")
+                            .style_when(move || loading(), |s| s.hidden())
+                            .w(px(dimension::COMPOSER_PICKER_ICON))
+                            .h(px(dimension::COMPOSER_PICKER_ICON)),
+                    ),
+            )
+            .child(when(
+                move || open.get(),
+                move || {
+                    let search = (model()).then(|| ModelSearch::new(picker_search));
+                    let filter = (model()).then_some(picker_search);
+                    let thinking_footer = thinking();
+                    let choices = inventory();
+                    // Keep original order and IDs when filtering advertisements.
+                    let mut groups: Vec<ChoiceGroup> = Vec::new();
+                    for (order, choice) in choices.iter().enumerate() {
+                        if let Some((_, group, choices)) = groups.last_mut()
+                            && group == &choice.group
+                        {
+                            choices.push((order, choice.clone()));
+                        } else {
+                            groups.push((
+                                choice.id.clone(),
+                                choice.group.clone(),
+                                vec![(order, choice.clone())],
+                            ));
+                        }
+                    }
+                    let row_search = search.clone();
+                    let empty_search = filter;
+                    let empty_choices = choices.clone();
+                    let mut list = picker_list(!thinking_footer);
+                    if let Some(search) = &search {
+                        list = list.child(search.input(copy));
+                    }
+                    let rows = each(
+                        move || {
+                            groups
+                                .iter()
+                                .filter_map(|(id, label, choices)| {
+                                    let choices: Vec<_> = choices
+                                        .iter()
+                                        .filter(|(_, choice)| {
+                                            filter.is_none_or(|search| {
+                                                search::matches(search, choice)
+                                            })
+                                        })
+                                        .cloned()
+                                        .collect();
+                                    (!choices.is_empty())
+                                        .then(|| (id.clone(), label.clone(), choices))
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                        |group| group.0.clone(),
+                        move |group, _| {
+                            let (_, label, _) = group.get_untracked();
+                            let mut section = view()
+                                .role(AccessibilityRole::Group)
+                                .optional_label(label.clone().map(SharedString::from));
+                            if let Some(label) = label {
+                                section = section.child(
+                                    text(label)
+                                        .modern_type(typography::PICKER_GROUP)
+                                        .text_color(style::color(ColorRole::Quiet))
+                                        .px(px(dimension::PICKER_GROUP_INSET_X))
+                                        .pt(px(dimension::PICKER_GROUP_INSET_TOP))
+                                        .pb(px(dimension::PICKER_GROUP_INSET_BOTTOM)),
+                                );
+                            }
+                            let row_search = row_search.clone();
+                            section.child(each(
+                                move || group.get().2,
+                                |(_, choice)| choice.id.clone(),
+                                move |choice, _| {
+                                    let (order, choice) = choice.get_untracked();
+                                    let selected = choice.selected;
+                                    let label: SharedString = choice.label.clone().into();
+                                    let aria_label =
+                                        choice.aria_label.clone().map(SharedString::from);
+                                    let thinking = thinking();
+                                    let tooltip = choice
+                                        .tooltip
+                                        .clone()
+                                        .filter(|value| !value.trim().is_empty())
+                                        .or_else(|| {
+                                            thinking
+                                                .then(|| choice.description.clone())
+                                                .flatten()
+                                                .filter(|value| !value.trim().is_empty())
+                                        });
+                                    let mut content = view()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .gap(px(2.25))
+                                        .child(
+                                            text(label)
+                                                .min_w(px(0.0))
+                                                .truncate()
+                                                .modern_type(typography::PICKER_OPTION)
+                                                .text_color(style::color(ColorRole::Text)),
+                                        );
+                                    if !thinking
+                                        && let Some(description) = &choice.description
+                                        && !description.trim().is_empty()
+                                    {
+                                        content = content.child(
+                                            text(SharedString::from(description.clone()))
+                                                .min_w(px(0.0))
+                                                .truncate()
+                                                .modern_type(typography::PICKER_DETAIL)
+                                                .text_color(style::color(ColorRole::Muted)),
+                                        );
+                                    }
+                                    if let Some(tooltip) = tooltip {
+                                        content = content.tooltip(
+                                            octarium_ui_theme::occlusion::TooltipContent(
+                                                view()
+                                                    .p(px(space::SM))
+                                                    .rounded(px(style::shape::CONTROL))
+                                                    .border(px(dimension::BORDER))
+                                                    .border_color(style::color(ColorRole::Border))
+                                                    .bg(style::color(ColorRole::Raised))
+                                                    .child(
+                                                        text(SharedString::from(tooltip))
+                                                            .modern_type(typography::UI)
+                                                            .text_color(style::color(
+                                                                ColorRole::Text,
+                                                            )),
+                                                    )
+                                                    .into_element(),
+                                            ),
+                                        );
+                                    }
+                                    let item = element_ref();
+                                    let enabled = choice.enabled;
+                                    if let Some(search) = &row_search {
+                                        let enabled = enabled.clone();
+                                        search.register(order, item, move || enabled());
+                                    }
+                                    picker_row_ref(selected, item)
+                                        .role(Some(AccessibilityRole::MenuItemRadio))
+                                        .accessibility_label(aria_label)
+                                        .checked(Some(selected))
+                                        .disabled(move || !enabled())
+                                        .on_select(move || (choice.select)())
+                                        .child(content)
+                                },
+                            ))
+                        },
+                    );
+                    // Thinking keeps its natural height. Agent and Model rows are the bounded
+                    // scroll region; Model's field above and hint below stay pinned.
+                    if search.is_some() {
+                        list.child(scrolling_rows(
+                            view()
+                                .flex_col()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .child(rows)
+                                .child(when(
+                                    move || {
+                                        empty_choices.iter().all(|choice| {
+                                            empty_search.is_some_and(|search| {
+                                                !search::matches(search, choice)
+                                            })
+                                        })
+                                    },
+                                    move || {
+                                        text(move || tr(copy, MessageId::SessionModelsNoMatch, &[]))
+                                            .modern_type(typography::PICKER_DETAIL)
+                                            .text_color(style::color(ColorRole::Muted))
+                                            .p(px(space::SM))
+                                    },
+                                )),
+                        ))
+                        .child(ModelSearch::footer(copy))
+                    } else if thinking_footer {
+                        list.child(rows).child(ModelSearch::footer(copy))
+                    } else {
+                        list.child(scrolling_rows(
+                            view().flex_col().w_full().min_w(px(0.0)).child(rows),
+                        ))
+                    }
+                },
+            )),
+    )
+}
+/// Agent and Model share the wider picker; Thinking keeps its narrow column.
+/// Height is the content's own: Menu's popup takes its natural height; only the
+/// Agent and Model row lists are capped (see [`picker_list`]).
+fn picker_menu(thinking: impl Fn() -> bool + Copy + 'static) -> nsh_base::MenuElement {
+    octarium_ui_theme::occlusion::menu().popup_style(move |s| {
+        s.modern_overlay_card()
+            .w(move || {
+                px(if thinking() {
+                    dimension::COMPOSER_THINKING_POPUP
+                } else {
+                    dimension::COMPOSER_PICKER_POPUP
+                }
+                .min((window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0)))
+            })
+            .p(px(dimension::COMPOSER_POPUP_INSET))
+            .rounded(px(style::shape::CONTROL))
+            .bg(style::color(ColorRole::Overlay))
+    })
+}
+
+/// The popup's content column. Agent and Model cap it to the popup's own room,
+/// so only their rows scroll (see [`scrolling_rows`]) while Model's field and hint
+/// stay pinned. Thinking takes its natural height and never scrolls. Menu still
+/// owns keyboard reveal in its outer view; each row's focus reveal scrolls the
+/// rows view that holds it.
+fn picker_list(bounded: bool) -> nsh_core::element::View {
+    let list = view().flex_col().flex_none().min_w(px(0.0));
+    if bounded {
+        list.max_h(move || px(picker_list_max_height(window().height.0)))
+    } else {
+        list
+    }
+}
+
+fn scrolling_rows(content: nsh_core::element::View) -> nsh_core::element::Scroll {
+    scroll()
+        .flex_shrink(1.0)
+        .min_h(px(0.0))
+        .w_full()
+        .child(content)
+}
+
+/// The row list's cap for a window of `window_height`: the picker's own limit,
+/// or half the window when that is shorter, minus the popup's padding and border.
+fn picker_list_max_height(window_height: f32) -> f32 {
+    let popup = dimension::COMPOSER_POPUP_MAX_HEIGHT
+        .min(window_height * dimension::COMPOSER_POPUP_HEIGHT_FRACTION);
+    (popup - 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER)).max(0.0)
+}
+
+#[cfg(test)]
+fn picker_row(selected: bool) -> nsh_base::MenuItemElement {
+    picker_row_ref(selected, element_ref())
+}
+
+fn picker_row_ref(selected: bool, item: ElementRef) -> nsh_base::MenuItemElement {
+    // Observe the same native host without replacing MenuItem's own focus
+    // listener. Reveal scrolls the nearest scrolling ancestor synchronously.
+    item.on_focus_in(move || {
+        item.reveal(
+            nsh_core::RevealOptions::default()
+                .vertical(nsh_core::ScrollAlignment::Nearest)
+                .animated(false),
+        );
+    });
+    style::picker_option().element_ref(&item).indicator(
+        style::icon("check")
+            .w(px(14.25))
+            .h(px(14.25))
+            .opacity(if selected { 1.0 } else { 0.0 }),
+    )
+}
+
+#[cfg(test)]
+mod tests;
+
+fn submission(scope: &MenuScope, choice: &SettingChoice) -> SettingsSubmission {
+    SettingsSubmission {
+        target: scope.target.clone(),
+        input: SettingsInput::Choice {
+            slot: match scope.slot {
+                Slot::Agent => SettingsSlot::Agent,
+                Slot::Model => SettingsSlot::Model,
+                Slot::Thinking => SettingsSlot::Thinking,
+            },
+            choice: choice.clone(),
+        },
+        submission: 0,
+    }
+}

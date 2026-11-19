@@ -1,0 +1,68 @@
+//! Standalone pre-workspace draft page. It edits the full local payload through
+//! the one window-owned `LocalWindow`; it creates no workspace, session,
+//! controller, terminal or send authority merely by being visible.
+use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+
+use nsh_core::prelude::*;
+use octarium_api::{
+    BackendId, ServiceId,
+    snapshots::ProjectAgentSettings,
+    workspace::drafts::{
+        WorkspaceDraftAttachment, WorkspaceDraftContent, WorkspaceDraftModel,
+        WorkspaceDraftPayload, WorkspaceDraftProjectSelection, WorkspaceDraftSettings,
+        WorkspaceDraftTarget,
+    },
+};
+use octarium_domain::workspace::ProjectId;
+use octarium_i18n::message::MessageId;
+use octarium_ui_sessions::composer::{
+    local_draft::LocalDraftEditor,
+    view::{
+        ComposerOptions, ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch,
+        DraftAttachment, DraftComposerPanel, composer_column, composer_picker, draft_panel,
+    },
+};
+use octarium_ui_theme::style::{self, ModernStyled, space, typography};
+
+use crate::nsh::window::{
+    ViewState,
+    model::ProjectRow,
+    provisioning::{DraftSettingsReceipt, DraftSettingsResult},
+};
+
+type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
+
+mod choices;
+mod document;
+mod first_send;
+mod page;
+mod target;
+
+use choices::*;
+use document::*;
+pub(crate) use page::page;
+use target::*;
+
+#[derive(Clone)]
+enum Discovery {
+    Idle,
+    Loading,
+    Ready(Rc<ProjectAgentSettings>),
+    Unavailable(String),
+}
+
+fn tr(copy: Copy, id: MessageId) -> String {
+    copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
+}
+
+#[cfg(test)]
+mod tests;
+
+/// Hide the retained draft wrapper itself, not only its child. Otherwise its
+/// flex allocation competes with the workspace even when the editor is hidden.
+pub(in crate::nsh) fn draft_area(state: &ViewState, settings_open: Signal<bool>) -> View {
+    let page = state.page;
+    octarium_ui_surface::window::retained_page(move || {
+        settings_open.get() || page.with(|page| *page != crate::nsh::window::Page::LocalDraft)
+    })
+}

@@ -39,7 +39,7 @@ use octarium_wire::{
     },
 };
 
-use super::dial::connection::{Connection, ConnectionError};
+use super::framed_connection::{Connection, ConnectionError};
 
 /// Longest a client waits for a single operation result.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
@@ -56,9 +56,11 @@ const CONTROL_SEQUENCE_BASE: u64 = 1 << 40;
 /// Events buffered per subscription before the caller is told to resync.
 pub const MAX_SUBSCRIPTION_EVENTS: usize = 64;
 
+mod control_lane;
 mod heartbeat;
 mod reader;
 mod subscription;
+use control_lane::ControlLane;
 pub use heartbeat::{LinkHealth, LinkHealthSnapshot};
 #[cfg(test)]
 use reader::invalidation_reason;
@@ -108,60 +110,6 @@ pub struct Invalidation {
     /// remains presentation-only and must never be parsed or durably logged.
     pub error_code: Option<ErrorCode>,
     pub detail: String,
-}
-
-/// First terminal cause wins, including when a later socket EOF is merely the
-/// consequence of an earlier epoch refusal or explicit disconnect.
-fn record_invalidation(
-    invalidation: &Mutex<Option<Invalidation>>,
-    closed: &Mutex<Option<String>>,
-    failure: Invalidation,
-) -> Invalidation {
-    let failure = invalidation
-        .lock_or_recover()
-        .get_or_insert(failure)
-        .clone();
-    closed
-        .lock_or_recover()
-        .get_or_insert_with(|| failure.detail.clone());
-    failure
-}
-
-/// Publish the terminal cause before waking any consumer. Both writer and
-/// reader failures use this path: adapters may not provide a shutdown wakeup,
-/// and pending originals must become Unknown even before the reader sees EOF.
-fn invalidate_lane(
-    pending: &Mutex<PendingCalls>,
-    closed: &Mutex<Option<String>>,
-    invalidation: &Mutex<Option<Invalidation>>,
-    subscriptions: &Mutex<HashMap<u64, Arc<SubscriptionQueue>>>,
-    outputs: &super::pty::output::OutputScopes,
-    failure: Invalidation,
-) {
-    let failure = record_invalidation(invalidation, closed, failure);
-    // Serialize concurrent reader/writer terminal transitions until all inboxes
-    // are revoked and original receipts settled. No output callback runs while
-    // holding these locks, and no closed subscriber can pull stale PTY bytes.
-    let mut pending = pending.lock_or_recover();
-    let wakes = outputs.revoke_all_deferred(&failure.detail);
-    for (id, call) in pending.drain() {
-        let _ = call.sender.send(Reply::Result(OperationResult::new(
-            id,
-            Outcome::unknown(failure.detail.clone()),
-        )));
-    }
-    let queues: Vec<_> = subscriptions
-        .lock_or_recover()
-        .drain()
-        .map(|(_, queue)| queue)
-        .collect();
-    for queue in queues {
-        queue.push(SubscriptionFrame::Closed(failure.detail.clone()));
-    }
-    drop(pending);
-    for wake in wakes {
-        wake();
-    }
 }
 
 /// Why a remote client could not complete an exchange.
@@ -289,15 +237,11 @@ pub struct RemoteClient {
     heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
     pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     pub(super) output_sequence: Mutex<u64>,
-    pub(super) output_scopes: Arc<super::pty::output::OutputScopes>,
     session: octarium_transport::Session,
     next_sequence: AtomicU64,
     next_subscription: AtomicU64,
     stream_delta: AtomicBool,
-    pending: Arc<Mutex<PendingCalls>>,
-    closed: Arc<Mutex<Option<String>>>,
-    invalidation: Arc<Mutex<Option<Invalidation>>>,
-    subscriptions: Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
+    control_lane: Arc<ControlLane>,
 }
 
 impl RemoteClient {
@@ -342,37 +286,17 @@ impl RemoteClient {
         } = lane;
         let connection = Connection::from_parts(reader, session.clone());
         let cancel = Arc::new(Mutex::new(cancel));
-        let reader_cancel = cancel.clone();
-        let pending = Arc::new(Mutex::new(HashMap::new()));
-        let closed = Arc::new(Mutex::new(None));
-        let invalidation = Arc::new(Mutex::new(None));
-        let subscriptions = Arc::new(Mutex::new(HashMap::new()));
-        let reader_pending = pending.clone();
-        let reader_server = session.server.clone();
-        let reader_closed = closed.clone();
-        let reader_invalidation = invalidation.clone();
-        let reader_subscriptions = subscriptions.clone();
-        let output_scopes = Arc::new(super::pty::output::OutputScopes::default());
-        let reader_outputs = output_scopes.clone();
+        let control_lane = Arc::new(ControlLane::default());
         let heartbeat = Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now())));
-        let reader_heartbeat = heartbeat.clone();
+        let reader_state = reader::ReaderState {
+            control_lane: control_lane.clone(),
+            server: session.server.clone(),
+            heartbeat: heartbeat.clone(),
+            cancel: cancel.clone(),
+        };
         thread::Builder::new()
             .name("octarium-client-reader".to_owned())
-            .spawn(move || {
-                reader_loop(
-                    connection,
-                    reader::ReaderState {
-                        pending: reader_pending,
-                        server: reader_server,
-                        closed: reader_closed,
-                        invalidation: reader_invalidation,
-                        subscriptions: reader_subscriptions,
-                        outputs: reader_outputs,
-                        heartbeat: reader_heartbeat,
-                        cancel: reader_cancel,
-                    },
-                )
-            })
+            .spawn(move || reader_loop(connection, reader_state))
             .map_err(|error| {
                 let _ = cancel.lock_or_recover().shutdown();
                 RemoteError::Closed(format!("starting the reader failed: {error}"))
@@ -383,15 +307,11 @@ impl RemoteClient {
             heartbeat,
             output_connector,
             output_sequence: Mutex::new(0),
-            output_scopes,
             session,
             next_sequence: AtomicU64::new(CONTROL_SEQUENCE_BASE),
             next_subscription: AtomicU64::new(0),
             stream_delta: AtomicBool::new(false),
-            pending,
-            closed,
-            invalidation,
-            subscriptions,
+            control_lane,
         });
         if let Err(error) = heartbeat::spawn(&client) {
             client.disconnect("heartbeat monitor could not start");
@@ -468,8 +388,26 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<serde_json::Value, RemoteError> {
-        let sequence = self.next_sequence.fetch_add(1, Ordering::Relaxed) + 1;
-        self.call_at(sequence, operation, arguments)
+        let id = self.reserve_request()?;
+        self.call_at(id.sequence, operation, arguments)
+    }
+
+    /// Reserve an original control identity without sending anything. The
+    /// caller must retain this lane; a replacement cannot observe its ledger.
+    pub(crate) fn reserve_request(&self) -> Result<RequestId, RemoteError> {
+        let previous = self
+            .next_sequence
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .map_err(|_| {
+                RemoteError::Closed("the control request identity space is exhausted".into())
+            })?;
+        Ok(RequestId::new(
+            self.server().backend_id.clone(),
+            self.server().epoch,
+            previous + 1,
+        ))
     }
 
     fn call_reply_at(
@@ -498,7 +436,7 @@ impl RemoteClient {
         let frames = request_frames(&request, &self.session.limits)?;
         let (sender, receiver) = mpsc::channel();
         {
-            let mut pending = self.pending.lock_or_recover();
+            let mut pending = self.control_lane.pending_calls.lock_or_recover();
             if pending.len() >= MAX_PENDING {
                 return Err(RemoteError::PendingFull { limit: MAX_PENDING });
             }
@@ -516,17 +454,26 @@ impl RemoteClient {
             );
         }
         if let Some(reason) = self.closed_reason() {
-            self.pending.lock_or_recover().remove(&id);
+            self.control_lane
+                .pending_calls
+                .lock_or_recover()
+                .remove(&id);
             return Err(RemoteError::Closed(reason));
         }
         if let Err(error) = self.send_frames(frames) {
-            self.pending.lock_or_recover().remove(&id);
+            self.control_lane
+                .pending_calls
+                .lock_or_recover()
+                .remove(&id);
             return Err(error);
         }
         let result = match receiver.recv_timeout(CALL_TIMEOUT) {
             Ok(result) => result,
             Err(_) => {
-                self.pending.lock_or_recover().remove(&id);
+                self.control_lane
+                    .pending_calls
+                    .lock_or_recover()
+                    .remove(&id);
                 return Err(RemoteError::Timeout);
             }
         };
@@ -577,7 +524,8 @@ impl RemoteClient {
             match poll {
                 WireWorkspacePoll::Ready { service, .. } => {
                     let service = service.to_api()?;
-                    self.output_scopes
+                    self.control_lane
+                        .output_scopes
                         .acquired(workspace.to_api().map_err(RemoteError::from)?);
                     return Ok(service);
                 }
@@ -652,7 +600,8 @@ impl RemoteClient {
     ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
         let id = self.next_subscription.fetch_add(1, Ordering::Relaxed) + 1;
         let queue = Arc::new(SubscriptionQueue::new(id));
-        self.subscriptions
+        self.control_lane
+            .subscriptions
             .lock_or_recover()
             .insert(id, queue.clone());
         let arguments = serde_json::to_value(octarium_wire::lifecycle::WireSubscribeRequest {
@@ -668,12 +617,18 @@ impl RemoteClient {
         let reply: WireSubscribeReply = match self.call(OPERATION_SUBSCRIBE, arguments) {
             Ok(reply) => reply,
             Err(error) => {
-                self.subscriptions.lock_or_recover().remove(&id);
+                self.control_lane
+                    .subscriptions
+                    .lock_or_recover()
+                    .remove(&id);
                 return Err(error);
             }
         };
         if let WireSubscribeResult::Failed { error } = &reply.result {
-            self.subscriptions.lock_or_recover().remove(&id);
+            self.control_lane
+                .subscriptions
+                .lock_or_recover()
+                .remove(&id);
             return Err(RemoteError::Operation(error.to_api()));
         }
         let valid = reply.subscription == id
@@ -694,7 +649,10 @@ impl RemoteClient {
                 WireSubscribeResult::Failed { .. } => false,
             };
         if !valid {
-            self.subscriptions.lock_or_recover().remove(&id);
+            self.control_lane
+                .subscriptions
+                .lock_or_recover()
+                .remove(&id);
             return Err(RemoteError::Unsupported(
                 "the daemon answered a different subscription identity, scope, or mode".to_owned(),
             ));
@@ -788,15 +746,11 @@ impl RemoteClient {
     }
 
     fn record_write_failure(&self) {
-        record_invalidation(
-            &self.invalidation,
-            &self.closed,
-            Invalidation {
-                reason: InvalidationReason::Transport,
-                error_code: None,
-                detail: "request frame write failed".into(),
-            },
-        );
+        self.control_lane.record_first_failure(Invalidation {
+            reason: InvalidationReason::Transport,
+            error_code: None,
+            detail: "request frame write failed".into(),
+        });
     }
 
     /// Fail closed after an uncertain resource registration or withdrawal.
@@ -806,13 +760,20 @@ impl RemoteClient {
         self.mark_invalidated(InvalidationReason::Transport, None, reason.to_owned());
     }
 
+    pub(super) fn workspace_output_scope(
+        &self,
+        key: &octarium_api::WorkspaceKey,
+    ) -> Arc<super::pty::output::OutputScope> {
+        self.control_lane.output_scopes.scope(key)
+    }
+
     pub fn closed_reason(&self) -> Option<String> {
-        self.closed.lock_or_recover().clone()
+        self.invalidation().map(|failure| failure.detail)
     }
 
     /// The typed reason this connection became unusable, if it has.
     pub fn invalidation(&self) -> Option<Invalidation> {
-        self.invalidation.lock_or_recover().clone()
+        self.control_lane.first_failure()
     }
 
     fn mark_invalidated(
@@ -821,18 +782,11 @@ impl RemoteClient {
         error_code: Option<ErrorCode>,
         detail: String,
     ) {
-        invalidate_lane(
-            &self.pending,
-            &self.closed,
-            &self.invalidation,
-            &self.subscriptions,
-            &self.output_scopes,
-            Invalidation {
-                reason,
-                error_code,
-                detail,
-            },
-        );
+        self.control_lane.invalidate(Invalidation {
+            reason,
+            error_code,
+            detail,
+        });
         // Publishing an unusable lane must also release native connection custody,
         // including a stale-epoch refusal from a peer that keeps its I/O open.
         let _ = self.cancel.lock_or_recover().shutdown();
@@ -841,7 +795,8 @@ impl RemoteClient {
     /// Drop one observation lease without stopping daemon-owned execution.
     pub fn release_workspace(&self, workspace: &WireWorkspaceKey) -> Result<(), RemoteError> {
         if let Ok(key) = workspace.to_api() {
-            self.output_scopes
+            self.control_lane
+                .output_scopes
                 .revoke_workspace(&key, "workspace observation released");
         }
         self.call::<octarium_wire::catalog::WireRetired>(
@@ -854,7 +809,8 @@ impl RemoteClient {
     /// Explicitly retire a workspace. Not a connection-close operation.
     pub fn retire_workspace(&self, workspace: &WireWorkspaceKey) -> Result<(), RemoteError> {
         if let Ok(key) = workspace.to_api() {
-            self.output_scopes
+            self.control_lane
+                .output_scopes
                 .revoke_workspace(&key, "workspace observation retired");
         }
         self.call::<octarium_wire::catalog::WireRetired>(
@@ -867,7 +823,8 @@ impl RemoteClient {
 
 impl Drop for RemoteClient {
     fn drop(&mut self) {
-        self.output_scopes
+        self.control_lane
+            .output_scopes
             .revoke_all("daemon connection owner dropped");
         let _ = self.cancel.lock_or_recover().shutdown();
     }

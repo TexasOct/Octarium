@@ -15,6 +15,7 @@
 //! Boundaries: no renderer type, no widget state, no command execution. A renderer
 //! adapter reads these values; it must not keep a second copy or a second default.
 pub mod appearance;
+pub mod file_tree;
 pub mod fonts;
 pub mod locale;
 pub mod material;

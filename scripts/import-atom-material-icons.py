@@ -20,7 +20,7 @@ THEME_REVISION = "329cfa9d91f25e7f2a9e06d5d7e82e3712228b0e"
 ART_REVISION = "ed98d2327eb9e84e845a828652b08eb4c7f26b09"
 SCHEMA = 1
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DEST = ROOT / "crates/ui-files/resources/atom-material-icons"
+DEFAULT_DEST = ROOT / "ui/ui-files/resources/atom-material-icons"
 CORE = {
     "file": "files/file",
     "folder": "folders/folder",

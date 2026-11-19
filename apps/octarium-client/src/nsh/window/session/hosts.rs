@@ -11,14 +11,15 @@ use nsh_core::{
 };
 use octarium_api::SessionKey;
 use octarium_ui_sessions::{composer::state::Composer, controller::mailbox::Watermarks};
+use octarium_ui_surface::dock::tiling::LeafId;
 
-use crate::nsh::{
-    ui::dock::{
-        pane::PaneItem,
+use crate::nsh::window::{
+    Model, ViewState,
+    pane::{
+        item::PaneItem,
         placement::{ResourceIdentity, ResourcePlacementId},
-        tree::LeafId,
     },
-    window::{Model, ViewState, session::reconcile_selection},
+    session::reconcile_selection,
 };
 
 /// Revision/generation are receipt fences, not native-host identity.

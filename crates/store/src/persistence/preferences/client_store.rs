@@ -137,6 +137,7 @@ pub(in crate::persistence) struct ClientStateUpdate {
     pub syntax_dark: Option<Option<String>>,
     pub fonts: Option<octarium_domain::settings::fonts::FontPreferences>,
     pub materials: Option<octarium_domain::settings::material::MaterialPreferences>,
+    pub file_tree: Option<octarium_domain::settings::file_tree::FileTreePreferences>,
     pub file_languages: HashMap<(WorkspaceId, WorkspaceFileId), FileLanguagePatch>,
     pub workspace_removals: Vec<ClientWorkspaceRemoval>,
 }
@@ -409,6 +410,23 @@ impl ClientPreferenceStore {
         Ok(self.read_validated_client()?.fonts)
     }
 
+    pub fn load_file_tree(
+        &self,
+    ) -> Result<octarium_domain::settings::file_tree::FileTreePreferences, ClientPreferenceError>
+    {
+        Ok(self.read_validated_client()?.file_tree)
+    }
+
+    pub fn apply_file_tree(
+        &self,
+        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
+    ) -> Result<(), ClientPreferenceError> {
+        self.apply_update(&ClientStateUpdate {
+            file_tree: Some(preferences),
+            ..Default::default()
+        })
+    }
+
     pub fn apply_fonts(
         &self,
         fonts: octarium_domain::settings::fonts::FontPreferences,
@@ -601,6 +619,9 @@ impl ClientPreferenceStore {
         }
         if let Some(materials) = update.materials {
             client.materials = materials;
+        }
+        if let Some(preferences) = update.file_tree {
+            client.file_tree = preferences;
         }
         // Revalidate the candidate against the backend registry before the
         // write, so a caller cannot durably publish an invalid locale.

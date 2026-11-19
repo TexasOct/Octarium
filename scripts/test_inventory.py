@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CRATE_ROOTS = [ROOT / "crates", ROOT / "apps"]
+CRATE_ROOTS = [ROOT / "crates", ROOT / "apps", ROOT / "ui"]
 
 TEST_ATTR = re.compile(
     r"#\[(?P<kind>(?:gpui_kit::|gpui::|tokio::)?test)(?:\([^]]*\))?\]"
@@ -43,7 +43,8 @@ def rust_files() -> list[Path]:
 
 
 def crate_of(path: Path) -> str:
-    return path.relative_to(ROOT).parts[1]
+    parts = path.relative_to(ROOT).parts
+    return parts[1]
 
 
 def is_test_only(path: Path, text: str) -> bool:

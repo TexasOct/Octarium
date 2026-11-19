@@ -3,7 +3,7 @@ use nsh_core::{
     element::{IntoElement, Root, component},
 };
 
-use crate::nsh::ui::shell::layout::{AuxiliaryPage, Drawer, Layout, escape_admitted};
+use crate::nsh::ui::shell::layout::{AuxiliaryPage, Layout, escape_admitted};
 
 thread_local! {
     static TEST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
@@ -12,10 +12,10 @@ thread_local! {
 
 #[component]
 fn LayoutFixture() -> impl IntoElement {
-    if let Some(test) = TEST.with(|slot| slot.borrow_mut().take()) {
-        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test)) {
-            PANIC.with(|slot| *slot.borrow_mut() = Some(payload));
-        }
+    if let Some(test) = TEST.with(|slot| slot.borrow_mut().take())
+        && let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test))
+    {
+        PANIC.with(|slot| *slot.borrow_mut() = Some(payload));
     }
     nsh_core::prelude::view()
 }
@@ -38,7 +38,7 @@ fn run_checked(test: impl FnOnce() + 'static) {
 
 fn fixture(width: f32) -> (crate::nsh::ui::shell::layout::ViewState, Layout) {
     let state = crate::nsh::ui::shell::layout::ViewState::fixture_unavailable();
-    state.split_leaf(crate::nsh::ui::dock::tree::Axis::Horizontal);
+    state.split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal);
     let pane = crate::nsh::ui::shell::layout::Pane::new(&state.for_leaf(0));
     let layout = Layout::at_size(&state, &pane, width, 900.0);
     (state, layout)
@@ -127,7 +127,7 @@ fn editable_escape_is_present_only_for_one_dismissible_layer_and_clear_pins() {
 
 #[test]
 fn shell_installs_editable_binding_dynamically_without_global_ime_swallow() {
-    let source = include_str!("../../app.rs");
+    let source = include_str!("../../../app/bindings.rs");
     assert!(source.contains("if escape_layout.escape_enabled(&escape_state)"));
     assert!(source.contains("When::Always"));
     assert!(source.contains("repeat: false"));
@@ -166,7 +166,7 @@ fn compact_navigation_can_close_and_reopen_and_respects_both_input_hosts() {
         assert!(layout.navigation_visible.get());
         let composer = crate::nsh::window::session::hosts::tests::fixture_session(
             &state,
-            crate::nsh::ui::dock::tree::LeafId(1),
+            octarium_ui_surface::dock::tiling::LeafId(1),
         )
         .composer;
         composer.composing().set(true);
@@ -185,7 +185,7 @@ fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
         let (state, layout) = fixture(500.0);
         let third = state
             .for_leaf(1)
-            .split_leaf(crate::nsh::ui::dock::tree::Axis::Vertical)
+            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Vertical)
             .unwrap();
         for pin in [
             crate::nsh::window::session::hosts::tests::fixture_session(&state, third)
@@ -240,10 +240,10 @@ fn narrowing_only_projects_saved_drawer_widths() {
         let (_, layout) = fixture(1600.0);
         layout
             .navigation_resize
-            .update(|resize| resize.step(350.0, 0.0, Drawer::Navigation));
+            .set(super::ResizeState::with_width(350.0));
         layout
             .inspector_resize
-            .update(|resize| resize.step(460.0, 0.0, Drawer::Inspector));
+            .set(super::ResizeState::with_width(460.0));
         assert_eq!(layout.navigation_width.get(), 350.0);
         assert_eq!(layout.inspector_width.get(), 460.0);
         layout.size.set((1081.0, 900.0));
@@ -262,9 +262,13 @@ fn paused_sessions_list_has_no_mount_data_projection_or_navigation_entry() {
         line.trim_start()
             .starts_with("pub(crate) mod conversations;")
     }));
-    let app = include_str!("../../app.rs");
-    assert!(!app.contains(".child(conversations("));
-    assert!(!app.contains("list_page_active"));
+    for app in [
+        include_str!("../../../app.rs"),
+        include_str!("../../../app/surfaces.rs"),
+    ] {
+        assert!(!app.contains(".child(conversations("));
+        assert!(!app.contains("list_page_active"));
+    }
     let sidebar = include_str!("../sidebar.rs");
     assert!(!sidebar.contains("toggle_session_list"));
     assert!(!sidebar.contains("open_conversations"));
@@ -360,7 +364,7 @@ fn composition_blocks_workspace_and_session_navigation() {
         let (state, layout) = fixture(500.0);
         let composer = crate::nsh::window::session::hosts::tests::fixture_session(
             &state,
-            crate::nsh::ui::dock::tree::LeafId(1),
+            octarium_ui_surface::dock::tiling::LeafId(1),
         )
         .composer;
         layout.open_session(&state);

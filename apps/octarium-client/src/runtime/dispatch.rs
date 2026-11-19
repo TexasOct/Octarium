@@ -1,0 +1,41 @@
+//! Shared worker mailbox routing and completion of unsent requests on shutdown.
+
+use crate::runtime::*;
+
+impl Worker {
+    /// Refuse unsent mailbox work during shutdown. Original executing jobs are
+    /// owned separately and are neither canceled nor replayed here.
+    pub(super) fn refuse_queued_panes(&mut self) {
+        while let Ok(intent) = self.pane_intents.try_recv() {
+            match intent {
+                PaneIntent::CloseSession(queued) => queued.refuse(),
+                PaneIntent::Registry(queued) => queued.refuse(),
+                // Dropping a queued rename completes its unsent ticket.
+                _ => {}
+            }
+        }
+    }
+
+    /// Route one bounded batch to the feature that owns each request.
+    pub(super) fn pane_commands(&mut self) -> bool {
+        let mut changed = false;
+        for _ in 0..16 {
+            let Ok(intent) = self.pane_intents.try_recv() else {
+                break;
+            };
+            changed = true;
+            match intent {
+                PaneIntent::CreateFile(queued) => queued.dispatch(self),
+                PaneIntent::PrepareFileRoot(queued) => queued.dispatch(self),
+                PaneIntent::RecoverFileCreate(queued) => queued.dispatch(self),
+                PaneIntent::RenameRegistry(queued) => queued.dispatch(self),
+                PaneIntent::RenameSession(queued) => queued.dispatch(self),
+                PaneIntent::CloseSession(queued) => queued.dispatch(self),
+                PaneIntent::Registry(queued) => queued.dispatch(self),
+                PaneIntent::Git(intent) => self.submit_git_intent(*intent),
+                PaneIntent::Files(intent) => self.submit_files_intent(intent),
+            }
+        }
+        changed
+    }
+}

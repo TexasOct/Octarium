@@ -1,0 +1,495 @@
+//! Bounded, read-only Git pane. Exact returned targets, never display labels,
+//! are captured for history and immutable first-parent file reads.
+use std::{
+    cell::RefCell,
+    hash::{Hash, Hasher},
+    rc::Rc,
+};
+
+use nsh_core::prelude::*;
+use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
+use octarium_i18n::{
+    I18n,
+    message::{MessageId, UiValue},
+};
+
+mod presentation;
+mod status;
+#[cfg(test)]
+mod tests;
+
+/// The window's resolved, reactive locale; changing it preserves Git selections.
+pub type GitCopy = ReadSignal<Rc<RefCell<I18n>>>;
+
+fn tr(copy: GitCopy, id: MessageId) -> String {
+    copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
+}
+
+fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
+    copy.with(|i18n| {
+        i18n.borrow_mut()
+            .tr(id, &[("count", UiValue::Unsigned(value as u64))])
+    })
+}
+use octarium_ui_surface::{DrawerPage, Page, PageDescriptor, PageId};
+use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
+
+use super::FilesModel;
+use crate::git::reader::{GitAction, GitIntent, GitScope, GitView};
+
+/// Admits one exact Git intent into the reader; `Err` is shown as refusal.
+pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;
+
+pub const GIT_DRAWER: PageDescriptor = PageDescriptor {
+    id: PageId("octarium.git/status"),
+    title: MessageId::ShellInspectorGit,
+    icon: "git-branch",
+};
+
+pub struct GitDrawerPage<M> {
+    pub model: Signal<M>,
+    pub submit: Submit,
+    pub blocked: Memo<bool>,
+    pub visible: Memo<bool>,
+    pub copy: GitCopy,
+}
+
+impl<M: FilesModel> Page for GitDrawerPage<M> {
+    const DESCRIPTOR: PageDescriptor = GIT_DRAWER;
+
+    fn mount(self) -> AnyElement {
+        git_panel_localized(
+            self.model,
+            self.submit,
+            self.blocked,
+            self.visible,
+            self.copy,
+        )
+        .into_element()
+    }
+}
+
+impl<M: FilesModel> DrawerPage for GitDrawerPage<M> {}
+
+// Row ownership follows immutable authority, not an individual read operation.
+#[derive(Clone, PartialEq, Eq)]
+struct HistoryIdentity(GitScope, GitCommitTarget);
+impl Hash for HistoryIdentity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.workspace.hash(state);
+        self.0.request.hash(state);
+        self.0.incarnation.hash(state);
+        self.1.workspace.hash(state);
+        self.1.service.hash(state);
+        self.1.repository.common_directory.hash(state);
+        self.1.repository.git_directory.hash(state);
+        self.1.repository.worktree_root.hash(state);
+        self.1.repository.workspace_root.hash(state);
+        self.1.commit.oid.hash(state);
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct FileIdentity(HistoryIdentity, GitCommitFile);
+impl Hash for FileIdentity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+        self.1.path.as_bytes().hash(state);
+        self.1
+            .original_path
+            .as_ref()
+            .map(|path| path.as_bytes())
+            .hash(state);
+    }
+}
+
+fn history_available(view: &GitView, identity: &HistoryIdentity) -> bool {
+    !view.loading
+        && view.scope.as_ref() == Some(&identity.0)
+        && view.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.workspace == identity.1.workspace
+                && snapshot.service == identity.1.service
+                && snapshot.repository == identity.1.repository
+                && snapshot.value.log.contains(&identity.1.commit)
+        })
+}
+
+fn file_available(view: &GitView, identity: &FileIdentity) -> bool {
+    history_available(view, &identity.0)
+        && view.target.as_ref() == Some(&identity.0.1)
+        && view.changes.as_ref().is_some_and(|changes| {
+            changes.commit == identity.0.1.commit && changes.files.contains(&identity.1)
+        })
+}
+
+/// Locale-aware Git pane. The legacy entry point retains its English fallback;
+/// the App should pass the same locale signal it gives the Files pane here.
+pub fn git_panel_localized<M: FilesModel>(
+    model: Signal<M>,
+    admit: Submit,
+    blocked: Memo<bool>,
+    visible: Memo<bool>,
+    copy: GitCopy,
+) -> impl IntoElement {
+    let refused = signal(None::<(GitScope, String)>);
+    let submit = Rc::new(move |intent: GitIntent| {
+        let scope = intent.scope.clone();
+        let result = admit(intent);
+        refused.set(result.err().map(|error| (scope, error)));
+    });
+    super::observe_error(move || {
+        model.with(|m| {
+            refused
+                .get()
+                .filter(|(scope, _)| m.git().scope.as_ref() == Some(scope))
+                .map(|(_, error)| error)
+                .or_else(|| m.git().error.clone())
+        })
+    });
+    let refresh = submit.clone();
+    let history = submit.clone();
+    let files = submit;
+    let disabled = computed(move || {
+        blocked.get() || model.with(|m| m.git().loading || m.git().scope.is_none())
+    });
+    view()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .style_when(move || !visible.get(), |s| s.hidden())
+        // C60: no separate "Git" title row; a quiet toolbar with the refresh.
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .min_h(px(dimension::CONTROL_HEIGHT))
+                .px(px(space::SM))
+                .child(
+                    text(move || tr(copy, MessageId::ShellReadOnly))
+                        .modern_secondary()
+                        .flex_1(),
+                )
+                .child(
+                    style::icon_action("refresh-cw")
+                        .accessibility_label(move || Some(tr(copy, MessageId::GitRefresh).into()))
+                        .disabled(move || disabled.get())
+                        .on_press(move || {
+                            if disabled.get_untracked() {
+                                return;
+                            }
+                            let view = model.with_untracked(|m| m.git().clone());
+                            if let Some(scope) = view.scope {
+                                refresh(GitIntent {
+                                    scope,
+                                    generation: view.generation,
+                                    action: GitAction::Observe,
+                                });
+                            }
+                        }),
+                ),
+        )
+        .child(
+            octarium_ui_theme::style::quiet_scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(
+                    view()
+                        .p(px(space::SM))
+                        .gap(px(space::SM))
+                        .child(presentation::status(model, copy))
+                        .child(
+                            text(move || tr(copy, MessageId::GitLog))
+                                .modern_type(style::typography::HEADING),
+                        )
+                        .child(text(move || tr(copy, MessageId::GitLogLimit)).modern_secondary())
+                        .child(
+                            text(move || {
+                                model.with(|m| {
+                                    if m.git()
+                                        .snapshot
+                                        .as_ref()
+                                        .is_some_and(|s| s.value.log.is_empty())
+                                    {
+                                        tr(copy, MessageId::GitEmptyLog)
+                                    } else {
+                                        String::new()
+                                    }
+                                })
+                            })
+                            .modern_secondary(),
+                        )
+                        .child(each(
+                            move || {
+                                model.with(|m| {
+                                    m.git()
+                                        .scope
+                                        .as_ref()
+                                        .zip(m.git().snapshot.as_ref())
+                                        .map(|(scope, snapshot)| {
+                                            snapshot
+                                                .value
+                                                .log
+                                                .iter()
+                                                .take(100)
+                                                .map(|commit| {
+                                                    (
+                                                        scope.clone(),
+                                                        m.git().generation,
+                                                        GitCommitTarget {
+                                                            service: snapshot.service.clone(),
+                                                            workspace: snapshot.workspace.clone(),
+                                                            repository: snapshot.repository.clone(),
+                                                            commit: commit.clone(),
+                                                        },
+                                                    )
+                                                })
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .unwrap_or_default()
+                                })
+                            },
+                            |row| HistoryIdentity(row.0.clone(), row.2.clone()),
+                            move |commit, _| {
+                                let history = history.clone();
+                                let row = commit.get_untracked();
+                                let identity = Rc::new(HistoryIdentity(row.0, row.2));
+                                let enabled_identity = identity.clone();
+                                read_button()
+                                    .accessibility_label(move || {
+                                        let c = commit.get().2.commit;
+                                        Some(
+                                            format!(
+                                                "{} {} · {}",
+                                                tr(copy, MessageId::GitViewCommit),
+                                                c.oid,
+                                                c.subject
+                                            )
+                                            .into(),
+                                        )
+                                    })
+                                    .disabled(move || {
+                                        disabled.get()
+                                            || !model.with(|m| {
+                                                history_available(m.git(), &enabled_identity)
+                                            })
+                                    })
+                                    .selected(move || {
+                                        model.with(|m| {
+                                            m.git()
+                                                .target
+                                                .as_ref()
+                                                .is_some_and(|t| *t == commit.get().2)
+                                        })
+                                    })
+                                    .on_press(move || {
+                                        let row = commit.get_untracked();
+                                        let current = model.with_untracked(|m| m.git().clone());
+                                        if disabled.get_untracked()
+                                            || row.0 != identity.0
+                                            || row.2 != identity.1
+                                            || row.1 != current.generation
+                                            || !history_available(&current, &identity)
+                                        {
+                                            return;
+                                        }
+                                        // Activation captures one immutable intent. A queued intent
+                                        // never rereads generation;
+                                        // native pre-callback press timing is not a token.
+                                        history(GitIntent {
+                                            scope: identity.0.clone(),
+                                            generation: current.generation,
+                                            action: GitAction::Changes(identity.1.clone()),
+                                        });
+                                    })
+                                    .child(text(move || {
+                                        let c = commit.get().2.commit;
+                                        format!(
+                                            "{} · {}",
+                                            c.oid.chars().take(8).collect::<String>(),
+                                            c.subject
+                                        )
+                                    }))
+                            },
+                        ))
+                        .child(
+                            text(move || {
+                                model.with(|m| {
+                                    m.git()
+                                        .changes
+                                        .as_ref()
+                                        .map_or_else(String::new, |changes| {
+                                            format!(
+                                                "{} · {}\n{}",
+                                                changes.commit.subject,
+                                                count(
+                                                    copy,
+                                                    MessageId::GitChanges,
+                                                    changes.files.len()
+                                                ),
+                                                tr(
+                                                    copy,
+                                                    if changes.base.is_none() {
+                                                        MessageId::GitRootDiff
+                                                    } else if changes.commit.parents.len() > 1 {
+                                                        MessageId::GitFirstParentDiff
+                                                    } else {
+                                                        MessageId::GitParentDiff
+                                                    }
+                                                )
+                                            )
+                                        })
+                                })
+                            })
+                            .modern_secondary(),
+                        )
+                        .child(
+                            text(move || {
+                                model.with(|m| {
+                                    if m.git()
+                                        .changes
+                                        .as_ref()
+                                        .is_some_and(|c| c.files.len() > 200)
+                                    {
+                                        tr(copy, MessageId::GitStatusLimit)
+                                    } else {
+                                        String::new()
+                                    }
+                                })
+                            })
+                            .modern_secondary(),
+                        )
+                        .child(
+                            text(move || {
+                                model.with(|m| {
+                                    if m.git().changes.as_ref().is_some_and(|c| c.files.is_empty())
+                                    {
+                                        tr(copy, MessageId::GitNoCommitChanges)
+                                    } else {
+                                        String::new()
+                                    }
+                                })
+                            })
+                            .modern_secondary(),
+                        )
+                        .child(each(
+                            move || {
+                                model.with(|m| {
+                                    m.git()
+                                        .scope
+                                        .as_ref()
+                                        .zip(m.git().target.as_ref())
+                                        .zip(m.git().changes.as_ref())
+                                        .map(|((scope, target), changes)| {
+                                            changes
+                                                .files
+                                                .iter()
+                                                .take(200)
+                                                .map(|file| {
+                                                    (
+                                                        scope.clone(),
+                                                        m.git().generation,
+                                                        target.clone(),
+                                                        file.clone(),
+                                                    )
+                                                })
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .unwrap_or_default()
+                                })
+                            },
+                            |row| {
+                                FileIdentity(
+                                    HistoryIdentity(row.0.clone(), row.2.clone()),
+                                    row.3.clone(),
+                                )
+                            },
+                            move |file, _| {
+                                let files = files.clone();
+                                let row = file.get_untracked();
+                                let identity =
+                                    Rc::new(FileIdentity(HistoryIdentity(row.0, row.2), row.3));
+                                let enabled_identity = identity.clone();
+                                read_button()
+                                    .accessibility_label(move || {
+                                        Some(
+                                            format!(
+                                                "{} · {}",
+                                                tr(copy, MessageId::GitSelectCommitFile),
+                                                String::from_utf8_lossy(
+                                                    file.get().3.path.as_bytes()
+                                                )
+                                            )
+                                            .into(),
+                                        )
+                                    })
+                                    .disabled(move || {
+                                        disabled.get()
+                                            || !model.with(|m| {
+                                                file_available(m.git(), &enabled_identity)
+                                            })
+                                    })
+                                    .on_press(move || {
+                                        let row = file.get_untracked();
+                                        let current = model.with_untracked(|m| m.git().clone());
+                                        if disabled.get_untracked()
+                                            || row.0 != identity.0.0
+                                            || row.2 != identity.0.1
+                                            || row.3 != identity.1
+                                            || row.1 != current.generation
+                                            || !file_available(&current, &identity)
+                                        {
+                                            return;
+                                        }
+                                        files(GitIntent {
+                                            scope: identity.0.0.clone(),
+                                            generation: current.generation,
+                                            action: GitAction::Diff(
+                                                identity.0.1.clone(),
+                                                identity.1.clone(),
+                                            ),
+                                        });
+                                    })
+                                    .child(text(move || {
+                                        let f = file.get().3;
+                                        format!(
+                                            "{} · {}  {}",
+                                            status::symbol(f.change),
+                                            tr(copy, status::change_label(f.change)),
+                                            String::from_utf8_lossy(f.path.as_bytes())
+                                        )
+                                    }))
+                            },
+                        ))
+                        .child(
+                            text(move || {
+                                model.with(|m| {
+                                    m.git().diff.as_ref().map_or_else(String::new, |diff| {
+                                        presentation::diff_text(&diff.content, copy)
+                                    })
+                                })
+                            })
+                            .modern_type(style::typography::CODE)
+                            .font_family("monospace"),
+                        ),
+                ),
+        )
+}
+
+fn read_button() -> nsh_base::ButtonElement {
+    nsh_base::button()
+        .w_full()
+        .min_w(px(0.0))
+        .min_h(px(dimension::CONTROL_HEIGHT))
+        .px(px(space::SM))
+        .modern_type(style::typography::UI)
+        .text_color(style::color(style::ColorRole::Text))
+        .hover(|s| s.bg(style::color(style::ColorRole::Hover)))
+        .active(|s| s.bg(style::color(style::ColorRole::Raised)))
+        .focus(|s| {
+            s.border(px(dimension::BORDER))
+                .border_color(style::color(style::ColorRole::Focus))
+        })
+        .disabled_style(|s| s.text_color(style::color(style::ColorRole::Quiet)))
+        .selected_style(|s| s.bg(style::color(style::ColorRole::Raised)))
+}

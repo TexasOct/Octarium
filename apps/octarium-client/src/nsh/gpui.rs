@@ -15,7 +15,7 @@ mod presentation_tests;
 #[nsh_core::prelude::component]
 fn PresentedApp() -> impl nsh_core::prelude::IntoElement {
     presentation::install();
-    crate::nsh::ui::app::app()
+    crate::nsh::app::app()
 }
 
 fn components() -> Components {

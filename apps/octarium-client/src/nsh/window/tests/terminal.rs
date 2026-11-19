@@ -46,16 +46,25 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _entered = runtime.enter();
     let connection = Connection::start_isolated(socket, directory.path().join("client")).unwrap();
-    let wait = |check: &dyn Fn() -> bool| {
+    let wait = |stage: &str,
+                target: Option<&crate::runtime::TerminalBinding>,
+                check: &dyn Fn() -> bool| {
         let deadline = Instant::now() + Duration::from_secs(30);
         while !check() {
-            assert!(Instant::now() < deadline, "terminal navigation stalled");
+            assert!(
+                Instant::now() < deadline,
+                "terminal navigation stalled at {stage}; target={}; current={}",
+                terminal_diagnostic(target),
+                terminal_diagnostic(connection.terminal().as_ref()),
+            );
             thread::sleep(Duration::from_millis(10));
         }
     };
-    wait(&|| connection.take().is_some_and(|model| model.connected));
+    wait("connected", None, &|| {
+        connection.take().is_some_and(|model| model.connected)
+    });
     connection.select(a.clone()).unwrap();
-    wait(&|| {
+    wait("initial workspace a", None, &|| {
         connection
             .terminal()
             .is_some_and(|binding| binding.scope.workspace() == &a)
@@ -69,7 +78,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
             original.opener.clone(),
         )
         .unwrap();
-    wait(&|| {
+    wait("original running", Some(&original), &|| {
         original
             .controller
             .latest()
@@ -79,7 +88,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     // Cross both former daemon caps (16/workspace and 64/global). Each
     // explicit creation owns a distinct logical terminal, controller and PTY.
     let mut extra = Vec::new();
-    for _ in 0..65 {
+    for index in 0..65 {
         let binding = connection.create_terminal().unwrap();
         assert_ne!(binding.request, original.request);
         assert_ne!(binding.scope.terminal(), original.scope.terminal());
@@ -91,7 +100,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
                 binding.opener.clone(),
             )
             .unwrap();
-        wait(&|| {
+        wait(&format!("extra {index} running"), Some(&binding), &|| {
             binding
                 .controller
                 .latest()
@@ -154,13 +163,13 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     other.controller.dispose();
     let survivor = extra.last().unwrap().clone();
     connection.select(b.clone()).unwrap();
-    wait(&|| {
+    wait("navigate b", Some(&original), &|| {
         connection
             .terminal()
             .is_some_and(|binding| binding.scope.workspace() == &b)
     });
     connection.select(a.clone()).unwrap();
-    wait(&|| {
+    wait("return a", Some(&original), &|| {
         connection
             .terminal()
             .is_some_and(|binding| binding.scope.workspace() == &a)
@@ -169,13 +178,30 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     assert_eq!(restored.request, original.request);
     assert_eq!(restored.scope, original.scope);
     assert_ne!(restored.authority_request, original.authority_request);
+    // Restoring a saved layout re-ensures every terminal identity after the return.
+    assert_eq!(
+        connection
+            .ensure_terminal(original.scope.terminal().clone())
+            .unwrap()
+            .request,
+        original.request
+    );
+    for binding in &extra {
+        assert_eq!(
+            connection
+                .ensure_terminal(binding.scope.terminal().clone())
+                .unwrap()
+                .request,
+            binding.request
+        );
+    }
     assert_eq!(restored.controller.generation(), generation);
     assert_eq!(
         restored.controller.latest().unwrap().state,
         TerminalState::Running
     );
     restored.controller.close(900, generation).unwrap();
-    wait(&|| {
+    wait("original closed", Some(&restored), &|| {
         restored
             .controller
             .latest()
@@ -186,12 +212,12 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
         TerminalState::Running
     );
     // A close retires only the exact terminal, never a sibling or its input.
-    for binding in extra {
+    for (index, binding) in extra.into_iter().enumerate() {
         binding
             .controller
             .close(901, binding.controller.generation())
             .unwrap();
-        wait(&|| {
+        wait(&format!("extra {index} closed"), Some(&binding), &|| {
             binding
                 .controller
                 .latest()
@@ -207,4 +233,31 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     assert_eq!(reopened.controller.generation(), 0);
     connection.stop();
     daemon.shutdown();
+}
+
+// Deliberately omit frame, title, process environment, agent and root path.
+// The synthetic daemon fixture's bounded controller error is the failing
+// operation's diagnostic, not terminal output or user input.
+fn terminal_diagnostic(binding: Option<&crate::runtime::TerminalBinding>) -> String {
+    let Some(binding) = binding else {
+        return "none".into();
+    };
+    let view = binding.controller.latest();
+    format!(
+        "request={}, authority={}, generation={}, retired={}, view={:?}",
+        binding.request,
+        binding.authority_request,
+        binding.controller.generation(),
+        binding.retired.load(std::sync::atomic::Ordering::Acquire),
+        view.as_ref().map(|view| (
+            view.generation,
+            view.sequence,
+            view.state,
+            view.exit,
+            view.can_start,
+            view.detail
+                .as_ref()
+                .map(|detail| detail.chars().take(512).collect::<String>()),
+        )),
+    )
 }

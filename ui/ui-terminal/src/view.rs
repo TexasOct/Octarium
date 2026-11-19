@@ -1,0 +1,158 @@
+//! Retained terminal body and shell projections over one observation.
+//! Mounting never launches a process; Connection supplies explicit custody.
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use nsh_core::prelude::*;
+
+use crate::{
+    controller::{TerminalController, TerminalScope},
+    pty::PtyOpener,
+};
+#[cfg(test)]
+mod agent;
+mod appkit;
+mod body;
+mod brand;
+mod links;
+mod mailbox;
+mod observation;
+mod page;
+mod paint;
+mod presentation;
+mod protocol;
+mod tab;
+pub use body::{
+    TerminalActions, TerminalCloseDecision, TerminalClosePhase, TerminalInputFailure,
+    TerminalInputRecovery, TerminalTabState, terminal_actions, terminal_agent, terminal_body,
+    terminal_input_recovery, terminal_tab_state,
+};
+pub use brand::agent_icon;
+pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
+pub use tab::{
+    TerminalTabLabel, agent_product_name, observe_terminal_tab_agent, terminal_tab_label,
+};
+/// Host-owned notification delivery for lifecycle and non-actionable failures.
+#[derive(Clone)]
+pub struct TerminalFeedback(pub Rc<dyn Fn(String, octarium_ui_theme::design::FeedbackLevel)>);
+
+const FILE_OPEN_EVENT: &str = "terminal-file-open";
+const COMPOSITION_EVENT: &str = "terminal-composition";
+pub const COMPONENT: &str = "octarium/terminal-grid";
+pub const FRAME_PROP: &str = "frame";
+pub const EVENT: &str = "terminal";
+pub fn register(components: &nsh_platform_macos::Components) {
+    appkit::register(components);
+}
+
+/// Build the retained grid for an alternate desktop host without changing the
+/// frame mailbox, input generations or PTY owner. The caller mounts its NSView.
+pub fn native_host(
+    emit: impl Fn(&str, serde_json::Value) + 'static,
+) -> Box<dyn nsh_platform_macos::NativeComponent> {
+    appkit::native_host(emit)
+}
+/// The already resolved font; this leaf never edits preferences.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TerminalFont {
+    pub family: Option<String>,
+    pub size: Option<f64>,
+}
+/// App-local focus bridge for this retained native grid, never window activation.
+#[derive(Clone)]
+pub struct TerminalFocus {
+    pub register: Rc<dyn Fn(ElementRef)>,
+    pub focused: Rc<dyn Fn()>,
+}
+/// Exact acquired workspace/controller custody, shared by all projections.
+#[derive(Clone)]
+pub struct TerminalLeaf {
+    controller: TerminalController,
+    scope: TerminalScope,
+    opener: PtyOpener,
+    font: Option<Rc<dyn Fn() -> TerminalFont>>,
+    observation: Rc<RefCell<Option<body::Observation>>>,
+    composing: Option<Signal<bool>>,
+    external_confirmation: bool,
+    external_input_recovery: bool,
+    visible: Option<Rc<dyn Fn() -> bool>>,
+    focus: Option<TerminalFocus>,
+    file_open: Option<octarium_ui_text::markdown::FileOpenSink>,
+}
+impl TerminalLeaf {
+    pub fn new(controller: TerminalController, scope: TerminalScope, opener: PtyOpener) -> Self {
+        Self {
+            controller,
+            scope,
+            opener,
+            font: None,
+            observation: Rc::new(RefCell::new(None)),
+            composing: None,
+            external_confirmation: false,
+            external_input_recovery: false,
+            visible: None,
+            focus: None,
+            file_open: None,
+        }
+    }
+    pub fn with_file_open(mut self, open: octarium_ui_text::markdown::FileOpenSink) -> Self {
+        self.file_open = Some(open);
+        self
+    }
+    pub fn with_focus(mut self, focus: TerminalFocus) -> Self {
+        self.focus = Some(focus);
+        self
+    }
+    /// Bind before projecting. Retired owners clear only their own pin; the
+    /// application aggregates distinct pins rather than sharing one write slot.
+    pub fn with_composing(mut self, composing: Signal<bool>) -> Self {
+        self.composing = Some(composing);
+        self
+    }
+    /// Present `TerminalActions`' guarded decision through the window's one
+    /// Dialog. The retained body still owns generation, IME and process custody.
+    pub fn with_external_confirmation(mut self) -> Self {
+        self.external_confirmation = true;
+        self
+    }
+    /// Present input failures through the window's toast host using
+    /// `terminal_input_recovery`, instead of a row inside the terminal.
+    pub fn with_external_input_recovery(mut self) -> Self {
+        self.external_input_recovery = true;
+        self
+    }
+    /// Bind the actual Dock visibility before projecting. Hidden observations
+    /// continue parsing and settling operations, but produce no display frames.
+    pub fn with_visibility(mut self, visible: impl Fn() -> bool + 'static) -> Self {
+        self.visible = Some(Rc::new(visible));
+        self
+    }
+    pub fn with_font(mut self, font: impl Fn() -> TerminalFont + 'static) -> Self {
+        self.font = Some(Rc::new(font));
+        self
+    }
+}
+#[cfg(test)]
+fn state_label(state: crate::controller::TerminalState, exit: Option<u32>) -> String {
+    use crate::controller::TerminalState;
+    match state {
+        TerminalState::Idle => "Not started".into(),
+        TerminalState::Launching => "Launching".into(),
+        TerminalState::Running => "Running".into(),
+        TerminalState::Exited => exit.map_or_else(
+            || "Exited".into(),
+            |code| format!("Exited with code {code}"),
+        ),
+        TerminalState::Closing => "Closing".into(),
+        TerminalState::CloseFailed => "Close not confirmed".into(),
+        TerminalState::Closed => "Closed".into(),
+        TerminalState::Failed => "Failed".into(),
+    }
+}
+fn next_request(requests: &Cell<u64>) -> u64 {
+    let next = requests.get().wrapping_add(1).max(1);
+    requests.set(next);
+    next
+}

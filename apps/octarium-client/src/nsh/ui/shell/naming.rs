@@ -1,0 +1,188 @@
+//! Window placement for the shared naming dialog.
+use std::rc::Rc;
+
+use nsh_core::prelude::*;
+use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_surface::naming::{NamingForm, naming_dialog};
+use octarium_ui_theme::style::ColorRole;
+
+use crate::nsh::window::{ViewState, rename::Phase};
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) fn naming(
+    state: ViewState,
+    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    let current = state.naming;
+    let files = state.file_naming;
+    let create_state = state.clone();
+    // Presentation identity, not just visibility, owns callbacks. A batched
+    // hide/resume must replace the old native subtree without losing custody.
+    view()
+        .child(each(
+            move || {
+                current.with(|n| {
+                    n.as_ref()
+                        .filter(|n| n.visible.get())
+                        .map(|n| n.token.clone())
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                })
+            },
+            Rc::as_ptr,
+            move |_, _| {
+                let Some(naming) = current.get_untracked() else {
+                    return view().into_element();
+                };
+                let value = naming.value;
+                let composing = naming.composing;
+                let phase = naming.phase;
+                let model = state.model;
+                let target = naming.capture.clone();
+                let current_target = target.clone();
+                let available = computed(move || model.with(|m| current_target.current(m)));
+                let validation =
+                    computed(move || model.with(|m| target.validate(m, value.get().trim())));
+                let valid = computed(move || validation.get().is_ok());
+                let busy = computed(move || {
+                    matches!(
+                        phase.get(),
+                        Some(Phase::Pending | Phase::Unknown(_) | Phase::Completed)
+                    )
+                });
+                let guarded = state.clone();
+                let token = naming.token.clone();
+                let enter = state.clone();
+                let cancel = state.clone();
+                let check = state.clone();
+                let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+                naming_dialog(NamingForm {
+                    value,
+                    composing,
+                    title: Rc::new(move || tr(MessageId::NavigatorRename)),
+                    confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
+                    dismiss_label: Rc::new(move || {
+                        tr(if busy.get() {
+                            MessageId::NoticeDismiss
+                        } else {
+                            MessageId::NavigatorCancel
+                        })
+                    }),
+                    check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
+                    editable: computed(move || !busy.get() && available.get()),
+                    confirmable: computed(move || {
+                        !composing.get() && !busy.get() && valid.get() && available.get()
+                    }),
+                    cancellable: computed(move || !composing.get()),
+                    check_visible: computed(move || matches!(phase.get(), Some(Phase::Unknown(_)))),
+                    check_enabled: computed(move || !composing.get()),
+                    current: Rc::new(move || guarded.name_is_current(&token)),
+                    changed: Rc::new(move |text| {
+                        value.set(text);
+                        if matches!(phase.get_untracked(), Some(Phase::Failed(_))) {
+                            phase.set(None);
+                        }
+                    }),
+                    confirm: Rc::new(move || enter.confirm_name()),
+                    dismiss: Rc::new(move || cancel.cancel_name()),
+                    check: Rc::new(move || check.check_name()),
+                    status: Rc::new(move || {
+                        let text = match phase.get() {
+                            Some(Phase::Pending) => tr(MessageId::NavigatorRenamePending),
+                            Some(Phase::Unknown(reason)) => copy.with(|i| {
+                                i.borrow_mut().tr(
+                                    MessageId::NavigatorRenameUnknown,
+                                    &[("reason", UiValue::Text(reason))],
+                                )
+                            }),
+                            Some(Phase::Failed(reason)) => copy.with(|i| {
+                                i.borrow_mut().tr(
+                                    MessageId::NavigatorRenameFailed,
+                                    &[("reason", UiValue::Text(reason))],
+                                )
+                            }),
+                            _ if validation.get()
+                                == Err(crate::nsh::window::rename::NameError::Duplicate) =>
+                            {
+                                tr(MessageId::NavigatorRenameDuplicate)
+                            }
+                            _ if !valid.get() => tr(MessageId::NavigatorRenameInvalid),
+                            _ => String::new(),
+                        };
+                        let role = match phase.get() {
+                            Some(Phase::Unknown(_)) => ColorRole::Warning,
+                            Some(Phase::Failed(_)) => ColorRole::Danger,
+                            _ if !valid.get() => ColorRole::Danger,
+                            _ => ColorRole::Muted,
+                        };
+                        (text, role)
+                    }),
+                })
+                .into_element()
+            },
+        ))
+        .child(each(
+            move || {
+                files.with(|f| {
+                    f.as_ref()
+                        .filter(|f| f.visible.get())
+                        .map(|f| f.token.clone())
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                })
+            },
+            Rc::as_ptr,
+            move |_, _| {
+                let Some(file) = files.get_untracked() else {
+                    return view().into_element();
+                };
+                file_form(create_state.clone(), file, copy).into_element()
+            },
+        ))
+}
+
+fn file_form(
+    state: ViewState,
+    file: crate::nsh::window::files::create::Naming,
+    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    let composing = file.composing;
+    let ready = file.ready();
+    let value = file.value;
+    let guarded = state.clone();
+    let token = file.token.clone();
+    let confirm = state.clone();
+    let dismiss = state.clone();
+    let check = state.clone();
+    let check_visible = file.check_visible();
+    let check_enabled = file.check_enabled();
+    let status = file.clone();
+    let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    naming_dialog(NamingForm {
+        value,
+        composing,
+        title: Rc::new(move || tr(MessageId::FileNewFile)),
+        confirm_label: Rc::new(move || tr(MessageId::FileCreateConfirm)),
+        dismiss_label: Rc::new(move || tr(MessageId::NoticeDismiss)),
+        check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
+        editable: ready,
+        confirmable: computed(move || {
+            octarium_ui_files::view::new_file::can_confirm(
+                ready.get(),
+                composing.get(),
+                &value.get(),
+            )
+        }),
+        cancellable: computed(move || !composing.get()),
+        check_visible,
+        check_enabled,
+        current: Rc::new(move || guarded.file_name_is_current(&token)),
+        changed: Rc::new(move |text| value.set(text)),
+        confirm: Rc::new(move || confirm.confirm_file_name()),
+        dismiss: Rc::new(move || dismiss.dismiss_file_name()),
+        check: Rc::new(move || check.check_file_receipt()),
+        status: Rc::new(move || status.status(copy)),
+    })
+}

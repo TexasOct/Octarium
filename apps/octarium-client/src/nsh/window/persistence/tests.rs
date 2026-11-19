@@ -1,8 +1,9 @@
 mod restart;
 
 use nsh_core::element::reactive::{Runtime, create_root};
+use octarium_ui_surface::dock::tiling::Edge;
 
-use crate::nsh::{ui::dock::tree::Edge, window::persistence::*};
+use crate::nsh::window::persistence::*;
 
 pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
     let runtime = Runtime::default();
@@ -11,6 +12,42 @@ pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
     let (state, a, b) = crate::nsh::window::drag::tests::populate(state);
     test(state, a, b);
     owner.dispose();
+}
+
+#[test]
+fn provisioned_navigation_waits_for_its_layout_restore_and_focus() {
+    run(|state, a, _| {
+        const REQUEST: u64 = 42;
+        *state.layout_checkpoint.borrow_mut() = Some(Rc::new(|| {}));
+        state.active().session_surface.set(true);
+        let before = state.active_selection_revision();
+        assert_eq!(state.provisioned_dock_ready(REQUEST, before), None);
+
+        state
+            .restore_dock(&a.workspace, &topology::snapshot(&Tiling::default()))
+            .unwrap();
+        let after = state.active_selection_revision();
+        assert!(before != after);
+        let mut ready = crate::nsh::window::workspace::LayoutReady {
+            request: REQUEST,
+            before,
+            after,
+            focus_pending: true,
+        };
+        state.layout_ready.set(Some(ready));
+        assert_eq!(state.provisioned_dock_ready(REQUEST, before), None);
+        ready.focus_pending = false;
+        state.layout_ready.set(Some(ready));
+        assert_eq!(state.provisioned_dock_ready(REQUEST, before), Some(true));
+        assert_eq!(
+            state.provisioned_dock_ready(REQUEST + 1, before),
+            Some(false)
+        );
+
+        let selection = state.active().selection_revision;
+        selection.update(|revision| *revision += 1);
+        assert_eq!(state.provisioned_dock_ready(REQUEST, before), Some(false));
+    });
 }
 
 #[test]
@@ -24,7 +61,7 @@ fn desktop_round_trip_keeps_split_order_selected_and_active_leaf() {
         let saved = state.dock_snapshot(&workspace);
         assert_eq!(saved.active_leaf, target.0 as u32);
         state
-            .restore_dock(&workspace, &Tiling::default().snapshot())
+            .restore_dock(&workspace, &topology::snapshot(&Tiling::default()))
             .unwrap();
         state.restore_dock(&workspace, &saved).unwrap();
         assert_eq!(state.dock_snapshot(&workspace), saved);
@@ -43,7 +80,7 @@ fn desktop_round_trip_keeps_split_order_selected_and_active_leaf() {
 fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     use std::time::{Duration, Instant};
 
-    use crate::nsh::runtime::Connection;
+    use crate::runtime::Connection;
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py");
     let dir = tempfile::tempdir().unwrap();
@@ -92,7 +129,7 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if let Some(model) = state.connection.as_ref().unwrap().take() {
-                state.model.set(model);
+                state.model.set(model.into());
             }
             if ready() {
                 break;
@@ -124,7 +161,7 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     let right = state.drop_tab_at(&capture, LeafId(0), Edge::Right).unwrap();
     let saved = state.dock_snapshot(&workspace);
     state
-        .restore_dock(&workspace, &Tiling::default().snapshot())
+        .restore_dock(&workspace, &topology::snapshot(&Tiling::default()))
         .unwrap();
     state.restore_dock(&workspace, &saved).unwrap();
     assert_eq!(state.dock_snapshot(&workspace), saved);
@@ -145,7 +182,7 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
         b.scope
     );
     // A duplicate logical ID is rejected before any new runtime owner exists.
-    let mut duplicate = Tiling::default().snapshot();
+    let mut duplicate = topology::snapshot(&Tiling::default());
     let LayoutNode::Leaf { tabs, .. } = &mut duplicate.root else {
         unreachable!()
     };

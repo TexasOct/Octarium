@@ -5194,6 +5194,7 @@ dependencies = [
  "octarium-ui-sessions",
  "octarium-ui-settings",
  "octarium-ui-subagents",
+ "octarium-ui-surface",
  "octarium-ui-syntax",
  "octarium-ui-terminal",
  "octarium-ui-text",
@@ -5508,6 +5509,7 @@ dependencies = [
  "octarium-i18n",
  "octarium-store",
  "octarium-sync",
+ "octarium-ui-surface",
  "octarium-ui-syntax",
  "octarium-ui-text",
  "octarium-ui-theme",
@@ -5573,6 +5575,8 @@ dependencies = [
  "octarium-domain",
  "octarium-i18n",
  "octarium-store",
+ "octarium-ui-surface",
+ "octarium-ui-syntax",
  "octarium-ui-theme",
  "tempfile",
 ]
@@ -5588,8 +5592,19 @@ dependencies = [
  "octarium-i18n",
  "octarium-pi",
  "octarium-ui-message",
+ "octarium-ui-surface",
  "octarium-ui-theme",
  "serde_json",
+]
+
+[[package]]
+name = "octarium-ui-surface"
+version = "0.1.0"
+dependencies = [
+ "nsh-base",
+ "nsh-core",
+ "octarium-i18n",
+ "octarium-ui-theme",
 ]
 
 [[package]]
@@ -5612,6 +5627,7 @@ dependencies = [
  "objc2 0.6.5",
  "octarium-api",
  "octarium-domain",
+ "octarium-i18n",
  "octarium-logging",
  "octarium-sync",
  "octarium-ui-text",

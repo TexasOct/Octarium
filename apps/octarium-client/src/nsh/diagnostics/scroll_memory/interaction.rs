@@ -152,6 +152,8 @@ fn InteractionRoot() -> impl IntoElement {
     let reference = element_ref();
     let handled = observations.clone();
     let layout = observations;
+    let reading = ReadingState::new(element_ref());
+    reading.set_follow(captured.clone(), false);
     view()
         .flex_col()
         .w_full()
@@ -188,16 +190,14 @@ fn InteractionRoot() -> impl IntoElement {
             TranscriptContext {
                 source,
                 rows,
-                disclosures: signal(HashMap::new()),
-                intents: signal(HashMap::from([(captured, false)])),
-                at_latest: signal(true),
-                transcript_ref: element_ref(),
-                list_ref: element_ref(),
+                reading,
                 paging: None,
                 message_navigation: None,
                 inset: computed(|| style::space::LG),
                 copy: copy.read_only(),
+                probe: None,
             },
+            history_feedback,
         ))
 }
 

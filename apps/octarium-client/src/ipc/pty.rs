@@ -120,11 +120,19 @@ impl PtyOpener {
         terminal: &octarium_domain::workspace::WorkspaceTerminalId,
         agent: Option<WirePtyAgentKind>,
     ) -> Result<RemotePty, BackendError> {
+        let mapping = self.lookup_mapping(terminal, agent)?;
+        self.attach_mapping(mapping)
+    }
+
+    fn lookup_mapping(
+        &self,
+        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
+        agent: Option<WirePtyAgentKind>,
+    ) -> Result<WirePtyMapping, BackendError> {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        let mapping: WirePtyMapping = self
-            .client
+        self.client
             .call(
                 OPERATION_PTY_LOOKUP,
                 serde_json::to_value(WirePtyLookup {
@@ -135,7 +143,10 @@ impl PtyOpener {
                 })
                 .map_err(encode)?,
             )
-            .map_err(remote_failed)?;
+            .map_err(remote_failed)
+    }
+
+    fn attach_mapping(&self, mapping: WirePtyMapping) -> Result<RemotePty, BackendError> {
         RemotePty::from_mapping(
             self.client.clone(),
             self.workspace.clone(),

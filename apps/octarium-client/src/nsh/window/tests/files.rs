@@ -16,14 +16,12 @@ use octarium_ui_files::{
     browser::FilesScope,
     editor::{Editor, EditorAction, EditorIntent, source::SourceFiles},
 };
+use octarium_ui_surface::dock::tiling::Axis;
 
-use crate::nsh::{
-    ui::dock::{
-        closing::ClosePhase,
-        pane::{Pane, PaneItem},
-        tree::Axis,
-    },
-    window::*,
+use crate::nsh::window::{
+    closing::queue::ClosePhase,
+    pane::{item::PaneItem, projection::Pane},
+    *,
 };
 
 #[derive(Default)]
@@ -296,7 +294,7 @@ fn alias_completion_cannot_capture_or_activate_a_later_locked_owner() {
             s.closes.update(|q| q.requests[0].phase = phase.clone());
             let before = s.placements.get();
             let capture = s.closes.get().requests[0].capture.clone();
-            assert_eq!(s.topology.get().active, other.leaf_id());
+            assert_eq!(s.topology.get().active(), other.leaf_id());
             release(&source);
             settle(&s);
             barrier(&e, &scope, &source);
@@ -312,8 +310,8 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
         let (origin, editor, scope, source) = fixture();
         origin.model.update(|m| {
             m.request = scope.request;
-            m.status = crate::nsh::model::Status::Observing;
-            m.workspaces.push(crate::nsh::model::WorkspaceRow {
+            m.status = crate::nsh::window::model::Status::Observing;
+            m.workspaces.push(crate::runtime::snapshot::WorkspaceRow {
                 key: scope.workspace.clone(),
                 title: "Workspace".into(),
                 project: "Project".into(),
@@ -321,6 +319,7 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
                     std::path::Path::new("/daemon/project"),
                 )
                 .unwrap(),
+                naming: None,
             });
         });
         let other = origin.for_leaf(origin.split_leaf(Axis::Horizontal).unwrap().0);
@@ -329,11 +328,11 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
             octarium_ui_text::markdown::parse_file_link("file:///daemon/other/my%20file.rs")
                 .unwrap();
         let external = WorkspaceFileId::from_absolute_path(&target.path).unwrap();
-        assert_eq!(origin.topology.get().active, other.leaf_id());
+        assert_eq!(origin.topology.get().active(), other.leaf_id());
         assert!(origin.open_file_link(&scope.workspace, &target, None));
         settle(&origin);
         assert_eq!(editor.view().active, Some(external.clone()));
-        assert_eq!(origin.topology.get().active, origin.leaf_id());
+        assert_eq!(origin.topology.get().active(), origin.leaf_id());
         assert_eq!(
             Pane::new(&origin).selected().get(),
             Some(PaneItem::File(external.clone()))
@@ -341,7 +340,7 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
 
         assert!(other.open_file_link(&scope.workspace, &target, None));
         settle(&origin);
-        assert_eq!(origin.topology.get().active, origin.leaf_id());
+        assert_eq!(origin.topology.get().active(), origin.leaf_id());
         assert_eq!(editor.view().documents.len(), 1);
         assert_eq!(source.resolved.load(Ordering::SeqCst), 2);
 
@@ -352,7 +351,7 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
         let file = WorkspaceFileId::from_absolute_path("/daemon/project/src/main.rs").unwrap();
         let view = editor.view();
         assert_eq!(view.active, Some(file.clone()));
-        assert_eq!(origin.topology.get().active, other.leaf_id());
+        assert_eq!(origin.topology.get().active(), other.leaf_id());
         let jump = origin.file_line_jump.get().unwrap();
         let document = view.documents.iter().find(|d| d.file == file).unwrap();
         assert_eq!(jump.line, 49);
@@ -382,7 +381,7 @@ fn canonical_alias_focuses_existing_owner_without_duplicate_or_theft() {
         settle(&s);
         assert_eq!(e.view().active, Some(file("y")));
         assert_eq!(e.view().documents.len(), 2);
-        assert_eq!(s.topology.get().active, owner);
+        assert_eq!(s.topology.get().active(), owner);
         s.placements.with_untracked(|p| {
             assert!(p.resources.iter().all(|(_, leaf)| *leaf == owner));
             assert_eq!(

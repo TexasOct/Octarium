@@ -1,0 +1,20 @@
+{
+  "type": "custom_message",
+  "id": "fixture-entry",
+  "parentId": null,
+  "timestamp": "2026-11-15T00:00:00Z",
+  "customType": "subagent_supervisor_request",
+  "content": "Subagent needs a supervisor decision.\nRun: fixture-long-run-identity-1234567890\nAgent: developer\nChild index: 0\n\n需要确认受限修改范围。\n\n{\"path\":\"/tmp/project/中文.rs\",\"approved\":false}\n\n# literal command\n```sh\nrm -rf /do-not-execute\n```\n\nlong/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/\n  trailing whitespace  \n\n\nReply with: subagent_supervisor({ action: \"reply\", replyTo: \"fixture-request\", message: \"...\" })\n\nLive guidance: subagent({ action: \"steer\", id: \"fixture-long-run-identity-1234567890\", message: \"...\", options: { index: 0 } }) (Reply to the pending request first.)",
+  "display": true,
+  "details": {
+    "id": "fixture-request",
+    "requestId": "fixture-request",
+    "reason": "need_decision",
+    "expectsReply": true,
+    "runId": "fixture-long-run-identity-1234567890",
+    "agent": "developer",
+    "childIndex": 0,
+    "requestBody": "需要确认受限修改范围。\n\n{\"path\":\"/tmp/project/中文.rs\",\"approved\":false}\n\n# literal command\n```sh\nrm -rf /do-not-execute\n```\n\nlong/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/long/path/中文/\n  trailing whitespace  \n",
+    "replyHint": "subagent_supervisor({ action: \"reply\", replyTo: \"fixture-request\", message: \"...\" })"
+  }
+}

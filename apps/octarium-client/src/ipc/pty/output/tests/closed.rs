@@ -92,9 +92,7 @@ fn ready_failures_cancel_independent_noncloneable_output_handles() {
         let (client, _) =
             RemoteClient::connect_with_output(transport, &hello, Some(connector)).unwrap();
         let service = client.acquire_workspace(&target.workspace).unwrap();
-        let scope = client
-            .output_scopes
-            .scope(&target.workspace.to_api().unwrap());
+        let scope = client.workspace_output_scope(&target.workspace.to_api().unwrap());
         let result = OutputStream::open(
             &client,
             &scope,
@@ -130,9 +128,7 @@ fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
     let (client, _) =
         RemoteClient::connect_with_output(transport, &hello, Some(connector)).unwrap();
     let service = client.acquire_workspace(&target.workspace).unwrap();
-    let scope = client
-        .output_scopes
-        .scope(&target.workspace.to_api().unwrap());
+    let scope = client.workspace_output_scope(&target.workspace.to_api().unwrap());
     let stream = target.terminal;
     let peer = thread::spawn(move || {
         let mut peer = UnixTransport::from_stream(sender);

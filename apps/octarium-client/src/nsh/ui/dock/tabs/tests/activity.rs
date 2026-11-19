@@ -5,7 +5,7 @@ use octarium_domain::RuntimeState;
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
 
 use super::*;
-use crate::nsh::{tab_activity::NativeTab, ui::shell::menu::tests::MenuHarness};
+use crate::{nsh::ui::shell::menu::tests::MenuHarness, runtime::snapshot::NativeTab};
 
 thread_local! {
     static INDICATORS: RefCell<std::collections::HashMap<String, Indicator>> = RefCell::new(Default::default());
@@ -35,13 +35,13 @@ fn row(name: &str) -> SessionRow {
 }
 #[component]
 fn ActivityFixture() -> impl IntoElement {
-    use crate::nsh::ui::dock::tree::Axis;
+    use octarium_ui_surface::dock::tiling::Axis;
     let state = ViewState::fixture_unavailable();
     state.observe_tab_foreground();
     state.model.update(|model| {
         model.selected = Some(key("a").workspace);
         model.connected = true;
-        model.status = crate::nsh::model::Status::Observing;
+        model.status = crate::nsh::window::model::Status::Observing;
         model.service = Some(ServiceId {
             backend: key("a").workspace.backend,
             epoch: 1,
@@ -51,6 +51,7 @@ fn ActivityFixture() -> impl IntoElement {
             model.session_tabs.insert(
                 key(name),
                 NativeTab {
+                    settings_agent: None,
                     agent: Some(octarium_api::terminal_agents::TerminalAgentKind::Pi),
                     completion: None,
                     unread: false,
@@ -68,16 +69,14 @@ fn ActivityFixture() -> impl IntoElement {
     other.selected.set(Some(key("b")));
     other.session_surface.set(true);
     left.activate();
-    let activity = state.tab_activity;
+    let activity = state.clone();
     effect(move || {
         let values = ["a", "b"]
             .into_iter()
             .map(|name| {
                 (
                     name.to_owned(),
-                    activity.with(|ledger| {
-                        ledger.indicator(&(key(name).workspace, PaneItem::Session(key(name))))
-                    }),
+                    activity.tab_indicator(&key(name).workspace, &PaneItem::Session(key(name))),
                 )
             })
             .collect();
@@ -290,23 +289,35 @@ fn background_completion_is_unread_until_the_window_regains_focus() {
 fn MarksFixture() -> impl IntoElement {
     let make = |terminal: bool, indicator: Indicator| {
         let key = key("marks");
+        let agent = Some(octarium_api::terminal_agents::TerminalAgentKind::Pi);
         let row = signal(TabRow {
             item: if terminal {
                 PaneItem::Terminal(7)
             } else {
                 PaneItem::Session(key.clone())
             },
-            identity: None,
             scope: MenuScope {
                 workspace: Some(key.workspace),
                 request: 1,
                 service: None,
             },
-            title: String::new(),
-            status: String::new(),
-            agent: Some(octarium_api::terminal_agents::TerminalAgentKind::Pi),
+            presentation: resource::Presentation {
+                title: String::new(),
+                close_title: String::new(),
+                accessibility: String::new(),
+                mark: if terminal {
+                    resource::Mark::Terminal(agent)
+                } else {
+                    resource::Mark::Session(agent)
+                },
+                dirty: false,
+            },
+            menu: if terminal {
+                resource::Menu::Terminal(7)
+            } else {
+                resource::Menu::Session(None)
+            },
             indicator,
-            dirty: false,
         });
         marks::leading(row.read_only())
     };

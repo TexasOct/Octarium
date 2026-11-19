@@ -55,9 +55,9 @@ fn exercise_failure(close_link: bool, oversized: bool) {
                         revision: 1,
                         registry: WireRegistrySnapshot {
                             version: None,
-                            workspace_naming: Default::default(),
                             projects: vec![],
                             workspaces: vec![],
+                            workspace_naming: Default::default(),
                         },
                         terminal_agents: vec![],
                         queue_recoveries: vec![],

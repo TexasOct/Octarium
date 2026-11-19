@@ -10,6 +10,7 @@ mod dial;
 mod files;
 #[cfg(test)]
 pub(crate) mod fixtures;
+mod framed_connection;
 mod git;
 mod pty;
 mod remote;
@@ -17,13 +18,20 @@ mod workspace;
 
 pub use backend::{HistoryDemand, HistoryLoad, HistoryStatus, RemoteBackend, RemoteWorkspace};
 pub use connect::{BusinessConnection, BusinessConnector};
-pub use control::{ClientControl, PermissionLease};
+pub use control::{
+    ClientControl, PermissionLease, PreparedRegistryCommand, PreparedWorkspaceExecution,
+    PreparedWorkspaceReservation, RegistryCommandObservation, RegistryCommandOutcome,
+    WorkspaceExecutionOriginal, WorkspaceExecutionOutcome, WorkspaceNativeAcceptance,
+    WorkspaceProvisioningOutcome, WorkspaceReservation, WorkspaceReservationOriginal,
+};
 pub use dial::{
     LocalDaemon,
-    connection::{Connection, ConnectionError},
     connector::{default_socket_path, hello_for_socket, managed_profile_from_environment},
 };
-pub use files::RemoteFiles;
+pub use files::{
+    CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate, RemoteFiles,
+};
+pub use framed_connection::{Connection, ConnectionError};
 pub use git::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
 pub use pty::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
 pub use remote::{

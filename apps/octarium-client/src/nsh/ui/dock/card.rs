@@ -1,0 +1,97 @@
+//! Header and empty content for a single Dock pane.
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::*;
+use octarium_ui_theme::style;
+
+use crate::nsh::{
+    ui::{
+        conversation_view::conversation,
+        shell::layout::{CompactPage, Layout},
+    },
+    window::{ViewState, pane::projection::Pane},
+};
+
+/// Leaf-local headers and honest empty states; native bodies are flat siblings.
+pub(in crate::nsh::ui) fn pane_card(
+    state: ViewState,
+    layout: Layout,
+    pane: Pane,
+    ui_family: Memo<Option<String>>,
+    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    let focus = element_ref();
+    let activate = state.clone();
+    state.leaf_focus.update(|refs| {
+        refs.insert(state.leaf_id(), focus);
+    });
+    focus.on_focus_in(move || activate.activate());
+    let layout = layout.for_pane(&state, &pane);
+    let back_layout = layout.clone();
+    let back_state = state.clone();
+    let back_copy = copy;
+    view()
+        .focusable(true)
+        .element_ref(&focus)
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .h_full()
+        // The workspace frame paints one reading background across all split panes.
+        .overflow_hidden()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .flex_none()
+                .child(when(
+                    move || {
+                        back_layout.compact.get()
+                            && back_layout.compact_page.get() == CompactPage::Session
+                    },
+                    move || {
+                        let state = back_state.clone();
+                        let disabled = state.clone();
+                        let layout = back_layout.clone();
+                        style::icon_action("chevron-left")
+                            .accessibility_label(move || {
+                                Some(
+                                    back_copy
+                                        .with(|i18n| {
+                                            i18n.borrow_mut().tr(
+                                                octarium_i18n::message::MessageId::ShellBack,
+                                                &[],
+                                            )
+                                        })
+                                        .into(),
+                                )
+                            })
+                            .disabled(move || disabled.navigation_blocked())
+                            .on_press(move || layout.back(&state))
+                    },
+                ))
+                .child(view().flex_1().min_w(px(0.0)).child(super::tabs::tabs(
+                    state.clone(),
+                    layout.clone(),
+                    pane,
+                    copy,
+                ))),
+        )
+        .child({
+            let selected = state.clone();
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .style_when(move || selected.selected_host().is_some(), |s| s.hidden())
+                .child(conversation(
+                    state,
+                    layout,
+                    computed(|| false),
+                    None,
+                    ui_family,
+                    copy,
+                ))
+        })
+}

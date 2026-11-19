@@ -1,22 +1,35 @@
 //! One observer for the window, not one read receipt per mounted header.
-use super::*;
-use crate::nsh::{
-    tab_activity::{NativeTab, Observation},
-    ui::dock::pane::PaneItem,
-};
+use octarium_api::WorkspaceKey;
+
+use super::{pane::item::PaneItem, *};
+use crate::runtime::snapshot::NativeTab;
+
+mod ledger;
+pub(super) use ledger::Ledger;
+use ledger::Observation;
+pub(in crate::nsh) use ledger::{Indicator, Outcome};
 
 impl ViewState {
     pub(in crate::nsh) fn observe_tab_foreground(&self) {
         let foreground = self.tab_foreground;
+        let revision = self.tab_foreground_revision;
         effect(move || {
-            foreground.set(
-                nsh_core::element::lifecycle() == nsh_core::platform::Lifecycle::Active
-                    && nsh_core::element::desktop::window_state().is_some_and(|window| {
-                        window.focused && window.visible && !window.minimized
-                    }),
-            );
+            let active = nsh_core::element::lifecycle() == nsh_core::platform::Lifecycle::Active
+                && nsh_core::element::desktop::window_state()
+                    .is_some_and(|window| window.focused && window.visible && !window.minimized);
+            if foreground.get_untracked() != active {
+                batch(|| {
+                    revision.update(|value| *value += 1);
+                    foreground.set(active);
+                });
+            }
         });
     }
+    pub(crate) fn tab_indicator(&self, workspace: &WorkspaceKey, item: &PaneItem) -> Indicator {
+        self.tab_activity
+            .with(|ledger| ledger.indicator(&(workspace.clone(), item.clone())))
+    }
+
     pub(super) fn observe_tab_activity(&self) {
         let state = self.clone();
         let publications = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -38,7 +51,7 @@ impl ViewState {
             let available = state.model.with(|model| {
                 model.connected
                     && model.service.is_some()
-                    && matches!(model.status, crate::nsh::model::Status::Observing)
+                    && matches!(model.status, crate::nsh::window::model::Status::Observing)
             });
             let reading = workspace
                 .zip(item)

@@ -1,0 +1,105 @@
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, atomic::AtomicBool},
+};
+
+use nsh_core::prelude::*;
+use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
+use octarium_ui_settings::{preferences::Preferences, view::panel::SettingsPanel};
+use octarium_ui_syntax::service::SyntaxService;
+use octarium_ui_theme::style;
+
+mod fonts;
+mod syntax;
+
+use super::Locale;
+use crate::nsh::window::ViewState;
+
+pub(super) fn install(
+    state: &ViewState,
+    local_ready: Arc<AtomicBool>,
+) -> (SettingsPanel, Locale, Option<SyntaxService>) {
+    // Settings owns selection and scheduling; the client only says how the one
+    // preference store is reached.
+    let directory = crate::preferences::client_directory();
+    let local_directory = directory.clone();
+    let syntax_directory = directory.join("syntax-resources");
+    let preferences = Preferences::start_with_local(
+        move || crate::preferences::load_local_preferences(&local_directory),
+        crate::preferences::open_profile_preferences(crate::nsh::profile(), directory),
+    );
+    if let Ok(preferences) = &preferences {
+        crate::nsh::retain_preference_shutdown(preferences.shutdown_handle());
+        state.install_local_topology(preferences.local_state());
+    } else {
+        let tabs = state.clone();
+        set_interval(std::time::Duration::from_millis(100), move || {
+            tabs.reconcile_dock_tabs();
+        });
+    }
+    let settings = SettingsPanel::new(preferences);
+    style::install_preset(settings.theme_preset());
+    fonts::inject(settings.clone());
+    let preference = settings.locale_preference();
+    let locale_connection = state.connection.clone();
+    let i18n = signal_with(
+        Rc::new(RefCell::new(octarium_i18n::I18n::new(
+            SupportedLocale::default(),
+        ))),
+        SignalEquals::Never,
+    );
+    effect(move || {
+        let locale = match preference.get() {
+            Some(LocalePreference::Explicit(locale)) => locale,
+            Some(LocalePreference::System) => {
+                let languages =
+                    nsh_platform_macos::objc2_foundation::NSLocale::preferredLanguages();
+                let locale = languages
+                    .iter()
+                    .find_map(|language| SupportedLocale::from_candidate(&language.to_string()));
+                locale.unwrap_or_default()
+            }
+            None => SupportedLocale::default(),
+        };
+        i18n.update(|i18n| i18n.borrow_mut().set_locale(locale));
+        // Transcript rows retain projected strings, so the worker that owns
+        // them reprojects after this switch instead of waiting for a cursor.
+        if let Some(connection) = locale_connection.as_ref() {
+            connection.set_locale(locale);
+        }
+    });
+    let copy = i18n.read_only();
+    state.attach_copy(copy);
+    settings.set_copy(Rc::new(move |id, args| {
+        let args = args
+            .iter()
+            .map(|(key, value)| (*key, octarium_i18n::message::UiValue::Text(value.clone())))
+            .collect::<Vec<_>>();
+        copy.with(|i18n| i18n.borrow_mut().tr(id, &args))
+    }));
+    // One worker per client root, shared by Settings and the retained Files hosts.
+    let syntax = octarium_ui_syntax::service::SyntaxService::start(syntax_directory);
+    if let Err(error) = &syntax {
+        state
+            .model
+            .update(|model| model.error = Some(error.clone()));
+    }
+    settings.attach_syntax_service(syntax.clone(), Rc::new(syntax::pick_resource));
+    let syntax = syntax.ok();
+    let ready = settings.local_ready();
+    let activate = settings.clone();
+    effect(move || {
+        if ready.get() {
+            let activate = activate.clone();
+            let local_ready = local_ready.clone();
+            // Wait for the next answer commit, not just a timer/mailbox turn:
+            // local effects and queued theme tokens must reach the surface first.
+            nsh_core::element::after_answer(move || {
+                activate.activate_preferences();
+                local_ready.store(true, std::sync::atomic::Ordering::Release);
+            });
+        }
+    });
+    (settings, copy, syntax)
+}

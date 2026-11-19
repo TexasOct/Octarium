@@ -118,7 +118,11 @@ impl RemoteSubscription {
     /// Ask the daemon to stop the subscription and wait for its acknowledgement.
     pub fn unsubscribe(&mut self) -> Result<WireUnsubscribed, RemoteError> {
         self.stopped.store(true, Ordering::Release);
-        self.client.subscriptions.lock_or_recover().remove(&self.id);
+        self.client
+            .control_lane
+            .subscriptions
+            .lock_or_recover()
+            .remove(&self.id);
         self.client.unsubscribe(self.id)
     }
 }
@@ -128,7 +132,11 @@ impl Drop for RemoteSubscription {
         if self.stopped.swap(true, Ordering::AcqRel) {
             return;
         }
-        self.client.subscriptions.lock_or_recover().remove(&self.id);
+        self.client
+            .control_lane
+            .subscriptions
+            .lock_or_recover()
+            .remove(&self.id);
         // Best effort: the server also drops the subscription when the
         // connection closes, so a lost acknowledgement cannot leak it forever.
         let _ = self.client.send_without_wait(

@@ -1,0 +1,128 @@
+//! Runtime adapter for the workspace file browser, editors and Git reader.
+//! File creation and original receipt recovery share this feature owner.
+pub(crate) mod create;
+
+use super::*;
+
+impl Connection {
+    pub(crate) fn editor(&self, workspace: &WorkspaceKey) -> Option<Editor> {
+        self.editors.try_lock().ok()?.get(workspace).cloned()
+    }
+
+    /// A busy registry is unavailable, not an empty authoritative observation.
+    pub(crate) fn retained_editors(&self) -> Option<Vec<Editor>> {
+        Some(self.editors.try_lock().ok()?.values().cloned().collect())
+    }
+
+    pub(crate) fn git_intent(&self, intent: GitIntent) -> Result<(), String> {
+        if self.stop.load(Ordering::Acquire)
+            || self.request.load(Ordering::Acquire) != intent.scope.request
+        {
+            return Err("Git connection changed".into());
+        }
+        self.panes
+            .try_send(PaneIntent::Git(Box::new(intent)))
+            .map_err(|_| "Git command mailbox busy or unavailable".into())
+    }
+
+    pub(crate) fn files(&self, intent: FilesIntent) -> Result<(), String> {
+        if self.stop.load(Ordering::Acquire)
+            || self.request.load(Ordering::Acquire) != intent.scope.request
+        {
+            return Err("Files observation changed".into());
+        }
+        self.panes
+            .try_send(PaneIntent::Files(intent))
+            .map_err(|e| format!("Files command not admitted: {e}"))
+    }
+}
+
+impl Worker {
+    pub(super) fn withdraw_files(&mut self) {
+        self.file_creates.withdraw();
+        // Park the exact owner; navigation is not resource close or disposal.
+        if let Ok(mut slot) = self.terminal.lock()
+            && let Some(binding) = slot.take()
+        {
+            binding.controller.set_display_active(false);
+        }
+        self.git.withdraw();
+        self.model.git = Default::default();
+        if let Some(workspace) = &self.model.selected
+            && let Some(editor) = self
+                .editors
+                .lock()
+                .ok()
+                .and_then(|editors| editors.get(workspace).cloned())
+        {
+            editor.detach();
+        }
+        self.files = None;
+        self.files_admission_error = None;
+        self.model.files = Default::default();
+    }
+
+    pub(super) fn submit_git_intent(&mut self, intent: GitIntent) {
+        if self.request.load(Ordering::Acquire) == intent.scope.request {
+            self.git.submit(intent);
+            self.model.git = self.git.view.clone();
+        }
+    }
+
+    pub(super) fn submit_files_intent(&mut self, intent: FilesIntent) {
+        if self.model.files.scope.as_ref() != Some(&intent.scope)
+            || self.request.load(Ordering::Acquire) != intent.scope.request
+        {
+            return;
+        }
+        // Only a new interaction in this exact scope clears its refusal.
+        let scope = intent.scope.clone();
+        self.files_admission_error = None;
+        self.model.files.error = None;
+        let result = (|| {
+            let files = self
+                .files
+                .as_ref()
+                .ok_or_else(|| "Files observation unavailable".to_owned())?;
+            if let octarium_ui_files::browser::FilesAction::SetPreferences(change) = intent.action {
+                // Presentation changes have no filesystem authority. Still
+                // require the exact currently captured directory root.
+                if intent.key
+                    != octarium_ui_files::TreeProjectionKey::Node(
+                        octarium_ui_files::FilesTreePath::Root,
+                    )
+                    || self
+                        .model
+                        .files
+                        .tree
+                        .as_ref()
+                        .is_none_or(|root| root.key != intent.key)
+                {
+                    return Err("File-tree preferences require the current root".into());
+                }
+                let local = self
+                    .local_preferences
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone()
+                    .ok_or("File-tree preferences are unavailable")?;
+                let mut preferences = local
+                    .file_tree()
+                    .ok_or("File-tree preferences are not hydrated")?;
+                change.apply(&mut preferences);
+                // Refused persistence admission must not change the tree.
+                // Once admitted, publish the same absolute value through
+                // the actor's coalescing slot (never its bounded IO queue).
+                // This is still not a durability receipt.
+                local.save_file_tree(preferences)?;
+                files.set_preferences(&scope, preferences)
+            } else {
+                files.submit(intent)
+            }
+        })();
+        if let Err(error) = result {
+            self.model.files.error = Some(error.clone());
+            self.files_admission_error = Some((scope, error));
+        }
+    }
+}

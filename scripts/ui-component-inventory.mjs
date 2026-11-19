@@ -258,9 +258,10 @@ function collect(root) {
     }
     for (const child of body.namedChildren()) walk(child);
   }
-  for (const group of ['apps', 'crates']) {
+  for (const group of ['apps', 'ui']) {
+    if (!fs.existsSync(path.join(root, group))) continue;
     for (const entry of fs.readdirSync(path.join(root, group), { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name))) {
-      if (!entry.isDirectory() || (group === 'crates' && !entry.name.startsWith('ui-'))) continue;
+      if (!entry.isDirectory() || (group === 'ui' && !entry.name.startsWith('ui-'))) continue;
       const owner = path.join(root, group, entry.name);
       const manifest = path.join(owner, 'Cargo.toml');
       if (!fs.existsSync(manifest)) continue;
@@ -476,6 +477,15 @@ impl DemoView { fn new() -> Self { Self { value:0 } } }
     assert.equal(result.recoveredSyntax.length,0,JSON.stringify(result.recoveredSyntax));
     assert.equal(result.classificationConflicts.length,0);
     assert.equal(result.unresolvedModules.length, 0);
+    const uiOwner = path.join(temp, 'ui/ui-demo');
+    fs.mkdirSync(path.join(uiOwner, 'src'), { recursive:true });
+    fs.writeFileSync(path.join(uiOwner, 'Cargo.toml'), '[package]\nname = "octarium-ui-demo"\n');
+    fs.writeFileSync(path.join(uiOwner, 'src/lib.rs'), 'fn show() { gpui_kit::component::Icon::new(name); }');
+    const withUi = collect(temp);
+    assert.equal(withUi.productionFiles, result.productionFiles + 1);
+    assert.equal(withUi.targets.length, result.targets.length + 1);
+    assert.ok(withUi.entries.some(e => e.family === 'Icon' && e.file === 'ui/ui-demo/src/lib.rs'));
+    fs.rmSync(uiOwner, { recursive:true, force:true });
     assert.equal(cfgValue('all(test, target_os = "macos")'), false);
     assert.equal(cfgValue('not(test)'), true);
     for (const name of ['one','two']) fs.writeFileSync(path.join(temp,`apps/demo/src/${name}.rs`),'');

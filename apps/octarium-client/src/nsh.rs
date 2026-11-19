@@ -1,24 +1,18 @@
 #[cfg(target_os = "macos")]
+mod app;
+#[cfg(target_os = "macos")]
 mod diagnostics;
 #[cfg(all(target_os = "macos", feature = "nsh-gpui"))]
 mod gpui;
 #[cfg(any(target_os = "macos", test))]
 mod launch;
 #[cfg(target_os = "macos")]
-mod model;
-#[cfg(target_os = "macos")]
-mod runtime;
-#[cfg(target_os = "macos")]
-mod selection;
-#[cfg(target_os = "macos")]
-mod tab_activity;
-#[cfg(target_os = "macos")]
 mod ui;
 #[cfg(target_os = "macos")]
 mod window;
 
 #[cfg(target_os = "macos")]
-pub use ui::app::App;
+pub use app::App;
 #[cfg(target_os = "macos")]
 pub(crate) fn register_components(components: &nsh_platform_macos::Components) {
     octarium_ui_sessions::composer::macos::register(components);
@@ -128,7 +122,7 @@ pub fn run() -> std::process::ExitCode {
     let started = std::time::Instant::now();
     let code = platform::run_app(
         platform::AppSource::Rust(
-            platform::Root::of::<ui::app::App>().tokens(octarium_ui_theme::style::tokens()),
+            platform::Root::of::<App>().tokens(octarium_ui_theme::style::tokens()),
         ),
         platform::AppOptions {
             title: "Octarium".into(),

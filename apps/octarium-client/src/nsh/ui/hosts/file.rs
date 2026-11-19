@@ -2,17 +2,17 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_ui_files::view::editor::{DocumentKey, RetainedEditors, document_hosts};
+use octarium_ui_files::{
+    browser::FilesScope,
+    editor::Editor,
+    view::editor::{DocumentKey, RetainedEditors, document_hosts},
+};
+use octarium_ui_surface::dock::tiling::{LeafId, Projection};
 use octarium_ui_syntax::service::SyntaxService;
-use octarium_ui_theme::design::dimension;
 
-use crate::nsh::{
-    ui::dock::{
-        pane::PaneItem,
-        placement::ResourceIdentity,
-        tree::{LeafId, Projection},
-    },
-    window::ViewState,
+use crate::nsh::window::{
+    ViewState,
+    pane::{item::PaneItem, placement::ResourceIdentity},
 };
 
 fn owner(state: &ViewState, key: &DocumentKey) -> Option<LeafId> {
@@ -46,39 +46,20 @@ fn selected(state: &ViewState, key: &DocumentKey) -> Option<LeafId> {
     })
 }
 
-/// Mounting a retained buffer is not authority to edit it. Recheck the actor's
-/// accepted activation and exact live scope, including on every native callback.
-fn admitted(
-    state: &ViewState,
-    key: &DocumentKey,
-    owner: &octarium_ui_files::editor::Editor,
-) -> bool {
-    if selected(state, key).is_none() {
-        return false;
+/// Supply only the window's evidence; `document_hosts` validates the actor.
+fn window_scope(state: &ViewState, key: &DocumentKey, editor: &Editor) -> Option<FilesScope> {
+    selected(state, key)?;
+    if state.file_editor(&key.workspace).as_ref() != Some(editor) {
+        return None;
     }
-    let model = state.model.get();
-    let Some(scope) = model.files.scope.as_ref() else {
-        return false;
-    };
-    if scope.workspace != key.workspace || scope.request != model.request {
-        return false;
-    }
-    let Some(editor) = state
-        .connection
-        .as_ref()
-        .and_then(|connection| connection.editor(&key.workspace))
-    else {
-        return false;
-    };
-    let view = editor.view();
-    &editor == owner
-        && view.scope.as_ref() == Some(scope)
-        && view.active.as_ref() == Some(&key.file)
-        && view.documents.iter().any(|document| {
-            document.workspace == key.workspace
-                && document.file == key.file
-                && document.incarnation == key.incarnation
-        })
+    state.model.with(|model| {
+        model
+            .files
+            .scope
+            .as_ref()
+            .filter(|scope| scope.workspace == key.workspace && scope.request == model.request)
+            .cloned()
+    })
 }
 
 pub(crate) fn retained(
@@ -90,39 +71,32 @@ pub(crate) fn retained(
 ) -> impl IntoElement {
     let connection = state.connection.clone();
     let editors: RetainedEditors = Rc::new(move || connection.as_ref()?.retained_editors());
-    let permission = state.clone();
+    let window = state.clone();
     let mounting = state.clone();
     document_hosts(
         editors,
         syntax,
         state.file_composing,
         copy,
-        Rc::new(move |key, editor| admitted(&permission, key, editor)),
+        Rc::new(move |key, editor| window_scope(&window, key, editor)),
         state.file_line_jump,
         move |host| {
             let focus_key = host.key.clone();
-            let restoring = mounting.clone();
-            let restore_key = host.key.clone();
-            let restore_editor = host.editor.clone();
-            let restore = host.restore_focus.clone();
             mounting.register_content_focus(
                 focus_key.workspace.clone(),
-                crate::nsh::ui::dock::pane::PaneItem::File(focus_key.file.clone()),
-                octarium_store::workspaces::layout::FocusTarget::Editor,
-                Rc::new(move || {
-                    if admitted(&restoring, &restore_key, &restore_editor) {
-                        restore();
-                    }
-                }),
+                PaneItem::File(focus_key.file.clone()),
+                crate::nsh::window::FocusTarget::Editor,
+                host.restore_focus,
             );
             let focused = host.focused;
             let observing = mounting.clone();
+            let observed_activation = host.activation.clone();
             effect(move || {
-                if focused.get() {
+                if focused.get() && observed_activation().is_some() {
                     observing.observe_content_focus(
                         &focus_key.workspace,
-                        &crate::nsh::ui::dock::pane::PaneItem::File(focus_key.file.clone()),
-                        octarium_store::workspaces::layout::FocusTarget::Editor,
+                        &PaneItem::File(focus_key.file.clone()),
+                        crate::nsh::window::FocusTarget::Editor,
                     );
                 }
             });
@@ -147,44 +121,32 @@ pub(crate) fn retained(
             let key = host.key;
             let focus = element_ref();
             let selecting = mounting.clone();
-            let editor = host.editor;
+            let activation = host.activation;
             focus.on_focus_in(move || {
-                if !selecting
-                    .connection
-                    .as_ref()
-                    .and_then(|connection| connection.editor(&key.workspace))
-                    .is_some_and(|current| current == editor)
-                {
-                    return;
-                }
                 let Some(leaf) = selected(&selecting, &key) else {
                     return;
                 };
                 let state = selecting.for_leaf(leaf.0);
-                if admitted(&state, &key, &editor) {
-                    state.activate();
-                } else {
-                    state.select_file(key.file.clone());
+                match activation() {
+                    Some(true) => state.activate(),
+                    Some(false) => state.select_file(key.file.clone()),
+                    None => (),
                 }
             });
-            view()
-                .element_ref(&focus)
-                .absolute()
-                .z_index(1)
-                .flex_col()
-                .min_w(px(0.0))
-                .min_h(px(0.0))
-                .overflow_hidden()
-                .left(move || px(rect.get().unwrap_or_default().x))
-                .top(move || px(rect.get().unwrap_or_default().y + dimension::PANE_HEADER))
-                .w(move || px(rect.get().unwrap_or_default().width))
-                .h(move || {
-                    px((rect.get().unwrap_or_default().height - dimension::PANE_HEADER).max(0.0))
-                })
-                .font_family(move || family.get())
-                .style_when(move || !visible.get(), |style| style.hidden())
-                .child(host.body)
-                .into_element()
+            octarium_ui_surface::dock::retained_tile_body(
+                &focus,
+                move || {
+                    let rect = rect.get().unwrap_or_default();
+                    [rect.x, rect.y, rect.width, rect.height]
+                },
+                move || visible.get(),
+            )
+            .flex_col()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .font_family(move || family.get())
+            .child(host.body)
+            .into_element()
         },
     )
 }

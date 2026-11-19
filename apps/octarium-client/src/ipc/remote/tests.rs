@@ -182,9 +182,9 @@ fn test_client_with_cancel(
 ) -> RemoteClient {
     let session = octarium_transport::Session {
         server: ServerIdentity {
-            hostname: None,
             backend_id: "capture".to_owned(),
             epoch: octarium_protocol::Epoch(1),
+            hostname: None,
         },
         limits: octarium_protocol::Limits::default(),
         wire_schema: octarium_wire::WIRE_SCHEMA_VERSION,
@@ -195,15 +195,11 @@ fn test_client_with_cancel(
         heartbeat: Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now()))),
         output_connector: None,
         output_sequence: Mutex::new(0),
-        output_scopes: Arc::new(super::super::pty::output::OutputScopes::default()),
         session,
         next_sequence: AtomicU64::new(0),
         next_subscription: AtomicU64::new(0),
         stream_delta: AtomicBool::new(false),
-        pending: Arc::new(Mutex::new(HashMap::new())),
-        closed: Arc::new(Mutex::new(None)),
-        invalidation: Arc::new(Mutex::new(None)),
-        subscriptions: Arc::new(Mutex::new(HashMap::new())),
+        control_lane: Arc::new(ControlLane::default()),
     }
 }
 
@@ -307,7 +303,7 @@ fn assert_write_failure_is_terminal(wait: bool) {
     let client = test_client_with_cancel(failure.clone(), failure);
     let other = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
     let (sender, receiver) = mpsc::channel();
-    client.pending.lock_or_recover().insert(
+    client.control_lane.pending_calls.lock_or_recover().insert(
         other,
         PendingCall {
             sender,
@@ -316,6 +312,7 @@ fn assert_write_failure_is_terminal(wait: bool) {
     );
     let subscription = Arc::new(SubscriptionQueue::new(1));
     client
+        .control_lane
         .subscriptions
         .lock_or_recover()
         .insert(1, subscription.clone());
@@ -355,7 +352,13 @@ fn assert_write_failure_is_terminal(wait: bool) {
         subscription.pop(),
         Some(SubscriptionFrame::Closed(_))
     ));
-    assert!(client.pending.lock_or_recover().is_empty());
+    assert!(
+        client
+            .control_lane
+            .pending_calls
+            .lock_or_recover()
+            .is_empty()
+    );
     assert!(matches!(
         client.send_without_wait(
             octarium_wire::catalog::OPERATION_QUERY,
@@ -392,11 +395,11 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
         })
         .collect();
     for key in &keys {
-        client.output_scopes.acquired(key.clone());
+        client.control_lane.output_scopes.acquired(key.clone());
     }
     let scopes: Vec<_> = keys
         .iter()
-        .map(|key| client.output_scopes.scope(key))
+        .map(|key| client.control_lane.output_scopes.scope(key))
         .collect();
     let fixtures = vec![
         OutputFixture::new(&scopes[0]),
@@ -405,7 +408,7 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
     ];
     let original = RequestId::new("capture", octarium_protocol::Epoch(1), 99);
     let (sender, receiver) = mpsc::channel();
-    client.pending.lock_or_recover().insert(
+    client.control_lane.pending_calls.lock_or_recover().insert(
         original,
         PendingCall {
             sender,
@@ -479,25 +482,20 @@ fn connection_failures_classify_into_typed_invalidation_reasons() {
 
 #[test]
 fn a_followup_eof_does_not_replace_the_original_invalidation() {
-    let invalidation = Mutex::new(None);
-    let closed = Mutex::new(None);
+    let client = test_client(CapturedFrames(Arc::new(Mutex::new(Vec::new()))));
     let first = Invalidation {
         reason: InvalidationReason::StaleEpoch,
         error_code: Some(ErrorCode::StaleService),
         detail: "epoch refused".into(),
     };
-    record_invalidation(&invalidation, &closed, first.clone());
-    let observed = record_invalidation(
-        &invalidation,
-        &closed,
-        Invalidation {
-            reason: InvalidationReason::EndOfStream,
-            error_code: None,
-            detail: "followup EOF".into(),
-        },
-    );
-    assert_eq!(observed, first);
-    assert_eq!(*closed.lock().unwrap(), Some(first.detail));
+    client.control_lane.record_first_failure(first.clone());
+    client.control_lane.invalidate(Invalidation {
+        reason: InvalidationReason::EndOfStream,
+        error_code: None,
+        detail: "followup EOF".into(),
+    });
+    assert_eq!(client.invalidation(), Some(first.clone()));
+    assert_eq!(client.closed_reason(), Some(first.detail));
 }
 
 #[test]
@@ -520,7 +518,14 @@ fn a_stale_epoch_refusal_cancels_the_native_lane_without_waiting_for_eof() {
     });
     let until = Instant::now() + Duration::from_secs(1);
     let (id, reply) = loop {
-        if let Some(pending) = client.pending.lock().unwrap().iter().next() {
+        if let Some(pending) = client
+            .control_lane
+            .pending_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .next()
+        {
             break (pending.0.clone(), pending.1.sender.clone());
         }
         assert!(Instant::now() < until, "request was not admitted");
