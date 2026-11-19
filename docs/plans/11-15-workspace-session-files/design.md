@@ -488,12 +488,12 @@ production modules and no revival of retired UI crates.
 | Domain/API | `crates/domain/src/workspace/registry.rs`; `crates/api/src/commands.rs`, `crates/api/src/terminal_agents.rs`, `crates/api/src/files.rs` |
 | Registry/persistence/files | `crates/store/src/workspaces/api.rs`; `crates/store/src/persistence/backend_state.rs`, `crates/store/src/persistence/client_state.rs`, `crates/store/src/persistence/session_drafts.rs`; `crates/store/src/files/service.rs` |
 | Execution/evidence | `crates/service/src/session.rs`, `crates/service/src/prompt.rs`, `crates/service/src/terminal_agents.rs`; `crates/sessions/src/resource/routing.rs` |
-| Terminal adapters | `crates/terminal-agents/src/lib.rs` and its product adapters; `crates/ui-terminal/src/controller.rs` |
+| Terminal adapters | `crates/terminal-agents/src/lib.rs` and its product adapters; `crates/ui/ui-terminal/src/controller.rs` |
 | Daemon/transport | `apps/octarium-daemon/src/backend/state.rs`, `apps/octarium-daemon/src/backend/pty.rs`, `apps/octarium-daemon/src/backend/files.rs`; `apps/octarium-daemon/src/ipc/dispatch.rs`; `crates/wire/src/file_access.rs`; `crates/protocol/src/handshake.rs` |
 | Client orchestration | `apps/octarium-client/src/nsh/runtime/workspace.rs`, `apps/octarium-client/src/nsh/runtime/terminal.rs`, `apps/octarium-client/src/nsh/window/workspace.rs`, `apps/octarium-client/src/nsh/window/persistence.rs`; `apps/octarium-client/src/preferences.rs` |
 | Client adapters/UI | `apps/octarium-client/src/ipc/control.rs`, `apps/octarium-client/src/ipc/files/tree.rs`, `apps/octarium-client/src/ipc/files/source.rs`; `apps/octarium-client/src/nsh/ui/shell/sidebar/model.rs`, `apps/octarium-client/src/nsh/ui/shell/sidebar.rs`, `apps/octarium-client/src/nsh/ui/shell/menu.rs`, `apps/octarium-client/src/nsh/ui/dock/tabs.rs` |
-| Feature UI | `crates/ui-sessions/src/composer/state.rs`, `crates/ui-sessions/src/controller/drafts/composer.rs`; `crates/ui-files/src/ports.rs`, `crates/ui-files/src/browser.rs`, `crates/ui-files/src/navigator/projection.rs`, `crates/ui-files/src/view/files.rs` |
-| Shared presentation | `crates/ui-theme/src/design.rs` / `crates/ui-theme/src/style.rs` and typed `crates/i18n` copy; keep effects out of style recipes |
+| Feature UI | `crates/ui/ui-sessions/src/composer/state.rs`, `crates/ui/ui-sessions/src/controller/drafts/composer.rs`; `crates/ui/ui-files/src/ports.rs`, `crates/ui/ui-files/src/browser.rs`, `crates/ui/ui-files/src/navigator/projection.rs`, `crates/ui/ui-files/src/view/files.rs` |
+| Shared presentation | `crates/ui/ui-theme/src/design.rs` / `crates/ui/ui-theme/src/style.rs` and typed `crates/i18n` copy; keep effects out of style recipes |
 
 Detailed stage dependencies and all blocking validation criteria live only in
 [implement.md](implement.md). Actual execution receipts belong only in

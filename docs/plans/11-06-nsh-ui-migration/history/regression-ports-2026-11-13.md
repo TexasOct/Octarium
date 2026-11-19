@@ -7,9 +7,9 @@
 
 | 类别 | 当前测试入口 | 新增范围 |
 | --- | --- | --- |
-| Composer 原生协议 | `crates/ui-sessions/src/composer/binding/tests.rs`、`crates/ui-sessions/src/composer/completion/tests.rs` | 4 项 binding + 3 项 completion：精确 Adopted、原来源 IME／handoff、readback quarantine、UTF-16 与补全策略／恰好一次插入 |
-| stale worker/mailbox | `crates/ui-sessions/src/controller/mailbox/tests.rs` | 2 项：stale discovery／agent intent 被确认处理，投影真实广告，不编辑草稿、不发后端命令 |
-| Subagents scope callback | `crates/ui-subagents/src/view/panel/tests/scope_callbacks.rs` | 2 项实际挂载：A→B→A、epoch／incarnation 替换，拒绝旧回调且保留同 scope 的折叠状态 |
+| Composer 原生协议 | `crates/ui/ui-sessions/src/composer/binding/tests.rs`、`crates/ui/ui-sessions/src/composer/completion/tests.rs` | 4 项 binding + 3 项 completion：精确 Adopted、原来源 IME／handoff、readback quarantine、UTF-16 与补全策略／恰好一次插入 |
+| stale worker/mailbox | `crates/ui/ui-sessions/src/controller/mailbox/tests.rs` | 2 项：stale discovery／agent intent 被确认处理，投影真实广告，不编辑草稿、不发后端命令 |
+| Subagents scope callback | `crates/ui/ui-subagents/src/view/panel/tests/scope_callbacks.rs` | 2 项实际挂载：A→B→A、epoch／incarnation 替换，拒绝旧回调且保留同 scope 的折叠状态 |
 
 共新增 11 项回归。该轮两个受影响 package 共 **101 项测试通过，0 skip**，8 个回归相关文件验证期间无漂移；
 定向格式、whitespace、LSP 与 affected `--no-deps` 严格 lint 通过。

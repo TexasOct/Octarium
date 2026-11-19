@@ -147,7 +147,7 @@ allocation count 增加 271,521，而 footprint 减少，说明两个指标不�
 生成 UUID 一致的 executable／dSYM，`nm` 可见函数符号，dSYM 含 `main.rs`
 行表；dist 的 rustc 参数保持 `strip=symbols`、未生成 dSYM。它证明本机工具链
 接受配置，不替代完整 UI 构建。client scoped check、workspace fmt／check 通过；
-完整 clippy 被其他文件 `crates/ui-theme/src/design/tests.rs` 两处
+完整 clippy 被其他文件 `crates/ui/ui-theme/src/design/tests.rs` 两处
 `assertions_on_constants` 阻塞；workspace 测试在 Codex app_server 两项
 settings 测试遇到 `Codex handshake deadline exceeded`（26 passed、2 failed、
 5 ignored）。未修改这些独立测试，也不宣称工作区全绿。

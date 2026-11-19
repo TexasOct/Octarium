@@ -15,7 +15,7 @@
 
 ## 1. Composer：窄字段谓词不再复制整个 SessionRow
 
-`crates/ui-sessions/src/composer/state.rs` 的 8 处 owned row 读取改为 tracked
+`crates/ui/ui-sessions/src/composer/state.rs` 的 8 处 owned row 读取改为 tracked
 borrowing。覆盖 settings、desired source、permission source、queue、stop、
 attachment remove 与 sendable 等检查。只复制需要保留的 source key／scalar，
 不为读取一个 bool 复制 settings、queue、attachments 和其他行载荷。
@@ -43,7 +43,7 @@ ACK pending、source key 和 editable 状态，admit 后才期待 revocation／s
 
 ## 2. Terminal：保守背景合并与 draw-local 有界资源
 
-`crates/ui-terminal/src/view/paint.rs` 按原绘制顺序生成矩形，仅合并同一行、resolved
+`crates/ui/ui-terminal/src/view/paint.rs` 按原绘制顺序生成矩形，仅合并同一行、resolved
 RGB 相同、恰好相接的背景。生产只在无旋转、有限且 backing origin／cell metrics
 为整数时启用；其他情况回退原矩形。wide／spacer 的重叠与 selection overlay 次序
 保留。无 decoration 不再设置 decoration ink；隐藏 cursor 不再无条件取颜色。

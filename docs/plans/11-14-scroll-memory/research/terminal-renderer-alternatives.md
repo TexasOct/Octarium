@@ -16,11 +16,11 @@
 
 ### 1.1 菜单如何影响终端
 
-- `crates/ui-theme/src/occlusion.rs:70–88`：窗口内的遮挡 lease 计数。菜单内容的 guard 持有 lease；关闭后的退场期间也需要正确保留和释放。
+- `crates/ui/ui-theme/src/occlusion.rs:70–88`：窗口内的遮挡 lease 计数。菜单内容的 guard 持有 lease；关闭后的退场期间也需要正确保留和释放。
 - `apps/octarium-client/src/nsh/ui/hosts/terminal.rs:174`：显示需求使用 `visible && !occlusion.blocked()`。同文件 `:227` 的外层隐藏条件只针对 pane 自身的 `visible`，不是遮挡 lease。
-- `crates/ui-terminal/src/view/body.rs:690–717`：向原生宿主发送 `occluded` 和 `displayActive`；后者保留 composition pin，IME 合成中不能简单视为“遮挡即清屏”。
-- `crates/ui-terminal/src/view/platform.rs:1099–1125`：AppKit 组件处理 `displayActive`，非活动时释放显示帧并请求重绘；没有用该属性调用 `setHidden`。当前该组件没有对应的 `occluded` 处理分支。
-- `crates/ui-terminal/src/view/platform.rs:280`、`:659`：原生鼠标与滚轮处理入口独立于上述显示开关。
+- `crates/ui/ui-terminal/src/view/body.rs:690–717`：向原生宿主发送 `occluded` 和 `displayActive`；后者保留 composition pin，IME 合成中不能简单视为“遮挡即清屏”。
+- `crates/ui/ui-terminal/src/view/platform.rs:1099–1125`：AppKit 组件处理 `displayActive`，非活动时释放显示帧并请求重绘；没有用该属性调用 `setHidden`。当前该组件没有对应的 `occluded` 处理分支。
+- `crates/ui/ui-terminal/src/view/platform.rs:280`、`:659`：原生鼠标与滚轮处理入口独立于上述显示开关。
 
 因此，**终端画面消失不构成它已经退出原生命中的证据**。同时也不能反向推导它一定会覆盖标准菜单的命中。
 
@@ -72,12 +72,12 @@
 
 ## 3. 当前终端绘制与已知成本
 
-`crates/ui-terminal/src/view/platform.rs:382–384` 的 `drawRect` 不使用传入 dirty rect；`:795–995` 绘制当前有界 frame 的背景、字形、装饰、光标和 IME。
+`crates/ui/ui-terminal/src/view/platform.rs:382–384` 的 `drawRect` 不使用传入 dirty rect；`:795–995` 绘制当前有界 frame 的背景、字形、装饰、光标和 IME。
 当前有 draw-local 的小缓存与背景 run 合并，但没有跨帧字形／行／raster 缓存或基于 dirty rect 的局部绘制。
 
 显示轮询约为 16 ms，但不能说“每 16 ms 无条件重绘”：
-`crates/ui-terminal/src/view/platform.rs:1222–1257` 会跳过未变化的通知。
-传输也不是逐格 JSON：当前使用 typed shared-Arc latest-only mailbox，JSON 只携带 mount／sequence／generation 引用信息，详见 `crates/ui-terminal/README.md:74–88`。
+`crates/ui/ui-terminal/src/view/platform.rs:1222–1257` 会跳过未变化的通知。
+传输也不是逐格 JSON：当前使用 typed shared-Arc latest-only mailbox，JSON 只携带 mount／sequence／generation 引用信息，详见 `crates/ui/ui-terminal/README.md:74–88`。
 不能将旧逐格编码的假设作为重写理由。
 
 已有测量仅能支持较窄的结论：

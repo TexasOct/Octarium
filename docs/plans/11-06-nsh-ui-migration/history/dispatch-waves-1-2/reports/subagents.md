@@ -2,14 +2,14 @@
 
 ## 改动与 Modern 对照
 
-- `crates/ui-subagents/src/view.rs`：保留原入口，导出新增的本地化入口与 `SubagentsCopy`。
-- `crates/ui-subagents/src/view/copy.rs`：窗口 locale 的只读 reactive copy，以及基于 `MessageId` 的格式化；不引入请求或运行时权限。
-- `crates/ui-subagents/src/view/panel.rs`：共享 Modern `label_action` / `icon_action` 运行行、层级缩进、展开/折叠箭头、selected、名称/状态/种类层级、状态图标加文字、覆盖/省略/断连/历史错误事实、`empty_state`。沿用 `inventory_rows` 的排序与过滤，不把内部 job 冒充可观察子会话。选择与 disclosure 回调验证完整 scope、generation 和 observation target；IME 冻结动作。
-- `crates/ui-subagents/src/view/details.rs`：名称与显式 Inspect/Refresh，反馈按 target 隔离；详情、Task、Transcript、Output、Raw 分段 selected。请求回调保留 request、lease、incarnation、target、generation，不自动检查、不新增 steering。canonical/live 阅读与 bounded evidence 区分；每个证据字段显示上限为 16,384 个 Unicode 字符，截断有本地化提示。切换分段不卸载子会话阅读器。
-- `crates/ui-subagents/src/view/reading.rs`：阅读状态说明本地化；保留共享 `message_row(..., RowStyle::Child)`、原 row identity 与 disclosure 裁剪，不另造行渲染器。
-- `crates/ui-subagents/src/view/panel/tests.rs`：无窗口 NSH 测试覆盖树展开/折叠、locale、空状态、IME/断连 gate、显式检查的 exact custody、分段证据、Unicode 截断及 scope 失效。
-- `crates/ui-subagents/README.md`：记录当前 UI 边界、locale 接线与测试入口。
-- 按共同规则的依赖例外，仅在 `crates/ui-subagents/Cargo.toml` 增加 `octarium-i18n.workspace = true`，在 `apps/octarium-client/tests/ui_architecture.rs` 对应依赖允许项增加 `octarium-i18n`。
+- `crates/ui/ui-subagents/src/view.rs`：保留原入口，导出新增的本地化入口与 `SubagentsCopy`。
+- `crates/ui/ui-subagents/src/view/copy.rs`：窗口 locale 的只读 reactive copy，以及基于 `MessageId` 的格式化；不引入请求或运行时权限。
+- `crates/ui/ui-subagents/src/view/panel.rs`：共享 Modern `label_action` / `icon_action` 运行行、层级缩进、展开/折叠箭头、selected、名称/状态/种类层级、状态图标加文字、覆盖/省略/断连/历史错误事实、`empty_state`。沿用 `inventory_rows` 的排序与过滤，不把内部 job 冒充可观察子会话。选择与 disclosure 回调验证完整 scope、generation 和 observation target；IME 冻结动作。
+- `crates/ui/ui-subagents/src/view/details.rs`：名称与显式 Inspect/Refresh，反馈按 target 隔离；详情、Task、Transcript、Output、Raw 分段 selected。请求回调保留 request、lease、incarnation、target、generation，不自动检查、不新增 steering。canonical/live 阅读与 bounded evidence 区分；每个证据字段显示上限为 16,384 个 Unicode 字符，截断有本地化提示。切换分段不卸载子会话阅读器。
+- `crates/ui/ui-subagents/src/view/reading.rs`：阅读状态说明本地化；保留共享 `message_row(..., RowStyle::Child)`、原 row identity 与 disclosure 裁剪，不另造行渲染器。
+- `crates/ui/ui-subagents/src/view/panel/tests.rs`：无窗口 NSH 测试覆盖树展开/折叠、locale、空状态、IME/断连 gate、显式检查的 exact custody、分段证据、Unicode 截断及 scope 失效。
+- `crates/ui/ui-subagents/README.md`：记录当前 UI 边界、locale 接线与测试入口。
+- 按共同规则的依赖例外，仅在 `crates/ui/ui-subagents/Cargo.toml` 增加 `octarium-i18n.workspace = true`，在 `apps/octarium-client/tests/ui_architecture.rs` 对应依赖允许项增加 `octarium-i18n`。
 - `crates/i18n/src/message.rs`、`crates/i18n/locales/en-US.ftl`、`crates/i18n/locales/zh-CN.ftl`：仅改 `dispatch:subagents` block；未格式化共享文件。
 
 对照 `docs/previews/modern.html` 的 agent row 与 `renderAgents`：已对齐安静的行表面、选中态、名称上/状态下的视觉层级、运行树与选中详情、bot 空状态。几何与外层卡片标题由客户端持有，未改客户端布局。不加入预览示例的假数据、没有后端能力的 Copy/Open 入口或 steer 输入。覆盖与原始投影错误比预览示例多，是生产证据所需，不删减为演示统计。
@@ -87,7 +87,7 @@ integration 请将现有 subagents 调用改为新增入口，传入客户端 re
 其他页面并发编辑曾导致：
 
 ```text
-crates/ui-message/src/view.rs:48:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`
+crates/ui/ui-message/src/view.rs:48:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`
 ```
 
 首次 i18n 验证在其他页面 key 失败：

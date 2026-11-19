@@ -30,7 +30,7 @@
 - `crates/api/src/events.rs:122-161,193-201`：atomic snapshot/listener barrier、sticky overflow/resync。
 - `crates/api/src/queries.rs:24-36`、`crates/service/src/session.rs:1772-1830`：History since entry ID
   存在，但未打开可失败、anchor 不存在需全量；不是 byte-bounded tail/range API。
-- `crates/ui-message/src/transcripts.rs:44-46,79-128`：presentation cache fenced by service/opening，
+- `crates/ui/ui-message/src/transcripts.rs:44-46,79-128`：presentation cache fenced by service/opening，
   当前没有明确数值缓存上限。256-event queue 不限制完整 transcript 内存。
 
 当前 daemon host 64 workspace slots、service listener 256 events；不能为每个历史 workspace

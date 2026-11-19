@@ -10,11 +10,11 @@
 
 ## 可改文件
 
-- `crates/ui-subagents/src/view.rs` 与 `crates/ui-subagents/src/view/**`（可新增子模块）
-- `crates/ui-subagents/README.md`
+- `crates/ui/ui-subagents/src/view.rs` 与 `crates/ui/ui-subagents/src/view/**`（可新增子模块）
+- `crates/ui/ui-subagents/README.md`
 
-只读参考：`crates/ui-subagents/src/{reading,evidence,view_model}.rs`（投影 owner，不改行为）、
-`crates/ui-message` 的 `message_row`（子代理阅读复用它，不另写行渲染器）。
+只读参考：`crates/ui/ui-subagents/src/{reading,evidence,view_model}.rs`（投影 owner，不改行为）、
+`crates/ui/ui-message` 的 `message_row`（子代理阅读复用它，不另写行渲染器）。
 
 ## 要点
 

@@ -19,13 +19,13 @@
 
 第 1 波各页互相阻塞了编译，多数页面没有拿到通过的测试结果。按依赖顺序先修：
 
-1. `crates/ui-message/src/view.rs:48`：对 `Rc<RefCell<I18n>>` 用了 `==`（未实现 `PartialEq`）。
+1. `crates/ui/ui-message/src/view.rs:48`：对 `Rc<RefCell<I18n>>` 用了 `==`（未实现 `PartialEq`）。
    比较改用 `Rc::ptr_eq`，或信号改为 `SignalEquals::Never`／不比较。它阻塞所有依赖 `ui-message` 的 crate。
-2. `crates/ui-subagents/src/view/{details.rs:124, panel.rs:~352, ~391, ~620}`：`Fn` 闭包里 move 了捕获值、
+2. `crates/ui/ui-subagents/src/view/{details.rs:124, panel.rs:~352, ~391, ~620}`：`Fn` 闭包里 move 了捕获值、
    部分移动后再用、同样的 `Rc<RefCell<I18n>>` 比较。
-3. `crates/ui-files/src/view/git/tests.rs` 与 `git/tests/authority.rs`：`ServiceId::new` 不存在（查
+3. `crates/ui/ui-files/src/view/git/tests.rs` 与 `git/tests/authority.rs`：`ServiceId::new` 不存在（查
    `octarium-api` 的真实构造方式或测试辅助），`Arc` 内 `String` 被 move。
-4. `crates/ui-settings` 测试：`button` 未导入、`EventKind::Change`／`EventPayload::Text` 用法与真实 API
+4. `crates/ui/ui-settings` 测试：`button` 未导入、`EventKind::Change`／`EventPayload::Text` 用法与真实 API
    不符；`view.rs` 里未用的 `Copy` 别名与 `tr`。settings 另造了 `SettingsText` 文案枚举：按 README §3
    改回 `MessageId`（需要时为 `ui-settings` 加 `octarium-i18n` 依赖与守卫允许项）。
 5. `cargo nextest run -p octarium-i18n --lib --no-fail-fast`：修到全绿。已知失败是中英两份变量名不一致

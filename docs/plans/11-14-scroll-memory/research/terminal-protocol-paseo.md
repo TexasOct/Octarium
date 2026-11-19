@@ -27,7 +27,7 @@
 | Ctrl+C，无 IME composition | Key → 编码为 `0x03` → PTY | 是；不是 Copy，也不是客户端直接发 signal |
 | Cmd+V／Paste | 读取剪贴板 → Paste → bracketed-paste 编码 → 分块写入 | 是 |
 
-依据：`crates/ui-terminal/src/view/platform.rs:319–357`、`crates/ui-terminal/src/view/platform.rs:530–642`、`crates/ui-terminal/src/view/platform.rs:696–718`、`crates/ui-terminal/src/view/host.rs:877–954`、`crates/ui-terminal/src/view/host.rs:1009–1063`、`crates/ui-terminal/src/controller/runtime.rs:455–468`、`crates/ui-terminal/src/input_protocol.rs:151–165`。
+依据：`crates/ui/ui-terminal/src/view/platform.rs:319–357`、`crates/ui/ui-terminal/src/view/platform.rs:530–642`、`crates/ui/ui-terminal/src/view/platform.rs:696–718`、`crates/ui/ui-terminal/src/view/host.rs:877–954`、`crates/ui/ui-terminal/src/view/host.rs:1009–1063`、`crates/ui/ui-terminal/src/controller/runtime.rs:455–468`、`crates/ui/ui-terminal/src/input_protocol.rs:151–165`。
 
 当前 native Command 枚举没有 Copy 查询；本次没有找到终端 selection → 系统剪贴板的完整已验证链。因此不能将“未找到专用 handler”写成“系统一定不能 Copy”，更不能认定 Copy 会把文本写入 PTY。后续原生复现必须记录 responder/action 路由。
 
@@ -38,7 +38,7 @@
 - 单 host worker 等待原操作回执；本地 Select 会排在前面的远程写入之后。
 - runtime 写入队列另有 `8` 个槽；满时 `try_send` 拒绝，不是以阻塞 UI 的方式等待空间。后台 control worker 的阻塞 RPC 会降低消费速率。
 
-依据：`crates/ui-terminal/src/view/host.rs:42–44`、`crates/ui-terminal/src/view/host.rs:454–548`、`crates/ui-terminal/src/view/host.rs:817–858`、`crates/ui-terminal/src/view/host.rs:1112–1124`、`crates/ui-terminal/src/controller/runtime.rs:37–65`、`crates/ui-terminal/src/controller/runtime.rs:97–155`。
+依据：`crates/ui/ui-terminal/src/view/host.rs:42–44`、`crates/ui/ui-terminal/src/view/host.rs:454–548`、`crates/ui/ui-terminal/src/view/host.rs:817–858`、`crates/ui/ui-terminal/src/view/host.rs:1112–1124`、`crates/ui/ui-terminal/src/controller/runtime.rs:37–65`、`crates/ui/ui-terminal/src/controller/runtime.rs:97–155`。
 
 既有[队列压力记录](../terminal-queue-pressure.md)中的受控实验表明，临时从 64 扩到 256 只推迟拒绝，不能提高持续吞吐；该实验不是这次原生 Copy 故障的复现。不要再以增大队列作为主要修复。
 
@@ -50,7 +50,7 @@
 - 这是逐块执行，不是一次往队列塞 65 个事件；问题是 worker 占用时间与逐块 RPC 成本。
 - native Event 仍经 JSON；`WirePtyWrite.bytes: Vec<u8>` 也通过普通 JSON RPC 表达，属于字节数字数组，不是 base64。PTY 输出则已经是另一条二进制连接。
 
-依据：`crates/ui-terminal/src/view/protocol.rs:19–24`、`crates/ui-terminal/src/input_protocol.rs:187–195`、`crates/ui-terminal/src/view/host.rs:1112–1124`、`crates/ui-terminal/src/view/platform.rs:138–143`、`crates/wire/src/pty.rs:244–248`、`apps/octarium-client/src/ipc/pty.rs:293–315`。
+依据：`crates/ui/ui-terminal/src/view/protocol.rs:19–24`、`crates/ui/ui-terminal/src/input_protocol.rs:187–195`、`crates/ui/ui-terminal/src/view/host.rs:1112–1124`、`crates/ui/ui-terminal/src/view/platform.rs:138–143`、`crates/wire/src/pty.rs:244–248`、`apps/octarium-client/src/ipc/pty.rs:293–315`。
 
 ### 2.4 当前写入成功不等于程序已消费
 
@@ -58,7 +58,7 @@
 
 daemon worker 还有独立 `1 MiB` pending-byte 预算，之后通过 `writer.write` 逐步排空。当前没有对外暴露逐输入的实际 write cursor；resize 的处理也不能被当作“之前所有 pending bytes 已写完”的屏障。
 
-依据：`crates/ui-terminal/src/pty.rs:65–66`、`crates/ui-terminal/src/controller/runtime.rs:97–101`、`apps/octarium-daemon/src/backend/pty.rs:367–416`、`apps/octarium-daemon/src/backend/pty.rs:817–870`。
+依据：`crates/ui/ui-terminal/src/pty.rs:65–66`、`crates/ui/ui-terminal/src/controller/runtime.rs:97–101`、`apps/octarium-daemon/src/backend/pty.rs:367–416`、`apps/octarium-daemon/src/backend/pty.rs:817–870`。
 
 操作回执／RequestId 不等于跨重连永久 exactly-once。现有 Unknown outcome 不允许自动重放；新协议也必须保留这一边界，不能将 socket send 成功改名为“执行完成”。
 
@@ -70,7 +70,7 @@ daemon worker 还有独立 `1 MiB` pending-byte 预算，之后通过 `writer.wr
 - 显示：进程内 revocable mailbox 共享最新不可变 typed `Arc` frame；NSH JSON prop 只有 `{mount, sequence, generation}`。目前是完整帧，不是逐 cell JSON。
 - 最新完整显示帧可以覆盖旧帧；原始 VT 字节不能用同样方式随意覆盖。
 
-依据：[ui-terminal README](../../../../crates/ui-terminal/README.md)、[protocol README](../../../../crates/protocol/README.md)、`crates/protocol/src/pty_output.rs:10–17`、`apps/octarium-client/src/ipc/pty/output.rs:206–274`、`apps/octarium-client/src/ipc/pty/output.rs:458–484`、`apps/octarium-daemon/src/ipc/pty_output.rs:96–111`、`apps/octarium-daemon/src/ipc/pty_output.rs:192–277`、`crates/ui-terminal/src/controller/runtime.rs:844–889`。
+依据：[ui-terminal README](../../../../crates/ui/ui-terminal/README.md)、[protocol README](../../../../crates/protocol/README.md)、`crates/protocol/src/pty_output.rs:10–17`、`apps/octarium-client/src/ipc/pty/output.rs:206–274`、`apps/octarium-client/src/ipc/pty/output.rs:458–484`、`apps/octarium-daemon/src/ipc/pty_output.rs:96–111`、`apps/octarium-daemon/src/ipc/pty_output.rs:192–277`、`crates/ui/ui-terminal/src/controller/runtime.rs:844–889`。
 
 ## 3. Paseo 实际做了什么
 

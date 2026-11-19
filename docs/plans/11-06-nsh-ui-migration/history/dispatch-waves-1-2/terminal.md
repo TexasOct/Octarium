@@ -11,11 +11,11 @@
 
 ## 可改文件
 
-- `crates/ui-terminal/src/view.rs` 与 `crates/ui-terminal/src/view/**`（macOS-only；
+- `crates/ui/ui-terminal/src/view.rs` 与 `crates/ui/ui-terminal/src/view/**`（macOS-only；
   可新增如 `view/page.rs`）
-- `crates/ui-terminal/README.md`
+- `crates/ui/ui-terminal/README.md`
 
-只读参考：`crates/ui-terminal/src/{controller,controller/**,pty,runtime,settlement}.rs`
+只读参考：`crates/ui/ui-terminal/src/{controller,controller/**,pty,runtime,settlement}.rs`
 （custody 与 PTY seam，不改行为）、客户端适配器 `apps/octarium-client/src/ipc/pty/terminal.rs`
 （只读，了解 `PtyOpener` 的来源）。
 

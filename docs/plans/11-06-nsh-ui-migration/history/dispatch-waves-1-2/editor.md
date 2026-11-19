@@ -10,11 +10,11 @@
 
 ## 可改文件
 
-- `crates/ui-files/src/view.rs`（`FilesModel` trait：只可**新增**方法，且新增方法要有默认实现，
+- `crates/ui/ui-files/src/view.rs`（`FilesModel` trait：只可**新增**方法，且新增方法要有默认实现，
   因为客户端的 `Model` 实现了它）
-- `crates/ui-files/src/view/files.rs`、`crates/ui-files/src/view/editor.rs`，可新增
+- `crates/ui/ui-files/src/view/files.rs`、`crates/ui/ui-files/src/view/editor.rs`，可新增
   `view/` 下的子模块
-- `crates/ui-files/README.md`
+- `crates/ui/ui-files/README.md`
 
 不要改 `view/git.rs`（Git 页 agent 负责）、`browser.rs`、`editor.rs`、`editor/**`、
 `git/**`（行为 owner）。
@@ -24,7 +24,7 @@
 1. 文件树行：文件夹 `folder`／`folder-open` 加 `chevron-right`／`chevron-down`，文件 `file`
    或 `file-text`；缩进按层级；选中行同侧栏样式（悬停底、选中底、不位移）。加载中、空文件夹、
    读取失败用已有 key（`FileLoadingFolder`、`FileEmptyFolder`、`FileFolderUnreadable` 等）。
-   `crates/ui-files/resources/atom-material-icons/` 有文件类型图标，但守卫只接受 ui-theme 图标族；
+   `crates/ui/ui-files/resources/atom-material-icons/` 有文件类型图标，但守卫只接受 ui-theme 图标族；
    要用它们，写进报告，不要自行接入。
 2. 编辑器头部：路径（目录弱化、文件名强调）、状态文本（`FileStatus*`）、Save（真实保存动作）、
    Source／Preview 切换（`FileShowSource`／`FileShowPreview`，`icon_action` + selected）、Close。

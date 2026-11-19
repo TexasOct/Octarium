@@ -227,7 +227,7 @@ and an explicit main-worktree `target`, not the custom Cargo wrapper:
   same native identity, display-reference release/return and no input replay.
 - The first wrapped workspace run failed the unchanged
   `settlement::capture_tests::cancelled_start_and_duplicate_completion_are_not_generic_errors`
-  at `crates/ui-terminal/src/settlement.rs:342`: cancellation event count was
+  at `crates/ui/ui-terminal/src/settlement.rs:342`: cancellation event count was
   **0**, expected **1**. Ten fresh-process isolated reruns passed. A subsequent
   full wrapped workspace run passed **2,997**, with **11 ignored**. Existing
   logging admission can drop an event on queue-lock contention
@@ -235,8 +235,8 @@ and an explicit main-worktree `target`, not the custom Cargo wrapper:
   proof of its cause. No settlement/logging code was changed to mask it.
 - Strict all-target Clippy passes for ui-terminal/service/terminal-agents/daemon.
   Strict workspace Clippy remains blocked by the three existing `collapsible_if`
-  findings in `crates/ui-message/src/presentation.rs:270/271` and
-  `crates/ui-message/src/view/header.rs:52`. Repeating workspace Clippy with only
+  findings in `crates/ui/ui-message/src/presentation.rs:270/271` and
+  `crates/ui/ui-message/src/view/header.rs:52`. Repeating workspace Clippy with only
   `-A clippy::collapsible_if` after `-D warnings` passes; the strict gate itself
   remains unpassed.
 

@@ -45,7 +45,7 @@ startup／close／restore 的行为缺口仍在，新设计只改变其归属和
 所有宿主都用 `Copy`。这允许 worker-local 引用计数及最后 owner 释放，不以全局 arena、
 泄漏或裸指针换取表面的零开销。不承诺未经测量的零分配／零引用计数。
 
-新增 `crates/ui-sessions/src/host.rs`（中立）：
+新增 `crates/ui/ui-sessions/src/host.rs`（中立）：
 
 ```rust
 /// Controller 提供真实资源值；宿主只接管保留，不伪造占位 session。

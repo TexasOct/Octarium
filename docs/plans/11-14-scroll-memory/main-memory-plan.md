@@ -31,11 +31,11 @@ framework region cleanup 与 daemon snapshot/chunk 编码提升为 P0 独立 sca
 | 层 | 当前行为与定位 | 对计划的影响 |
 | --- | --- | --- |
 | 会话宿主 | `apps/octarium-client/src/nsh/ui/app.rs:461–517` 为 retained host 创建 conversation，切换主要改变显示与几何 | 不可把 hidden 当作 reading 已卸载 |
-| 阅读树 | `apps/octarium-client/src/nsh/ui/conversation.rs:473–479` 对全部行 keyed `each`；`crates/ui-message/src/view.rs:107–163,223` 保留 section／子行，折叠主要隐藏 | 屏幕外与折叠后仍可能存在 Rust／响应式 owner；native culling 不能替代卸载 |
-| 投影 | `apps/octarium-client/src/nsh/runtime/projection.rs:87–107` 给全部 observed session 投影；`crates/ui-message/src/transcripts.rs:43–46,82–124` 保留 projector，其他 workspace 不因普通导航清空 | 需要 reading demand 与可重建派生数据预算；不能直接停止业务 observation |
-| 更新 | `crates/ui-message/src/rows.rs:240–285` 全投影后复用相等 Arc，仍有遍历／比较；未变 revision 已跳过 rebuild | 共享已经存在，不能把它再次作为新优化；随后量化尾部更新成本 |
-| 文本 | `crates/ui-text/src/document.rs:18–24,61–63,74–109` 的 source／context 与 OnceCell 随请求 owner 存活 | 应优先释放无需求 owner，而非加一个更大的全局文本缓存 |
-| custody | `apps/octarium-client/src/nsh/window/session/hosts.rs:419–497` 与 `crates/ui-sessions/src/composer/state.rs:238–262` 明确约束 retirement | 阅读释放不得调用 session close、host retirement 或清空草稿／ACK |
+| 阅读树 | `apps/octarium-client/src/nsh/ui/conversation.rs:473–479` 对全部行 keyed `each`；`crates/ui/ui-message/src/view.rs:107–163,223` 保留 section／子行，折叠主要隐藏 | 屏幕外与折叠后仍可能存在 Rust／响应式 owner；native culling 不能替代卸载 |
+| 投影 | `apps/octarium-client/src/nsh/runtime/projection.rs:87–107` 给全部 observed session 投影；`crates/ui/ui-message/src/transcripts.rs:43–46,82–124` 保留 projector，其他 workspace 不因普通导航清空 | 需要 reading demand 与可重建派生数据预算；不能直接停止业务 observation |
+| 更新 | `crates/ui/ui-message/src/rows.rs:240–285` 全投影后复用相等 Arc，仍有遍历／比较；未变 revision 已跳过 rebuild | 共享已经存在，不能把它再次作为新优化；随后量化尾部更新成本 |
+| 文本 | `crates/ui/ui-text/src/document.rs:18–24,61–63,74–109` 的 source／context 与 OnceCell 随请求 owner 存活 | 应优先释放无需求 owner，而非加一个更大的全局文本缓存 |
+| custody | `apps/octarium-client/src/nsh/window/session/hosts.rs:419–497` 与 `crates/ui/ui-sessions/src/composer/state.rs:238–262` 明确约束 retirement | 阅读释放不得调用 session close、host retirement 或清空草稿／ACK |
 
 以上是保留链路，不是已完成的 heap allocation 归属。先通过可失败实验验证
 各层的贡献，再决定是否进入对应修改。
@@ -48,7 +48,7 @@ framework region cleanup 与 daemon snapshot/chunk 编码提升为 P0 独立 sca
 - row Arc、局部文本请求复用、窄 HostModel 已存在，不能宣称全管线 O(delta)。
 - 本次核对的投影计数测试已将额外 group header 分开计数；旧记录中 actual 6／
   expected 4 的失败不再作为当前确认阻塞。本轮没有重新执行测试，不能据此报绿。
-- 曾怀疑 locale clone 不更新；`crates/ui-message/src/locale.rs:14–24` 实际共享
+- 曾怀疑 locale clone 不更新；`crates/ui/ui-message/src/locale.rs:14–24` 实际共享
   `Rc<RefCell<I18n>>`，`Transcripts::set_locale` 修改的是共享值，因此不立该伪 bug。
 - 主目录存在其他并行修改。每一步记录 dirty-tree 与二进制身份，不覆盖其他 owner，
   不依据随时变化的全仓快照给本计划归因。
@@ -121,7 +121,7 @@ UI 持有的 canonical snapshot。若 source 自身突破预算，需要单独�
   S2 固定 history 尾部 10 Hz／60 s；S3 1／8／32 source park/revisit；S4 折叠
   与 2 MiB 单项。S2 必须经过真实 worker→accepted model，不能只在 S1 signal
   上改文本后声称覆盖生产 publication；如需新 fixture mode，保持 source 算法共享。
-- `crates/ui-message/src/view.rs`、`crates/ui-text/src/{document,native}.rs`：只在
+- `crates/ui/ui-message/src/view.rs`、`crates/ui/ui-text/src/{document,native}.rs`：只在
   诊断 mode 安装 owner 生命周期计数；计数器不能捕获 DTO／Document 强引用。
 - `scripts/scroll_memory.py`、`scripts/test_scroll_memory.py`：记录版本化 workload、
   冻结身份、每周期趋势、原始有界 trace 与缺失字段拒绝。
@@ -275,7 +275,7 @@ key 外置。这不是当前 conversation 已使用它的证明，也不是选�
 
 **PR-6a：先做 inactive projector 的容量实验，再定默认预算**
 
-- owner：`crates/ui-message/src/transcripts.rs`、client reading demand/ready seam。
+- owner：`crates/ui/ui-message/src/transcripts.rs`、client reading demand/ready seam。
   只淘汰可重建派生 bodies/preparation，保留 authority、源 identity 和必要小元数据。
 - 不能直接 `remove()` 然后重新 project：namespace／派生 display key／disclosure／
   callback identity 可能改变。先证明 reconstruction 的身份不变量，或显式 fence

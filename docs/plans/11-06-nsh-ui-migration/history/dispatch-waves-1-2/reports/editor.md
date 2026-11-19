@@ -6,11 +6,11 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `crates/ui-files/src/view.rs` | 为 `FilesModel` 新增带默认实现的 `active_file`、`files_composing`；既有客户端实现不必立即改变即可编译。 |
-| `crates/ui-files/src/view/files.rs` | 保留原树投影及请求/scope 校验；保留目录层级并按主题间距缩进。目录使用 disclosure + folder/folder-open，文件使用 file-text，刷新使用 refresh-cw。采用共享按钮的 hover/selected/disabled 状态；展开空目录显示已有空文件夹文案。加载、错误、离线、未选工作区与操作的可访问名称改用 typed copy。 |
-| `crates/ui-files/src/view/editor.rs` | 空文件页使用 `style::empty_state`；头部弱化目录、强调文件名，显示保存状态；Source/Preview 使用 code/eye 的 `icon_action` + selected；Save、Check disk、Retry、Close 使用真实既有 actor intent。冲突、删除和待关闭提示显示既有提示文案，保留确认动作。页脚显示语法检测语言、保存状态和可编辑性。 |
-| `crates/ui-files/src/view/files/modern_tests.rs` | 补充扁平树深度、展开空目录、折叠、过期 scope 过滤与 trait 默认值测试。 |
-| `crates/ui-files/src/view/editor/modern_tests.rs` | 补充 Markdown/Code/Plain 预览选择、保存状态优先级，以及 Source/Preview 往返保留同一个原生 input 节点与缓冲文本、组合输入阻止关闭的 mounted 测试。 |
+| `crates/ui/ui-files/src/view.rs` | 为 `FilesModel` 新增带默认实现的 `active_file`、`files_composing`；既有客户端实现不必立即改变即可编译。 |
+| `crates/ui/ui-files/src/view/files.rs` | 保留原树投影及请求/scope 校验；保留目录层级并按主题间距缩进。目录使用 disclosure + folder/folder-open，文件使用 file-text，刷新使用 refresh-cw。采用共享按钮的 hover/selected/disabled 状态；展开空目录显示已有空文件夹文案。加载、错误、离线、未选工作区与操作的可访问名称改用 typed copy。 |
+| `crates/ui/ui-files/src/view/editor.rs` | 空文件页使用 `style::empty_state`；头部弱化目录、强调文件名，显示保存状态；Source/Preview 使用 code/eye 的 `icon_action` + selected；Save、Check disk、Retry、Close 使用真实既有 actor intent。冲突、删除和待关闭提示显示既有提示文案，保留确认动作。页脚显示语法检测语言、保存状态和可编辑性。 |
+| `crates/ui/ui-files/src/view/files/modern_tests.rs` | 补充扁平树深度、展开空目录、折叠、过期 scope 过滤与 trait 默认值测试。 |
+| `crates/ui/ui-files/src/view/editor/modern_tests.rs` | 补充 Markdown/Code/Plain 预览选择、保存状态优先级，以及 Source/Preview 往返保留同一个原生 input 节点与缓冲文本、组合输入阻止关闭的 mounted 测试。 |
 | `crates/i18n/src/message.rs`、`crates/i18n/locales/en-US.ftl`、`crates/i18n/locales/zh-CN.ftl` | 仅在 `dispatch:editor` block 内追加 15 个 typed copy 条目。 |
 
 ### 已对齐
@@ -75,9 +75,9 @@ fn files_composing(&self) -> bool;
 最终重跑错误位置：
 
 ```text
-crates/ui-files/src/view/git/tests/authority.rs:46:74: error[E0599]: no associated function or constant named `new` found for struct `octarium_api::ServiceId` in the current scope
-crates/ui-files/src/view/git/tests.rs:81:37: error[E0599]: no associated function or constant named `new` found for struct `octarium_api::ServiceId` in the current scope
-crates/ui-files/src/view/git/tests.rs:172:47: error[E0507]: cannot move out of an `Arc`
+crates/ui/ui-files/src/view/git/tests/authority.rs:46:74: error[E0599]: no associated function or constant named `new` found for struct `octarium_api::ServiceId` in the current scope
+crates/ui/ui-files/src/view/git/tests.rs:81:37: error[E0599]: no associated function or constant named `new` found for struct `octarium_api::ServiceId` in the current scope
+crates/ui/ui-files/src/view/git/tests.rs:172:47: error[E0507]: cannot move out of an `Arc`
 ```
 
 前一次完整 scoped 验证 `bee98bd75`（含 i18n）结果如下：
@@ -91,8 +91,8 @@ crates/ui-files/src/view/git/tests.rs:172:47: error[E0507]: cannot move out of a
 | `cargo nextest run -p octarium-i18n --lib` | 100 | 7/21 已运行：6 passed、1 failed；其余 14 未运行。失败为 Git 新 key 的 fixture 参数，与 editor block 无关。 |
 
 ```text
-crates/ui-files/src/view/git/tests.rs:26:199: error[E0599]: no associated function or constant named `new` found for struct `ServiceId` in the current scope
-crates/ui-files/src/view/git/tests.rs:57:73: error[E0507]: cannot move out of an `Arc`
+crates/ui/ui-files/src/view/git/tests.rs:26:199: error[E0599]: no associated function or constant named `new` found for struct `ServiceId` in the current scope
+crates/ui/ui-files/src/view/git/tests.rs:57:73: error[E0507]: cannot move out of an `Arc`
 FAIL octarium-i18n catalog::tests::contract::shipping_messages_format_without_fallback
 locale: "en-US", key: "git-diff-limit", detail: "fixture case 0: unknown fixture argument actual"
 ```
@@ -103,8 +103,8 @@ locale: "en-US", key: "git-diff-limit", detail: "fixture case 0: unknown fixture
 
 - `lens_diagnostics` 对编辑器、树和新测试文件的主动 LSP 检查：0 diagnostics；不替代 cargo 检查。
 - 对 5 个授权 Rust 文件执行 `rustfmt --edition 2024 --config skip_children=true ...`，随后同文件 `rustfmt --check`：exit 0。使用 `skip_children` 避免顺带改写 Git agent 的子模块。
-- `cargo fmt -p octarium-ui-files -- --check`：exit 1。当次输出是 Git agent 的 `crates/ui-files/src/view/git/presentation.rs` 等并发文件格式差异，共 975 行；未替其他 agent 格式化这些文件。
-- 较早编译发现并已修复本次视图中的不受支持 `.label(...)` / `.h_auto()` builder 调用，分别改用 `.accessibility_label(...)` 与现有 row 配方。修复后的 `bc5cea71a` 检查：`cargo ck` exit 0；`cargo ckt` exit 101，阻塞在并发 Git 测试：`crates/ui-files/src/view/git/tests.rs:30:60: error: no rules expected \`>\`: no rules expected this token in macro call`。更早快照还报告过 Git 页面临时缺少 `for_each`、`mod tests` 文件；未越界修改 Git 文件。
+- `cargo fmt -p octarium-ui-files -- --check`：exit 1。当次输出是 Git agent 的 `crates/ui/ui-files/src/view/git/presentation.rs` 等并发文件格式差异，共 975 行；未替其他 agent 格式化这些文件。
+- 较早编译发现并已修复本次视图中的不受支持 `.label(...)` / `.h_auto()` builder 调用，分别改用 `.accessibility_label(...)` 与现有 row 配方。修复后的 `bc5cea71a` 检查：`cargo ck` exit 0；`cargo ckt` exit 101，阻塞在并发 Git 测试：`crates/ui/ui-files/src/view/git/tests.rs:30:60: error: no rules expected \`>\`: no rules expected this token in macro call`。更早快照还报告过 Git 页面临时缺少 `for_each`、`mod tests` 文件；未越界修改 Git 文件。
 
 ## 5. 原生窗口待检查
 

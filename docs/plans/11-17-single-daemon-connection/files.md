@@ -113,9 +113,9 @@ QUIC 继续由现有远程 adapter 层承载；本计划不把 QUIC／TLS 栈加
 | `crates/store/src/persistence/preferences/client_store.rs`、`crates/store/src/persistence/split_store/coordinator.rs` | durable membership 写入后的 authority adoption／通知覆盖，无 Workspace worker 时也正确 |
 | `crates/service/src/backend/handle.rs`、`crates/service/src/backend/worker.rs` | 保留 Workspace hub 原子性；不再将各 worker 的 registry polling 当唯一全局 live 来源 |
 | `crates/host/src/backend_host/owner.rs` | 保管／暴露同一 registry authority，daemon 适配中立 observation；不引入 transport owner |
-| `crates/ui-sessions/src/controller/workspace.rs` | 与 release/remove 权威语义一致的 projection；不因 link 共享合并 Backend |
-| `crates/ui-message/src/transcripts/history.rs` | 既有 page/live join 的 branch、missing parent／duplicate、handoff 测试 |
-| `crates/ui-terminal/src/controller/runtime/tests/output.rs` | parser-consumed credit／Gap／End／metadata／detach 的承载无关回归 |
+| `crates/ui/ui-sessions/src/controller/workspace.rs` | 与 release/remove 权威语义一致的 projection；不因 link 共享合并 Backend |
+| `crates/ui/ui-message/src/transcripts/history.rs` | 既有 page/live join 的 branch、missing parent／duplicate、handoff 测试 |
+| `crates/ui/ui-terminal/src/controller/runtime/tests/output.rs` | parser-consumed credit／Gap／End／metadata／detach 的承载无关回归 |
 
 仅修改契约确有变化的 scoped README/spec；其他历史计划不改写为“已完成”。最终生产修改清单
 与实际移动的 module 由 records 记录，不能把本文预期清单当作实施证据。

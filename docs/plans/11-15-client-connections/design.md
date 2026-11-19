@@ -250,7 +250,7 @@ UI 消费 typed message key + safe parameters，不直接展示底层错误文�
 | apps/octarium-daemon/src/ipc/connection.rs、src/logging.rs | 背压／barrier／writer 的生产可见原因与关联 |
 | crates/daemon-manager | registry 与管理权限复用；不接管 UI 观察或业务重试 |
 | crates/api、crates/wire、daemon backend/service catalog | 授权 metadata index、独立 service/cursor、snapshot/resync、bounded content range；不隐式开启 runtime |
-| client sync owner、crates/ui-message、NSH window visibility/read-ack owners | 分级下载、完整路由与 watermark、bounded cache，保留 draft/native/receipt custody |
+| client sync owner、crates/ui/ui-message、NSH window visibility/read-ack owners | 分级下载、完整路由与 watermark、bounded cache，保留 draft/native/receipt custody |
 | crates/protocol、crates/wire、crates/transport、crates/quic | 仅在 nonce/capability/关联或 transport deadline 确需时扩展，先审兼容性 |
 
 当前协议和 payload baseline 为 protocol 4/4、schema 12/12；不要照旧计划里的历史数值新增

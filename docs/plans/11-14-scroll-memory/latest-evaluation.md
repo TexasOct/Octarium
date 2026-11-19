@@ -115,17 +115,17 @@ Ticker::tick → CA::Transaction::pop → NSViewBackingLayer display/draw
 
 当前源码与栈一致：
 
-- `crates/ui-terminal/src/view/platform.rs:348–350`：`Grid::draw` 忽略 `_dirty`，
-  进入 paint；`crates/ui-terminal/src/view/platform.rs:801–851` 遍历全量 frame
+- `crates/ui/ui-terminal/src/view/platform.rs:348–350`：`Grid::draw` 忽略 `_dirty`，
+  进入 paint；`crates/ui/ui-terminal/src/view/platform.rs:801–851` 遍历全量 frame
   单元格，逐格解析 background、`setFill` 与填充。
-- `crates/ui-terminal/src/view/platform.rs:760–775,1008–1015`：颜色解析调用
+- `crates/ui/ui-terminal/src/view/platform.rs:760–775,1008–1015`：颜色解析调用
   NSColor factory，应用侧无颜色缓存。不能据此断言 AppKit 每次都新分配对象。
-- `crates/ui-terminal/src/view/platform.rs:867–924`：前景、文字属性和 decoration
+- `crates/ui/ui-terminal/src/view/platform.rs:867–924`：前景、文字属性和 decoration
   也按单元格处理，含无实际 decoration 时仍执行的 `setFill`。
-- `crates/ui-terminal/src/view/platform.rs:1169–1212`：拒绝 stale／相同 frame
+- `crates/ui/ui-terminal/src/view/platform.rs:1169–1212`：拒绝 stale／相同 frame
   身份，否则 `setNeedsDisplay(true)`；没有 cell damage plan。
-- `crates/ui-terminal/src/view/host.rs:357–389`、
-  `crates/ui-terminal/src/controller.rs:925–939` 已有 unchanged／hidden 门禁。
+- `crates/ui/ui-terminal/src/view/host.rs:357–389`、
+  `crates/ui/ui-terminal/src/controller.rs:925–939` 已有 unchanged／hidden 门禁。
   **不能仅因存在 16-ms timer 就声称每 16 ms 无条件重绘。**
 
 近期应把 terminal 单独列为性能分支：先计数 draw／invalidation reason、dirty-area
@@ -153,11 +153,11 @@ with_connection timer / batch → reactive computations
 晚一轮单个分支在 `send_disabled` 为 144／452，其中 `desired_source` 下的
 settings 销毁为 138／452；这些为嵌套样本，不再相加。
 
-源码的具体问题：`crates/ui-sessions/src/composer/state.rs:409–420`
+源码的具体问题：`crates/ui/ui-sessions/src/composer/state.rs:409–420`
 `fn desired_source(&self) -> Option<Source>` 通过 `self.current.get().map(...)`
 取得完整的 owned `SessionRow`，实际只需要 key 和 composer 的 slot／binding／
-restoration。`crates/ui-sessions/src/composer/state.rs:798–807` 的
-`handoff_pending` 调用该函数，`crates/ui-sessions/src/composer/state.rs:966–975`
+restoration。`crates/ui/ui-sessions/src/composer/state.rs:798–807` 的
+`handoff_pending` 调用该函数，`crates/ui/ui-sessions/src/composer/state.rs:966–975`
 的 `send_disabled` 又调用 handoff，并再次 get current 读取 sendable。
 
 此处适合优先使用 tracked borrow／窄事实计算，避免只读判断临时复制整行；必须

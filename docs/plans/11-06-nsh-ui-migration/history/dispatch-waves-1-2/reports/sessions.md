@@ -71,13 +71,13 @@ pub(crate) fn tabs(
 `cargo ck -p octarium-client` 首次失败：
 
 ```text
-crates/ui-settings/src/view/fonts.rs:2:33: error[E0603]: module `events` is private: private module
+crates/ui/ui-settings/src/view/fonts.rs:2:33: error[E0603]: module `events` is private: private module
 ```
 
 后续 `cargo ck -p octarium-client`、`cargo ckt -p octarium-client`、`cargo clippy -p octarium-client --all-targets -- -D warnings`、`cargo nextest run -p octarium-client --test ui_architecture`、`cargo nextest run -p octarium-client --lib` 均在同一外部依赖阻塞：
 
 ```text
-crates/ui-message/src/view.rs:48:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
+crates/ui/ui-message/src/view.rs:48:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
 error: could not compile `octarium-ui-message` (lib) due to 1 previous error
 ```
 

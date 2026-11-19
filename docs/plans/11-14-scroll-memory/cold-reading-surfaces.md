@@ -179,7 +179,7 @@ fixtures and host custody. Actual native lifecycle transitions were not run.
 Latest full-gate logs: `/private/tmp/octarium-windowing-gates-d7ahfg_o/`.
 Workspace check passed. Formatting failed in other concurrent changes; those
 files were not reformatted wholesale. Clippy stopped at concurrent
-`crates/ui-settings/src/preferences.rs:206` (`clippy::type_complexity`). The
+`crates/ui/ui-settings/src/preferences.rs:206` (`clippy::type_complexity`). The
 isolated full wrapper run stopped with 473 passed, 1 failed and 5 ignored across
 14 completed suite results, at
 `nsh::ui::app::tests::composer_updates::ordinary_append_and_delete_keep_surrounding_chrome_stable_through_edit_ack`
@@ -247,9 +247,9 @@ also passed before it. A subsequent callback-order hardening (waiting for commit
 before the host fence, aggregating end-scroll/layout notifications without an
 arrival-order assumption) could not be rerun: concurrent `ui-sessions` changes
 blocked the first client check with E0277 at
-`crates/ui-sessions/src/controller/queue/control.rs:45`, E0308 at
-`crates/ui-sessions/src/controller/queue.rs:97`, and E0599 at
-`crates/ui-sessions/src/composer/view/queue.rs:59` (`Vec<UiText>` / `String`
+`crates/ui/ui-sessions/src/controller/queue/control.rs:45`, E0308 at
+`crates/ui/ui-sessions/src/controller/queue.rs:97`, and E0599 at
+`crates/ui/ui-sessions/src/composer/view/queue.rs:59` (`Vec<UiText>` / `String`
 transition). Later chained tests and Clippy therefore did not run; this final
 source revision is not claimed green. Independent static follow-up review
 passed for the final source (`/private/tmp/octarium-windowing-anchor-review-final.md`,

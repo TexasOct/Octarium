@@ -66,12 +66,12 @@ Required baseline artifacts:
 | Patch | Primary owners | Evidence required before combining |
 | --- | --- | --- |
 | Shared transcript handles and narrow host projection | `apps/octarium-client/src/nsh/ui/conversation.rs`, `apps/octarium-client/src/nsh/window/session/hosts.rs` | Fewer DTO/model clones without mutating old callback snapshots or changing host custody |
-| Incremental groups/DTOs | `crates/ui-message/src/transcripts.rs`, `crates/ui-message/src/groups.rs`, row projection | Stable topology updates touch changed groups/rows; topology/locale/namespace/context changes still rebuild correctly |
-| Immutable text preparation and lazy Copy | `crates/ui-message/src/view.rs`, `crates/ui-text/src/document.rs` | Preparation hits on unchanged requests, correct invalidation and exact source capture/revalidation |
+| Incremental groups/DTOs | `crates/ui/ui-message/src/transcripts.rs`, `crates/ui/ui-message/src/groups.rs`, row projection | Stable topology updates touch changed groups/rows; topology/locale/namespace/context changes still rebuild correctly |
+| Immutable text preparation and lazy Copy | `crates/ui/ui-message/src/view.rs`, `crates/ui/ui-text/src/document.rs` | Preparation hits on unchanged requests, correct invalidation and exact source capture/revalidation |
 | Disposable parked reading resources | Client session host/reading view boundary | Mounted reading owners release while composer, selection policy and pending operations remain correct |
-| Demand-aware, byte-accounted derived caches | Client runtime projection and `crates/ui-message/src/transcripts.rs` | Cold bytes remain within configured budget; all active panes/children served; presentation identity survives reconstruction |
-| Variable-height reader virtualization | Client reader plus `crates/ui-message/src/view.rs` | Retained Rust row/section owners bounded by viewport/overscan/pins, beyond existing framework native culling, including very large individual outputs; stable anchors and native interaction |
-| Raster sharing and encoded-byte admission | `crates/ui-text/src/image/`, native image boundary | Lower duplicate URI/raster bytes and bounded in-flight work; last-listener cleanup and existing safety policy intact |
+| Demand-aware, byte-accounted derived caches | Client runtime projection and `crates/ui/ui-message/src/transcripts.rs` | Cold bytes remain within configured budget; all active panes/children served; presentation identity survives reconstruction |
+| Variable-height reader virtualization | Client reader plus `crates/ui/ui-message/src/view.rs` | Retained Rust row/section owners bounded by viewport/overscan/pins, beyond existing framework native culling, including very large individual outputs; stable anchors and native interaction |
+| Raster sharing and encoded-byte admission | `crates/ui/ui-text/src/image/`, native image boundary | Lower duplicate URI/raster bytes and bounded in-flight work; last-listener cleanup and existing safety policy intact |
 
 These are ownership areas, not permission to modify all of them at once. Resolve
 the demand/identity and native selection design gates before cache eviction or

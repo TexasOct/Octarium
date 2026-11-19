@@ -15,8 +15,8 @@ Git 和预览演示页不是本轮自动新增的主导航目的地。
 
 ## 2. 统一视觉角色
 
-共享取值唯一来源是 [`octarium_ui_theme::design`](../../../crates/ui-theme/src/design.rs)，
-无 GPUI／NSH 类型。NSH 通过 [`ui-theme::style`](../../../crates/ui-theme/src/style.rs)
+共享取值唯一来源是 [`octarium_ui_theme::design`](../../../crates/ui/ui-theme/src/design.rs)，
+无 GPUI／NSH 类型。NSH 通过 [`ui-theme::style`](../../../crates/ui/ui-theme/src/style.rs)
 安装原生主题与控件配方；feature 不散落 raw 颜色、圆角、透明度或断点。
 下列名称是设计角色，Rust API 的枚举与模块名称以源码为准；不再维护另一份可调数值表。
 

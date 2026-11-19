@@ -138,7 +138,7 @@ interaction、live-native-object/heap attribution 与内存收益全部保持未
 
 ### 子代理相同读取不再重建行投影
 
-`crates/ui-subagents/src/reading.rs` 仍完整处理 `ChildConversation`、
+`crates/ui/ui-subagents/src/reading.rs` 仍完整处理 `ChildConversation`、
 `Presentation::update_read`、状态和 carried／refresh 标记；只在 presentation
 报告无变化且上一份 reading 不是 Unavailable 时复用原 rows Arc。canonical 与
 live 文本直接借用，不再先复制两个 String。locale 更新和 unavailable 恢复仍重建，
@@ -374,9 +374,9 @@ GPUI 1000 条短测见 [manifest](artifacts/2026-11-14-gpui-1000-canary/manifest
   测试明确要求 wrapper；补齐测试环境后全部通过，未修改测试来跳过检查。
 - 最新 workspace fmt 与 `cargo check --workspace --all-targets --locked --offline`
   通过。完整工作区 clippy／测试尚未通过：并行变更的
-  `crates/ui-message/src/view/tests/compact_items.rs:601:1` 产生
+  `crates/ui/ui-message/src/view/tests/compact_items.rs:601:1` 产生
   ``error[E0428]: the name `typed_item` is defined multiple times``，此前定义于
-  `crates/ui-message/src/view/tests/compact_items.rs:572:1`。workspace clippy
+  `crates/ui/ui-message/src/view/tests/compact_items.rs:572:1`。workspace clippy
   另仍报告该包 presentation/header 的三处 collapsible-if；未覆盖他人修改。
 - 以上确定性与编译结果不替代双宿主原生内存 A/B；本轮没有新增原生 footprint
   收益记录，也没有完成通用滚动模块或完整 Gate A。
@@ -404,12 +404,12 @@ GPUI 1000 条短测见 [manifest](artifacts/2026-11-14-gpui-1000-canary/manifest
   显式诊断模式，没有启动默认产品 App 来接触用户状态。
 - GPUI 接入前的一次 `cargo check --workspace --all-targets --locked --offline` 通过；
   本任务 launch/scroll_memory Rust 模块 scoped rustfmt 通过。workspace fmt 因
-  并行变更中的 `crates/ui-message/src/view.rs`、`view/media.rs`、`view/reading.rs`
+  并行变更中的 `crates/ui/ui-message/src/view.rs`、`view/media.rs`、`view/reading.rs`
   与 `view/tests/compact_items.rs` 未通过；未改写这些文件来掩盖结果。
   全 workspace clippy 曾通过，但最终重跑因并行工作树中非本任务的
-  `crates/ui-message/src/presentation.rs:266:5`、
-  `crates/ui-message/src/presentation.rs:267:9` 和
-  `crates/ui-message/src/view/header.rs:52:5` 的
+  `crates/ui/ui-message/src/presentation.rs:266:5`、
+  `crates/ui/ui-message/src/presentation.rs:267:9` 和
+  `crates/ui/ui-message/src/view/header.rs:52:5` 的
   `error: this if statement can be collapsed` 未通过；不覆盖这些修改。
 - 完整工作区测试**未全绿**。第一次在
   `apps/octarium-client/src/nsh/window/tests/files/drag.rs:49:9` 失败：
@@ -434,12 +434,12 @@ GPUI 1000 条短测见 [manifest](artifacts/2026-11-14-gpui-1000-canary/manifest
   缺少 `apps/octarium-client/src/nsh/tab_activity/tests.rs`。
   这次 scoped nextest 没有执行，不用此前 37 个通过替代本次验证。
 - 完整工作区测试停在编译阶段：
-  `crates/ui-sessions/src/composer/macos.rs:83:52` 报
+  `crates/ui/ui-sessions/src/composer/macos.rs:83:52` 报
   ``error[E0308]: `?` operator has incompatible types``，实际为 `Retained<NSFont>`、
-  预期 `NSFont`；`crates/ui-sessions/src/composer/macos.rs:92:9` 报
+  预期 `NSFont`；`crates/ui/ui-sessions/src/composer/macos.rs:92:9` 报
   ``error[E0560]: struct `EditorMeasure` has no field named `minimum_height```。
   这些是编译器诊断的摘要，不是本任务改动或原生行为结果。
-- workspace fmt 被 `crates/ui-sessions/tests/composer_metrics.rs` 等并行文件
+- workspace fmt 被 `crates/ui/ui-sessions/tests/composer_metrics.rs` 等并行文件
   的格式问题阻塞；workspace clippy 仍因前述 ui-message 三处 collapsible-if
   未通过。没有为了获取全绿而修改其他任务文件。
 

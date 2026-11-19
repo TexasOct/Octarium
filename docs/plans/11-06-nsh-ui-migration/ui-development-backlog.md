@@ -64,13 +64,13 @@ Octarium
 | 简称 | 实现职责与读取入口 | 关键行为依据 |
 | --- | --- | --- |
 | Client | [NSH App](../../../apps/octarium-client/src/nsh/README.md)：装配、导航、窗口、IPC 与开页 | [工作区契约](../../spec/workspace/README.md)、[布局](../../spec/ui/ui-layout-contract.md) |
-| Sessions | [ui-sessions](../../../crates/ui-sessions/README.md)：单一会话 custody、草稿、Composer、权限与命令 | [会话契约](../../spec/sessions/README.md) |
-| Message / Text | [ui-message](../../../crates/ui-message/README.md)、[ui-text](../../../crates/ui-text/README.md)：投影与原文阅读 | [Markdown](../../spec/ui/markdown-rendering-contract.md) |
-| Files / Syntax | [ui-files](../../../crates/ui-files/README.md)、[ui-syntax](../../../crates/ui-syntax/README.md)：canonical buffer／Git 只读／语法 | [文件呈现](../../spec/ui/file-presentation-contract.md)、[语法绑定](../../spec/ui/syntax-resource-binding-contract.md) |
-| Subagents | [ui-subagents](../../../crates/ui-subagents/README.md)：观察、子历史、详情；Sessions 负责请求 custody | [子代理契约](../../spec/sessions/subagent-observation-contract.md) |
-| Terminal | [ui-terminal](../../../crates/ui-terminal/README.md)：原生终端 leaf／controller；Client 接 PTY seam | [PTY／Dock](../../spec/workspace/workspace-dock-snapshot-contract.md) |
-| Settings | [ui-settings](../../../crates/ui-settings/README.md)：四类页面、偏好与 worker；Client 注入 opener | [客户端持久化](../../spec/workspace/client-preference-persistence-contract.md) |
-| Shared | [ui-theme](../../../crates/ui-theme/README.md)、[i18n](../../../crates/i18n/README.md) 与各 feature | [共享控件](../../spec/ui/ui-controls-contract.md)、[样式](../../spec/ui/ui-style-system.md) |
+| Sessions | [ui-sessions](../../../crates/ui/ui-sessions/README.md)：单一会话 custody、草稿、Composer、权限与命令 | [会话契约](../../spec/sessions/README.md) |
+| Message / Text | [ui-message](../../../crates/ui/ui-message/README.md)、[ui-text](../../../crates/ui/ui-text/README.md)：投影与原文阅读 | [Markdown](../../spec/ui/markdown-rendering-contract.md) |
+| Files / Syntax | [ui-files](../../../crates/ui/ui-files/README.md)、[ui-syntax](../../../crates/ui/ui-syntax/README.md)：canonical buffer／Git 只读／语法 | [文件呈现](../../spec/ui/file-presentation-contract.md)、[语法绑定](../../spec/ui/syntax-resource-binding-contract.md) |
+| Subagents | [ui-subagents](../../../crates/ui/ui-subagents/README.md)：观察、子历史、详情；Sessions 负责请求 custody | [子代理契约](../../spec/sessions/subagent-observation-contract.md) |
+| Terminal | [ui-terminal](../../../crates/ui/ui-terminal/README.md)：原生终端 leaf／controller；Client 接 PTY seam | [PTY／Dock](../../spec/workspace/workspace-dock-snapshot-contract.md) |
+| Settings | [ui-settings](../../../crates/ui/ui-settings/README.md)：四类页面、偏好与 worker；Client 注入 opener | [客户端持久化](../../spec/workspace/client-preference-persistence-contract.md) |
+| Shared | [ui-theme](../../../crates/ui/ui-theme/README.md)、[i18n](../../../crates/i18n/README.md) 与各 feature | [共享控件](../../spec/ui/ui-controls-contract.md)、[样式](../../spec/ui/ui-style-system.md) |
 
 下面每项的“交互／缺口”是开发目标，“当前”是源码观察；两者不得混写。
 每个 ID 继承本页证据规则和对应阶段门禁，表中验收是额外的最小检查，不是完整测试替代物。

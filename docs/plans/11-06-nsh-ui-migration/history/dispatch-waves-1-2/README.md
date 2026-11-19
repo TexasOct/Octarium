@@ -38,14 +38,14 @@ NSH API 以源码为准（`~/.cargo/registry/src/*/nsh-core-0.4.0/`、`nsh-base-
    `dimension`/`typography`，以及配方 `icon(name)`、`icon_action(name)`、`label_action(name)`、
    `empty_state(icon, title, detail)`、`row()`、`action()`、`primary_action()`。
    不写 raw 颜色、圆角或间距数值；需要新的公共配方时写进报告，不要改 `ui-theme`。
-5. 图标名必须是 `crates/ui-theme/resources/icons/` 下已有文件的 stem；守卫测试会扫描
+5. 图标名必须是 `crates/ui/ui-theme/resources/icons/` 下已有文件的 stem；守卫测试会扫描
    `icon("…")`／`icon_action("…")`／`label_action("…")` 字面量。
 
 ## 2. 文件所有权（硬约束）
 
 - **只改**你的计划里"可改文件"列出的文件，以及在其目录下新增的子模块文件。
 - **不得修改**：`apps/octarium-client/**` 中你的计划没有点名的文件（`app.rs`、`layout.rs`、
-  `state.rs`、`connection.rs`、`model.rs` 等集成文件只归 `integration` 计划）、`crates/ui-theme/**`、
+  `state.rs`、`connection.rs`、`model.rs` 等集成文件只归 `integration` 计划）、`crates/ui/ui-theme/**`、
   `Cargo.toml`／`Cargo.lock`、其他页面的文件、任何 `README.md` 以外的文档
   （你自己 crate 的 README 可以更新）。
 - 不得改变本 crate 中已被其他 crate 调用的 `pub` 签名。需要新能力就**新增** API；

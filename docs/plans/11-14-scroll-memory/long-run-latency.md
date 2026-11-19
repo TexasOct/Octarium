@@ -66,8 +66,8 @@ main 176/180 位于绘制支持它是当前热点，但不能证明 repaint 的�
 哪一棵树最大，或者静止页面也一直绘制。需要画帧次数、dirty 原因、访问节点数、
 可见/屏幕外比例与帧时间，不能把180样本解释为180帧。
 
-此外 `crates/ui-message/src/view.rs:479–489,510–516` 的多个 section computation
-订阅整个 current rows，并调用 `crates/ui-message/src/rows.rs:632–639` 的递归
+此外 `crates/ui/ui-message/src/view.rs:479–489,510–516` 的多个 section computation
+订阅整个 current rows，并调用 `crates/ui/ui-message/src/rows.rs:632–639` 的递归
 线性 find_row。很多 section 同时失效时具有 sections×rows 的放大条件。
 本次 sample 没有 find_row 热点，因此只是次级候选，不能代替已看到的 cleanup。
 
@@ -160,7 +160,7 @@ CPU 318.4%，RSS 约 2.05 GiB；daemon PID 7710 已运行约 86 分钟。因此�
 
 ### 已落地：从未展开的活动组延后挂载子消息
 
-`crates/ui-message/src/view.rs` 原先递归创建全部 children，再隐藏父容器。
+`crates/ui/ui-message/src/view.rs` 原先递归创建全部 children，再隐藏父容器。
 生产 renderer 的 headless Core 测试先判红：未展开的 1-child group 为 48 nodes，
 100-child group 为 1,434 nodes；初始批次已有隐藏的 child text。
 
@@ -257,7 +257,7 @@ Copy 仍以当前 tree 的原始 `for_owner` 重新校验 owner、section keys �
   `composer::view::queue::tests::invalidation::native_candidate_and_caret_updates_do_not_recompute_unchanged_control_properties`
   （期望 `(0, 0)`，实际 `(4, 0)`）。未修改或跳过该测试来制造通过。
   后续 scoped client Clippy 被并行修改的
-  `crates/ui-sessions/src/composer/state.rs:21` unused `send_gate` 阻断。
+  `crates/ui/ui-sessions/src/composer/state.rs:21` unused `send_gate` 阻断。
   本轮诊断代码自身两项 Clippy finding 已修复并通过 ck/ckt。
 - 全量日志 `/private/tmp/octarium-interaction-gates-tpi01ptb/`；最终 scoped 测试、
   lint 与两项延迟诊断日志 `/private/tmp/octarium-interaction-final-2kzx9ued/`。

@@ -2,21 +2,21 @@
 
 ## 范围与状态
 
-只修改 composer 计划拥有的视图文件、`crates/ui-sessions/README.md` 的 composer 视图段落，以及三个 i18n 文件的 `dispatch:composer` block。未修改原生 editor、binding、edits、completion 状态机、controller、客户端、主题或 manifest；未执行 Git 写操作。
+只修改 composer 计划拥有的视图文件、`crates/ui/ui-sessions/README.md` 的 composer 视图段落，以及三个 i18n 文件的 `dispatch:composer` block。未修改原生 editor、binding、edits、completion 状态机、controller、客户端、主题或 manifest；未执行 Git 写操作。
 
 呈现改造已完成；自动验证被其他页面的编译错误及 i18n fixture 错误阻塞，尚不能声明构建和测试通过。未启动原生窗口，因此不把源码审查或 LSP 结果当作实际视觉、键盘或 IME 验收。
 
 ## 按文件说明
 
-- `crates/ui-sessions/src/composer/view.rs`：新增私有 locale 信号别名和 `tr` 辅助函数，读取客户端已有的 I18n，不新建 locale owner。公开 `panel` 与 `AgentActions` 签名不变。
-- `crates/ui-sessions/src/composer/view/panel.rs`：输入框改用 `ComposerBorder`，边距、边框继续来自 Modern token；附件托盘位于编辑器下、固定操作行上。Stop/Send 用现有 `square` / `arrow-up` SVG 配方代替文字图形，保持圆形和可访问名称。仅 Send 使用 `primary_action` 对应的 Accent/OnAccent 语义；Stop 使用安静的危险色。保留原来的 disabled 条件、回调、原生 proposal/completion 属性和事件转发、输入高度预算与短屏下限。
-- `crates/ui-sessions/src/composer/view/controls.rs`：保留独立滚动 shelf、原隐藏条件及 20% 高度预算，统一 Modern 间距，向私有子视图传递已有 locale 信号。
-- `crates/ui-sessions/src/composer/view/selectors.rs`：Agent/Model/Thinking/Connect 的触发器、菜单、分组标题、描述、tooltip、hover/focus 使用 Modern 色彩与字级；选择指示与下拉箭头使用现有 SVG。Agent 菜单沿用 `SessionAgentNewSession` 说明。仍只显示广告的 controls / choices，菜单原始 source、提交 gates、选择顺序和 create-session 行为未变。
-- `crates/ui-sessions/src/composer/view/permissions.rs`：请求卡片改用低对比 inset、边框和 Modern 字级；Cancel 仍在所有广告选项之前，没有默认批准。保留 request/source 比对、提交序号、pending/immediate custody 及回执处理，仅本地说明文字走 I18n。
-- `crates/ui-sessions/src/composer/view/queue.rs`：实际 recovery / permission timeout / stop 状态放入安静的 inset 状态卡；无状态时不留空卡。不创造 queue 数据或控制入口，不改变原始状态文字。
-- `crates/ui-sessions/src/composer/view/attachments.rs`：保留逐 occurrence 虚拟化、不可变 source 捕获、移除 gate 及回调；移除按钮使用真实 `circle-x` 图标，本地元数据、说明与可访问名称本地化。
-- `crates/ui-sessions/src/composer/view/completion.rs`：补全菜单使用 Modern Raised 表面、边框、字级、间距、最小行高和焦点色；保留原有 completion rows、选中语义、accept 回调及 `reveal_selected` 测量滚动逻辑。
-- `crates/ui-sessions/README.md`：仅更新 composer 视图表格段落，说明 Modern 呈现、既有 locale 信号、真实能力边界。
+- `crates/ui/ui-sessions/src/composer/view.rs`：新增私有 locale 信号别名和 `tr` 辅助函数，读取客户端已有的 I18n，不新建 locale owner。公开 `panel` 与 `AgentActions` 签名不变。
+- `crates/ui/ui-sessions/src/composer/view/panel.rs`：输入框改用 `ComposerBorder`，边距、边框继续来自 Modern token；附件托盘位于编辑器下、固定操作行上。Stop/Send 用现有 `square` / `arrow-up` SVG 配方代替文字图形，保持圆形和可访问名称。仅 Send 使用 `primary_action` 对应的 Accent/OnAccent 语义；Stop 使用安静的危险色。保留原来的 disabled 条件、回调、原生 proposal/completion 属性和事件转发、输入高度预算与短屏下限。
+- `crates/ui/ui-sessions/src/composer/view/controls.rs`：保留独立滚动 shelf、原隐藏条件及 20% 高度预算，统一 Modern 间距，向私有子视图传递已有 locale 信号。
+- `crates/ui/ui-sessions/src/composer/view/selectors.rs`：Agent/Model/Thinking/Connect 的触发器、菜单、分组标题、描述、tooltip、hover/focus 使用 Modern 色彩与字级；选择指示与下拉箭头使用现有 SVG。Agent 菜单沿用 `SessionAgentNewSession` 说明。仍只显示广告的 controls / choices，菜单原始 source、提交 gates、选择顺序和 create-session 行为未变。
+- `crates/ui/ui-sessions/src/composer/view/permissions.rs`：请求卡片改用低对比 inset、边框和 Modern 字级；Cancel 仍在所有广告选项之前，没有默认批准。保留 request/source 比对、提交序号、pending/immediate custody 及回执处理，仅本地说明文字走 I18n。
+- `crates/ui/ui-sessions/src/composer/view/queue.rs`：实际 recovery / permission timeout / stop 状态放入安静的 inset 状态卡；无状态时不留空卡。不创造 queue 数据或控制入口，不改变原始状态文字。
+- `crates/ui/ui-sessions/src/composer/view/attachments.rs`：保留逐 occurrence 虚拟化、不可变 source 捕获、移除 gate 及回调；移除按钮使用真实 `circle-x` 图标，本地元数据、说明与可访问名称本地化。
+- `crates/ui/ui-sessions/src/composer/view/completion.rs`：补全菜单使用 Modern Raised 表面、边框、字级、间距、最小行高和焦点色；保留原有 completion rows、选中语义、accept 回调及 `reveal_selected` 测量滚动逻辑。
+- `crates/ui/ui-sessions/README.md`：仅更新 composer 视图表格段落，说明 Modern 呈现、既有 locale 信号、真实能力边界。
 
 ## 对照 `docs/previews/modern.html`
 
@@ -81,7 +81,7 @@ pub fn panel<M: ComposerModel>(
 - `cargo ck -p octarium-ui-sessions`：退出 101，阻塞在其他页面依赖，不修改其文件：
 
   ```text
-  crates/ui-message/src/view.rs:48:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
+  crates/ui/ui-message/src/view.rs:48:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
   error: could not compile `octarium-ui-message` (lib) due to 1 previous error
   ```
 
@@ -96,10 +96,10 @@ pub fn panel<M: ComposerModel>(
 - `cargo ck -p octarium-ui-sessions`：退出 101；前次 `ui-message` 错误已不再出现，当前阻塞在另一页面的四个错误：
 
   ```text
-  crates/ui-subagents/src/view/details.rs:124:39: error[E0507]: cannot move out of `inspect`, a captured variable in an `Fn` closure: `inspect` is moved here
-  crates/ui-subagents/src/view/panel.rs:354:53: error[E0507]: cannot move out of `collapsed`, a captured variable in an `Fn` closure: `collapsed` is moved here
-  crates/ui-subagents/src/view/panel.rs:393:59: error[E0382]: use of partially moved value: `identity`: value used here after partial move
-  crates/ui-subagents/src/view/panel.rs:622:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
+  crates/ui/ui-subagents/src/view/details.rs:124:39: error[E0507]: cannot move out of `inspect`, a captured variable in an `Fn` closure: `inspect` is moved here
+  crates/ui/ui-subagents/src/view/panel.rs:354:53: error[E0507]: cannot move out of `collapsed`, a captured variable in an `Fn` closure: `collapsed` is moved here
+  crates/ui/ui-subagents/src/view/panel.rs:393:59: error[E0382]: use of partially moved value: `identity`: value used here after partial move
+  crates/ui/ui-subagents/src/view/panel.rs:622:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
   error: could not compile `octarium-ui-subagents` (lib) due to 4 previous errors
   ```
 

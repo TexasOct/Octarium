@@ -4,16 +4,16 @@
 
 仅修改授权视图、终端 crate README、terminal 专属 i18n 区块及本报告；未修改客户端、controller、PTY seam、runtime、settlement、宿主 trait、theme 或 manifest。工作树已有其他会话改动，不能将整个 `git status` 视为本页产物。
 
-- `crates/ui-terminal/src/view.rs`：注册 `page` 子模块，新增导出 `terminal_page`、`TerminalPageCopy`、`TerminalPageText`；保留原有 `terminal(TerminalLeaf)` 签名。
-- `crates/ui-terminal/src/view/page.rs`：新增 Modern 终端页。页头包含终端标题、真实观测状态和工作区终端标识；根据传入的真实 daemon terminal id 提供启动或附着动作；保留 AppKit 网格、原始回执信息、失败详情和显式恢复输入。
+- `crates/ui/ui-terminal/src/view.rs`：注册 `page` 子模块，新增导出 `terminal_page`、`TerminalPageCopy`、`TerminalPageText`；保留原有 `terminal(TerminalLeaf)` 签名。
+- `crates/ui/ui-terminal/src/view/page.rs`：新增 Modern 终端页。页头包含终端标题、真实观测状态和工作区终端标识；根据传入的真实 daemon terminal id 提供启动或附着动作；保留 AppKit 网格、原始回执信息、失败详情和显式恢复输入。
   - 初始未连接、启动中、失败、关闭、结束状态使用本地化 copy，非网格状态使用 `style::empty_state`。
   - 关闭进程需先打开行内确认，再显式确认；取消在前，不绑定 Enter 确认。只在确认打开且无组合输入时注册 Escape，关闭决定捕获 generation 并与当前 controller generation 再校验。
   - launch/attach 与 close 成功入队后立即禁用重复提交；从不自动重试、重放、在 mount 时启动，或在 unmount 时关闭进程。
   - 所有新页面文案与 accessibility label 由响应式 copy 生成；外部错误仅作为本地化消息的原样参数。receipt 对象原样传入 copy，禁止将入队成功伪装为执行成功。
   - native grid 始终只创建一次；语言、状态与回执更新不重建网格。
-- `crates/ui-terminal/src/view/page/tests.rs`：覆盖关闭动作可用状态、真实附着与启动文案分支、退出码与关闭未确认状态投影。
-- `crates/ui-terminal/src/view/platform.rs`：增加单独的 UI-only `terminal-composition` 通知，在 set-marked / unmark / committed text 时同步 composition。不会进入 PTY 输入队列，不改变命令序列、admission epoch 或 no-replay。组合期间禁用新页启动/附着、恢复、关闭、确认、取消动作。
-- `crates/ui-terminal/README.md`：新增完整入口、生命周期、typed i18n 映射与原生检查说明。
+- `crates/ui/ui-terminal/src/view/page/tests.rs`：覆盖关闭动作可用状态、真实附着与启动文案分支、退出码与关闭未确认状态投影。
+- `crates/ui/ui-terminal/src/view/platform.rs`：增加单独的 UI-only `terminal-composition` 通知，在 set-marked / unmark / committed text 时同步 composition。不会进入 PTY 输入队列，不改变命令序列、admission epoch 或 no-replay。组合期间禁用新页启动/附着、恢复、关闭、确认、取消动作。
+- `crates/ui/ui-terminal/README.md`：新增完整入口、生命周期、typed i18n 映射与原生检查说明。
 - `crates/i18n/src/message.rs`、`crates/i18n/locales/en-US.ftl`、`crates/i18n/locales/zh-CN.ftl`：只在 `dispatch:terminal` 区块插入对应内容。
 
 ### 与 `docs/previews/modern.html` 的对照
@@ -91,8 +91,8 @@ pub type TerminalPageCopy = Rc<dyn Fn(TerminalPageText) -> String>;
 - `cargo ck -p octarium-ui-terminal` 首轮失败（exit 101）：
 
 ```text
-crates/ui-terminal/src/view/page.rs:6:63: warning: unused import: `dimension`
-crates/ui-terminal/src/view/page.rs:238:18: error[E0599]: no method named `label` found for struct `nsh_base::button::ButtonElement` in the current scope
+crates/ui/ui-terminal/src/view/page.rs:6:63: warning: unused import: `dimension`
+crates/ui/ui-terminal/src/view/page.rs:238:18: error[E0599]: no method named `label` found for struct `nsh_base::button::ButtonElement` in the current scope
 ```
 
 另有同类错误 4 处。已删未用 import，将五处按钮 `.label(...)` 改为真实的 `.accessibility_label(...)`；修正后的任务 `bdf02c776` 已通过终端全部检查。两个早期排队任务 `b178c8dda` / `b92184246` 也因修正前的相同错误停止，不代表修正后的结果。

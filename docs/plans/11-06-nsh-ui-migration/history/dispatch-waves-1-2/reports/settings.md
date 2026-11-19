@@ -2,17 +2,17 @@
 
 ## 实现范围与 Modern 对照
 
-- `crates/ui-settings/src/view.rs`：注册 `navigation`、`copy` 展示模块。
-- `crates/ui-settings/src/view/navigation.rs`：全窗口目的地；顶部标题、Done，左侧带图标及 selected 状态的五个分类（外观、主题颜色、字体、代码高亮、语言）。右侧单分类滚动内容列，使用 Modern pane、阅读列宽与共享间距。小于共享 medium 断点时改为分类列表→详情→返回，不强塞两栏。
-- `crates/ui-settings/src/view/panel.rs`：保留现有公开方法签名；新增 `set_copy`。外观卡片保留小型预览和显式勾选；加载、不可用、未保存、失败与持久化状态、分类 Retry 使用 MessageId。提交与重试仍委托原有 Selection/Preferences。
-- `crates/ui-settings/src/view/fonts.rs`：四类真实字体偏好、继承／系统默认、输入并应用、重置及实时样例；明确说明字体 fallback 与终端尚未挂载，不伪造字体枚举或实际字体验收。分类切换、窄窗返回、关闭重开不卸载输入草稿。
-- `crates/ui-settings/src/view/preset.rs`：八种真实主题色、selected 状态、主题预览与当前选择说明，采用共享样式 token。
-- `crates/ui-settings/src/view/locale.rs`：系统／英语／简体中文偏好，移除旧的“语言目录未挂载”说明；保存行为不变。
-- `crates/ui-settings/src/view/syntax.rs`：真实主题 ID、缺失主题／未接目录提示、资源状态与诊断、可用时的导入／刷新；只调整呈现和 IME guard，保留 owner/request/admission/published 的关联与旧回执规则。
-- `crates/ui-settings/src/view/copy.rs`：直接使用 `octarium_i18n::message::MessageId` 与 I18n 目录，没有自造文案枚举或英文 fallback 表。
-- `crates/ui-settings/src/view/panel/tests.rs`：补充 retained 草稿、窄窗列表／详情、组合输入阻止导航与 Done、响应式语言切换不重建输入测试。
-- `crates/ui-settings/README.md`：模块边界、响应式布局、locale 接线和原生验收限制。
-- 按更新后的共同规则，仅给 `crates/ui-settings/Cargo.toml` 增加 `octarium-i18n.workspace = true`，并在 `apps/octarium-client/tests/ui_architecture.rs` 的本 crate 允许列表增加同一依赖。未修改其他页面代码、ui-theme、worker、selection 或客户端集成实现；未执行 git 写操作。Cargo 解析会产生本 crate 新依赖的 lockfile 边，交由集成统一处理。
+- `crates/ui/ui-settings/src/view.rs`：注册 `navigation`、`copy` 展示模块。
+- `crates/ui/ui-settings/src/view/navigation.rs`：全窗口目的地；顶部标题、Done，左侧带图标及 selected 状态的五个分类（外观、主题颜色、字体、代码高亮、语言）。右侧单分类滚动内容列，使用 Modern pane、阅读列宽与共享间距。小于共享 medium 断点时改为分类列表→详情→返回，不强塞两栏。
+- `crates/ui/ui-settings/src/view/panel.rs`：保留现有公开方法签名；新增 `set_copy`。外观卡片保留小型预览和显式勾选；加载、不可用、未保存、失败与持久化状态、分类 Retry 使用 MessageId。提交与重试仍委托原有 Selection/Preferences。
+- `crates/ui/ui-settings/src/view/fonts.rs`：四类真实字体偏好、继承／系统默认、输入并应用、重置及实时样例；明确说明字体 fallback 与终端尚未挂载，不伪造字体枚举或实际字体验收。分类切换、窄窗返回、关闭重开不卸载输入草稿。
+- `crates/ui/ui-settings/src/view/preset.rs`：八种真实主题色、selected 状态、主题预览与当前选择说明，采用共享样式 token。
+- `crates/ui/ui-settings/src/view/locale.rs`：系统／英语／简体中文偏好，移除旧的“语言目录未挂载”说明；保存行为不变。
+- `crates/ui/ui-settings/src/view/syntax.rs`：真实主题 ID、缺失主题／未接目录提示、资源状态与诊断、可用时的导入／刷新；只调整呈现和 IME guard，保留 owner/request/admission/published 的关联与旧回执规则。
+- `crates/ui/ui-settings/src/view/copy.rs`：直接使用 `octarium_i18n::message::MessageId` 与 I18n 目录，没有自造文案枚举或英文 fallback 表。
+- `crates/ui/ui-settings/src/view/panel/tests.rs`：补充 retained 草稿、窄窗列表／详情、组合输入阻止导航与 Done、响应式语言切换不重建输入测试。
+- `crates/ui/ui-settings/README.md`：模块边界、响应式布局、locale 接线和原生验收限制。
+- 按更新后的共同规则，仅给 `crates/ui/ui-settings/Cargo.toml` 增加 `octarium-i18n.workspace = true`，并在 `apps/octarium-client/tests/ui_architecture.rs` 的本 crate 允许列表增加同一依赖。未修改其他页面代码、ui-theme、worker、selection 或客户端集成实现；未执行 git 写操作。Cargo 解析会产生本 crate 新依赖的 lockfile 边，交由集成统一处理。
 
 已对齐 `docs/previews/modern.html` 的设置导航、选中项、圆角内容面板、克制标题／说明层级、分组间距和可滚动内容列。使用共享 `ModernStyled`、`label_action`、space/shape/dimension/typography；图标来自现有资源。
 
@@ -100,7 +100,7 @@ Failure {
 }
 ```
 
-未修改共享 fixture，改为使用其已有参数名，并同步英中 settings block 与本页调用：请求号 `id`、旧 owner 说明 `summary`、字体请求／生效 `setting`／`value`、目录修订 `used`／`window`、模式 `state`、详情 `reason`。`b229299fd` 重跑验证此修复。自动诊断提及其他页面 `crates/ui-sessions/src/composer/view/controls.rs` 的旧错误，按所有权规则未修改。
+未修改共享 fixture，改为使用其已有参数名，并同步英中 settings block 与本页调用：请求号 `id`、旧 owner 说明 `summary`、字体请求／生效 `setting`／`value`、目录修订 `used`／`window`、模式 `state`、详情 `reason`。`b229299fd` 重跑验证此修复。自动诊断提及其他页面 `crates/ui/ui-sessions/src/composer/view/controls.rs` 的旧错误，按所有权规则未修改。
 
 开发中曾出现测试编译错误，已修复：
 

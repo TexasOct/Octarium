@@ -4,24 +4,24 @@
 
 仅修改 Git 视图所属文件、crate README 的 Git 说明，以及三个 i18n 文件的 `dispatch:git` 块；未修改客户端、reader、共享主题、其他页面或 Cargo 清单，未执行 Git 写操作。
 
-- `crates/ui-files/src/view/git.rs`
+- `crates/ui/ui-files/src/view/git.rs`
   - 工具行使用 `ShellReadOnly`；刷新沿用 `icon_action("refresh-cw")`，无障碍名称使用 `GitRefresh`。
   - 保留 `git_panel(...)` 签名，新增可注入窗口 locale signal 的入口。
   - 历史、提交文件和差异说明改用 MessageId；提交和文件按钮补充本地化无障碍名称。
   - 保留原来的 scope、generation、repository、service 和不可变 commit/file 检查；刷新回调补充即时 disabled 检查。IME pin 和 loading 时不提交读取意图。
-- `crates/ui-files/src/view/git/status.rs`
+- `crates/ui/ui-files/src/view/git/status.rs`
   - 纯展示投影：Conflicts → Unstaged → Staged，组标题显示完整计数。
   - index/worktree 独立计算，同一路径可以同时出现在 staged/unstaged；冲突只进入冲突组。
   - 按原始路径字节排序，以原始字节作为行 key，显示转换不改变身份。
-- `crates/ui-files/src/view/git/presentation.rs`
+- `crates/ui/ui-files/src/view/git/presentation.rs`
   - 安静的分支名称、短 HEAD、磁盘/草稿说明与手动刷新范围说明。
   - 目录弱化、文件名使用正文层级；状态带字母，不依赖颜色，行的无障碍名包含本地化状态全称与完整路径。
   - 空组隐藏，每组最多显示 200 行，超过时明确提示，计数仍包含全部行。
   - loading、clean、保留旧快照后的失败/stale、不可用状态使用安静状态行。
   - 保留文本 patch；二进制、编码、submodule、metadata、超限情况使用本地化说明，超限使用真实字节上限而非固定 2 MiB 文案。
-- `crates/ui-files/src/view/git/tests.rs`、`crates/ui-files/src/view/git/tests/authority.rs`
+- `crates/ui/ui-files/src/view/git/tests.rs`、`crates/ui/ui-files/src/view/git/tests/authority.rs`
   - 覆盖分组、计数、目录/文件名、非 UTF-8 字节身份、mounted UI、Observe 意图、IME/loading 禁用、状态切换、locale 更新及不可变读取 authority 检查。
-- `crates/ui-files/README.md`
+- `crates/ui/ui-files/README.md`
   - 记录入口、只读边界、分组/截断约定与 reader 状态限制。
 
 已对齐 `docs/previews/modern.html` 的 Git 工具行、branch/HEAD 层级、分组列表、计数、弱化目录、字母状态、空组隐藏和磁盘说明。没有添加 Stage／Unstage／Commit、搜索、模式切换或其他无后端能力的入口；提交历史及已有 diff 阅读继续保留。
@@ -104,7 +104,7 @@ pub fn git_panel_localized<M: FilesModel>(
   Summary: 7/21 tests run: 6 passed, 1 failed; 14/21 tests were not run
   ```
   已改用共享 fixture 已支持的 `count`／`window` 参数，并同步两语言和视图调用；未修改共享测试。
-- `rustfmt --edition 2024 --check crates/ui-files/src/view/git.rs`：通过（覆盖该模块注册的 owned 子模块）。没有执行会格式化同 crate 编辑器 agent 文件的整 crate fmt。
+- `rustfmt --edition 2024 --check crates/ui/ui-files/src/view/git.rs`：通过（覆盖该模块注册的 owned 子模块）。没有执行会格式化同 crate 编辑器 agent 文件的整 crate fmt。
 - owned Git 五个 Rust 文件的主动 LSP diagnostics：0 diagnostics。此项不替代 Cargo 验证。
 
 ### 最终重跑结果
@@ -136,7 +136,7 @@ cargo nextest run -p octarium-i18n --lib
 
   `shipping_messages_format_without_fallback`、`shipping_catalogs_exactly_match_registry` 同因失败。此轮不再报告 `git-diff-limit` 参数错误，但因共享 catalog 检查先失败，不能据此声称 i18n 全量通过。按所有权规则未修改 conversation 块，需主会话在页面合并完成后重跑 i18n 测试。
 
-最终 `rustfmt --edition 2024 --check crates/ui-files/src/view/git.rs` 通过；只检查 Git 模块树，避免整 crate 格式化改动编辑器 agent 文件。
+最终 `rustfmt --edition 2024 --check crates/ui/ui-files/src/view/git.rs` 通过；只检查 Git 模块树，避免整 crate 格式化改动编辑器 agent 文件。
 
 ## 5. 原生窗口检查清单
 

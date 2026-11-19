@@ -33,8 +33,8 @@ Windows／remote、性能验收、全链路分配预算尚未交付。工作树�
   新增 `apps/octarium-client/src/ipc/pty/output.rs`、
   `apps/octarium-client/src/ipc/pty/output/scopes.rs`：有界inbox、Data合并、ACK mailbox、
   clean EOF保留已验证尾部、旧scope不跟随reacquire复活。
-- `crates/ui-terminal/src/pty.rs`、`crates/ui-terminal/src/controller.rs`、
-  `crates/ui-terminal/src/controller/runtime.rs`、`crates/ui-terminal/src/controller/wait.rs`：
+- `crates/ui/ui-terminal/src/pty.rs`、`crates/ui/ui-terminal/src/controller.rs`、
+  `crates/ui/ui-terminal/src/controller/runtime.rs`、`crates/ui/ui-terminal/src/controller/wait.rs`：
   try_pull/wake/parsed/split_control、parser与控制writer分离、reply FIFO、sync压力flush与EOF barrier。
 - `apps/octarium-daemon/Cargo.toml`、`Cargo.lock`：仅新增daemon测试所需的test-support开发依赖。
 
@@ -47,10 +47,10 @@ Windows／remote、性能验收、全链路分配预算尚未交付。工作树�
 - 新增 `apps/octarium-client/src/ipc/pty/output/tests.rs`、
   `apps/octarium-client/src/ipc/pty/output/tests/closed.rs`：真实daemon子进程、credit、gap、
   退出尾部、detach、release/reacquire、控制断线、clean EOF。
-- `crates/ui-terminal/src/controller/runtime/tests.rs`；新增
-  `crates/ui-terminal/src/controller/runtime/tests/output.rs`：无轮询fake、慢控制writer、
+- `crates/ui/ui-terminal/src/controller/runtime/tests.rs`；新增
+  `crates/ui/ui-terminal/src/controller/runtime/tests/output.rs`：无轮询fake、慢控制writer、
   reply满时sync timeout/credit、gap不伪造消费、EOF回复barrier。
-- `crates/ui-terminal/src/view/body/tests.rs`：仅本任务的GatedPty cursor递增修复。
+- `crates/ui/ui-terminal/src/view/body/tests.rs`：仅本任务的GatedPty cursor递增修复。
 - `apps/octarium-client/src/ipc/remote/tests.rs`、
   `apps/octarium-client/src/ipc/connection/tests.rs`、
   `apps/octarium-client/src/ipc/backend/permissions/tests.rs`、
@@ -60,7 +60,7 @@ Windows／remote、性能验收、全链路分配预算尚未交付。工作树�
 ### 实际文档
 
 - `crates/protocol/README.md`、`crates/wire/README.md`、`crates/transport/README.md`、
-  `crates/quic/README.md`、`crates/ui-terminal/README.md`、
+  `crates/quic/README.md`、`crates/ui/ui-terminal/README.md`、
   `apps/octarium-daemon/README.md`、`apps/octarium-client/README.md`。
 - `docs/spec/workspace/workspace-dock-snapshot-contract.md`。
 - `docs/plans/11-10-quic-direct-remote/contracts.md`、
@@ -177,14 +177,14 @@ connection/dispatch/ledger 现有内联测试随各文件一起改。
 
 | 标记 | 文件 | 改动 |
 | --- | --- | --- |
-| M | `crates/ui-terminal/src/pty.rs` | 可拆分 output/input owner、非阻塞 pull/wake/parsed ACK、独立取消契约 |
-| M | `crates/ui-terminal/src/controller.rs` | re-export Wake，不额外增加根级 facade |
-| M | `crates/ui-terminal/src/controller/runtime.rs` | 分离 parser/唯一I/O writer、输入与reply有界FIFO、取消/receipt/drain barrier、ParserProgress与sync压力flush |
-| M | `crates/ui-terminal/src/controller/wait.rs` | 公共 Wake、事件等待／deadline，注册后重查 |
-| N | `crates/ui-terminal/src/controller/wait/tests.rs` | wake-before-wait、并发注册、deadline、close |
-| M | `crates/ui-terminal/src/controller/runtime/tests.rs` | 测试 fake 改新接口；注册 output 测试模块 |
-| N | `crates/ui-terminal/src/controller/runtime/tests/output.rs` | 同步更新/credit死锁、容量转移、最坏回放、慢write与reply满、UTF-8/CSI、gap、尾部/Unknown |
-| M | `crates/ui-terminal/src/view/body/tests.rs` | GatedPty fake、真实递增 cursor |
+| M | `crates/ui/ui-terminal/src/pty.rs` | 可拆分 output/input owner、非阻塞 pull/wake/parsed ACK、独立取消契约 |
+| M | `crates/ui/ui-terminal/src/controller.rs` | re-export Wake，不额外增加根级 facade |
+| M | `crates/ui/ui-terminal/src/controller/runtime.rs` | 分离 parser/唯一I/O writer、输入与reply有界FIFO、取消/receipt/drain barrier、ParserProgress与sync压力flush |
+| M | `crates/ui/ui-terminal/src/controller/wait.rs` | 公共 Wake、事件等待／deadline，注册后重查 |
+| N | `crates/ui/ui-terminal/src/controller/wait/tests.rs` | wake-before-wait、并发注册、deadline、close |
+| M | `crates/ui/ui-terminal/src/controller/runtime/tests.rs` | 测试 fake 改新接口；注册 output 测试模块 |
+| N | `crates/ui/ui-terminal/src/controller/runtime/tests/output.rs` | 同步更新/credit死锁、容量转移、最坏回放、慢write与reply满、UTF-8/CSI、gap、尾部/Unknown |
+| M | `crates/ui/ui-terminal/src/view/body/tests.rs` | GatedPty fake、真实递增 cursor |
 | M | `apps/octarium-client/src/nsh/ui/dock/confirmation/tests.rs` | TerminalPty fake 配合新接口 |
 
 本轮不改 native painter、frame/mailbox 或 scrollback；真实 UI 性能仍需测量。
@@ -307,7 +307,7 @@ protocol codec/handshake 的通用自定义范围测试不必改成当前版本�
 - **M** `docs/spec/workspace/workspace-dock-snapshot-contract.md`
 - **M** `crates/protocol/README.md`、`crates/wire/README.md`、`crates/transport/README.md`
 - **M** `crates/quic/README.md`、`crates/bootstrap/README.md`
-- **M** `crates/ui-terminal/README.md`
+- **M** `crates/ui/ui-terminal/README.md`
 - **M** `apps/octarium-daemon/README.md`、`apps/octarium-client/README.md`
 - **F** `apps/octarium-server/README.md`：task05 创建后同步 output owner/门禁。
 

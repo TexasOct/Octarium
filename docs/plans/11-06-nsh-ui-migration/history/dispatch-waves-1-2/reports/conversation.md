@@ -10,16 +10,16 @@
   - 转录保持居中、共享阅读宽度上限与响应式 inset，调整阅读间距。
   - 显式展示“跟随最新消息／已暂停跟随”，暂停时提供带图标和无障碍名称的回到最新操作；保持完整 reading source 复核、每个 source 的跟随意图与内容尺寸变化不暂停跟随的原逻辑。
   - 保留 composer 的挂载方式及 `panel` 全部参数；未改变输入、IME、焦点或提交语义。
-- `crates/ui-message/src/view.rs`
+- `crates/ui/ui-message/src/view.rs`
   - 保持同一递归行渲染树及 `RowStyle::{Session, Child}`。Session 用户气泡右对齐、内容宽度、自适应上限 84%，使用共享 message surface、边框、圆角和间距；Child 保持原来的满宽阅读策略。
   - 助手正文不加装饰卡片，工具／代码使用 `modern_inset`，富文本、代码、图片和终端内容继续由原来的 `ui-text` 路径呈现。
   - 折叠使用公共操作配方及现有事实标题；默认关闭、source RowId 状态归属、隐藏而不销毁后代均保留。非折叠标题为普通文本，不伪装成禁用按钮。
   - 原文复制入口与无障碍名使用 i18n；仍捕获 canonical section key 和未格式化原文，按当前树同时复核 key 和字节内容后才提交。没有“复制成功”或平台已确认写入的声明，页脚明确说明结果未确认。
   - 保持原 `message_row` 公开签名，新增接受应用 locale signal 的入口，二者共用一个实现。
-- `crates/ui-message/src/view/tests.rs`
+- `crates/ui/ui-message/src/view/tests.rs`
   - 新增原文复制复核测试：原始字节、格式化文本差异、原文替换、source／namespace 替换、删除以及分组后代中的 section。
   - 这些是复核逻辑测试，不是原生剪贴板或挂载后控件测试。
-- `crates/ui-message/README.md`
+- `crates/ui/ui-message/README.md`
   - 记录共享 renderer、新的 locale 接入方式、Modern 行样式及测试边界。
 - `crates/i18n/src/message.rs`、`crates/i18n/locales/en-US.ftl`、`crates/i18n/locales/zh-CN.ftl`
   - 仅追加 conversation block 的枚举与中英文文案，没有格式化这三个共享文件。
@@ -88,7 +88,7 @@ pub fn message_row_localized(
 - 首次 `cargo ck -p octarium-ui-message` 失败，定位在本页拥有文件：
 
   ```text
-  crates/ui-message/src/view.rs:48:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
+  crates/ui/ui-message/src/view.rs:48:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
   error: could not compile `octarium-ui-message` (lib) due to 1 previous error
   ```
 
@@ -121,10 +121,10 @@ pub fn message_row_localized(
 - 修复后的 `cargo ck -p octarium-ui-message -p octarium-client`：ui-message 已编译，整体被并发页面的以下错误阻断（exit 101），未越权修复：
 
   ```text
-  crates/ui-subagents/src/view/details.rs:124:39: error[E0507]: cannot move out of `inspect`, a captured variable in an `Fn` closure: `inspect` is moved here
-  crates/ui-subagents/src/view/panel.rs:352:53: error[E0507]: cannot move out of `collapsed`, a captured variable in an `Fn` closure: `collapsed` is moved here
-  crates/ui-subagents/src/view/panel.rs:391:59: error[E0382]: use of partially moved value: `identity`: value used here after partial move
-  crates/ui-subagents/src/view/panel.rs:620:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
+  crates/ui/ui-subagents/src/view/details.rs:124:39: error[E0507]: cannot move out of `inspect`, a captured variable in an `Fn` closure: `inspect` is moved here
+  crates/ui/ui-subagents/src/view/panel.rs:352:53: error[E0507]: cannot move out of `collapsed`, a captured variable in an `Fn` closure: `collapsed` is moved here
+  crates/ui/ui-subagents/src/view/panel.rs:391:59: error[E0382]: use of partially moved value: `identity`: value used here after partial move
+  crates/ui/ui-subagents/src/view/panel.rs:620:23: error[E0277]: can't compare `Rc<RefCell<I18n>>` with `Rc<RefCell<I18n>>`: no implementation for `Rc<RefCell<I18n>> == Rc<RefCell<I18n>>`
   error: could not compile `octarium-ui-subagents` (lib) due to 4 previous errors
   ```
 
@@ -132,7 +132,7 @@ pub fn message_row_localized(
 - 首轮可运行的 `cargo nextest run -p octarium-ui-message --lib`：90 tests run，89 passed、1 failed。本页新增测试的 parent／child fixture 误用了相同 `DisplayKey(1)`，导致 `find_row` 按设计先命中父行；并非生产逻辑故障。精确断言位置：
 
   ```text
-  thread 'view::tests::copy_revalidates_sections_inside_collapsed_group_children' panicked at crates/ui-message/src/view/tests.rs:83:5:
+  thread 'view::tests::copy_revalidates_sections_inside_collapsed_group_children' panicked at crates/ui/ui-message/src/view/tests.rs:83:5:
   assertion failed: copy_source_is_current(std::slice::from_ref(&group), section.key, &section.text)
   ```
 

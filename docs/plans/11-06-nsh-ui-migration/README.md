@@ -38,7 +38,7 @@ NSH 已接管默认 `octarium-ui` 入口，当前依赖为 workspace／lockfile 
 - 桌面保留本地工作能力；手机、平板与 Web 的远程连接、认证、凭据和发布能力分别验收，
   不从桌面窗口通过推导其他平台已完成。
 - Modern 视觉参考是 [modern.html](../../previews/modern.html)，不是待提供的另一份设计。
-  公共数值由 [`ui-theme::design`](../../../crates/ui-theme/src/design.rs) 维护，feature 不另建调色板。
+  公共数值由 [`ui-theme::design`](../../../crates/ui/ui-theme/src/design.rs) 维护，feature 不另建调色板。
 - 行为、身份、权限、原始回执与持久化遵守当前源码及有效契约，不能用预览脚本替代。
   文件模式按[文件呈现契约](../../spec/ui/file-presentation-contract.md)区分普通源码与文档预览；
   预览里的 Git、材质、字体或其他控件不自动授权新增产品能力。

@@ -10,11 +10,11 @@
 
 ## 可改文件
 
-- `crates/ui-settings/src/view.rs` 与 `crates/ui-settings/src/view/**`
+- `crates/ui/ui-settings/src/view.rs` 与 `crates/ui/ui-settings/src/view/**`
   （`fonts`、`locale`、`panel`、`preset`、`syntax`，可新增子模块）
-- `crates/ui-settings/README.md`
+- `crates/ui/ui-settings/README.md`
 
-只读参考：`crates/ui-settings/src/{preferences,selection}.rs`（worker 与 selection 是唯一写入者，
+只读参考：`crates/ui/ui-settings/src/{preferences,selection}.rs`（worker 与 selection 是唯一写入者，
 不要改其行为）、`docs/previews/modern.html` 的设置部分。
 
 ## 要点

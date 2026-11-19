@@ -40,9 +40,9 @@ NSH 原生入口／Web 入口
 
 **当前所有者**：
 `crates/ui-composer/src/composer.rs::SubmitOnEnter`；
-`crates/ui-sessions/src/panel/composer.rs::SessionPanel::submit_draft`；
-`crates/ui-sessions/src/input_policy.rs::resolve`；
-`crates/ui-sessions/src/panel/draft_binding.rs::DraftBinding`；后续 controller／authority 与 service prompt。
+`crates/ui/ui-sessions/src/panel/composer.rs::SessionPanel::submit_draft`；
+`crates/ui/ui-sessions/src/input_policy.rs::resolve`；
+`crates/ui/ui-sessions/src/panel/draft_binding.rs::DraftBinding`；后续 controller／authority 与 service prompt。
 
 **保留／提取**：draft slot、输入策略、capability 校验、accepted／rejected 采用规则、queue authority。
 NSH 重写输入控件、IME composition 事件桥、caret／selection、附件和快捷键适配。
@@ -58,7 +58,7 @@ NSH 重写输入控件、IME composition 事件桥、caret／selection、附件�
 6. 旋转、响应式换栏、后台恢复、sheet 关闭均不触发发送或清空草稿。
 
 回归种子：
-`crates/ui-sessions/src/panel/tests/composer.rs::focused_enter_sends_once_and_guards_refusal_busy_empty_and_ime`。
+`crates/ui/ui-sessions/src/panel/tests/composer.rs::focused_enter_sends_once_and_guards_refusal_busy_empty_and_ime`。
 迁移其事件级意图到 NSH 测试，并补中日文真实软键盘；原 GPUI 虚拟窗口结果不是 NSH 原生证明。
 
 ## T02. 工作区选择、保留与窗口关闭
@@ -98,10 +98,10 @@ NSH 重写输入控件、IME composition 事件桥、caret／selection、附件�
 ## T04. 消息展示、Markdown、滚动和复制
 
 **当前所有者**：
-`crates/ui-message/src/presentation.rs::{Presentation,SourceKey,DisplayKey}`、
+`crates/ui/ui-message/src/presentation.rs::{Presentation,SourceKey,DisplayKey}`、
 `presentation/execution.rs`、`content.rs`；
-`crates/ui-message/src/lib.rs::{TranscriptSync,render_conversation}`；
-`crates/ui-text/src/markdown/{references,file_targets,anchors}.rs`、`ansi.rs::visible_text`。
+`crates/ui/ui-message/src/lib.rs::{TranscriptSync,render_conversation}`；
+`crates/ui/ui-text/src/markdown/{references,file_targets,anchors}.rs`、`ansi.rs::visible_text`。
 
 提取稳定显示身份、tool 配对、source 语义、stream → history handoff、路由与安全文本投影。
 `presentation.rs` 含 `gpui_kit::SharedString`，`TranscriptSync` 混合测量／frame restoration；
@@ -123,8 +123,8 @@ NSH 重写输入控件、IME composition 事件桥、caret／selection、附件�
 ## T05. 文件、树、编辑与保存
 
 **当前所有者**：
-`crates/ui-files/src/editor.rs::FileEditor::{save,changed_since_pending_save,capture,acknowledge_capture}`；
-`crates/ui-files/src/surface.rs`、`editor/batch.rs`、`navigator/watch.rs`；
+`crates/ui/ui-files/src/editor.rs::FileEditor::{save,changed_since_pending_save,capture,acknowledge_capture}`；
+`crates/ui/ui-files/src/surface.rs`、`editor/batch.rs`、`navigator/watch.rs`；
 `apps/octarium-desktop/src/files/editor.rs`；
 `crates/store/src/files/resource.rs::FileResource::{begin_save,finish_save}` 与 service `save_existing_file`。
 
@@ -142,10 +142,10 @@ NSH 重写输入控件、IME composition 事件桥、caret／selection、附件�
 ## T06. 子代理身份、历史与独立 steer
 
 **当前所有者**：
-`crates/ui-sessions/src/controller/{inspection,authority}.rs` →
+`crates/ui/ui-sessions/src/controller/{inspection,authority}.rs` →
 `crates/service/src/{inspection,child_history}.rs`；
-`crates/ui-subagents/src/stream/canonical.rs::ChildTranscript`、
-`crates/ui-subagents/src/stream.rs::ChildEvidenceCache`。
+`crates/ui/ui-subagents/src/stream/canonical.rs::ChildTranscript`、
+`crates/ui/ui-subagents/src/stream.rs::ChildEvidenceCache`。
 
 保留 ancestry replay、证据采用缓存、history／live revision 隔离；重写树、详情 editor、
 active polling／withdrawal、disclosure／viewport 的 Entity 部分。
@@ -158,7 +158,7 @@ NSH view 不能解析 native envelopes、自行分配执行身份或持有 runti
 ## T07. 设置、hydration、即时应用与持久化
 
 **当前所有者**：
-`crates/ui-settings/src/state.rs::{SettingsState,SettingsIntent,PendingOverrides}`；
+`crates/ui/ui-settings/src/state.rs::{SettingsState,SettingsIntent,PendingOverrides}`；
 `crates/ui-app/src/app/native.rs::{apply_native_preferences,poll_native}`；
 `apps/octarium-desktop/src/app/persistence.rs`；
 `crates/store/src/persistence/coordinator.rs::ClientPreferenceCoordinator`。
@@ -183,7 +183,7 @@ NSH modal／popover 的 API 存在，不代表 Octarium 所需焦点合同已验
 
 ## T09. 终端与物理清理（独立硬门禁）
 
-**当前所有者**：`crates/ui-terminal/src/runtime.rs`（无 GPUI 但依赖 Alacritty）；
+**当前所有者**：`crates/ui/ui-terminal/src/runtime.rs`（无 GPUI 但依赖 Alacritty）；
 PTY／进程清理在 `apps/octarium-desktop/src/workspaces/terminal/`。
 
 保留 runtime／size／PTY 生命周期及 Alacritty 语义；NSH 重写 grid／glyph paint、selection、

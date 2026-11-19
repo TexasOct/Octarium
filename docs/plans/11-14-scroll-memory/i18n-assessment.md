@@ -47,12 +47,12 @@ App，方案共用；原生语言切换与 retained pane 验收仍须分别执�
 | 位置 | 当前意义 | 是否随会话数量放大 |
 | --- | --- | --- |
 | `apps/octarium-client/src/nsh/ui/app.rs:86` | UI 根 I18n | 通常每个 App／窗口一份 |
-| `crates/ui-message/src/locale.rs:19` | `SessionLocale` 工厂，供 parent projector 和 child Reader 使用 | **是，主要问题** |
-| `crates/ui-settings/src/view/copy.rs:17` | Settings 默认英文 callback，自带 catalog | 初始化备用值，随后由 app callback 替换 |
-| `crates/ui-sessions/src/composer/state.rs:109` | lazy thread-local fallback | 仅实际调用 fallback 的线程创建，不是每个 composer 一份 |
+| `crates/ui/ui-message/src/locale.rs:19` | `SessionLocale` 工厂，供 parent projector 和 child Reader 使用 | **是，主要问题** |
+| `crates/ui/ui-settings/src/view/copy.rs:17` | Settings 默认英文 callback，自带 catalog | 初始化备用值，随后由 app callback 替换 |
+| `crates/ui/ui-sessions/src/composer/state.rs:109` | lazy thread-local fallback | 仅实际调用 fallback 的线程创建，不是每个 composer 一份 |
 | `apps/octarium-client/src/nsh/scroll_memory.rs:457` | 隔离诊断根 | 仅显式运行诊断时创建 |
 
-`crates/ui-subagents/src/stream.rs` 中另外几处文本匹配位于注释，不计为构造点。
+`crates/ui/ui-subagents/src/stream.rs` 中另外几处文本匹配位于注释，不计为构造点。
 
 ### 1.2 主树已经共享；传参多不等于实例多
 
@@ -65,11 +65,11 @@ App，方案共用；原生语言切换与 retained pane 验收仍须分别执�
 
 ### 1.3 父会话：语言切换打散原本的共享
 
-`crates/ui-message/src/transcripts.rs:31–54`：新 projector 最初共享其
+`crates/ui/ui-message/src/transcripts.rs:31–54`：新 projector 最初共享其
 `Transcripts` 的 `SessionLocale`；`SessionLocale` 本身是
 `Rc<RefCell<I18n>>`，clone 不解析资源。
 
-但 `crates/ui-message/src/transcripts.rs:69–77` 在真实 locale 变化时：
+但 `crates/ui/ui-message/src/transcripts.rs:69–77` 在真实 locale 变化时：
 
 - 为 `Transcripts` 新建一个 `SessionLocale`；
 - 为每个保留 projector 各自再新建一个；
@@ -81,14 +81,14 @@ App，方案共用；原生语言切换与 retained pane 验收仍须分别执�
 
 ### 1.4 子代理：实例跟随 retained Original，而非可见面板
 
-- `crates/ui-subagents/src/reading.rs:68–79`：每个 `Reader::default()` 都立即
+- `crates/ui/ui-subagents/src/reading.rs:68–79`：每个 `Reader::default()` 都立即
   创建英文 `SessionLocale`，即便尚无 reading。
-- `crates/ui-sessions/src/controller/inspections.rs:34–50`：每个 retained
+- `crates/ui/ui-sessions/src/controller/inspections.rs:34–50`：每个 retained
   `Original` 都拥有一个 Reader。
-- `crates/ui-sessions/src/controller/inspections.rs:187–201`：刷新同一目标时，
+- `crates/ui/ui-sessions/src/controller/inspections.rs:187–201`：刷新同一目标时，
   `mem::take` 将旧 Reader 移给新请求，同时给旧 Original 留下一个**新建的默认
   Reader／catalog**。旧记录虽 `reading_retired`，仍保留该占位 Reader。
-- `crates/ui-sessions/src/controller/inspections.rs:65–69` 的 locale 更新仍遍历
+- `crates/ui/ui-sessions/src/controller/inspections.rs:65–69` 的 locale 更新仍遍历
   所有 Original；`reading_retired` 只让其跳过后续 evidence／reading adoption。
 - Original 没有逐项剪枝；当前 admission 在每个 custody 的 **256 项**处拒绝新增。
   这是 receipts／Unknown custody 上限，不能为释放词表而删除未决操作。
@@ -195,11 +195,11 @@ UI ambient context，而接收可测试的 locale／generation 快照。
 
 最小候选 **3 个生产文件**，另加针对性测试：
 
-- `crates/ui-message/src/transcripts.rs`：同一个 owner 的 projector 保持共享，
+- `crates/ui/ui-message/src/transcripts.rs`：同一个 owner 的 projector 保持共享，
   locale 变化仍将所有已本地化输出标脏。
-- `crates/ui-sessions/src/controller/inspections.rs`：保存当前 locale，保证新建
+- `crates/ui/ui-sessions/src/controller/inspections.rs`：保存当前 locale，保证新建
   和刷新后 Reader 的初始化正确；不删除 receipts／Unknown Original。
-- `crates/ui-subagents/src/reading.rs`：为 Reader 的初始 locale／资源注入提供
+- `crates/ui/ui-subagents/src/reading.rs`：为 Reader 的初始 locale／资源注入提供
   明确入口，并避免 retired 占位状态再次承担完整 catalog。
 
 实际是否还需修改 `SessionLocale` 的接口，以实施时验证为准。本阶段不等于
@@ -210,9 +210,9 @@ UI ambient context，而接收可测试的 locale／generation 快照。
 | owner | 文件 |
 | --- | --- |
 | 本地化核心（3） | `crates/i18n/src/lib.rs`、`crates/i18n/src/catalog.rs`、`crates/i18n/src/diagnostics.rs` |
-| Parent／child（3） | `crates/ui-message/src/locale.rs`、`crates/ui-message/src/transcripts.rs`、`crates/ui-subagents/src/reading.rs` |
-| Session consumer（2） | `crates/ui-sessions/src/controller/inspections.rs`、`crates/ui-sessions/src/composer/state.rs` |
-| Settings adapter（2） | `crates/ui-settings/src/view/copy.rs`、`crates/ui-settings/src/view/panel.rs` |
+| Parent／child（3） | `crates/ui/ui-message/src/locale.rs`、`crates/ui/ui-message/src/transcripts.rs`、`crates/ui/ui-subagents/src/reading.rs` |
+| Session consumer（2） | `crates/ui/ui-sessions/src/controller/inspections.rs`、`crates/ui/ui-sessions/src/composer/state.rs` |
+| Settings adapter（2） | `crates/ui/ui-settings/src/view/copy.rs`、`crates/ui/ui-settings/src/view/panel.rs` |
 | App／worker（4） | `apps/octarium-client/src/nsh/runtime.rs`、`apps/octarium-client/src/nsh/runtime/lifecycle.rs`、`apps/octarium-client/src/nsh/runtime/projection.rs`、`apps/octarium-client/src/nsh/ui/app.rs` |
 
 优先保持 UI feature 已有 callback 接口，不必为了词表共享立即改遍所有视图。
@@ -225,19 +225,19 @@ UI ambient context，而接收可测试的 locale／generation 快照。
 - `apps/octarium-client/src/nsh/window.rs`
 - `apps/octarium-client/src/nsh/window/lifecycle.rs`
 - `apps/octarium-client/src/nsh/window/session/hosts.rs`
-- `crates/ui-settings/src/view/copy.rs`
-- `crates/ui-settings/src/view/panel.rs`
-- `crates/ui-sessions/src/composer/state.rs`
+- `crates/ui/ui-settings/src/view/copy.rs`
+- `crates/ui/ui-settings/src/view/panel.rs`
+- `crates/ui/ui-sessions/src/composer/state.rs`
 
 其余 **35 个 facade／视图签名迁移文件**：
 
 | owner | 文件 |
 | --- | --- |
 | Client UI（12） | `apps/octarium-client/src/nsh/ui/conversation.rs`、`apps/octarium-client/src/nsh/ui/settings_syntax.rs`、`apps/octarium-client/src/nsh/ui/notifications.rs`、`apps/octarium-client/src/nsh/ui/dock/confirmation.rs`、`apps/octarium-client/src/nsh/ui/dock/projection.rs`、`apps/octarium-client/src/nsh/ui/dock/tabs.rs`、`apps/octarium-client/src/nsh/ui/hosts/file.rs`、`apps/octarium-client/src/nsh/ui/hosts/terminal.rs`、`apps/octarium-client/src/nsh/ui/shell/sidebar.rs`、`apps/octarium-client/src/nsh/ui/shell/titlebar.rs`、`apps/octarium-client/src/nsh/ui/shell/inspector.rs`、`apps/octarium-client/src/nsh/ui/shell/layout/resizing.rs` |
-| Files（6） | `crates/ui-files/src/view/files.rs`、`crates/ui-files/src/view/editor.rs`、`crates/ui-files/src/view/editor/body.rs`、`crates/ui-files/src/view/editor/hosts.rs`、`crates/ui-files/src/view/git.rs`、`crates/ui-files/src/view/git/presentation.rs` |
-| Message（4） | `crates/ui-message/src/view.rs`、`crates/ui-message/src/view/header.rs`、`crates/ui-message/src/view/media.rs`、`crates/ui-message/src/view/reply.rs` |
-| Composer（8） | `crates/ui-sessions/src/composer/view.rs`、`crates/ui-sessions/src/composer/view/panel.rs`、`crates/ui-sessions/src/composer/view/controls.rs`、`crates/ui-sessions/src/composer/view/permissions.rs`、`crates/ui-sessions/src/composer/view/queue.rs`、`crates/ui-sessions/src/composer/view/attachments.rs`、`crates/ui-sessions/src/composer/view/selectors.rs`、`crates/ui-sessions/src/composer/view/selectors/search.rs` |
-| Subagents（5） | `crates/ui-subagents/src/view.rs`、`crates/ui-subagents/src/view/copy.rs`、`crates/ui-subagents/src/view/panel.rs`、`crates/ui-subagents/src/view/details.rs`、`crates/ui-subagents/src/view/reading.rs` |
+| Files（6） | `crates/ui/ui-files/src/view/files.rs`、`crates/ui/ui-files/src/view/editor.rs`、`crates/ui/ui-files/src/view/editor/body.rs`、`crates/ui/ui-files/src/view/editor/hosts.rs`、`crates/ui/ui-files/src/view/git.rs`、`crates/ui/ui-files/src/view/git/presentation.rs` |
+| Message（4） | `crates/ui/ui-message/src/view.rs`、`crates/ui/ui-message/src/view/header.rs`、`crates/ui/ui-message/src/view/media.rs`、`crates/ui/ui-message/src/view/reply.rs` |
+| Composer（8） | `crates/ui/ui-sessions/src/composer/view.rs`、`crates/ui/ui-sessions/src/composer/view/panel.rs`、`crates/ui/ui-sessions/src/composer/view/controls.rs`、`crates/ui/ui-sessions/src/composer/view/permissions.rs`、`crates/ui/ui-sessions/src/composer/view/queue.rs`、`crates/ui/ui-sessions/src/composer/view/attachments.rs`、`crates/ui/ui-sessions/src/composer/view/selectors.rs`、`crates/ui/ui-sessions/src/composer/view/selectors/search.rs` |
+| Subagents（5） | `crates/ui/ui-subagents/src/view.rs`、`crates/ui/ui-subagents/src/view/copy.rs`、`crates/ui/ui-subagents/src/view/panel.rs`、`crates/ui/ui-subagents/src/view/details.rs`、`crates/ui/ui-subagents/src/view/reading.rs` |
 
 A 与 B 重叠 4 个文件，故完整迁移现有生产文件并集为 **52 个**；再适配
 `apps/octarium-client/src/nsh/scroll_memory.rs` 的独立诊断根，为 **53 个**。

@@ -10,8 +10,8 @@
 
 ## 可改文件
 
-- `crates/ui-files/src/view/git.rs`，可新增 `crates/ui-files/src/view/git/` 子模块
-- `crates/ui-files/README.md` 中 Git 视图相关段落
+- `crates/ui/ui-files/src/view/git.rs`，可新增 `crates/ui/ui-files/src/view/git/` 子模块
+- `crates/ui/ui-files/README.md` 中 Git 视图相关段落
 
 不要改 `view.rs`、`view/files.rs`、`view/editor.rs`（编辑器 agent 负责），也不要改
 `git/reader.rs`（只读 owner：只支持 Observe／CommitChanges／CommitDiff）。

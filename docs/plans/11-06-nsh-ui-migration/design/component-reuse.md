@@ -24,7 +24,7 @@ A/B/C 可并存：大多数组件 **数据和规则复用，渲染重写**。
 ## 2. Shell、导航与面板 C01–C13
 
 当前主要所有者：`crates/ui-app`、`crates/ui-framework`、`crates/ui-workspace`、
-`crates/ui-navigator`、`crates/ui-component`、`crates/ui-theme`。
+`crates/ui-navigator`、`crates/ui-component`、`crates/ui/ui-theme`。
 
 | ID／对象 | 复用与重写 | NSH 路径／改造约束 | 手机／平板投影 |
 | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ A/B/C 可并存：大多数组件 **数据和规则复用，渲染重写**。
 
 ## 3. 会话阅读与输入 C14–C30
 
-当前主要所有者：`crates/ui-sessions`、`crates/ui-message`、`crates/ui-text`、
+当前主要所有者：`crates/ui/ui-sessions`、`crates/ui/ui-message`、`crates/ui/ui-text`、
 `crates/ui-composer`；runtime 权威留在 Backend／service。
 
 | ID／对象 | 复用与重写 | NSH 路径／改造约束 | 手机／平板投影 |
@@ -77,7 +77,7 @@ A/B/C 可并存：大多数组件 **数据和规则复用，渲染重写**。
 
 ## 5. 文件与子代理 C34–C41
 
-当前主要所有者：`crates/ui-files`、`crates/ui-subagents`、`crates/ui-syntax`、
+当前主要所有者：`crates/ui/ui-files`、`crates/ui/ui-subagents`、`crates/ui/ui-syntax`、
 Desktop 文件适配器和 service／store；不得将文件写入权交给 renderer。
 
 | ID／对象 | 复用与重写 | NSH 路径／改造约束 | 手机／平板投影 |
@@ -93,7 +93,7 @@ Desktop 文件适配器和 service／store；不得将文件写入权交给 rend
 
 ## 6. 设置 C42–C52
 
-当前主要所有者：`crates/ui-settings`、`crates/ui-theme`、`crates/ui-app`、
+当前主要所有者：`crates/ui/ui-settings`、`crates/ui/ui-theme`、`crates/ui-app`、
 Desktop persistence 适配与 store coordinator。
 
 | ID／对象 | 复用与重写 | NSH 路径／改造约束 | 手机／平板投影 |
@@ -146,7 +146,7 @@ Desktop persistence 适配与 store coordinator。
 
 | 能力 | 当前入口 | NSH 改造要求 |
 | --- | --- | --- |
-| 终端 | `crates/ui-terminal`、`apps/octarium-desktop/src/workspaces/terminal` | 复用 PTY／Alacritty 语义，重写 grid／selection／IME／键盘；T09，独立硬门禁 |
+| 终端 | `crates/ui/ui-terminal`、`apps/octarium-desktop/src/workspaces/terminal` | 复用 PTY／Alacritty 语义，重写 grid／selection／IME／键盘；T09，独立硬门禁 |
 | 多窗口／原生菜单 | `crates/ui-app`、`apps/octarium-desktop` | action 同源、原生关闭事务、每窗偏好 fan-out，不移植 `Entity` |
 | 连接／离线／重连 | `apps/octarium-client`、`crates/transport` | T10；手机后台恢复、浏览器传输不是换皮自动获得 |
 | 图片／剪贴板／附件选择 | text／composer 与平台适配器 | 本机／宿主资源权限分开，移动平台 API 和上传协议实测 |

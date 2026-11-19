@@ -22,21 +22,21 @@ context 迁移、文件快照与图片准备共享尚未完成。**
 
 定位入口：
 
-- `crates/i18n/src/catalog.rs`；`crates/ui-message/src/transcripts.rs`；
-  `crates/ui-subagents/src/reading.rs`；`crates/ui-sessions/src/controller/inspections.rs`。
-- `crates/ui-syntax/src/service.rs:1283–1290` 与
-  `crates/ui-syntax/src/registry.rs:146–161,231–288`。
-- `crates/ui-settings/src/view/copy.rs` 与 `crates/ui-settings/src/view/fonts.rs`。
-- `crates/ui-files/src/editor.rs:392–394,857–864`、
-  `crates/ui-files/src/editor/document.rs:21–35,393–423`、
-  `crates/ui-files/src/view/editor/body.rs:59–70` 与
-  `crates/ui-files/src/view/editor.rs:248–252`。
-- `crates/ui-theme/src/style.rs:49–84`、
+- `crates/i18n/src/catalog.rs`；`crates/ui/ui-message/src/transcripts.rs`；
+  `crates/ui/ui-subagents/src/reading.rs`；`crates/ui/ui-sessions/src/controller/inspections.rs`。
+- `crates/ui/ui-syntax/src/service.rs:1283–1290` 与
+  `crates/ui/ui-syntax/src/registry.rs:146–161,231–288`。
+- `crates/ui/ui-settings/src/view/copy.rs` 与 `crates/ui/ui-settings/src/view/fonts.rs`。
+- `crates/ui/ui-files/src/editor.rs:392–394,857–864`、
+  `crates/ui/ui-files/src/editor/document.rs:21–35,393–423`、
+  `crates/ui/ui-files/src/view/editor/body.rs:59–70` 与
+  `crates/ui/ui-files/src/view/editor.rs:248–252`。
+- `crates/ui/ui-theme/src/style.rs:49–84`、
   `apps/octarium-client/src/nsh.rs:84–87` 与
   `apps/octarium-client/src/nsh/ui/app.rs:23–28`。
-- `crates/ui-text/src/image.rs:27–42`、
-  `crates/ui-text/src/image/native.rs:44–62,291–335` 与
-  `crates/ui-text/src/image/native/viewer.rs:30–47,74–75`。
+- `crates/ui/ui-text/src/image.rs:27–42`、
+  `crates/ui/ui-text/src/image/native.rs:44–62,291–335` 与
+  `crates/ui/ui-text/src/image/native/viewer.rs:30–47,74–75`。
 
 行号是本次检查时的定位，不替代当前源码。mutable parser、terminal grid、draft、
 selection、原生 binding 和操作 receipt 不是仅因“实例很多”就应全局合并的资源。
@@ -126,9 +126,9 @@ GPUI 共用此次修改，但两端原生切语言与 retained pane 行为仍需
   检查通过。
 - 除 ui-message 外，另外五个受影响包 strict scoped clippy 通过。包含
   ui-message 的 scoped／workspace strict clippy 均被三处已记录的
-  `collapsible_if` 阻塞：`crates/ui-message/src/presentation.rs:266:5`、
-  `crates/ui-message/src/presentation.rs:267:9` 与
-  `crates/ui-message/src/view/header.rs:52:5`。没有改写这些代码以掩盖结果。
+  `collapsible_if` 阻塞：`crates/ui/ui-message/src/presentation.rs:266:5`、
+  `crates/ui/ui-message/src/presentation.rs:267:9` 与
+  `crates/ui/ui-message/src/view/header.rs:52:5`。没有改写这些代码以掩盖结果。
 - full workspace test **未全绿**：
   `isolation::one_registration_host_isolates_fresh_sessions_and_retains_stopped_identity`
   在 `crates/acp/tests/runtime/isolation.rs:65:5` 报

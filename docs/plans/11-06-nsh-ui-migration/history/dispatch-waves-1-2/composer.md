@@ -10,9 +10,9 @@
 
 ## 可改文件
 
-- `crates/ui-sessions/src/composer/view.rs` 与 `crates/ui-sessions/src/composer/view/**`
+- `crates/ui/ui-sessions/src/composer/view.rs` 与 `crates/ui/ui-sessions/src/composer/view/**`
   （`panel`、`controls`、`selectors`、`permissions`、`queue`、`attachments`、`completion`）
-- `crates/ui-sessions/README.md` 中 composer 视图段落
+- `crates/ui/ui-sessions/README.md` 中 composer 视图段落
 
 只读，**不得修改**：`composer/{binding,edits,completion,protocol,port,state,macos}.rs` 与
 `controller/**`。这些是 adoption、EditAck FIFO、权限与队列 custody 的 owner，任何时序改动都可能

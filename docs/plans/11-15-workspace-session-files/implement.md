@@ -2,9 +2,100 @@
 
 [Plan](README.md) · [Design](design.md) · [Evidence](records.md)
 
-**Status: not started.** These are planned gates, not execution results.
-Product decisions Q1–Q19 are settled as recorded in the design. Review and
-confirm this implementation plan before business-code changes.
+**Status: in progress, partial P0 naming/public route, local draft custody, P4 workspace Rename / captured tab close-and-move menus and P5 Files presentation.**
+Files sorting/filtering, validated preference restoration and the single-row toolbar are
+mounted. Exclusive regular-file creation now has a store journal/live capture,
+daemon typed route and client one-shot Execute / original-only Inspect adapter.
+The bounded client pre-send custody store, background adapter coordinator and
+exact-scope runtime admission/withdrawal are integrated. Explicit asynchronous
+local Discover and same-backend/new-epoch original-only Inspect are available,
+without Execute or automatic replay. The public New file action freezes the
+activated directory or a file's lexical parent; only no selection permits a root
+fallback. Invalid names and execution/durable-ledger Busy retain the same grant
+and deadline without recapture. The window-owned naming form shares the Modern
+presentation recipe with Workspace Rename. Native composition ownership,
+per-form withdrawal and explicit original display across navigation remain
+separate from mutation authority. A public history panel supports explicit local
+Refresh and same-backend original Inspect, including retained offline inventories;
+hidden results never reopen it or move focus. Exact Completed schedules at most
+one best-effort read refresh of the original parent while its scope is current.
+Directory intent remains durably Unsupported. Files resource context/header menus
+expose Open and lexical path copy using typed root data and the original popup
+witness; disk Rename and resource Copy/Paste remain unavailable. Headless clipboard
+coverage is not OS clipboard acceptance; no full file-mutation completion is claimed. Workspace Rename now mounts the shared
+Modern dialog from a captured sidebar context action and a visible header action;
+original-request custody survives dismissal and never permits uncertain replay.
+Tab context/header menus now share exact-target Close and four directional move
+commands. Session Rename now uses the shared form and captured request/service/
+opening-incarnation fences for native Pi/Codex sessions, including inactive tabs.
+Only the original native ACK completes it; uncertain results cannot be resubmitted.
+ACP and persistent verified terminal aliases remain unavailable.
+Logical-window startup now restores the first retained catalog identity under an
+exclusive lease, without skipping Busy or manufacturing a replacement window.
+The local I/O owner retains that lease through draining; UI status polling is
+payload-free. API/store provisioning reservations atomically retain the original
+intent and workspace/session records, but are not an executor or delivery proof.
+A separate append-only dispatch marker now consumes one durable slot: only
+its newly acknowledged write returns private call-local custody, never a duplicate
+or restart read. An internal, one-attempt Pi text dispatcher now consumes that
+custody for an already-attached exact runtime, with current membership/settings
+fences and retained producer drain. A concrete non-wire local-service intake now
+retains original lease/opening/native-response custody and completes only on a
+positive native Prompt ACK, not transport admission. Timeout notifies once while
+bounded late-response custody prevents replay and unsafe idle release. The host
+now forwards the consuming original through its exact retained acquisition and
+ready host without acquiring, opening, starting, arming or retrying inside that
+call. A separate local-service continuation now starts a new Pathless retained
+owner for an existing reserved member, pinning its membership epoch and exact
+settings through startup and correlated bootstrap before dispatch. Fresh launch
+never substitutes saved native state or joins an existing generation. Failed
+confirmation retains the exact child and private custody through bounded stop and
+physical drain; hidden cleanup survives wrappers and empty output, keeping service
+retirement and polling eligible. Cancellation cannot stop a replacement owner.
+The host now exposes that continuation through a separate consuming fresh-start
+forwarding call. The daemon Execute/Inspect route retains at most 64 exact
+process originals and uses at most two of its existing four request workers; it
+arms before startup and never replays duplicates or historical markers. Unknown
+retains its private workspace interest for the daemon lifetime. Exact native ACK
+now yields private service-issued proof; the daemon worker consumes its original-
+adapter recorder and persists strict v5 historical evidence before success.
+Execute/Inspect prefer that durable ACK over process state, including after a real
+daemon reopen, without new startup or delivery. The legacy `AcceptedInProcess`
+tag carries historical identities, not current authority or task completion.
+The native-ACK-to-commit crash interval remains uncertain.
+The separate local Draft page now mounts the shared native source editor, ordered
+attachments and read-only target choices. Project-only selection survives failed
+discovery and restart. The strict v6 local draft schema retains the original
+workspace/session proposal, compact correlated reservation and exact prepared
+Execute identity and historical native acceptance without another payload copy. Strict v1–v5 reads and no-op
+retries preserve bytes/revisions; changed originals and duplicate execution
+appends are refused. The typed client Execute/Inspect adapter captures one lane
+and complete reservation; it never reconnects or replays Execute. Historical
+arm evidence overrides stale pre-arm refusal and new capacity/shutdown errors.
+The coordinator connects these ports on the existing lease-owning
+worker: Save → Freeze → Proposal → one Reserve → retain receipt → new exact
+Execute-identity append → consume the same live request. Only local preparation
+stages retain explicit Retry. Explicit single-flight Inspect reads saved proof
+or queries the same operation on the original backend. A correlated native ACK
+can append historical proof with an existing execution marker. Once the source
+acceptance is durable, the worker retains a compact receipt in the destination
+session document without changing its composer revision or exposing the prompt
+as editable content. Explicit Inspect can finish that local write on restart.
+Only after the destination write is confirmed does a separate source CAS
+archive the settled original. The durable edit fence and pending local saves
+protect newer input, including an edit back to identical content. Checked
+recovery preserves custody without stale editor hydration.
+Last-port destruction drains saves under the same lease, never resuming execution.
+The mounted first-Send action currently supports Pi text without attachments.
+The accepted destination can be selected only when registry and workspace
+observation match the original and the captured foreground intent is still
+current. Session selection waits for the corresponding dock restore. Existing
+Add project behavior has not been replaced.
+This is not completion of P4. G0–G6 remain open;
+these gates are not execution results. Product decisions Q1–Q19 are settled as
+recorded in the design. The user authorized continuing in an independent worktree;
+see [evidence](records.md) for the baseline, implemented subset and validation.
+This does not authorize arbitrary writable subagent fanout.
 
 ## Working rules
 
@@ -16,7 +107,7 @@ confirm this implementation plan before business-code changes.
 - One cohesive mutation/persistence owner per concern; original receipt custody
   spans all view entrypoints. Add only the modules needed for the slice.
 - Update owner READMEs/contracts when the production behavior changes; keep this
-  plan a proposal until actual evidence is recorded.
+  plan status aligned with actual evidence; do not close unfinished gates.
 - Existing NSH, ACP, TTY, daemon and scroll-memory plans retain their unrelated
   scopes. Reuse their owners instead of creating competing implementations.
 
@@ -372,9 +463,9 @@ Existing targeted entrypoints to preserve/extend:
 - `crates/service/src/tests/agent_creation.rs`;
   `crates/service/src/tests/prompt_ownership.rs`;
   `crates/api/tests/service_semantics.rs`.
-- `crates/ui-files/src/browser/tests.rs`;
-  `crates/ui-files/src/view/files/modern_tests.rs`;
-  `crates/ui-files/src/editor/tests.rs`;
+- `crates/ui/ui-files/src/browser/tests.rs`;
+  `crates/ui/ui-files/src/view/files/modern_tests.rs`;
+  `crates/ui/ui-files/src/editor/tests.rs`;
   `apps/octarium-daemon/src/backend/files/tests.rs`.
 - `apps/octarium-client/src/nsh/ui/shell/sidebar/tests.rs`;
   `apps/octarium-client/src/nsh/window/persistence/tests.rs`;

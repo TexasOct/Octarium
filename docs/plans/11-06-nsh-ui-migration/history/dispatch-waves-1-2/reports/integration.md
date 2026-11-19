@@ -37,8 +37,8 @@
 
 ## 仍开放（不能标为集成完成）
 
-1. **终端 IME 外壳隔离仍缺 API**：`crates/ui-terminal/src/view/page.rs` 私有 composing 信号只保护页内动作；nsh-core 0.4.0 的 NativeEvent 按目标 node 派发，不向父 view 冒泡，客户端无法在外层可靠观察 `terminal-composition`。需要 terminal owner 批准一个新增 composition observer／signal API，再把 `ViewState::terminal_composing` 接到真实状态。当前在原生终端组合输入时仍可能通过外壳切页／设置／工作区；不声称满足完整 IME 验收。
-2. **会话投影 locale**：`crates/ui-message/src/transcripts.rs` 仍以 `SessionLocale::new(SupportedLocale::EnUs)` 建立 worker projector。渲染器与外壳 copy 已本地化，但投影层生成的文本不会完整跟随设置语言。需要该 owner 的可更新 locale API，并在 locale 变化时重新投影、保留阅读与 disclosure 身份；这不是编译修复，未越权修改。
+1. **终端 IME 外壳隔离仍缺 API**：`crates/ui/ui-terminal/src/view/page.rs` 私有 composing 信号只保护页内动作；nsh-core 0.4.0 的 NativeEvent 按目标 node 派发，不向父 view 冒泡，客户端无法在外层可靠观察 `terminal-composition`。需要 terminal owner 批准一个新增 composition observer／signal API，再把 `ViewState::terminal_composing` 接到真实状态。当前在原生终端组合输入时仍可能通过外壳切页／设置／工作区；不声称满足完整 IME 验收。
+2. **会话投影 locale**：`crates/ui/ui-message/src/transcripts.rs` 仍以 `SessionLocale::new(SupportedLocale::EnUs)` 建立 worker projector。渲染器与外壳 copy 已本地化，但投影层生成的文本不会完整跟随设置语言。需要该 owner 的可更新 locale API，并在 locale 变化时重新投影、保留阅读与 disclosure 身份；这不是编译修复，未越权修改。
 3. **终端跨工作区／重连恢复**：同一 acquisition 内切页／改设置保持 leaf；工作区重选或重连会创建新的 controller 与终端 identity。当前没有 daemon terminal 列表／真实 id 选择与 Attach 恢复入口。旧进程不会被隐式 close，也不自动重放 Start；跨 acquisition 的重附着仍需产品／owner 明确。
 4. 会话页报告提到的共享 tab／disclosure 样式配方与原生测量 seam 不属于本轮客户端接线，未修改 ui-theme。
 

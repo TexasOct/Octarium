@@ -11,11 +11,11 @@
 ## 可改文件
 
 - `apps/octarium-client/src/nsh/ui/sessions/conversation.rs`
-- `crates/ui-message/src/view.rs`，可新增 `crates/ui-message/src/view/` 子模块
-- `crates/ui-message/README.md`
+- `crates/ui/ui-message/src/view.rs`，可新增 `crates/ui/ui-message/src/view/` 子模块
+- `crates/ui/ui-message/README.md`
 
-只读：`crates/ui-message/src/{rows,transcripts,presentation,groups,content}*`（投影 owner，
-不改行为）、`crates/ui-text`（富文本／代码渲染）、`crates/ui-sessions/src/composer/**`
+只读：`crates/ui/ui-message/src/{rows,transcripts,presentation,groups,content}*`（投影 owner，
+不改行为）、`crates/ui/ui-text`（富文本／代码渲染）、`crates/ui/ui-sessions/src/composer/**`
 （composer agent 负责，conversation.rs 只挂载 `view::panel`，不改其参数）。
 
 ## 要点

@@ -19,11 +19,11 @@ switching has been reproduced.
 
 ## Source attribution
 
-- `crates/ui-terminal/src/view/host.rs`: `COMMAND_QUEUE = 64`, one serial input
+- `crates/ui/ui-terminal/src/view/host.rs`: `COMMAND_QUEUE = 64`, one serial input
   worker, `try_send` admission and the exact screenshot text on `Full` (also the
   ordinary-occupancy precheck in the release-reservation repair). Source,
   generation, stroke, paused-state and custody fences precede admission.
-- `crates/ui-terminal/src/view/host.rs`: `completed` waits for the exact original
+- `crates/ui/ui-terminal/src/view/host.rs`: `completed` waits for the exact original
   receipt before the next operation; it does not impose a host receive timeout.
   This ordering prevents replay and false release confirmation after ambiguous IO.
 - Text/paste allow up to 1 MiB per command (`view/protocol.rs`); host writes are
@@ -33,10 +33,10 @@ switching has been reproduced.
   at 130 seconds, socket writes at 2 seconds, and pending calls at 256. The result
   timeout does not cover acquisition of the shared writer lock. These are source
   limits, **not measured latencies of this incident**.
-- `crates/ui-terminal/src/view/platform.rs`: same-cell mouse movement/selection
+- `crates/ui/ui-terminal/src/view/platform.rs`: same-cell mouse movement/selection
   can still emit distinct sequenced events. Wheels also carry ordered mode,
   modifier and fractional-delta semantics; they cannot simply be dropped.
-- `crates/ui-terminal/src/view/body.rs`: ordinary admission failure stores an
+- `crates/ui/ui-terminal/src/view/body.rs`: ordinary admission failure stores an
   error string without an IO failure token; subsequent healthy updates do not
   clear it. Displaying that string is not proof that the queue is still full.
 
