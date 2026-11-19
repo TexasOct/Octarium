@@ -108,7 +108,8 @@ matched from clipboard contents.
 - Native links use `TextViewLinks::Report`. Only validated HTTP(S)/mailto targets
   reach NSH `open_url`. `FileOpenHost { label, open, anchor }` uses
   local `Rc<dyn Fn(&FileTarget) -> bool>` and optional `Rc<dyn Fn(&str) -> bool>`
-  callbacks. `parse_file_link` handles plain paths and local `file://` URIs;
+  callbacks. `parse_file_link` handles plain paths (including `path#L49` and
+  `path:line[:column]`) and local `file://` URIs;
   `file_token` recognizes path-like tokens in prose or terminal output. File
   authorization and anchor scrolling remain host-owned. Unhandled targets are
   copied unchanged via NSH `set_clipboard`; no automatic scheme fallback is enabled.

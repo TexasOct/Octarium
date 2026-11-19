@@ -98,6 +98,7 @@ pub(crate) fn retained(
         state.file_composing,
         copy,
         Rc::new(move |key, editor| admitted(&permission, key, editor)),
+        state.file_line_jump,
         move |host| {
             let focus_key = host.key.clone();
             let restoring = mounting.clone();

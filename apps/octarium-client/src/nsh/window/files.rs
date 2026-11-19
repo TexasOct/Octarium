@@ -8,7 +8,10 @@ use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_files::{
     browser::FilesScope,
     editor::{ActivationTicket, Editor, EditorAction, EditorIntent, OpenTicket, OpenedFile},
-    view::files::Open,
+    view::{
+        editor::{DocumentKey, DocumentLineJump},
+        files::Open,
+    },
 };
 use octarium_ui_text::markdown::FileTarget;
 use octarium_ui_theme::design::FeedbackLevel;
@@ -28,6 +31,7 @@ pub(super) struct Navigation {
     origin: LeafId,
     restoring: bool,
     link_feedback: Option<Notifications>,
+    line: Option<usize>,
     revision: u64,
     scope: FilesScope,
     editor: Editor,
@@ -52,6 +56,7 @@ impl ViewState {
     }
     pub(crate) fn cancel_file_preparation(&self) {
         self.terminal_focus_request.set(None);
+        self.file_line_jump.set(None);
         if !self.file_activating.get_untracked() {
             self.file_navigation.borrow_mut().take();
         }
@@ -97,6 +102,7 @@ impl ViewState {
             self.open_file_intent(scope, file)?;
             if let Some(nav) = self.file_navigation.borrow_mut().as_mut() {
                 nav.link_feedback = feedback;
+                nav.line = target.line;
             }
             Ok::<_, UiText>(())
         })();
@@ -153,6 +159,7 @@ impl ViewState {
         let ticket = editor
             .prepare_open(scope.clone(), file)
             .map_err(UiText::verbatim)?;
+        self.file_line_jump.set(None);
         *self.file_navigation.borrow_mut() = Some(Navigation {
             origin: self.leaf_id(),
             restoring: false,
@@ -160,6 +167,7 @@ impl ViewState {
             scope,
             editor,
             link_feedback: None,
+            line: None,
             stage: Stage::Preparing(ticket),
         });
         Ok(())
@@ -196,6 +204,7 @@ impl ViewState {
             editor,
             // A completed observed document needs no resolution or alias guess.
             link_feedback: None,
+            line: None,
             stage: Stage::Observed,
         };
         let opened = OpenedFile {
@@ -332,7 +341,21 @@ impl ViewState {
                                         owner.session_surface.set(false);
                                     });
                                 } else {
-                                    Pane::new(&owner).publish_navigation(plan);
+                                    nsh_core::prelude::batch(|| {
+                                        Pane::new(&owner).publish_navigation(plan);
+                                        if let Some(line) = nav.line {
+                                            self.file_line_jump.set(Some(DocumentLineJump {
+                                                key: DocumentKey {
+                                                    workspace: nav.scope.workspace.clone(),
+                                                    file: opened.file.clone(),
+                                                    incarnation: opened.incarnation,
+                                                },
+                                                editor: nav.editor.clone(),
+                                                scope: nav.scope.clone(),
+                                                line,
+                                            }));
+                                        }
+                                    });
                                     if let Some(feedback) = nav.link_feedback
                                         && opened.file.as_path().is_absolute()
                                     {

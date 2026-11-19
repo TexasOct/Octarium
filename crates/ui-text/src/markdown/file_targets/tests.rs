@@ -12,6 +12,13 @@ fn stream_file_targets_keep_original_and_positive_locations() {
             None,
         ),
         ("src/my file.rs:12:3", "src/my file.rs", Some(12), Some(3)),
+        (
+            "crates/domain/src/display.rs#L49",
+            "crates/domain/src/display.rs",
+            Some(49),
+            None,
+        ),
+        ("/project/main.rs#L1", "/project/main.rs", Some(1), None),
     ] {
         let target = parse_file_target(source).unwrap();
         assert_eq!(target.original, source);
@@ -25,6 +32,16 @@ fn stream_file_targets_keep_original_and_positive_locations() {
         "https://example.com",
         "//example.com/file",
         "#anchor",
+        "#L49",
+        "a.md#heading",
+        "a.rs#L0",
+        "a.rs#L+1",
+        "a.rs#L",
+        "a.rs#L9999999999999999999999999999999",
+        "a.rs#L1#L2",
+        "a.rs?view=1#L2",
+        "a.rs:2#L3",
+        "https://example.com/a.rs#L2",
         "a:0",
         "a:2:0",
         "a\n",

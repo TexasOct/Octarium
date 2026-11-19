@@ -91,6 +91,7 @@ impl ViewState {
             file_composing,
             file_activating: signal(false),
             file_navigation: Rc::default(),
+            file_line_jump: signal(None),
             drag_activation: Rc::default(),
             dock_drag: drag::Coordinator::new(),
             terminal_composing: signal(false),

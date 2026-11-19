@@ -14,13 +14,23 @@ pub struct DocumentKey {
     pub incarnation: u64,
 }
 impl DocumentKey {
-    fn of(document: &DocumentView) -> Self {
+    pub(super) fn of(document: &DocumentView) -> Self {
         Self {
             workspace: document.workspace.clone(),
             file: document.file.clone(),
             incarnation: document.incarnation,
         }
     }
+}
+
+/// A one-shot source location published after the app acknowledges activation.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DocumentLineJump {
+    pub key: DocumentKey,
+    pub editor: Editor,
+    pub scope: crate::browser::FilesScope,
+    /// One-based source line.
+    pub line: usize,
 }
 
 /// `None` means unavailable, not that the retained documents have closed.
@@ -37,6 +47,8 @@ pub struct DocumentHost {
     pub focused: ReadSignal<bool>,
     pub restore_focus: Rc<dyn Fn()>,
     pub body: AnyElement,
+    #[cfg(test)]
+    source: ComponentRef<nsh_base::editor::Editor>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -62,6 +74,7 @@ pub fn document_hosts(
     composing: Signal<bool>,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
     admission: DocumentAdmission,
+    line_jump: Signal<Option<DocumentLineJump>>,
     wrap: impl Fn(DocumentHost) -> AnyElement + 'static,
 ) -> impl IntoElement {
     let catalog = follow_syntax(syntax);
@@ -207,6 +220,7 @@ pub fn document_hosts(
                 super::Presentation {
                     surface: Surface::Independent(permission, pending),
                     focus: Some((editor_ref, focused)),
+                    line_jump: Some(line_jump),
                 },
             )
             .into_element();
@@ -221,6 +235,8 @@ pub fn document_hosts(
                     }
                 }),
                 body,
+                #[cfg(test)]
+                source: editor_ref,
             })
         },
     )

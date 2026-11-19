@@ -345,14 +345,26 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
         assert_eq!(editor.view().documents.len(), 1);
         assert_eq!(source.resolved.load(Ordering::SeqCst), 2);
 
-        let relative = octarium_ui_text::markdown::parse_file_link("src/main.rs:2").unwrap();
+        let relative = octarium_ui_text::markdown::parse_file_link("src/main.rs#L49").unwrap();
         assert!(other.open_file_link(&scope.workspace, &relative, None));
+        assert!(origin.file_line_jump.get().is_none());
         settle(&origin);
-        assert_eq!(
-            editor.view().active,
-            Some(WorkspaceFileId::from_absolute_path("/daemon/project/src/main.rs",).unwrap())
-        );
+        let file = WorkspaceFileId::from_absolute_path("/daemon/project/src/main.rs").unwrap();
+        let view = editor.view();
+        assert_eq!(view.active, Some(file.clone()));
         assert_eq!(origin.topology.get().active, other.leaf_id());
+        let jump = origin.file_line_jump.get().unwrap();
+        let document = view.documents.iter().find(|d| d.file == file).unwrap();
+        assert_eq!(jump.line, 49);
+        assert_eq!(jump.key.file, file);
+        assert_eq!(jump.key.incarnation, document.incarnation);
+        assert_eq!(jump.scope, scope);
+        assert!(jump.editor == editor);
+
+        assert!(origin.open_file_link(&scope.workspace, &target, None));
+        assert!(origin.file_line_jump.get().is_none());
+        settle(&origin);
+        assert!(origin.file_line_jump.get().is_none());
     });
 }
 #[test]

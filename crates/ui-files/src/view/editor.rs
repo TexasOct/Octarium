@@ -16,7 +16,9 @@ mod body;
 mod hosts;
 mod preview;
 pub use body::{FileTabLabel, editor_body, editor_tab_label};
-pub use hosts::{DocumentAdmission, DocumentHost, DocumentKey, RetainedEditors, document_hosts};
+pub use hosts::{
+    DocumentAdmission, DocumentHost, DocumentKey, DocumentLineJump, RetainedEditors, document_hosts,
+};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 use preview::PreviewKind;
 
@@ -196,6 +198,7 @@ enum Surface {
 struct Presentation {
     surface: Surface,
     focus: Option<(ComponentRef<nsh_base::editor::Editor>, Signal<bool>)>,
+    line_jump: Option<Signal<Option<DocumentLineJump>>>,
 }
 
 fn document_surface(
@@ -221,6 +224,7 @@ fn document_surface(
                 Surface::Legacy
             },
             focus: None,
+            line_jump: None,
         },
     )
 }
@@ -367,7 +371,11 @@ fn loaded_document_surface(
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
     presentation: Presentation,
 ) -> impl IntoElement {
-    let Presentation { surface, focus } = presentation;
+    let Presentation {
+        surface,
+        focus,
+        line_jump,
+    } = presentation;
     let editor_ref = focus.map(|(reference, _)| reference);
     let focused = focus.map(|(_, focused)| focused);
     let modern = surface != Surface::Legacy;
@@ -439,6 +447,37 @@ fn loaded_document_surface(
             }
         }
     });
+    let source_laid_out = signal(false);
+    if let (Some(request), Some(reference)) = (line_jump, editor_ref) {
+        effect(move || {
+            let Some(jump) = request.get() else { return };
+            if !owner.with(|owner| owner.as_ref() == Some(&jump.editor))
+                || !row.with(|document| DocumentKey::of(document) == jump.key)
+                || !snapshot.with(|view| view.scope.as_ref() == Some(&jump.scope))
+                || !current()
+                || composing.get()
+            {
+                return;
+            }
+            // Track layout even while closing the preview, so its next layout can
+            // complete the jump once the native editor has a viewport.
+            let laid_out = source_laid_out.get();
+            if preview_open.get() {
+                preview_open.set(false);
+            }
+            if !laid_out {
+                return;
+            }
+            let Some(api) = reference.api::<nsh_base::editor::EditorApi>() else {
+                return;
+            };
+            // NSH takes a zero-based line and rejects locations past EOF.
+            let last = api.offset_to_position(u32::MAX).line;
+            let line = u32::try_from(jump.line.saturating_sub(1)).unwrap_or(u32::MAX);
+            request.set(None);
+            api.go_to_line(line.min(last));
+        });
+    }
     let admitted = move || document_admitted(row, owner, snapshot, surface);
     let button = move |label: UiText, intent| {
         let accessible_label = label.clone();
@@ -757,7 +796,7 @@ fn loaded_document_surface(
             } else {
                 editor
             };
-            editor
+            let source = editor
                 .on_focus(move || {
                     if let Some(focused) = focused {
                         focused.set(true);
@@ -768,7 +807,6 @@ fn loaded_document_surface(
                         focused.set(false);
                     }
                 })
-                .style_when(move || showing_preview.get(), |style| style.hidden())
                 .language(move || detected.get().map(SharedString::from))
                 .read_only(move || !row.get().editable || independent && !current())
                 .default_value(move || SharedString::from(local.get_untracked()))
@@ -813,7 +851,23 @@ fn loaded_document_surface(
                 .min_h(px(0.0))
                 .py(px(dimension::FILE_SOURCE_INSET_Y))
                 .pl(px(dimension::FILE_MODE_INSET_X))
-                .pr(px(dimension::FILE_SOURCE_END))
+                .pr(px(dimension::FILE_SOURCE_END));
+            view()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .style_when(move || showing_preview.get(), |style| style.hidden())
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    let ready = bounds.size.width.0 > 0.0 && bounds.size.height.0 > 0.0;
+                    if ready {
+                        // The nested editor receives its viewport layout later in this batch.
+                        after_answer(move || source_laid_out.set(true));
+                    } else {
+                        source_laid_out.set(false);
+                    }
+                })
+                .child(source)
         })
         .children((!modern).then(|| {
             view()

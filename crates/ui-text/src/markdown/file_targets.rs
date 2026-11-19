@@ -32,22 +32,23 @@ pub fn parse_file_target(target: &str) -> Option<FileTarget> {
     let mut path = target;
     let mut line = None;
     let mut column = None;
-    if let Some((head, tail)) = path.rsplit_once(':')
-        && !tail.is_empty()
-        && tail.bytes().all(|byte| byte.is_ascii_digit())
+    if let Some((head, fragment)) = path.rsplit_once('#') {
+        line = Some(positive_number(fragment.strip_prefix('L')?)?);
+        path = head;
+    } else if let Some((head, tail)) = path.rsplit_once(':')
+        && let Some(number) = positive_number(tail)
     {
-        line = Some(tail.parse::<usize>().ok().filter(|value| *value > 0)?);
+        line = Some(number);
         path = head;
         if let Some((head, tail)) = path.rsplit_once(':')
-            && !tail.is_empty()
-            && tail.bytes().all(|byte| byte.is_ascii_digit())
+            && let Some(number) = positive_number(tail)
         {
             column = line;
-            line = Some(tail.parse::<usize>().ok().filter(|value| *value > 0)?);
+            line = Some(number);
             path = head;
         }
     }
-    // Schemes, fragments and URL query syntax keep the explicit Copy fallback.
+    // Schemes, other fragments and URL query syntax keep the Copy fallback.
     if path.is_empty()
         || path.len() > 4096
         || path.starts_with("//")
@@ -61,6 +62,14 @@ pub fn parse_file_target(target: &str) -> Option<FileTarget> {
         line,
         column,
     })
+}
+
+fn positive_number(text: &str) -> Option<usize> {
+    if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        text.parse::<usize>().ok().filter(|value| *value > 0)
+    } else {
+        None
+    }
 }
 
 /// A local URI names a path on the file provider (the daemon), not an OS URL

@@ -17,6 +17,7 @@ struct Fixture {
     available: Rc<Cell<bool>>,
     admitted: Rc<Cell<bool>>,
     composing: Rc<Cell<bool>>,
+    source_location: Rc<Cell<Option<(u32, u32, u32)>>>,
     // Model the platform's count-fenced InputValue contract, not an OS readback.
     inputs: Rc<RefCell<HashMap<NodeId, (String, u32)>>>,
 }
@@ -36,6 +37,8 @@ fn HostFixture() -> impl IntoElement {
     let observed = fixture.composing;
     effect(move || observed.set(composing.get()));
     let swapped = signal(false);
+    let line_jump = signal(None);
+    let source_location = fixture.source_location;
     let copy = signal_with(
         Rc::new(RefCell::new(octarium_i18n::I18n::new(
             octarium_domain::settings::locale::SupportedLocale::EnUs,
@@ -53,14 +56,49 @@ fn HostFixture() -> impl IntoElement {
             composing,
             copy,
             Rc::new(move |_, _| admitted.get()),
+            line_jump,
             move |host| {
                 let first = host.key.file.as_path() == Path::new("first.rs");
+                let probes = (host.key.file.as_path() == Path::new("second.md")).then(|| {
+                    let source = host.source;
+                    let location = source_location.clone();
+                    let key = host.key.clone();
+                    let editor = host.editor.clone();
+                    view()
+                        .flex_row()
+                        .child(
+                            nsh_base::button()
+                                .accessibility_label(|| Some("Jump to line 49".into()))
+                                .on_press(move || {
+                                    line_jump.set(Some(DocumentLineJump {
+                                        key: key.clone(),
+                                        editor: editor.clone(),
+                                        scope: editor.view().scope.unwrap(),
+                                        line: 49,
+                                    }));
+                                }),
+                        )
+                        .child(
+                            nsh_base::button()
+                                .accessibility_label(|| Some("Read source location".into()))
+                                .on_press(move || {
+                                    let api = source.api::<nsh_base::editor::EditorApi>().unwrap();
+                                    let visible = api.visible_range();
+                                    location.set(Some((
+                                        api.selections()[0].head.line,
+                                        visible.start.line,
+                                        visible.end.line,
+                                    )));
+                                }),
+                        )
+                });
                 view()
                     .absolute()
                     .top(px(0.0))
                     .w(px(430.0))
                     .h(px(620.0))
                     .left(move || px(if first != swapped.get() { 0.0 } else { 450.0 }))
+                    .children(probes)
                     .child(host.body)
                     .into_element()
             },
@@ -130,6 +168,25 @@ fn tick(core: &mut Core<ApproxTextEngine>, clock: &Clock, labels: &mut HashMap<N
     clock.advance_to(clock.now() + Duration::from_millis(20));
     core.run_component_tasks();
     collect(core, labels);
+    // Mirror the engine: Core queues layouts rather than dispatching them during commit.
+    let mut events = Vec::new();
+    core.take_events(&mut events);
+    for event in events {
+        match event {
+            nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                core.component_event(id, kind, &payload);
+            }
+            nsh_core::element::JsEvent::LayoutListener {
+                host,
+                id,
+                listener,
+                frame,
+            } => {
+                core.component_layout(host, id, &listener, frame);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn mounted() -> (
@@ -138,13 +195,27 @@ fn mounted() -> (
     crate::browser::FilesScope,
     HashMap<NodeId, String>,
 ) {
-    let (editor, scope) = crate::editor::tests::mounted_documents(&["first.rs", "second.rs"]);
+    mount_documents(crate::editor::tests::mounted_documents(&[
+        "first.rs",
+        "second.rs",
+    ]))
+}
+
+fn mount_documents(
+    (editor, scope): (Editor, crate::browser::FilesScope),
+) -> (
+    Core<ApproxTextEngine>,
+    Fixture,
+    crate::browser::FilesScope,
+    HashMap<NodeId, String>,
+) {
     let fixture = Fixture {
         registered: Rc::new(RefCell::new(vec![editor.clone()])),
         editor,
         available: Rc::new(Cell::new(true)),
         admitted: Rc::new(Cell::new(true)),
         composing: Rc::new(Cell::new(false)),
+        source_location: Rc::new(Cell::new(None)),
         inputs: Rc::new(RefCell::new(HashMap::new())),
     };
     FIXTURE.with(|slot| *slot.borrow_mut() = Some(fixture.clone()));
@@ -200,6 +271,35 @@ fn actor_barrier(editor: &Editor, scope: crate::browser::FilesScope) -> Result<(
         .unwrap();
     crate::editor::tests::wait(editor, |_| ticket.result().is_some());
     ticket.result().unwrap()
+}
+
+#[test]
+fn line_jump_reveals_source_and_scrolls_the_retained_editor() {
+    let clock = Clock::manual(SystemTime::UNIX_EPOCH);
+    let _clock = clock.enter();
+    let (editor, scope) = crate::editor::tests::mounted_documents(&["second.md"]);
+    let view = editor.view();
+    let document = &view.documents[0];
+    let text = (1..=120)
+        .map(|line| format!("Line {line}\n"))
+        .collect::<String>();
+    editor
+        .edit(document.file.clone(), document.incarnation, text.clone())
+        .unwrap();
+    crate::editor::tests::wait(&editor, |view| view.documents[0].text == text);
+    let (mut core, fixture, _, mut labels) = mount_documents((editor, scope));
+    for _ in 0..4 {
+        tick(&mut core, &clock, &mut labels);
+    }
+    for label in ["Preview", "Jump to line 49", "Read source location"] {
+        assert!(core.component_event(id(&labels, label), EventKind::Press, &EventPayload::None));
+        for _ in 0..4 {
+            tick(&mut core, &clock, &mut labels);
+        }
+    }
+    let (caret, first, last) = fixture.source_location.get().unwrap();
+    assert_eq!(caret, 48);
+    assert!(first <= 48 && 48 <= last, "visible range: {first}..={last}");
 }
 
 #[test]
