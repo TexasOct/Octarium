@@ -73,6 +73,7 @@ impl BusinessConnector for MemoryConnector {
             let (session, mut lane) = accept_with(
                 server,
                 ServerIdentity {
+                    hostname: None,
                     backend_id: "memory-backend".into(),
                     epoch: Epoch(7),
                 },

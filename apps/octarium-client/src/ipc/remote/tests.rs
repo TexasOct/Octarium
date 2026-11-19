@@ -182,6 +182,7 @@ fn test_client_with_cancel(
 ) -> RemoteClient {
     let session = octarium_transport::Session {
         server: ServerIdentity {
+            hostname: None,
             backend_id: "capture".to_owned(),
             epoch: octarium_protocol::Epoch(1),
         },

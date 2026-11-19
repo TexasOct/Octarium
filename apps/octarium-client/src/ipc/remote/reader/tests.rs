@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn history_fragments_require_a_contiguous_matching_reply() {
     let server = ServerIdentity {
+        hostname: None,
         backend_id: "history-test".into(),
         epoch: octarium_protocol::Epoch(1),
     };
@@ -58,6 +59,7 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
             let (session, mut lane) = accept_with(
                 UnixTransport::from_stream(server),
                 ServerIdentity {
+                    hostname: None,
                     backend_id: "malformed-test".into(),
                     epoch: Epoch(1),
                 },

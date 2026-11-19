@@ -64,6 +64,7 @@ impl ScriptedControl {
             let (session, mut lane) = accept_with(
                 UnixTransport::from_stream(stream),
                 ServerIdentity {
+                    hostname: None,
                     backend_id: "settings-import".into(),
                     epoch: Epoch(7),
                 },

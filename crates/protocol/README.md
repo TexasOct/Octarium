@@ -40,6 +40,14 @@ Accepted decisions that this crate implements are recorded in the
   raw fragment bytes, not JSON numeric arrays. The reassembled business object
   remains JSON; object/aggregate reservation and ordering rules are unchanged.
   Request/result chunk targets admit at most 1024 UTF-8 backend-identity bytes.
+- `ServerIdentity.hostname` is optional display metadata, never backend, epoch or
+  routing authority. Missing means unavailable. Present values must be complete
+  UTF-8, nonempty, at most 255 bytes, without controls or outer whitespace; invalid
+  present metadata refuses the handshake. Daemon discovery omits unavailable,
+  truncated or invalid names instead of publishing a prefix. The client displays
+  the admitted active control lane's value, without replacing original-lane
+  subscription or operation custody; a missing replacement value clears the old
+  display. This additive field does not change protocol/schema versions.
 - Clients and servers may add payload fields; they may not reuse or retype them.
   `compatible` accepts the documented version window instead of a version bump for
   additive changes.

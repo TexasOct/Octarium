@@ -33,6 +33,7 @@ fn wire_schema() -> WireSchemaRange {
 
 fn server() -> ServerIdentity {
     ServerIdentity {
+        hostname: None,
         backend_id: "local".to_owned(),
         epoch: Epoch(7),
     }

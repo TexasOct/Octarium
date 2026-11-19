@@ -202,6 +202,7 @@ fn captured_registry_callback_refuses_foreign_replacement_backend_without_overwr
         let (session, mut lane) = accept_with(
             UnixTransport::from_stream(stream),
             ServerIdentity {
+                hostname: None,
                 backend_id: "foreign".into(),
                 epoch: Epoch(9),
             },

@@ -114,6 +114,32 @@ pub struct ServerIdentity {
     pub backend_id: String,
     /// Changes whenever retained state is rebuilt; caches keyed by it are void.
     pub epoch: Epoch,
+    /// Daemon-reported machine name for display only, never a trust or identity key.
+    /// Older peers omit this metadata; absence must not imply the client host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+}
+
+impl ServerIdentity {
+    /// Validate optional display metadata independently of authority checks.
+    pub fn check_display_metadata(&self) -> Result<(), Refusal> {
+        if let Some(name) = &self.hostname {
+            Self::validate_hostname(name)?;
+        }
+        Ok(())
+    }
+
+    /// Shared producer/consumer bound; an unavailable name is represented by None.
+    pub fn validate_hostname(name: &str) -> Result<(), Refusal> {
+        if name.is_empty()
+            || name.len() > 255
+            || name.trim() != name
+            || name.chars().any(char::is_control)
+        {
+            return Err(Refusal::invalid_request("invalid server hostname metadata"));
+        }
+        Ok(())
+    }
 }
 
 /// First frame from the server after accepting [`Hello`].
@@ -146,6 +172,7 @@ impl Ready {
             .validate()
             .map_err(Refusal::invalid_request)?;
         self.limits.validate().map_err(invalid_request)?;
+        self.server.check_display_metadata()?;
         negotiate(*client, self.limits).map_err(invalid_request)
     }
 
@@ -261,3 +288,6 @@ impl Refusal {
 fn invalid_request(error: LimitsError) -> Refusal {
     Refusal::invalid_request(error)
 }
+
+#[cfg(test)]
+mod tests;

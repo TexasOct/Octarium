@@ -21,6 +21,7 @@ mod agents;
 mod backend;
 mod ipc;
 mod logging;
+mod metadata;
 
 use anyhow::{Context, Result, anyhow, bail};
 use backend::{
@@ -115,6 +116,7 @@ fn serve(path: PathBuf) -> Result<()> {
     let identity = ServerIdentity {
         backend_id: state.info().backend_id.clone(),
         epoch: state.info().epoch,
+        hostname: metadata::hostname(),
     };
     while !STOP.load(Ordering::Relaxed) {
         let Some(mut lane) = acceptor

@@ -24,8 +24,47 @@ fn ready(version: u16, limits: Limits) -> Ready {
         server: ServerIdentity {
             backend_id: "local".to_owned(),
             epoch: Epoch(7),
+            hostname: None,
         },
         limits,
+    }
+}
+
+#[test]
+fn optional_hostname_is_additive_display_metadata() {
+    let mut value = serde_json::to_value(ready(PROTOCOL_VERSION, Limits::default())).unwrap();
+    assert!(value["server"].get("hostname").is_none());
+    let legacy: Ready = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(legacy.server.hostname, None);
+    value["server"]["hostname"] = json!("工作机");
+    value["server"]["future_display_field"] = json!(true);
+    let current: Ready = serde_json::from_value(value).unwrap();
+    assert_eq!(current.server.hostname.as_deref(), Some("工作机"));
+    assert!(current.check(&Limits::default()).is_ok());
+    assert_eq!(current.server.backend_id, legacy.server.backend_id);
+    assert_eq!(current.server.epoch, legacy.server.epoch);
+}
+
+#[test]
+fn hostname_is_bounded_complete_utf8_without_controls() {
+    for name in [
+        "".into(),
+        " host".into(),
+        "host\n".into(),
+        "a".repeat(256),
+        "机".repeat(86),
+    ] {
+        let mut offer = ready(PROTOCOL_VERSION, Limits::default());
+        offer.server.hostname = Some(name);
+        assert_eq!(
+            offer.check(&Limits::default()).unwrap_err().reason,
+            RefusalReason::InvalidRequest
+        );
+    }
+    for name in ["a".repeat(255), "机".repeat(85)] {
+        let mut offer = ready(PROTOCOL_VERSION, Limits::default());
+        offer.server.hostname = Some(name);
+        assert!(offer.check(&Limits::default()).is_ok());
     }
 }
 

@@ -21,6 +21,7 @@ fn server() -> ServerIdentity {
     ServerIdentity {
         backend_id: "local".to_owned(),
         epoch: octarium_protocol::Epoch(1),
+        hostname: None,
     }
 }
 
@@ -55,6 +56,29 @@ fn handshake_agrees_on_the_same_session_for_both_sides() {
     assert_eq!(session.limits.max_in_flight, 8);
     assert_eq!(session.limits.max_event_backlog, 16);
     assert_eq!(session.wire_schema, 9);
+}
+
+#[test]
+fn handshake_retains_server_hostname_without_changing_authority() {
+    let (client_lane, server_lane) = duplex(8);
+    let mut identity = server();
+    identity.hostname = Some("remote-machine".into());
+    let offered = identity.clone();
+    let acceptor = std::thread::spawn(move || {
+        accept(
+            server_lane,
+            offered,
+            Limits::default(),
+            WireSchemaRange::new(9, 9),
+            |_| Ok(()),
+        )
+    });
+    let session = connect(client_lane, &hello()).expect("client handshake");
+    let served = acceptor.join().expect("join").expect("server handshake");
+    assert_eq!(session, served);
+    assert_eq!(session.server, identity);
+    assert_eq!(session.server.backend_id, server().backend_id);
+    assert_eq!(session.server.epoch, server().epoch);
 }
 
 #[test]
