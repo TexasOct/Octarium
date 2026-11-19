@@ -359,6 +359,15 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
         self.0.stop(session_id, timeout)
     }
 
+    fn take_history_response(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        request: &str,
+    ) -> Option<RuntimeEvent> {
+        self.0.take_history_response(session, generation, request)
+    }
+
     fn poll(&mut self) -> Vec<RuntimeEvent> {
         self.0.poll()
     }

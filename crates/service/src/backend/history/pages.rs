@@ -94,7 +94,7 @@ fn refusal(code: ErrorCode, message: &'static str) -> BackendError {
 }
 fn reset() -> BackendError {
     refusal(
-        ErrorCode::ReadFailed,
+        ErrorCode::HistoryResetRequired,
         "history view expired or changed; load a fresh tail",
     )
 }
@@ -129,6 +129,10 @@ fn map_error(error: HistoryPageError) -> BackendError {
             return history_authority_error(AgentCatalogError::RegistryBusy);
         }
         HistoryPageError::Catalog(AgentCatalogError::Unsupported) => ErrorCode::Unsupported,
+        HistoryPageError::ResetRequired
+        | HistoryPageError::Catalog(AgentCatalogError::Conflict { .. }) => {
+            ErrorCode::HistoryResetRequired
+        }
         HistoryPageError::InvalidLimits
         | HistoryPageError::InvalidContinuation
         | HistoryPageError::ForeignContinuation => ErrorCode::InvalidInput,

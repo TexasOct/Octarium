@@ -190,6 +190,7 @@ fn windowed_request(key: &SessionKey) -> WireSubscribeRequest {
         subscription: 9,
         resources: vec![WireSubscriptionResource::Session(WireSessionKey::from(key))],
         mode: WireSubscriptionMode::Windowed,
+        stream_delta: false,
     }
 }
 

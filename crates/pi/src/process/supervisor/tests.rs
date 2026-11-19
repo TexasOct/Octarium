@@ -79,6 +79,52 @@ fn stderr_event(session: &SessionId, generation: u64, line: &str) -> RuntimeEven
     }
 }
 
+#[test]
+fn late_history_response_uses_reserved_ingress_without_consuming_other_records() {
+    let (mut supervisor, a, _commands) = supervisor_with_runtime(1, 4);
+    let b = SessionId::new("b");
+    let (handle, _commands) = channel_runtime(2, 4);
+    supervisor.runtimes.insert(b.clone(), handle);
+    let key = (b.clone(), 2, "read-b".to_owned());
+    supervisor
+        .agent_pending
+        .insert(key.clone(), "get_entries".into());
+    supervisor
+        .pending
+        .insert((b.clone(), "read-b".into()), "get_entries".into());
+    for _ in 0..super::CHANNEL_CAPACITY {
+        supervisor
+            .event_tx
+            .try_send(stderr_event(&a, 1, "a"))
+            .unwrap();
+    }
+    assert!(
+        supervisor
+            .event_tx
+            .try_send(stderr_event(&a, 1, "overflow"))
+            .is_err()
+    );
+    let mut event = stderr_event(&b, 2, "");
+    event.kind = RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
+        id: Some("read-b".into()),
+        command: Some("get_entries".into()),
+        success: true,
+        data: Some(json!({"entries": []})),
+        error: None,
+        raw: json!({"type":"response"}),
+    }));
+    // Abort instead of hanging if the reserve is unavailable.
+    assert!(supervisor.event_tx.send_blocking(event, 64, |_| true));
+    assert!(supervisor.take_history_raw(&b, 1, "read-b").is_none());
+    assert!(supervisor.take_history_raw(&b, 2, "other-read").is_none());
+    assert!(supervisor.take_history_raw(&b, 2, "read-b").is_some());
+    assert!(supervisor.take_history_raw(&b, 2, "read-b").is_none());
+    assert!(!supervisor.pending.contains_key(&(b, "read-b".into())));
+    let retained = supervisor.poll();
+    assert_eq!(retained.len(), super::CHANNEL_CAPACITY);
+    assert!(retained.iter().all(|event| event.session_id == a));
+}
+
 fn coalescing_wake(supervisor: &mut RuntimeSupervisor) -> Receiver<()> {
     let (wake_tx, wake_rx) = mpsc::sync_channel(1);
     supervisor.set_event_ready_wake(Some(Arc::new(move || {

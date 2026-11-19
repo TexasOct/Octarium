@@ -209,7 +209,7 @@ fn live_projection_creates_a_lane_before_any_page() {
 }
 
 #[test]
-fn a_changed_source_view_resets_the_prefix_for_a_fresh_tail() {
+fn a_changed_source_view_preserves_the_prefix_until_a_connected_tail_arrives() {
     let (service, key) = identity();
     let mut lane = lane(&key, &service);
     lane.apply_page(page(
@@ -224,10 +224,76 @@ fn a_changed_source_view_resets_the_prefix_for_a_fresh_tail() {
     let mut changed = page(&key, &service, 1, vec![entry("other", None)], None);
     changed.view = "rewritten".into();
 
-    assert!(lane.apply_page(changed).is_err());
-    assert!(lane.entries.is_empty());
-    assert_eq!(lane.pages, 0);
+    assert_eq!(
+        lane.apply_page(changed.clone()).unwrap_err().code,
+        ErrorCode::HistoryResetRequired
+    );
+    assert_eq!(
+        lane.install_page(changed, true).unwrap_err().code,
+        ErrorCode::HistoryResetRequired
+    );
+    let mut reused_id = page(
+        &key,
+        &service,
+        1,
+        vec![entry("one", Some("different-parent"))],
+        None,
+    );
+    reused_id.view = "rewritten".into();
+    assert_eq!(
+        lane.install_page(reused_id, true).unwrap_err().code,
+        ErrorCode::HistoryResetRequired,
+        "a reused native ID is not proof of an unchanged record"
+    );
+    assert_eq!(ids(&lane), ["one"]);
+    assert_eq!(lane.pages, 1);
+    assert_eq!(lane.revision, 1);
+    assert_eq!(lane.next_older.as_deref(), Some("older"));
+
+    let mut recovered = page(&key, &service, 1, vec![entry("one", None)], None);
+    recovered.view = "rewritten".into();
+    lane.install_page(recovered, true).unwrap();
+    assert_eq!(ids(&lane), ["one"]);
+    assert_eq!(lane.view.as_deref(), Some("rewritten"));
     assert_eq!(lane.next_older, None);
+}
+
+#[test]
+fn full_window_does_not_consume_an_unretained_page() {
+    let (service, key) = identity();
+    let mut lane = lane(&key, &service);
+    use octarium_ui_message::window::MAX_WINDOW_ENTRIES;
+
+    lane.entries = (1..=MAX_WINDOW_ENTRIES)
+        .map(|i| entry(&i.to_string(), Some(&(i - 1).to_string())))
+        .collect();
+    lane.view = Some(page(&key, &service, 1, Vec::new(), None).view);
+    lane.next_older = Some("before-one".into());
+    lane.pages = 8;
+    lane.revision = 8;
+    let older = page(
+        &key,
+        &service,
+        1,
+        vec![entry("0", None), entry("1", Some("0"))],
+        None,
+    );
+
+    assert_eq!(
+        lane.apply_page(older.clone()).unwrap_err().code,
+        ErrorCode::Backpressure
+    );
+    assert_eq!(lane.next_older.as_deref(), Some("before-one"));
+    assert_eq!(lane.revision, 8);
+    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
+    assert_eq!(ids(&lane)[0], "1");
+
+    // Releasing the window makes the original older records admissible.
+    let mut lane = PagedSession::new(key.clone(), service.clone(), 1, 0);
+    lane.apply_page(older).unwrap();
+    assert_eq!(lane.next_older, None);
+    assert_eq!(lane.revision, 1);
+    assert_eq!(ids(&lane), ["0", "1"]);
 }
 
 #[test]

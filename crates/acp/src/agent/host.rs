@@ -114,6 +114,17 @@ impl AgentRuntimeHost for AcpHost {
         )
     }
 
+    fn take_history_response(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        request: &str,
+    ) -> Option<AgentEnvelope> {
+        self.sessions
+            .get_mut(session)?
+            .take_history_response(session, generation, request)
+    }
+
     fn poll(&mut self) -> Vec<AgentEnvelope> {
         self.sessions
             .values_mut()

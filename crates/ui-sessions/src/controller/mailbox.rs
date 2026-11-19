@@ -79,7 +79,7 @@ enum Command {
     DiscoverCommands(u64, DiscoveryIntent),
     Bound(u64, SessionKey, u64, u64),
     InspectChild(u64, InspectionIntent),
-    LoadOlder(u64, SessionKey, Option<NavigationIntent>),
+    LoadOlder(u64, SessionKey, Option<NavigationIntent>, bool),
     NavigateMessages(u64, SessionKey, NavigationIntent),
 }
 
@@ -100,7 +100,7 @@ impl Command {
             Command::ChangeQueueItem(_, intent) => &intent.target.lease.session,
             Command::DiscoverCommands(_, intent) => &intent.target.session,
             Command::InspectChild(_, intent) => &intent.scope.lease.session,
-            Command::LoadOlder(_, key, _) | Command::NavigateMessages(_, key, _) => key,
+            Command::LoadOlder(_, key, _, _) | Command::NavigateMessages(_, key, _) => key,
         }
     }
 }
@@ -256,8 +256,18 @@ impl SessionMailbox {
         key: SessionKey,
         intent: Option<NavigationIntent>,
     ) -> Result<(), ErrorCode> {
+        self.request_history(request, key, intent, false)
+    }
+
+    pub fn request_history(
+        &self,
+        request: u64,
+        key: SessionKey,
+        intent: Option<NavigationIntent>,
+        reload_tail: bool,
+    ) -> Result<(), ErrorCode> {
         self.commands
-            .try_send(Command::LoadOlder(request, key, intent))
+            .try_send(Command::LoadOlder(request, key, intent, reload_tail))
             .map_err(|error| match error {
                 mpsc::TrySendError::Full(_) => ErrorCode::QueueFull,
                 mpsc::TrySendError::Disconnected(_) => ErrorCode::Closed,
@@ -624,7 +634,7 @@ impl SessionInbox {
                 | Command::StopWork(request, _)
                 | Command::ChangeQueueItem(request, _)
                 | Command::InspectChild(request, _)
-                | Command::LoadOlder(request, _, _)
+                | Command::LoadOlder(request, _, _, _)
                 | Command::NavigateMessages(request, _, _)
                 | Command::DiscoverCommands(request, _)
                 | Command::Bound(request, _, _, _) => *request,
@@ -648,7 +658,7 @@ impl SessionInbox {
             self.apply_into(session, &mut outcome);
             let snapshots = admission.snapshots;
             match command {
-                Command::LoadOlder(request, key, intent) => {
+                Command::LoadOlder(request, key, intent, reload_tail) => {
                     let Some(snapshot) = snapshots.get(&key) else {
                         continue;
                     };
@@ -656,7 +666,9 @@ impl SessionInbox {
                     // The pager owns the lane's local failure status and its
                     // structured page log. Converting that into an App toast
                     // would duplicate an error the row already publishes.
-                    let _ = self.history.request(backend, &service, snapshot, request);
+                    let _ = self
+                        .history
+                        .request(backend, &service, snapshot, request, reload_tail);
                     // The follow pause rides this admission: the page request
                     // opened the lane, so the pause only lowers its mode. A
                     // Follow action cannot refuse, so it never becomes a

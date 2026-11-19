@@ -1,8 +1,8 @@
 //! A correlated history response queued behind a refused preview head.
 //!
-//! The response is a non-preview event. It must stay behind the exact refused
-//! preview start in the service FIFO and only project once the controlled
-//! `MessageEnd` frees a preview slot.
+//! A correlated read for an independent session can complete without freeing
+//! a preview slot. An earlier envelope of the response's own session still
+//! fences it.
 
 use octarium_agent_protocol::HistoryAnchor;
 use octarium_domain::session::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
@@ -20,7 +20,41 @@ fn retained_events(h: &crate::backend::tests::Harness) -> Vec<AgentEnvelope> {
 }
 
 #[test]
-fn correlated_history_response_cannot_overtake_a_blocked_preview_head() {
+fn independent_history_response_can_pass_a_blocked_preview_head() {
+    history_response_under_pressure(false, false, false, 0);
+}
+
+#[test]
+fn an_earlier_event_from_the_read_session_prevents_overtaking() {
+    history_response_under_pressure(true, false, false, 0);
+}
+
+#[test]
+fn late_independent_history_response_completes_without_a_new_general_poll() {
+    history_response_under_pressure(false, true, false, 0);
+}
+
+#[test]
+fn late_history_response_waits_for_an_earlier_provider_event_in_its_session() {
+    history_response_under_pressure(true, true, false, 0);
+}
+
+#[test]
+fn late_history_response_completes_under_byte_pressure() {
+    history_response_under_pressure(false, true, true, 0);
+}
+
+#[test]
+fn independent_history_response_can_pass_more_than_one_scan_quantum() {
+    history_response_under_pressure(false, false, false, 70);
+}
+
+fn history_response_under_pressure(
+    earlier_same_session_event: bool,
+    late: bool,
+    byte_pressure: bool,
+    padding: usize,
+) {
     let mut h = harness();
     let preview = open_and_attach(&mut h, "rpc-suffix-preview");
     let canonical = open_and_attach(&mut h, "rpc-suffix-canonical");
@@ -57,15 +91,26 @@ fn correlated_history_response_cannot_overtake_a_blocked_preview_head() {
         "the accepted read keeps its exact pending receipt"
     );
 
-    let bodies: Vec<String> = (0..=PREVIEW_COUNT_LIMIT)
-        .map(|index| format!("rpc-suffix-preview-{index}"))
-        .collect();
+    let cap = if byte_pressure {
+        1
+    } else {
+        PREVIEW_COUNT_LIMIT
+    };
+    let bodies: Vec<String> = if byte_pressure {
+        vec!["p".repeat(8 * 1024 * 1024), "refused".into()]
+    } else {
+        (0..=cap)
+            .map(|index| format!("rpc-suffix-preview-{index}"))
+            .collect()
+    };
     let starts: Vec<AgentEnvelope> = bodies
         .iter()
         .enumerate()
         .map(|(index, body)| start_envelope(&preview, preview_generation, index, body.clone()))
         .collect();
-    let refused_head = starts[PREVIEW_COUNT_LIMIT].clone();
+    let refused_head = starts[cap].clone();
+    let suffix =
+        vec![preview_envelope(&preview, preview_generation, SessionEvent::AgentStart); padding];
 
     let mut canonical_message = message("rpc-suffix canonical");
     canonical_message.source_entry_id = Some("rpc-suffix-native".into());
@@ -99,12 +144,43 @@ fn correlated_history_response_cannot_overtake_a_blocked_preview_head() {
         })),
     };
 
+    let earlier = preview_envelope(&canonical, canonical_generation, SessionEvent::AgentStart);
     {
         let mut trace = h.trace.lock().unwrap();
         trace.neutral_events.extend(starts.iter().cloned());
-        trace.neutral_events.push(response.clone());
+        trace.neutral_events.extend(suffix.iter().cloned());
+        if !late {
+            if earlier_same_session_event {
+                trace.neutral_events.push(earlier.clone());
+            }
+            trace.neutral_events.push(response.clone());
+        }
     }
     h.drain_runtime();
+    if late {
+        assert_eq!(retained_events(&h), vec![refused_head.clone()]);
+        {
+            let mut trace = h.trace.lock().unwrap();
+            if earlier_same_session_event {
+                trace.neutral_events.push(earlier.clone());
+            }
+            trace.neutral_events.push(response.clone());
+        }
+        h.drain_runtime();
+        assert_eq!(
+            h.trace.lock().unwrap().neutral_events.len(),
+            if earlier_same_session_event { 2 } else { 0 }
+        );
+    }
+    if padding != 0 {
+        // A later frame may continue scanning; the refused head stays put.
+        h.drain_runtime();
+    }
+    let mut expected_queue = vec![refused_head];
+    expected_queue.extend(suffix);
+    if earlier_same_session_event && !late {
+        expected_queue.extend([earlier, response]);
+    }
 
     for pump in 0..3 {
         if pump > 0 {
@@ -112,30 +188,36 @@ fn correlated_history_response_cannot_overtake_a_blocked_preview_head() {
         }
         assert_eq!(
             preview_count(&h, &preview),
-            PREVIEW_COUNT_LIMIT,
+            cap,
             "pump {pump}: the refused head admits no draft beyond the cap"
         );
         assert_each_body_owned_once(&bodies, &text_owners(&h, &preview));
         assert_eq!(
             retained_events(&h),
-            vec![refused_head.clone(), response.clone()],
-            "pump {pump}: the blocked head and its non-preview suffix keep FIFO order"
+            expected_queue,
+            "pump {pump}: exact retained envelopes remain in order"
         );
         assert_eq!(
             h.worker.state.sessions.sessions[&canonical.session]
                 .conversation()
-                .last_entry_id,
-            cursor_before,
-            "pump {pump}: the blocked history response cannot advance the cursor"
+                .last_entry_id
+                .as_deref(),
+            if earlier_same_session_event {
+                cursor_before.as_deref()
+            } else {
+                Some("rpc-suffix-native")
+            },
+            "pump {pump}: only an independent reply may advance the cursor"
         );
-        assert!(
+        assert_eq!(
             h.worker
                 .state
                 .services
                 .runtime
                 .test_pending_command(&canonical.session, &receipt)
                 .is_some(),
-            "pump {pump}: the blocked history response keeps its receipt pending"
+            earlier_same_session_event,
+            "pump {pump}: only normal routing retires the exact receipt"
         );
     }
 
@@ -163,11 +245,14 @@ fn correlated_history_response_cannot_overtake_a_blocked_preview_head() {
     );
     assert_eq!(
         preview_count(&h, &preview),
-        PREVIEW_COUNT_LIMIT - 1,
+        cap - 1,
         "the controlled End alone frees one preview slot"
     );
 
     h.drain_runtime();
+    if late && earlier_same_session_event {
+        h.drain_runtime();
+    }
 
     assert!(
         retained_events(&h).is_empty(),
@@ -175,7 +260,7 @@ fn correlated_history_response_cannot_overtake_a_blocked_preview_head() {
     );
     assert_eq!(
         preview_count(&h, &preview),
-        PREVIEW_COUNT_LIMIT,
+        cap,
         "the previously refused head becomes the next admitted draft"
     );
     assert_each_body_owned_once(&bodies, &text_owners(&h, &preview));

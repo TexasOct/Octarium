@@ -198,6 +198,7 @@ fn test_client_with_cancel(
         session,
         next_sequence: AtomicU64::new(0),
         next_subscription: AtomicU64::new(0),
+        stream_delta: AtomicBool::new(false),
         pending: Arc::new(Mutex::new(HashMap::new())),
         closed: Arc::new(Mutex::new(None)),
         invalidation: Arc::new(Mutex::new(None)),

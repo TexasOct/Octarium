@@ -102,6 +102,7 @@ impl LocalBackend {
                 history_recovery: Default::default(),
                 deferred_history_reads: HashMap::new(),
                 accepted_history_reads: HashMap::new(),
+                history_probe_offset: 0,
                 preview_pressure: None,
                 preview_receipt_scopes: HashMap::new(),
             },

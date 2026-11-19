@@ -33,7 +33,11 @@ pub(super) struct EventQueue<T> {
 }
 
 struct State<T> {
-    items: VecDeque<(T, usize)>,
+    items: VecDeque<(T, usize, bool)>,
+    history_capacity: usize,
+    history_byte_capacity: usize,
+    history_count: usize,
+    history_bytes: usize,
     /// Sum of the charges of the resident items.
     bytes: usize,
     capacity: usize,
@@ -47,14 +51,36 @@ impl<T> State<T> {
     /// The charge travels with the item so a consumer that parks it elsewhere can
     /// keep the same residency accounting as the queue did.
     fn pop(&mut self) -> Option<(T, usize)> {
-        let (item, bytes) = self.items.pop_front()?;
-        self.bytes -= bytes;
+        let (item, bytes, reserved) = self.items.pop_front()?;
+        self.debit(bytes, reserved);
         Some((item, bytes))
     }
 
-    /// A refused admission changes neither the count nor the byte residency.
+    fn debit(&mut self, bytes: usize, reserved: bool) {
+        self.bytes -= bytes;
+        if reserved {
+            self.history_count -= 1;
+            self.history_bytes -= bytes;
+        }
+    }
+
+    fn push(&mut self, item: T, bytes: usize, reserved: bool) {
+        self.items.push_back((item, bytes, reserved));
+        self.bytes += bytes;
+        if reserved {
+            self.history_count += 1;
+            self.history_bytes += bytes;
+        }
+    }
+
     fn fits(&self, bytes: usize) -> bool {
-        self.items.len() < self.capacity && bytes <= self.byte_capacity - self.bytes
+        self.items.len() - self.history_count < self.capacity
+            && bytes <= self.byte_capacity - (self.bytes - self.history_bytes)
+    }
+
+    fn fits_history_reserve(&self, bytes: usize) -> bool {
+        self.history_count < self.history_capacity
+            && bytes <= self.history_byte_capacity - self.history_bytes
     }
 }
 
@@ -67,17 +93,32 @@ impl<T> EventQueue<T> {
         state: &mut State<T>,
         admit: impl FnOnce(&T, usize) -> bool,
     ) -> Option<(T, usize)> {
-        let (head, bytes) = state.items.front()?;
+        let (head, bytes, _) = state.items.front()?;
         if !admit(head, *bytes) {
             return None;
         }
         state.pop()
     }
 
+    #[cfg(test)]
     pub(super) fn new(capacity: usize, byte_capacity: usize) -> Self {
+        Self::with_history_reserve(capacity, byte_capacity, 0, 0)
+    }
+
+    pub(super) fn with_history_reserve(
+        capacity: usize,
+        byte_capacity: usize,
+        history_capacity: usize,
+        history_byte_capacity: usize,
+    ) -> Self {
+        assert!(byte_capacity.checked_add(history_byte_capacity).is_some());
         Self {
             state: Mutex::new(State {
                 items: VecDeque::with_capacity(capacity.min(64)),
+                history_capacity,
+                history_byte_capacity,
+                history_count: 0,
+                history_bytes: 0,
                 bytes: 0,
                 capacity,
                 byte_capacity,
@@ -103,8 +144,7 @@ impl<T> EventQueue<T> {
         if !state.fits(bytes) {
             return Err(TrySendError::Full(item));
         }
-        state.items.push_back((item, bytes));
-        state.bytes += bytes;
+        state.push(item, bytes, false);
         self.ready.notify_one();
         Ok(())
     }
@@ -114,10 +154,23 @@ impl<T> EventQueue<T> {
     /// `abort` is re-evaluated every time the wait is released; returning `true`
     /// abandons the item, which the caller treats exactly like a closed queue.
     /// This is how a reaped process stops backpressure from pinning a reader.
+    #[cfg(test)]
     pub(super) fn send_blocking(
         &self,
         item: T,
         bytes: usize,
+        abort: impl FnMut(&T) -> bool,
+    ) -> Result<(), SendError<T>> {
+        self.send_blocking_with_history_reserve(item, bytes, false, abort)
+    }
+
+    /// Extra admission for a decoded history reply. It is appended to the same
+    /// FIFO, so normal polling and same-session ordering are unchanged.
+    pub(super) fn send_blocking_with_history_reserve(
+        &self,
+        item: T,
+        bytes: usize,
+        history_reply: bool,
         mut abort: impl FnMut(&T) -> bool,
     ) -> Result<(), SendError<T>> {
         let mut state = self.lock();
@@ -130,9 +183,9 @@ impl<T> EventQueue<T> {
             if bytes > state.byte_capacity {
                 return Err(SendError(item));
             }
-            if state.fits(bytes) {
-                state.items.push_back((item, bytes));
-                state.bytes += bytes;
+            let ordinary = state.fits(bytes);
+            if ordinary || (history_reply && state.fits_history_reserve(bytes)) {
+                state.push(item, bytes, !ordinary);
                 self.ready.notify_one();
                 return Ok(());
             }
@@ -245,6 +298,29 @@ impl<T> EventReceiver<T> {
         admit: impl FnOnce(&T, usize) -> bool,
     ) -> Result<Option<(T, usize)>, TryRecvError> {
         self.queue.try_recv_if(admit)
+    }
+
+    /// Inspect only the first record in one lane of the bounded resident queue.
+    /// An earlier record in that lane fences the reply.
+    pub(super) fn take_first_in_lane(
+        &self,
+        same_lane: impl Fn(&T) -> bool,
+        admit: impl FnOnce(&T, usize) -> bool,
+    ) -> Option<T> {
+        let mut state = self.queue.state.try_lock().ok()?;
+        let index = state
+            .items
+            .iter()
+            .position(|(item, _, _)| same_lane(item))?;
+        let (item, bytes, _) = &state.items[index];
+        if !admit(item, *bytes) {
+            return None;
+        }
+        let (item, bytes, reserved) = state.items.remove(index)?;
+        state.debit(bytes, reserved);
+        drop(state);
+        self.queue.space.notify_all();
+        Some(item)
     }
 
     /// Wait up to `timeout` for a receivable head, then decide while locked.

@@ -67,6 +67,221 @@ fn backend(session: SessionSnapshot) -> BackendSnapshot {
 }
 
 #[test]
+fn malformed_stream_delta_recovers_from_a_fresh_windowed_socket_snapshot() {
+    exercise_stream_delta_recovery(false);
+}
+
+#[test]
+fn malformed_stream_delta_recovery_frees_the_old_subscription_at_capacity() {
+    exercise_stream_delta_recovery(true);
+}
+
+fn exercise_stream_delta_recovery(at_capacity: bool) {
+    use std::time::Instant;
+
+    use octarium_domain::session::{
+        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+        projection::StreamingMessage,
+        provenance::StreamEpoch,
+    };
+    use octarium_protocol::{ChannelId, FrameKind, encode};
+    use octarium_transport::Transport;
+    use octarium_wire::{
+        catalog::WireRegistrySnapshot,
+        error::{WireBackendError, WireErrorCode},
+        lifecycle::{
+            OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, WireSubscribeReply, WireSubscriptionEvent,
+            WireSubscriptionSnapshot, WireUnsubscribed,
+        },
+        session::WireSessionSnapshot,
+    };
+
+    use crate::ipc::backend::permissions::tests::{
+        pair_with_stream_delta, reply, request, workspace,
+    };
+
+    let mut before = snapshot();
+    before.key.workspace = workspace().to_api().unwrap();
+    let mut message =
+        NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
+    message.observation_sequence = Some(4);
+    let mut draft = StreamingMessage {
+        message: Some(message),
+        ..Default::default()
+    };
+    draft.blocks.insert(4, ContentBlock::Text("雪".into()));
+    before.conversation.streaming = Some(draft);
+    before.transcript.active = Some(StreamEpoch {
+        epoch: 5,
+        generation: before.generation,
+        producer_message_id: None,
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    });
+    let mut after = before.clone();
+    after.transcript.stream += 1;
+    after
+        .conversation
+        .streaming
+        .as_mut()
+        .unwrap()
+        .apply_delta(MessageDelta::Text {
+            index: 4,
+            delta: "🦀".into(),
+        });
+    let mut bad =
+        WireSessionUpdate::between_with_stream_delta(&before, &after, 10, Some(12)).unwrap();
+    bad.stream_delta.as_mut().unwrap().ops[0].offset_bytes = 1;
+    let seed = backend(before.clone());
+    let service = seed.cursor.service.clone();
+    let expected = after.clone();
+    let (allow_refresh, permitted) = std::sync::mpsc::channel();
+    let (refresh_requested, observed_refresh) = std::sync::mpsc::channel();
+    let (finish, finished) = std::sync::mpsc::channel();
+    let (client, server) = pair_with_stream_delta(move |mut lane, link| {
+        let send_snapshot = |lane: &mut octarium_transport::UnixTransport,
+                             call: octarium_protocol::OperationRequest,
+                             revision,
+                             row: &SessionSnapshot| {
+            assert_eq!(call.name.as_str(), OPERATION_SUBSCRIBE);
+            assert_eq!(call.arguments["mode"], "windowed");
+            assert_eq!(call.arguments["stream_delta"], true);
+            let id = call.arguments["subscription"].as_u64().unwrap();
+            reply(
+                lane,
+                &link,
+                call,
+                serde_json::to_value(WireSubscribeReply {
+                    subscription: id,
+                    result: WireSubscribeResult::Snapshot {
+                        snapshot: Box::new(WireSubscriptionSnapshot {
+                            subscription: id,
+                            workspace: workspace(),
+                            service: (&seed.cursor.service).into(),
+                            revision,
+                            registry: WireRegistrySnapshot::from(&seed.registry),
+                            terminal_agents: vec![],
+                            queue_recoveries: vec![],
+                            sessions: vec![WireSessionSnapshot::try_from(row).unwrap()],
+                        }),
+                    },
+                })
+                .unwrap(),
+            );
+            id
+        };
+        let call = request(&mut lane, &link);
+        let id = send_snapshot(&mut lane, call, 10, &before);
+        lane.send(
+            &encode(
+                FrameKind::Event,
+                ChannelId::CONTROL,
+                &WireSubscriptionEvent {
+                    subscription: id,
+                    revision: 12,
+                    event: WireSubscriptionEventBody::SessionUpdated {
+                        update: Box::new(bad),
+                    },
+                },
+                &link.limits,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut recovery = request(&mut lane, &link);
+        if at_capacity {
+            assert_eq!(recovery.name.as_str(), OPERATION_SUBSCRIBE);
+            let rejected = recovery.arguments["subscription"].as_u64().unwrap();
+            reply(
+                &mut lane,
+                &link,
+                recovery,
+                serde_json::to_value(WireSubscribeReply {
+                    subscription: rejected,
+                    result: WireSubscribeResult::Failed {
+                        error: WireBackendError::new(
+                            WireErrorCode::Backpressure,
+                            "subscription capacity",
+                        ),
+                    },
+                })
+                .unwrap(),
+            );
+            let retire = request(&mut lane, &link);
+            assert_eq!(retire.name.as_str(), OPERATION_UNSUBSCRIBE);
+            assert_eq!(retire.arguments["subscription"], id);
+            reply(
+                &mut lane,
+                &link,
+                retire,
+                serde_json::to_value(WireUnsubscribed {
+                    subscription: id,
+                    removed: true,
+                })
+                .unwrap(),
+            );
+            recovery = request(&mut lane, &link);
+            assert_ne!(recovery.arguments["subscription"], rejected);
+        }
+        refresh_requested.send(()).unwrap();
+        permitted.recv_timeout(Duration::from_secs(5)).unwrap();
+        send_snapshot(&mut lane, recovery, 12, &after);
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    let (initial, subscription) = client
+        .subscribe_windowed(&workspace(), all_subscription_resources(&workspace()))
+        .unwrap();
+    let WireSubscribeResult::Snapshot { snapshot: initial } = initial.result else {
+        panic!("snapshot")
+    };
+    let initial = initial.to_api().unwrap();
+    let cache = Arc::new(Mutex::new(initial.clone()));
+    let events = Arc::new(SubscriptionSource::new(initial.cursor.clone()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker = thread::spawn({
+        let (client, cache, stop) = (client.clone(), cache.clone(), stop.clone());
+        move || {
+            event_loop(
+                client,
+                workspace(),
+                workspace().to_api().unwrap(),
+                service,
+                events,
+                cache,
+                Arc::new(Mutex::new(Some(subscription))),
+                stop,
+                Arc::new(Mutex::new(None)),
+                Default::default(),
+            )
+        }
+    });
+    observed_refresh
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(cache.lock().unwrap().cursor.revision, 10);
+    assert_eq!(cache.lock().unwrap().sessions, initial.sessions);
+    allow_refresh.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if cache.lock().unwrap().cursor.revision == 12 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "authoritative recovery did not publish"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(*cache.lock().unwrap().sessions[0], expected);
+    stop.store(true, Ordering::Release);
+    worker.join().unwrap();
+    finish.send(()).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
 fn partial_events_merge_without_losing_independent_state() {
     let before = snapshot();
     let mut cache = backend(before.clone());
@@ -135,12 +350,14 @@ fn missing_or_wrong_cursor_baseline_requests_resync_without_mutation() {
 fn resubscription_cannot_mix_service_lifetimes_or_rewind_the_baseline() {
     let before = backend(snapshot());
     let mut fresh = before.clone();
-    assert!(validate_fresh_snapshot(&before, &fresh).is_ok());
+    assert!(validate_fresh_snapshot(&before, &fresh, 0).is_ok());
+    assert!(validate_fresh_snapshot(&before, &fresh, 11).is_err());
     fresh.cursor.revision = 9;
-    assert!(validate_fresh_snapshot(&before, &fresh).is_err());
+    assert!(validate_fresh_snapshot(&before, &fresh, 0).is_err());
     fresh.cursor.revision = 11;
+    assert!(validate_fresh_snapshot(&before, &fresh, 11).is_ok());
     fresh.cursor.service.epoch += 1;
-    assert!(validate_fresh_snapshot(&before, &fresh).is_err());
+    assert!(validate_fresh_snapshot(&before, &fresh, 11).is_err());
 }
 
 #[test]

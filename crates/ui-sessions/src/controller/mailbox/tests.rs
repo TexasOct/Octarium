@@ -1397,7 +1397,7 @@ fn history_retry_runs_after_dispatch_navigation_and_marks_its_lane_dirty() {
     let wait = |inbox: &mut SessionInbox| {
         inbox
             .history
-            .request(&handle, &service, &snapshot, 1)
+            .request(&handle, &service, &snapshot, 1, false)
             .unwrap();
         backend.answer(Err(BackendError::new(
             ErrorCode::QueueFull,
@@ -1499,7 +1499,8 @@ fn load_older_reports_the_real_mailbox_capacity_and_carries_only_the_follow_paus
             Some(NavigationIntent {
                 action: Navigation::Follow(false),
                 ..
-            })
+            }),
+            false,
         ))
     ));
 

@@ -513,6 +513,16 @@ impl RuntimeAdapter for ReservedRuntime {
         outcome
     }
 
+    fn take_history_response(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        request: &str,
+    ) -> Option<RuntimeEvent> {
+        self.runtime
+            .take_history_response(session, generation, request)
+    }
+
     fn poll(&mut self) -> Vec<RuntimeEvent> {
         let events = self.runtime.poll();
         self.release_drained();

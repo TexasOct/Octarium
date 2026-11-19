@@ -750,6 +750,32 @@ impl AgentRuntimeHost for CodexHost {
             },
         }
     }
+    fn take_history_response(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        request: &str,
+    ) -> Option<AgentEnvelope> {
+        let handle = self.handles.get(session)?;
+        if handle.generation != generation {
+            return None;
+        }
+        let mut queue = self.sink.queue.try_lock().ok()?;
+        let index = queue
+            .events
+            .iter()
+            .position(|(event, _)| event.session_id == *session)?;
+        if !queue.events[index]
+            .0
+            .is_history_response(session, generation, request)
+        {
+            return None;
+        }
+        let (event, charge) = queue.events.remove(index)?;
+        queue.bytes -= charge;
+        Some(event)
+    }
+
     fn poll(&mut self) -> Vec<AgentEnvelope> {
         let mut queue = self.sink.queue.lock_or_recover();
         let events = queue.events.drain(..).map(|(event, _)| event).collect();

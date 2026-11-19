@@ -49,6 +49,117 @@ fn snapshot() -> SessionSnapshot {
     }
 }
 
+fn stream_pair() -> (SessionSnapshot, SessionSnapshot) {
+    use octarium_domain::session::{
+        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+        projection::StreamingMessage,
+        provenance::StreamEpoch,
+    };
+    let mut before = snapshot();
+    let mut message =
+        NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
+    message.observation_sequence = Some(11);
+    let mut draft = StreamingMessage {
+        message: Some(message),
+        ..Default::default()
+    };
+    draft.blocks.insert(2, ContentBlock::Text("雪".repeat(512)));
+    draft
+        .blocks
+        .insert(5, ContentBlock::Thinking("考えて".into()));
+    draft.apply_delta(MessageDelta::ToolStart {
+        index: 9,
+        id: "call".into(),
+        name: "read".into(),
+    });
+    draft.apply_delta(MessageDelta::ToolArguments {
+        index: 9,
+        delta: "{".into(),
+    });
+    before.conversation.streaming = Some(draft);
+    before.transcript.sources = 7;
+    before.transcript.stream = 3;
+    before.transcript.active = Some(StreamEpoch {
+        epoch: 3,
+        generation: before.generation,
+        producer_message_id: None,
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    });
+    let mut after = before.clone();
+    // Production resource revision is the source epoch, not a delivery counter.
+    after.transcript.stream += 2;
+    let draft = after.conversation.streaming.as_mut().unwrap();
+    draft.apply_delta(MessageDelta::Text {
+        index: 2,
+        delta: " 🦀".into(),
+    });
+    draft.apply_delta(MessageDelta::Thinking {
+        index: 5,
+        delta: "続き".into(),
+    });
+    draft.apply_delta(MessageDelta::ToolArguments {
+        index: 9,
+        delta: "\"path\":\".\"}".into(),
+    });
+    (before, after)
+}
+
+#[test]
+fn stream_delta_sends_only_utf8_suffixes_for_negotiated_peers() {
+    let (before, after) = stream_pair();
+    let legacy = WireSessionUpdate::between(&before, &after, 7).unwrap();
+    assert!(legacy.stream_delta.is_none());
+    assert!(legacy.conversation.as_ref().unwrap().replaces_streaming());
+    let legacy_size = serde_json::to_vec(&legacy).unwrap().len();
+    let update = WireSessionUpdate::between_with_stream_delta(&before, &after, 7, Some(9)).unwrap();
+    let delta = update.stream_delta.as_ref().unwrap();
+    assert_eq!(
+        delta.ops.iter().map(|op| op.slot).collect::<Vec<_>>(),
+        [2, 5, 9]
+    );
+    assert_eq!(delta.ops[0].offset_bytes, "雪".len() * 512);
+    assert_eq!(delta.ops[0].suffix, " 🦀");
+    let payload = serde_json::to_vec(&update).unwrap();
+    assert!(payload.len() < legacy_size);
+    let decoded: WireSessionUpdate = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(decoded.apply(&before).unwrap(), after);
+}
+
+#[test]
+fn stream_delta_rejects_replay_wrong_offset_and_source_without_mutating_baseline() {
+    let (before, after) = stream_pair();
+    let update = WireSessionUpdate::between_with_stream_delta(&before, &after, 7, Some(9)).unwrap();
+    assert!(update.matches_delivery(7, 9));
+    assert!(!update.matches_delivery(9, 9));
+    assert!(!update.matches_delivery(6, 9));
+    assert!(!update.matches_delivery(7, 10));
+    assert!(update.clone().apply(&after).is_err());
+    let mut invalid = update.clone();
+    invalid.stream_delta.as_mut().unwrap().ops[1].offset_bytes -= 1;
+    let unchanged = before.clone();
+    assert!(invalid.apply(&before).is_err());
+    assert_eq!(before, unchanged);
+    let mut invalid = update.clone();
+    invalid.stream_delta.as_mut().unwrap().stream.epoch += 1;
+    assert!(invalid.apply(&before).is_err());
+    let mut invalid = update;
+    invalid.conversation = WireSessionUpdate::between(&before, &after, 7)
+        .unwrap()
+        .conversation;
+    assert!(invalid.apply(&before).is_err());
+    let mut replaced = after;
+    replaced.summary.session_file = Some("/new-source".into());
+    assert!(
+        WireSessionUpdate::between_with_stream_delta(&before, &replaced, 7, Some(9))
+            .unwrap()
+            .stream_delta
+            .is_none()
+    );
+}
+
 fn roundtrip(before: &SessionSnapshot, after: &SessionSnapshot) -> serde_json::Value {
     let update = WireSessionUpdate::between(before, after, 7).unwrap();
     let bytes = serde_json::to_vec(&update).unwrap();
@@ -164,7 +275,10 @@ fn history_update_preserves_settings_and_slash_inventory() {
 fn historical_coverage_is_patched_and_can_be_cleared_explicitly() {
     let before = snapshot();
     let mut after = before.clone();
-    after.reading_window = Some(octarium_api::snapshots::ReadingWindow { timeline_start: 40, omitted_entries: 60 });
+    after.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 40,
+        omitted_entries: 60,
+    });
     roundtrip(&before, &after);
     roundtrip(&after, &before);
 }

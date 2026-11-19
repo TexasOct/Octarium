@@ -1008,4 +1008,6 @@ session-history-older = 加载更早消息
 session-history-loading = 正在加载更早消息…
 session-history-failed = 更早消息加载失败，点击重试
 session-history-gap = 中间消息已超出当前缓存窗口，下方继续显示最近消息。
+session-history-reset-required = 历史已变更。重试以接回历史，或跳到最新消息。
+session-history-window-full = 历史窗口已满，当前阅读的消息保持不变。
 session-history-unavailable = 无法将更早消息衔接到当前会话。

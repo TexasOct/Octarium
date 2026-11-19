@@ -52,7 +52,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             fence.validate()?;
             if self.page_fence(&fence.key)? != *fence {
                 return Err(BackendError::new(
-                    ErrorCode::ReadFailed,
+                    ErrorCode::HistoryResetRequired,
                     "history session changed; load a fresh tail",
                 ));
             }

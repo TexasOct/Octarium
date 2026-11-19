@@ -472,6 +472,21 @@ impl WireConversationPatch {
         })
     }
 
+    pub(crate) fn between_without_streaming(
+        before: &ConversationSnapshot,
+        after: &ConversationSnapshot,
+    ) -> Result<Self, WireBackendError> {
+        // Streaming blocks are shared. Do not serialize the full draft merely
+        // to throw it away when an exact suffix is available.
+        let mut comparable = after.clone();
+        comparable.streaming = before.streaming.clone();
+        Self::between(before, &comparable)
+    }
+
+    pub(crate) fn replaces_streaming(&self) -> bool {
+        !self.fields.streaming.is_unchanged()
+    }
+
     /// Validate and construct off to the side: a malformed patch leaves the
     /// caller's baseline untouched.
     pub(crate) fn apply(

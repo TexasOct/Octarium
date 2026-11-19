@@ -346,6 +346,18 @@ pub trait AgentRuntimeHost: Send {
     /// because an interval elapsed.
     fn poll(&mut self) -> Vec<AgentEnvelope>;
 
+    /// Optional nonblocking, bounded extraction of one already decoded history
+    /// reply. Never dequeues across an earlier event of this session, alters
+    /// poll exhaustion, or falls back to a general poll.
+    fn take_history_response(
+        &mut self,
+        _session: &SessionId,
+        _generation: u64,
+        _request: &str,
+    ) -> Option<AgentEnvelope> {
+        None
+    }
+
     /// Optional bounded neutral drain, when the implementation can honor the
     /// [`BoundedPoll`] source-record quota. `None` means unsupported; callers
     /// must not silently fall back to unbounded [`Self::poll`] while claiming

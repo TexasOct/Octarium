@@ -34,6 +34,8 @@ pub enum ErrorCode {
     ChangedDuringOperation,
     PartialTeardown,
     WorkerFailed,
+    /// The saved-history view is no longer valid. Open a fresh tail.
+    HistoryResetRequired,
     UnsupportedEncoding,
     Binary,
     Oversized,

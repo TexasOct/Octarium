@@ -371,6 +371,9 @@ pub struct MessageData {
     /// Adapter-validated original text-block offsets, never execution receipts.
     pub execution_ranges: std::collections::BTreeMap<usize, Vec<std::ops::Range<usize>>>,
     pub is_error: bool,
+    /// Explicit terminal failure marker for an adapter that cannot recover
+    /// its body. Kept local to the reducer; this is not a canonical receipt.
+    pub terminal_body_unavailable: bool,
     pub stop_reason: Option<String>,
     pub error_message: Option<String>,
     pub supervisor_notice: Option<SupervisorNotice>,
@@ -437,6 +440,7 @@ impl NormalizedMessage {
             result_presentation: None,
             execution_ranges: Default::default(),
             is_error: false,
+            terminal_body_unavailable: false,
             stop_reason: None,
             error_message: None,
             supervisor_notice: None,

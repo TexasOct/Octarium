@@ -294,6 +294,11 @@ session_fields! {
     queue_state: Option<WireQueueState> => |value| Ok(value.map(WireQueueState::from)), |value| Ok(value.map(Into::into));
 }
 
+mod stream_delta;
+pub use stream_delta::{
+    FEATURE_STREAM_DELTA, WireStreamAppend, WireStreamAppendKind, WireStreamDelta,
+};
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireSessionUpdate {
     pub key: WireSessionKey,
@@ -305,6 +310,8 @@ pub struct WireSessionUpdate {
     pub transcript: Option<WireTranscriptSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<WireConversationPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_delta: Option<WireStreamDelta>,
 }
 
 impl WireSessionUpdate {
@@ -313,9 +320,32 @@ impl WireSessionUpdate {
         after: &SessionSnapshot,
         base_revision: u64,
     ) -> Result<Self, WireBackendError> {
+        Self::between_with_stream_delta(before, after, base_revision, None)
+    }
+
+    pub fn between_with_stream_delta(
+        before: &SessionSnapshot,
+        after: &SessionSnapshot,
+        base_revision: u64,
+        delivered_revision: Option<u64>,
+    ) -> Result<Self, WireBackendError> {
         if before.key != after.key {
             return Err(WireBackendError::invalid("session update changes identity"));
         }
+        let stream_delta = delivered_revision
+            .filter(|&revision| revision > base_revision)
+            .and_then(|revision| WireStreamDelta::between(before, after, revision));
+        let conversation = if before.conversation != after.conversation {
+            Some(match &stream_delta {
+                Some(_) => WireConversationPatch::between_without_streaming(
+                    &before.conversation,
+                    &after.conversation,
+                )?,
+                None => WireConversationPatch::between(&before.conversation, &after.conversation)?,
+            })
+        } else {
+            None
+        };
         Ok(Self {
             key: WireSessionKey::from(&after.key),
             base_revision,
@@ -328,16 +358,20 @@ impl WireSessionUpdate {
             }),
             transcript: (before.transcript != after.transcript)
                 .then(|| WireTranscriptSnapshot::from(&after.transcript)),
-            conversation: if before.conversation != after.conversation {
-                Some(WireConversationPatch::between(
-                    &before.conversation,
-                    &after.conversation,
-                )?)
-            } else {
-                None
-            },
+            conversation,
+            stream_delta,
         })
     }
+    /// Check both ends of the delivered revision interval before applying any fields.
+    pub fn matches_delivery(&self, base: u64, revision: u64) -> bool {
+        self.base_revision == base
+            && revision > base
+            && self
+                .stream_delta
+                .as_ref()
+                .is_none_or(|delta| delta.revision == revision)
+    }
+
     /// Validate and construct off to the side: a malformed patch cannot partially
     /// mutate the published cache or advance its cursor.
     pub fn apply(self, before: &SessionSnapshot) -> Result<SessionSnapshot, WireBackendError> {
@@ -357,10 +391,23 @@ impl WireSessionUpdate {
             .transcript
             .map(Into::into)
             .unwrap_or_else(|| before.transcript.clone());
+        if self.stream_delta.is_some()
+            && self
+                .conversation
+                .as_ref()
+                .is_some_and(WireConversationPatch::replaces_streaming)
+        {
+            return Err(WireBackendError::invalid(
+                "stream append conflicts with streaming replacement",
+            ));
+        }
         next.conversation = match self.conversation {
             Some(conversation) => conversation.apply(&before.conversation)?,
             None => before.conversation.clone(),
         };
+        if let Some(delta) = self.stream_delta {
+            delta.apply(before, &mut next)?;
+        }
         Ok(next)
     }
 }

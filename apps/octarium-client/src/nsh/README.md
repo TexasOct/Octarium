@@ -17,10 +17,10 @@ column, sidebar entry, list projection and message-preview extraction are
 disconnected. Compact navigation goes directly between the workspace drawer
 and the existing Dock/session surface, preserving retained bodies and IME pins.
 This does not disable message reading, tab activity, drafts or host management.
-The current [session-message plan](../../../../docs/plans/11-17-session-message-window/README.md)
-only covers message streams. List summaries, Index/Focus subscriptions and
-automatic read-cursor UI wiring have been removed from that plan, not scheduled
-as paused follow-up work. The retained source is not an instruction to re-enable
+List summaries, Index/Focus subscriptions and automatic read-cursor UI wiring
+were removed from the [original session-message plan](../../../../.archive/11-17-session-message-window/README.md),
+not scheduled as paused follow-up work. The active [session history and stream plan](../../../../docs/plans/11-19-session-history-stream/README.md)
+keeps them out of scope. The retained source is not an instruction to re-enable
 the surface.
 
 ## How to use this page

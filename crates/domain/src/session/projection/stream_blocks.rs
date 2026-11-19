@@ -39,6 +39,43 @@ impl StreamingText {
         self.len() == 0
     }
 
+    /// Return only the appended UTF-8 bytes, if the previous text is an exact prefix.
+    pub fn suffix_after(&self, previous: &Self) -> Option<String> {
+        fn bytes(text: &StreamingText) -> impl Iterator<Item = u8> + '_ {
+            let (small, large) = match &text.0 {
+                TextStorage::Small(text) => (Some(text.as_str()), None),
+                TextStorage::Large(text) => (None, Some(text)),
+            };
+            small.into_iter().flat_map(str::bytes).chain(
+                large
+                    .into_iter()
+                    .flat_map(|rope| rope.chunks())
+                    .flat_map(str::bytes),
+            )
+        }
+        let mut next = bytes(self);
+        for byte in bytes(previous) {
+            if next.next() != Some(byte) {
+                return None;
+            }
+        }
+        String::from_utf8(next.collect()).ok()
+    }
+
+    pub(super) fn starts_with(&self, prefix: &str) -> bool {
+        match &self.0 {
+            TextStorage::Small(text) => text.starts_with(prefix),
+            TextStorage::Large(text) => {
+                self.len() >= prefix.len()
+                    && text
+                        .chunks()
+                        .flat_map(str::bytes)
+                        .take(prefix.len())
+                        .eq(prefix.bytes())
+            }
+        }
+    }
+
     pub(super) fn push_str(&mut self, suffix: &str) {
         match &mut self.0 {
             TextStorage::Small(text) if suffix.len() <= SMALL_TEXT_LIMIT - text.len() => {

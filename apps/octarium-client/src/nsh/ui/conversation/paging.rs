@@ -275,7 +275,21 @@ pub(super) fn feedback(
                     .child(
                         text(move || {
                             copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::SessionHistoryFailed, &[])
+                                let message = match status.and_then(|status| status.get()) {
+                                    Some(status)
+                                        if status.load
+                                            == crate::HistoryLoad::Failed(
+                                                octarium_api::ErrorCode::Backpressure,
+                                            ) =>
+                                    {
+                                        MessageId::SessionHistoryWindowFull
+                                    }
+                                    Some(status) if status.stale => {
+                                        MessageId::SessionHistoryResetRequired
+                                    }
+                                    _ => MessageId::SessionHistoryFailed,
+                                };
+                                i18n.borrow_mut().tr(message, &[])
                             })
                         })
                         .modern_secondary(),

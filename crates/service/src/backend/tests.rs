@@ -317,6 +317,29 @@ impl octarium_agent_protocol::QueueCustody for FakeRuntime {
 }
 
 impl RuntimeAdapter for FakeRuntime {
+    fn take_history_response(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        request: &str,
+    ) -> Option<crate::runtime::RuntimeEvent> {
+        use octarium_agent_protocol::{AgentEvent, SessionOperation};
+        if self.running.get(session) != Some(&generation) {
+            return None;
+        }
+        let mut trace = self.trace.lock().unwrap();
+        let first = trace
+            .neutral_events
+            .iter()
+            .position(|event| event.session_id == *session)?;
+        let event = &trace.neutral_events[first];
+        (event.generation == generation
+            && matches!(&event.kind, AgentEvent::Response(response)
+            if response.command == Some(SessionOperation::ReadHistory)
+            && response.id.as_deref() == Some(request)))
+        .then(|| trace.neutral_events.remove(first))
+    }
+
     fn subagents(&mut self) -> Option<&mut dyn octarium_agent_protocol::SubagentObserver> {
         if self.subagents_unavailable {
             None

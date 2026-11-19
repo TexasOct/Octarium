@@ -1,10 +1,22 @@
 //! Local display chronology. Canonical history and execution authority stay separate.
 use super::*;
 
+fn same_preview_producer(left: &NormalizedMessage, right: &NormalizedMessage) -> bool {
+    left.producer_message_id
+        .as_deref()
+        .is_some_and(|id| !id.trim().is_empty())
+        && left.producer_message_id == right.producer_message_id
+        && left.role == right.role
+        && left.tool_call_id == right.tool_call_id
+        && left.tool_name == right.tool_name
+}
+
 impl ConversationState {
     /// Close drafts without fabricating message ends or successful execution.
     /// The partial source remains inspectable but cannot be resumed by a new host.
     pub fn retire_previews(&mut self) {
+        self.awaiting_preview_history.clear();
+        self.settled_preview_ends.clear();
         for draft in self
             .suspended_streams
             .iter_mut()
@@ -49,6 +61,16 @@ impl ConversationState {
         message: &mut NormalizedMessage,
         retain_all_previews: bool,
     ) -> Option<StreamingMessage> {
+        // An explicit start may reuse a producer ID for a new occurrence.
+        for item in &self.timeline {
+            if let TimelineItem::HistoryMessage(saved) = item
+                && same_preview_producer(saved, message)
+                && let Some(sequence) = saved.observation_sequence
+            {
+                self.settled_preview_ends
+                    .retain(|&settled| settled != sequence);
+            }
+        }
         let identity = (
             message.producer_message_id.clone(),
             message.role.clone(),
@@ -140,7 +162,16 @@ impl ConversationState {
         };
         let mut retained = self.suspended_streams.iter().map(bytes).sum::<usize>();
         while self.suspended_streams.len() > 128 || retained > 8 * 1024 * 1024 {
-            retained = retained.saturating_sub(bytes(&self.suspended_streams.remove(0)));
+            let Some(index) = self.suspended_streams.iter().position(|draft| {
+                !draft
+                    .message
+                    .as_ref()
+                    .and_then(|m| m.observation_sequence)
+                    .is_some_and(|seq| self.awaiting_preview_history.contains(&seq))
+            }) else {
+                break;
+            };
+            retained = retained.saturating_sub(bytes(&self.suspended_streams.remove(index)));
         }
     }
 
@@ -175,6 +206,206 @@ impl ConversationState {
             }
         }
         self.streaming = Some(draft);
+    }
+
+    /// Keep one exact, visibly truncated observation without publishing a
+    /// second live row or making its sparse body resumable.
+    pub(super) fn retain_short_end(&mut self, message: &NormalizedMessage) -> bool {
+        let mut candidates = self
+            .streaming
+            .iter()
+            .map(|draft| (None, draft))
+            .chain(
+                self.suspended_streams
+                    .iter()
+                    .enumerate()
+                    .map(|(i, draft)| (Some(i), draft)),
+            )
+            .filter(|(_, draft)| {
+                draft.message.as_ref().is_some_and(|old| {
+                    same_preview_producer(old, message)
+                        && old.visibility == MessageVisibility::Visible
+                        && old.observation_sequence.is_some_and(|seq| {
+                            !draft.closed || self.awaiting_preview_history.contains(&seq)
+                        })
+                })
+            });
+        let Some((index, draft)) = candidates.next() else {
+            return false;
+        };
+        if candidates.next().is_some() || message.visibility != MessageVisibility::Visible {
+            return false;
+        }
+        if draft.closed {
+            // A second end is not durable evidence, even if it is longer.
+            return true;
+        }
+        if message.terminal_body_unavailable && message.was_failed() {
+            return false;
+        }
+        let end = message.content_blocks();
+        let mut truncated = draft.blocks.keys().any(|slot| *slot >= end.len());
+        for (slot, block) in end.iter().enumerate() {
+            let Some(preview) = draft.blocks.get(&slot) else {
+                return false;
+            };
+            if preview.matches_content(block) {
+                continue;
+            }
+            if slot + 1 != end.len()
+                || !matches!((preview, block),
+                (StreamingBlock::Text(live), ContentBlock::Text(ended))
+                    | (StreamingBlock::Thinking(live), ContentBlock::Thinking(ended))
+                    if live.len() > ended.len() && live.starts_with(ended))
+            {
+                return false;
+            }
+            truncated = true;
+        }
+        if !truncated {
+            return false;
+        }
+        let sequence = draft
+            .message
+            .as_ref()
+            .and_then(|m| m.observation_sequence)
+            .unwrap();
+        let close = |draft: &mut StreamingMessage| {
+            draft.closed = true;
+            draft.state = message.state.or(Some(ActivityState::Interrupted));
+        };
+        if let Some(index) = index {
+            close(&mut self.suspended_streams[index]);
+        } else if let Some(mut draft) = self.streaming.take() {
+            close(&mut draft);
+            self.suspended_streams.push(draft);
+            self.streaming_hidden = false;
+        }
+        self.awaiting_preview_history.insert(sequence);
+        true
+    }
+
+    /// Read-only saved-history paging cannot reach this point. Even an ordered
+    /// history receipt needs an unambiguous confirmed native branch and
+    /// exact coverage of every retained sparse slot before releasing custody.
+    pub(super) fn settle_ended_previews(&mut self, receipt: &[(EntryMeta, NormalizedMessage)]) {
+        let Some(branch) = ConversationSnapshot::from(&*self).canonical_branch_messages() else {
+            return;
+        };
+        let branch: HashSet<_> = branch.iter().map(String::as_str).collect();
+        let mut releases = Vec::new();
+        for draft in &self.suspended_streams {
+            let Some(preview) = draft.message.as_ref() else {
+                continue;
+            };
+            let Some(seq) = preview.observation_sequence else {
+                continue;
+            };
+            if !self.awaiting_preview_history.contains(&seq) {
+                continue;
+            }
+            let mut candidates = receipt
+                .iter()
+                .filter(|(_, msg)| same_preview_producer(preview, msg));
+            let Some((meta, saved)) = candidates.next() else {
+                continue;
+            };
+            let Some(id) = meta.id.as_deref().filter(|id| branch.contains(id)) else {
+                continue;
+            };
+            if candidates.next().is_some()
+                || !draft.blocks.iter().all(|(slot, block)| {
+                    saved
+                        .content_blocks()
+                        .get(*slot)
+                        .is_some_and(|b| block.matches_content(b))
+                })
+            {
+                continue;
+            }
+            let mut installed = self
+                .timeline
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| match item {
+                    TimelineItem::HistoryMessage(msg) if same_preview_producer(preview, msg) => {
+                        Some((index, msg))
+                    }
+                    _ => None,
+                });
+            let Some((index, installed_msg)) = installed.next() else {
+                continue;
+            };
+            if installed.next().is_some()
+                || installed_msg.source_entry_id.as_deref() != Some(id)
+                || installed_msg.content_blocks() != saved.content_blocks()
+                || installed_msg
+                    .observation_sequence
+                    .is_some_and(|old| old != seq)
+                || self
+                    .streaming
+                    .iter()
+                    .chain(&self.suspended_streams)
+                    .any(|other| {
+                        other.message.as_ref().is_some_and(|m| {
+                            m.observation_sequence != Some(seq) && same_preview_producer(preview, m)
+                        })
+                    })
+            {
+                continue;
+            }
+            releases.push((index, seq, preview.block_sequences.clone()));
+        }
+        for (index, seq, blocks) in releases {
+            if let TimelineItem::HistoryMessage(message) = &mut self.timeline[index] {
+                message.observation_sequence = Some(seq);
+                message.block_sequences = blocks;
+                self.timeline_sequences[index] = Some(seq);
+            }
+            self.suspended_streams.retain(|draft| {
+                draft.message.as_ref().and_then(|m| m.observation_sequence) != Some(seq)
+            });
+            self.awaiting_preview_history.remove(&seq);
+            if self.settled_preview_ends.len() == 128 {
+                self.settled_preview_ends.pop_front();
+            }
+            self.settled_preview_ends.push_back(seq);
+        }
+    }
+
+    pub(super) fn is_settled_short_end(&self, end: &NormalizedMessage) -> bool {
+        if self.settled_preview_ends.is_empty() {
+            return false;
+        }
+        let mut matching = self.timeline.iter().filter_map(|item| match item {
+            TimelineItem::HistoryMessage(saved) if same_preview_producer(saved, end) => Some(saved),
+            _ => None,
+        });
+        let Some(saved) = matching.next() else {
+            return false;
+        };
+        if matching.next().is_some()
+            || !saved
+                .observation_sequence
+                .is_some_and(|seq| self.settled_preview_ends.contains(&seq))
+        {
+            return false;
+        }
+        let durable = saved.content_blocks();
+        let ended = end.content_blocks();
+        ended.len() <= durable.len()
+            && ended
+                .iter()
+                .zip(durable)
+                .enumerate()
+                .all(|(slot, (end, saved))| {
+                    end == saved
+                        || (slot + 1 == ended.len()
+                            && matches!((end, saved),
+                (ContentBlock::Text(short), ContentBlock::Text(full))
+                | (ContentBlock::Thinking(short), ContentBlock::Thinking(full))
+                if full.starts_with(short)))
+                })
     }
 
     pub(super) fn finish_preview(&mut self, message: &mut NormalizedMessage) {

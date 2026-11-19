@@ -43,12 +43,24 @@ pub(crate) fn reply(
 pub(crate) fn pair(
     script: impl FnOnce(UnixTransport, Session) + Send + 'static,
 ) -> (Arc<RemoteClient>, thread::JoinHandle<()>) {
-    let (client, server) = bootstrap_pair(WIRE_SCHEMA_VERSION, script);
+    let (client, server) = bootstrap_pair(WIRE_SCHEMA_VERSION, &[], script);
+    (client.expect("a client"), server)
+}
+
+pub(crate) fn pair_with_stream_delta(
+    script: impl FnOnce(UnixTransport, Session) + Send + 'static,
+) -> (Arc<RemoteClient>, thread::JoinHandle<()>) {
+    let (client, server) = bootstrap_pair(
+        WIRE_SCHEMA_VERSION,
+        &[octarium_wire::session::FEATURE_STREAM_DELTA],
+        script,
+    );
     (client.expect("a client"), server)
 }
 
 fn bootstrap_pair(
     schema: u32,
+    features: &'static [&'static str],
     script: impl FnOnce(UnixTransport, Session) + Send + 'static,
 ) -> (
     Result<Arc<RemoteClient>, RemoteError>,
@@ -87,7 +99,13 @@ fn bootstrap_pair(
                     },
                     epoch: 7,
                 },
-                capabilities: WireCapabilities::catalog(),
+                capabilities: WireCapabilities {
+                    features: features
+                        .iter()
+                        .map(|feature| (*feature).to_owned())
+                        .collect(),
+                    ..WireCapabilities::catalog()
+                },
             })
             .expect("bootstrap encoding"),
         );
@@ -240,7 +258,7 @@ fn mismatched_release_ack_closes_the_connection_without_reacquiring() {
 
 #[test]
 fn incompatible_bootstrap_shuts_down_the_detached_reader_socket() {
-    let (client, server) = bootstrap_pair(WIRE_SCHEMA_VERSION - 1, |mut lane, _session| {
+    let (client, server) = bootstrap_pair(WIRE_SCHEMA_VERSION - 1, &[], |mut lane, _session| {
         assert!(
             matches!(
                 lane.receive_timeout(Duration::from_secs(5)),

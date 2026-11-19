@@ -114,6 +114,9 @@ impl SessionResource {
 
     pub fn adopt_native_session_id(&mut self, native: SessionId) {
         if self.native_session_id.as_ref() != Some(&native) {
+            if self.native_session_id.is_some() {
+                self.conversation.retire_previews();
+            }
             self.history_source = super::HistorySource::allocate();
         }
         self.native_session_id = Some(native);
@@ -151,7 +154,20 @@ impl SessionResource {
     /// Only an actual file change rotates the history source; a repeated equal
     /// value, including repeated [`None`], leaves it alone.
     pub fn set_session_file(&mut self, session_file: Option<PathBuf>) {
+        self.update_session_file(session_file, false);
+    }
+
+    /// A locator change independently confirmed by the runtime as the same
+    /// native source. The read fence still rotates; preview custody does not.
+    pub fn set_continuous_session_file(&mut self, session_file: PathBuf) {
+        self.update_session_file(Some(session_file), true);
+    }
+
+    fn update_session_file(&mut self, session_file: Option<PathBuf>, continuous: bool) {
         if self.summary.session_file != session_file {
+            if !continuous && self.summary.session_file.is_some() {
+                self.conversation.retire_previews();
+            }
             self.history_source = super::HistorySource::allocate();
         }
         self.summary.session_file = session_file;

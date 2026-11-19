@@ -225,7 +225,12 @@ fn start_subscription(
         };
         let updates = if payload.mode == WireSubscriptionMode::Windowed {
             match SubscriptionPatchState::windowed(snapshot.revision, &snapshot.sessions) {
-                Ok(state) => state,
+                Ok(mut state) => {
+                    if payload.stream_delta && crate::backend::host::stream_delta_enabled() {
+                        state.enable_stream_delta();
+                    }
+                    state
+                }
                 Err(error) => return writer.send_failed(id, error),
             }
         } else {
@@ -419,7 +424,7 @@ fn poll_subscription_updates(
                 if !updates.observes(&event.value) {
                     continue;
                 }
-                let body = match updates.encode(&event.value) {
+                let body = match updates.encode_at(&event.value, revision) {
                     Ok(body) => body,
                     Err(_) => {
                         // Never patch across an unrepresentable state.

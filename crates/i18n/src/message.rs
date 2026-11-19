@@ -385,6 +385,8 @@ messages! {
     SessionHistoryLoading,
     SessionHistoryFailed,
     SessionHistoryGap,
+    SessionHistoryResetRequired,
+    SessionHistoryWindowFull,
     SessionHistoryUnavailable,
     SessionSuspended,
     SessionTimelineRow,

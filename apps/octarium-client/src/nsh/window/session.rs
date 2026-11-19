@@ -48,7 +48,7 @@ impl ViewState {
     pub(crate) fn request_history(
         &self,
         source: &crate::nsh::ui::conversation::ReadingSource,
-        _demand: crate::HistoryDemand,
+        demand: crate::HistoryDemand,
         request: u64,
     ) -> Result<(), octarium_api::ErrorCode> {
         if self.model.with_untracked(|model| model.request) != request {
@@ -63,9 +63,12 @@ impl ViewState {
                 crate::nsh::runtime::history::Navigation::Follow(false),
             )
         });
-        connection
-            .sessions()
-            .load_older(request, source.0.clone(), intent)
+        connection.sessions().request_history(
+            request,
+            source.0.clone(),
+            intent,
+            matches!(demand, crate::HistoryDemand::Tail),
+        )
     }
     #[cfg(test)]
     pub(in crate::nsh) fn fixture_selection(&self) -> agent::Selection {

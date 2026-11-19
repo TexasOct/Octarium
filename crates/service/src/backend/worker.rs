@@ -207,7 +207,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         self.refresh_session_read_registry(std::time::Instant::now());
-        while let Some(event) = self.take_admitted_runtime_event() {
+        let mut history_probes = 8;
+        let mut history_scan = 64;
+        while let Some(event) =
+            self.take_admitted_runtime_event(&mut history_probes, &mut history_scan)
+        {
             if let crate::runtime::RuntimeEventKind::PromptDispatched { receipt } = &event.kind {
                 // A commit predating close/quarantine must retire unsent-payload
                 // custody even when its presentation event is no longer admitted.
@@ -537,7 +541,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Takes the FIFO front only after the resource-local borrowed admission
     /// check accepts it. A refusal leaves the exact original front and every
     /// suffix event in the service queue.
-    fn take_admitted_runtime_event(&mut self) -> Option<crate::runtime::RuntimeEvent> {
+    fn take_admitted_runtime_event(
+        &mut self,
+        history_probes: &mut usize,
+        history_scan: &mut usize,
+    ) -> Option<crate::runtime::RuntimeEvent> {
         let Some(current) = self.state.services.runtime.queued_event_is_current() else {
             self.state.history.preview_pressure.take();
             return None;
@@ -580,7 +588,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     // This receipt no longer names the resource's current
                     // source (or the batch that carried this head is gone). The
                     // exact envelope and every suffix stay in FIFO order.
-                    match pressure.as_mut().filter(|blocked| blocked.matches_head(event)) {
+                    match pressure
+                        .as_mut()
+                        .filter(|blocked| blocked.matches_head(event))
+                    {
                         Some(blocked) => blocked.source_changed(),
                         None => {
                             *pressure = Some(crate::backend::preview::PreviewPressure::capture(
@@ -635,9 +646,72 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             Err(()) => {
                 self.log_preview_blocked();
-                None
+                let history_reads = &self.state.history.accepted_history_reads;
+                let sessions = &self.state.sessions;
+                let now = std::time::Instant::now();
+                let reply = self
+                    .state
+                    .services
+                    .runtime
+                    .take_independent_history_response(now, history_scan, |event, request| {
+                        history_reads
+                            .get(&event.session_id)
+                            .and_then(|pending| pending.get(request))
+                            .is_some_and(|captured| {
+                                captured.lease.generation == event.generation
+                                    && sessions.get(&event.session_id).is_some_and(|resource| {
+                                        resource.read_scope_is_current(
+                                            event.generation,
+                                            &captured.owner,
+                                            &captured.source,
+                                        )
+                                    })
+                            })
+                    });
+                reply.or_else(|| self.probe_waiting_history_response(now, history_probes))
             }
         }
+    }
+
+    fn probe_waiting_history_response(
+        &mut self,
+        now: std::time::Instant,
+        remaining: &mut usize,
+    ) -> Option<crate::runtime::RuntimeEvent> {
+        if *remaining == 0 {
+            return None;
+        }
+        let reads = &self.state.history.accepted_history_reads;
+        let count: usize = reads.values().map(|receipts| receipts.len()).sum();
+        if count == 0 {
+            return None;
+        }
+        let start = self.state.history.history_probe_offset % count;
+        let mut probes = reads
+            .iter()
+            .flat_map(|(session, receipts)| {
+                receipts
+                    .iter()
+                    .map(move |(request, captured)| (session, request, captured))
+            })
+            .cycle()
+            .skip(start);
+        for index in 0..count.min(*remaining) {
+            let (session, request, captured) = probes.next()?;
+            self.state.history.history_probe_offset = (start + index + 1) % count;
+            *remaining -= 1;
+            let generation = captured.lease.generation;
+            if self.history_read_source_is_current(session, captured)
+                && let Some(reply) = self
+                    .state
+                    .services
+                    .runtime
+                    .probe_independent_history_response(session, generation, request, now)
+            {
+                return Some(reply);
+            }
+        }
+        None
     }
 
     fn log_preview_blocked(&mut self) {

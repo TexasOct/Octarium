@@ -204,6 +204,17 @@ impl AgentRuntimeHost for DirectoryHost {
             },
         }
     }
+    fn take_history_response(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        request: &str,
+    ) -> Option<AgentEnvelope> {
+        self.selected(session)
+            .ok()?
+            .take_history_response(session, generation, request)
+    }
+
     fn poll(&mut self) -> Vec<AgentEnvelope> {
         self.hosts
             .values_mut()

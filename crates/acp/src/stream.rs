@@ -555,6 +555,7 @@ impl StreamProjection {
                         let mut message =
                             NormalizedMessage::new(MessageRole::Assistant, Vec::new(), Value::Null);
                         message.producer_message_id = Some(key.clone());
+                        message.terminal_body_unavailable = true;
                         message
                     }
                     Ok(None) => return Err(StreamError::InvalidContent),
@@ -609,6 +610,7 @@ impl StreamProjection {
                 let mut message =
                     NormalizedMessage::new(MessageRole::Assistant, Vec::new(), Value::Null);
                 message.producer_message_id = Some(key.clone());
+                message.terminal_body_unavailable = true;
                 message
             });
             messages.push((key, message));

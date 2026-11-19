@@ -11,6 +11,8 @@ pub(in crate::backend) struct HistoryState {
     /// Exact per-request source identity of accepted history commands.
     pub(in crate::backend) accepted_history_reads:
         HashMap<SessionId, HashMap<String, crate::backend::history::HistoryReadSource>>,
+    /// Rotating offset into the exact pending reads for bounded pressure probes.
+    pub(in crate::backend) history_probe_offset: usize,
     /// Metadata for the single blocked FIFO head. The original event and all
     /// suffix events remain owned by the runtime service queue.
     pub(in crate::backend) preview_pressure: Option<crate::backend::preview::PreviewPressure>,

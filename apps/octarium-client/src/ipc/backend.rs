@@ -345,6 +345,12 @@ impl RemoteBackend {
         subscription: RemoteSubscription,
         bootstrap: &WireBootstrap,
     ) -> Result<Self, RemoteError> {
+        if snapshot.cursor.service != service {
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::StaleService,
+                "initial workspace snapshot does not match the acquired service",
+            )));
+        }
         let capabilities = bootstrap.capabilities.api_capabilities();
         let capacity = capabilities.request_capacity;
         let sequence = RequestSequence::new(service.clone());
@@ -892,13 +898,21 @@ fn event_loop(
                     service: service.clone(),
                     revision: event.revision,
                 };
+                let minimum_revision = cursor.revision;
                 let applied = {
                     let mut snapshot = snapshot.lock_or_recover();
                     // Filtered streams may skip revisions, but never replay or rewind.
                     if cursor.revision <= snapshot.cursor.revision {
                         continue;
                     }
-                    match apply_event(&mut snapshot, event.event) {
+                    let mismatched = matches!(&event.event, WireSubscriptionEventBody::SessionUpdated { update }
+                        if !update.matches_delivery(snapshot.cursor.revision, cursor.revision));
+                    let merged = if mismatched {
+                        Ok(None)
+                    } else {
+                        apply_event(&mut snapshot, event.event)
+                    };
+                    match merged {
                         Ok(Some(event)) => {
                             snapshot.cursor = cursor.clone();
                             Some(events.publish_deferred(cursor, event))
@@ -915,12 +929,20 @@ fn event_loop(
                         &events,
                         &snapshot,
                         &mut subscription,
+                        minimum_revision,
                     )
                 });
                 (notifications, false)
             }
-            Some(SubscriptionFrame::Resync(_)) => (
-                refresh_snapshot_locked(&client, &workspace, &events, &snapshot, &mut subscription),
+            Some(SubscriptionFrame::Resync(resync)) => (
+                refresh_snapshot_locked(
+                    &client,
+                    &workspace,
+                    &events,
+                    &snapshot,
+                    &mut subscription,
+                    resync.revision,
+                ),
                 false,
             ),
             Some(SubscriptionFrame::Closed(reason)) => {
@@ -1006,7 +1028,7 @@ fn refresh_snapshot(
 ) -> bool {
     let notifications = {
         let mut subscription = subscription.lock_or_recover();
-        refresh_snapshot_locked(client, workspace, events, snapshot, &mut subscription)
+        refresh_snapshot_locked(client, workspace, events, snapshot, &mut subscription, 0)
     };
     match notifications {
         Ok(notifications) => {
@@ -1025,10 +1047,22 @@ fn refresh_snapshot_locked(
     events: &SubscriptionSource<BackendEvent>,
     snapshot: &Mutex<BackendSnapshot>,
     subscription: &mut Option<RemoteSubscription>,
+    minimum_revision: u64,
 ) -> Result<EventWakes, BackendError> {
-    let (reply, fresh_subscription) = client
-        .subscribe_windowed(workspace, all_subscription_resources(workspace))
-        .map_err(remote_failed)?;
+    let subscribe = || client.subscribe_windowed(workspace, all_subscription_resources(workspace));
+    let (reply, fresh_subscription) = match subscribe() {
+        Err(RemoteError::Operation(error)) if error.code == ErrorCode::Backpressure => {
+            // At the subscription cap the old observer occupies the slot the
+            // replacement needs. Retire it under the same publication barrier
+            // and wait for the daemon's acknowledgement before retrying once.
+            let Some(mut old) = subscription.take() else {
+                return Err(error);
+            };
+            old.unsubscribe().map_err(remote_failed)?;
+            subscribe().map_err(remote_failed)?
+        }
+        result => result.map_err(remote_failed)?,
+    };
     let fresh = match reply.result {
         WireSubscribeResult::MetadataSnapshot { .. } => {
             return Err(BackendError::new(
@@ -1042,7 +1076,7 @@ fn refresh_snapshot_locked(
         WireSubscribeResult::Failed { error } => return Err(error.to_api()),
     };
     let mut snapshot = snapshot.lock_or_recover();
-    validate_fresh_snapshot(&snapshot, &fresh)?;
+    validate_fresh_snapshot(&snapshot, &fresh, minimum_revision)?;
     let cursor = fresh.cursor.clone();
     *snapshot = fresh;
     *subscription = Some(fresh_subscription);
@@ -1052,9 +1086,10 @@ fn refresh_snapshot_locked(
 fn validate_fresh_snapshot(
     before: &BackendSnapshot,
     fresh: &BackendSnapshot,
+    minimum_revision: u64,
 ) -> Result<(), BackendError> {
     if fresh.cursor.service != before.cursor.service
-        || fresh.cursor.revision < before.cursor.revision
+        || fresh.cursor.revision < before.cursor.revision.max(minimum_revision)
     {
         return Err(BackendError::new(
             ErrorCode::Closed,

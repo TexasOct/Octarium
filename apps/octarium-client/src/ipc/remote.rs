@@ -293,6 +293,7 @@ pub struct RemoteClient {
     session: octarium_transport::Session,
     next_sequence: AtomicU64,
     next_subscription: AtomicU64,
+    stream_delta: AtomicBool,
     pending: Arc<Mutex<PendingCalls>>,
     closed: Arc<Mutex<Option<String>>>,
     invalidation: Arc<Mutex<Option<Invalidation>>>,
@@ -386,6 +387,7 @@ impl RemoteClient {
             session,
             next_sequence: AtomicU64::new(CONTROL_SEQUENCE_BASE),
             next_subscription: AtomicU64::new(0),
+            stream_delta: AtomicBool::new(false),
             pending,
             closed,
             invalidation,
@@ -402,7 +404,17 @@ impl RemoteClient {
             Ok::<_, RemoteError>(bootstrap)
         })();
         match bootstrap {
-            Ok(bootstrap) => Ok((client, bootstrap)),
+            Ok(bootstrap) => {
+                client.stream_delta.store(
+                    bootstrap
+                        .capabilities
+                        .features
+                        .iter()
+                        .any(|feature| feature == octarium_wire::session::FEATURE_STREAM_DELTA),
+                    Ordering::Relaxed,
+                );
+                Ok((client, bootstrap))
+            }
             Err(error) => {
                 // A detached reader owns independent native I/O. Dropping just
                 // the writer need not terminate it after bootstrap refusal.
@@ -643,13 +655,16 @@ impl RemoteClient {
         self.subscriptions
             .lock_or_recover()
             .insert(id, queue.clone());
-        let arguments = serde_json::json!({
-            "schema": WIRE_SCHEMA_VERSION,
-            "workspace": workspace,
-            "subscription": id,
-            "resources": resources,
-            "mode": mode,
-        });
+        let arguments = serde_json::to_value(octarium_wire::lifecycle::WireSubscribeRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            workspace: workspace.clone(),
+            subscription: id,
+            resources,
+            mode,
+            stream_delta: mode == octarium_wire::lifecycle::WireSubscriptionMode::Windowed
+                && self.stream_delta.load(Ordering::Relaxed),
+        })
+        .expect("subscribe request contains only serializable values");
         let reply: WireSubscribeReply = match self.call(OPERATION_SUBSCRIBE, arguments) {
             Ok(reply) => reply,
             Err(error) => {

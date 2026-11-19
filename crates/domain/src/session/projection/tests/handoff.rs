@@ -585,6 +585,130 @@ fn unconfirmed_appended_entry_cannot_suppress_the_live_row() {
 }
 
 #[test]
+fn short_end_keeps_the_only_full_body_until_exact_history() {
+    for interleaved in [false, true] {
+        let mut state = ConversationState::default();
+        let make = |text| {
+            text_message(
+                Some("producer-a"),
+                MessageRole::Assistant,
+                text,
+                json!({"body": text}),
+            )
+        };
+        state.apply(SessionEvent::MessageStart {
+            message: make("正文"),
+        });
+        state.apply(SessionEvent::MessageUpdate {
+            delta: MessageDelta::Text {
+                index: 0,
+                delta: "未保存的后缀".into(),
+            },
+        });
+        if interleaved {
+            state.apply(SessionEvent::MessageStart {
+                message: text_message(
+                    Some("producer-b"),
+                    MessageRole::Assistant,
+                    "another stream",
+                    json!({}),
+                ),
+            });
+        }
+        let usage = state.preview_usage();
+        state.apply(SessionEvent::MessageEnd {
+            message: make("正文"),
+        });
+        assert_eq!(state.preview_usage(), usage);
+        let retained = &state.suspended_streams[0];
+        assert!(retained.closed);
+        assert_eq!(
+            retained.blocks.get(&0).unwrap().to_content_block(),
+            ContentBlock::Text("正文未保存的后缀".into())
+        );
+        let seq = retained.message.as_ref().unwrap().observation_sequence;
+        assert!(live_messages(&state).is_empty());
+
+        state.apply(SessionEvent::MessageEnd {
+            message: make("正文未保存的后缀"),
+        });
+        assert_eq!(
+            state.preview_usage(),
+            usage,
+            "duplicate ends are not receipts"
+        );
+        assert!(live_messages(&state).is_empty());
+
+        let incomplete = batch(vec![canonical_entry("saved", make("正文"))]);
+        state.apply_history_batch(incomplete, HistoryApplyMode::Full);
+        assert_eq!(
+            state.preview_usage(),
+            usage,
+            "partial history cannot release custody"
+        );
+
+        let complete = batch(vec![canonical_entry("saved", make("正文未保存的后缀"))]);
+        state.apply_history_batch(complete.clone(), HistoryApplyMode::Full);
+        let settled = state.preview_usage();
+        assert_eq!(settled.previews, usage.previews - 1);
+        assert!(settled.payload_bytes < usage.payload_bytes);
+        assert_eq!(only_history(&state).observation_sequence, seq);
+        assert_eq!(
+            only_history(&state).content_blocks(),
+            make("正文未保存的后缀").content_blocks()
+        );
+        state.apply_history_batch(complete, HistoryApplyMode::Full);
+        assert_eq!(
+            state.preview_usage(),
+            settled,
+            "a replay may not retire another preview"
+        );
+        assert_eq!(only_history(&state).observation_sequence, seq);
+        state.apply(SessionEvent::MessageEnd {
+            message: make("正文"),
+        });
+        assert!(
+            live_messages(&state).is_empty(),
+            "late short end must not duplicate the saved row"
+        );
+        assert_eq!(state.preview_usage(), settled);
+    }
+}
+
+#[test]
+fn short_end_body_survives_an_ambiguous_receipt_and_a_source_retirement() {
+    let mut state = ConversationState::default();
+    let make = |text| {
+        text_message(
+            Some("producer-a"),
+            MessageRole::Assistant,
+            text,
+            json!({"body": text}),
+        )
+    };
+    state.apply(SessionEvent::MessageStart {
+        message: make("one two"),
+    });
+    state.apply(SessionEvent::MessageEnd {
+        message: make("one"),
+    });
+    let retained = state.preview_usage();
+    let entry = canonical_entry("saved", make("one two"));
+    state.apply_history_batch(
+        batch(vec![entry.clone(), entry.clone()]),
+        HistoryApplyMode::Full,
+    );
+    assert_eq!(state.preview_usage(), retained);
+    state.retire_previews();
+    state.apply_history_batch(batch(vec![entry]), HistoryApplyMode::Full);
+    assert_eq!(
+        state.preview_usage(),
+        retained,
+        "new source cannot claim the old preview"
+    );
+}
+
+#[test]
 fn closed_preview_cannot_donate_local_observation() {
     let mut state = ConversationState::default();
     let raw = json!({"same":"payload"});

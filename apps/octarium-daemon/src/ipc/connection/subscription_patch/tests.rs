@@ -118,6 +118,73 @@ fn windowed_bootstrap_reuses_reply_values_but_preserves_wire_validation() {
 }
 
 #[test]
+fn stream_delta_uses_the_delivered_windowed_baseline_only_when_enabled() {
+    use octarium_domain::session::{
+        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+        projection::StreamingMessage,
+        provenance::StreamEpoch,
+    };
+    let mut before = snapshot();
+    let mut message =
+        NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
+    message.observation_sequence = Some(11);
+    let mut draft = StreamingMessage {
+        message: Some(message),
+        ..Default::default()
+    };
+    draft
+        .blocks
+        .insert(2, ContentBlock::Text("雪".repeat(1024)));
+    before.conversation.streaming = Some(draft);
+    before.transcript.active = Some(StreamEpoch {
+        epoch: 12,
+        generation: before.generation,
+        producer_message_id: None,
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    });
+    let seed = backend(before);
+    let mut negotiated = windowed(&seed);
+    let legacy = windowed(&seed);
+    negotiated.enable_stream_delta();
+    let baseline = negotiated.sessions.values().next().unwrap().clone();
+    let mut next = (*baseline).clone();
+    next.transcript.stream += 1;
+    next.conversation
+        .streaming
+        .as_mut()
+        .unwrap()
+        .apply_delta(MessageDelta::Text {
+            index: 2,
+            delta: "🦀".into(),
+        });
+    let event = BackendEvent::SessionChanged(Arc::new(next.clone()));
+    let WireSubscriptionEventBody::SessionUpdated { update: old } =
+        legacy.encode_at(&event, 13).unwrap()
+    else {
+        panic!("legacy patch")
+    };
+    let WireSubscriptionEventBody::SessionUpdated { update: delta } =
+        negotiated.encode_at(&event, 13).unwrap()
+    else {
+        panic!("delta patch")
+    };
+    assert!(old.stream_delta.is_none());
+    assert!(delta.matches_delivery(10, 13));
+    assert_eq!(delta.stream_delta.as_ref().unwrap().ops[0].suffix, "🦀");
+    assert_eq!(delta.apply(&baseline).unwrap(), next);
+    assert_eq!(
+        negotiated.revision(),
+        10,
+        "encoding does not advance the baseline"
+    );
+    negotiated.commit(event, 13);
+    assert_eq!(negotiated.revision(), 13);
+}
+
+#[test]
 fn baselines_are_subscription_local_and_advance_only_after_delivery() {
     let before = snapshot();
     let initial = backend(before.clone());

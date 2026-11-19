@@ -24,7 +24,7 @@ use octarium_domain::{
     SessionId,
     session::{
         event::SessionEvent,
-        message::{ContentBlock, MessageRole, NormalizedMessage},
+        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
         permission::{
             PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest,
         },
@@ -150,6 +150,8 @@ struct Host {
     queue_hold: Option<(PathBuf, PathBuf)>,
     queue_inventory: HashMap<SessionId, ClearedQueue>,
     held_clears: Vec<(SessionId, u64, PathBuf, AgentEvent)>,
+    stream_append: Option<PathBuf>,
+    held_appends: Vec<(SessionId, u64, PathBuf)>,
     queue_reservations: HashMap<(SessionId, u64), usize>,
 }
 
@@ -174,6 +176,9 @@ impl Default for Host {
             }),
             queue_inventory: HashMap::new(),
             held_clears: Vec::new(),
+            stream_append: std::env::var_os("OCTARIUM_DAEMON_FIXTURE_STREAM_APPEND")
+                .map(PathBuf::from),
+            held_appends: Vec::new(),
             queue_reservations: HashMap::new(),
         }
     }
@@ -577,6 +582,36 @@ impl AgentRuntimeHost for Host {
                 return <Self as SubagentObserver>::discover(self, id);
             }
             SessionIntent::Prompt { text, images, .. } => {
+                if text == "fixture-stream-append"
+                    && let Some(release) = self.stream_append.clone()
+                {
+                    let generation = self.running[id];
+                    let receipt = self.receipt();
+                    let message = NormalizedMessage::new(
+                        MessageRole::Assistant,
+                        vec![ContentBlock::Text("雪".repeat(1024))],
+                        serde_json::Value::Null,
+                    );
+                    self.queue(id, AgentEvent::Session(SessionEvent::TurnStart));
+                    self.queue(
+                        id,
+                        AgentEvent::Session(SessionEvent::MessageStart { message }),
+                    );
+                    self.queue(
+                        id,
+                        AgentEvent::Response(Box::new(AgentResponse {
+                            id: Some(receipt.clone()),
+                            command: Some(SessionOperation::Prompt),
+                            success: true,
+                            error: None,
+                            payload: ResponsePayload::Ack,
+                            selection_metadata: None,
+                            output: None,
+                        })),
+                    );
+                    self.held_appends.push((id.clone(), generation, release));
+                    return Ok(Receipt::new(receipt));
+                }
                 if let Some(spec) = text.strip_prefix("fixture-stop-hold:")
                     && let Some((marker, release)) = spec.split_once('|')
                 {
@@ -786,6 +821,28 @@ impl AgentRuntimeHost for Host {
             }
         }
         self.held_clears = waiting;
+        let mut ready_appends = Vec::new();
+        self.held_appends
+            .retain(|(session_id, generation, release)| {
+                if self.running.get(session_id) != Some(generation) {
+                    return false;
+                }
+                if !release.exists() {
+                    return true;
+                }
+                ready_appends.push(AgentEnvelope {
+                    session_id: session_id.clone(),
+                    generation: *generation,
+                    observation: AgentObservation::synthetic(),
+                    kind: AgentEvent::Session(SessionEvent::MessageUpdate {
+                        delta: MessageDelta::Text {
+                            index: 0,
+                            delta: "🦀".into(),
+                        },
+                    }),
+                });
+                false
+            });
         for (session, generation) in &self.running {
             if let Some(queued) = self.queued.remove(session) {
                 events.extend(queued.into_iter().map(|kind| AgentEnvelope {
@@ -796,6 +853,7 @@ impl AgentRuntimeHost for Host {
                 }));
             }
         }
+        events.extend(ready_appends);
         events
     }
 }

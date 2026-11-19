@@ -68,22 +68,33 @@ fn history_status(
     paging: Option<octarium_ui_sessions::controller::mailbox::PagingView>,
     reader_revision: u64,
 ) -> crate::HistoryStatus {
-    let (load, pages, has_older, cache_revision) = match paging {
-        None => (crate::HistoryLoad::NotLoaded, 0, false, 0),
+    let (load, pages, has_older, cache_revision, stale) = match paging {
+        None => (crate::HistoryLoad::NotLoaded, 0, false, 0, false),
         Some(paging) => {
-            let load = match (paging.error, paging.loading, paging.pages) {
-                (Some(code), _, _) => crate::HistoryLoad::Failed(code),
-                (None, true, 0) => crate::HistoryLoad::LoadingTail,
-                (None, true, _) => crate::HistoryLoad::LoadingOlder,
-                (None, false, 0) => crate::HistoryLoad::NotLoaded,
-                (None, false, _) => crate::HistoryLoad::Ready,
+            let load = match (
+                paging.error,
+                paging.loading,
+                paging.loading_tail,
+                paging.pages,
+            ) {
+                (Some(code), _, _, _) => crate::HistoryLoad::Failed(code),
+                (None, true, true, _) => crate::HistoryLoad::LoadingTail,
+                (None, true, false, _) => crate::HistoryLoad::LoadingOlder,
+                (None, false, _, 0) => crate::HistoryLoad::NotLoaded,
+                (None, false, _, _) => crate::HistoryLoad::Ready,
             };
-            (load, paging.pages, paging.has_older, paging.revision)
+            (
+                load,
+                paging.pages,
+                paging.has_older,
+                paging.revision,
+                paging.stale,
+            )
         }
     };
     crate::HistoryStatus {
         load,
-        stale: false,
+        stale,
         pages,
         has_older,
         cached_bytes: 0,

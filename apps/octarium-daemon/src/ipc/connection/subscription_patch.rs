@@ -20,6 +20,7 @@ pub(super) struct SubscriptionPatchState {
     sessions: HashMap<SessionKey, Arc<SessionSnapshot>>,
     metadata: bool,
     windowed: bool,
+    stream_delta: bool,
 }
 #[cfg(test)]
 mod tests;
@@ -30,6 +31,7 @@ impl SubscriptionPatchState {
             revision: snapshot.cursor.revision,
             metadata: false,
             windowed: false,
+            stream_delta: false,
             sessions: snapshot
                 .sessions
                 .iter()
@@ -42,6 +44,7 @@ impl SubscriptionPatchState {
             revision,
             metadata: true,
             windowed: false,
+            stream_delta: false,
             sessions: HashMap::new(),
         }
     }
@@ -92,9 +95,22 @@ impl SubscriptionPatchState {
     pub(super) const fn revision(&self) -> u64 {
         self.revision
     }
+    pub(super) fn enable_stream_delta(&mut self) {
+        self.stream_delta = self.windowed;
+    }
+
+    #[cfg(test)]
     pub(super) fn encode(
         &self,
         event: &BackendEvent,
+    ) -> Result<WireSubscriptionEventBody, WireBackendError> {
+        self.encode_at(event, self.revision.saturating_add(1))
+    }
+
+    pub(super) fn encode_at(
+        &self,
+        event: &BackendEvent,
+        revision: u64,
     ) -> Result<WireSubscriptionEventBody, WireBackendError> {
         if self.metadata {
             return match event {
@@ -115,11 +131,14 @@ impl SubscriptionPatchState {
             && let Some(before) = self.sessions.get(&next.key)
         {
             return Ok(WireSubscriptionEventBody::SessionUpdated {
-                update: Box::new(octarium_wire::session::WireSessionUpdate::between(
-                    before,
-                    next,
-                    self.revision,
-                )?),
+                update: Box::new(
+                    octarium_wire::session::WireSessionUpdate::between_with_stream_delta(
+                        before,
+                        next,
+                        self.revision,
+                        self.stream_delta.then_some(revision),
+                    )?,
+                ),
             });
         }
         wire_event(event.clone())

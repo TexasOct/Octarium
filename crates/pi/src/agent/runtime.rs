@@ -438,6 +438,22 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     fn stop(&mut self, id: &SessionId, timeout: Duration) -> AgentStopOutcome {
         RuntimeSupervisor::stop(self, id, timeout).into()
     }
+    fn take_history_response(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        request: &str,
+    ) -> Option<AgentEnvelope> {
+        let event = self.take_history_raw(session, generation, request)?;
+        let mut reply = self.normalize_polled_events(vec![event]).pop()?;
+        if let AgentEvent::Response(response) = &mut reply.kind {
+            // The supervisor has already proved the exact accepted get_entries
+            // receipt; the native command tag is optional.
+            response.command = Some(octarium_agent_protocol::SessionOperation::ReadHistory);
+        }
+        Some(reply)
+    }
+
     fn poll(&mut self) -> Vec<AgentEnvelope> {
         let events = RuntimeSupervisor::poll(self);
         self.normalize_polled_events(events)

@@ -161,13 +161,7 @@ pub(crate) fn conversation_reading(
             };
             let status = history_status.get_untracked();
             let demand = match status {
-                Some(status)
-                    if !status.stale
-                        && status.pages > 0
-                        && !matches!(status.load, crate::HistoryLoad::Failed(_)) =>
-                {
-                    crate::HistoryDemand::Older
-                }
+                Some(status) if !status.stale && status.pages > 0 => crate::HistoryDemand::Older,
                 _ => crate::HistoryDemand::Tail,
             };
             history_request.request_history(&source, demand, generation)

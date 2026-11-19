@@ -107,6 +107,37 @@ impl RuntimeSupervisor {
         self.poll_with_budget(Some(max_events), Some(max_bytes))
     }
 
+    pub(crate) fn take_history_raw(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        request: &str,
+    ) -> Option<RuntimeEvent> {
+        if self.runtimes.get(session)?.generation != generation
+            || self
+                .agent_pending
+                .get(&(session.clone(), generation, request.to_owned()))?
+                .as_str()
+                != "get_entries"
+            || self
+                .deferred_events
+                .iter()
+                .any(|(event, _)| event.session_id == *session)
+        {
+            return None;
+        }
+        let event = self.event_rx.take_first_in_lane(
+            |event| event.session_id == *session,
+            |event, _| event.generation == generation && matches!(
+                &event.kind, RuntimeEventKind::Record(DecodedRecord::Response(reply))
+                    if reply.id.as_deref() == Some(request)
+                       && reply.command.as_deref().is_none_or(|command| command == "get_entries")
+            ),
+        )?;
+        self.pending.remove(&(session.clone(), request.to_owned()));
+        Some(event)
+    }
+
     fn poll_with_budget(
         &mut self,
         max_events: Option<usize>,

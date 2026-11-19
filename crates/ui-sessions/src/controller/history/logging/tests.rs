@@ -246,7 +246,7 @@ fn request(
 ) -> Result<(), BackendError> {
     let mut snapshot = paging_snapshot(key);
     snapshot.opening.as_mut().unwrap().incarnation = incarnation;
-    pager.request(backend, service, &snapshot, 1)
+    pager.request(backend, service, &snapshot, 1, false)
 }
 
 #[test]
@@ -266,7 +266,9 @@ fn complete_visible_root_does_not_read_hidden_or_other_branch_records() {
 
     pager.project(&key, &service, &snapshot).unwrap();
     let handle: BackendHandle = backend.clone();
-    pager.request(&handle, &service, &snapshot, 1).unwrap();
+    pager
+        .request(&handle, &service, &snapshot, 1, false)
+        .unwrap();
 
     assert!(!pager.view(&key).unwrap().has_older);
     assert!(backend.receiver.lock().unwrap().try_recv().is_err());
@@ -287,7 +289,9 @@ fn truncated_window_requests_history_before_the_oldest_visible_native_record() {
     snapshot.conversation.leaf_id = Some("first-retained".into());
 
     let handle: BackendHandle = backend.clone();
-    pager.request(&handle, &service, &snapshot, 1).unwrap();
+    pager
+        .request(&handle, &service, &snapshot, 1, false)
+        .unwrap();
 
     let request = backend.receiver.lock().unwrap().try_recv().unwrap();
     assert!(
@@ -522,10 +526,10 @@ fn paging_diagnostics_are_bounded_scoped_and_never_serialize_source_data() {
     for stage in ["request", "poll", "adopt", "unexpected_result"] {
         assert!(stages.contains(&stage), "missing stage {stage}: {stages:?}");
     }
-    assert_eq!(
-        failed[0]["fields"]["error_code"], "read_failed",
-        "request refusal maps its finite code"
-    );
+    assert_eq!(failed[0]["fields"]["error_code"], "history_reset_required");
+    assert!(failed.iter().any(|record| {
+        record["fields"]["stage"] == "request" && record["fields"]["error_code"] == "read_failed"
+    }));
 }
 
 #[test]
@@ -544,6 +548,7 @@ fn observation_busy_keeps_the_original_receipt_until_the_next_poll() {
             request,
             generation,
             retry_spent,
+            ..
         } => {
             assert_eq!(*generation, 1);
             assert!(!retry_spent);
@@ -579,6 +584,7 @@ fn observation_busy_keeps_the_original_receipt_until_the_next_poll() {
             request,
             generation,
             retry_spent,
+            ..
         } => {
             assert_eq!(request.id(), &receipt);
             assert_eq!(*generation, 1);
@@ -636,7 +642,9 @@ fn observation_busy_keeps_the_original_receipt_until_the_next_poll() {
     assert!(pager.poll(&key));
     let session = pager.sessions.get(&key).unwrap();
     match &session.read {
-        ReadState::Waiting { due, generation } => {
+        ReadState::Waiting {
+            due, generation, ..
+        } => {
             assert_eq!(*due, pager.clock.now() + Duration::from_millis(150));
             assert_eq!(*generation, 1);
         }
@@ -852,6 +860,70 @@ fn terminal_busy_retries_once_then_publishes_and_explicit_demand_reopens() {
 }
 
 #[test]
+fn stale_older_receipt_reopens_tail_without_clearing_the_window() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default();
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "original",
+        vec![entry("one", Some("zero"))],
+        Some("old-cursor"),
+    )))));
+    assert!(pager.poll(&key));
+    let before = pager.view(&key).unwrap();
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Err(BackendError::new(
+        ErrorCode::HistoryResetRequired,
+        "stale view",
+    )));
+    assert!(pager.poll(&key));
+    assert!(pager.view(&key).unwrap().stale);
+    assert_eq!(pager.view(&key).unwrap().revision, before.revision);
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    let retry = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(
+        &retry.payload,
+        Query::SessionHistoryPage {
+            before: None,
+            anchor: None,
+            ..
+        }
+    ));
+    assert!(pager.view(&key).unwrap().loading_tail);
+    assert_eq!(
+        pager.sessions[&key].next_older.as_deref(),
+        Some("old-cursor")
+    );
+    assert_eq!(pager.view(&key).unwrap().revision, before.revision);
+
+    assert!(retry.completion.begin_execution().unwrap());
+    retry
+        .completion
+        .complete(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+            &key,
+            &service,
+            1,
+            "fresh",
+            vec![entry("zero", None), entry("one", Some("zero"))],
+            None,
+        )))))
+        .unwrap();
+    assert!(pager.poll(&key));
+    let state = &pager.sessions[&key];
+    assert_eq!(state.entries.len(), 2);
+    assert_eq!(state.view.as_deref(), Some("fresh"));
+    assert!(!pager.view(&key).unwrap().stale);
+    assert_eq!(state.next_older, None);
+}
+
+#[test]
 fn busy_retry_preserves_the_cursor_and_never_duplicates_an_admission() {
     let (_root, guard, logger) = test_logger();
     let (service, key) = identity();
@@ -927,7 +999,7 @@ fn busy_retry_preserves_the_cursor_and_never_duplicates_an_admission() {
             &service,
             1,
             "view",
-            vec![entry("zero", None), entry("two", Some("one"))],
+            vec![entry("zero", None), entry("one", Some("zero"))],
             None,
         )))))
         .unwrap();
@@ -938,7 +1010,7 @@ fn busy_retry_preserves_the_cursor_and_never_duplicates_an_admission() {
         .iter()
         .map(|entry| entry.meta.id.as_deref().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(ids, vec!["zero", "two", "one"]);
+    assert_eq!(ids, vec!["zero", "one", "two"]);
     assert_eq!(session.pages, 2);
     assert!(backend.receiver.lock().unwrap().try_recv().is_err());
 
@@ -964,7 +1036,7 @@ fn a_changed_retry_scope_discards_the_waiting_episode_without_an_error() {
 
     let wait = |pager: &mut HistoryPager, generation: u64| {
         pager
-            .request(&handle, &service, &valid[&key], generation)
+            .request(&handle, &service, &valid[&key], generation, false)
             .unwrap();
         backend.answer(Err(BackendError::new(ErrorCode::Busy, "SECRET-wait-busy")));
         assert!(pager.poll(&key));
@@ -1141,7 +1213,7 @@ fn one_dispatch_admits_at_most_four_due_retries() {
     backend.refuse_with(ErrorCode::QueueFull);
     for key in &keys {
         pager
-            .request(&handle, &service, &snapshots[key], 1)
+            .request(&handle, &service, &snapshots[key], 1, false)
             .unwrap();
     }
     backend.refuse(false);

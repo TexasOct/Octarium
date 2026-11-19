@@ -703,7 +703,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 file.and_then(|path| {
                     let before = resource.history_source();
-                    resource.set_session_file(Some(path));
+                    if continuity {
+                        resource.set_continuous_session_file(path);
+                    } else {
+                        resource.set_session_file(Some(path));
+                    }
                     let after = resource.history_source();
                     (!before.same_source(&after)).then_some(after)
                 })

@@ -91,3 +91,18 @@ pub struct AgentEnvelope {
     pub observation: AgentObservation,
     pub kind: AgentEvent,
 }
+
+impl AgentEnvelope {
+    pub fn is_history_response(
+        &self,
+        session: &SessionId,
+        generation: Generation,
+        request: &str,
+    ) -> bool {
+        self.session_id == *session
+            && self.generation == generation
+            && matches!(&self.kind, AgentEvent::Response(reply)
+                if reply.command == Some(crate::SessionOperation::ReadHistory)
+                    && reply.id.as_deref() == Some(request))
+    }
+}

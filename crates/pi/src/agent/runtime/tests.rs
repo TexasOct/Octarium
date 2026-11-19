@@ -155,6 +155,88 @@ fn neutral_host_correlates_commandless_process_responses_and_wakes_after_enqueue
 
 #[cfg(unix)]
 #[test]
+fn late_history_receipt_crosses_another_pi_process_stdout_lane() {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        sync::{Arc, mpsc},
+        time::Instant,
+    };
+
+    use octarium_agent_protocol::{HistoryAnchor, SessionOperation};
+
+    let directory = tempfile::tempdir().unwrap();
+    let script = directory.path().join("runtime");
+    std::fs::write(&script, r#"#!/usr/bin/env python3
+import json, os, sys
+for line in sys.stdin:
+    command = json.loads(line)
+    if command['type'] == 'get_state':
+        data = {'sessionId': str(os.getpid()), 'sessionFile': '/tmp/fixture-' + str(os.getpid()) + '.jsonl', 'isStreaming': False}
+    elif command['type'] == 'get_entries':
+        data = {'entries': []}
+    else:
+        continue
+    print(json.dumps({'type':'response','id':command['id'],'success':True,'data':data}), flush=True)
+"#).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut host = RuntimeSupervisor::new(script);
+    let (wake, ready) = mpsc::channel();
+    AgentRuntimeHost::set_event_ready_wake(
+        &mut host,
+        Some(Arc::new(move || {
+            let _ = wake.send(());
+        })),
+    );
+    let a = SessionId::new("a");
+    let b = SessionId::new("b");
+    let mut start = |session: &SessionId| {
+        let mut launch = AgentLaunchRequest::new(session.clone(), directory.path());
+        launch.storage_root = Some(directory.path().join("sessions"));
+        AgentRuntimeHost::start(&mut host, launch)
+            .unwrap()
+            .generation
+    };
+    let a_generation = start(&a);
+    let b_generation = start(&b);
+    AgentRuntimeHost::poll(&mut host);
+    while ready.try_recv().is_ok() {}
+    let read = SessionIntent::ReadHistory {
+        anchor: HistoryAnchor::Head,
+    };
+    let a_receipt = AgentRuntimeHost::send(&mut host, &a, read.clone()).unwrap();
+    ready.recv_timeout(Duration::from_secs(3)).unwrap();
+    let b_receipt = AgentRuntimeHost::send(&mut host, &b, read).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let b_reply = loop {
+        if let Some(reply) = host.take_history_response(&b, b_generation, b_receipt.as_str()) {
+            break reply;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "targeted receive did not deliver B's receipt"
+        );
+        let _ = ready.recv_timeout(Duration::from_millis(5));
+    };
+    assert!(b_reply.is_history_response(&b, b_generation, b_receipt.as_str()));
+    assert!(matches!(b_reply.kind, AgentEvent::Response(reply)
+        if reply.command == Some(SessionOperation::ReadHistory)
+            && matches!(&reply.payload, ResponsePayload::History(Some(batch)) if batch.entries.is_empty())));
+    assert!(
+        host.take_history_response(&b, b_generation, b_receipt.as_str())
+            .is_none()
+    );
+    let remaining = AgentRuntimeHost::poll(&mut host);
+    assert!(remaining.iter().any(|event| event.session_id == a && event.generation == a_generation
+        && matches!(&event.kind, AgentEvent::Response(reply) if reply.id.as_deref() == Some(a_receipt.as_str()))));
+    for session in [&a, &b] {
+        assert!(
+            AgentRuntimeHost::stop(&mut host, session, Duration::from_millis(50)).is_terminal()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn neutral_host_preserves_stdout_observations_across_native_start_confirmation() {
     use std::{
         os::unix::fs::PermissionsExt,

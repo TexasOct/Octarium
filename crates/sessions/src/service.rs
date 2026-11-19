@@ -446,6 +446,9 @@ pub struct RuntimeService<A> {
     events: VecDeque<RuntimeEvent>,
     /// One worker batch, retained without copying the whole batch in one frame.
     poll_batch: VecDeque<RuntimeEvent>,
+    // Only the examined resident prefix; invalidated on a normal dequeue.
+    history_scan_prefix: usize,
+    history_scan_lanes: std::collections::HashSet<SessionId>,
     bounded_poll: Option<BoundedPollState>,
     poll_tx: Sender<ProducerResult<(u64, PollOutcome)>>,
     poll_rx: Receiver<ProducerResult<(u64, PollOutcome)>>,
@@ -555,6 +558,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             session_root,
             events: VecDeque::new(),
             poll_batch: VecDeque::new(),
+            history_scan_prefix: 0,
+            history_scan_lanes: Default::default(),
             bounded_poll: None,
             poll_tx,
             poll_rx,

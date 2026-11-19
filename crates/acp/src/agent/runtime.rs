@@ -1073,6 +1073,33 @@ impl AgentRuntimeHost for SessionHost {
         self.announce();
         outcome
     }
+    fn take_history_response(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        request: &str,
+    ) -> Option<AgentEnvelope> {
+        let run = self.run.as_mut()?;
+        if run.local != *session
+            || run.generation != generation
+            || run
+                .abort_response
+                .as_ref()
+                .is_some_and(|(preceding, _)| *preceding == 0)
+            || !run
+                .queue
+                .front()?
+                .is_history_response(session, generation, request)
+        {
+            return None;
+        }
+        let reply = run.queue.pop_front()?;
+        if let Some((preceding, _)) = &mut run.abort_response {
+            *preceding -= 1;
+        }
+        Some(reply)
+    }
+
     fn poll(&mut self) -> Vec<AgentEnvelope> {
         // The preceding batch has already been handed to the owner. Never drop
         // this poll's newly extracted terminal events before returning them.

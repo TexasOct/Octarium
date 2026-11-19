@@ -294,6 +294,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return None;
         }
         let (polled_epoch, outcome) = result.value;
+        self.reset_history_scan();
         self.poll_maintenance = Some(result.id);
         self.poll_in_flight = false;
         let enqueue_since_poll = self.event_wake_epoch.load(Ordering::SeqCst) != polled_epoch;
@@ -506,12 +507,109 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return Ok(None);
         };
         admit(front)?;
+        self.reset_history_scan();
         Ok(self.events.pop_front())
+    }
+
+    /// After a front refusal, admit only an already-owned, correlated history
+    /// response whose session has no earlier envelope in either queue. The
+    /// same-session rule includes old generations and lifecycle events. Scanning
+    /// neither polls the producer nor consumes a pending command.
+    pub fn take_independent_history_response(
+        &mut self,
+        now: Instant,
+        budget: &mut usize,
+        mut source_matches: impl FnMut(&RuntimeEvent, &str) -> bool,
+    ) -> Option<RuntimeEvent> {
+        if self.retiring || self.events.is_empty() {
+            return None;
+        }
+        while *budget > 0 {
+            let index = self.history_scan_prefix;
+            let event = if index < self.events.len() {
+                self.events.get(index)
+            } else {
+                self.poll_batch.get(index - self.events.len())
+            }?;
+            *budget -= 1;
+            let request = match &event.kind {
+                RuntimeEventKind::Response(reply) => reply.id.as_deref(),
+                _ => None,
+            };
+            let eligible = index != 0
+                && !self.history_scan_lanes.contains(&event.session_id)
+                && request.is_some_and(|request| {
+                    event.is_history_response(&event.session_id, event.generation, request)
+                        && self.session_event_is_current(event)
+                        && self.extension_lifecycle_open(&event.session_id)
+                        && self.sessions[&event.session_id]
+                            .host
+                            .pending
+                            .get(request)
+                            .is_some_and(|pending| {
+                                pending.kind == "get_entries" && now < pending.deadline
+                            })
+                        && source_matches(event, request)
+                });
+            if eligible {
+                // The scanned prefix did not include this envelope, so its
+                // proof stays valid after removing the first unscanned item.
+                return if index < self.events.len() {
+                    self.events.remove(index)
+                } else {
+                    self.poll_batch.remove(index - self.events.len())
+                };
+            }
+            self.history_scan_lanes.insert(event.session_id.clone());
+            self.history_scan_prefix += 1;
+        }
+        None
+    }
+
+    fn reset_history_scan(&mut self) {
+        self.history_scan_prefix = 0;
+        self.history_scan_lanes.clear();
+    }
+
+    /// Try one exact provider receipt while an unrelated event is retained.
+    /// No ordinary polling or additional batch is admitted under pressure.
+    pub fn probe_independent_history_response(
+        &mut self,
+        session: &crate::domain::SessionId,
+        generation: u64,
+        request: &str,
+        now: Instant,
+    ) -> Option<RuntimeEvent> {
+        let owned = self.sessions.get(session)?;
+        if self.retiring
+            || self.poll_in_flight
+            || self.events.front()?.session_id == *session
+            || owned.generation != Some(generation)
+            || owned.host.quarantined == Some(generation)
+            || !self.extension_lifecycle_open(session)
+            || !owned
+                .host
+                .pending
+                .get(request)
+                .is_some_and(|pending| pending.kind == "get_entries" && now < pending.deadline)
+        {
+            return None;
+        }
+        if self.history_scan_prefix != self.queued_events()
+            || self.history_scan_lanes.contains(session)
+        {
+            return None;
+        }
+        self.runtime
+            .try_lock()
+            .ok()?
+            .take_history_response(session, generation, request)
     }
 
     /// Takes every queued event for the caller to route through
     /// [`RuntimeService::route_event`].
     pub fn take_events(&mut self) -> Vec<RuntimeEvent> {
+        self.reset_history_scan();
         self.events.drain(..).collect()
     }
 

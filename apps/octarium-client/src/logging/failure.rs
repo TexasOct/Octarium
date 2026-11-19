@@ -22,6 +22,7 @@ api_codes! {
     Stopping => "stopping", Backpressure => "backpressure", Cancelled => "cancelled",
     DeadlineExceeded => "deadline_exceeded", Rejected => "rejected",
     ReadFailed => "read_failed", WriteFailed => "write_failed",
+    HistoryResetRequired => "history_reset_required",
     SynchronizationFailed => "synchronization_failed", UnknownOutcome => "unknown_outcome",
     ExpiredExtension => "expired_extension", Conflict => "conflict",
     ChangedDuringOperation => "changed_during_operation", PartialTeardown => "partial_teardown",

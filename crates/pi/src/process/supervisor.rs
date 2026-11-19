@@ -211,7 +211,16 @@ impl EventSender {
         bytes: usize,
         abort: impl FnMut(&RuntimeEvent) -> bool,
     ) -> bool {
-        if self.queue.send_blocking(event, bytes, abort).is_err() {
+        let is_history_reply = matches!(
+            &event.kind,
+            RuntimeEventKind::Record(DecodedRecord::Response(reply))
+                if reply.id.is_some() && reply.command.as_deref() == Some("get_entries")
+        );
+        if self
+            .queue
+            .send_blocking_with_history_reserve(event, bytes, is_history_reply, abort)
+            .is_err()
+        {
             return false;
         }
         self.notify();
@@ -365,8 +374,10 @@ pub struct RuntimeSupervisor {
 
 impl RuntimeSupervisor {
     pub fn new(pi_path: impl Into<PathBuf>) -> Self {
-        let queue = Arc::new(EventQueue::new(
+        let queue = Arc::new(EventQueue::with_history_reserve(
             CHANNEL_CAPACITY,
+            MAX_IMAGE_RPC_RECORD_BYTES,
+            4,
             MAX_IMAGE_RPC_RECORD_BYTES,
         ));
         Self {

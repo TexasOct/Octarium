@@ -312,7 +312,7 @@ fn history_registry_distinguishes_contention_from_changed_ownership() {
     run_jobs(&mut h);
     assert!(matches!(
         stale.try_poll().unwrap(),
-        RequestPoll::Ready(Err(error)) if error.code == ErrorCode::ReadFailed
+        RequestPoll::Ready(Err(error)) if error.code == ErrorCode::HistoryResetRequired
     ));
     failed.push((stale.id().sequence, "read", "scope_changed"));
 
@@ -344,6 +344,63 @@ fn history_registry_distinguishes_contention_from_changed_ownership() {
         assert_eq!(fields["stage"], stage);
         assert_eq!(fields["cause"], cause);
     }
+}
+
+#[test]
+fn saved_page_completes_for_another_session_while_preview_fifo_is_blocked() {
+    use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+    use octarium_domain::session::{event::SessionEvent, message::NormalizedMessage};
+
+    let mut h = opened();
+    let preview = open_and_attach(&mut h, "page-pressure-preview");
+    let saved = h.session_key("saved");
+    let generation = h.worker.attached_generation(&preview).unwrap();
+    let mut trace = h.trace.lock().unwrap();
+    for i in 0..129 {
+        let mut message = NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text(format!("owned preview {i}"))],
+            serde_json::Value::Null,
+        );
+        message.producer_message_id = Some(format!("page-pressure-{i}"));
+        trace.neutral_events.push(AgentEnvelope {
+            session_id: preview.session.clone(),
+            generation,
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::Session(SessionEvent::MessageStart { message }),
+        });
+    }
+    drop(trace);
+    h.drain_runtime();
+    assert_eq!(h.worker.pending_preview_count(&preview.session), 1);
+    let usage = h.worker.state.sessions.sessions[&preview.session]
+        .conversation()
+        .preview_usage();
+    assert_eq!(usage.previews, 128);
+
+    let reply = h
+        .backend
+        .query(Query::SessionHistoryPage {
+            session: saved.clone(),
+            before: None,
+            anchor: None,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(reply.try_poll().unwrap(), RequestPoll::Pending));
+    run_jobs(&mut h);
+    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page))) = reply.try_poll().unwrap()
+    else {
+        panic!("the saved history query depended on an unrelated FIFO head");
+    };
+    assert_eq!(page.session, saved);
+    assert_eq!(h.worker.pending_preview_count(&preview.session), 1);
+    assert_eq!(
+        h.worker.state.sessions.sessions[&preview.session]
+            .conversation()
+            .preview_usage(),
+        usage
+    );
 }
 
 #[test]

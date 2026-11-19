@@ -344,6 +344,8 @@ pub struct WireSubscribeRequest {
     pub resources: Vec<WireSubscriptionResource>,
     #[serde(default)]
     pub mode: WireSubscriptionMode,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stream_delta: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

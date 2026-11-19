@@ -1044,4 +1044,6 @@ session-history-older = Load earlier messages
 session-history-loading = Loading earlier messages…
 session-history-failed = Could not load earlier messages. Retry
 session-history-gap = Intermediate messages are outside this cached window. Recent messages resume below.
+session-history-reset-required = History changed. Retry to reconnect, or jump to the latest messages.
+session-history-window-full = The history window is full. The messages you are reading are unchanged.
 session-history-unavailable = Earlier messages could not be connected to this conversation.

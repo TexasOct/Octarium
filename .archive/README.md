@@ -6,6 +6,7 @@
 
 | 任务 | 当前状态 | 文档 |
 | --- | --- | --- |
+| Session message stream | 按用户决定归档；已替代，未整体验收。B5 与 P2 未关闭 | [归档说明](11-17-session-message-window/README.md) · [原验收记录](11-17-session-message-window/records.md) · [后续计划](../docs/plans/11-19-session-history-stream/README.md) |
 | 后端服务与 UI 能力拆分 | 用户验收通过，AC-B1–AC-B5 完成 | [PRD](10-04-extract-backend-capabilities/prd.md)、[实施记录](10-04-extract-backend-capabilities/implement.md) |
 | 文件语言高亮、效果预览与 Git 追踪 | 2026-11-06 按用户要求归档；原 AC1–AC17、部分交付及缺失证据保留，不代表整组验收通过 | [归档说明](10-12-file-preview-git/archive-note.md)、[PRD](10-12-file-preview-git/prd.md)、[实施计划](10-12-file-preview-git/implement.md) |
 | 共享草稿的 Markdown 与 Mermaid 文件预览 | 本轮 Mermaid 渲染与样式测试后按用户要求归档；P1–P5 未勾选，本地图片/相对链接/模式持久化/native 验收仍开放 | [PRD](10-12-file-preview-rendering/prd.md)、[交付与验证记录](10-12-file-preview-rendering/implementation.md) |

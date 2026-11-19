@@ -92,6 +92,10 @@ pub struct ConversationState {
     pending_appended_entries: Vec<SessionEntry>,
     /// Existing-ID observations awaiting an identical correlated history read.
     pending_history_updates: Vec<SessionEntry>,
+    /// Local observations whose end did not carry the full preview body.
+    /// Never serialized: a snapshot is not authority to retire a preview.
+    awaiting_preview_history: HashSet<u64>,
+    settled_preview_ends: std::collections::VecDeque<u64>,
     next_compaction: u64,
     next_observation_sequence: u64,
 }
@@ -286,6 +290,8 @@ impl ConversationState {
             applied_history_entry_ids,
             pending_appended_entries,
             pending_history_updates,
+            awaiting_preview_history: HashSet::new(),
+            settled_preview_ends: std::collections::VecDeque::new(),
             next_compaction,
             next_observation_sequence,
         };
@@ -365,6 +371,8 @@ impl ConversationState {
     }
 
     pub fn reset_history_projection(&mut self) {
+        self.awaiting_preview_history.clear();
+        self.settled_preview_ends.clear();
         self.retain_timeline(|item| match item {
             TimelineItem::Hook(hook) => hook.live,
             TimelineItem::HookRetention(retained) => retained.live,
@@ -435,7 +443,12 @@ impl ConversationState {
                         || matches!(item, TimelineItem::Compaction(c) if c.producer_id().is_some_and(|id| batch.entries.iter().any(|e| e.meta.id.as_deref() == Some(id))))
                 })
                 .collect::<Vec<_>>();
+            // A read of the current source replaces history, not custody.
+            let awaiting = std::mem::take(&mut self.awaiting_preview_history);
+            let settled = std::mem::take(&mut self.settled_preview_ends);
             self.reset_history_projection();
+            self.awaiting_preview_history = awaiting;
+            self.settled_preview_ends = settled;
             self.timeline = observed;
             self.restore_timeline_order(&previous_order);
             // Plain tools need their local call identity available while saved
@@ -478,6 +491,8 @@ impl ConversationState {
             }
         }
         let mut response_ids = HashSet::<String>::new();
+        // Only consider bodies actually present in this ordered receipt.
+        let mut handoff_entries = Vec::new();
 
         for mut entry in batch.entries {
             if entry
@@ -489,6 +504,11 @@ impl ConversationState {
                 continue;
             }
             entry.meta.canonical_kind = entry.kind.canonical_kind();
+            if !self.awaiting_preview_history.is_empty()
+                && let SessionEntryKind::Message(message) = &entry.kind
+            {
+                handoff_entries.push((entry.meta.clone(), message.clone()));
+            }
             let Some(id) = entry
                 .meta
                 .id
@@ -575,6 +595,9 @@ impl ConversationState {
         self.restore_timeline_order(&previous_order);
         for update in unconfirmed_updates {
             self.apply_history_entry_update(update);
+        }
+        if !handoff_entries.is_empty() {
+            self.settle_ended_previews(&handoff_entries);
         }
         effects
     }
@@ -1267,14 +1290,22 @@ impl ConversationState {
                 }
             }
             SessionEvent::MessageEnd { mut message } => {
-                self.finish_preview(&mut message);
+                if self.is_settled_short_end(&message) {
+                    return;
+                }
+                let retain_preview = self.retain_short_end(&message);
+                if !retain_preview {
+                    self.finish_preview(&mut message);
+                }
                 if message.was_aborted() {
                     self.phase = ConversationPhase::Aborted;
                 } else if message.role == MessageRole::Assistant && message.was_failed() {
                     self.phase = ConversationPhase::Failed;
                 }
-                let marker_id = format!("live-message-{}", self.timeline.len());
-                self.project_message(message, ProjectionSource::Live, &marker_id);
+                if !retain_preview {
+                    let marker_id = format!("live-message-{}", self.timeline.len());
+                    self.project_message(message, ProjectionSource::Live, &marker_id);
+                }
             }
             SessionEvent::ToolStart {
                 tool_call_id,
