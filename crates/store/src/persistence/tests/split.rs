@@ -13,7 +13,7 @@ use tempfile::tempdir;
 use super::*;
 use crate::{
     persistence::{
-        BackendStateV1, DraftScope, GenerationDraftStore, MigrationError, MigrationOutcome,
+        BackendStateV2, DraftScope, GenerationDraftStore, MigrationError, MigrationOutcome,
         MigrationRequest, SplitStorePaths,
         drafts::{DraftSourceState, FileDraft},
         load_activation, migrate, paths_for_metadata_store, plan_generation, read_generation,
@@ -207,7 +207,7 @@ fn native_bindings_are_unique_immutable_owned_and_deleted_atomically() {
     assert!(!state.session_epochs.contains_key(&first));
     state.remove_workspace(&workspace).unwrap();
     assert!(state.session_bindings.is_empty());
-    let restored: BackendStateV1 =
+    let restored: BackendStateV2 =
         serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
     restored.validate().unwrap();
     assert_eq!(restored, state);
@@ -525,9 +525,10 @@ fn client_validation_rejects_order_and_snapshot_reference_errors() {
 fn backend_state_mutation_is_validated_before_it_replaces_the_document() {
     let dir = tempdir().unwrap();
     let (source, workspace, project) = rich_v3(dir.path());
-    let mut state = BackendStateV1::new("gen-one".into(), backend_id());
+    let mut state = BackendStateV2::new("gen-one".into(), backend_id());
     state.projects = source.projects.clone();
     state.workspaces = source.workspaces.clone();
+    state.preserve_legacy_workspace_names();
     state.validate().unwrap();
     let before = state.clone();
 
@@ -704,7 +705,10 @@ fn backend_client_field_check(document: &serde_json::Value) -> Result<(), String
         .ok_or("backend document is not an object")?;
     for (field, value) in fields {
         field_check(field)?;
-        if matches!(field.as_str(), "projects" | "workspaces") {
+        if matches!(
+            field.as_str(),
+            "projects" | "workspaces" | "workspaceNaming"
+        ) {
             let records = value.as_object().ok_or("registry is not an identity map")?;
             for record in records.values() {
                 record_check(record)?;
@@ -811,13 +815,14 @@ fn ownership_fields_reject_client_keys_at_root_and_inside_registry_records() {
         "filesPanelVisible",
     ];
     for field in fields {
-        for owner in ["root", "project", "workspace"] {
+        for owner in ["root", "project", "workspace", "workspace-naming"] {
             for nested in [false, true] {
                 let mut broken = document.clone();
                 let record = match owner {
                     "root" => &mut broken,
                     "project" => &mut broken["projects"][&project_key],
                     "workspace" => &mut broken["workspaces"][workspace.as_str()],
+                    "workspace-naming" => &mut broken["workspaceNaming"][workspace.as_str()],
                     _ => unreachable!(),
                 };
                 if nested {

@@ -21,8 +21,8 @@
 //!
 //! Every business domain is addressable by its own module
 //! (`catalog`, `conversation`, `subagents`, `lifecycle`, `session`, `files`,
-//! `git`, `pty`, `registry`, `clock`, `error`, `ids`). Only the schema entry
-//! points live at the crate root; consumers name the owning module so a flat
+//! `git`, `pty`, `registry`, `workspace_provisioning`, `clock`, `error`, `ids`). Only the schema
+//! entry points live at the crate root; consumers name the owning module so a flat
 //! vocabulary cannot silently grow back.
 
 pub mod catalog;
@@ -39,14 +39,17 @@ pub mod pty;
 pub mod registry;
 pub mod session;
 pub mod subagents;
+pub mod workspace_naming;
+pub mod workspace_provisioning;
 
 use error::{WireBackendError, WireErrorCode};
 
 /// Lowest payload schema this build can decode.
 ///
-/// Schema 19 carries service-persisted read state and mark-read commands;
-/// schema 18 carries typed canonical entry classification with history
-/// metadata; schema 17 added field-level conversation patches with an exact
+/// Schema 20 additionally requires captured service/opening session rename fences,
+/// exact workspace naming and file-create receipt contracts. Schema 19 carries service-persisted
+/// read state and mark-read commands; schema 18 carries typed canonical entry classification with
+/// history metadata; schema 17 added field-level conversation patches with an exact
 /// timeline tail anchor. Earlier peers are refused rather than receiving
 /// unnamed fields. Keep the paired client/daemon upgrade explicit.
 pub const MIN_WIRE_SCHEMA_VERSION: u32 = 21;
@@ -55,6 +58,7 @@ pub const MIN_WIRE_SCHEMA_VERSION: u32 = 21;
 ///
 /// Version 21 streams count-bounded history pages without an object byte cap.
 /// Version 20 adds the fenced pre-runtime session Agent switch.
+/// Integrated schema 21 also carries the fenced workspace naming and Files operations.
 /// Version 19 adds typed service-persisted session read state and its command.
 /// Version 18 preserves typed canonical entry classification in entry metadata.
 /// Version 17 patches conversation fields independently and lets the timeline

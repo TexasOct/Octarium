@@ -672,6 +672,7 @@ fn extension_close_reopen_and_runtime_replacement_never_reuse_old_version() {
         .lock()
         .unwrap()
         .start(octarium_agent_protocol::AgentLaunchRequest {
+            fresh_membership_epoch: None,
             session: key.session.clone(),
             workspace: h.project_root.to_path_buf(),
             storage_root: Some(h.worker.state.services.runtime.session_root().to_path_buf()),

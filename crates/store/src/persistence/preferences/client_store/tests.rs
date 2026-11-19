@@ -9,7 +9,7 @@ use octarium_domain::{
 use super::{ClientPreferenceStore, ClientPreferences};
 use crate::{
     persistence::{
-        BackendStateV1, ClientPreferenceCoordinator, ClientStateV4, DraftStore, MigrationRequest,
+        BackendStateV2, ClientPreferenceCoordinator, ClientStateV4, DraftStore, MigrationRequest,
         UiMetadataStore, UiStateV3, migrate, paths_for_metadata_store,
     },
     workspaces::dock::{
@@ -111,7 +111,7 @@ fn workspace_and_preference_patches_coalesce_in_either_order() {
                 .unwrap(),
             preferences
         );
-        let backend: BackendStateV1 =
+        let backend: BackendStateV2 =
             serde_json::from_slice(&std::fs::read(paths.backend_state_path(generation)).unwrap())
                 .unwrap();
         assert_eq!(backend.session_owner(&session), Some(&id));

@@ -26,9 +26,9 @@ pub(in crate::backend) enum Message {
 pub(in crate::backend) struct Watch {
     snapshot: Mutex<Arc<TerminalAgentSnapshot>>,
     overflow: AtomicBool,
-    // Display metadata is a bounded latest-value mailbox, not a lossy work
-    // event. A full activity queue must not permanently lose a rename/clear.
+    // A full activity queue must not lose a rename, native selection or clear.
     name: Mutex<Option<Option<String>>>,
+    locator: Mutex<Option<Option<String>>>,
     // Physical settlement must survive a saturated activity queue. Otherwise
     // replaced foreground runs remain live forever and cannot be pruned.
     lifecycle: Mutex<Option<TerminalAgentObservation>>,
@@ -92,9 +92,16 @@ impl TerminalAgentReporter {
             }
             return;
         }
-        if let TerminalAgentObservation::SessionName { name } = observation {
-            *self.watch.name.lock().unwrap_or_else(|e| e.into_inner()) = Some(clean_name(name));
-            return;
+        match observation {
+            TerminalAgentObservation::SessionName { name } => {
+                *self.watch.name.lock().unwrap_or_else(|e| e.into_inner()) = Some(clean_name(name));
+                return;
+            }
+            TerminalAgentObservation::ResumeLocator { locator } => {
+                *self.watch.locator.lock().unwrap_or_else(|e| e.into_inner()) = Some(locator);
+                return;
+            }
+            _ => {}
         }
         if self
             .sender
@@ -135,6 +142,7 @@ impl LocalBackend {
             ))),
             overflow: AtomicBool::new(false),
             name: Mutex::new(None),
+            locator: Mutex::new(None),
             lifecycle: Mutex::new(None),
         });
         self.inner
@@ -189,7 +197,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             if run.watch.overflow.swap(false, Ordering::AcqRel) {
                 changed |= run.reduce(TerminalAgentObservation::Lost);
             }
-            changed |= run.drain_name();
+            changed |= run.drain_metadata();
             let lifecycle = run
                 .watch
                 .lifecycle
@@ -249,14 +257,25 @@ fn clean_name(name: Option<String>) -> Option<String> {
 }
 
 impl Run {
-    fn drain_name(&mut self) -> bool {
+    fn drain_metadata(&mut self) -> bool {
         let name = self
             .watch
             .name
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        name.is_some_and(|name| self.reduce(TerminalAgentObservation::SessionName { name }))
+        let locator = self
+            .watch
+            .locator
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let renamed =
+            name.is_some_and(|name| self.reduce(TerminalAgentObservation::SessionName { name }));
+        let relocated = locator.is_some_and(|locator| {
+            self.reduce(TerminalAgentObservation::ResumeLocator { locator })
+        });
+        renamed || relocated
     }
 
     pub(in crate::backend) fn snapshot(&self) -> Arc<TerminalAgentSnapshot> {
@@ -498,6 +517,7 @@ mod tests {
             snapshot: Mutex::new(Arc::new(state.clone())),
             overflow: AtomicBool::new(false),
             name: Mutex::new(None),
+            locator: Mutex::new(None),
             lifecycle: Mutex::new(None),
         });
         Run {
@@ -510,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn latest_name_survives_a_full_ingress_and_updates_after_exit() {
+    fn latest_metadata_survives_a_full_ingress_and_name_updates_after_exit() {
         use std::collections::VecDeque;
 
         use crate::{
@@ -610,6 +630,12 @@ mod tests {
             reporter.observe(TerminalAgentObservation::SessionName {
                 name: expected.map(str::to_owned),
             });
+            reporter.observe(TerminalAgentObservation::ResumeLocator {
+                locator: Some("obsolete-locator".into()),
+            });
+            reporter.observe(TerminalAgentObservation::ResumeLocator {
+                locator: expected.map(str::to_owned),
+            });
             assert_eq!(
                 reporter.snapshot(),
                 before,
@@ -617,6 +643,8 @@ mod tests {
             );
             worker.pump();
             assert_eq!(reporter.snapshot().session_name.as_deref(), expected);
+            assert!(reporter.snapshot().resume_observed);
+            assert_eq!(reporter.snapshot().resume_locator.as_deref(), expected);
             assert!(Arc::ptr_eq(&retained, &unchanged.snapshot()));
             assert_eq!(retained.revision, unchanged.snapshot().revision);
             let bootstrap = backend

@@ -156,6 +156,7 @@ impl AgentRuntimeHost for MemoryHost {
         intent: SessionIntent,
     ) -> Result<Receipt, AgentCommandError> {
         let prompt = matches!(&intent, SessionIntent::Prompt { .. });
+        let operation = intent.operation();
         self.receipt += 1;
         let receipt = format!("memory:{}", self.receipt);
         let payload = match intent {
@@ -206,7 +207,7 @@ impl AgentRuntimeHost for MemoryHost {
             observation: AgentObservation::synthetic(),
             kind: AgentEvent::Response(Box::new(AgentResponse {
                 id: Some(receipt.clone()),
-                command: None,
+                command: Some(operation),
                 success: true,
                 error: None,
                 payload,
@@ -481,7 +482,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
     wait(
         handles[0]
             .command(Command::Prompt {
-                session: fresh,
+                session: fresh.clone(),
                 text: "explicit-fresh".into(),
                 mode: octarium_api::commands::PromptMode::Prompt,
             })
@@ -493,6 +494,54 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         trace.lock().unwrap().starts[2].resume.is_none(),
         "only explicit Pathless authorizes fresh launch"
     );
+    // Owner retirement fences admission and drains custody; it does not
+    // implicitly release either of the two newly attached native sessions.
+    for index in [1, 0] {
+        let until = Instant::now() + Duration::from_secs(3);
+        let lease = loop {
+            let query = wait(
+                handles[index]
+                    .query(Query::Session {
+                        session: if index == 0 {
+                            fresh.clone()
+                        } else {
+                            keys[index].clone()
+                        },
+                    })
+                    .unwrap(),
+            )
+            .unwrap();
+            let QueryResult::Session(snapshot) = query else {
+                panic!("expected the original session snapshot")
+            };
+            if !snapshot.settings.pending
+                && snapshot.settings.operation.is_none()
+                && snapshot.conversation.leaf_id.as_deref() == Some("reply")
+                && snapshot.conversation.phase == octarium_domain::ConversationPhase::Settled
+            {
+                break octarium_api::identity::RuntimeLease {
+                    service: handles[index].identity(),
+                    session: snapshot.key.clone(),
+                    generation: snapshot.generation.expect("retained attached generation"),
+                };
+            }
+            assert!(
+                Instant::now() < until,
+                "attached synchronization stalled: {snapshot:?}"
+            );
+            thread::sleep(Duration::from_millis(2));
+        };
+        let released = wait(
+            handles[index]
+                .command(Command::ReleaseSession {
+                    lease: lease.clone(),
+                })
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(released, CommandResult::Released { lease: actual } if actual == lease));
+    }
+    assert_eq!(trace.lock().unwrap().stops, 3);
     owner.begin_shutdown(Duration::from_secs(2)).unwrap();
     let until = Instant::now() + Duration::from_secs(3);
     loop {

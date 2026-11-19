@@ -27,6 +27,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         intent: SettingsIntent,
     ) -> Result<CommandResult, BackendError> {
         self.validate_session(&session)?;
+        if self.reserved_start_pending(&session.session) {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "reserved startup owns the original settings",
+            ));
+        }
         let intent = match intent {
             SettingsIntent::SwitchDraftAgent {
                 incarnation,

@@ -90,6 +90,7 @@ fn exact_progress(
     progress
 }
 
+mod accepted_naming;
 mod agent_creation;
 mod attached_initialization;
 mod backend_operations;
@@ -116,10 +117,12 @@ mod preparation_admission;
 mod presentation;
 mod projection_history;
 mod prompt_ownership;
+mod provisioning;
 mod queue_control;
 mod queue_items;
 mod reading;
 mod rename;
+use rename::rename_command;
 mod rename_activity;
 mod request_producer;
 mod runtime_intent;
@@ -217,6 +220,7 @@ fn local_catalog(default: &str) -> octarium_agent_protocol::ModelCatalog {
 struct RuntimeTrace {
     native_file: Option<PathBuf>,
     start_calls: usize,
+    fresh_epochs: Vec<Option<u64>>,
     starts: Vec<(
         SessionId,
         PathBuf,
@@ -389,6 +393,11 @@ impl RuntimeAdapter for FakeRuntime {
         (|| -> anyhow::Result<u64> {
             self.start_calls += 1;
             self.trace.lock().unwrap().start_calls += 1;
+            self.trace
+                .lock()
+                .unwrap()
+                .fresh_epochs
+                .push(request.fresh_membership_epoch);
             self.trace.lock().unwrap().starts.push((
                 session_id.clone(),
                 workspace.into(),
@@ -655,6 +664,17 @@ fn harness_with_agent_policy(
     catalog: Option<Arc<dyn octarium_agent_protocol::AgentCatalog>>,
     profile: Arc<dyn octarium_agent_protocol::AgentProfile>,
 ) -> Harness {
+    harness_with_agent_and_placeholder_policy(opening, discovery, preview, catalog, profile, false)
+}
+
+fn harness_with_agent_and_placeholder_policy(
+    opening: Option<WorkerSpawner>,
+    discovery: Option<WorkerSpawner>,
+    preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
+    catalog: Option<Arc<dyn octarium_agent_protocol::AgentCatalog>>,
+    profile: Arc<dyn octarium_agent_protocol::AgentProfile>,
+    placeholder: bool,
+) -> Harness {
     let dir = tempdir().unwrap();
     let project_root = dir.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -681,15 +701,23 @@ fn harness_with_agent_policy(
     else {
         panic!("expected a registered project");
     };
-    let workspace_id = WorkspaceId::parse("ws-main").unwrap();
-    registry
-        .register_workspace(WorkspaceDefinition {
-            id: workspace_id.clone(),
-            project_id: project.id.clone(),
-            name: "Main".into(),
-            session_ids: vec![],
-        })
-        .unwrap();
+    let workspace_id = if placeholder {
+        registry
+            .allocate_placeholder_workspace(&project.id)
+            .unwrap()
+            .id
+    } else {
+        let id = WorkspaceId::parse("ws-main").unwrap();
+        registry
+            .register_workspace(WorkspaceDefinition {
+                id: id.clone(),
+                project_id: project.id.clone(),
+                name: "Main".into(),
+                session_ids: vec![],
+            })
+            .unwrap();
+        id
+    };
 
     let workspace = WorkspaceKey {
         backend: backend_id.clone(),

@@ -31,9 +31,9 @@ pub const OUTCOME_CAPACITY: usize = 1024;
 
 pub(crate) use backend::runtime;
 pub use backend::{
-    LocalBackend, LocalBackendConfig, LocalBackendWorker, TerminalAgentAdmission,
-    TerminalAgentReporter, allocate_service_id, project_settings_controls, session_snapshot,
-    try_allocate_service_id,
+    LocalBackend, LocalBackendConfig, LocalBackendWorker, ReservedPromptAcceptance,
+    ReservedPromptAccepted, TerminalAgentAdmission, TerminalAgentReporter, allocate_service_id,
+    project_settings_controls, session_snapshot, try_allocate_service_id,
 };
 pub(crate) use octarium_domain as domain;
 #[cfg(test)]

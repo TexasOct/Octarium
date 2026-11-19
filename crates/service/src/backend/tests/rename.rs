@@ -1,7 +1,62 @@
 //! Original rename request identity remains independent of later accepted work.
 use super::*;
 
+mod ack;
+mod capture;
 mod continuation;
+
+pub(super) fn rename_command(h: &Harness, key: &octarium_api::SessionKey, name: String) -> Command {
+    let snapshot = h
+        .worker
+        .session_snapshot(key)
+        .expect("actual retained snapshot");
+    Command::RenameSession {
+        session: snapshot.key,
+        name,
+        expected_service: h.backend.identity(),
+        expected_opening_incarnation: snapshot.opening.expect("actual opening").incarnation,
+    }
+}
+
+pub(super) fn rename_ack(h: &mut Harness, key: &octarium_api::SessionKey) {
+    let generation = h.worker.attached_generation(key).unwrap();
+    let receipt = h.issued("set_session_name");
+    rename_response(
+        h,
+        key,
+        generation,
+        Some(&receipt),
+        Some("set_session_name"),
+        true,
+    );
+}
+
+fn rename_response(
+    h: &mut Harness,
+    key: &octarium_api::SessionKey,
+    generation: u64,
+    receipt: Option<&str>,
+    verb: Option<&str>,
+    success: bool,
+) {
+    let mut raw = serde_json::json!({"type":"response","success":success});
+    if let Some(receipt) = receipt {
+        raw["id"] = receipt.into();
+    }
+    if let Some(verb) = verb {
+        raw["command"] = verb.into();
+    }
+    if !success {
+        raw["error"] = "rename denied exactly".into();
+    }
+    h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
+        session_id: key.session.clone(),
+        generation,
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+    });
+    h.drain_runtime();
+}
 
 fn title_files(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     let mut entries = Vec::new();
@@ -586,10 +641,7 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
     ));
     let pending = h
         .backend
-        .command(Command::RenameSession {
-            session: key.clone(),
-            name: "old unsent name".into(),
-        })
+        .command(rename_command(&h, &key, "old unsent name".into()))
         .unwrap();
     let version = pending.id().clone();
     let slot = Some(pending);
@@ -603,17 +655,21 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
     h.worker.run_once();
     assert!(matches!(
         slot.as_ref().unwrap().try_poll().unwrap(),
+        RequestPoll::Pending
+    ));
+    rename_ack(&mut h, &key);
+    assert!(matches!(
+        slot.as_ref().unwrap().try_poll().unwrap(),
         RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
     ));
     assert_eq!(h.command_count("set_session_name"), 1);
     let newer = h
         .backend
-        .command(Command::RenameSession {
-            session: key.clone(),
-            name: "new accepted name".into(),
-        })
+        .command(rename_command(&h, &key, "new accepted name".into()))
         .unwrap();
     h.worker.run_once();
+    assert!(matches!(newer.try_poll().unwrap(), RequestPoll::Pending));
+    rename_ack(&mut h, &key);
     assert!(matches!(
         newer.try_poll().unwrap(),
         RequestPoll::Ready(Ok(_))

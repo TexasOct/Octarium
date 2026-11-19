@@ -148,6 +148,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         };
         self.validate_intent(id, &command)
             .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
+        self.revoke_reserved_prompt(id);
         let kind = command.name();
         let needs_custody = !abort || self.stop_requires_queue_clear(id);
         let request = {
@@ -828,6 +829,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 "queue replay has no original response custody",
             ));
         }
+        self.revoke_reserved_prompt(id);
         let request = {
             let mut runtime = self.runtime.try_lock().map_err(|_| {
                 BackendError::new(ErrorCode::Busy, "runtime supervisor unavailable")
@@ -949,6 +951,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub fn revoke_queue_dispatch(&mut self, id: &SessionId) {
+        self.revoke_reserved_prompt(id);
         if let Some((_, gate)) = self
             .sessions
             .get(id)

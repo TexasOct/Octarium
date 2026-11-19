@@ -139,6 +139,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     assert_eq!(
         first
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(raw.to_path_buf()),
@@ -152,6 +153,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     assert!(
         second
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -169,6 +171,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     assert_eq!(
         first
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -187,6 +190,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     assert!(
         second
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -200,6 +204,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     assert_eq!(
         second
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id,
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -236,6 +241,7 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     let (mut second, second_trace) = runtime(&reservations);
     first
         .start(octarium_agent_protocol::AgentLaunchRequest {
+            fresh_membership_epoch: None,
             session: id.clone(),
             workspace: project.to_path_buf(),
             storage_root: Some(root.to_path_buf()),
@@ -250,6 +256,7 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
         assert!(
             second
                 .start(octarium_agent_protocol::AgentLaunchRequest {
+                    fresh_membership_epoch: None,
                     session: id.clone(),
                     workspace: project.to_path_buf(),
                     storage_root: Some(directory.to_path_buf()),
@@ -263,6 +270,7 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     assert!(
         second
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(other_root.to_path_buf()),
@@ -277,6 +285,7 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     assert_eq!(
         second
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id,
                 workspace: project.to_path_buf(),
                 storage_root: Some(other_root.to_path_buf()),
@@ -311,6 +320,7 @@ fn invalid_or_foreign_saved_headers_refuse_before_process_admission() {
         assert!(
             runtime
                 .start(octarium_agent_protocol::AgentLaunchRequest {
+                    fresh_membership_epoch: None,
                     session: id.clone(),
                     workspace: project.to_path_buf(),
                     storage_root: Some(root.to_path_buf()),
@@ -334,6 +344,7 @@ fn failed_admission_and_replacement_generation_cannot_receive_or_be_stopped() {
     assert!(
         runtime
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -366,6 +377,7 @@ fn failed_admission_and_replacement_generation_cannot_receive_or_be_stopped() {
     assert_eq!(
         runtime
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -407,6 +419,7 @@ fn exhausted_execution_identity_refuses_without_a_process_or_directory() {
         assert!(
             runtime
                 .start(octarium_agent_protocol::AgentLaunchRequest {
+                    fresh_membership_epoch: None,
                     session: id.clone(),
                     workspace: project.to_path_buf(),
                     storage_root: Some(root.to_path_buf()),
@@ -431,6 +444,7 @@ fn relative_directory_uses_process_workspace_and_preserves_raw_arguments() {
     assert_eq!(
         first
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(raw.to_path_buf()),
@@ -444,6 +458,7 @@ fn relative_directory_uses_process_workspace_and_preserves_raw_arguments() {
     assert!(
         second
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id,
                 workspace: project.to_path_buf(),
                 storage_root: Some(project.join("relative-sessions").to_path_buf()),
@@ -472,6 +487,7 @@ fn explicit_saved_source_survives_a_changed_creation_directory_policy() {
     assert_eq!(
         first
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(creation.to_path_buf()),
@@ -485,6 +501,7 @@ fn explicit_saved_source_survives_a_changed_creation_directory_policy() {
     assert!(
         second
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id,
                 workspace: project.to_path_buf(),
                 storage_root: Some(old.to_path_buf()),
@@ -496,6 +513,7 @@ fn explicit_saved_source_survives_a_changed_creation_directory_policy() {
     assert!(
         second
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: SessionId::new("original-session"),
                 workspace: project.to_path_buf(),
                 storage_root: Some(old.to_path_buf()),

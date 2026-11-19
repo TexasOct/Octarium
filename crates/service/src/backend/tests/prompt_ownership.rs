@@ -141,6 +141,7 @@ fn attached_prompt_terminal_owner_guards_preserve_original_refusals_without_repl
                     .lock()
                     .unwrap()
                     .start(octarium_agent_protocol::AgentLaunchRequest {
+                        fresh_membership_epoch: None,
                         session: key.session.clone(),
                         workspace: h.project_root.to_path_buf(),
                         storage_root: Some(h._dir.path().join("sessions").to_path_buf()),

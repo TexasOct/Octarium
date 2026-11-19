@@ -44,6 +44,11 @@ pub fn dependencies() -> RuntimeDependencies {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_dependencies() -> RuntimeDependencies {
+    RuntimeDependencies::from_registration(fixture::registration()).expect("fixture has a catalog")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

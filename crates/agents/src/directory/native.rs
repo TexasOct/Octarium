@@ -42,21 +42,45 @@ impl AgentDirectory {
         native: NativeSessionIdentity,
         revision: Option<u64>,
     ) -> Result<(), BackendError> {
+        self.confirm_native_inner(id, key, native, revision, false)
+    }
+
+    pub(super) fn confirm_fresh_native(
+        &self,
+        id: &SessionId,
+        key: &AgentKey,
+        native: NativeSessionIdentity,
+        revision: u64,
+    ) -> Result<(), BackendError> {
+        self.confirm_native_inner(id, key, native, Some(revision), true)
+    }
+
+    fn confirm_native_inner(
+        &self,
+        id: &SessionId,
+        key: &AgentKey,
+        native: NativeSessionIdentity,
+        revision: Option<u64>,
+        fresh: bool,
+    ) -> Result<(), BackendError> {
         self.registry
             .catalog(key)
             .map_err(|e| BackendError::new(ErrorCode::Rejected, format!("{e:?}")))?
             .validate_identity(&native)
             .map_err(|e| BackendError::new(ErrorCode::Rejected, e.to_string()))?;
         if let Some((registry, scope)) = &self.scope {
-            registry.confirm_session_launch(
-                octarium_store::persistence::SessionBinding::new(
-                    id.clone(),
-                    scope.workspace.clone(),
-                    key.clone(),
-                    native.clone(),
-                ),
-                revision.expect("scoped launch authority"),
-            )?;
+            let binding = octarium_store::persistence::SessionBinding::new(
+                id.clone(),
+                scope.workspace.clone(),
+                key.clone(),
+                native.clone(),
+            );
+            let revision = revision.expect("scoped launch authority");
+            if fresh {
+                registry.confirm_fresh_session_launch(binding, revision)?;
+            } else {
+                registry.confirm_session_launch(binding, revision)?;
+            }
         }
         let mut bindings = self.native_bindings.lock_or_recover();
         if self.scope.is_none()

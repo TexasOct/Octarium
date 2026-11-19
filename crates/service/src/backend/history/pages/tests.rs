@@ -364,8 +364,7 @@ fn anchored_tail(mode: Anchor, anchor: Option<&str>) -> Vec<String> {
         })
         .is_ok()
     );
-    let calls = calls.lock().unwrap().clone();
-    calls
+    calls.lock().unwrap().clone()
 }
 #[test]
 fn anchor_positions_the_tail_without_reading_from_eof() {

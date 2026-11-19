@@ -20,6 +20,16 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub fn set_settings_context(&mut self, id: &SessionId, context: u64) {
+        if self
+            .sessions
+            .get(id)
+            .is_some_and(|owned| owned.host.settings_context != context)
+        {
+            self.revoke_reserved_prompt(id);
+            if let Some(owned) = self.sessions.get_mut(id) {
+                owned.dispatch_settings = None;
+            }
+        }
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.host.settings_context = context;
         }
@@ -127,6 +137,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return Err(ExecutionFeedback::Stopping.into());
         }
         let kind = command.name().to_owned();
+        // Every competing command invalidates the unsent original before it
+        // can contend for the runtime. A later successful read cannot rearm it.
+        self.revoke_reserved_prompt(id);
         if self.queue_control_pending(id)
             && !matches!(
                 kind.as_str(),

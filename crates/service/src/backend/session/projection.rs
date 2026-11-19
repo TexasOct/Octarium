@@ -458,6 +458,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             );
             return false;
         }
+        if !self.rename_response_matches(id, generation, request, &response) {
+            rejected(
+                "rename_correlation",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
+            return false;
+        }
         if !self.native_response_matches(id, generation, request, response.command.as_deref()) {
             rejected(
                 "native_correlation",
@@ -473,6 +480,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         ) {
             rejected(
                 "discovery_correlation",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
+            return false;
+        }
+        if !self.observe_reserved_acceptance(id, generation, request, &response) {
+            rejected(
+                "reserved_prompt_correlation",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
+            return false;
+        }
+        if !self.observe_prompt_naming(id, generation, request, &response) {
+            rejected(
+                "prompt_naming_correlation",
                 response.command.as_deref().unwrap_or("unknown"),
             );
             return false;
@@ -510,6 +531,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if receipt.kind == "decide_permission" {
             self.complete_permission_decision(id, generation, request, &response);
             return true;
+        }
+        if receipt.kind == "set_session_name" {
+            self.complete_rename(id, generation, request, &response);
+            return false;
         }
         if receipt.kind == "compact" {
             self.complete_compact(id, generation, request, &response);
@@ -647,7 +672,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.state
                     .services
                     .runtime
-                    .confirm_native_source_continuity(id, generation, path, projected_file.as_deref())
+                    .confirm_native_source_continuity(
+                        id,
+                        generation,
+                        path,
+                        projected_file.as_deref(),
+                    )
             } else {
                 Ok(false)
             };
@@ -667,10 +697,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let (name, file) = if let ResponsePayload::Selection(Ok(snapshot)) = &response.payload {
                 (
                     Some(snapshot.session_name.clone()),
-                    snapshot
-                        .session_file
-                        .as_ref()
-                        .map(std::path::PathBuf::from),
+                    snapshot.session_file.as_ref().map(std::path::PathBuf::from),
                 )
             } else {
                 let metadata = response.selection_metadata.as_ref();

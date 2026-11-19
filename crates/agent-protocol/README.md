@@ -24,12 +24,12 @@ facts remain ordinary session events. Desktop injects registrations; Backend's
 | [model](src/model.rs) | Model identity, thinking levels, catalog and the product's selection values | [Session settings](../../docs/spec/sessions/session-settings-contract.md) |
 | [intent](src/intent.rs) | Shared `SessionIntent`, semantic `operation()` identity, delivery modes, receipts and extension replies | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [event](src/event.rs), [response](src/response.rs), [observation](src/observation.rs) | Normalized events, correlated typed results, immutable producer logging identity | [Replay/projection boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [launch](src/launch.rs) | `AgentLaunchRequest`: workspace, captured storage root, resume handle, recorded selection/provenance | [Retained runtime owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
+| [launch](src/launch.rs) | `AgentLaunchRequest`: workspace, captured storage root, resume handle, recorded selection/provenance and exact fresh-membership epoch | [Retained runtime owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
 | [error](src/error.rs) | Start, command, stop and catalog refusals in product terms | [Typed Backend API](../api/README.md), [service effects](../service/README.md) |
 | [profile](src/profile.rs) | `AgentProfile`, capability/availability probe, tool presentation profile | [Agent adapter contract](../../docs/plans/10-29-agent-adapter/design.md) |
 | [catalog](src/catalog.rs) | `AgentCatalog`: saved sessions, read-only openings, runtime-required history policy and offline model catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [history](src/history.rs) | Optional bounded tail/older page source, opaque reader-bound continuations and input/work budgets | [Paging contract and Pi evidence](../../docs/plans/11-14-scroll-memory/pi-history-pages.md) |
-| [runtime](src/runtime.rs) | `AgentRuntimeHost`: start/send/stop/poll, status, wake, optional custody and bounded/accounted poll | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [runtime](src/runtime.rs) | `AgentRuntimeHost`: start/send/stop/poll, status, hidden cleanup responsibility, wake, optional custody and bounded/accounted poll | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [custody](src/custody.rs) | Optional queue-response custody; absence keeps the conservative barrier | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [subagents](src/subagents.rs) | Optional `SubagentObserver` for agents declaring subagent support | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [registry](src/registry.rs) | `AgentRegistry`/`AgentFactory`: which implementations this build has | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
@@ -53,6 +53,14 @@ that must be absent for agents that do not have them.
 are the required authoritative entrypoints. Compositions forward the full request
 and receipt; only the adapter or captured reservation authority may refuse a
 native reference. Dialog replies use the dedicated receipt-less method.
+
+`AgentProfile::workspace_reservation_input_policy` defaults to absent. Explicit
+static policy supports cached, no-spawn reservation validation, not execution
+authority. Product composition supplies Pi’s unbounded-by-this-policy text input
+and Codex’s shared raw framed 64 KiB ceiling; it does not infer an image grant.
+Images remain Unsupported until model-specific capability is verified. A
+successful explicit catalog read is separate required evidence; these facts do
+not start a runtime or provide an executor.
 
 `AgentCatalog::requires_runtime_history` defaults to false. Implementations whose
 native history load activates a conversation return true: discovery stays read-only,
@@ -159,6 +167,22 @@ The pump depends on these; they are not suggestions.
    custody stays with the lifecycle owner.
 5. **Reaping releases producers.** Undeliverable output is abandoned instead of
    blocking a reader thread forever.
+6. **Start errors do not erase cleanup.** An adapter that spawns before returning
+   a start error retains its own process/producer responsibility. A directory that
+   rejects a returned generation retains the exact child and private custody until
+   physical stop and drain are proven. `has_pending_cleanup` is a nonblocking,
+   side-effect-free observation, independent of output exhaustion; wrappers
+   forward it and multiplexers aggregate it. Empty or explicitly drained output
+   cannot prove that hidden cleanup finished. Missing custody proof stays
+   conservative, including across service retirement.
+
+An optional `fresh_membership_epoch` requests a new launch for an existing exact
+member, not a resume or a join of an already-running generation. The directory
+rejects saved/confirmed source substitution and atomically confirms only a new
+native binding for that epoch. A speculative process can exist before final
+confirmation, but cannot receive the reserved Prompt before it. Rejection initiates
+one bounded stop off the pump and retains cleanup; it does not imply a completed
+physical stop.
 
 ## Composition and evidence
 

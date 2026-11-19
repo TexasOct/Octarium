@@ -27,12 +27,15 @@ this API.
 | [session/queue_recovery](src/session/queue_recovery.rs) | Independent recovery consumers and host-local revocable claim/ACK custody | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
 | [session/drafts](src/session/drafts.rs) | Shell-injected nonblocking client-local load/commit port; atomic composer payload and import receipts, not Backend runtime state | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
 | [session/input](src/session/input.rs) | Pure capability-aware editor slot, delivery mode and sendability policy shared by GPUI and NSH; not execution admission | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
+| [workspace](src/workspace.rs) | Workspace-scoped contracts; the two children below own local drafts and trusted provisioning facts, and neither implies a daemon resource |
+| [workspace/provisioning](src/workspace/provisioning.rs) | Trusted reservation/dispatch/native-ACK facts, exact correlation and side-effect-free host preflight; facts grant no execution authority | [First Send reservation](../../docs/spec/workspace/client-preference-persistence-contract.md#first-send-reservation-foundation) |
+| [workspace/drafts](src/workspace/drafts.rs) | Local pre-workspace draft, logical-window/draft/operation identities and immutable first-Send intent; no runtime admission | [Local workspace drafts](../../docs/spec/workspace/client-preference-persistence-contract.md#local-pre-workspace-drafts) |
 | [queries](src/queries.rs) | Registry/session/history/settings/file reads and retained outcome/progress reads | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [requests](src/requests.rs) | Bounded admission, shared request sequence, completion phases, cancellation and observer handles | [Queue sequence](../../docs/spec/sessions/queue-control-contract.md), [first-prompt ownership](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
 | [events](src/events.rs) | Atomic bootstrap, bounded listener delivery, sticky resync and wake callbacks | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite) |
 | [snapshots](src/snapshots.rs) | Retained projections; children are [registry](src/snapshots/registry.rs), [session](src/snapshots/session.rs), [settings](src/snapshots/settings.rs), [backend](src/snapshots/backend.rs) and [controls](src/snapshots/controls.rs). `SessionSnapshot::windowed` selects the observer history suffix and its referenced metadata; policy is the caller's limit | [Settings](../../docs/spec/sessions/session-settings-contract.md), [editor observation](../../docs/spec/sessions/extension-reply-contract.md#fire-and-forget-editor-observation-boundary) |
 | [terminal_agents](src/terminal_agents.rs) | Neutral managed-terminal lifecycle/work/coverage/turn, session-name display metadata and observed opaque restore locator; no ANSI or native CLI schema | [Archived terminal agent plan](../../.archive/11-02-terminal-agent-adaptation/README.md) |
-| [files](src/files.rs) | Contained file results, editable text, fingerprints and save targets | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [files](src/files.rs), [original operations](src/files/operations.rs) | Contained file results, editable text, fingerprints and save targets; immutable original-operation/receipt facts, not live directory grants | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [Files redesign](../../docs/plans/11-15-workspace-session-files/design.md#filesystem-authority-and-failure) |
 | [git](src/git.rs) | Disk/index observations, raw path bytes, refs/worktrees/remotes and explicit local mutations; used by the separate headless controller, not yet Backend command/query variants | [Git controller](../git/docs/git-controller.md) |
 | [session/history_preview](src/session/history_preview.rs) | Scoped immutable saved-history result, recorded selection and source provenance | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md), [subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [session/history_page](src/session/history_page.rs) | Bounded read-only source-order history page and opaque continuation; never a complete-history claim | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md) |
@@ -50,6 +53,56 @@ session and native entry ID, never by raw JSON, timestamp, file offset or
 producer response ID. `UnreadCount::Unknown` is distinct from zero.
 Query projections remain owned values. Pointer identity and version separation
 are covered by the Backend publication test and UI observation tests.
+
+## Workspace naming authority
+
+`RegistrySnapshot::workspace_naming` is captured atomically with workspace
+definitions. It is a read-only observation of backend-owned provenance, naming
+revision and automatic-name settlement, not client preference state.
+`RenameWorkspace` targets a full `WorkspaceKey` and the observed naming revision.
+Its `WorkspaceRenamed` receipt carries the exact committed name and naming fence
+plus the independent global registry revision. Membership/project updates do not
+replace names or invalidate a naming fence; a stale rename cannot overwrite them.
+The current command is explicit user naming, not first-input acceptance or
+automatic naming. See the [persistence contract](../../docs/spec/workspace/client-preference-persistence-contract.md#backend-schema-and-workspace-naming).
+
+## Pre-workspace draft custody
+
+`WorkspaceDraftPersistence` provides bounded, asynchronous local load/save/freeze
+and `prepare_provisioning` without creating a backend service, workspace or session
+resource. Its distinct logical
+window, draft and provisioning IDs are not runtime request IDs. Payloads retain
+mixed attachment order and duplicates; selection values are not capability grants.
+Editable content may retain either a project-only `project_selection` or a complete
+`target`, never both. An unavailable agent lookup does not erase the project
+choice. A project-only choice cannot supply the complete target needed by freeze;
+frozen intents retain their nonoptional original agent and settings.
+Freeze captures one already-durable, nonempty revision and immutable original
+operation/target/payload. Later edits cannot replace or clear that original.
+`WorkspaceDraftProvisioningOriginal` validates the full frozen intent and proposed
+workspace/session IDs without inventing an authenticated client correlation.
+Preparation retains a compact `WorkspaceDraftProposal` referencing the existing
+intent, not a third payload copy. The required nullable proposal field cannot be
+silently omitted in the current local document. An exact retry observes the
+original before stale CAS; changing intent or proposed IDs is refused. These
+client-local facts grant neither Reserve nor execution or replay.
+`retain_reservation` appends a compact `WorkspaceDraftReservation` only after the
+producer compares the complete reply with that frozen original. `begin_execution`
+then appends the exact prepared transport identity as `WorkspaceDraftExecution`
+before its live request can be consumed. Only a newly acknowledged append paired
+with that same non-Clone prepared request can precede sending; even an identical
+execution append conflicts. Reload, Missing, Reserved and uncertain writes never
+reconstruct execution authority. `retain_acceptance` appends a correlated
+`WorkspaceDraftAcceptance` to an existing execution marker. The receipt retains
+historical native service and request identities independently of the Execute
+transport. Later edits preserve every fact. Full-range service epochs use strict
+decimal strings, and each custody append requires its own revision.
+Dropping an observation does not cancel admitted IO. This port does not create
+resources, send input, establish agent acceptance or provide arbitrary-crash
+exactly-once delivery. `WorkspaceDraftHandoff` binds the exact source and
+acceptance to its destination document. Source settlement archives the original
+after destination confirmation and clears editable content only when the edit
+fence still matches.
 
 ## Session input authority
 
@@ -161,3 +214,53 @@ preserves earlier controller evidence. Current typed continuation uses
 [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md)
 and [extension replies](../../docs/spec/sessions/extension-reply-contract.md).
 Their bounded evidence is not whole-task or native acceptance.
+
+## First-Send reservation foundation
+
+`workspace::provisioning` defines a caller-trusted stable client correlation,
+immutable original intent plus one retained workspace/session proposal, and a
+Reserved-only immutable reservation record. A separate append-only
+`WorkspaceDispatchArmed` records consumed dispatch slots; it is an observation,
+not reconstructible execution authority. Parsing a client correlation does not authenticate
+it: the daemon adapter binds it from authenticated shared-token context, never
+from a client’s claimed wire identity. `WorkspaceReservationPreflight` is a trusted,
+nonserializable, side-effect-free host policy, not a capability grant. It runs
+outside registry locks, so it may read a snapshot or re-enter read-only
+discovery; those observations are not authority. The committing transaction
+revalidates backend/project registration, destination, duplicate/conflict and
+capacity after the callback returns. It must refuse unknown/unavailable agents
+and unsupported settings/attachments from cached/discovered facts. The host
+composes a bounded explicit-discovery cache with static product input policy;
+validation itself never discovers or spawns. Authenticated Reserve/Inspect are
+served separately from this API module; neither grants execution. Reservation
+sessions use the durable 1–512-byte/no-control rule (whitespace preserved), and
+session agents use registered 1–128-byte ASCII alphanumeric/`-_.` keys. Request
+and record validation share these rules; editable draft labels remain unchanged.
+
+The store returns reservation facts only, including on the first admission.
+No result authorizes startup, Send, replay, handoff, or downstream acceptance.
+The immutable draft payload retains its existing 4 MiB/256-attachment budget;
+the whole pretty-serialized backend registry is separately bounded at 32 MiB and
+the retained-original ledger at 64 records, without eviction. The ledger bound is
+not live membership: the existing 16-live-workspace limit still applies, so 64
+retained originals are reachable only by removing destination workspaces while
+their originals remain. The 64-record/32 MiB budget refusals are `Oversized`;
+the existing live-workspace cap remains `Unsupported`. Exact duplicates remain
+readable at either bound. Terminal reservations are unsupported.
+
+The store-only arm seam persists a separate dispatch marker before returning a
+private one-call winner. Duplicates, marker reads, winner drop and restart never
+create another winner; any uncertain write acknowledgment supplies none. Exact
+live membership/project/agent checks are performed in the same transaction. This
+store seam does not itself implement runtime dispatch, native acceptance,
+nondelivery retry, draft handoff or First Send; the Reserve/Inspect wire remains
+reservation-only. A separate daemon Execute route uses the service-owned intake.
+
+`WorkspaceNativeAckReceipt` is strict historical evidence, not reconstructible
+execution authority. It binds the exact original dispatch marker and destination,
+historical service epoch, runtime generation, opening incarnation, native request
+and later commit revision. The full-range `u128` epoch serializes as a decimal
+string to survive tagged JSON intermediates losslessly. Trusted positive native
+correlation and private recording custody are required before durable publication;
+deserializing these facts cannot record or send anything. A receipt does not
+grant a current runtime lease, settle a client draft or authorize replay.

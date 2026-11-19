@@ -522,6 +522,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             | Command::RespondToExtension { lease, .. } => Some(&lease.session),
             Command::PrepareWorkspaceRelease { workspace }
             | Command::PrepareWorkspaceReleaseBy { workspace, .. }
+            | Command::RenameWorkspace { workspace, .. }
             | Command::RemoveWorkspace { workspace }
             | Command::CreateSession { workspace }
             | Command::CreateSessionInitialized { workspace, .. }

@@ -130,6 +130,17 @@ impl AgentCatalog for DirectoryCatalog {
         &self,
         request: &AgentLaunchRequest,
     ) -> Result<Option<octarium_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
+        if request.fresh_membership_epoch.is_some() {
+            if self.0.scope.is_none()
+                || request.resume.is_some()
+                || self.0.native_identity(&request.session).is_some()
+            {
+                return Err(AgentCatalogError::Conflict {
+                    detail: "Fresh launch cannot adopt a native execution source".into(),
+                });
+            }
+            return Ok(None);
+        }
         if self.0.scope.is_none() && self.0.registry.len() > 1 && request.resume.is_some() {
             return Err(AgentCatalogError::Denied {
                 detail: "Saved execution admission requires a workspace-scoped agent directory"

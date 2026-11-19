@@ -52,12 +52,14 @@ use crate::{
 mod adapter;
 mod bounded;
 mod command;
+mod dispatch;
 mod idle;
 mod inspection;
 mod lifecycle;
 mod logging;
 mod poll;
 mod prompt;
+mod provisioning;
 mod queue;
 mod startup;
 mod stop;
@@ -67,8 +69,18 @@ mod validation;
 
 pub use adapter::{RuntimeAdapter, WorkerJob, WorkerSpawner};
 pub use bounded::BoundedPollFailure;
+pub use dispatch::{
+    DispatchRevocation, DispatchRevoked, RuntimeDispatchOwner, RuntimeDispatchPermit,
+};
+pub use provisioning::{ReservedPromptDispatch, ReservedPromptReceipt};
 
 use self::{bounded::BoundedPollState, poll::PollOutcome};
+
+/// Registered product facts captured without consulting session membership.
+pub type PreselectedAgentProduct = (
+    Arc<dyn octarium_agent_protocol::AgentProfile>,
+    Arc<dyn octarium_agent_protocol::AgentCatalog>,
+);
 
 /// Captured-byte decoder policy. Construction never invokes this callback.
 pub type HistoryPreviewReader = Arc<
@@ -264,6 +276,14 @@ pub enum RoutedExecutionEvent {
     Rejected,
 }
 
+/// Launch-only policy retained by the exact owner until its native result attaches.
+struct FreshStart {
+    epoch: u64,
+    selection: RecordedSelection,
+    profile: Arc<dyn octarium_agent_protocol::AgentProfile>,
+    catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
+}
+
 /// Retained execution state for one open session identity.
 struct OwnedSession {
     host: SessionRuntimeHost<ExecutionFeedback>,
@@ -272,9 +292,11 @@ struct OwnedSession {
     /// Derived admission fact, never a second settings/configuration owner.
     prompt_input: Option<(u64, octarium_domain::session::prompt::PromptInputPolicy)>,
     prompt_settings_ready: Option<u64>,
+    dispatch_settings: Option<(u64, octarium_api::workspace::drafts::WorkspaceDraftSettings)>,
     /// Shared generation-local denial works even while a poll owns the runtime.
     queue_dispatch_gate: Option<(u64, octarium_agent_protocol::QueueDispatchGate)>,
     startup_selection: Option<RecordedSelection>,
+    fresh_start: Option<FreshStart>,
     delivered_prompt_lease: Option<RuntimeLease>,
     prompt_failure: Option<(u64, PromptFailure)>,
     /// Workspace identity this session is scoped to.
@@ -428,6 +450,10 @@ pub struct RuntimeService<A> {
     permission_consumer: octarium_domain::session::permission::PermissionConsumer,
     prompt_delivery_paused: bool,
     sessions: HashMap<SessionId, OwnedSession>,
+    /// Call-local producers and withdrawal owners survive session close/reopen.
+    dispatch_jobs: HashMap<u64, provisioning::DispatchJob>,
+    dispatch_tx: Sender<ProducerResult<provisioning::DispatchDelivery>>,
+    dispatch_rx: Receiver<ProducerResult<provisioning::DispatchDelivery>>,
     /// Exact receipts detached from expired observers. This is the sole receipt-ID
     /// table for these receipts and survives ordinary host/epoch cleanup.
     queue_physical: Vec<DetachedQueueReceipts>,
@@ -538,6 +564,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let (stop_tx, stop_rx) = mpsc::channel();
         let (start_tx, start_rx) = mpsc::channel();
         let (setup_tx, setup_rx) = mpsc::channel();
+        let (dispatch_tx, dispatch_rx) = mpsc::channel();
         let permission_consumer =
             octarium_domain::session::permission::PermissionConsumer::default();
         let mut runtime = runtime;
@@ -547,6 +574,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             permission_consumer,
             prompt_delivery_paused: false,
             sessions: HashMap::new(),
+            dispatch_jobs: HashMap::new(),
+            dispatch_tx,
+            dispatch_rx,
             queue_physical: Vec::new(),
             queue_owners: Vec::new(),
             queue_custody_releases: Vec::new(),
@@ -631,6 +661,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         id: &SessionId,
     ) -> Option<Arc<dyn octarium_agent_protocol::AgentProfile>> {
+        if let Some(fresh) = self
+            .sessions
+            .get(id)
+            .and_then(|owned| owned.fresh_start.as_ref())
+        {
+            return Some(fresh.profile.clone());
+        }
         match &self.agents {
             Some(agents) => agents.profile(id),
             None => self.agent_profile.clone(),
@@ -655,6 +692,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Arc<dyn octarium_agent_protocol::AgentCatalog>,
         octarium_agent_protocol::AgentCatalogError,
     > {
+        if let Some(fresh) = self
+            .sessions
+            .get(id)
+            .and_then(|owned| owned.fresh_start.as_ref())
+        {
+            return Ok(fresh.catalog.clone());
+        }
         match &self.agents {
             Some(agents) => agents.bound_catalog(id),
             None => Ok(self.agent_catalog.clone()),
@@ -682,6 +726,29 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 })?;
                 Ok((catalog, native))
             }
+        }
+    }
+
+    /// Static preselected product lookup; never resolves or mutates membership.
+    pub fn fresh_registration(&self, agent: &str) -> Result<PreselectedAgentProduct, BackendError> {
+        if let Some(agents) = &self.agents {
+            let registration = agents.preselected_registration(agent)?;
+            let catalog = registration.catalog.ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::Unsupported,
+                    "fresh product has no offline catalog",
+                )
+            })?;
+            Ok((registration.profile, catalog))
+        } else {
+            let profile = self
+                .agent_profile
+                .as_ref()
+                .filter(|profile| profile.identity().key.as_str() == agent)
+                .ok_or_else(|| {
+                    BackendError::new(ErrorCode::Unsupported, "fresh product is not registered")
+                })?;
+            Ok((profile.clone(), self.agent_catalog.clone()))
         }
     }
 

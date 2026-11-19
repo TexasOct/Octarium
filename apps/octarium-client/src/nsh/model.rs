@@ -269,6 +269,8 @@ mod tests {
         let second = project("/tmp/nav-second", "Same label");
         let empty = project("/tmp/nav-empty", "Empty");
         let registry = RegistrySnapshot {
+            version: None,
+            workspace_naming: Default::default(),
             projects: vec![second.clone(), empty.clone(), first.clone()],
             workspaces: vec![
                 workspace("first-b", &first),
@@ -308,6 +310,8 @@ mod tests {
         model.registry(
             &BackendId::parse("navigation-test").unwrap(),
             &RegistrySnapshot {
+                version: None,
+                workspace_naming: Default::default(),
                 projects: vec![registered.clone()],
                 workspaces: vec![
                     workspace("b-1", &unlisted_b),

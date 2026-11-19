@@ -330,13 +330,7 @@ fn count_pressure_returns_the_exact_envelope_and_retries_after_matching_end() {
         first_observation
     );
     assert!(
-        snapshot
-            .streaming
-            .as_ref()
-            .unwrap()
-            .blocks
-            .get(&3)
-            .is_none(),
+        !snapshot.streaming.as_ref().unwrap().blocks.contains_key(&3),
         "a retried original start must not gain sparse bytes"
     );
 }
@@ -489,7 +483,7 @@ fn rejected_batch_leaves_no_first_child_token_or_sequence() {
     let draft = snapshot.streaming.as_ref().unwrap();
     assert_eq!(draft.blocks.len(), 1, "the whole batch must be rejected");
     assert_eq!(text(draft).as_deref(), Some(body.as_str()));
-    assert!(draft.blocks.get(&1).is_none());
+    assert!(!draft.blocks.contains_key(&1));
     assert_eq!(
         draft.message.as_ref().unwrap().block_sequences,
         before_sequences,

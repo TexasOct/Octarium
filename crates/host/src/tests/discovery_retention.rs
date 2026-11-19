@@ -102,7 +102,7 @@ fn large_discovery_is_read_only_stable_and_retains_only_the_selected_native() {
         ),
         "{result:?}"
     );
-    let persisted: octarium_store::persistence::BackendStateV1 =
+    let persisted: octarium_store::persistence::BackendStateV2 =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         persisted.workspaces[&f.workspace.workspace].session_ids,
@@ -218,7 +218,7 @@ fn full_workspace_rejects_new_retention_atomically_but_restores_existing_native(
         "{result:?}"
     );
     assert_eq!(trace.discoveries.lock().unwrap().len(), discoveries);
-    let persisted: octarium_store::persistence::BackendStateV1 =
+    let persisted: octarium_store::persistence::BackendStateV2 =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         persisted.workspaces[&f.workspace.workspace]

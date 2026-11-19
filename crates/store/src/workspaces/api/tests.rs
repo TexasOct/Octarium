@@ -1,5 +1,9 @@
 //! Isolated tests for the durable workspace registry adapter.
 
+mod fresh_start;
+mod naming;
+mod provisioning;
+
 use std::fs;
 
 use octarium_api::BackendId;
@@ -38,7 +42,10 @@ fn native_launch_authority_survives_unrelated_writes_but_not_membership_aba() {
             .find(|value| value.id == workspace.id)
             .unwrap();
         workspace.name = "Renamed while launching".into();
-        adapter.update_workspace(workspace.clone()).unwrap();
+        let naming = adapter.workspace_naming(&workspace.id).unwrap();
+        adapter
+            .rename_workspace(&workspace.id, naming.revision, workspace.name.clone())
+            .unwrap();
         let binding = SessionBinding::new(
             id.clone(),
             workspace.id.clone(),
@@ -74,7 +81,7 @@ fn native_launch_authority_survives_unrelated_writes_but_not_membership_aba() {
 
 #[test]
 fn new_session_and_project_agent_share_one_durable_revision() {
-    use crate::persistence::BackendStateV1;
+    use crate::persistence::BackendStateV2;
 
     let dir = tempdir().unwrap();
     let root = dir.path().join("project");
@@ -98,13 +105,13 @@ fn new_session_and_project_agent_share_one_durable_revision() {
     workspace.session_ids.push(legacy.clone());
     adapter.update_workspace(workspace.clone()).unwrap();
     let path = paths.backend_state_path("gen-atomic-agent");
-    let before: BackendStateV1 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let before: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert!(!before.session_agents.contains_key(&legacy));
     let created = SessionId::new("atomic-new-session");
     let (agent, epoch) = adapter
         .bind_new_session_with_project_agent(&workspace.id, created.clone(), "chosen", "legacy")
         .unwrap();
-    let committed: BackendStateV1 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let committed: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(committed.revision, before.revision + 1);
     assert_eq!(agent, "chosen");
     assert_eq!(epoch, committed.revision);
@@ -136,7 +143,7 @@ fn new_session_and_project_agent_share_one_durable_revision() {
             "legacy",
         )
         .unwrap();
-    let ordinary: BackendStateV1 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let ordinary: BackendStateV2 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(ordinary.project_agents[&workspace.project_id], "chosen");
 }
 
@@ -183,18 +190,24 @@ fn registry_revision_exhaustion_refuses_aba_before_any_durable_mutation() {
     let (adapter, paths) = open(dir.path(), "gen-exhaustion");
     let mut definition = register_project_with_workspace(&adapter, root, "Original", None);
     let path = paths.backend_state_path("gen-exhaustion");
-    let mut document: crate::persistence::BackendStateV1 =
+    let mut document: crate::persistence::BackendStateV2 =
         serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     document.revision = u64::MAX - 1;
     fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
     let original = definition.clone();
     definition.name = "Last admitted mutation".into();
-    adapter.update_workspace(definition.clone()).unwrap();
+    let naming = adapter.workspace_naming(&definition.id).unwrap();
+    adapter
+        .rename_workspace(&definition.id, naming.revision, definition.name.clone())
+        .unwrap();
     let before = fs::read(&path).unwrap();
-    let persisted: crate::persistence::BackendStateV1 = serde_json::from_slice(&before).unwrap();
+    let persisted: crate::persistence::BackendStateV2 = serde_json::from_slice(&before).unwrap();
     assert_eq!(persisted.revision, u64::MAX);
     assert_eq!(persisted.workspaces[&definition.id], definition);
-    let error = adapter.update_workspace(original).unwrap_err();
+    let naming = adapter.workspace_naming(&original.id).unwrap();
+    let error = adapter
+        .rename_workspace(&original.id, naming.revision, original.name)
+        .unwrap_err();
     assert_eq!(error.code, octarium_api::ErrorCode::Rejected);
     assert!(error.detail.contains("RevisionExhausted"));
     assert_eq!(fs::read(&path).unwrap(), before);
@@ -264,11 +277,14 @@ fn captured_registry_batch_second_member_aba_and_new_member_delete_nothing() {
         let mut batch = captured_batch(&adapter);
         match mutation {
             "second" | "aba" => {
-                let mut renamed = second.clone();
-                renamed.name = "Concurrent".into();
-                adapter.update_workspace(renamed).unwrap();
+                let naming = adapter.workspace_naming(&second.id).unwrap();
+                adapter
+                    .rename_workspace(&second.id, naming.revision, "Concurrent".into())
+                    .unwrap();
                 if mutation == "aba" {
-                    adapter.update_workspace(second.clone()).unwrap();
+                    adapter
+                        .rename_workspace(&second.id, naming.revision + 1, second.name.clone())
+                        .unwrap();
                 }
             }
             "new-member" => {
@@ -353,7 +369,7 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
     assert_eq!(receipt.removed.len(), 2);
     assert_eq!(receipt.project.as_ref().unwrap().id, first.project_id);
     assert_eq!(receipt.backend_id, backend_id());
-    let current: crate::persistence::BackendStateV1 =
+    let current: crate::persistence::BackendStateV2 =
         serde_json::from_slice(&fs::read(paths.backend_state_path("batch-success")).unwrap())
             .unwrap();
     assert_eq!(current.revision, receipt.revision);
@@ -592,7 +608,7 @@ fn new_registry_entries_leave_existing_client_preferences_readable() {
 
 #[test]
 fn registry_mutations_and_flush_retain_client_added_session_membership() {
-    use crate::persistence::{BackendStateV1, ClientPreferenceCoordinator, ClientPreferenceStore};
+    use crate::persistence::{BackendStateV2, ClientPreferenceCoordinator, ClientPreferenceStore};
     let dir = tempdir().unwrap();
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
@@ -622,7 +638,7 @@ fn registry_mutations_and_flush_retain_client_added_session_membership() {
             session_ids: vec![],
         })
         .unwrap();
-    let backend: BackendStateV1 =
+    let backend: BackendStateV2 =
         serde_json::from_slice(&fs::read(paths.backend_state_path("gen-membership")).unwrap())
             .unwrap();
     assert_eq!(backend.session_owner(&session), Some(&definition.id));

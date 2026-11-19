@@ -29,10 +29,7 @@ impl AgentProfile for MutableRenameProfile {
 fn rename(h: &mut Harness, key: &SessionKey) -> RequestHandle<CommandResult> {
     let request = h
         .backend
-        .command(Command::RenameSession {
-            session: key.clone(),
-            name: "retained rename".into(),
-        })
+        .command(rename_command(h, key, "retained rename".into()))
         .unwrap();
     h.worker.inner.run_once();
     assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
@@ -50,7 +47,7 @@ fn assert_failure(h: &mut Harness, request: &RequestHandle<CommandResult>, code:
 }
 
 #[test]
-fn concurrent_renames_preserve_original_names_on_one_attachment() {
+fn concurrent_renames_serialize_original_names_on_one_attachment() {
     let mut h = harness();
     let key = h.session_key("rename-shared-startup");
     h.worker.open_session(key.clone()).unwrap();
@@ -58,10 +55,7 @@ fn concurrent_renames_preserve_original_names_on_one_attachment() {
     for name in ["first original", "second original"] {
         let request = h
             .backend
-            .command(Command::RenameSession {
-                session: key.clone(),
-                name: name.into(),
-            })
+            .command(rename_command(&h, &key, name.into()))
             .unwrap();
         h.worker.inner.run_once();
         assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
@@ -69,25 +63,25 @@ fn concurrent_renames_preserve_original_names_on_one_attachment() {
     }
     h.settle_start(&key.session);
     h.drain_runtime();
-    for request in requests {
-        assert!(matches!(
-            request.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
-        ));
-    }
+    assert!(matches!(
+        requests[0].try_poll().unwrap(),
+        RequestPoll::Pending
+    ));
+    assert!(
+        matches!(requests[1].try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    rename_ack(&mut h, &key);
+    assert!(matches!(
+        requests[0].try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
-    let names: Vec<_> = h
-        .trace
-        .lock()
-        .unwrap()
-        .commands
-        .iter()
-        .filter(|(_, _, command)| command["type"] == "set_session_name")
-        .map(|(_, _, command)| command["name"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(names, ["first original", "second original"]);
+    assert_eq!(
+        public_snapshot(&mut h, &key).summary.name.as_deref(),
+        Some("first original")
+    );
     h.drain_runtime();
-    assert_eq!(h.command_count("set_session_name"), 2);
+    assert_eq!(h.command_count("set_session_name"), 1);
 }
 
 #[test]

@@ -2,6 +2,28 @@ use super::{DraftMode, PromptImage};
 use crate::ConversationDrafts;
 
 #[test]
+fn delivery_framing_preserves_raw_caption_escaped_files_and_duplicate_order() {
+    use super::{PromptFile, prompt_delivery_text};
+    let file = PromptFile {
+        name: "quoted\"name".into(),
+        text: std::sync::Arc::from("line\n\u{0000}"),
+    };
+    let caption = "  caption\n";
+    assert_eq!(prompt_delivery_text(caption, &[]), caption);
+    let files = vec![file.clone(), file.clone()];
+    let text = prompt_delivery_text(caption, &files);
+    let suffix = text
+        .strip_prefix(&format!("{caption}\n\nAttached UTF-8 files (JSON):\n"))
+        .unwrap();
+    let values: Vec<serde_json::Value> = serde_json::from_str(suffix).unwrap();
+    assert_eq!(values.len(), 2);
+    for value in values {
+        assert_eq!(value["name"], file.name);
+        assert_eq!(value["text"], file.text.as_ref());
+    }
+}
+
+#[test]
 fn returning_the_same_caption_merges_images_without_duplicate_text() {
     let first = PromptImage {
         mime_type: "image/png".into(),

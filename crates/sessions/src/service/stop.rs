@@ -231,6 +231,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Releases ownership for exactly one generation; returns true when that
     /// generation was the attached one.
     pub fn note_exited(&mut self, id: &SessionId, generation: u64) -> bool {
+        if self.generation(id) == Some(generation) {
+            self.revoke_reserved_prompt(id);
+        }
         if let Some((operation, lease, deadline)) = self
             .queue_owners
             .iter()

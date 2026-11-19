@@ -40,6 +40,8 @@ pub use runtime::host::{
     SessionRuntimeHost,
 };
 pub use service::{
-    BoundedPollFailure, DrainResult, ExecutionFeedback, ExecutionReady, IdleRelease, RetiringStart,
-    RoutedExecutionEvent, RuntimeAdapter, RuntimeService, StartOutcome, WorkerJob, WorkerSpawner,
+    BoundedPollFailure, DispatchRevocation, DispatchRevoked, DrainResult, ExecutionFeedback,
+    ExecutionReady, IdleRelease, RetiringStart, RoutedExecutionEvent, RuntimeAdapter,
+    RuntimeDispatchOwner, RuntimeDispatchPermit, RuntimeService, StartOutcome, WorkerJob,
+    WorkerSpawner,
 };

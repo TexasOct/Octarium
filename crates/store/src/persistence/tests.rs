@@ -9,7 +9,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
-    thread,
     time::{Duration, Instant},
 };
 

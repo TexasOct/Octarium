@@ -125,25 +125,18 @@ fn failed_bash_after_selection_refresh_publishes_exact_output_once() {
 }
 
 #[test]
-fn accepted_rename_failure_publishes_receipt_verb_and_fallback_once() {
+fn accepted_rename_failure_requires_matching_verb_and_retains_actual_error_once() {
     for error in [Some("rename denied"), None] {
         let (mut h, key, generation) = started_for_projection();
         h.settle_attached_settings(&key);
         let rename = h
             .backend
-            .command(Command::RenameSession {
-                session: key.clone(),
-                name: "Retained rename".into(),
-            })
+            .command(rename_command(&h, &key, "Retained rename".into()))
             .unwrap();
         h.worker.inner.run_once();
-        assert!(matches!(
-            rename.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(_))
-        ));
+        assert!(matches!(rename.try_poll().unwrap(), RequestPoll::Pending));
         let request = h.issued("set_session_name");
         let before = public_snapshot(&mut h, &key);
-        let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
         let entries = h.command_count("get_entries");
         deliver(
             &mut h,
@@ -157,20 +150,34 @@ fn accepted_rename_failure_publishes_receipt_verb_and_fallback_once() {
                 error,
             )],
         );
-        let after = projection_equivalence(&mut h, &key, &observation.subscription);
-        let expected = format!(
-            "Agent command set_session_name failed: {}",
-            error.unwrap_or("Agent rejected the request")
+        assert!(matches!(rename.try_poll().unwrap(), RequestPoll::Pending));
+        assert_eq!(
+            format!("{:?}", public_snapshot(&mut h, &key)),
+            format!("{before:?}")
         );
-        assert!(after.conversation.timeline.iter().any(|item| matches!(item,
-            crate::domain::TimelineItem::Diagnostic { message, .. } if message == &expected)));
+        deliver(
+            &mut h,
+            vec![response(
+                &key,
+                generation,
+                &request,
+                "set_session_name",
+                false,
+                None,
+                error,
+            )],
+        );
+        assert!(
+            matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(rejected))
+            if rejected.code == ErrorCode::Rejected && rejected.detail == error.unwrap_or("Agent rejected the request"))
+        );
+        let after = public_snapshot(&mut h, &key);
         assert_eq!(after.summary.name, before.summary.name);
         assert_eq!(
             format!("{:?}", after.settings),
             format!("{:?}", before.settings)
         );
         assert_eq!(h.command_count("get_entries"), entries);
-        assert!(after.revision > before.revision);
         deliver(
             &mut h,
             vec![response(
@@ -187,10 +194,6 @@ fn accepted_rename_failure_publishes_receipt_verb_and_fallback_once() {
             format!("{:?}", public_snapshot(&mut h, &key)),
             format!("{after:?}")
         );
-        assert!(matches!(
-            observation.subscription.try_poll().unwrap(),
-            SubscriptionPoll::Empty
-        ));
     }
 }
 

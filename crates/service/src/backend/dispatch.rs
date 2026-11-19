@@ -2,8 +2,6 @@ use super::*;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn execute_command(&mut self, admitted: AdmittedRequest<Command, CommandResult>) {
-        self.collect_prompt_delivery();
-        self.advance_queue_controls(std::time::Instant::now());
         let AdmittedRequest {
             payload,
             completion,
@@ -19,6 +17,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 CommandCompletion::new(completion, &self.inner.command_started, false)
             });
         let id = completion.id().clone();
+        // A stale rename cannot advance admission-side lifecycle work or start
+        // a replacement owner. This public capture is checked only here.
+        if let Err(error) = self.validate_rename_capture(&payload) {
+            self.refuse_preparation(&completion, error);
+            return;
+        }
+        self.collect_prompt_delivery();
+        self.advance_queue_controls(std::time::Instant::now());
         if let Err(error) = self.validate_close_owner(&payload, &completion) {
             self.refuse_preparation(&completion, error);
             return;
@@ -48,6 +54,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         let extension_scope = match &payload {
             Command::RespondToExtension { lease, .. } => self.validate_lease(lease),
+            Command::RenameWorkspace { workspace, .. } => self.validate_workspace(workspace),
             _ => Ok(()),
         };
         if let Err(error) = extension_scope.and_then(|()| self.queue_mutation_guard(&payload)) {
@@ -110,8 +117,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_command_discovery_intent(session, completion);
             return;
         }
-        if let Command::RenameSession { session, name } = payload {
-            self.admit_rename(session, name, completion);
+        if let Command::RenameSession {
+            session,
+            name,
+            expected_service,
+            expected_opening_incarnation,
+        } = payload
+        {
+            self.admit_rename(
+                session,
+                name,
+                expected_service,
+                expected_opening_incarnation,
+                completion,
+            );
             return;
         }
         if let Command::Prompt {
@@ -323,6 +342,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::UpdateProject { project } => {
                 self.registry_command(|registry| registry.update_project(project))
             }
+            Command::RenameProject { .. } => Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "project rename requires the preselection registry command",
+            )),
             Command::SetProjectAgent { project, agent } => {
                 let directory = self
                     .state
@@ -347,6 +370,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             Command::UpdateWorkspace { definition } => {
                 self.registry_command(|registry| registry.update_workspace(definition))
+            }
+            Command::RenameWorkspace {
+                workspace,
+                expected_revision,
+                name,
+            } => {
+                self.validate_workspace(&workspace)?;
+                self.registry_command(|registry| {
+                    registry.rename_workspace(&workspace.workspace, expected_revision, name)
+                })
             }
             Command::RemoveWorkspace { workspace } => {
                 self.registry_command(|registry| registry.remove_workspace(&workspace.workspace))
@@ -442,6 +475,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.preview_request_outcome(&request)?
                     .or_else(|| self.pending_prompt_outcome(&request))
                     .or_else(|| self.pending_runtime_intent_outcome(&request))
+                    .or_else(|| self.pending_rename_outcome(&request))
                     .or_else(|| self.pending_command_discovery_outcome(&request))
                     .or_else(|| self.pending_inspection_outcome(&request))
                     .or_else(|| self.pending_permission_outcome(&request))

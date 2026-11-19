@@ -36,10 +36,12 @@ mod controller_wake;
 mod dispatch_gate;
 mod exact_stop;
 mod extension_transport;
+mod fresh_start;
 mod generation_lifecycle;
 mod intake_budget;
 mod logging;
 mod native_source;
+mod provisioning;
 mod queue_control_transport;
 mod queue_custody;
 mod readiness;
@@ -76,6 +78,8 @@ struct FakeRuntime {
     distinct_command_ids: bool,
     ordinary_commands: Vec<serde_json::Value>,
     semantic_prompt_texts: Vec<String>,
+    send_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    bounded_reserved_poll: bool,
     custody_unavailable: bool,
     custody_refused: bool,
     custody_releases: Vec<(SessionId, u64)>,
@@ -160,7 +164,19 @@ impl octarium_agent_protocol::QueueCustody for FakeRuntime {
     }
 }
 
+impl octarium_agent_protocol::BoundedPoll for FakeRuntime {
+    fn max_envelopes_per_record(&self) -> usize {
+        1
+    }
+    fn poll(&mut self, _: usize) -> Vec<octarium_agent_protocol::AgentEnvelope> {
+        Vec::new()
+    }
+}
+
 impl super::RuntimeAdapter for FakeRuntime {
+    fn bounded_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::BoundedPoll> {
+        self.bounded_reserved_poll.then_some(self)
+    }
     fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         if self.custody_unavailable {
             None
@@ -235,6 +251,9 @@ impl super::RuntimeAdapter for FakeRuntime {
         _session_id: &SessionId,
         command: octarium_agent_protocol::SessionIntent,
     ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
+        if let Some(hook) = &self.send_hook {
+            hook();
+        }
         self.send_dispatch_holds.push((
             command.name(),
             self.dispatch_holds

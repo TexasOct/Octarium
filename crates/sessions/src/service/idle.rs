@@ -40,6 +40,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     )
                 })
         }) || self.retiring_starts.contains_key(id)
+            || self
+                .dispatch_jobs
+                .values()
+                .any(|job| &job.lease.session.session == id)
     }
 
     pub fn settled_idle_candidate(

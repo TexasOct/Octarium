@@ -93,6 +93,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         capture: crate::backend::lifecycle::SessionCapture,
     ) -> Result<CommandResult, BackendError> {
         self.ensure_preparation_capacity()?;
+        self.state
+            .services
+            .runtime
+            .withdraw_reserved_prompt(&session.session);
         self.reject_prompt(
             &session.session,
             ErrorCode::Rejected,

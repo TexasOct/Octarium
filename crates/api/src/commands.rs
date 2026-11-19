@@ -88,9 +88,13 @@ pub enum Command {
     /// before startup, waits for opening reads and exact runtime attachment under
     /// the original deadline, then revalidates and dispatches once. UI must not
     /// split this into EnsureSessionRuntime followed by a second rename request.
+    /// The captured service and public opening incarnation are checked once at
+    /// admission; normal startup transitions then use the private retained owner.
     RenameSession {
         session: SessionKey,
         name: String,
+        expected_service: ServiceId,
+        expected_opening_incarnation: u64,
     },
     /// Updates retained dormant display metadata without Pi or history-file IO.
     /// History must be settled and runtime/start/close/preparation ownership absent.
@@ -208,6 +212,14 @@ pub enum Command {
     UpdateProject {
         project: ProjectMetadata,
     },
+    /// Changes the name at the exact registry version captured by the dialog.
+    RenameProject {
+        backend: BackendId,
+        project: ProjectId,
+        expected_generation: String,
+        expected_revision: u64,
+        name: String,
+    },
     /// Changes the project default for future sessions, never existing ownership.
     SetProjectAgent {
         project: ProjectId,
@@ -221,6 +233,13 @@ pub enum Command {
     },
     UpdateWorkspace {
         definition: WorkspaceDefinition,
+    },
+    /// Name-only mutation against the naming fence observed with this identity.
+    /// Neither session membership nor the project association is replaced.
+    RenameWorkspace {
+        workspace: WorkspaceKey,
+        expected_revision: u64,
+        name: String,
     },
     RemoveWorkspace {
         workspace: WorkspaceKey,
@@ -302,7 +321,21 @@ pub enum CommandResult {
         fingerprint: FileFingerprint,
     },
     ProjectRegistered(ProjectMetadata),
+    ProjectRenamed {
+        backend: BackendId,
+        project: ProjectId,
+        generation: String,
+        revision: u64,
+        name: String,
+    },
     WorkspaceRegistered(WorkspaceKey),
+    WorkspaceRenamed {
+        workspace: WorkspaceKey,
+        name: String,
+        naming: octarium_domain::workspace::WorkspaceNaming,
+        /// Global registry revision; distinct from `naming.revision`.
+        revision: u64,
+    },
     Prepared(ReleasePreparation),
     SessionClosePrepared {
         token: PreparationToken,

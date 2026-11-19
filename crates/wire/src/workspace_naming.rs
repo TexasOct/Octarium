@@ -1,0 +1,64 @@
+//! Backend-owned naming fences; never inferred by a client from a title.
+
+use octarium_domain::workspace::{WorkspaceNameProvenance, WorkspaceNaming};
+
+use crate::error::WireBackendError;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireWorkspaceNameProvenance {
+    Placeholder,
+    FirstUserText,
+    User,
+    LegacyPreserved,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireWorkspaceNaming {
+    pub provenance: WireWorkspaceNameProvenance,
+    pub revision: u64,
+    pub auto_name_settled: bool,
+}
+
+impl From<&WorkspaceNaming> for WireWorkspaceNaming {
+    fn from(value: &WorkspaceNaming) -> Self {
+        Self {
+            provenance: match value.provenance {
+                WorkspaceNameProvenance::Placeholder => WireWorkspaceNameProvenance::Placeholder,
+                WorkspaceNameProvenance::FirstUserText => {
+                    WireWorkspaceNameProvenance::FirstUserText
+                }
+                WorkspaceNameProvenance::User => WireWorkspaceNameProvenance::User,
+                WorkspaceNameProvenance::LegacyPreserved => {
+                    WireWorkspaceNameProvenance::LegacyPreserved
+                }
+            },
+            revision: value.revision,
+            auto_name_settled: value.auto_name_settled,
+        }
+    }
+}
+
+impl WireWorkspaceNaming {
+    pub fn to_api(&self) -> Result<WorkspaceNaming, WireBackendError> {
+        let provenance = match self.provenance {
+            WireWorkspaceNameProvenance::Placeholder => WorkspaceNameProvenance::Placeholder,
+            WireWorkspaceNameProvenance::FirstUserText => WorkspaceNameProvenance::FirstUserText,
+            WireWorkspaceNameProvenance::User => WorkspaceNameProvenance::User,
+            WireWorkspaceNameProvenance::LegacyPreserved => {
+                WorkspaceNameProvenance::LegacyPreserved
+            }
+        };
+        if self.auto_name_settled == (provenance == WorkspaceNameProvenance::Placeholder) {
+            return Err(WireBackendError::invalid(
+                "inconsistent workspace naming settlement",
+            ));
+        }
+        Ok(WorkspaceNaming {
+            provenance,
+            revision: self.revision,
+            auto_name_settled: self.auto_name_settled,
+        })
+    }
+}

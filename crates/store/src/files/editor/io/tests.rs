@@ -561,6 +561,12 @@ fn physical_save_logging_preserves_write_and_stale_adoption_authority_and_privac
 
 #[test]
 fn two_real_saves_old_and_unknown_results_never_borrow_newer_operation() {
+    (0..4)
+        .find_map(|_| captured_two_real_saves_attempt())
+        .expect("all fresh save scenarios lost diagnostic evidence");
+}
+
+fn captured_two_real_saves_attempt() -> Option<()> {
     let (_root, executor, workspace, file) = setup();
     let logs = tempfile::tempdir().unwrap();
     let guard = octarium_logging::start(
@@ -638,11 +644,27 @@ fn two_real_saves_old_and_unknown_results_never_borrow_newer_operation() {
     ));
     resource.finish_save(generation2, result2, false);
     assert_eq!(resource.state(), &crate::files::FileResourceState::Clean);
-    assert!(
-        guard
-            .shutdown(std::time::Duration::from_millis(500))
-            .is_completed()
-    );
+    let report = guard.shutdown(std::time::Duration::from_millis(500));
+    assert!(report.is_completed());
+    let health = report.health();
+    let sink = health.json();
+    assert_eq!(health.invalid_fields(), 0);
+    assert_eq!(health.invalid_events(), 0);
+    assert_eq!(health.oversized_records(), 0);
+    assert!(!health.is_file_start_failed());
+    assert!(!health.is_manifest_failed());
+    assert_eq!(sink.failure(), octarium_logging::SinkFailure::None);
+    assert_eq!(sink.write_failed(), 0);
+    assert_eq!(sink.write_indeterminate(), 0);
+    assert_eq!(sink.abandoned(), 0);
+    assert_eq!(sink.pending(), 0);
+    assert_eq!(sink.in_flight(), 0);
+    assert_eq!(sink.accepted(), sink.written());
+    // Admission is intentionally nonblocking and lossy. Only proven admission
+    // loss permits a fresh, isolated scenario, never a retry of an actual save.
+    if health.control_dropped() + sink.dropped() > 0 {
+        return None;
+    }
     let mut records = Vec::new();
     for entry in std::fs::read_dir(directory).unwrap().flatten() {
         if entry.path().extension().is_some_and(|e| e == "jsonl") {
@@ -658,11 +680,32 @@ fn two_real_saves_old_and_unknown_results_never_borrow_newer_operation() {
         crate::files::instrumentation::context(&logger, workspace.as_str(), file.as_path()).0,
     )
     .unwrap();
+    for event in ["files.save.written", "files.save.adopted"] {
+        let matching: Vec<_> = records.iter().filter(|r| r["event"] == event).collect();
+        assert_eq!(matching.len(), 2, "{event} must retain both real saves");
+        for (generation, context) in [(generation1, &first), (generation2, &second)] {
+            let original: Vec<_> = matching
+                .iter()
+                .filter(|r| r["fields"]["write_generation"] == generation)
+                .collect();
+            assert_eq!(original.len(), 1);
+            assert_eq!(
+                original[0]["context"],
+                serde_json::to_value(context).unwrap()
+            );
+        }
+    }
     let stale: Vec<_> = records
         .iter()
         .filter(|r| r["event"] == "files.save.discarded")
         .collect();
     assert_eq!(stale.len(), 2);
+    let mut generations: Vec<_> = stale
+        .iter()
+        .map(|record| record["fields"]["write_generation"].as_u64().unwrap())
+        .collect();
+    generations.sort_unstable();
+    assert_eq!(generations, [generation1, 999]);
     for record in stale {
         assert_eq!(record["context"], fallback);
         assert_ne!(record["context"], serde_json::to_value(&second).unwrap());
@@ -673,9 +716,7 @@ fn two_real_saves_old_and_unknown_results_never_borrow_newer_operation() {
                 .find(|r| r["event"] == "files.save.written")
                 .unwrap()["fields"]["file_ref"]
         );
-        assert!(
-            [generation1, 999].contains(&record["fields"]["write_generation"].as_u64().unwrap())
-        );
         assert_eq!(record["fields"]["changed_during_save"], false);
     }
+    Some(())
 }

@@ -11,6 +11,8 @@ fn store(path: &std::path::Path) -> ClientPreferenceStore {
         None,
         || {
             Ok(RegistrySnapshot {
+                version: None,
+                workspace_naming: Default::default(),
                 projects: vec![],
                 workspaces: vec![],
             })
@@ -298,6 +300,8 @@ fn appearance_worker_preserves_nondefault_fonts_syntax_file_overrides_navigation
         session_ids: vec![],
     };
     let rows = RegistrySnapshot {
+        version: None,
+        workspace_naming: Default::default(),
         projects: vec![project.clone()],
         workspaces: vec![workspace.clone()],
     };
@@ -631,6 +635,8 @@ fn shutdown_persists_terminal_topology_before_debounce_without_a_ui_save_receipt
         session_ids: vec![],
     };
     let rows = RegistrySnapshot {
+        version: None,
+        workspace_naming: Default::default(),
         projects: vec![project.clone()],
         workspaces: vec![workspace.clone()],
     };

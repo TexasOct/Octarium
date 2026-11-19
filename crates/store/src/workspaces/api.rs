@@ -1,6 +1,6 @@
 //! API-conformant adapter over the durable backend registry.
 //!
-//! The adapter owns the versioned `BackendStateV1` document and persists each
+//! The adapter owns the versioned `BackendStateV2` document and persists each
 //! registry mutation before it reports success. Client ordering/preferences may
 //! then reference the returned identities without racing an unflushed registry
 //! change.
@@ -8,7 +8,6 @@
 use std::sync::{Arc, Mutex};
 
 use octarium_api::{
-    commands::CommandResult,
     error::{BackendError, ErrorCode},
     identity::ResourceKey,
     snapshots::RegistrySnapshot,
@@ -17,10 +16,14 @@ use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition
 use octarium_sync::PoisonExt;
 
 use crate::persistence::{
-    BackendStateError, BackendStateV1, DraftStore, MigrationError, MigrationOutcome,
+    BackendStateError, BackendStateV2, DraftStore, MigrationError, MigrationOutcome,
     MigrationRequest, SplitStorePaths, UiMetadataStore, migrate, paths_for_metadata_store,
 };
 
+mod provisioning;
+pub use provisioning::{
+    WorkspaceDispatchAdmission, WorkspaceDispatchWinner, WorkspaceNativeAckRecorder,
+};
 mod registry;
 mod removal;
 mod sessions;
@@ -42,7 +45,7 @@ pub struct WorkspaceRegistryAdapter {
 
 struct AdapterState {
     generation: String,
-    state: BackendStateV1,
+    state: BackendStateV2,
 }
 
 enum RegistryMutation<T> {
@@ -203,8 +206,13 @@ impl WorkspaceRegistryAdapter {
     pub fn snapshot(&self) -> RegistrySnapshot {
         let state = self.state.lock_or_recover();
         RegistrySnapshot {
+            version: Some(octarium_api::snapshots::RegistryVersion {
+                generation: state.generation.clone(),
+                revision: state.state.revision,
+            }),
             projects: state.state.projects.values().cloned().collect(),
             workspaces: state.state.workspaces.values().cloned().collect(),
+            workspace_naming: state.state.workspace_naming.clone(),
         }
     }
 
@@ -232,8 +240,13 @@ impl WorkspaceRegistryAdapter {
         Ok(RegistryAccess::Ready((
             state.state.revision,
             RegistrySnapshot {
+                version: Some(octarium_api::snapshots::RegistryVersion {
+                    generation: state.generation.clone(),
+                    revision: state.state.revision,
+                }),
                 projects: state.state.projects.values().cloned().collect(),
                 workspaces: state.state.workspaces.values().cloned().collect(),
+                workspace_naming: state.state.workspace_naming.clone(),
             },
         )))
     }
@@ -296,16 +309,16 @@ impl WorkspaceRegistryAdapter {
     /// Apply a registry change to the candidate document, validate it, persist
     /// it, and only then adopt it in memory. A persistence failure leaves the
     /// in-memory registry unchanged.
-    fn mutate(
+    fn mutate<T>(
         &self,
-        change: impl FnOnce(&mut BackendStateV1) -> Result<CommandResult, BackendStateError>,
-    ) -> Result<CommandResult, BackendError> {
+        change: impl FnOnce(&mut BackendStateV2) -> Result<T, BackendStateError>,
+    ) -> Result<T, BackendError> {
         self.mutate_inner(|state| change(state).map(RegistryMutation::Written))
     }
 
     fn mutate_inner<T>(
         &self,
-        change: impl FnOnce(&mut BackendStateV1) -> Result<RegistryMutation<T>, BackendStateError>,
+        change: impl FnOnce(&mut BackendStateV2) -> Result<RegistryMutation<T>, BackendStateError>,
     ) -> Result<T, BackendError> {
         let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
@@ -317,6 +330,7 @@ impl WorkspaceRegistryAdapter {
         // The client snapshot writer may have admitted dormant membership
         // since this adapter was opened. Start from the current durable owner.
         let mut candidate = self.read_current(generation)?;
+        let original = candidate.clone();
         let outcome = change(&mut candidate).map_err(backend_state_error)?;
         let result = match outcome {
             RegistryMutation::Unchanged(result) => {
@@ -325,6 +339,10 @@ impl WorkspaceRegistryAdapter {
             }
             RegistryMutation::Written(result) => result,
         };
+        if candidate == original {
+            *state = candidate;
+            return Ok(result);
+        }
         // Persist before publishing the in-memory change.
         let path = self.paths.backend_state_path(generation);
         write_document(&path, &candidate).map_err(|error| {
@@ -337,7 +355,7 @@ impl WorkspaceRegistryAdapter {
         Ok(result)
     }
 
-    fn read_current(&self, generation: &str) -> Result<BackendStateV1, BackendError> {
+    fn read_current(&self, generation: &str) -> Result<BackendStateV2, BackendError> {
         let activation = crate::persistence::load_activation(&self.paths)
             .map_err(migration_error)?
             .ok_or_else(|| BackendError::new(ErrorCode::NotFound, "no activation manifest"))?;
@@ -365,30 +383,59 @@ impl WorkspaceRegistryKey {
     }
 }
 
-fn write_document(path: &std::path::Path, state: &BackendStateV1) -> Result<(), MigrationError> {
+#[cfg(test)]
+thread_local! {
+    static REGISTRY_WRITE_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+fn write_document(path: &std::path::Path, state: &BackendStateV2) -> Result<(), MigrationError> {
     // Reuse the migration writer so registry and activation share one durable
     // protocol (synced temp file, atomic rename, directory sync).
-    crate::persistence::write_backend_state_atomic(path, state)
+    #[cfg(test)]
+    let fault = REGISTRY_WRITE_FAULT.with(|value| value.replace(0));
+    #[cfg(test)]
+    if fault == 1 {
+        return Err(MigrationError::Io("injected before registry write".into()));
+    }
+    crate::persistence::write_backend_state_atomic(path, state)?;
+    #[cfg(test)]
+    if fault == 2 {
+        return Err(MigrationError::Io(
+            "injected lost registry write receipt".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn backend_state_error(error: BackendStateError) -> BackendError {
     let code = match error {
+        BackendStateError::ProvisioningCapacity => ErrorCode::Oversized,
         BackendStateError::TooManyWorkspaces | BackendStateError::TooManySessions => {
             ErrorCode::Unsupported
         }
-        BackendStateError::MissingWorkspace => ErrorCode::NotFound,
-        BackendStateError::DuplicateWorkspace
+        BackendStateError::MissingProject | BackendStateError::MissingWorkspace => {
+            ErrorCode::NotFound
+        }
+        BackendStateError::StaleRegistryGeneration => ErrorCode::StaleService,
+        BackendStateError::StaleNamingRevision | BackendStateError::StaleRegistryRevision => {
+            ErrorCode::StaleRevision
+        }
+        BackendStateError::ConflictingProvisioning
+        | BackendStateError::DuplicateWorkspace
         | BackendStateError::RevisionExhausted
         | BackendStateError::DuplicateWorkspaceName
         | BackendStateError::DuplicateSessionOwner
         | BackendStateError::ConflictingSessionBinding
+        | BackendStateError::NameMutationRequiresCas
         | BackendStateError::ProjectHasWorkspaces => ErrorCode::Rejected,
         BackendStateError::SessionReadCursorMismatch => ErrorCode::Conflict,
-        BackendStateError::InvalidSessionBinding
+        BackendStateError::InvalidProvisioning
+        | BackendStateError::InvalidSessionBinding
         | BackendStateError::InvalidSessionReadCursor
         | BackendStateError::InvalidSessionId
         | BackendStateError::InvalidProject
         | BackendStateError::InvalidWorkspace
+        | BackendStateError::InvalidWorkspaceNaming
         | BackendStateError::InvalidGeneration
         | BackendStateError::UnsupportedVersion(_) => ErrorCode::InvalidInput,
         BackendStateError::WorkspaceIdentityMismatch | BackendStateError::WorkspaceRootMismatch => {

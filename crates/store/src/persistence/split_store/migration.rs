@@ -17,7 +17,7 @@ use std::{
 use octarium_api::BackendId;
 
 use crate::persistence::{
-    ActivationV1, BackendStateError, BackendStateV1, ClientBackendState, ClientStateError,
+    ActivationV1, BackendStateError, BackendStateV2, ClientBackendState, ClientStateError,
     ClientStateV4, DraftScope, DraftStore, GenerationDraftStore, MAX_METADATA_BYTES,
     SplitStorePaths, UiMetadataStore, UiStateV3, copy_workspace_drafts, prepare_client_draft_dir,
     valid_generation_name,
@@ -29,7 +29,7 @@ const NEW_DOCUMENT_LIMIT: usize = MAX_METADATA_BYTES;
 #[derive(Clone, Debug)]
 pub struct PublishedGeneration {
     pub generation: String,
-    pub backend_state: BackendStateV1,
+    pub backend_state: BackendStateV2,
     pub client_state: ClientStateV4,
 }
 
@@ -79,9 +79,10 @@ pub fn plan_generation(
     if !valid_generation_name(&generation) {
         return Err(MigrationError::InvalidGeneration);
     }
-    let mut backend_state = BackendStateV1::new(generation.clone(), backend_id.clone());
+    let mut backend_state = BackendStateV2::new(generation.clone(), backend_id.clone());
     backend_state.projects = source.projects.clone();
     backend_state.workspaces = source.workspaces.clone();
+    backend_state.preserve_legacy_workspace_names();
     backend_state.revision = 0;
     backend_state
         .validate()
@@ -201,7 +202,7 @@ pub fn migrate(request: MigrationRequest<'_>) -> Result<MigrationOutcome, Migrat
             .map_err(|error| MigrationError::Draft(error.to_string()))?;
     }
 
-    write_new_document(
+    write_backend_state_atomic(
         &paths.backend_state_path(&request.generation),
         &published.backend_state,
     )?;
@@ -275,8 +276,15 @@ pub fn read_generation(
     activation
         .validate()
         .map_err(|_| MigrationError::InvalidGeneration)?;
-    let backend_state: BackendStateV1 =
-        read_new_document(&paths.backend_state_path(&activation.generation))?;
+    let backend_path = paths.backend_state_path(&activation.generation);
+    let backend_bytes = read_optional_bounded(
+        &backend_path,
+        octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES,
+    )?
+    .ok_or_else(|| {
+        MigrationError::SourceUnreadable(format!("{} is missing", backend_path.display()))
+    })?;
+    let backend_state = crate::persistence::decode_backend_state(&backend_bytes)?;
     let client_state: ClientStateV4 =
         read_new_document(&paths.client_state_path(&activation.generation))?;
     backend_state
@@ -353,25 +361,29 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, MigrationEr
 }
 
 fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, MigrationError> {
+    read_optional_bounded(path, MAX_METADATA_BYTES)
+}
+
+fn read_optional_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, MigrationError> {
     use std::io::Read as _;
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_error(error)),
     };
-    if file.metadata().map_err(io_error)?.len() > MAX_METADATA_BYTES as u64 {
+    if file.metadata().map_err(io_error)?.len() > limit as u64 {
         return Err(MigrationError::SourceUnreadable(format!(
-            "{} exceeds {MAX_METADATA_BYTES} bytes",
+            "{} exceeds {limit} bytes",
             path.display()
         )));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_METADATA_BYTES as u64 + 1)
+    file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(io_error)?;
-    if bytes.len() > MAX_METADATA_BYTES {
+    if bytes.len() > limit {
         return Err(MigrationError::SourceUnreadable(format!(
-            "{} exceeds {MAX_METADATA_BYTES} bytes",
+            "{} exceeds {limit} bytes",
             path.display()
         )));
     }
@@ -449,17 +461,17 @@ fn io_error(error: std::io::Error) -> MigrationError {
 /// same synced temp-file + atomic-rename protocol as activation publication.
 pub fn write_backend_state_atomic(
     path: &Path,
-    state: &BackendStateV1,
+    state: &BackendStateV2,
 ) -> Result<(), MigrationError> {
     state
         .validate()
         .map_err(MigrationError::BackendValidation)?;
     let bytes = serde_json::to_vec_pretty(state)
         .map_err(|error| MigrationError::Encoding(error.to_string()))?;
-    if bytes.len() > NEW_DOCUMENT_LIMIT {
-        return Err(MigrationError::Encoding(format!(
-            "document exceeds {NEW_DOCUMENT_LIMIT} bytes"
-        )));
+    if bytes.len() > octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES {
+        return Err(MigrationError::Encoding(
+            "backend registry exceeds byte budget".to_owned(),
+        ));
     }
     write_atomic(path, &bytes)
 }

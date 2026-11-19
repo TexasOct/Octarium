@@ -9,6 +9,9 @@ use octarium_agent_protocol::{AccountedPollBatch, BoundedPollBatch};
 
 use super::*;
 
+mod retirement;
+use retirement::{FailedStart, MAX_FAILED_STARTS};
+
 impl AgentDirectory {
     pub fn host(&self) -> Box<dyn AgentRuntimeHost> {
         Box::new(DirectoryHost {
@@ -24,6 +27,7 @@ impl AgentDirectory {
             accounted_children: Vec::new(),
             accounted_multiplier: 1,
             accounted_cursor: 0,
+            failed_starts: HashMap::new(),
         })
     }
 }
@@ -41,12 +45,18 @@ struct DirectoryHost {
     accounted_children: Vec<(AgentKey, usize)>,
     accounted_multiplier: usize,
     accounted_cursor: usize,
+    failed_starts: HashMap<SessionId, FailedStart>,
 }
 impl DirectoryHost {
     fn selected(
         &mut self,
         id: &SessionId,
     ) -> Result<&mut Box<dyn AgentRuntimeHost>, AgentCommandError> {
+        if self.failed_starts.contains_key(id) {
+            return Err(AgentCommandError::NotRunning {
+                session_id: id.clone(),
+            });
+        }
         let key = self
             .directory
             .key(id)
@@ -62,6 +72,9 @@ impl DirectoryHost {
     }
 }
 impl AgentRuntimeHost for DirectoryHost {
+    fn has_pending_cleanup(&self) -> bool {
+        !self.failed_starts.is_empty() || self.hosts.values().any(|host| host.has_pending_cleanup())
+    }
     fn set_permission_consumer(
         &mut self,
         consumer: octarium_domain::session::permission::PermissionConsumer,
@@ -87,6 +100,11 @@ impl AgentRuntimeHost for DirectoryHost {
         }
     }
     fn status(&self, id: &SessionId) -> AgentStatus {
+        if let Some(failed) = self.failed_starts.get(id) {
+            return AgentStatus::Stopping {
+                generation: failed.generation,
+            };
+        }
         self.directory
             .key(id)
             .ok()
@@ -97,23 +115,55 @@ impl AgentRuntimeHost for DirectoryHost {
         &mut self,
         mut request: AgentLaunchRequest,
     ) -> Result<AgentStartResult, AgentStartError> {
+        self.reap_failed_starts();
+        if let Some(failed) = self.failed_starts.get(&request.session) {
+            return Err(AgentStartError::Stopping {
+                session_id: request.session.clone(),
+                generation: failed.generation,
+            });
+        }
+        if self.failed_starts.len() >= MAX_FAILED_STARTS {
+            return Err(AgentStartError::InvalidResume {
+                detail: "failed startup custody is full".into(),
+            });
+        }
         let selected = self
             .directory
             .candidate_key(&request.session, None)
             .map_err(|e| AgentStartError::InvalidResume {
                 detail: e.to_string(),
             })?;
+        if request.fresh_membership_epoch.is_some()
+            && (request.resume.is_some()
+                || selected.as_str() != "pi"
+                || self.directory.scope.is_none()
+                || self.hosts.get(&selected).is_some_and(|host| {
+                    !matches!(host.status(&request.session), AgentStatus::NotRunning)
+                }))
+        {
+            return Err(AgentStartError::InvalidResume {
+                detail: "fresh launch cannot resume or join an existing runtime".into(),
+            });
+        }
         let (key, revision) = if let Some((registry, scope)) = &self.directory.scope {
-            let (agent, revision) = registry
-                .bind_session_launch(
+            let binding = if let Some(epoch) = request.fresh_membership_epoch {
+                registry.bind_fresh_session_launch(
+                    &scope.workspace,
+                    &request.session,
+                    selected.as_str(),
+                    epoch,
+                )
+            } else {
+                registry.bind_session_launch(
                     &scope.workspace,
                     request.session.clone(),
                     Some(selected.as_str()),
                     self.directory.legacy.as_str(),
                 )
-                .map_err(|e| AgentStartError::InvalidResume {
-                    detail: e.to_string(),
-                })?;
+            };
+            let (agent, revision) = binding.map_err(|e| AgentStartError::InvalidResume {
+                detail: e.to_string(),
+            })?;
             (AgentKey::new(agent), Some(revision))
         } else {
             (
@@ -148,6 +198,11 @@ impl AgentRuntimeHost for DirectoryHost {
             );
         }
         if let Some(native) = self.directory.native_identity(&request.session) {
+            if request.fresh_membership_epoch.is_some() {
+                return Err(AgentStartError::InvalidResume {
+                    detail: "fresh launch acquired a native binding before start".into(),
+                });
+            }
             self.directory
                 .catalog(&request.session)
                 .and_then(|catalog| catalog.validate_identity(&native))
@@ -170,15 +225,30 @@ impl AgentRuntimeHost for DirectoryHost {
         if let Some(identity) = self.identities.remove(&request.session) {
             host.bind_session_identity(&request.session, identity);
         }
+        let fresh = request.fresh_membership_epoch.is_some();
         let started = host.start(request)?;
-        if let Err(error) =
+        let custody = host
+            .queue_custody()
+            .is_some_and(|port| port.reserve(&id, started.generation));
+        let confirmed = if fresh {
+            self.directory.confirm_fresh_native(
+                &id,
+                &key,
+                started.native.clone(),
+                revision.expect("fresh scoped launch"),
+            )
+        } else {
             self.directory
                 .confirm_native(&id, &key, started.native.clone(), revision)
-        {
-            let _ = host.stop(&id, Duration::from_secs(1));
+        };
+        if let Err(error) = confirmed {
+            self.retire_failed_start(id, key, started.generation, custody);
             return Err(AgentStartError::InvalidResume {
                 detail: error.to_string(),
             });
+        }
+        if custody && let Some(port) = host.queue_custody() {
+            port.release(&id, started.generation);
         }
         Ok(started)
     }
@@ -197,6 +267,15 @@ impl AgentRuntimeHost for DirectoryHost {
         self.selected(id)?.extension_response_typed(id, reply)
     }
     fn stop(&mut self, id: &SessionId, timeout: Duration) -> AgentStopOutcome {
+        if let Some(failed) = self.failed_starts.get(id) {
+            return self.hosts.get_mut(&failed.agent).map_or_else(
+                || AgentStopOutcome::TimedOut {
+                    session_id: id.clone(),
+                    generation: failed.generation,
+                },
+                |host| host.stop(id, timeout),
+            );
+        }
         match self.selected(id) {
             Ok(host) => host.stop(id, timeout),
             Err(_) => AgentStopOutcome::NotRunning {
@@ -216,10 +295,13 @@ impl AgentRuntimeHost for DirectoryHost {
     }
 
     fn poll(&mut self) -> Vec<AgentEnvelope> {
-        self.hosts
+        let events = self
+            .hosts
             .values_mut()
             .flat_map(|host| host.poll())
-            .collect()
+            .collect();
+        self.reap_failed_starts();
+        events
     }
     fn bounded_poll(&mut self) -> Option<&mut dyn BoundedPoll> {
         let mut keys: Vec<AgentKey> = self.hosts.keys().cloned().collect();
@@ -305,6 +387,7 @@ impl BoundedPoll for DirectoryHost {
         // Even splits rotate one child per call; uneven splits start after the
         // children that received the extra record, so small quotas reach all.
         self.bounded_cursor = (start + if extra == 0 { 1 } else { extra }) % count;
+        self.reap_failed_starts();
         BoundedPollBatch { envelopes, drained }
     }
 }
@@ -438,18 +521,29 @@ impl QueueCustody for DirectoryHost {
             .replay(id, generation, original, intent)
     }
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
+        if self.failed_starts.contains_key(id) {
+            // No successful start exposed this generation to an outer owner.
+            // Its cleanup pin is private and cannot be borrowed externally.
+            return false;
+        }
         self.selected(id)
             .ok()
             .and_then(|host| host.queue_custody())
             .is_some_and(|port| port.reserve(id, generation))
     }
     fn drained(&mut self, id: &SessionId, generation: u64) -> bool {
+        if self.failed_starts.contains_key(id) {
+            return false;
+        }
         self.selected(id)
             .ok()
             .and_then(|host| host.queue_custody())
             .is_some_and(|port| port.drained(id, generation))
     }
     fn release(&mut self, id: &SessionId, generation: u64) {
+        if self.failed_starts.contains_key(id) {
+            return;
+        }
         if let Some(port) = self.selected(id).ok().and_then(|host| host.queue_custody()) {
             port.release(id, generation);
         }

@@ -21,6 +21,8 @@ pub use layout::{
     DOCK_STATE_VERSION, DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo,
     SideDockSnapshot,
 };
-pub use registry::{ProjectMetadata, WorkspaceDefinition};
+pub use registry::{
+    ProjectMetadata, WorkspaceDefinition, WorkspaceNameProvenance, WorkspaceNaming,
+};
 pub use restore::{RestorePathError, RestoredPathStatus, WorkspaceRestoreResolver};
 pub use terminal::{TerminalAgentKind, TerminalAgentRestore};

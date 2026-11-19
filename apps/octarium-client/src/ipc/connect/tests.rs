@@ -191,6 +191,8 @@ fn injected_connector_drives_control_workspace_and_replacement_without_unix() {
     let root = directory.path().canonicalize().unwrap();
     let connector = Arc::new(MemoryConnector {
         registry: WireRegistrySnapshot {
+            version: None,
+            workspace_naming: Default::default(),
             projects: vec![],
             workspaces: vec![WireWorkspaceDefinition {
                 id: "memory-workspace".into(),

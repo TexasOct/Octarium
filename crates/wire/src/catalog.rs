@@ -4,7 +4,10 @@
 //! the daemon does not serve is answered with `Unsupported`, never with a
 //! fabricated success.
 
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use octarium_api as api;
 use octarium_api::{
@@ -24,8 +27,8 @@ use crate::{
         WirePreview, WireSaveTarget,
     },
     ids::{
-        WireFileKey, WirePath, WirePreparationToken, WireRequestId, WireServiceId, WireSessionKey,
-        WireTerminalAgentSnapshot, WireWorkspaceFileId, WireWorkspaceKey,
+        WireBackendId, WireFileKey, WirePath, WirePreparationToken, WireRequestId, WireServiceId,
+        WireSessionKey, WireTerminalAgentSnapshot, WireWorkspaceFileId, WireWorkspaceKey,
     },
     lifecycle::{
         WireProjectAgentSettings, WireRetainedOutcome, WireRuntimeLease, WireSettingsSnapshot,
@@ -35,6 +38,7 @@ use crate::{
         WirePromptMode, WireQueueItemAction, WireQueueItemId, WireQueueRecoveryKey,
         WireReleasePreparation, WireSessionSnapshot,
     },
+    workspace_naming::WireWorkspaceNaming,
 };
 
 /// Operation names a client sends. Names stay in one place so both halves of
@@ -542,13 +546,27 @@ impl TryFrom<WireQueryResult> for QueryResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireRegistrySnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<WireRegistryVersion>,
     pub projects: Vec<WireProjectMetadata>,
     pub workspaces: Vec<WireWorkspaceDefinition>,
+    pub workspace_naming: HashMap<String, WireWorkspaceNaming>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireRegistryVersion {
+    pub generation: String,
+    pub revision: u64,
 }
 
 impl From<&RegistrySnapshot> for WireRegistrySnapshot {
     fn from(value: &RegistrySnapshot) -> Self {
         Self {
+            version: value.version.as_ref().map(|version| WireRegistryVersion {
+                generation: version.generation.clone(),
+                revision: version.revision,
+            }),
             projects: value
                 .projects
                 .iter()
@@ -559,6 +577,11 @@ impl From<&RegistrySnapshot> for WireRegistrySnapshot {
                 .iter()
                 .map(WireWorkspaceDefinition::from)
                 .collect(),
+            workspace_naming: value
+                .workspace_naming
+                .iter()
+                .map(|(id, naming)| (id.as_str().to_owned(), WireWorkspaceNaming::from(naming)))
+                .collect(),
         }
     }
 }
@@ -567,17 +590,40 @@ impl WireRegistrySnapshot {
     /// Validate every identity before the registry sees it. A forged id is a
     /// client error, never a daemon panic.
     pub fn to_api(&self) -> Result<RegistrySnapshot, WireBackendError> {
+        let mut workspace_naming = HashMap::new();
+        let mut workspaces = Vec::with_capacity(self.workspaces.len());
+        let mut ids = HashSet::new();
+        for definition in &self.workspaces {
+            let definition = definition.to_api()?;
+            if !ids.insert(definition.id.clone()) {
+                return Err(WireBackendError::invalid("duplicate workspace identity"));
+            }
+            let naming = self
+                .workspace_naming
+                .get(definition.id.as_str())
+                .ok_or_else(|| WireBackendError::invalid("missing workspace naming fence"))?
+                .to_api()?;
+            workspace_naming.insert(definition.id.clone(), naming);
+            workspaces.push(definition);
+        }
+        if self.workspace_naming.len() != workspace_naming.len() {
+            return Err(WireBackendError::invalid("foreign workspace naming fence"));
+        }
         Ok(RegistrySnapshot {
+            version: self
+                .version
+                .as_ref()
+                .map(|version| api::snapshots::RegistryVersion {
+                    generation: version.generation.clone(),
+                    revision: version.revision,
+                }),
             projects: self
                 .projects
                 .iter()
                 .map(WireProjectMetadata::to_api)
                 .collect::<Result<_, _>>()?,
-            workspaces: self
-                .workspaces
-                .iter()
-                .map(WireWorkspaceDefinition::to_api)
-                .collect::<Result<_, _>>()?,
+            workspaces,
+            workspace_naming,
         })
     }
 }
@@ -827,7 +873,9 @@ impl WireSessionSummary {
             name_display: value.name_display.as_deref().map(str::to_owned),
             first_message: value.first_message.as_deref().map(|text| {
                 let mut end = text.len().min(limit);
-                while !text.is_char_boundary(end) { end -= 1; }
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
                 text[..end].to_owned()
             }),
             last_activity: value.last_activity,
@@ -890,6 +938,8 @@ pub enum WireCommand {
     RenameSession {
         session: WireSessionKey,
         name: String,
+        expected_service: WireServiceId,
+        expected_opening_incarnation: u64,
     },
     SetSessionTitle {
         session: WireSessionKey,
@@ -924,6 +974,13 @@ pub enum WireCommand {
     UpdateProject {
         project: WireProjectMetadata,
     },
+    RenameProject {
+        backend: WireBackendId,
+        project: WirePath,
+        expected_generation: String,
+        expected_revision: u64,
+        name: String,
+    },
     SetProjectAgent {
         project: WirePath,
         agent: String,
@@ -936,6 +993,11 @@ pub enum WireCommand {
     },
     UpdateWorkspace {
         definition: WireWorkspaceDefinition,
+    },
+    RenameWorkspace {
+        workspace: WireWorkspaceKey,
+        expected_revision: u64,
+        name: String,
     },
     RemoveWorkspace {
         workspace: WireWorkspaceKey,
@@ -1087,10 +1149,12 @@ impl WireCommand {
             Self::SaveFile { .. } => "save_file",
             Self::RegisterProject { .. } => "register_project",
             Self::UpdateProject { .. } => "update_project",
+            Self::RenameProject { .. } => "rename_project",
             Self::SetProjectAgent { .. } => "set_project_agent",
             Self::RemoveProject { .. } => "remove_project",
             Self::RegisterWorkspace { .. } => "register_workspace",
             Self::UpdateWorkspace { .. } => "update_workspace",
+            Self::RenameWorkspace { .. } => "rename_workspace",
             Self::RemoveWorkspace { .. } => "remove_workspace",
             Self::FlushPersistence => "flush_persistence",
             Self::ClaimQueueRecovery { .. } => "claim_queue_recovery",
@@ -1145,9 +1209,16 @@ impl TryFrom<WireCommand> for api::Command {
             WireCommand::CreateSession { workspace } => api::Command::CreateSession {
                 workspace: workspace.to_api()?,
             },
-            WireCommand::RenameSession { session, name } => api::Command::RenameSession {
+            WireCommand::RenameSession {
+                session,
+                name,
+                expected_service,
+                expected_opening_incarnation,
+            } => api::Command::RenameSession {
                 session: session.to_api()?,
                 name,
+                expected_service: expected_service.to_api()?,
+                expected_opening_incarnation,
             },
             WireCommand::SetSessionTitle { session, name } => api::Command::SetSessionTitle {
                 session: session.to_api()?,
@@ -1197,6 +1268,19 @@ impl TryFrom<WireCommand> for api::Command {
                     project: project.to_api()?,
                 }
             }
+            WireCommand::RenameProject {
+                backend,
+                project,
+                expected_generation,
+                expected_revision,
+                name,
+            } => api::Command::RenameProject {
+                backend: backend.to_api()?,
+                project: project_id(&project)?,
+                expected_generation,
+                expected_revision,
+                name,
+            },
             WireCommand::SetProjectAgent { project, agent } => api::Command::SetProjectAgent {
                 project: project_id(&project)?,
                 agent,
@@ -1209,6 +1293,15 @@ impl TryFrom<WireCommand> for api::Command {
             },
             WireCommand::UpdateWorkspace { definition } => api::Command::UpdateWorkspace {
                 definition: definition.to_api()?,
+            },
+            WireCommand::RenameWorkspace {
+                workspace,
+                expected_revision,
+                name,
+            } => api::Command::RenameWorkspace {
+                workspace: workspace.to_api()?,
+                expected_revision,
+                name,
             },
             WireCommand::RemoveWorkspace { workspace } => api::Command::RemoveWorkspace {
                 workspace: workspace.to_api()?,
@@ -1429,9 +1522,16 @@ impl TryFrom<&api::Command> for WireCommand {
             api::Command::CreateSession { workspace } => Self::CreateSession {
                 workspace: WireWorkspaceKey::from(workspace),
             },
-            api::Command::RenameSession { session, name } => Self::RenameSession {
+            api::Command::RenameSession {
+                session,
+                name,
+                expected_service,
+                expected_opening_incarnation,
+            } => Self::RenameSession {
                 session: WireSessionKey::from(session),
                 name: name.clone(),
+                expected_service: WireServiceId::from(expected_service),
+                expected_opening_incarnation: *expected_opening_incarnation,
             },
             api::Command::SetSessionTitle { session, name } => Self::SetSessionTitle {
                 session: WireSessionKey::from(session),
@@ -1476,6 +1576,21 @@ impl TryFrom<&api::Command> for WireCommand {
             api::Command::UpdateProject { project } => Self::UpdateProject {
                 project: WireProjectMetadata::from(project),
             },
+            api::Command::RenameProject {
+                backend,
+                project,
+                expected_generation,
+                expected_revision,
+                name,
+            } => Self::RenameProject {
+                backend: WireBackendId {
+                    value: backend.as_str().into(),
+                },
+                project: WirePath::new(project.as_str()).expect("project ids are non-empty UTF-8"),
+                expected_generation: expected_generation.clone(),
+                expected_revision: *expected_revision,
+                name: name.clone(),
+            },
             api::Command::SetProjectAgent { project, agent } => Self::SetProjectAgent {
                 project: WirePath::new(project.as_str()).expect("project ids are non-empty UTF-8"),
                 agent: agent.clone(),
@@ -1488,6 +1603,15 @@ impl TryFrom<&api::Command> for WireCommand {
             },
             api::Command::UpdateWorkspace { definition } => Self::UpdateWorkspace {
                 definition: WireWorkspaceDefinition::from(definition),
+            },
+            api::Command::RenameWorkspace {
+                workspace,
+                expected_revision,
+                name,
+            } => Self::RenameWorkspace {
+                workspace: WireWorkspaceKey::from(workspace),
+                expected_revision: *expected_revision,
+                name: name.clone(),
             },
             api::Command::RemoveWorkspace { workspace } => Self::RemoveWorkspace {
                 workspace: WireWorkspaceKey::from(workspace),
@@ -1711,6 +1835,19 @@ pub enum WireCommandResult {
     Applied {
         revision: u64,
     },
+    ProjectRenamed {
+        backend: WireBackendId,
+        project: WirePath,
+        generation: String,
+        revision: u64,
+        name: String,
+    },
+    WorkspaceRenamed {
+        workspace: WireWorkspaceKey,
+        name: String,
+        naming: WireWorkspaceNaming,
+        revision: u64,
+    },
     SessionOpened {
         session: WireSessionKey,
     },
@@ -1790,6 +1927,56 @@ impl WireCommandResult {
             Self::Applied { revision } => api::CommandResult::Applied {
                 revision: *revision,
             },
+            Self::ProjectRenamed {
+                backend,
+                project,
+                generation,
+                revision,
+                name,
+            } => {
+                if generation.is_empty()
+                    || *revision == 0
+                    || name.is_empty()
+                    || name.trim() != name
+                    || name.len() > 256
+                    || name.chars().any(char::is_control)
+                {
+                    return Err(WireBackendError::invalid("invalid project rename receipt"));
+                }
+                api::CommandResult::ProjectRenamed {
+                    backend: backend.to_api()?,
+                    project: project_id(project)?,
+                    generation: generation.clone(),
+                    revision: *revision,
+                    name: name.clone(),
+                }
+            }
+            Self::WorkspaceRenamed {
+                workspace,
+                name,
+                naming,
+                revision,
+            } => {
+                if naming.provenance != crate::workspace_naming::WireWorkspaceNameProvenance::User
+                    || !naming.auto_name_settled
+                    || naming.revision == 0
+                    || naming.revision > *revision
+                    || name.is_empty()
+                    || name.trim() != name
+                    || name.len() > 256
+                    || name.chars().any(char::is_control)
+                {
+                    return Err(WireBackendError::invalid(
+                        "invalid workspace rename receipt",
+                    ));
+                }
+                api::CommandResult::WorkspaceRenamed {
+                    workspace: workspace.to_api()?,
+                    name: name.clone(),
+                    naming: naming.to_api()?,
+                    revision: *revision,
+                }
+            }
             Self::SessionOpened { session } => api::CommandResult::SessionOpened(session.to_api()?),
             Self::SessionCreated { session } => {
                 api::CommandResult::SessionCreated(session.to_api()?)
@@ -1902,6 +2089,32 @@ impl TryFrom<&api::CommandResult> for WireCommandResult {
     fn try_from(value: &api::CommandResult) -> Result<Self, Self::Error> {
         Ok(match value {
             api::CommandResult::Applied { revision } => Self::Applied {
+                revision: *revision,
+            },
+            api::CommandResult::ProjectRenamed {
+                backend,
+                project,
+                generation,
+                revision,
+                name,
+            } => Self::ProjectRenamed {
+                backend: WireBackendId {
+                    value: backend.as_str().into(),
+                },
+                project: WirePath::new(project.as_str()).expect("project ids are non-empty UTF-8"),
+                generation: generation.clone(),
+                revision: *revision,
+                name: name.clone(),
+            },
+            api::CommandResult::WorkspaceRenamed {
+                workspace,
+                name,
+                naming,
+                revision,
+            } => Self::WorkspaceRenamed {
+                workspace: WireWorkspaceKey::from(workspace),
+                name: name.clone(),
+                naming: WireWorkspaceNaming::from(naming),
                 revision: *revision,
             },
             api::CommandResult::SessionOpened(session) => Self::SessionOpened {
@@ -2331,10 +2544,12 @@ pub const COMMAND_CATALOG: &[&str] = &[
     "save_file",
     "register_project",
     "update_project",
+    "rename_project",
     "set_project_agent",
     "remove_project",
     "register_workspace",
     "update_workspace",
+    "rename_workspace",
     "remove_workspace",
     "prepare_workspace_release",
     "prepare_workspace_release_by",
@@ -2735,6 +2950,8 @@ mod tests {
             WireCommand::RenameSession {
                 session: session.clone(),
                 name: "Renamed session".into(),
+                expected_service: wire_service(),
+                expected_opening_incarnation: 7,
             },
             WireCommand::SetSessionTitle {
                 session: session.clone(),
@@ -2777,6 +2994,15 @@ mod tests {
                     description: Some("Fixture project".into()),
                 },
             },
+            WireCommand::RenameProject {
+                backend: WireBackendId {
+                    value: workspace.backend.clone(),
+                },
+                project: WirePath::new("/tmp/project").expect("literal project path"),
+                expected_generation: "fixture-generation".into(),
+                expected_revision: 3,
+                name: "Renamed project".into(),
+            },
             WireCommand::SetProjectAgent {
                 project: WirePath::new("/tmp/project").expect("literal project path"),
                 agent: "fixture-agent".into(),
@@ -2789,6 +3015,11 @@ mod tests {
             },
             WireCommand::UpdateWorkspace {
                 definition: wire_definition(),
+            },
+            WireCommand::RenameWorkspace {
+                workspace: workspace.clone(),
+                expected_revision: 3,
+                name: "Renamed".into(),
             },
             WireCommand::RemoveWorkspace {
                 workspace: workspace.clone(),
@@ -3118,6 +3349,16 @@ mod tests {
         };
         vec![
             WireCommandResult::Applied { revision: 9 },
+            WireCommandResult::WorkspaceRenamed {
+                workspace: wire_workspace(),
+                name: "Renamed".into(),
+                revision: 9,
+                naming: WireWorkspaceNaming {
+                    provenance: crate::workspace_naming::WireWorkspaceNameProvenance::User,
+                    revision: 4,
+                    auto_name_settled: true,
+                },
+            },
             WireCommandResult::SessionOpened {
                 session: session.clone(),
             },
@@ -3263,7 +3504,7 @@ mod tests {
     #[test]
     fn every_command_result_has_a_deep_nonempty_fixture_and_roundtrips() {
         let results = deep_wire_results();
-        assert_eq!(results.len(), 20);
+        assert_eq!(results.len(), 21);
         for result in results {
             let json = serde_json::to_value(&result).expect("serializing a result fixture");
             assert!(
@@ -3275,6 +3516,168 @@ mod tests {
             assert_eq!(decoded, result);
             result.to_api().expect("deep result fixture must convert");
         }
+    }
+
+    #[test]
+    fn registry_naming_fences_are_required_exact_and_not_inferred_from_titles() {
+        let naming = WireWorkspaceNaming {
+            provenance: crate::workspace_naming::WireWorkspaceNameProvenance::LegacyPreserved,
+            revision: 0,
+            auto_name_settled: true,
+        };
+        let snapshot = WireRegistrySnapshot {
+            version: None,
+            projects: vec![],
+            workspaces: vec![wire_definition()],
+            workspace_naming: HashMap::from([("workspace".into(), naming)]),
+        };
+        let api = snapshot.to_api().unwrap();
+        assert_eq!(WireRegistrySnapshot::from(&api), snapshot);
+        let mut missing_field = serde_json::to_value(&snapshot).unwrap();
+        missing_field
+            .as_object_mut()
+            .unwrap()
+            .remove("workspace_naming");
+        assert!(serde_json::from_value::<WireRegistrySnapshot>(missing_field).is_err());
+
+        let mut missing = snapshot.clone();
+        missing.workspace_naming.clear();
+        assert_eq!(
+            missing.to_api().unwrap_err().detail,
+            "missing workspace naming fence"
+        );
+        let mut foreign = snapshot.clone();
+        foreign.workspace_naming.insert(
+            "foreign".into(),
+            snapshot.workspace_naming["workspace"].clone(),
+        );
+        assert_eq!(
+            foreign.to_api().unwrap_err().detail,
+            "foreign workspace naming fence"
+        );
+        let mut duplicate = snapshot.clone();
+        duplicate.workspaces.push(wire_definition());
+        assert_eq!(
+            duplicate.to_api().unwrap_err().detail,
+            "duplicate workspace identity"
+        );
+        let mut inconsistent = snapshot;
+        inconsistent
+            .workspace_naming
+            .get_mut("workspace")
+            .unwrap()
+            .auto_name_settled = false;
+        assert_eq!(
+            inconsistent.to_api().unwrap_err().detail,
+            "inconsistent workspace naming settlement"
+        );
+    }
+
+    #[test]
+    fn workspace_rename_roundtrips_its_exact_target_and_independent_revisions() {
+        let command = WireCommand::RenameWorkspace {
+            workspace: wire_workspace(),
+            expected_revision: 4,
+            name: "Renamed".into(),
+        };
+        let api = api::Command::try_from(command.clone()).unwrap();
+        assert_eq!(WireCommand::try_from(&api).unwrap(), command);
+        let result = WireCommandResult::WorkspaceRenamed {
+            workspace: wire_workspace(),
+            name: "Renamed".into(),
+            revision: 20,
+            naming: WireWorkspaceNaming {
+                provenance: crate::workspace_naming::WireWorkspaceNameProvenance::User,
+                revision: 5,
+                auto_name_settled: true,
+            },
+        };
+        let api = result.to_api().unwrap();
+        assert_eq!(WireCommandResult::try_from(&api).unwrap(), result);
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(
+            serde_json::from_value::<WireCommandResult>(json).unwrap(),
+            result
+        );
+    }
+
+    #[test]
+    fn workspace_rename_receipts_reject_uncommitted_or_inconsistent_names() {
+        let valid = WireWorkspaceNaming {
+            provenance: crate::workspace_naming::WireWorkspaceNameProvenance::User,
+            revision: 5,
+            auto_name_settled: true,
+        };
+        let receipt =
+            |name: String, naming: WireWorkspaceNaming| WireCommandResult::WorkspaceRenamed {
+                workspace: wire_workspace(),
+                name,
+                naming,
+                revision: 20,
+            };
+        for name in [
+            String::new(),
+            " untrimmed".into(),
+            "line\nbreak".into(),
+            "界".repeat(86),
+        ] {
+            assert!(receipt(name, valid.clone()).to_api().is_err());
+        }
+        for naming in [
+            WireWorkspaceNaming {
+                revision: 0,
+                ..valid.clone()
+            },
+            WireWorkspaceNaming {
+                revision: 21,
+                ..valid.clone()
+            },
+            WireWorkspaceNaming {
+                auto_name_settled: false,
+                ..valid.clone()
+            },
+            WireWorkspaceNaming {
+                provenance: crate::workspace_naming::WireWorkspaceNameProvenance::Placeholder,
+                auto_name_settled: false,
+                ..valid.clone()
+            },
+            WireWorkspaceNaming {
+                provenance: crate::workspace_naming::WireWorkspaceNameProvenance::FirstUserText,
+                ..valid.clone()
+            },
+            WireWorkspaceNaming {
+                provenance: crate::workspace_naming::WireWorkspaceNameProvenance::LegacyPreserved,
+                ..valid
+            },
+        ] {
+            assert!(receipt("Renamed".into(), naming).to_api().is_err());
+        }
+    }
+
+    #[test]
+    fn session_rename_requires_and_preserves_both_capture_fields() {
+        let command = WireCommand::RenameSession {
+            session: wire_session(),
+            name: "captured rename".into(),
+            expected_service: wire_service(),
+            expected_opening_incarnation: 91,
+        };
+        let value = serde_json::to_value(&command).unwrap();
+        for field in ["expected_service", "expected_opening_incarnation"] {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<WireCommand>(missing).is_err(),
+                "accepted missing {field}"
+            );
+        }
+        let api = api::Command::try_from(command).unwrap();
+        let round_trip = WireCommand::try_from(&api).unwrap();
+        assert_eq!(serde_json::to_value(round_trip).unwrap(), value);
+        let mut malformed = value;
+        malformed["expected_service"]["backend"]["value"] = serde_json::json!("");
+        let malformed: WireCommand = serde_json::from_value(malformed).unwrap();
+        assert!(api::Command::try_from(malformed).is_err());
     }
 
     #[test]

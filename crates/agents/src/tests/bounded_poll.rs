@@ -232,7 +232,7 @@ impl BoundedPoll for ScriptedHost {
         let envelopes = self.drain_records(max_records);
         BoundedPollBatch {
             envelopes,
-            drained: explicit.unwrap_or_else(|| self.records.is_empty()),
+            drained: explicit.unwrap_or(self.records.is_empty()),
         }
     }
 }
@@ -290,7 +290,7 @@ impl AccountedPoll for ScriptedHost {
             envelopes,
             examined_records,
             examined_source_bytes: reply.examined_source_bytes.unwrap_or(examined_source_bytes),
-            drained: reply.drained.unwrap_or_else(|| self.records.is_empty()),
+            drained: reply.drained.unwrap_or(self.records.is_empty()),
             contract_violation: reply.contract_violation,
             refused_head_source_bytes,
         }

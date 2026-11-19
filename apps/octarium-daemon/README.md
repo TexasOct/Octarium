@@ -17,6 +17,7 @@ state; a disconnected observer does not stop accepted execution.
 | [src/backend/state.rs](src/backend/state.rs) | Authenticated permission grants, per-grant withdrawal custody and connection cleanup |
 | [src/backend/state/recovery.rs](src/backend/state/recovery.rs) | Connection/workspace recovery grants, exact claim/ACK custody and release/EOF revocation |
 | [src/backend/state/removal.rs](src/backend/state/removal.rs) | Captured registry authority, release proof, resource drain and fenced removal |
+| [src/backend/state/provisioning/execution.rs](src/backend/state/provisioning/execution.rs) | Retained original execution, internal workspace interest and durable historical native ACK on the existing executor |
 | [src/backend/git.rs](src/backend/git.rs) | Daemon-owned Git controllers, origin-scoped jobs and cancellation |
 | [src/backend/pty.rs](src/backend/pty.rs), [foreground](src/backend/pty/foreground.rs) | Physical PTYs, bounded output replay, process cleanup, managed native adapters and ordinary-shell foreground agent identity |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Authentication, framing, request ledger, subscriptions and typed operation dispatch |
@@ -49,6 +50,10 @@ production composition entrypoints.
   pass queued query replies. The writer gives the regular FIFO a turn after
   bounded bursts of Pong and receipt frames. Subscription bootstrap and
   event frames stay on that FIFO in publication order.
+- Preselection `RenameWorkspace` checks the full target backend before resolving
+  the local ID, then uses durable name-only CAS. It returns the exact committed
+  name/naming/global-revision receipt without acquiring a workspace or creating
+  a runtime. Stale revisions and foreign backends cannot mutate the registry.
 - The bounded request ledger attaches duplicate pending requests and replays
   retained outcomes. It never re-executes a mutation with an unknown outcome.
   API observer IDs are translated between each remote client and the backend
@@ -114,6 +119,47 @@ production composition entrypoints.
   and workspace-scoped; EOF, scope release, idle expiry and shutdown revoke them.
   Image read allocation is reserved before IO and chunks retain a verified immutable
   snapshot. Saves preserve explicit conflict and recreate decisions.
+- [Exclusive file creation](src/backend/files/create.rs) has a separate
+  [typed route](src/backend/files/create/wire.rs), advertised on Unix as
+  `files.create_file.v1`. A captured directory grant belongs to the exact origin,
+  workspace generation and daemon service, expires/revokes with its scope, and is
+  consumed once. Immutable evidence is checked before consumption. The workspace
+  mutation fence spans effect and durable journal receipt and invalidates earlier
+  release proofs. The private backend-wide journal is shared-token authority, not
+  per-GUI privacy isolation. Inspect requires no current acquisition or root and
+  only observes/recovers the original; it never executes it. Empty regular-file
+  creation is exclusive and handle-relative; Directory is durably Unsupported
+  until publication can preserve the exact created identity. Client UI mounting
+  and native acceptance remain separate from these daemon contracts.
+- [Durable workspace provisioning](src/backend/provisioning.rs) serves typed
+  Reserve/Inspect with `workspace.provisioning.reserve.v1`. Shared-token callers
+  use one daemon-owned backend-local correlation, independent of origin, window,
+  socket and token rotation. Exact duplicates are historical reads before policy
+  or project checks; changed originals conflict. New reservations require the
+  full current service, registered project, cached no-spawn preflight and workspace
+  mutation fence. Same-backend Inspect may use a new epoch and never allocates,
+  acquires or executes. Reserved records prove membership, not process startup,
+  input delivery, draft handoff or Send. Unopened destinations still require the
+  existing acquire/committed-release flow before captured registry removal; this
+  operation does not bypass removal proofs.
+- Separate `workspace.provisioning.execute.v1` requires
+  `workspace.provisioning.execute_pi_text.v1`. It checks the exact durable original,
+  arms before any startup, and forwards its private winner through the retained
+  acquisition to the service-owned fresh Pathless continuation. The daemon keeps
+  at most 64 process originals without eviction and at most two running Execute
+  calls on its existing four request workers, leaving control workers available.
+  Duplicate Execute and Inspect only observe; a historical marker never restarts
+  or resends. Internal workspace interest uses no fabricated connection origin,
+  invalidates release proof and fences retirement/removal. Unknown retains that
+  interest for the daemon lifetime. Exact native Prompt ACK is durably recorded
+  before success; write uncertainty stays Unknown. Execute/Inspect prefer durable
+  evidence over process state and marker fallback, including after restart. An
+  armed live worker remains Pending; a historical marker without ACK remains
+  Unknown before fresh capacity, shutdown, hold or startup checks, and overrides
+  a cached pre-arm refusal. Observing history consumes no new execution slot. The
+  existing `AcceptedInProcess` tag retains the original service epoch, generation,
+  opening, request and dispatch revision, not a current lease, task completion,
+  draft settlement or replay permission. No first-Send UI is connected.
 - `SIGTERM`/`SIGINT` stop admission and drain owned work. Preparation cancellation
   kills and reaps a terminal agent's version probe before daemon exit. Terminal
   hook helpers enter before normal daemon/store initialization. This signal
@@ -211,7 +257,8 @@ cargo ckt -p octarium-daemon    # when changing tests
 cargo nextest run -p octarium-daemon --bin octarium-daemon
 ```
 
-Follow [file service units](src/backend/files/tests.rs) and this package's other
+Follow [preselection naming tests](src/backend/state/tests.rs),
+[file service units](src/backend/files/tests.rs) and this package's other
 owner-local tests for internal behavior. `OCTARIUM_DAEMON_FIXTURE_AGENT=1` selects
 deterministic fixture behavior, never a live provider.
 

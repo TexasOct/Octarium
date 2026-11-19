@@ -164,7 +164,7 @@ impl ClientStateV4 {
     /// Validate the envelope and active workspace against the backend registry.
     pub fn validate(
         &self,
-        backend: &super::backend_state::BackendStateV1,
+        backend: &super::backend_state::BackendStateV2,
     ) -> Result<(), ClientStateError> {
         self.validate_local()?;
         if let Some(active) = &self.active_workspace
@@ -180,7 +180,7 @@ impl ClientStateV4 {
     /// snapshots must match a registered workspace root.
     pub fn validate_against_registry(
         &self,
-        backend: &super::backend_state::BackendStateV1,
+        backend: &super::backend_state::BackendStateV2,
     ) -> Result<(), ClientStateError> {
         self.validate(backend)?;
         let Some(entry) = self

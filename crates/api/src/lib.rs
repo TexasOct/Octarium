@@ -7,13 +7,13 @@ pub mod events;
 pub mod files;
 pub mod git;
 pub mod identity;
-mod permission;
+pub mod permission;
 pub mod queries;
 pub mod requests;
-mod session;
+pub mod session;
 pub mod snapshots;
 pub mod terminal_agents;
-
+pub mod workspace;
 pub use backend::{Backend, BackendHandle};
 pub use capabilities::{Capabilities, LocalLifetimePolicy};
 pub use commands::{

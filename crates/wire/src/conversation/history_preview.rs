@@ -23,14 +23,10 @@ pub struct WireSessionHistoryPreviewSource {
     pub format_version: u32,
 }
 
-impl TryFrom<&api::SessionHistoryPreviewSource>
-    for WireSessionHistoryPreviewSource
-{
+impl TryFrom<&api::SessionHistoryPreviewSource> for WireSessionHistoryPreviewSource {
     type Error = WireBackendError;
 
-    fn try_from(
-        value: &api::SessionHistoryPreviewSource,
-    ) -> Result<Self, Self::Error> {
+    fn try_from(value: &api::SessionHistoryPreviewSource) -> Result<Self, Self::Error> {
         Ok(Self {
             path: WirePath::from_path(&value.path)?,
             fingerprint: (&value.fingerprint).into(),
@@ -40,9 +36,7 @@ impl TryFrom<&api::SessionHistoryPreviewSource>
     }
 }
 
-impl TryFrom<WireSessionHistoryPreviewSource>
-    for api::SessionHistoryPreviewSource
-{
+impl TryFrom<WireSessionHistoryPreviewSource> for api::SessionHistoryPreviewSource {
     type Error = WireBackendError;
 
     fn try_from(value: WireSessionHistoryPreviewSource) -> Result<Self, Self::Error> {

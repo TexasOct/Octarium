@@ -51,6 +51,17 @@ pub trait SessionAgentDirectory: Send + Sync {
         id: &SessionId,
         requested: Option<&str>,
     ) -> Result<Arc<dyn AgentCatalog>, BackendError>;
+    /// Static registration lookup for an already preselected fresh owner. No
+    /// session/project lookup, binding or discovery is permitted here.
+    fn preselected_registration(
+        &self,
+        _agent: &str,
+    ) -> Result<octarium_agent_protocol::AgentRegistration, BackendError> {
+        Err(BackendError::new(
+            octarium_api::ErrorCode::Unsupported,
+            "preselected registration unavailable",
+        ))
+    }
     /// Permanently binds `id` to the candidate agent.
     fn bind_selected(
         &self,
@@ -137,6 +148,13 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         requested: Option<&str>,
     ) -> Result<Arc<dyn AgentCatalog>, BackendError> {
         octarium_agents::AgentDirectory::candidate_catalog(self, id, requested)
+    }
+
+    fn preselected_registration(
+        &self,
+        agent: &str,
+    ) -> Result<octarium_agent_protocol::AgentRegistration, BackendError> {
+        self.registration(agent)
     }
 
     fn bind_selected(

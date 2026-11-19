@@ -4,8 +4,9 @@
 
 Agent directory: which agents exist, which agent owns a durable session, and
 which project/session settings a read may use. Desktop registers the
-implementations through `octarium-agent-protocol`, so nothing here launches a
-runtime, owns a PTY, writes a log record or knows about GPUI.
+implementations through `octarium-agent-protocol`. Directory reads and preflight
+do not launch runtimes; the runtime host adapter lazily constructs and starts the
+captured child implementation. This crate owns no PTY or GUI.
 
 | Entry | Purpose |
 | --- | --- |
@@ -14,8 +15,10 @@ runtime, owns a PTY, writes a log record or knows about GPUI.
 | [src/directory.rs](src/directory.rs) | `AgentDirectory` construction, workspace scoping, registration lookup, session routing, project preference and storage overrides |
 | [src/directory/binding.rs](src/directory/binding.rs) | Candidate selection and durable session ownership |
 | [src/directory/native.rs](src/directory/native.rs) | Confirmed native identity lookup and adoption |
+| [src/directory/provisioning.rs](src/directory/provisioning.rs) | Bounded explicit-discovery evidence and no-spawn reservation preflight |
 | [src/directory/catalog.rs](src/directory/catalog.rs) | Captured-owner history paging, saved-session discovery/admission and source opening |
 | [src/directory/host.rs](src/directory/host.rs) | Runtime host multiplexer, command dispatch, queue custody and subagent observation |
+| [src/directory/host/retirement.rs](src/directory/host/retirement.rs) | Exact failed-start child/generation custody and nonblocking reaping |
 | [src/settings.rs](src/settings.rs) | Settings snapshot projection of a model catalog |
 | [src/test_support.rs](src/test_support.rs) | Deterministic registry fakes, fixture and trace, compiled for tests or behind `test-support` |
 | [src/tests.rs](src/tests.rs) | Directory-level admission, binding and dispatch contracts |
@@ -44,7 +47,8 @@ split by change domain: `directory` owns registration and routing, `binding` and
 `native` own the two ownership transitions, and `catalog` and `host` own the
 adapters; the public root exports stay stable. Bindings are durable and go
 through the workspace registry adapter passed in by the caller; this crate never opens a
-workspace, never persists state itself and never constructs a runtime.
+workspace and never owns a persistence file. Lookup/preflight does not construct a
+runtime; `DirectoryHost` constructs children only for actual runtime admission.
 `bind_new_with_project_agent` validates the registered candidate, then delegates
 the fresh session plus project-default transaction to the scoped registry. It
 never substitutes separate preference and binding writes; an absent transaction
@@ -80,9 +84,32 @@ a violation it stops, preserves the envelopes already returned in order and
 marks the batch undrained with `contract_violation`. Capability on an empty
 directory says nothing about hosts created by a later start.
 
-The fakes live behind `test-support` because the owner test that composes them
-through `LocalBackendOwner` sits one layer up in `octarium-backend`; that
-dependency disappears once the owner moves to its own crate.
+Explicit project settings/catalog reads also populate reservation evidence shared
+across scoped directories: at most 64 project/agent keys and 512 models per
+catalog. A refresh invalidates old evidence before reading; an older in-flight
+success cannot revive a newer failed refresh. Preflight reads only cached facts
+and the registered product’s default-denied input policy; it performs no catalog
+read, discovery or runtime construction. Static availability Unknown alone is
+insufficient; successful explicit discovery is also required, and explicit
+Unavailable is always refused. Model identity includes provider and ID; requested
+thinking must be known and supported. Image inputs remain Unsupported without
+verified model-specific evidence. Text-file framing shares the exact delivery
+formatter; Codex checks the raw framed 64 KiB ceiling, while Pi has no invented
+text ceiling. These checks grant no executor or Send authority.
+
+Fresh launch admission revalidates the existing member, immutable agent and exact
+nonzero epoch without creating membership. It refuses resume, an existing runtime
+or native binding; final confirmation rejects even an identical competing binding.
+A process may have started speculatively before that final CAS. If confirmation
+fails, the directory retains its captured agent/generation and private custody
+before one bounded stop. Commands and reuse refuse; polling reaps only after
+`NotRunning` and the exact custody drain proof. No custody proof means continued
+retention, not inferred cleanup. Polling never retries a blocking stop, and outer
+queue-custody users cannot release this private pin. `has_pending_cleanup` includes
+these originals and child cleanup independently of output exhaustion.
+
+The fakes live behind `test-support` so owner-level tests in `octarium-host` can
+compose the same directory boundary without concrete runtime processes.
 
 ## Tests
 
@@ -92,6 +119,7 @@ dependency disappears once the owner moves to its own crate.
 | [src/tests/bounded_poll.rs](src/tests/bounded_poll.rs) | 20 | Bounded and accounted capability, source quota rotation, complete fanout, child violations, explicit exhaustion |
 | [src/tests/discovery_scope.rs](src/tests/discovery_scope.rs) | 3 | Foreign-owned sessions, empty foreign catalogs, coincident local keys |
 | [src/tests/legacy_opening.rs](src/tests/legacy_opening.rs) | 2 | Legacy opening after admission, FIFO refusal |
+| [src/tests/fresh_start.rs](src/tests/fresh_start.rs), [cleanup](src/tests/fresh_start/cleanup.rs) | — | Strict fresh confirmation, no source substitution, private failed-start custody and delayed physical cleanup |
 
 ## Checks
 

@@ -17,6 +17,15 @@ pub enum SettingsDiscovery {
     Session,
 }
 
+/// Conservative pre-runtime text policy, owned by the registered product.
+/// Images need separate model-specific evidence and are not authorized here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkspaceReservationInputPolicy {
+    /// Exact UTF-8 bytes AFTER shared text-file framing; None means no explicit
+    /// adapter text ceiling, not an unbounded transport request.
+    pub max_text_bytes: Option<usize>,
+}
+
 /// Read-only descriptor of one agent implementation.
 pub trait AgentProfile: Send + Sync {
     fn identity(&self) -> AgentIdentity;
@@ -33,6 +42,12 @@ pub trait AgentProfile: Send + Sync {
     /// discovery on a foreground identity read. Unprobed remains Unknown.
     fn availability(&self) -> AgentAvailability {
         AgentAvailability::Unknown
+    }
+
+    /// Pure product-owned first-Send reservation policy. No probe, catalog read
+    /// or process launch is permitted. Missing evidence refuses reservation.
+    fn workspace_reservation_input_policy(&self) -> Option<WorkspaceReservationInputPolicy> {
+        None
     }
 
     /// Allocate and validate an active child request without performing I/O.

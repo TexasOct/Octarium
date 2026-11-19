@@ -5,9 +5,11 @@ fn coordinator_coalesces_and_writes_only_on_its_worker() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("metadata.json");
     let mut coordinator = PersistenceCoordinator::with_debounce(
-        UiMetadataStore::new(&path),
+        UiMetadataStore::new(&path).with_save_delay(Duration::from_millis(150)),
         Duration::from_millis(40),
     );
+    // Queue all revisions before the real worker can debounce or write them.
+    let resume = coordinator.pause_worker();
     let mut state = state_for(directory.path());
     coordinator.schedule(state.clone()).unwrap();
     state.theme_preset = ThemePreset::Blue;
@@ -19,13 +21,14 @@ fn coordinator_coalesces_and_writes_only_on_its_worker() {
         !path.exists(),
         "schedule must not write on the caller thread"
     );
-    thread::sleep(Duration::from_millis(100));
+    assert!(coordinator.try_recv().is_none());
+    resume.send(()).unwrap();
     assert_eq!(
-        coordinator.try_recv(),
-        Some(PersistenceEvent::Persisted {
+        coordinator.wait_for_event(Duration::from_secs(5)).unwrap(),
+        PersistenceEvent::Persisted {
             revision: latest,
             path: path.clone(),
-        })
+        }
     );
     assert!(coordinator.try_recv().is_none());
     assert_eq!(UiMetadataStore::new(path).load().unwrap(), state);
@@ -43,10 +46,9 @@ fn failed_write_is_retained_for_a_later_retry() {
     );
     let state = state_for(directory.path());
     let first = coordinator.schedule(state.clone()).unwrap();
-    thread::sleep(Duration::from_millis(60));
     assert!(matches!(
-        coordinator.try_recv(),
-        Some(PersistenceEvent::Failed { revision, .. }) if revision == first
+        coordinator.wait_for_event(Duration::from_secs(5)).unwrap(),
+        PersistenceEvent::Failed { revision, .. } if revision == first
     ));
 
     fs::remove_file(&blocked).unwrap();

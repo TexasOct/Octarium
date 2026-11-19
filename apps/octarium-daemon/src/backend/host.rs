@@ -59,6 +59,17 @@ impl Host {
                 .features
                 .push(octarium_wire::session::FEATURE_STREAM_DELTA.to_owned());
         }
+        capabilities.features.push(
+            octarium_wire::workspace_provisioning::FEATURE_WORKSPACE_PROVISIONING_RESERVE
+                .to_owned(),
+        );
+        capabilities
+            .features
+            .push(octarium_wire::workspace_provisioning::FEATURE_WORKSPACE_EXECUTION.to_owned());
+        #[cfg(unix)]
+        capabilities
+            .features
+            .push(octarium_wire::file_create::FEATURE_FILE_CREATE.to_owned());
         let served = capabilities.api_capabilities();
         let info = BackendInfo {
             backend_id: owner.backend_id().as_str().to_owned(),

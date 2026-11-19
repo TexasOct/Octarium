@@ -1,5 +1,4 @@
 //! Client-local persistence domains and the split-store lifecycle.
-
 mod draft_io;
 mod drafts;
 mod file_operations;
@@ -43,14 +42,12 @@ pub use split_store::{
     },
 };
 pub use state::{
-    BACKEND_STATE_VERSION, BackendStateError, BackendStateV1, CLIENT_STATE_VERSION,
-    ClientBackendState, ClientStateError, ClientStateV4, SessionBinding, valid_workspace_reference,
+    AcceptedWorkspaceUserText, BACKEND_STATE_VERSION, BackendStateError, BackendStateV2,
+    BackendStateV3, BackendStateV4, BackendStateV5, CLIENT_STATE_VERSION, ClientBackendState,
+    ClientStateError, ClientStateV4, SessionBinding, WorkspaceAutoNameOutcome,
+    WorkspaceUserTextCandidate, decode_backend_state, valid_workspace_reference,
+    workspace_user_text_candidate,
 };
-
-// Registry commands and client snapshot membership share the activated pair.
-// Serialize their read/validate/write sections so neither can overwrite a
-// session admitted by the other writer in this process.
 pub(crate) static SPLIT_STORE_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[cfg(test)]
 mod tests;

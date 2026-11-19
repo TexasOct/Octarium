@@ -54,6 +54,8 @@ fn exercise_failure(close_link: bool, oversized: bool) {
                         service: bootstrap().service,
                         revision: 1,
                         registry: WireRegistrySnapshot {
+                            version: None,
+                            workspace_naming: Default::default(),
                             projects: vec![],
                             workspaces: vec![],
                         },

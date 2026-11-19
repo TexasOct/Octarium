@@ -8,9 +8,7 @@ fn ended_message_obligation_requires_matching_open_generation_and_live_body() {
     resource.attach_runtime(1).unwrap();
     assert!(!resource.ended_message_history_obligation(1));
 
-    resource.route_runtime_event(
-        (pi_event("history-obligation", 1, message_end("done"))).into(),
-    );
+    resource.route_runtime_event((pi_event("history-obligation", 1, message_end("done"))).into());
     assert!(resource.ended_message_history_obligation(1));
     assert!(!resource.ended_message_history_obligation(2));
 }
@@ -21,9 +19,7 @@ fn ended_message_obligation_stops_at_prepared_switch_close_or_crash() {
     prepared.attach_runtime(1).unwrap();
     prepared.route_runtime_event((pi_event("history-prepared", 1, PiEvent::AgentStart)).into());
     prepared.prepare_workspace_switch(7).unwrap();
-    prepared.route_runtime_event(
-        (pi_event("history-prepared", 1, message_end("done"))).into(),
-    );
+    prepared.route_runtime_event((pi_event("history-prepared", 1, message_end("done"))).into());
     assert!(!prepared.ended_message_history_obligation(1));
 
     let mut closing = resource("history-closing");

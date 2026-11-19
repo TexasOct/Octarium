@@ -19,12 +19,15 @@ use crate::{
     },
 };
 
+mod naming;
+pub(in crate::backend) use naming::{NativePromptNaming, PromptNamingCandidate};
 mod runtime_intent;
 pub(in crate::backend) use runtime_intent::PendingRuntimeIntent;
 
 pub(in crate::backend) struct PendingPrompt {
     key: SessionKey,
     version: u64,
+    naming: Option<PromptNamingCandidate>,
     opening: Option<(u64, u64)>,
     reads_required: bool,
     source: Option<u64>,
@@ -223,6 +226,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ErrorCode::NotOpen,
                     "session is not open",
                 ))
+            } else if self.reserved_start_pending(&key.session) {
+                Err(session_error(
+                    &key,
+                    ErrorCode::Busy,
+                    "reserved original owns startup",
+                ))
             } else if self.prompt_prepared(&key) {
                 Err(session_error(
                     &key,
@@ -277,6 +286,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.finish_prompt_observer(completion, Err(error));
             return;
         }
+        let mut naming = match self.capture_prompt_naming(&key, &text) {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                completion.mark_no_effect();
+                self.finish_prompt_observer(completion, Err(error));
+                return;
+            }
+        };
         self.lock_draft_agent(&key);
         // The display label belongs to this exact unsent slot; a superseded
         // predecessor withdraws its own label before the replacement is noted.
@@ -329,6 +346,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 PendingPrompt {
                     key: key.clone(),
                     version,
+                    naming: naming.take(),
                     mode,
                     observers: vec![],
                     ..old
@@ -355,6 +373,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .or_insert_with(|| PendingPrompt {
                 key: key.clone(),
                 version,
+                naming: naming.take(),
                 opening,
                 reads_required,
                 source: None,
@@ -495,12 +514,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             );
                             continue;
                         }
-                        self.state
+                        let slot = self
+                            .state
                             .sessions
                             .prompts
                             .get_mut(&id)
-                            .expect("pending prompt")
-                            .retirement = None;
+                            .expect("pending prompt");
+                        if let Some(naming) = &mut slot.naming {
+                            naming.complete_automatic_retirement(generation);
+                        }
+                        slot.retirement = None;
                     }
                 }
             }
@@ -567,10 +590,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     pub(in crate::backend) fn collect_prompt_delivery(&mut self) {
+        self.clean_prompt_naming();
         let ids: Vec<_> = self.state.sessions.prompts.keys().cloned().collect();
         for id in ids {
             let slot = &self.state.sessions.prompts[&id];
-            if let Some((version, lease)) = self.state.services.runtime.delivered_prompt(&id)
+            if let Some((version, lease, native_receipt)) =
+                self.state.services.runtime.delivered_prompt_receipt(&id)
                 && version == slot.version
             {
                 let slot = self
@@ -579,6 +604,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .prompts
                     .remove(&id)
                     .expect("accepted prompt");
+                self.retain_prompt_naming(slot.naming, &lease, native_receipt);
                 for observer in slot.observers {
                     let request = observer.id().clone();
                     if observer.downstream_accepted().is_ok() {

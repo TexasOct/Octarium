@@ -23,6 +23,24 @@ impl DaemonState {
                 "workspace is no longer retained",
             )
         })?;
+        if (slot.active_file_creates != 0
+            || self
+                .provisioning_holds
+                .lock_or_recover()
+                .contains(workspace))
+            && matches!(
+                command,
+                Command::PrepareWorkspaceRelease { .. }
+                    | Command::PrepareWorkspaceReleaseBy { .. }
+                    | Command::ApproveWorkspaceRelease { .. }
+                    | Command::CommitWorkspaceRelease { .. }
+            )
+        {
+            return Err(octarium_api::BackendError::new(
+                octarium_api::ErrorCode::Busy,
+                "workspace mutation has not settled",
+            ));
+        }
         let revision = slot.release_revision.checked_add(1).ok_or_else(|| {
             octarium_api::BackendError::new(
                 octarium_api::ErrorCode::QueueFull,
@@ -58,7 +76,13 @@ impl DaemonState {
         let Some(slot) = slots.get_mut(workspace) else {
             return;
         };
-        if revision != slot.release_revision {
+        if revision != slot.release_revision
+            || slot.active_file_creates != 0
+            || self
+                .provisioning_holds
+                .lock_or_recover()
+                .contains(workspace)
+        {
             return;
         }
         match (command, result) {
@@ -185,7 +209,9 @@ impl DaemonState {
                             "release service is no longer retained",
                         )
                     })?;
-                    if !slot.owners.is_empty() {
+                    if !slot.owners.is_empty()
+                        || self.provisioning_holds.lock_or_recover().contains(&key)
+                    {
                         return Err(WireBackendError::new(
                             WireErrorCode::Busy,
                             "workspace still has observers; release them before removal",

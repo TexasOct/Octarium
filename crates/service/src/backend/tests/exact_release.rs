@@ -88,6 +88,7 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
             .lock()
             .unwrap()
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: key.session.clone(),
                 workspace: h.project_root.to_path_buf(),
                 storage_root: Some(h.worker.state.services.runtime.session_root().to_path_buf()),

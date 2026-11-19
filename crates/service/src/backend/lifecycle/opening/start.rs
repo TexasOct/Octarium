@@ -400,32 +400,40 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get(&key.session)
             .expect("retained resource");
-        let native = self
+        let fresh = self
             .state
             .services
             .runtime
-            .session_catalog(&key.session)
-            .ok()
-            .and_then(|catalog| catalog.confirmed_identity(&key.session))
-            .map(|identity| identity.locator)
-            .or_else(|| {
-                self.state
-                    .sessions
-                    .opening
-                    .native
-                    .get(&key.session)
-                    .cloned()
-            })
-            .or_else(|| {
-                resource.summary().session_file.as_ref().and_then(|path| {
+            .fresh_start_pending(&key.session);
+        let native = if fresh {
+            None
+        } else {
+            self.state
+                .services
+                .runtime
+                .session_catalog(&key.session)
+                .ok()
+                .and_then(|catalog| catalog.confirmed_identity(&key.session))
+                .map(|identity| identity.locator)
+                .or_else(|| {
                     self.state
-                        .services
-                        .runtime
-                        .session_catalog(&key.session)
-                        .ok()?
-                        .native_ref(&resource.summary().workspace_root, path)
+                        .sessions
+                        .opening
+                        .native
+                        .get(&key.session)
+                        .cloned()
                 })
-            });
+                .or_else(|| {
+                    resource.summary().session_file.as_ref().and_then(|path| {
+                        self.state
+                            .services
+                            .runtime
+                            .session_catalog(&key.session)
+                            .ok()?
+                            .native_ref(&resource.summary().workspace_root, path)
+                    })
+                })
+        };
         let native_session_id = self
             .state
             .services

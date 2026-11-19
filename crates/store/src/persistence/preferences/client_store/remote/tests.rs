@@ -21,13 +21,19 @@ fn registry(root: &std::path::Path) -> RegistrySnapshot {
         display_name: "Daemon project".into(),
         description: None,
     };
+    let workspace = WorkspaceDefinition {
+        id: WorkspaceId::new(),
+        project_id: project.id.clone(),
+        name: "Workspace".into(),
+        session_ids: vec![SessionId::new("admitted")],
+    };
     RegistrySnapshot {
-        workspaces: vec![WorkspaceDefinition {
-            id: WorkspaceId::new(),
-            project_id: project.id.clone(),
-            name: "Workspace".into(),
-            session_ids: vec![SessionId::new("admitted")],
-        }],
+        version: None,
+        workspace_naming: std::collections::HashMap::from([(
+            workspace.id.clone(),
+            octarium_domain::workspace::WorkspaceNaming::user(),
+        )]),
+        workspaces: vec![workspace],
         projects: vec![project],
     }
 }
@@ -84,6 +90,7 @@ fn local_projection_never_admits_unregistered_backend_references() {
         ClientPreferenceStore::remote(&path, backend(), None, || Ok(RegistrySnapshot {
             projects: vec![],
             workspaces: vec![],
+            ..RegistrySnapshot::default()
         }))
         .is_err()
     );

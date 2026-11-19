@@ -9,7 +9,7 @@ pub use backend::{BackendSnapshot, ReleaseProgress, SnapshotSubscription};
 pub use controls::{
     SettingAction, SettingChoice, SettingConnection, SettingControl, SettingsControls,
 };
-pub use registry::{RegistrySnapshot, SessionRecord};
+pub use registry::{RegistrySnapshot, RegistryVersion, SessionRecord};
 pub use session::{
     EditorTextObservation, InputCapabilities, OpeningSnapshot, QueueItemSnapshot, ReadingWindow,
     SessionCommandInventory, SessionSnapshot,

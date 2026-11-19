@@ -145,11 +145,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "session agent cannot be changed",
             ));
         }
-        let (agent, catalog) = self
-            .state
-            .services
-            .runtime
-            .opening_catalog(&key.session, initial.agent.as_deref().or(discovered_agent))?;
+        let (agent, catalog) = if matches!(admission, AgentAdmission::Fresh(_)) {
+            let agent = initial.agent.as_deref().ok_or_else(|| {
+                BackendError::new(ErrorCode::InvalidInput, "fresh agent is required")
+            })?;
+            let (_, catalog) = self.state.services.runtime.fresh_registration(agent)?;
+            (Some(agent.to_owned()), catalog)
+        } else {
+            self.state
+                .services
+                .runtime
+                .opening_catalog(&key.session, initial.agent.as_deref().or(discovered_agent))?
+        };
         let native = discovered
             .as_ref()
             .map(|saved| saved.native.clone())
@@ -178,12 +185,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "saved file locator is unsupported by this agent",
             ));
         }
-        if let Some(confirmed) = self
-            .state
-            .services
-            .runtime
-            .agent_catalog()
-            .confirmed_identity(&key.session)
+        if !matches!(admission, AgentAdmission::Fresh(_))
+            && let Some(confirmed) = self
+                .state
+                .services
+                .runtime
+                .agent_catalog()
+                .confirmed_identity(&key.session)
             && native
                 .as_ref()
                 .is_some_and(|native| native != &confirmed.locator)
@@ -216,6 +224,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .services
                 .runtime
                 .bind_selected_agent(&key.session, agent.as_deref())?,
+            AgentAdmission::Fresh(_) => {}
             AgentAdmission::BindAndSelectProject => {
                 let agent = agent.as_deref().ok_or_else(|| {
                     crate::backend::lifecycle::session_error(
@@ -239,22 +248,34 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         } else {
             self.state.sessions.opening.native.remove(&key.session);
         }
-        self.state.services.runtime.open_with_native(
-            key.workspace.clone(),
-            summary.clone(),
-            native,
-        );
+        if let AgentAdmission::Fresh(epoch) = admission {
+            self.state.services.runtime.open_fresh(
+                key.workspace.clone(),
+                summary.clone(),
+                epoch,
+                resource.settings.startup_selection(),
+            )?;
+        } else {
+            self.state.services.runtime.open_with_native(
+                key.workspace.clone(),
+                summary.clone(),
+                native,
+            );
+        }
         // Capture the admission source once, before this owner can accumulate
         // canonical history. A later registry rebind must not upgrade this fence.
         let read_source = super::reading::ResidentReadSource {
             owner: resource.retained_owner(),
-            membership_epoch: self
-                .state
-                .services
-                .registry
-                .session_membership_epoch(&key.session)
-                .ok()
-                .flatten(),
+            membership_epoch: if let AgentAdmission::Fresh(epoch) = admission {
+                Some(epoch)
+            } else {
+                self.state
+                    .services
+                    .registry
+                    .session_membership_epoch(&key.session)
+                    .ok()
+                    .flatten()
+            },
         };
         self.state
             .services
@@ -386,6 +407,69 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         workspace_root: PathBuf,
     ) -> Result<CommandResult, BackendError> {
         self.open_session_initialized(key, source, workspace_root, Default::default())
+    }
+
+    /// Sole-worker fresh retention. No disk canonicalization, ordinary binding,
+    /// or saved-source lookup can turn this reserved member into another owner.
+    pub(in crate::backend) fn open_reserved_session(
+        &mut self,
+        key: SessionKey,
+        initial: octarium_api::commands::SessionInitialState,
+        epoch: u64,
+    ) -> Result<(), BackendError> {
+        self.validate_session(&key)?;
+        self.ensure_opening_workspace(&key.workspace)?;
+        if self.is_open(&key.session) || self.state.services.runtime.is_open(&key.session) {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "reserved fresh destination is already retained",
+            ));
+        }
+        let agent = initial.agent.as_deref().ok_or_else(|| {
+            BackendError::new(ErrorCode::InvalidInput, "reserved agent is missing")
+        })?;
+        self.state.services.registry.check_fresh_session_member(
+            &key.workspace.workspace,
+            &key.session,
+            agent,
+            epoch,
+        )?;
+        let summary = SessionSummary {
+            id: key.session.clone(),
+            session_file: None,
+            workspace_root: self.state.services.files.service().root().to_path_buf(),
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Dormant,
+            unread_activity: false,
+        };
+        if let Err(mut error) = self.retain_session_initialized(
+            &key,
+            summary,
+            initial,
+            false,
+            AgentAdmission::Fresh(epoch),
+            false,
+        ) {
+            // This sole-worker admission proved absence above. If publication
+            // failed after insertion, retain and cancel exactly that new owner.
+            if let Some(owner) = self
+                .state
+                .sessions
+                .get(&key.session)
+                .map(|resource| resource.retained_owner())
+                && let Err(cleanup) = self.cancel_reserved_start_owner(&key, &owner, &error)
+            {
+                error.detail = format!(
+                    "{}; reserved owner cleanup: {}",
+                    error.detail, cleanup.detail
+                );
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(in crate::backend) fn open_session_initialized(

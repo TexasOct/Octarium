@@ -180,7 +180,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if self.bounded_poll.is_some() && !self.bounded_poll_ready() {
             return false;
         }
-        let cleanup = !self.queue_physical.is_empty()
+        let cleanup = self.runtime_cleanup_pending()
+            || !self.queue_physical.is_empty()
             || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
             || self.bounded_poll_ready()
             || self
@@ -339,7 +340,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// poll batch cannot delay a matching stop/start acknowledgement.
     pub fn receive_lifecycle(&mut self, budget: Duration) -> bool {
         let started = Instant::now();
-        let mut ready = self.advance_unsubmitted_stops(started, budget);
+        let mut ready = self.receive_reserved_dispatches();
+        ready |= self.advance_unsubmitted_stops(started, budget);
         while let Ok(result) = self.setup_rx.try_recv() {
             self.claim_producer(result.id);
         }
@@ -421,7 +423,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         // event out of it.
         let received_events = received_poll.is_some() && !self.poll_batch.is_empty();
         let mut moved = 0;
-        while moved < EVENT_QUOTA && !self.poll_batch.is_empty() {
+        while self.dispatch_jobs.is_empty() && moved < EVENT_QUOTA && !self.poll_batch.is_empty() {
             if moved > 0 && now().duration_since(started) >= budget {
                 break;
             }
@@ -477,6 +479,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             poll_scheduled: self.poll_in_flight,
             needs_frame: deferred > 0
                 || maintenance_frame
+                || !self.dispatch_jobs.is_empty()
+                || self.runtime_cleanup_pending()
                 || lifecycle_ready
                 || !self.deferred_stops.is_empty()
                 || !self.deferred_starts.is_empty()
@@ -484,10 +488,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
+    /// Reports whether queued events must wait for reserved dispatch results
+    /// to be registered by the lifecycle consumer.
+    pub fn event_dequeue_blocked(&self) -> bool {
+        !self.dispatch_jobs.is_empty()
+    }
+
     /// Borrows the queued front event for local admission and takes it only
     /// after `admit` returns `Ok`.
     ///
-    /// An empty queue returns `Ok(None)` without invoking `admit`. On `Err` the
+    /// An empty or dispatch-blocked queue returns `Ok(None)` without invoking
+    /// `admit`. On `Err` the
     /// exact original front envelope and every suffix event remain owned by
     /// this FIFO: no pop, reinsert, routing, trace, accounting or queue
     /// mutation occurs. A panicking callback likewise leaves the event and
@@ -503,6 +514,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         admit: impl FnOnce(&RuntimeEvent) -> Result<(), E>,
     ) -> Result<Option<RuntimeEvent>, E> {
+        if self.event_dequeue_blocked() {
+            return Ok(None);
+        }
         let Some(front) = self.events.front() else {
             return Ok(None);
         };
@@ -609,6 +623,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Takes every queued event for the caller to route through
     /// [`RuntimeService::route_event`].
     pub fn take_events(&mut self) -> Vec<RuntimeEvent> {
+        if self.event_dequeue_blocked() {
+            return Vec::new();
+        }
         self.reset_history_scan();
         self.events.drain(..).collect()
     }

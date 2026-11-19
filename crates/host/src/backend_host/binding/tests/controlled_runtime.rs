@@ -153,6 +153,103 @@ fn controlled_attachment_settings_initialization_requires_runtime_availability()
 }
 
 #[test]
+fn controlled_approval_busy_requires_exact_cancellation_before_a_fresh_transaction() {
+    let (mut f, step, runtime, trace, release) = controlled_host_fixture();
+    controlled_attach(&mut f, &step, "held-real-poll-approval");
+    let source = f.host.binding();
+    let token = f.host.prepare_rebind(&source, None).unwrap();
+    assert!(matches!(
+        step.poll(&mut f.host, &token),
+        HostRebindPoll::Prepared(_)
+    ));
+    // Preparation pauses normal polls; hold the actual runtime mutex rather
+    // than inventing a queued poll while that gate is closed.
+    let guard = runtime.lock().unwrap();
+    f.host.approve_rebind(&token).unwrap();
+    let approval = f.host.transition.as_ref().unwrap().command.clone().unwrap();
+    let refused = step.poll(&mut f.host, &token);
+    drop(guard);
+    drop(release);
+    assert!(
+        matches!(
+            &refused,
+            HostRebindPoll::Failed {
+                phase: HostRebindPhase::Approving,
+                detail,
+                progress: None,
+            } if detail.contains("Busy: runtime ownership is contended")
+        ),
+        "{refused:?}"
+    );
+    assert!(matches!(
+        approval.try_poll().unwrap(),
+        RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy
+    ));
+    assert_eq!(f.host.binding(), source);
+    assert_eq!(trace.lock().unwrap().stops, 0);
+    assert!(!f.host.transition.as_ref().unwrap().committed);
+    assert!(!f.host.transition.as_ref().unwrap().released);
+    assert!(f.host.approve_rebind(&token).is_err());
+    assert!(
+        f.host
+            .commit_rebind(&token, Duration::from_secs(2))
+            .is_err()
+    );
+
+    step.run_jobs();
+    f.host.cancel_rebind(&token).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        step.run_jobs();
+        let value = step.poll(&mut f.host, &token);
+        if matches!(value, HostRebindPoll::Cancelled) {
+            break;
+        }
+        assert!(!matches!(value, HostRebindPoll::Failed { .. }), "{value:?}");
+        assert!(Instant::now() < deadline, "cancellation stalled: {value:?}");
+    }
+    let cancellation = f
+        .host
+        .transition
+        .as_ref()
+        .unwrap()
+        .original_commands
+        .last()
+        .unwrap();
+    assert!(matches!(
+        cancellation.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
+    assert_ne!(cancellation.id(), approval.id());
+    assert_eq!(f.host.binding(), source);
+    assert_eq!(trace.lock().unwrap().stops, 0);
+
+    let fresh = controlled_approved(&mut f, &step, None);
+    assert_ne!(fresh.sequence(), token.sequence());
+    assert_eq!(f.host.binding(), source);
+    assert_eq!(trace.lock().unwrap().starts, 1);
+    assert!(matches!(
+        approval.try_poll().unwrap(),
+        RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy
+    ));
+    f.host.cancel_rebind(&fresh).unwrap();
+    loop {
+        step.run_jobs();
+        let value = step.poll(&mut f.host, &fresh);
+        if matches!(value, HostRebindPoll::Cancelled) {
+            break;
+        }
+        assert!(!matches!(value, HostRebindPoll::Failed { .. }), "{value:?}");
+        assert!(
+            Instant::now() < deadline,
+            "fresh cancellation stalled: {value:?}"
+        );
+    }
+    step.run_jobs();
+    f.host.shutdown(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
 fn controlled_real_poll_exposes_unsequenced_validation_assumption() {
     let (mut f, step, _runtime, trace, release) = controlled_host_fixture();
     controlled_attach(&mut f, &step, "held-real-poll-validate");

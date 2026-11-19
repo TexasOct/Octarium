@@ -6,6 +6,7 @@ pub(in crate::backend) struct InteractionState {
     pub(in crate::backend) extensions: session::ExtensionState,
     pub(in crate::backend) editor_text: session::EditorTextState,
     pub(in crate::backend) command_discoveries: Vec<subagents::PendingCommandDiscovery>,
+    pub(in crate::backend) renames: HashMap<SessionId, session::PendingRename>,
     pub(in crate::backend) native_commands: HashMap<SessionId, session::PendingCompact>,
     pub(in crate::backend) permission_decisions:
         HashMap<(SessionId, String), session::PendingDecision>,

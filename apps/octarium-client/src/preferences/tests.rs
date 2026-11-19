@@ -74,6 +74,8 @@ fn detached_store_rejects_corrupt_generation_and_registry_without_partial_write(
     let seed = decode_import(&good.bytes).unwrap();
     let registry = || {
         Ok(octarium_api::snapshots::RegistrySnapshot {
+            version: None,
+            workspace_naming: Default::default(),
             projects: vec![],
             workspaces: vec![],
         })

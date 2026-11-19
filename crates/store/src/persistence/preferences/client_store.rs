@@ -29,7 +29,7 @@ use octarium_domain::{
 
 use crate::{
     persistence::{
-        BackendStateV1, ClientStateError, ClientStateV4, MAX_METADATA_BYTES, MigrationError,
+        BackendStateV2, ClientStateError, ClientStateV4, MAX_METADATA_BYTES, MigrationError,
         SplitStorePaths, write_backend_state_atomic, write_client_state_atomic,
     },
     workspaces::dock::WorkspaceSnapshot,
@@ -260,10 +260,11 @@ impl ClientPreferenceStore {
                     "Original client removal registry authority changed".into(),
                 ));
             }
-            let mut projection = BackendStateV1::new(self.generation.clone(), current.backend_id);
+            let mut projection = BackendStateV2::new(self.generation.clone(), current.backend_id);
             projection.revision = current.revision;
             projection.projects = current.projects;
             projection.workspaces = current.workspaces;
+            projection.preserve_legacy_workspace_names();
             projection
         } else {
             // No adapter lock while holding split-store ownership.
@@ -797,7 +798,7 @@ impl ClientPreferenceStore {
 
     fn read_validated_pair(
         &self,
-    ) -> Result<(ClientStateV4, BackendStateV1), ClientPreferenceError> {
+    ) -> Result<(ClientStateV4, BackendStateV2), ClientPreferenceError> {
         let backend = self.read_backend()?;
         let client: ClientStateV4 = read_document(&self.client_state_path())?;
         if client.generation != self.generation || backend.generation != self.generation {
@@ -809,7 +810,7 @@ impl ClientPreferenceStore {
         Ok((client, backend))
     }
 
-    fn read_backend(&self) -> Result<BackendStateV1, ClientPreferenceError> {
+    fn read_backend(&self) -> Result<BackendStateV2, ClientPreferenceError> {
         if let Some(remote) = &self.remote {
             return remote.registry_projection(&self.generation);
         }
@@ -817,7 +818,10 @@ impl ClientPreferenceStore {
         if !path.exists() {
             return Err(ClientPreferenceError::NotActivated);
         }
-        let backend: BackendStateV1 = read_document(&path)?;
+        let backend = crate::persistence::decode_backend_state(&read_document_bytes_bounded(
+            &path,
+            octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES,
+        )?)?;
         if backend.generation != self.generation {
             return Err(ClientPreferenceError::Encoding(
                 "addressed backend generation mismatch".into(),
@@ -843,7 +847,7 @@ impl ClientPreferenceStore {
 }
 
 fn validate_file_root(
-    backend: &BackendStateV1,
+    backend: &BackendStateV2,
     workspace: &WorkspaceId,
     service: &crate::files::WorkspaceService,
 ) -> Result<(), ClientPreferenceError> {
@@ -862,6 +866,18 @@ fn validate_file_root(
 }
 
 fn read_document<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ClientPreferenceError> {
+    serde_json::from_slice(&read_document_bytes(path)?)
+        .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))
+}
+
+fn read_document_bytes(path: &Path) -> Result<Vec<u8>, ClientPreferenceError> {
+    read_document_bytes_bounded(path, MAX_METADATA_BYTES)
+}
+
+fn read_document_bytes_bounded(
+    path: &Path,
+    limit: usize,
+) -> Result<Vec<u8>, ClientPreferenceError> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -873,25 +889,24 @@ fn read_document<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Clien
         .metadata()
         .map_err(|error| ClientPreferenceError::Io(error.to_string()))?
         .len()
-        > MAX_METADATA_BYTES as u64
+        > limit as u64
     {
         return Err(ClientPreferenceError::Encoding(format!(
-            "{} exceeds {MAX_METADATA_BYTES} bytes",
+            "{} exceeds {limit} bytes",
             path.display()
         )));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_METADATA_BYTES as u64 + 1)
+    file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| ClientPreferenceError::Io(error.to_string()))?;
-    if bytes.len() > MAX_METADATA_BYTES {
+    if bytes.len() > limit {
         return Err(ClientPreferenceError::Encoding(format!(
-            "{} exceeds {MAX_METADATA_BYTES} bytes",
+            "{} exceeds {limit} bytes",
             path.display()
         )));
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))
+    Ok(bytes)
 }
 
 #[cfg(test)]

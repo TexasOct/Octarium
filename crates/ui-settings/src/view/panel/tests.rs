@@ -378,6 +378,8 @@ fn store(path: &std::path::Path) -> ClientPreferenceStore {
         None,
         || {
             Ok(RegistrySnapshot {
+                version: None,
+                workspace_naming: Default::default(),
                 projects: vec![],
                 workspaces: vec![],
             })

@@ -39,6 +39,22 @@ impl std::fmt::Debug for PromptFile {
     }
 }
 
+/// Exact, ordered text-file framing shared by normal Send and reservation preflight.
+/// No paths are read and duplicate occurrences are not deduplicated.
+pub fn prompt_delivery_text(caption: &str, files: &[PromptFile]) -> String {
+    if files.is_empty() {
+        return caption.to_owned();
+    }
+    let files: Vec<_> = files
+        .iter()
+        .map(|file| serde_json::json!({"name": file.name, "text": file.text.as_ref()}))
+        .collect();
+    format!(
+        "{caption}\n\nAttached UTF-8 files (JSON):\n{}",
+        serde_json::to_string(&files).expect("string serialization")
+    )
+}
+
 /// Selects a retained draft independently of the runtime's current state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftMode {

@@ -351,6 +351,8 @@ fn identity_and_single_flight_refusals_precede_capability_checks() {
         .command(Command::RenameSession {
             session: key.clone(),
             name: "name".into(),
+            expected_service: h.backend.identity(),
+            expected_opening_incarnation: 0, // Deliberately absent opening.
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -518,10 +520,7 @@ fn unsupported_mutations_refuse_before_startup_draft_or_settings_changes() {
         .clone();
     let rename = h
         .backend
-        .command(Command::RenameSession {
-            session: key.clone(),
-            name: "changed".into(),
-        })
+        .command(rename_command(&h, &key, "changed".into()))
         .unwrap();
     h.worker.inner.run_once();
     assert!(

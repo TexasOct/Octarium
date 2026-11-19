@@ -430,6 +430,7 @@ fn extension_expired_dialog_refuses_lifecycle_runtime_and_mutex_guards() {
                     .lock()
                     .unwrap()
                     .start(octarium_agent_protocol::AgentLaunchRequest {
+                        fresh_membership_epoch: None,
                         session: key.session.clone(),
                         workspace: h.project_root.to_path_buf(),
                         storage_root: Some(

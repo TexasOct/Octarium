@@ -310,6 +310,238 @@ fn registering_a_project_persists_and_publishes_to_observers() {
 }
 
 #[test]
+fn workspace_rename_publishes_and_retains_the_exact_naming_fence() {
+    use octarium_api::events::{BackendEvent, SubscriptionPoll};
+    use octarium_domain::workspace::WorkspaceNameProvenance;
+
+    let mut h = harness();
+    let bootstrap = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    let before = &bootstrap.snapshot.registry;
+    let definition = before.workspaces[0].clone();
+    let previous = &before.workspace_naming[&definition.id];
+    let handle = h
+        .backend
+        .command(Command::RenameWorkspace {
+            workspace: h.workspace.clone(),
+            expected_revision: previous.revision,
+            name: "Background rename".into(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::WorkspaceRenamed {
+        workspace,
+        name,
+        naming,
+        revision,
+    })) = handle.try_poll().unwrap()
+    else {
+        panic!("expected the exact workspace rename receipt");
+    };
+    assert_eq!(workspace, h.workspace);
+    assert_eq!(name, "Background rename");
+    assert_eq!(naming.revision, previous.revision + 1);
+    assert_eq!(naming.provenance, WorkspaceNameProvenance::User);
+    assert!(naming.auto_name_settled);
+    assert!(revision >= naming.revision);
+
+    let mut published = None;
+    while let SubscriptionPoll::Event(event) = bootstrap.subscription.try_poll().unwrap() {
+        if let BackendEvent::RegistryChanged(snapshot) = event.value {
+            published = Some(snapshot);
+        }
+    }
+    let published = published.expect("rename must publish its durable snapshot");
+    assert_eq!(published.workspace_naming[&definition.id], naming);
+    let after = published
+        .workspaces
+        .iter()
+        .find(|w| w.id == definition.id)
+        .unwrap();
+    assert_eq!(after.name, name);
+    assert_eq!(after.project_id, definition.project_id);
+    assert_eq!(after.session_ids, definition.session_ids);
+
+    let retained = h
+        .backend
+        .query(Query::RequestOutcome {
+            request: handle.id().clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::RequestOutcome(
+        octarium_api::requests::RetainedOutcome::Command(Ok(receipt)),
+    ))) = retained.try_poll().unwrap()
+    else {
+        panic!("rename must keep its original exact receipt");
+    };
+    let octarium_api::CommandResult::WorkspaceRenamed {
+        workspace: retained_workspace,
+        name: retained_name,
+        naming: retained_naming,
+        revision: retained_revision,
+    } = *receipt
+    else {
+        panic!("retained receipt must still identify the rename");
+    };
+    assert_eq!(retained_workspace, workspace);
+    assert_eq!(retained_name, name);
+    assert_eq!(retained_naming, naming);
+    assert_eq!(retained_revision, revision);
+
+    let stale = h
+        .backend
+        .command(Command::RenameWorkspace {
+            workspace: h.workspace.clone(),
+            expected_revision: previous.revision,
+            name: "Stale rename".into(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Err(error)) = stale.try_poll().unwrap() else {
+        panic!("a stale background dialog must be refused");
+    };
+    assert_eq!(error.code, ErrorCode::StaleRevision);
+    let snapshot = h.backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
+    assert_eq!(snapshot.registry.workspace_naming[&definition.id], naming);
+    assert_eq!(snapshot.registry.workspaces[0].name, name);
+    while let SubscriptionPoll::Event(event) = bootstrap.subscription.try_poll().unwrap() {
+        assert!(!matches!(event.value, BackendEvent::RegistryChanged(_)));
+    }
+}
+
+#[test]
+fn workspace_rename_keeps_its_committed_receipt_when_event_publication_fails() {
+    let mut h = harness();
+    let before = h.worker.state.services.registry.snapshot();
+    let expected_revision = before.workspace_naming[&h.workspace.workspace].revision;
+    let handle = h
+        .backend
+        .command(Command::RenameWorkspace {
+            workspace: h.workspace.clone(),
+            expected_revision,
+            name: "Committed despite stream closure".into(),
+        })
+        .unwrap();
+    // Failure happens after admission, independently of durable mutation and
+    // completion custody. A closed observer stream cannot undo the commit.
+    h.worker.inner.inner.hub.close().unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::WorkspaceRenamed {
+        workspace,
+        name,
+        naming,
+        revision,
+    })) = handle.try_poll().unwrap()
+    else {
+        panic!("a publication failure must not discard a committed receipt");
+    };
+    assert_eq!(workspace, h.workspace);
+    assert_eq!(naming.revision, expected_revision + 1);
+    assert!(revision >= naming.revision);
+    let durable = h.worker.state.services.registry.snapshot();
+    assert_eq!(durable.workspaces[0].name, name);
+    assert_eq!(durable.workspace_naming[&workspace.workspace], naming);
+    assert!(h.backend.snapshot_subscribe(vec![], None).is_err());
+
+    let outcome = h
+        .backend
+        .query(Query::RequestOutcome {
+            request: handle.id().clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::RequestOutcome(
+        octarium_api::requests::RetainedOutcome::Command(Ok(receipt)),
+    ))) = outcome.try_poll().unwrap()
+    else {
+        panic!("the exact committed outcome must remain readable");
+    };
+    let octarium_api::CommandResult::WorkspaceRenamed {
+        workspace: retained_workspace,
+        name: retained_name,
+        naming: retained_naming,
+        revision: retained_revision,
+    } = *receipt
+    else {
+        panic!("expected the original rename receipt");
+    };
+    assert_eq!(retained_workspace, workspace);
+    assert_eq!(retained_name, name);
+    assert_eq!(retained_naming, naming);
+    assert_eq!(retained_revision, revision);
+}
+
+#[test]
+fn workspace_rename_rejects_foreign_and_missing_targets_without_mutation() {
+    let mut h = harness();
+    let before = h
+        .backend
+        .snapshot_subscribe(vec![], None)
+        .unwrap()
+        .snapshot
+        .registry;
+    let revision = before.workspace_naming[&h.workspace.workspace].revision;
+    let foreign = WorkspaceKey {
+        backend: BackendId::parse("other-backend").unwrap(),
+        workspace: h.workspace.workspace.clone(),
+    };
+    let missing = WorkspaceKey {
+        backend: h.workspace.backend.clone(),
+        workspace: WorkspaceId::parse("missing-workspace").unwrap(),
+    };
+    // Even an unknown local ID is outside this service's exact workspace scope.
+    for workspace in [foreign, missing] {
+        let handle = h
+            .backend
+            .command(Command::RenameWorkspace {
+                workspace,
+                expected_revision: revision,
+                name: "Must not apply".into(),
+            })
+            .unwrap();
+        h.worker.run_once();
+        let RequestPoll::Ready(Err(error)) = handle.try_poll().unwrap() else {
+            panic!("an invalid rename target must be refused");
+        };
+        assert_eq!(error.code, ErrorCode::WrongBackend);
+    }
+    let after = h
+        .backend
+        .snapshot_subscribe(vec![], None)
+        .unwrap()
+        .snapshot
+        .registry;
+    assert_eq!(after.workspace_naming, before.workspace_naming);
+    assert_eq!(after.workspaces, before.workspaces);
+}
+
+#[test]
+fn workspace_rename_cannot_bypass_host_retirement() {
+    let mut h = harness();
+    let before = h
+        .backend
+        .snapshot_subscribe(vec![], None)
+        .unwrap()
+        .snapshot
+        .registry;
+    h.backend.begin_retirement().unwrap();
+    h.worker.inner.begin_retirement();
+    assert!(
+        h.backend
+            .command(Command::RenameWorkspace {
+                workspace: h.workspace.clone(),
+                expected_revision: before.workspace_naming[&h.workspace.workspace].revision,
+                name: "Too late".into(),
+            })
+            .is_err()
+    );
+    assert_eq!(
+        h.worker.state.services.registry.snapshot().workspaces,
+        before.workspaces
+    );
+}
+
+#[test]
 fn a_rejected_registry_mutation_leaves_the_snapshot_unchanged() {
     let mut h = harness();
     // Removing the project that still owns the registered workspace is refused.

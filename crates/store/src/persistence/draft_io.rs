@@ -1,8 +1,5 @@
-//! Private local draft directories and stable process locks, shared by the two
-//! otherwise independent draft formats. Never unlink a live lock inode.
+//! Durable setup and validation for application-private directories.
 use std::{fs, path::Path};
-
-use octarium_api::{BackendError, ErrorCode};
 
 pub(super) fn private_directory(path: &Path) -> std::io::Result<()> {
     private_directory_with_sync(path, &mut sync_directory)?;
@@ -72,43 +69,4 @@ pub(super) fn sync_directory(path: &Path) -> std::io::Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
-}
-
-#[cfg(unix)]
-pub(super) fn lock_document(path: &Path) -> Result<fs::File, BackendError> {
-    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|error| {
-            BackendError::new(
-                ErrorCode::WriteFailed,
-                format!("client draft lock: {error}"),
-            )
-        })?;
-    // SAFETY: file owns the descriptor; its lifetime owns this stable inode lock.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        let error = std::io::Error::last_os_error();
-        return Err(BackendError::new(
-            if error.kind() == std::io::ErrorKind::WouldBlock {
-                ErrorCode::Busy
-            } else {
-                ErrorCode::WriteFailed
-            },
-            format!("client draft lock: {error}"),
-        ));
-    }
-    Ok(file)
-}
-#[cfg(not(unix))]
-pub(super) fn lock_document(_path: &Path) -> Result<fs::File, BackendError> {
-    Err(BackendError::new(
-        ErrorCode::Unsupported,
-        "durable composer locking is unavailable on this platform",
-    ))
 }

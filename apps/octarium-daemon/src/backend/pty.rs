@@ -595,12 +595,16 @@ impl Terminal {
                 // Once selection is observed, even an exact original intent must
                 // not reattach to a different (or explicitly cleared) session.
                 if let Some(locator) = &requested.restore {
-                    return self.agent.lock_or_recover().as_ref().is_some_and(|reporter| {
-                        let snapshot = reporter.snapshot();
-                        snapshot.resume_observed
-                            && snapshot.kind == requested.kind.into()
-                            && snapshot.resume_locator.as_ref() == Some(locator)
-                    });
+                    return self
+                        .agent
+                        .lock_or_recover()
+                        .as_ref()
+                        .is_some_and(|reporter| {
+                            let snapshot = reporter.snapshot();
+                            snapshot.resume_observed
+                                && snapshot.kind == requested.kind.into()
+                                && snapshot.resume_locator.as_ref() == Some(locator)
+                        });
                 }
                 initial == requested
             }

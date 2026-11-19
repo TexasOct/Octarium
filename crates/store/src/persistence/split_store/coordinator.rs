@@ -38,6 +38,11 @@ impl PersistenceEvent {
 }
 
 enum WorkerCommand {
+    #[cfg(test)]
+    Pause {
+        entered: Sender<()>,
+        resume: Receiver<()>,
+    },
     Schedule {
         revision: u64,
         state: Box<UiStateV3>,
@@ -185,6 +190,30 @@ impl PersistenceCoordinator {
 
     pub fn try_recv(&self) -> Option<PersistenceEvent> {
         self.events.try_recv().ok()
+    }
+
+    #[cfg(test)]
+    pub(in crate::persistence) fn pause_worker(&self) -> Sender<()> {
+        let (entered, ready) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        self.commands
+            .as_ref()
+            .unwrap()
+            .send(WorkerCommand::Pause {
+                entered,
+                resume: paused,
+            })
+            .unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        resume
+    }
+
+    #[cfg(test)]
+    pub(in crate::persistence) fn wait_for_event(
+        &self,
+        timeout: Duration,
+    ) -> Result<PersistenceEvent, RecvTimeoutError> {
+        self.events.recv_timeout(timeout)
     }
 
     pub fn flush(&self, timeout: Duration) -> Result<u64, String> {
@@ -335,6 +364,11 @@ fn persistence_worker(
             },
         };
         match command {
+            #[cfg(test)]
+            Some(WorkerCommand::Pause { entered, resume }) => {
+                let _ = entered.send(());
+                let _ = resume.recv_timeout(Duration::from_secs(5));
+            }
             Some(WorkerCommand::Schedule { revision, state }) => {
                 pending = Some((revision, *state));
                 deadline = Some(Instant::now() + debounce);

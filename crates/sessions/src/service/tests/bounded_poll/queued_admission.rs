@@ -260,7 +260,7 @@ fn empty_rejected_and_panicking_take_preserve_the_original_fifo() {
         .unwrap()
         .expect("accepted front");
     assert_eq!(accepted, a);
-    assert_eq!(queued(&h), [b.clone()]);
+    assert_eq!(queued(&h).as_slice(), std::slice::from_ref(&b));
     assert_eq!(h.service.take_events(), [b]);
 }
 
@@ -527,7 +527,7 @@ fn queued_currentness_matches_empty_current_stale_and_quarantined_fronts() {
     let current = start(&id, "p0", "current-body");
     h.service.events.push_back(current.clone());
     assert_eq!(h.service.queued_event_is_current(), Some(true));
-    assert_eq!(queued(&h), [current.clone()]);
+    assert_eq!(queued(&h).as_slice(), std::slice::from_ref(&current));
 
     let mut stale = start(&id, "p1", "stale-body");
     stale.generation = 2;

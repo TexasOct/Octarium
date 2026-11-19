@@ -8,7 +8,7 @@ use super::{
     CapturedRegistryRemoval, RegistryRemovalFailure, RegistryRemovalReceipt,
     WorkspaceRegistryAdapter, backend_state_error, migration_error, write_document,
 };
-use crate::persistence::BackendStateV1;
+use crate::persistence::BackendStateV2;
 
 impl WorkspaceRegistryAdapter {
     /// Nonblocking UI capture of the current registry identity. Final durable
@@ -332,7 +332,7 @@ impl WorkspaceRegistryAdapter {
     fn with_release_registry<T>(
         &self,
         expected: Option<&octarium_api::commands::CapturedRegistryAuthority>,
-        read: impl FnOnce(&BackendStateV1) -> Result<T, BackendError>,
+        read: impl FnOnce(&BackendStateV2) -> Result<T, BackendError>,
     ) -> Result<T, BackendError> {
         let guard = self.state.try_lock().map_err(|error| match error {
             std::sync::TryLockError::WouldBlock => {

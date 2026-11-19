@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use octarium_api::{BackendId, snapshots::RegistrySnapshot};
 
-use super::{BackendStateV1, ClientPreferenceError, ClientPreferenceStore, ClientStateV4};
+use super::{BackendStateV2, ClientPreferenceError, ClientPreferenceStore, ClientStateV4};
 
 const CLIENT_GENERATION: &str = "remote-client-v1";
 
@@ -40,11 +40,11 @@ impl RemoteClientStore {
     pub(super) fn registry_projection(
         &self,
         generation: &str,
-    ) -> Result<BackendStateV1, ClientPreferenceError> {
+    ) -> Result<BackendStateV2, ClientPreferenceError> {
         let registry = (self.registry)().map_err(ClientPreferenceError::Io)?;
         let project_count = registry.projects.len();
         let workspace_count = registry.workspaces.len();
-        let mut projection = BackendStateV1::new(generation.into(), self.backend.clone());
+        let mut projection = BackendStateV2::new(generation.into(), self.backend.clone());
         projection.projects = registry
             .projects
             .into_iter()
@@ -62,6 +62,7 @@ impl RemoteClientStore {
                 "duplicate daemon registry identity".into(),
             ));
         }
+        projection.preserve_legacy_workspace_names();
         projection
             .validate()
             .map_err(|e| ClientPreferenceError::Encoding(e.to_string()))?;

@@ -29,10 +29,7 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             let version = h.worker.deferred_prompt_version(&key).unwrap();
             let rename = h
                 .backend
-                .command(Command::RenameSession {
-                    session: key.clone(),
-                    name: "incidental rename".into(),
-                })
+                .command(rename_command(&h, &key, "incidental rename".into()))
                 .unwrap();
             h.worker.inner.run_once();
             assert!(matches!(rename.try_poll().unwrap(), RequestPoll::Pending));
@@ -92,6 +89,8 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             );
             drop(trace);
             assert_eq!(h.command_count("prompt"), 1);
+            assert!(matches!(rename.try_poll().unwrap(), RequestPoll::Pending));
+            super::rename::rename_ack(&mut h, &key);
             assert!(matches!(
                 rename.try_poll().unwrap(),
                 RequestPoll::Ready(Ok(_))
@@ -188,10 +187,7 @@ fn first_prompt_failed_reads_cannot_be_authorized_by_a_failed_rename() {
             let prompt = admit_test_prompt(&mut h, &key, "must not escape failed reads");
             let rename = h
                 .backend
-                .command(Command::RenameSession {
-                    session: key.clone(),
-                    name: "never retry rename".into(),
-                })
+                .command(rename_command(&h, &key, "never retry rename".into()))
                 .unwrap();
             h.worker.inner.run_once();
             assert!(matches!(rename.try_poll().unwrap(), RequestPoll::Pending));
@@ -410,6 +406,7 @@ fn first_prompt_delivery_deadline_and_replaced_runtime_report_typed_terminal_out
             // owns its original lease and must refuse the actual send.
             guard
                 .start(octarium_agent_protocol::AgentLaunchRequest {
+                    fresh_membership_epoch: None,
                     session: key.session.clone(),
                     workspace: h.project_root.to_path_buf(),
                     storage_root: Some(h._dir.path().join("sessions").to_path_buf()),

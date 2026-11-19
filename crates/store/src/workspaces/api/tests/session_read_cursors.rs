@@ -7,7 +7,7 @@ use tempfile::tempdir;
 
 use super::{backend_id, open, register_project_with_workspace};
 use crate::{
-    persistence::{BackendStateV1, SessionBinding, SplitStorePaths},
+    persistence::{BackendStateV4, SessionBinding, SplitStorePaths},
     workspaces::api::WorkspaceRegistryAdapter,
 };
 
@@ -71,7 +71,7 @@ fn key(fixture: &Fixture, entry_id: &str) -> MessageKey {
     }
 }
 
-fn durable(fixture: &Fixture) -> BackendStateV1 {
+fn durable(fixture: &Fixture) -> BackendStateV4 {
     serde_json::from_slice(&fs::read(fixture.paths.backend_state_path(GENERATION)).unwrap())
         .unwrap()
 }

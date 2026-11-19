@@ -21,7 +21,12 @@ The selected public command and terminal result are:
 ```rust
 Command::EnsureSessionRuntime { session: SessionKey }
 CommandResult::RuntimeAttached { lease: RuntimeLease }
-Command::RenameSession { session: SessionKey, name: String }
+Command::RenameSession {
+    session: SessionKey,
+    name: String,
+    expected_service: ServiceId,
+    expected_opening_incarnation: u64,
+}
 CommandResult::Applied { revision: u64 }
 Command::DiscoverSessionCommands { session: SessionKey }
 CommandResult::SessionCommandsDiscovered { lease: RuntimeLease, commands: Vec<SessionCommand> }
@@ -33,9 +38,23 @@ successful history/catalog reads. Each rename keeps its own payload and original
 startup deadline, even when sharing an attachment attempt. Before dispatch,
 revalidate the exact lease, capability and release/queue guards. Failure,
 retirement or deadline settles that original outcome; late startup cannot replay
-it. `Applied` means native transport admission and retained title publication,
-not durable native acknowledgment. Dormant unsaved display metadata continues to
-use `SetSessionTitle` without startup.
+it. `Applied` requires the exact native success acknowledgment and retained title
+publication. Native rejection preserves its actual reason; unknown-outcome timeout
+retains exact receipt custody without replay, and a late acknowledgment cannot
+rewrite the timed-out observer. Dormant unsaved display metadata continues to use
+`SetSessionTitle` without startup.
+
+Ordinary rename checks its captured service and exact public
+`OpeningSnapshot.incarnation` once, before admission-side effects or startup,
+against current session membership and canonical retained opening. A changed
+incarnation refuses with `StaleRevision`; a stale service refuses with
+`StaleService`. Opening tokens are servicewide monotonically nonreusing, including
+a same-key close/reopen. No new public owner token is introduced. Auto-idle may
+retain the same public incarnation and canonical owner: such a capture remains
+eligible despite generation becoming `None`. After acceptance, normal startup
+incarnation/generation changes use the private retained-owner, attempt, worker
+and exact-lease fences, not a second check of the captured public incarnation.
+This adds no queue, retry or automatic replay.
 
 Command discovery may start or join a dormant runtime. One original request owns
 opening reads, attachment and the correlated command-inventory response; attachment

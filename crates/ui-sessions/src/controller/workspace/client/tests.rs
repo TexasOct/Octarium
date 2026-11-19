@@ -259,6 +259,8 @@ impl CommandBackend {
                 revision: 0,
             },
             registry: RegistrySnapshot {
+                version: None,
+                workspace_naming: Default::default(),
                 projects: Vec::new(),
                 workspaces: vec![WorkspaceDefinition {
                     id: workspace.workspace.clone(),

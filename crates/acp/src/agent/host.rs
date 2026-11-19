@@ -46,6 +46,11 @@ impl AcpHost {
 }
 
 impl AgentRuntimeHost for AcpHost {
+    fn has_pending_cleanup(&self) -> bool {
+        self.sessions
+            .values()
+            .any(|host| host.has_pending_cleanup())
+    }
     fn bind_session_identity(&mut self, session: &SessionId, context: LogContext) {
         if let Some(host) = self.sessions.get_mut(session) {
             host.bind_session_identity(session, context);

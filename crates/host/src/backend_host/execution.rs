@@ -284,8 +284,8 @@ pub(super) struct ReservedRuntime {
     reservations: ExecutionReservations,
     service: ServiceId,
     claims: HashMap<SessionId, Claim>,
-    max_envelopes_per_record: usize,
-    max_accounted_envelopes_per_record: usize,
+    bounded_envelope_limit: usize,
+    accounted_envelope_limit: usize,
 }
 
 impl ReservedRuntime {
@@ -299,8 +299,8 @@ impl ReservedRuntime {
             reservations,
             service,
             claims: HashMap::new(),
-            max_envelopes_per_record: 1,
-            max_accounted_envelopes_per_record: 1,
+            bounded_envelope_limit: 1,
+            accounted_envelope_limit: 1,
         }
     }
 
@@ -323,6 +323,9 @@ impl ReservedRuntime {
 }
 
 impl RuntimeAdapter for ReservedRuntime {
+    fn has_pending_cleanup(&self) -> bool {
+        self.runtime.has_pending_cleanup()
+    }
     fn set_permission_consumer(
         &mut self,
         consumer: octarium_domain::session::permission::PermissionConsumer,
@@ -352,7 +355,7 @@ impl RuntimeAdapter for ReservedRuntime {
         if max_envelopes_per_record == 0 {
             return None;
         }
-        self.max_envelopes_per_record = max_envelopes_per_record;
+        self.bounded_envelope_limit = max_envelopes_per_record;
         Some(self)
     }
     fn accounted_poll(&mut self) -> Option<&mut dyn octarium_agent_protocol::AccountedPoll> {
@@ -362,7 +365,7 @@ impl RuntimeAdapter for ReservedRuntime {
         if max_envelopes_per_record == 0 {
             return None;
         }
-        self.max_accounted_envelopes_per_record = max_envelopes_per_record;
+        self.accounted_envelope_limit = max_envelopes_per_record;
         Some(self)
     }
 
@@ -426,6 +429,11 @@ impl RuntimeAdapter for ReservedRuntime {
         )?;
         self.release_drained();
         if let Some(claim) = self.claims.get(&session) {
+            if request.fresh_membership_epoch.is_some() {
+                return Err(octarium_agent_protocol::AgentStartError::InvalidResume {
+                    detail: "fresh launch cannot join a retained execution claim".into(),
+                });
+            }
             if claim.keys != keys || !self.reservations.owns(claim) {
                 return Err(octarium_agent_protocol::AgentStartError::InvalidResume {
                     detail: "session execution source changed".into(),
@@ -532,7 +540,7 @@ impl RuntimeAdapter for ReservedRuntime {
 
 impl octarium_agent_protocol::BoundedPoll for ReservedRuntime {
     fn max_envelopes_per_record(&self) -> usize {
-        self.max_envelopes_per_record
+        self.bounded_envelope_limit
     }
 
     fn poll(&mut self, max_records: usize) -> Vec<crate::runtime::RuntimeEvent> {
@@ -559,7 +567,7 @@ impl octarium_agent_protocol::BoundedPoll for ReservedRuntime {
 
 impl octarium_agent_protocol::AccountedPoll for ReservedRuntime {
     fn max_envelopes_per_record(&self) -> usize {
-        self.max_accounted_envelopes_per_record
+        self.accounted_envelope_limit
     }
 
     fn poll_accounted(

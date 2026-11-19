@@ -2,5 +2,6 @@
 pub(crate) mod files;
 pub(crate) mod git;
 pub(crate) mod host;
+pub(crate) mod provisioning;
 pub(crate) mod pty;
 pub(crate) mod state;

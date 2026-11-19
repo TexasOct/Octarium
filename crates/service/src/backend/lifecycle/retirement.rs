@@ -90,9 +90,11 @@ impl LocalBackend {
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub fn begin_retirement(&mut self) {
         self.state.services.runtime.begin_retirement();
+        self.retire_reserved_intake();
         self.retire_inspections();
         self.retire_runtime_intents();
         self.retire_native_commands();
+        self.retire_renames();
         self.retire_permission_decisions();
         self.retire_command_discoveries();
         self.retire_history_previews();
@@ -111,11 +113,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // Close the last admission/drain race, including an already-cancelled
         // request still physically in a receiver queue.
         self.retire_history_previews();
+        self.retire_reserved_intake();
         self.run_once();
         self.retire_inspections();
         self.retire_history_previews();
         self.retire_runtime_intents();
         self.retire_native_commands();
+        self.retire_renames();
         self.retire_permission_decisions();
         self.retire_command_discoveries();
         self.prune_history_pages(true);

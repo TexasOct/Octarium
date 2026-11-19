@@ -6,6 +6,8 @@ use octarium_api::{BackendError, BackendHandle, ErrorCode, WorkspaceKey};
 
 use super::*;
 
+mod provisioning;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceAcquireToken {
     owner: u64,
@@ -43,6 +45,23 @@ pub enum OwnerShutdownPoll {
     Pending,
     Complete,
     Failed(BackendError),
+}
+
+struct UnavailableReservationPreflight;
+impl octarium_api::workspace::provisioning::WorkspaceReservationPreflight
+    for UnavailableReservationPreflight
+{
+    fn validate_session(
+        &self,
+        _agent: &str,
+        _settings: &octarium_api::workspace::drafts::WorkspaceDraftSettings,
+        _payload: &octarium_api::workspace::drafts::WorkspaceDraftPayload,
+    ) -> Result<(), BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "Agent directory is unavailable for cached reservation preflight",
+        ))
+    }
 }
 
 enum SlotState {
@@ -208,6 +227,21 @@ impl LocalBackendOwner {
                 ))
             }
         })
+    }
+
+    /// Cached first-Send reservation preflight. Capturing and invoking this port
+    /// performs no catalog read, process launch, workspace acquisition or Send.
+    /// An explicit successful project settings read must have populated evidence.
+    pub fn workspace_reservation_preflight(
+        &self,
+        project: &octarium_domain::workspace::ProjectId,
+    ) -> std::sync::Arc<
+        dyn octarium_api::workspace::provisioning::WorkspaceReservationPreflight + Send + Sync,
+    > {
+        match self.runtime_dependencies.agent_directory() {
+            Some(directory) => directory.workspace_reservation_preflight(project),
+            None => std::sync::Arc::new(UnavailableReservationPreflight),
+        }
     }
 
     /// Captured adapter storage policy, including the configured override.
@@ -432,6 +466,10 @@ impl LocalBackendOwner {
                     .into_iter()
                     .map(|workspace| (workspace.id.clone(), workspace))
                     .collect();
+                adopted
+                    .published
+                    .backend_state
+                    .preserve_legacy_workspace_names();
                 LocalBackendHost::compose_configured_shared(
                     paths,
                     adopted,

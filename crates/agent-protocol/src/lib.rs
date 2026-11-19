@@ -63,6 +63,7 @@ pub use model::{
 };
 pub use profile::{
     AgentProfile, SettingsDiscovery, ToolCategory, ToolDisplayProfile, ToolMatcher, ToolRule,
+    WorkspaceReservationInputPolicy,
 };
 pub use registry::{AgentFactory, AgentRegistration, AgentRegistry, RegistryError};
 pub use response::{AgentResponse, ClearedQueue, ResponsePayload, SessionOperation};

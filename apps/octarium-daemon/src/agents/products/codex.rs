@@ -16,6 +16,13 @@ impl AgentProfile for Profile {
             version: AgentVersion::default(),
         }
     }
+    fn workspace_reservation_input_policy(
+        &self,
+    ) -> Option<octarium_agent_protocol::WorkspaceReservationInputPolicy> {
+        Some(octarium_agent_protocol::WorkspaceReservationInputPolicy {
+            max_text_bytes: Some(octarium_codex::MAX_PROMPT_BYTES),
+        })
+    }
     fn capabilities(&self) -> AgentCapabilities {
         AgentCapabilities::none()
             .with(Capability::StreamingDeltas)

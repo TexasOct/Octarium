@@ -25,6 +25,7 @@ mod binding;
 mod catalog;
 mod host;
 mod native;
+mod provisioning;
 
 #[derive(Clone)]
 pub struct AgentDirectory {
@@ -34,6 +35,7 @@ pub struct AgentDirectory {
     bindings: Arc<Mutex<HashMap<SessionId, AgentKey>>>,
     storage_override: Option<PathBuf>,
     native_bindings: Arc<Mutex<HashMap<SessionId, (AgentKey, NativeSessionIdentity)>>>,
+    settings_cache: Arc<Mutex<provisioning::SettingsCache>>,
 }
 
 impl AgentDirectory {
@@ -49,6 +51,7 @@ impl AgentDirectory {
             bindings: Default::default(),
             storage_override: None,
             native_bindings: Default::default(),
+            settings_cache: Default::default(),
         })
     }
     pub fn scoped(&self, registry: WorkspaceRegistryAdapter, workspace: WorkspaceKey) -> Self {
@@ -59,6 +62,7 @@ impl AgentDirectory {
             bindings: Default::default(),
             storage_override: self.storage_override.clone(),
             native_bindings: Default::default(),
+            settings_cache: self.settings_cache.clone(),
         }
     }
     pub fn with_storage_override(mut self, root: Option<PathBuf>) -> Self {
@@ -159,12 +163,7 @@ impl AgentDirectory {
         let key = registry
             .project_agent(project, self.legacy.as_str())
             .map_err(|error| error.to_string())?;
-        self.registration(&key)
-            .map_err(|error| error.to_string())?
-            .catalog
-            .ok_or("Agent has no catalog")?
-            .model_catalog(project.as_path())
-            .map_err(|error| error.to_string())
+        self.read_project_catalog(project, &key)
     }
     pub fn project_settings(
         &self,
@@ -179,11 +178,7 @@ impl AgentDirectory {
         let registration = self.registration(key).map_err(|e| e.to_string())?;
         let session_settings_required = registration.profile.settings_discovery()
             == octarium_agent_protocol::SettingsDiscovery::Session;
-        let settings = match registration
-            .catalog
-            .ok_or("Agent has no catalog")?
-            .model_catalog(project.as_path())
-        {
+        let settings = match self.read_project_catalog(project, key) {
             Ok(catalog) => settings_snapshot(&catalog),
             Err(error) => octarium_api::snapshots::SettingsSnapshot {
                 catalog_error: Some(error.to_string()),

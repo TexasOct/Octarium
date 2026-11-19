@@ -11,6 +11,7 @@ pub(crate) struct ServiceIdentity {
 pub(crate) struct Inner {
     pub(super) permission_consumer: octarium_domain::session::permission::PermissionConsumer,
     pub(super) terminal_ingress: terminal::Sender,
+    pub(super) reserved_ingress: provisioning::Sender,
     pub(super) terminal_sequence: AtomicU64,
     pub(super) agents: Option<Arc<dyn octarium_sessions::agents::SessionAgentDirectory>>,
     pub(super) workspace: WorkspaceKey,

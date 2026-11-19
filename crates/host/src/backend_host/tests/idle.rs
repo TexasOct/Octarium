@@ -378,9 +378,24 @@ fn public_host_settled_five_seconds_schedules_then_exactly_drains_without_losing
         wait_for(&handle, &session, |value| {
             matches!(value.runtime, crate::domain::RuntimeState::Running)
         });
+        wait_for(&handle, &session, |value| {
+            !value.settings.pending && value.settings.operation.is_none()
+        });
         let bootstrap = handle.snapshot_subscribe(vec![], None).unwrap();
         drop(bootstrap.subscription);
         assert!(entered_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        {
+            let mut trace = trace.lock().unwrap();
+            trace.hold_history = true;
+            trace.history_reply = Some(serde_json::json!({
+                "entries": [{
+                    "id": "idle-history-receipt",
+                    "type": "message",
+                    "message": {"role": "user", "content": "retained source bytes"}
+                }],
+                "leafId": "idle-history-receipt"
+            }));
+        }
         let history_event = crate::pi::protocol::decode_record(
             serde_json::json!({"type":"message_end","message":{"role":"user","content":"retained source bytes"}}),
         );
@@ -394,6 +409,30 @@ fn public_host_settled_five_seconds_schedules_then_exactly_drains_without_losing
                 generation: 41,
                 kind: crate::pi::process::RuntimeEventKind::Record(history_event),
             });
+        // MessageEnd starts a real history catchup. A settlement observed
+        // while that receipt is outstanding cannot start the idle grace, and
+        // completion of the read must not manufacture a new settlement.
+        let until = Instant::now() + Duration::from_secs(2);
+        loop {
+            let mut trace = trace.lock().unwrap();
+            if !trace.held_history.is_empty() {
+                trace.hold_history = false;
+                let responses = trace.held_history.drain(..).collect::<Vec<_>>();
+                trace.events.extend(responses);
+                break;
+            }
+            drop(trace);
+            assert!(
+                Instant::now() < until,
+                "MessageEnd did not start history catchup"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        wait_for(&handle, &session, |value| {
+            value.conversation.leaf_id.as_deref() == Some("idle-history-receipt")
+                && !value.settings.pending
+                && value.settings.operation.is_none()
+        });
         trace
             .lock()
             .unwrap()

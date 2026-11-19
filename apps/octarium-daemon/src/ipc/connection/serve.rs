@@ -193,7 +193,7 @@ fn route_request(
 fn work_kind(name: &str) -> WorkKind {
     match name {
         OPERATION_QUERY => WorkKind::Query,
-        OPERATION_COMMAND => WorkKind::Command,
+        OPERATION_COMMAND | octarium_wire::catalog::OPERATION_REGISTRY_COMMAND => WorkKind::Command,
         _ => WorkKind::Control,
     }
 }

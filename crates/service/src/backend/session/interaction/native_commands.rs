@@ -35,6 +35,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let result = self.validate_command_discovery(&lease).and_then(|()| {
             let id = &lease.session.session;
             if self.state.interaction.native_commands.contains_key(id)
+                || self.state.interaction.renames.contains_key(id)
                 || self.state.sessions.prompts.contains_key(id)
                 || self.state.sessions.runtime_intents.contains_key(id)
                 || !matches!(

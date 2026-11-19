@@ -81,6 +81,7 @@ mod handle;
 mod history;
 mod lifecycle;
 mod preview;
+mod provisioning;
 mod queue;
 pub(crate) mod runtime;
 mod session;
@@ -92,6 +93,7 @@ mod worker;
 
 pub(crate) use handle::{Inner, ServiceIdentity};
 pub use handle::{LocalBackend, allocate_service_id, try_allocate_service_id};
+pub use provisioning::{ReservedPromptAcceptance, ReservedPromptAccepted};
 pub use session::settings::project_settings_controls;
 pub use snapshot::session_snapshot;
 pub(crate) use snapshot::settings_snapshot;

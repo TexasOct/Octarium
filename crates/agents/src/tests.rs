@@ -1,7 +1,9 @@
 //! Two independent fake implementations through the real durable registry.
 mod bounded_poll;
 mod discovery_scope;
+mod fresh_start;
 mod legacy_opening;
+mod provisioning;
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Duration,

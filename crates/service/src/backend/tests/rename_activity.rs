@@ -8,16 +8,14 @@ fn rename_only_attachment_becomes_idle_after_confirmed_state_without_a_turn() {
     h.worker.open_session(key.clone()).unwrap();
     let rename = h
         .backend
-        .command(Command::RenameSession {
-            session: key.clone(),
-            name: "renamed".into(),
-        })
+        .command(rename_command(&h, &key, "renamed".into()))
         .unwrap();
     h.worker.run_once();
     assert!(matches!(rename.try_poll().unwrap(), RequestPoll::Pending));
     h.settle_start(&key.session);
     let generation = h.worker.attached_generation(&key).unwrap();
     h.worker.run_once();
+    super::rename::rename_ack(&mut h, &key);
     assert!(matches!(
         rename.try_poll().unwrap(),
         RequestPoll::Ready(Ok(_))
@@ -53,15 +51,13 @@ fn rename_startup_requires_explicit_idle_evidence_and_never_clears_active_work()
         h.worker.open_session(key.clone()).unwrap();
         let rename = h
             .backend
-            .command(Command::RenameSession {
-                session: key.clone(),
-                name: "renamed".into(),
-            })
+            .command(rename_command(&h, &key, "renamed".into()))
             .unwrap();
         h.worker.run_once();
         h.settle_start(&key.session);
         let generation = h.worker.attached_generation(&key).unwrap();
         h.worker.run_once();
+        super::rename::rename_ack(&mut h, &key);
         assert!(matches!(
             rename.try_poll().unwrap(),
             RequestPoll::Ready(Ok(_))

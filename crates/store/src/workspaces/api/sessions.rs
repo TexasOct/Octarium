@@ -13,7 +13,7 @@ use octarium_domain::{
 };
 
 use super::{RegistryMutation, WorkspaceRegistryAdapter};
-use crate::persistence::{BackendStateError, BackendStateV1};
+use crate::persistence::{BackendStateError, BackendStateV2};
 
 /// One confirmed resident session's durable read scope and cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +177,59 @@ impl WorkspaceRegistryAdapter {
         })?;
         Ok((bound.expect("successful session binding"), revision))
     }
+    /// Nonwaiting resident check before retaining a reserved fresh owner. This
+    /// grants no launch permission: the background launch must independently
+    /// revalidate the durable member with `bind_fresh_session_launch`.
+    pub fn check_fresh_session_member(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+        agent: &str,
+        expected_epoch: u64,
+    ) -> Result<(), BackendError> {
+        let guard = self.state.try_lock().map_err(|_| {
+            BackendError::new(ErrorCode::Busy, "fresh session registry is unavailable")
+        })?;
+        if expected_epoch == 0
+            || guard.state.session_owner(id) != Some(workspace)
+            || guard.state.session_epochs.get(id) != Some(&expected_epoch)
+            || guard.state.session_agents.get(id).map(String::as_str) != Some(agent)
+            || guard.state.session_bindings.contains_key(id)
+        {
+            return Err(super::backend_state_error(
+                BackendStateError::ConflictingSessionBinding,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Admit a new process for an already reserved member. Unlike ordinary
+    /// binding, this cannot create membership, change its agent, or resume a
+    /// confirmed native source. Validation reads the current durable document
+    /// under the same registry writer locks as all ownership transitions.
+    pub fn bind_fresh_session_launch(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+        agent: &str,
+        expected_epoch: u64,
+    ) -> Result<(String, u64), BackendError> {
+        self.mutate_inner(|state| {
+            if expected_epoch == 0
+                || state.session_owner(id) != Some(workspace)
+                || state.session_epochs.get(id) != Some(&expected_epoch)
+                || state.session_agents.get(id).map(String::as_str) != Some(agent)
+                || state.session_bindings.contains_key(id)
+            {
+                return Err(BackendStateError::ConflictingSessionBinding);
+            }
+            Ok(super::RegistryMutation::Unchanged((
+                agent.to_owned(),
+                expected_epoch,
+            )))
+        })
+    }
+
     /// Creates a fresh immutable session owner and updates its project's default
     /// in one durable registry revision. Existing session ownership is unchanged.
     pub fn bind_new_session_with_project_agent(
@@ -416,7 +469,7 @@ impl WorkspaceRegistryAdapter {
 
     fn with_current_state<T>(
         &self,
-        read: impl FnOnce(&BackendStateV1) -> T,
+        read: impl FnOnce(&BackendStateV2) -> T,
     ) -> Result<T, BackendError> {
         let mut guard = self.state.lock().map_err(|_| {
             BackendError::new(ErrorCode::ReadFailed, "registry state lock is poisoned")
@@ -445,7 +498,30 @@ impl WorkspaceRegistryAdapter {
         binding: crate::persistence::SessionBinding,
         revision: u64,
     ) -> Result<(), BackendError> {
+        self.confirm_launch(binding, revision, false)
+    }
+
+    /// Commit only a new native binding for the exact fresh member. Even an
+    /// identical concurrent confirmation is not this launch’s receipt.
+    pub fn confirm_fresh_session_launch(
+        &self,
+        binding: crate::persistence::SessionBinding,
+        revision: u64,
+    ) -> Result<(), BackendError> {
+        self.confirm_launch(binding, revision, true)
+    }
+
+    fn confirm_launch(
+        &self,
+        binding: crate::persistence::SessionBinding,
+        revision: u64,
+        fresh: bool,
+    ) -> Result<(), BackendError> {
         self.mutate(|state| {
+            if fresh && (revision == 0 || state.session_bindings.contains_key(&binding.session_id))
+            {
+                return Err(BackendStateError::ConflictingSessionBinding);
+            }
             if state
                 .session_epochs
                 .get(&binding.session_id)

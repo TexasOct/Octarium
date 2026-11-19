@@ -203,6 +203,7 @@ impl RuntimeDependencies {
                     let mut runtime = self.make_runtime();
                     let generation = runtime
                         .start(octarium_agent_protocol::AgentLaunchRequest {
+                            fresh_membership_epoch: None,
                             session: owner.session().clone(),
                             workspace: project.to_path_buf(),
                             storage_root: Some(root.to_path_buf()),
@@ -249,6 +250,7 @@ impl RuntimeDependencies {
                 }
                 runtime
                     .start(octarium_agent_protocol::AgentLaunchRequest {
+                        fresh_membership_epoch: None,
                         session: owner.session().clone(),
                         workspace: project.to_path_buf(),
                         storage_root: Some(root.to_path_buf()),
@@ -298,6 +300,9 @@ pub(super) struct BoxedRuntimeAdapter(Box<dyn RuntimeAdapter>);
 mod tests;
 
 impl RuntimeAdapter for BoxedRuntimeAdapter {
+    fn has_pending_cleanup(&self) -> bool {
+        self.0.has_pending_cleanup()
+    }
     fn set_permission_consumer(
         &mut self,
         consumer: octarium_domain::session::permission::PermissionConsumer,

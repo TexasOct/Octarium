@@ -180,6 +180,11 @@ impl ControlledBackend {
                 revision: 0,
             },
             registry: RegistrySnapshot {
+                version: None,
+                workspace_naming: HashMap::from([(
+                    workspace.workspace.clone(),
+                    octarium_domain::workspace::WorkspaceNaming::user(),
+                )]),
                 projects: vec![],
                 workspaces: vec![WorkspaceDefinition {
                     id: workspace.workspace.clone(),

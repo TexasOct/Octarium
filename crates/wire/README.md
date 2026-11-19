@@ -13,6 +13,9 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 | [src/lifecycle.rs](src/lifecycle.rs) | Retained outcomes, cancellation, permissions, models, settings controls and subscriptions; [src/lifecycle/controls.rs](src/lifecycle/controls.rs) advertised controls |
 | [src/session.rs](src/session.rs) | Session snapshots, openings, settings intents and queue payloads; [src/session/patch.rs](src/session/patch.rs) cursor-fenced subscription-local field replacements; [src/session/reading.rs](src/session/reading.rs) service-persisted message keys, read state and unread counts |
 | [src/files.rs](src/files.rs) | File preview, save targets, fingerprints and loaded/stat answers; [src/files/access.rs](src/files/access.rs) editor/image access and directory watches |
+| [src/file_create.rs](src/file_create.rs) | Exclusive file-create capture/execute and original-only receipt inspection; serialized evidence is not a grant |
+| [src/workspace_naming.rs](src/workspace_naming.rs) | Backend-owned workspace naming provenance, revision and settlement DTOs |
+| [src/workspace_provisioning.rs](src/workspace_provisioning.rs) | Durable reservation originals and membership facts; daemon-owned client correlation |
 | [src/git.rs](src/git.rs) | Git jobs, observations and mutation receipts |
 | [src/pty.rs](src/pty.rs) | PTY mappings, redacted output grants and terminal snapshots |
 | [src/registry.rs](src/registry.rs) | Registry snapshots/removal, captured authority, import and project validation |
@@ -67,6 +70,10 @@ the owner path above is canonical and the file name still names the module.
   service/incarnation fences and opaque reader-local continuations. Expired or
   changed views require a new tail read; they are not silently exhausted. This
   does not change bootstrap snapshots into paged subscriptions.
+- Schema 20 additionally requires captured service/opening session rename fences,
+  exact workspace naming and file-create receipt contracts. Peers at 19 or below
+  cannot satisfy the combined authority contract and are refused. Transport
+  `PROTOCOL_VERSION` remains 5.
 - Schema 13 adds `SessionUpdated`: only changed session fields are transmitted.
   Model/thinking selections, choices and controls are independently replaceable;
   catalog and history updates omit unchanged settings/history/catalog data.
@@ -94,6 +101,38 @@ the owner path above is canonical and the file name still names the module.
   anything. `Hello`/`Ready` negotiate the highest common schema.
 - `WireCapabilities` carries the host's schema window and non-operation `features`;
   the client gates affordances on the served inventory.
+- The additive `files.create.v1` operation is served only with
+  `files.create_file.v1`. Capture/Execute bind the full daemon service, acquired
+  workspace, connection-owned one-use grant and immutable directory evidence.
+  Serialized evidence is not a grant. Inspect uses the backend/workspace/operation
+  key independently of the old epoch, acquisition or root and never executes.
+  Receipt phases remain Prepared/InFlight/Completed/Refused/Unknown; a missing
+  record, Busy or lost reply never authorizes replay. Directory intent currently
+  returns a durable Unsupported refusal, not a fabricated mkdir receipt.
+  Unsupported peers refuse the additive operation; it adds no separate schema bump.
+- The additive `workspace.provisioning.v1` operation requires the served
+  `workspace.provisioning.reserve.v1` feature. Reserve binds the full expected
+  service, frozen intent and one retained workspace/session proposal. Inspect
+  reads the original operation on the same backend, including at a replacement
+  epoch; it never reserves or executes. The authenticated daemon supplies its
+  stable backend-local client correlation; requests and replies carry no claimed
+  client namespace. Reservation validation uses durable session identities
+  (1–512 UTF-8 bytes, no controls; whitespace preserved) and registered agent keys
+  (1–128 ASCII alphanumeric/`-_.` bytes), not workspace-shaped identities or
+  editable labels. Missing/Busy/Unknown never authorize replay. Neither operation
+  starts a process, acquires a workspace, hands off a draft or claims Send/native
+  acceptance. Unsupported peers refuse; there is no separate schema bump.
+- Separate `workspace.provisioning.execute.v1` requires
+  `workspace.provisioning.execute_pi_text.v1` at the same schema/minimum 21/21.
+  [workspace_provisioning/execution](src/workspace_provisioning/execution.rs) owns
+  strict Execute/Inspect envelopes for the exact reserved original. Execute may
+  start only a newly armed Pi text original; Inspect and duplicates are reads,
+  never restart permission. The existing `AcceptedInProcess` tag projects durable
+  historical native-ACK evidence, including after restart: its original service
+  epoch/generation/opening/request/dispatch revision grants no current runtime
+  authority, draft handoff or task completion. Execute/Inspect prefer it over
+  stale process state. Unknown remains uncertain; neither Reserved nor Missing
+  permits automatic replay or draft clearing. Unsupported peers refuse.
 - Every enum is internally tagged (`kind`/`state`) and every string identity is
   validated when converted from the wire.
 - `TryFrom<Wire*>` validates; `From<&api::*>` is total. Unsupported API variants

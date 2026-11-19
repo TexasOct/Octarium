@@ -4,7 +4,7 @@ use octarium_agents::{
     AgentDirectory,
     test_support::{Fixture, Trace, fixture, registry},
 };
-use octarium_store::persistence::BackendStateV1;
+use octarium_store::persistence::BackendStateV2;
 
 use super::*;
 
@@ -87,7 +87,7 @@ impl AgentCreationHarness {
             .backend_state_path(&self.fixture.registry.key().generation)
     }
 
-    fn document(&self) -> BackendStateV1 {
+    fn document(&self) -> BackendStateV2 {
         serde_json::from_slice(&fs::read(self.registry_path()).unwrap()).unwrap()
     }
 

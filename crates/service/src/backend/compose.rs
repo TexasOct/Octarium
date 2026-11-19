@@ -45,9 +45,11 @@ impl LocalBackend {
         };
         let hub = EventHub::new(service.clone(), initial_snapshot);
         let (terminal_ingress, terminal_rx) = terminal::channel();
+        let (reserved_ingress, reserved_rx) = provisioning::channel();
         let inner = Arc::new(Inner {
             permission_consumer: runtime.permission_consumer(),
             terminal_ingress,
+            reserved_ingress,
             terminal_sequence: AtomicU64::new(1),
             agents: runtime.agent_directory(),
             workspace: config.workspace.clone(),
@@ -79,6 +81,9 @@ impl LocalBackend {
                 sessions: HashMap::new(),
                 opening: lifecycle::OpeningState::new(),
                 prompts: HashMap::new(),
+                native_prompt_naming: Vec::new(),
+                reserved_prompts: Vec::new(),
+                reserved_starts: Vec::new(),
                 runtime_intents: HashMap::new(),
                 child_history: Default::default(),
             },
@@ -111,6 +116,7 @@ impl LocalBackend {
                 editor_text: session::EditorTextState::default(),
                 command_discoveries: Vec::new(),
                 native_commands: HashMap::new(),
+                renames: HashMap::new(),
                 permission_decisions: HashMap::new(),
                 inspections: HashMap::new(),
             },
@@ -124,6 +130,7 @@ impl LocalBackend {
         };
         let worker = LocalBackendWorker {
             terminal_rx,
+            reserved_rx,
             inner: Arc::clone(&inner),
             state,
             command_rx,

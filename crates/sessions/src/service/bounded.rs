@@ -202,7 +202,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub(super) fn bounded_poll_ready(&self) -> bool {
         self.bounded_poll.as_ref().is_some_and(|state| {
             state.failure.is_none()
-                && (state.unresolved
+                && (self.runtime_cleanup_pending()
+                    || state.unresolved
                     || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
                     || !self.queue_physical.is_empty()
                     || self

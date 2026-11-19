@@ -13,6 +13,7 @@ mod accounted_directory;
 #[cfg(unix)]
 mod accounted_process;
 mod bounded_poll;
+mod cleanup;
 use crate::pi::{
     process::{RuntimeEvent, RuntimeEventKind},
     protocol::decode_record,
@@ -161,6 +162,7 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
         let id = SessionId::new("owned-source");
         let original = runtime
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: directory.path().to_path_buf(),
                 storage_root: Some(directory.path().to_path_buf()),
@@ -246,6 +248,7 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
         assert_eq!(trace.lock().unwrap().pins[&(id.clone(), original)], 1);
         let replacement = runtime
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: directory.path().to_path_buf(),
                 storage_root: Some(directory.path().to_path_buf()),
@@ -396,6 +399,7 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
         let id = SessionId::new("native-custody");
         let generation = runtime
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: directory.path().to_path_buf(),
                 storage_root: Some(directory.path().to_path_buf()),

@@ -1,0 +1,214 @@
+//! Preselection naming uses durable authority without composing a workspace.
+use octarium_api::{BackendId, Command, CommandResult, identity::allocate_service_id};
+use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance};
+use octarium_host::{RuntimeDependencies, StartupConfig};
+use octarium_protocol::Epoch;
+
+use super::*;
+
+fn fixture() -> (tempfile::TempDir, DaemonState, WorkspaceKey) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let dependencies = RuntimeDependencies::from_catalog(
+        || panic!("preselection must not construct a runtime"),
+        Arc::new(octarium_pi::agent::catalog::PiCatalog::with_model_reader(
+            Arc::new(|_| panic!("preselection must not read the SDK")),
+        )),
+    );
+    fixture_with_dependencies(dir, root, dependencies)
+}
+
+pub(super) fn fixture_with_dependencies(
+    dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    dependencies: RuntimeDependencies,
+) -> (tempfile::TempDir, DaemonState, WorkspaceKey) {
+    let host = crate::backend::host::Host::open(
+        StartupConfig {
+            session_root_override: Some(dir.path().join("sessions")),
+            metadata_path: dir.path().join("metadata.json"),
+        },
+        Epoch(1),
+        dependencies,
+    )
+    .unwrap();
+    let (owner, info, capabilities) = host.into_parts();
+    let service = allocate_service_id(owner.backend_id().clone()).unwrap();
+    let state = DaemonState::new(owner, info, capabilities, service);
+    let CommandResult::ProjectRegistered(project) = state
+        .registry_command(Command::RegisterProject {
+            root,
+            display_name: "Project".into(),
+            description: None,
+        })
+        .unwrap()
+    else {
+        panic!("expected registered project");
+    };
+    let CommandResult::WorkspaceRegistered(workspace) = state
+        .registry_command(Command::RegisterWorkspace {
+            definition: WorkspaceDefinition {
+                id: WorkspaceId::parse("preselection-workspace").unwrap(),
+                project_id: project.id,
+                name: "Original".into(),
+                session_ids: vec![],
+            },
+        })
+        .unwrap()
+    else {
+        panic!("expected registered workspace");
+    };
+    (dir, state, workspace)
+}
+
+#[test]
+fn preselection_workspace_rename_publishes_exact_fences_without_runtime_composition() {
+    let (_dir, state, workspace) = fixture();
+    let before = state.registry_snapshot().unwrap().to_api().unwrap();
+    let expected_revision = before.workspace_naming[&workspace.workspace].revision;
+    let CommandResult::WorkspaceRenamed {
+        workspace: renamed,
+        name,
+        naming,
+        revision,
+    } = state
+        .registry_command(Command::RenameWorkspace {
+            workspace: workspace.clone(),
+            expected_revision,
+            name: "Background workspace".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected the exact committed rename receipt");
+    };
+    assert_eq!(renamed, workspace);
+    assert_eq!(name, "Background workspace");
+    assert_eq!(naming.revision, expected_revision + 1);
+    assert_eq!(naming.provenance, WorkspaceNameProvenance::User);
+    assert!(naming.auto_name_settled);
+    assert!(revision >= naming.revision);
+    let after = state.registry_snapshot().unwrap().to_api().unwrap();
+    assert_eq!(after.workspace_naming[&workspace.workspace], naming);
+    assert_eq!(after.workspaces[0].name, name);
+    assert_eq!(
+        after.workspaces[0].project_id,
+        before.workspaces[0].project_id
+    );
+    assert_eq!(
+        after.workspaces[0].session_ids,
+        before.workspaces[0].session_ids
+    );
+    assert!(state.workspaces.lock().unwrap().is_empty());
+    assert!(state.tickets.lock().unwrap().is_empty());
+
+    let error = state
+        .registry_command(Command::RenameWorkspace {
+            workspace,
+            expected_revision,
+            name: "Stale dialog".into(),
+        })
+        .unwrap_err();
+    assert_eq!(error.code, WireErrorCode::StaleRevision);
+    let unchanged = state.registry_snapshot().unwrap().to_api().unwrap();
+    assert_eq!(unchanged.workspaces, after.workspaces);
+    assert_eq!(unchanged.workspace_naming, after.workspace_naming);
+}
+
+#[test]
+fn preselection_workspace_rename_refuses_foreign_backend_before_local_id_lookup() {
+    let (_dir, state, workspace) = fixture();
+    let before = state.registry_snapshot().unwrap().to_api().unwrap();
+    let error = state
+        .registry_command(Command::RenameWorkspace {
+            workspace: WorkspaceKey {
+                backend: BackendId::parse("foreign-daemon").unwrap(),
+                workspace: workspace.workspace.clone(),
+            },
+            expected_revision: before.workspace_naming[&workspace.workspace].revision,
+            name: "Must not apply".into(),
+        })
+        .unwrap_err();
+    assert_eq!(error.code, WireErrorCode::WrongBackend);
+    let after = state.registry_snapshot().unwrap().to_api().unwrap();
+    assert_eq!(after.workspaces, before.workspaces);
+    assert_eq!(after.workspace_naming, before.workspace_naming);
+    assert!(state.workspaces.lock().unwrap().is_empty());
+}
+
+#[test]
+fn preselection_project_rename_is_name_only_and_fenced_by_registry_version() {
+    let (_dir, state, workspace) = fixture();
+    let initial = state.registry_snapshot().unwrap().to_api().unwrap();
+    let mut project = initial.projects[0].clone();
+    project.description = Some("Keep this description".into());
+    state
+        .registry_command(Command::UpdateProject {
+            project: project.clone(),
+        })
+        .unwrap();
+    let before = state.registry_snapshot().unwrap().to_api().unwrap();
+    let version = before.version.as_ref().unwrap();
+    let rename = |backend, generation: String, revision, name: &str| Command::RenameProject {
+        backend,
+        project: project.id.clone(),
+        expected_generation: generation,
+        expected_revision: revision,
+        name: name.into(),
+    };
+    for (backend, generation, expected_error) in [
+        (
+            BackendId::parse("foreign-daemon").unwrap(),
+            version.generation.clone(),
+            WireErrorCode::WrongBackend,
+        ),
+        (
+            workspace.backend.clone(),
+            "retired-generation".into(),
+            WireErrorCode::StaleService,
+        ),
+    ] {
+        assert_eq!(
+            state
+                .registry_command(rename(backend, generation, version.revision, "Refused"))
+                .unwrap_err()
+                .code,
+            expected_error
+        );
+    }
+    let submit = |name| {
+        state.registry_command(rename(
+            workspace.backend.clone(),
+            version.generation.clone(),
+            version.revision,
+            name,
+        ))
+    };
+    let CommandResult::ProjectRenamed {
+        backend,
+        project: renamed,
+        generation,
+        revision,
+        name,
+    } = submit(" Renamed ").unwrap()
+    else {
+        panic!("expected a project rename receipt");
+    };
+    assert_eq!(backend, workspace.backend);
+    assert_eq!(renamed, project.id);
+    assert_eq!(generation, version.generation);
+    assert_eq!(revision, version.revision + 1);
+    assert_eq!(name, "Renamed");
+    assert_eq!(
+        submit("Stale dialog").unwrap_err().code,
+        WireErrorCode::StaleRevision
+    );
+    let after = state.registry_snapshot().unwrap().to_api().unwrap();
+    project.display_name = "Renamed".into();
+    assert_eq!(after.projects, vec![project]);
+    assert_eq!(after.workspaces, before.workspaces);
+    assert_eq!(after.workspace_naming, before.workspace_naming);
+    assert_eq!(after.version.unwrap().revision, version.revision + 1);
+    assert!(state.workspaces.lock().unwrap().is_empty());
+    assert!(state.tickets.lock().unwrap().is_empty());
+}

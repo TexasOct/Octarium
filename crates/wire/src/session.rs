@@ -617,16 +617,24 @@ impl TryFrom<&api::snapshots::SessionSnapshot> for WireSessionSnapshot {
     type Error = WireBackendError;
 
     fn try_from(value: &api::snapshots::SessionSnapshot) -> Result<Self, Self::Error> {
-        Self::with_reading(value, WireConversationSnapshot::try_from(&value.conversation)?,
-            WireTranscriptSnapshot::from(&value.transcript), value.reading_window.map(Into::into),
-            WireSessionSummary::from(&value.summary))
+        Self::with_reading(
+            value,
+            WireConversationSnapshot::try_from(&value.conversation)?,
+            WireTranscriptSnapshot::from(&value.transcript),
+            value.reading_window.map(Into::into),
+            WireSessionSummary::from(&value.summary),
+        )
     }
 }
 
 impl WireSessionSnapshot {
-    fn with_reading(value: &api::snapshots::SessionSnapshot, conversation: WireConversationSnapshot,
-        transcript: WireTranscriptSnapshot, reading_window: Option<WireReadingWindow>,
-        summary: WireSessionSummary) -> Result<Self, WireBackendError> {
+    fn with_reading(
+        value: &api::snapshots::SessionSnapshot,
+        conversation: WireConversationSnapshot,
+        transcript: WireTranscriptSnapshot,
+        reading_window: Option<WireReadingWindow>,
+        summary: WireSessionSummary,
+    ) -> Result<Self, WireBackendError> {
         Ok(Self {
             key: WireSessionKey::from(&value.key),
             summary,

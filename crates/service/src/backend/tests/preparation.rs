@@ -105,7 +105,6 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
             .clone();
         if matches!(mutation, "replacement" | "aba") {
             let mut new = original.clone();
-            new.name = "Late replacement".into();
             new.session_ids = vec![octarium_domain::SessionId::new("replacement-member")];
             registry.update_workspace(new).unwrap();
             if mutation == "aba" {
@@ -212,10 +211,17 @@ fn registry_admission_parked_by_keeps_original_authority_through_aba() {
     h.worker.inner.run_once();
     assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
     let registry = h.worker.state.services.registry.clone();
-    let mut changed = original.clone();
-    changed.name = "Parked concurrent mutation".into();
-    registry.update_workspace(changed).unwrap();
-    registry.update_workspace(original).unwrap();
+    let naming = registry.workspace_naming(&original.id).unwrap();
+    registry
+        .rename_workspace(
+            &original.id,
+            naming.revision,
+            "Parked concurrent mutation".into(),
+        )
+        .unwrap();
+    registry
+        .rename_workspace(&original.id, naming.revision + 1, original.name)
+        .unwrap();
     drop(held);
     h.worker
         .inner
@@ -310,11 +316,14 @@ fn registry_admission_original_authority_rejects_rename_aba_replacement() {
                 registry.remove_workspace(&original.id).unwrap();
                 registry.register_workspace(original.clone()).unwrap();
             } else {
-                let mut renamed = original.clone();
-                renamed.name = "Concurrent rename".into();
-                registry.update_workspace(renamed).unwrap();
+                let naming = registry.workspace_naming(&original.id).unwrap();
+                registry
+                    .rename_workspace(&original.id, naming.revision, "Concurrent rename".into())
+                    .unwrap();
                 if mutation == 1 {
-                    registry.update_workspace(original.clone()).unwrap();
+                    registry
+                        .rename_workspace(&original.id, naming.revision + 1, original.name.clone())
+                        .unwrap();
                 }
             }
             if !approved {

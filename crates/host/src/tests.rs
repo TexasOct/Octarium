@@ -130,7 +130,7 @@ fn owner_creates_durable_agent_bound_sessions_without_constructing_runtime() {
         owner.project_settings_reader()(&f.root).unwrap().models[0].provider,
         "second"
     );
-    let persisted: crate::persistence::BackendStateV1 = serde_json::from_slice(
+    let persisted: crate::persistence::BackendStateV2 = serde_json::from_slice(
         &std::fs::read(owner.paths().backend_state_path(owner.generation())).unwrap(),
     )
     .unwrap();

@@ -8,9 +8,11 @@ use std::{
 };
 
 use octarium_agent_protocol::RecordedSelection;
-use octarium_api::{Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey};
+use octarium_api::{
+    Command, CommandResult, ErrorCode, Query, QueryResult, RequestPoll, WorkspaceKey,
+};
 
-use super::super::*;
+use super::{super::*, prepare_approved_until};
 use crate::{
     RuntimeDependencies,
     domain::{
@@ -270,17 +272,30 @@ fn attach(host: &LocalBackendHost) -> octarium_api::SessionKey {
 
 fn release_scoped_runtime(host: &LocalBackendHost, session: octarium_api::SessionKey) {
     let handle = host.handle().unwrap();
-    let request = handle
-        .command(Command::ReleaseSession {
-            lease: octarium_api::identity::RuntimeLease {
-                service: handle.identity(),
-                session,
-                generation: 41,
-            },
-        })
-        .unwrap();
+    let lease = octarium_api::identity::RuntimeLease {
+        service: handle.identity(),
+        session,
+        generation: 41,
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let request = loop {
+        match handle.command(Command::ReleaseSession {
+            lease: lease.clone(),
+        }) {
+            Ok(request) => break request,
+            Err(error)
+                if error.code == ErrorCode::Busy && error.detail == "backend admission is busy" =>
+            {
+                assert!(Instant::now() < deadline, "release admission stalled");
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("release admission failed: {error}"),
+        }
+    };
     assert!(matches!(
-        request.wait_timeout(Duration::from_secs(2)).unwrap(),
+        request
+            .wait_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap(),
         RequestPoll::Ready(Ok(CommandResult::Released { .. }))
     ));
 }
@@ -305,10 +320,17 @@ fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_rel
         let initial = host.service_id().unwrap();
         assert_eq!(host.handle().unwrap().identity(), initial);
         let first = attach(&host);
-        let token = host
-            .prepare_rebind(&source, Some(f.keys[1].clone()))
-            .unwrap();
-        assert_eq!(count.load(Ordering::SeqCst), 2);
+        let mut attempts = 0;
+        // A refused approval is terminal for its original token. The shared
+        // fixture cancels that preparation before requesting a fresh one.
+        let token = prepare_approved_until(
+            &mut host,
+            Some(f.keys[1].clone()),
+            Instant::now() + Duration::from_secs(3),
+            &mut attempts,
+        );
+        assert_eq!(host.binding(), source);
+        assert_eq!(count.load(Ordering::SeqCst), 1 + attempts);
         let candidate = host
             .transition
             .as_ref()
@@ -321,13 +343,6 @@ fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_rel
         assert_ne!(initial, next);
         assert_eq!(next.backend, initial.backend);
         assert_eq!(candidate.session_root_override, raw);
-        observe(&mut host, &token, |value| {
-            matches!(value, HostRebindPoll::Prepared(_))
-        });
-        host.approve_rebind(&token).unwrap();
-        observe(&mut host, &token, |value| {
-            matches!(value, HostRebindPoll::Approved(_))
-        });
         host.commit_rebind(&token, Duration::from_secs(2)).unwrap();
         assert!(matches!(
             observe(&mut host, &token, |value| matches!(
@@ -354,7 +369,7 @@ fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_rel
         assert!(host.worker.is_none());
         let trace = trace.lock().unwrap();
         assert_eq!(trace.starts.len(), 2);
-        for (index, (_, _, workspace, root)) in trace.starts.iter().enumerate() {
+        for (index, (runtime, _, workspace, root)) in trace.starts.iter().enumerate() {
             assert_eq!(workspace, &f.roots[index]);
             assert_eq!(
                 root,
@@ -362,7 +377,7 @@ fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_rel
                     .storage_root(&f.roots[index])
                     .unwrap())
             );
-            assert!(trace.polls.contains(&index));
+            assert!(trace.polls.contains(runtime));
         }
         assert_eq!(trace.readers, f.roots);
         assert_eq!(trace.stops.len(), 2);
@@ -421,9 +436,14 @@ fn production_recovery_uses_fresh_adapter_after_actual_failed_candidate_join() {
     .unwrap();
     attach(&host);
     let initial = host.service_id().unwrap();
-    let token = host
-        .prepare_rebind(&host.binding(), Some(f.keys[1].clone()))
-        .unwrap();
+    let mut attempts = 0;
+    let token = prepare_approved_until(
+        &mut host,
+        Some(f.keys[1].clone()),
+        Instant::now() + Duration::from_secs(3),
+        &mut attempts,
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 1 + attempts);
     let candidate_id = host
         .transition
         .as_ref()
@@ -433,13 +453,6 @@ fn production_recovery_uses_fresh_adapter_after_actual_failed_candidate_join() {
         .unwrap()
         .service_id()
         .unwrap();
-    observe(&mut host, &token, |value| {
-        matches!(value, HostRebindPoll::Prepared(_))
-    });
-    host.approve_rebind(&token).unwrap();
-    observe(&mut host, &token, |value| {
-        matches!(value, HostRebindPoll::Approved(_))
-    });
     host.commit_rebind(&token, Duration::from_secs(2)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
@@ -491,7 +504,7 @@ fn production_recovery_uses_fresh_adapter_after_actual_failed_candidate_join() {
     let recovery = host
         .recover_rebind(&token, Some(f.keys[1].clone()), Duration::from_secs(2))
         .unwrap();
-    assert_eq!(count.load(Ordering::SeqCst), 3);
+    assert_eq!(count.load(Ordering::SeqCst), 2 + attempts);
     let candidate = host
         .transition
         .as_ref()
@@ -537,7 +550,7 @@ fn production_recovery_uses_fresh_adapter_after_actual_failed_candidate_join() {
             .iter()
             .map(|row| row.0)
             .collect::<Vec<_>>(),
-        [0, 2]
+        [0, 1 + attempts]
     );
     assert_eq!(trace.lock().unwrap().stops.len(), 2);
     assert_eq!(std::fs::read(f.store.path()).unwrap(), f.rollback);
@@ -674,6 +687,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
     assert_eq!(
         adapter
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: id.clone(),
                 workspace: Path::new("workspace").to_path_buf(),
                 storage_root: Some(Path::new("raw/../root").to_path_buf()),

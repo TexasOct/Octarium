@@ -11,6 +11,7 @@ use octarium_domain::{
     SessionId,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };
+use octarium_sync::PoisonExt;
 
 use super::WorkspaceRegistryAdapter;
 use crate::persistence::BackendStateError;
@@ -60,6 +61,20 @@ impl WorkspaceRegistryAdapter {
         })
     }
 
+    /// Compare against the current durable registry and commit only the name.
+    pub fn rename_project(
+        &self,
+        id: &ProjectId,
+        expected_generation: &str,
+        expected_revision: u64,
+        name: String,
+    ) -> Result<(String, u64), BackendError> {
+        self.mutate(|state| {
+            let name = state.rename_project(id, expected_generation, expected_revision, name)?;
+            Ok((name, state.revision))
+        })
+    }
+
     pub fn remove_project(&self, project: &ProjectId) -> Result<CommandResult, BackendError> {
         self.mutate(|state| {
             state.remove_project(project)?;
@@ -83,6 +98,22 @@ impl WorkspaceRegistryAdapter {
         })
     }
 
+    /// Backend-only provisioning foundation; no API/wire creation route is implied.
+    pub fn allocate_placeholder_workspace(
+        &self,
+        project: &ProjectId,
+    ) -> Result<WorkspaceDefinition, BackendError> {
+        self.mutate(|state| state.allocate_placeholder_workspace(project))
+    }
+
+    /// Caller must supply service-proved acceptance, not a draft or generated title.
+    pub fn apply_accepted_workspace_user_text(
+        &self,
+        accepted: &crate::persistence::AcceptedWorkspaceUserText,
+    ) -> Result<crate::persistence::WorkspaceAutoNameOutcome, BackendError> {
+        self.mutate(|state| state.apply_accepted_workspace_user_text(accepted))
+    }
+
     pub fn update_workspace(
         &self,
         definition: WorkspaceDefinition,
@@ -90,6 +121,45 @@ impl WorkspaceRegistryAdapter {
         self.mutate(|state| {
             state.update_workspace(definition)?;
             Ok(CommandResult::Applied {
+                revision: state.revision,
+            })
+        })
+    }
+
+    /// Read a background dialog's naming fence from the durable generation.
+    pub fn workspace_naming(
+        &self,
+        id: &WorkspaceId,
+    ) -> Result<octarium_domain::workspace::WorkspaceNaming, BackendError> {
+        let guard = self.state.lock_or_recover();
+        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
+            .lock()
+            .map_err(|_| {
+                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+            })?;
+        self.read_current(&guard.generation)?
+            .workspace_naming
+            .get(id)
+            .cloned()
+            .ok_or_else(|| BackendError::new(ErrorCode::NotFound, "workspace is not registered"))
+    }
+
+    /// Commit only the name and return its exact durable fence and display value.
+    pub fn rename_workspace(
+        &self,
+        id: &WorkspaceId,
+        expected_revision: u64,
+        name: String,
+    ) -> Result<CommandResult, BackendError> {
+        self.mutate(|state| {
+            let naming = state.rename_workspace(id, expected_revision, name)?;
+            Ok(CommandResult::WorkspaceRenamed {
+                workspace: WorkspaceKey {
+                    backend: state.backend_id.clone(),
+                    workspace: id.clone(),
+                },
+                name: state.workspaces[id].name.clone(),
+                naming,
                 revision: state.revision,
             })
         })

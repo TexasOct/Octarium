@@ -32,6 +32,7 @@ Nothing here knows about GPUI, the desktop, or backend composition.
 | [lifecycle](src/service/lifecycle.rs), [startup](src/service/startup.rs), [stop](src/service/stop.rs), [idle](src/service/idle.rs) | Ownership lifecycle, start reservation and bounded retry, exact-generation stop custody, idle-release grace | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [poll](src/service/poll.rs), [prompt](src/service/prompt.rs), [queue](src/service/queue.rs) | Poll scheduling and burst drain, deferred/retained prompt delivery, queue custody phases and dispatch authority | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [bounded](src/service/bounded.rs), [poll](src/service/poll.rs), [idle](src/service/idle.rs), [lifecycle](src/service/lifecycle.rs), [queue](src/service/queue.rs) | Opt-in bounded and accounted poll ownership, typed failures, maintenance, retirement cleanup and drain gates | [Retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [provisioning](src/service/provisioning.rs), [dispatch arbitration](src/service/dispatch.rs) | Consuming, already-attached Pi text transport, exact original registry/runtime/settings fences and nonwaiting withdrawal with retained producer drain | [Dispatch custody](../../docs/spec/workspace/client-preference-persistence-contract.md#durable-dispatch-slot-marker) |
 | [validation](src/service/validation.rs), [command](src/service/command.rs), [inspection](src/service/inspection.rs), [logging](src/service/logging.rs) | Capability and lifecycle admission, command/settings delivery, inspection transport, diagnostic snapshots | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
 | [instrumentation alias](../telemetry/src/lib.rs) | Bounded, reviewable event fields for session start, dispatch and stop | [Logging policy](../logging/README.md) |
 
@@ -147,7 +148,42 @@ compiled under `cfg(test)` or the `test-support` feature; the production build
 never sees them. `SessionAgentDirectory::bind_new_with_project_agent` is the
 explicit atomic fresh-session/default seam; its default implementation refuses
 unsupported composition rather than splitting the transaction. The runtime
-scheduler does not own project-preference persistence.
+scheduler does not own project-preference persistence. Fresh reserved startup
+captures the registered product without rebinding membership. Its owner-local
+policy pins the exact recorded selection and nonzero membership epoch, refuses
+saved native substitution or joining an existing generation, and propagates the
+epoch into the actual worker launch. Only the matching start outcome can attach
+that fresh generation.
+
+## Reserved prompt transport
+
+`RuntimeService::dispatch_reserved_prompt` consumes a newly acknowledged store
+`WorkspaceDispatchWinner` for one already-attached Pi text destination. It does
+not Open, Create, Ensure, replace an ordinary prompt, reconnect or retry. Exact
+confirmed model/thinking and lifecycle facts must come from the same retained
+resource through `sync_reserved_prompt_settings`, never reservation/chooser
+intent. Attachments and other products are refused by this bounded slice.
+
+A background worker holds the original registry membership and runtime-generation
+fences through a bounded send. Withdrawal shares an atomic commitment point; a
+winning send retains its producer through physical drain, including close and
+preparation. Completion is published and native receipt correlation registered
+before event intake resumes. The current conservative gate can delay other
+sessions while an original dispatch worker is pending. Empty, ambiguous or lost
+receipts settle as unknown, never replay permission.
+
+`ReservedPromptReceipt` and its retained recorder prove transport admission
+only, not a positive native ACK, durable handoff or native acceptance. The local
+service correlates the exact positive native response before returning private
+acceptance proof. The host supports attached and fresh-start forwarding; the
+daemon Execute route consumes that proof on its worker and records durable
+historical evidence. First-Send UI and exact client draft handoff remain pending.
+
+Hidden failed-start cleanup is separate from attached-session state, poll output
+and queue exhaustion. Runtime-lock contention conservatively retains cleanup
+eligibility without waiting on the pump. Retirement and ordinary/bounded polling
+continue while `has_pending_cleanup` is true, including with no resident sessions
+and empty or explicitly drained output.
 
 ## Tests
 
@@ -159,6 +195,8 @@ scheduler does not own project-preference persistence.
 | [host tests](src/runtime/host/tests.rs) | Accepted receipts, unsent prompts and queue receive custody |
 | [service tests](src/service/tests.rs), [cases](src/service/tests/) | Starts, exact stops, queue control, drains, readiness and controller polling |
 | [bounded poll tests](src/service/tests/bounded_poll.rs), [accounted poll](src/service/tests/bounded_poll/accounted.rs), [queued admission](src/service/tests/bounded_poll/queued_admission.rs) | Opt-in default, count/accounted quotas and typed failures, port independence, whole-batch overproduction and malformed-report retention, maintenance turns, newer wakes, source-change hooks and retirement cleanup; borrowed FIFO admission retains the exact rejected/panicking front and suffix, and currentness reports empty/current/stale/quarantined fronts without taking them |
+| [reserved dispatch tests](src/service/tests/provisioning.rs), [arbitration tests](src/service/dispatch/tests.rs) | Original membership/settings fences, send/event ordering, withdrawal, close/drain, worker loss and one-shot commitment |
+| [fresh start tests](src/service/tests/fresh_start.rs) | Exact selection/epoch and original start-outcome fences, no generation adoption, nonblocking cleanup observation |
 | [logging tests](src/service/tests/logging.rs), [telemetry inventory tests](../telemetry/src/tests.rs) | Session event inventory and paired log identity |
 
 ## Checks

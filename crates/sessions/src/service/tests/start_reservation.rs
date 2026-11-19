@@ -251,6 +251,7 @@ fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_r
     assert_eq!(
         runtime.launches,
         [octarium_agent_protocol::AgentLaunchRequest {
+            fresh_membership_epoch: None,
             session: id.clone(),
             workspace: summary(&id.0).workspace_root,
             storage_root: Some(harness._root.path().to_path_buf()),

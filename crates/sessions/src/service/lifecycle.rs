@@ -14,6 +14,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn begin_retirement(&mut self) {
         let transitioned = !self.retiring;
         self.retiring = true;
+        for job in self.dispatch_jobs.values() {
+            let _ = job.owner.revoke();
+        }
         for owned in self.sessions.values() {
             if let Some((_, gate)) = &owned.queue_dispatch_gate {
                 gate.set_authority(None, false);
@@ -26,6 +29,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub fn retirement_started(&self) -> bool {
         self.retiring
+    }
+
+    /// Hidden failed-start custody survives session removal and empty output.
+    /// Contention keeps cleanup eligible; the service pump never waits here.
+    pub(super) fn runtime_cleanup_pending(&self) -> bool {
+        self.runtime
+            .try_lock()
+            .map_or(true, |runtime| runtime.has_pending_cleanup())
     }
 
     pub fn retirement_ready(&self) -> Result<bool, BackendError> {
@@ -48,6 +59,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if !producers.unclaimed.is_empty()
             || self.bounded_drain_gate()
             || !self.queue_physical.is_empty()
+            || !self.dispatch_jobs.is_empty()
             || self.poll_in_flight
             || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
             || !self.poll_batch.is_empty()
@@ -57,6 +69,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             || !self.retiring_starts.is_empty()
             || self.stops.values().any(|stop| stop.result.is_none())
         {
+            return Ok(false);
+        }
+        drop(producers);
+        if self.runtime_cleanup_pending() {
             return Ok(false);
         }
         Ok(self.sessions.values().all(|owned| {
@@ -106,7 +122,56 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         summary: SessionSummary,
         native: Option<octarium_agent_protocol::NativeSessionRef>,
     ) {
+        self.open_owned(workspace, summary, native, None);
+    }
+
+    /// Retain a new owner without consulting any saved/native source. Its exact
+    /// epoch and argv remain pinned until the original worker result attaches.
+    pub fn open_fresh(
+        &mut self,
+        workspace: WorkspaceKey,
+        summary: SessionSummary,
+        epoch: u64,
+        selection: octarium_agent_protocol::RecordedSelection,
+    ) -> Result<(), BackendError> {
+        if epoch == 0 || self.sessions.contains_key(&summary.id) {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "fresh runtime owner is unavailable",
+            ));
+        }
+        let (profile, catalog) = self.fresh_registration("pi")?;
+        if profile.identity().key.as_str() != "pi"
+            || profile.settings_discovery() != octarium_agent_protocol::SettingsDiscovery::Offline
+        {
+            return Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "fresh startup requires Pi offline settings",
+            ));
+        }
+        self.open_owned(
+            workspace,
+            summary,
+            None,
+            Some(super::FreshStart {
+                epoch,
+                selection,
+                profile,
+                catalog,
+            }),
+        );
+        Ok(())
+    }
+
+    fn open_owned(
+        &mut self,
+        workspace: WorkspaceKey,
+        summary: SessionSummary,
+        native: Option<octarium_agent_protocol::NativeSessionRef>,
+        fresh_start: Option<super::FreshStart>,
+    ) {
         let id = summary.id.clone();
+        self.revoke_reserved_prompt(&id);
         if self
             .sessions
             .get(&id)
@@ -115,7 +180,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             self.detach_owned_queue(&id, None);
             self.sessions.remove(&id);
         }
-        let native_identity = self.agent_catalog.confirmed_identity(&id);
+        let native_identity = fresh_start
+            .is_none()
+            .then(|| self.agent_catalog.confirmed_identity(&id))
+            .flatten();
         let native = native_identity
             .as_ref()
             .map(|identity| identity.locator.clone())
@@ -125,8 +193,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             prompt_ready: None,
             prompt_input: None,
             prompt_settings_ready: None,
+            dispatch_settings: None,
             queue_dispatch_gate: None,
             startup_selection: None,
+            fresh_start,
             delivered_prompt_lease: None,
             prompt_failure: None,
             start_attempt: None,
@@ -140,10 +210,27 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         });
     }
 
+    /// True until this owner's exact fresh launch result has attached.
+    pub fn fresh_start_pending(&self, id: &SessionId) -> bool {
+        self.sessions
+            .get(id)
+            .is_some_and(|owned| owned.fresh_start.is_some())
+    }
+
     /// Adopt an adapter-confirmed locator only for the current live owner.
     /// A later settings read cannot silently replace an existing native source.
     pub fn refresh_native_identity(&mut self, id: &SessionId) -> Option<SessionId> {
+        if self.sessions.get(id)?.fresh_start.is_some() {
+            return None;
+        }
         let identity = self.agent_catalog.confirmed_identity(id)?;
+        if self
+            .sessions
+            .get(id)
+            .is_some_and(|owned| owned.native_identity.as_ref() != Some(&identity))
+        {
+            self.revoke_reserved_prompt(id);
+        }
         let owned = self.sessions.get_mut(id)?;
         owned.native = Some(identity.locator.clone());
         owned.native_identity = Some(identity.clone());

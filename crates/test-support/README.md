@@ -34,7 +34,7 @@ tests. This library has no Pi dependency.
 | Entry | What to inspect |
 | --- | --- |
 | [Service queue-item tests](../service/src/tests/queue_items.rs) | Current consumer of the replay fixture; original queue-item/recovery behavior stays with its owner |
-| [Sessions README](../ui-sessions/README.md#tests), [Subagents README](../ui-subagents/README.md#tests-and-scoped-verification) | Current feature tests; the old controller/typed-client/host test modules are removed, so their filters are not runnable consumer coverage |
+| [Sessions README](../ui/ui-sessions/README.md#tests), [Subagents README](../ui/ui-subagents/README.md#tests-and-scoped-verification) | Current feature tests; the old controller/typed-client/host test modules are removed, so their filters are not runnable consumer coverage |
 | [Service test support](../service/src/test_support.rs) | Crate-local helpers remain with their owner rather than being exported here |
 
 This crate currently has no dedicated `tests/` integration target or declared

@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use octarium_api::{BackendId, MessageKey};
 use octarium_domain::workspace::{
-    ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceRestoreResolver,
+    ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance,
+    WorkspaceNaming, WorkspaceRestoreResolver,
 };
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +18,19 @@ use crate::persistence::metadata::validation::{
     MAX_WORKSPACES, valid_project_root, valid_session_identity, valid_text,
 };
 
-pub const BACKEND_STATE_VERSION: u32 = 1;
+mod codec;
+mod naming;
+mod provisioning;
+pub use naming::{
+    AcceptedWorkspaceUserText, WorkspaceAutoNameOutcome, WorkspaceUserTextCandidate,
+    workspace_user_text_candidate,
+};
+#[cfg(test)]
+mod tests;
+
+pub use codec::decode_backend_state;
+
+pub const BACKEND_STATE_VERSION: u32 = 5;
 
 /// Durable association. Workspace membership remains the source of authority.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +62,7 @@ impl SessionBinding {
 /// Backend workspace/session authority, separate from any client preference.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BackendStateV1 {
+pub struct BackendStateV5 {
     pub version: u32,
     pub generation: String,
     pub backend_id: BackendId,
@@ -60,6 +73,8 @@ pub struct BackendStateV1 {
     pub session_epochs: HashMap<octarium_domain::SessionId, u64>,
     pub projects: HashMap<ProjectId, ProjectMetadata>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
+    /// Required in v2: missing metadata must not silently reopen automatic naming.
+    pub workspace_naming: HashMap<WorkspaceId, WorkspaceNaming>,
     /// Mutable project default. It never changes an existing session binding.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub project_agents: HashMap<ProjectId, String>,
@@ -73,9 +88,22 @@ pub struct BackendStateV1 {
     /// incarnation and native binding. Pruned when that authority changes.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_read_cursors: HashMap<octarium_domain::SessionId, MessageKey>,
+    /// Required in v3; absence must not erase unresolved originals.
+    pub provisioning: Vec<octarium_api::workspace::provisioning::WorkspaceReservationRecord>,
+    /// Required in v4. Historical dispatch consumption must never default away.
+    pub provisioning_dispatch: Vec<octarium_api::workspace::provisioning::WorkspaceDispatchArmed>,
+    /// Required in v5. Positive native acknowledgements are immutable history.
+    pub provisioning_native_acks:
+        Vec<octarium_api::workspace::provisioning::WorkspaceNativeAckReceipt>,
 }
 
-impl BackendStateV1 {
+/// Deprecated historical spelling retained for source compatibility only.
+/// These alias the canonical v5 type and always serialize version 5.
+pub type BackendStateV2 = BackendStateV5;
+pub type BackendStateV3 = BackendStateV5;
+pub type BackendStateV4 = BackendStateV5;
+
+impl BackendStateV5 {
     pub fn new(generation: String, backend_id: BackendId) -> Self {
         Self {
             version: BACKEND_STATE_VERSION,
@@ -85,10 +113,14 @@ impl BackendStateV1 {
             session_epochs: HashMap::new(),
             projects: HashMap::new(),
             workspaces: HashMap::new(),
+            workspace_naming: HashMap::new(),
             project_agents: HashMap::new(),
             session_agents: HashMap::new(),
             session_bindings: HashMap::new(),
             session_read_cursors: HashMap::new(),
+            provisioning: Vec::new(),
+            provisioning_dispatch: Vec::new(),
+            provisioning_native_acks: Vec::new(),
         }
     }
 
@@ -114,6 +146,16 @@ impl BackendStateV1 {
             {
                 return Err(BackendStateError::InvalidProject);
             }
+        }
+        if self.workspace_naming.len() != self.workspaces.len()
+            || self.workspace_naming.iter().any(|(id, naming)| {
+                !self.workspaces.contains_key(id)
+                    || naming.revision > self.revision
+                    || naming.auto_name_settled
+                        == (naming.provenance == WorkspaceNameProvenance::Placeholder)
+            })
+        {
+            return Err(BackendStateError::InvalidWorkspaceNaming);
         }
         let mut owners = HashSet::new();
         let mut names = HashSet::new();
@@ -173,6 +215,7 @@ impl BackendStateV1 {
         }
         validate_session_bindings(self)?;
         validate_session_read_cursors(self)?;
+        self.validate_provisioning()?;
         Ok(())
     }
 
@@ -228,7 +271,9 @@ impl BackendStateV1 {
 
     /// Publish a registry mutation and bump the document revision atomically:
     /// the candidate is validated before it replaces the current state, so a
-    /// rejected change leaves the durable registry untouched.
+    /// rejected change leaves the durable registry untouched. The return value is
+    /// the closure's value, not a committed receipt: normalization below can
+    /// replace metadata supplied by the closure, including new-row fences.
     pub fn mutate<T>(
         &mut self,
         change: impl FnOnce(&mut Self) -> Result<T, BackendStateError>,
@@ -240,6 +285,35 @@ impl BackendStateV1 {
             .ok_or(BackendStateError::RevisionExhausted)?;
         let mut candidate = self.clone();
         let result = change(&mut candidate)?;
+        candidate
+            .workspace_naming
+            .retain(|id, _| candidate.workspaces.contains_key(id));
+        for (id, definition) in &candidate.workspaces {
+            match self.workspaces.get(id) {
+                None => {
+                    // A re-registered ID must not revive a removed dialog's fence.
+                    candidate
+                        .workspace_naming
+                        .entry(id.clone())
+                        .or_insert_with(WorkspaceNaming::user)
+                        .revision = revision;
+                }
+                Some(previous) if previous.name != definition.name => {
+                    // Internal name mutations must close auto naming as well.
+                    // The name-only CAS below supplies its own explicit stamp.
+                    let old = &self.workspace_naming[id];
+                    if candidate.workspace_naming.get(id) == Some(old) {
+                        let mut naming = WorkspaceNaming::user();
+                        naming.revision = old
+                            .revision
+                            .checked_add(1)
+                            .ok_or(BackendStateError::RevisionExhausted)?;
+                        candidate.workspace_naming.insert(id.clone(), naming);
+                    }
+                }
+                Some(_) => {}
+            }
+        }
         // Whole-workspace updates/removals cannot leave detached agent bindings.
         let sessions: HashSet<_> = candidate
             .workspaces
@@ -293,6 +367,18 @@ impl BackendStateV1 {
         candidate
             .project_agents
             .retain(|project, _| candidate.projects.contains_key(project));
+        // Unresolved originals are immutable historical correlation, even if a
+        // later explicit registry mutation removes their live resources.
+        if !candidate.provisioning.starts_with(&self.provisioning)
+            || !candidate
+                .provisioning_dispatch
+                .starts_with(&self.provisioning_dispatch)
+            || !candidate
+                .provisioning_native_acks
+                .starts_with(&self.provisioning_native_acks)
+        {
+            return Err(BackendStateError::ConflictingProvisioning);
+        }
         candidate.revision = revision;
         candidate.validate()?;
         *self = candidate;
@@ -316,6 +402,32 @@ impl BackendStateV1 {
     ) -> Result<(), BackendStateError> {
         self.mutate(|candidate| {
             candidate.update_project_inner(project_id, display_name, description)
+        })
+    }
+
+    /// Project names use the captured registry revision for compare-and-set.
+    pub fn rename_project(
+        &mut self,
+        id: &ProjectId,
+        expected_generation: &str,
+        expected_revision: u64,
+        name: String,
+    ) -> Result<String, BackendStateError> {
+        if self.generation != expected_generation {
+            return Err(BackendStateError::StaleRegistryGeneration);
+        }
+        if self.revision != expected_revision {
+            return Err(BackendStateError::StaleRegistryRevision);
+        }
+        let name = crate::persistence::metadata::validation::normalized_name(name)
+            .map_err(|_| BackendStateError::InvalidProject)?;
+        self.mutate(|candidate| {
+            let project = candidate
+                .projects
+                .get_mut(id)
+                .ok_or(BackendStateError::MissingProject)?;
+            project.display_name = name.clone();
+            Ok(name)
         })
     }
 
@@ -352,8 +464,12 @@ impl BackendStateV1 {
         definition: WorkspaceDefinition,
     ) -> Result<(), BackendStateError> {
         self.mutate(|candidate| {
-            if !candidate.workspaces.contains_key(&definition.id) {
-                return Err(BackendStateError::MissingWorkspace);
+            let current = candidate
+                .workspaces
+                .get(&definition.id)
+                .ok_or(BackendStateError::MissingWorkspace)?;
+            if current.name != definition.name {
+                return Err(BackendStateError::NameMutationRequiresCas);
             }
             candidate.workspaces.remove(&definition.id);
             candidate.validate_definition(&definition)?;
@@ -362,6 +478,51 @@ impl BackendStateV1 {
                 .insert(definition.id.clone(), definition);
             Ok(())
         })
+    }
+
+    /// Compare only the naming revision, so concurrent session admission survives.
+    /// Even submitting the same name is explicit user intent and settles auto naming.
+    pub fn rename_workspace(
+        &mut self,
+        id: &WorkspaceId,
+        expected_revision: u64,
+        name: String,
+    ) -> Result<WorkspaceNaming, BackendStateError> {
+        self.mutate(|candidate| {
+            let naming = candidate
+                .workspace_naming
+                .get_mut(id)
+                .ok_or(BackendStateError::MissingWorkspace)?;
+            if naming.revision != expected_revision {
+                return Err(BackendStateError::StaleNamingRevision);
+            }
+            let revision = naming
+                .revision
+                .checked_add(1)
+                .ok_or(BackendStateError::RevisionExhausted)?;
+            *naming = WorkspaceNaming {
+                revision,
+                ..WorkspaceNaming::user()
+            };
+            candidate
+                .workspaces
+                .get_mut(id)
+                .ok_or(BackendStateError::MissingWorkspace)?
+                .name = name;
+            Ok(naming.clone())
+        })
+    }
+
+    /// Read-only legacy/snapshot projections do not carry automatic naming authority.
+    /// Existing v2 metadata is retained; new rows are conservatively settled.
+    pub fn preserve_legacy_workspace_names(&mut self) {
+        self.workspace_naming
+            .retain(|id, _| self.workspaces.contains_key(id));
+        for id in self.workspaces.keys() {
+            self.workspace_naming
+                .entry(id.clone())
+                .or_insert_with(WorkspaceNaming::legacy_preserved);
+        }
     }
 
     pub fn remove_workspace(&mut self, id: &WorkspaceId) -> Result<(), BackendStateError> {
@@ -494,7 +655,7 @@ impl BackendStateV1 {
 /// A read cursor is valid only for the exact membership incarnation and native
 /// binding that produced it.
 fn validate_session_read_cursor(
-    state: &BackendStateV1,
+    state: &BackendStateV4,
     session: &octarium_domain::SessionId,
     cursor: &MessageKey,
 ) -> Result<(), BackendStateError> {
@@ -516,7 +677,7 @@ fn validate_session_read_cursor(
     Ok(())
 }
 
-fn validate_session_read_cursors(state: &BackendStateV1) -> Result<(), BackendStateError> {
+fn validate_session_read_cursors(state: &BackendStateV4) -> Result<(), BackendStateError> {
     for (session, cursor) in &state.session_read_cursors {
         validate_session_read_cursor(state, session, cursor)?;
     }
@@ -524,7 +685,7 @@ fn validate_session_read_cursors(state: &BackendStateV1) -> Result<(), BackendSt
 }
 
 /// Native bindings cannot create membership or broaden workspace authority.
-fn validate_session_bindings(state: &BackendStateV1) -> Result<(), BackendStateError> {
+fn validate_session_bindings(state: &BackendStateV3) -> Result<(), BackendStateError> {
     use octarium_agent_protocol::NativeSessionRef;
 
     let valid_path = |path: &std::path::Path| {
@@ -574,7 +735,7 @@ fn validate_session_bindings(state: &BackendStateV1) -> Result<(), BackendStateE
 /// exercised by the split test suite until a caller composes it.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn validate_registered_workspace<R: WorkspaceRestoreResolver>(
-    state: &BackendStateV1,
+    state: &BackendStateV3,
     workspace: &WorkspaceId,
     resolver: &R,
 ) -> Result<(), BackendStateError> {
@@ -598,12 +759,20 @@ pub fn validate_registered_workspace<R: WorkspaceRestoreResolver>(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BackendStateError {
     RevisionExhausted,
+    InvalidProvisioning,
+    ConflictingProvisioning,
+    ProvisioningCapacity,
     UnsupportedVersion(u32),
     InvalidGeneration,
     TooManyWorkspaces,
     TooManySessions,
     InvalidProject,
     InvalidWorkspace,
+    InvalidWorkspaceNaming,
+    StaleNamingRevision,
+    StaleRegistryGeneration,
+    StaleRegistryRevision,
+    NameMutationRequiresCas,
     InvalidSessionId,
     DuplicateWorkspaceName,
     DuplicateWorkspace,
@@ -613,6 +782,7 @@ pub enum BackendStateError {
     InvalidSessionReadCursor,
     SessionReadCursorMismatch,
     ProjectHasWorkspaces,
+    MissingProject,
     MissingWorkspace,
     WorkspaceIdentityMismatch,
     WorkspaceRootMismatch,

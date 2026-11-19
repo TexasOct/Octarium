@@ -2342,3 +2342,49 @@ fn repair_actual_history_receipt_survives_real_settings_timeout_and_due_idle() {
         h.stores.rollback
     );
 }
+
+#[test]
+fn rename_capture_before_auto_retirement_survives_same_owner_dormancy_and_restart() {
+    let mut h = Harness::new();
+    let key = h.attached();
+    let capture = h.snapshot(&key).opening.unwrap().incarnation;
+    let original = Command::RenameSession {
+        session: key.clone(),
+        name: "captured before idle".into(),
+        expected_service: h.backend.identity(),
+        expected_opening_incarnation: capture,
+    };
+    let base = h.now;
+    h.applied(&key, native_liveness(&key.session, false, true), base);
+    h.settle(&key, base);
+    let due = base + Duration::from_secs(5);
+    h.drive(due);
+    let dormant = h.snapshot(&key);
+    assert_eq!(dormant.generation, None);
+    // Auto-idle retains this owner's public opening incarnation. A capture
+    // fences an opening, not a particular run of that retained session.
+    assert_eq!(dormant.opening.unwrap().incarnation, capture);
+    assert_eq!(h.trace.lock().unwrap().stops.len(), 1);
+    h.trace.lock().unwrap().next_generation = Some(42);
+    let request = h.backend.command(original).unwrap();
+    h.drive(due);
+    assert!(matches!(
+        request.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
+    assert_eq!(h.snapshot(&key).generation, Some(42));
+    assert_eq!(
+        h.snapshot(&key).summary.name.as_deref(),
+        Some("captured before idle")
+    );
+    let trace = h.trace.lock().unwrap();
+    assert_eq!(trace.starts.len(), 2);
+    assert_eq!(
+        trace
+            .commands
+            .iter()
+            .filter(|(_, _, command)| command["type"] == "set_session_name")
+            .count(),
+        1
+    );
+}

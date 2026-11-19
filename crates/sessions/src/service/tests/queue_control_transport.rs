@@ -132,6 +132,7 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
         .lock()
         .unwrap()
         .start(octarium_agent_protocol::AgentLaunchRequest {
+            fresh_membership_epoch: None,
             session: id.clone(),
             workspace: h._root.path().to_path_buf(),
             storage_root: Some(h._root.path().to_path_buf()),

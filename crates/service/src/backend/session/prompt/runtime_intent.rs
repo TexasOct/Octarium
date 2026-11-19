@@ -1,4 +1,6 @@
 //! Original observers for an explicit post-open process attachment intent.
+use octarium_api::identity::RuntimeLease;
+
 use super::super::feedback_error;
 use crate::{backend::*, sessions::service::ExecutionFeedback};
 
@@ -13,21 +15,47 @@ pub(in crate::backend) struct PendingRuntimeIntent {
     observers: Vec<RuntimeIntentObserver>,
 }
 
+#[derive(Clone)]
+enum RuntimeCompletion {
+    Command(CommandCompletion),
+    Reserved(std::sync::mpsc::Sender<Result<RuntimeLease, BackendError>>),
+}
+
+impl RuntimeCompletion {
+    fn id(&self) -> Option<&RequestId> {
+        match self {
+            Self::Command(completion) => Some(completion.id()),
+            Self::Reserved(_) => None,
+        }
+    }
+
+    fn mark_no_effect(&self) {
+        if let Self::Command(completion) = self {
+            completion.mark_no_effect();
+        }
+    }
+}
+
 struct RuntimeIntentObserver {
-    completion: CommandCompletion,
+    completion: RuntimeCompletion,
     continuation: RuntimeContinuation,
     deadline: Option<std::time::Instant>,
 }
 
 enum RuntimeContinuation {
     Connect,
-    Rename(String),
+    Reserved,
+    Rename {
+        name: String,
+        expected_service: ServiceId,
+        expected_opening_incarnation: u64,
+    },
     DiscoverCommands,
 }
 
 impl RuntimeContinuation {
     fn requires_reads(&self) -> bool {
-        matches!(self, Self::Rename(_))
+        matches!(self, Self::Rename { .. } | Self::Reserved)
     }
 }
 
@@ -36,7 +64,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let slots = std::mem::take(&mut self.state.sessions.runtime_intents);
         for slot in slots.into_values() {
             for observer in slot.observers {
-                self.finish_runtime_intent_observer(
+                self.finish_runtime_completion(
                     observer.completion,
                     Err(crate::backend::lifecycle::closed()),
                 );
@@ -51,7 +79,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .runtime_intents
             .values()
-            .any(|slot| slot.observers.iter().any(|o| o.completion.id() == request))
+            .any(|slot| {
+                slot.observers
+                    .iter()
+                    .any(|o| o.completion.id() == Some(request))
+            })
             .then_some(RetainedOutcome::Pending(
                 octarium_api::requests::RequestPhase::Executing,
             ))
@@ -66,8 +98,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .values_mut()
             .flat_map(|slot| &mut slot.observers)
             .find(|observer| {
-                observer.completion.id() == request
-                    && matches!(observer.continuation, RuntimeContinuation::Rename(_))
+                observer.completion.id() == Some(request)
+                    && matches!(observer.continuation, RuntimeContinuation::Rename { .. })
             })
             .expect("retained rename observer");
         observer.deadline = Some(std::time::Instant::now());
@@ -89,10 +121,50 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.admit_runtime_continuation(key, completion, RuntimeContinuation::DiscoverCommands);
     }
 
+    pub(in crate::backend) fn validate_rename_capture(
+        &self,
+        command: &Command,
+    ) -> Result<(), BackendError> {
+        let Command::RenameSession {
+            session,
+            expected_service,
+            expected_opening_incarnation,
+            ..
+        } = command
+        else {
+            return Ok(());
+        };
+        self.inner
+            .identity
+            .service
+            .validate_service(expected_service)?;
+        self.validate_session(session)?;
+        if !self.state.sessions.contains(&session.session)
+            || !self.state.services.runtime.is_open(&session.session)
+        {
+            return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
+        }
+        if self
+            .state
+            .sessions
+            .opening
+            .snapshot(&session.session)
+            .is_none_or(|opening| opening.incarnation != *expected_opening_incarnation)
+        {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "opening incarnation changed",
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::backend) fn admit_rename(
         &mut self,
         key: SessionKey,
         name: String,
+        expected_service: ServiceId,
+        expected_opening_incarnation: u64,
         completion: CommandCompletion,
     ) {
         let name = name.trim().to_owned();
@@ -102,6 +174,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 || !self.state.services.runtime.is_open(&key.session)
             {
                 return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
+            }
+            if self.state.interaction.renames.contains_key(&key.session) {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "native rename is pending",
+                ));
             }
             if name.is_empty() {
                 return Err(BackendError::new(
@@ -141,7 +219,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.finish_runtime_intent_observer(completion, Err(error));
             return;
         }
-        self.admit_runtime_continuation(key, completion, RuntimeContinuation::Rename(name));
+        self.admit_runtime_continuation(
+            key,
+            completion,
+            RuntimeContinuation::Rename {
+                name,
+                expected_service,
+                expected_opening_incarnation,
+            },
+        );
     }
 
     fn admit_runtime_continuation(
@@ -152,7 +238,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) {
         let deadline = match continuation {
             RuntimeContinuation::Connect => None,
-            RuntimeContinuation::Rename(_) => {
+            RuntimeContinuation::Reserved => {
+                unreachable!("private reserved admission owns its deadline")
+            }
+            RuntimeContinuation::Rename { .. } => {
                 Some(std::time::Instant::now() + crate::sessions::service::START_TIMEOUT)
             }
             RuntimeContinuation::DiscoverCommands => Some(
@@ -161,15 +250,104 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     + std::time::Duration::from_secs(10),
             ),
         };
+        self.admit_runtime_observer(
+            key,
+            RuntimeIntentObserver {
+                completion: RuntimeCompletion::Command(completion),
+                continuation,
+                deadline,
+            },
+        );
+    }
+
+    pub(in crate::backend) fn admit_reserved_runtime_intent(
+        &mut self,
+        key: SessionKey,
+        deadline: std::time::Instant,
+        completion: std::sync::mpsc::Sender<Result<RuntimeLease, BackendError>>,
+    ) {
+        self.admit_runtime_observer(
+            key,
+            RuntimeIntentObserver {
+                completion: RuntimeCompletion::Reserved(completion),
+                continuation: RuntimeContinuation::Reserved,
+                deadline: Some(deadline),
+            },
+        );
+    }
+
+    fn finish_runtime_completion(
+        &mut self,
+        completion: RuntimeCompletion,
+        result: Result<CommandResult, BackendError>,
+    ) {
+        match completion {
+            RuntimeCompletion::Command(completion) => {
+                self.finish_runtime_intent_observer(completion, result)
+            }
+            RuntimeCompletion::Reserved(completion) => {
+                let result = result.and_then(|result| match result {
+                    CommandResult::RuntimeAttached { lease } => Ok(lease),
+                    _ => Err(BackendError::new(
+                        ErrorCode::WorkerFailed,
+                        "reserved startup returned no exact lease",
+                    )),
+                });
+                let _ = completion.send(result);
+            }
+        }
+    }
+
+    pub(in crate::backend) fn cancel_reserved_runtime_intent(
+        &mut self,
+        key: &SessionKey,
+        owner: &crate::sessions::resource::RetainedOwner,
+        error: &BackendError,
+    ) {
+        if self
+            .state
+            .sessions
+            .runtime_intents
+            .get(&key.session)
+            .is_some_and(|slot| slot.key == *key && slot.owner.same_owner(owner))
+            && let Some(slot) = self.state.sessions.runtime_intents.remove(&key.session)
+        {
+            for observer in slot.observers {
+                self.finish_runtime_completion(observer.completion, Err(error.clone()));
+            }
+        }
+    }
+
+    fn admit_runtime_observer(&mut self, key: SessionKey, observer: RuntimeIntentObserver) {
+        let reserved = matches!(observer.continuation, RuntimeContinuation::Reserved);
+        if (!reserved && self.reserved_start_pending(&key.session))
+            || (reserved
+                && self
+                    .state
+                    .sessions
+                    .runtime_intents
+                    .contains_key(&key.session))
+        {
+            observer.completion.mark_no_effect();
+            self.finish_runtime_completion(
+                observer.completion,
+                Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "reserved startup cannot share an attachment intent",
+                )),
+            );
+            return;
+        }
+        let completion = &observer.completion;
         if let Err(error) = self.validate_session(&key) {
             completion.mark_no_effect();
-            self.finish_runtime_intent_observer(completion, Err(error));
+            self.finish_runtime_completion(observer.completion, Err(error));
             return;
         }
         if !self.inner.identity.capabilities.sessions {
             completion.mark_no_effect();
-            self.finish_runtime_intent_observer(
-                completion,
+            self.finish_runtime_completion(
+                observer.completion,
                 Err(BackendError::new(
                     ErrorCode::Unsupported,
                     "sessions capability is unavailable",
@@ -180,8 +358,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.advance_runtime_intents();
         let Some(resource) = self.state.sessions.get(&key.session) else {
             completion.mark_no_effect();
-            self.finish_runtime_intent_observer(
-                completion,
+            self.finish_runtime_completion(
+                observer.completion,
                 Err(BackendError::new(ErrorCode::NotOpen, "session is not open")),
             );
             return;
@@ -196,8 +374,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sum();
         if count >= REQUEST_CAPACITY {
             completion.mark_no_effect();
-            self.finish_runtime_intent_observer(
-                completion,
+            self.finish_runtime_completion(
+                observer.completion,
                 Err(BackendError::new(
                     ErrorCode::QueueFull,
                     "runtime intent observers are full",
@@ -222,11 +400,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 diagnostic_published: false,
             })
             .observers
-            .push(RuntimeIntentObserver {
-                completion,
-                continuation,
-                deadline,
-            });
+            .push(observer);
         self.advance_runtime_intents();
     }
 
@@ -259,14 +433,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                 });
             for (completion, discovery) in expired {
-                self.finish_runtime_intent_observer(
+                self.finish_runtime_completion(
                     completion,
                     Err(BackendError::new(
                         ErrorCode::DeadlineExceeded,
                         if discovery {
                             "command discovery startup deadline exceeded"
                         } else {
-                            "rename startup deadline exceeded"
+                            "runtime continuation startup deadline exceeded"
                         },
                     )),
                 );
@@ -302,7 +476,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         }
                     });
                 for completion in failed {
-                    self.finish_runtime_intent_observer(completion, Err(error.clone()));
+                    self.finish_runtime_completion(completion, Err(error.clone()));
                 }
             }
             let rename_ready = matches!(rename_reads, Ok(true));
@@ -341,39 +515,49 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         continue;
                     }
                     if matches!(observer.continuation, RuntimeContinuation::DiscoverCommands)
+                        && let RuntimeCompletion::Command(completion) = &observer.completion
                         && let Ok(CommandResult::RuntimeAttached { lease }) = &result
                     {
                         self.admit_attached_command_discovery(
                             lease.clone(),
                             observer.deadline.expect("discovery deadline"),
-                            observer.completion,
+                            completion.clone(),
                         );
                         continue;
                     }
-                    let result = match (&observer.continuation, &result) {
-                        (
-                            RuntimeContinuation::Rename(name),
-                            Ok(CommandResult::RuntimeAttached { lease }),
-                        ) => {
-                            if observer
-                                .deadline
-                                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
-                            {
-                                Err(BackendError::new(
-                                    ErrorCode::DeadlineExceeded,
-                                    "rename startup deadline exceeded",
-                                ))
-                            } else {
-                                self.queue_mutation_guard(&Command::RenameSession {
-                                    session: key.clone(),
-                                    name: name.clone(),
-                                })
-                                .and_then(|()| self.rename_session(lease.clone(), name.clone()))
-                            }
+                    if let (
+                        RuntimeContinuation::Rename {
+                            name,
+                            expected_service,
+                            expected_opening_incarnation,
+                        },
+                        Ok(CommandResult::RuntimeAttached { lease }),
+                    ) = (&observer.continuation, &result)
+                        && let RuntimeCompletion::Command(completion) = &observer.completion
+                    {
+                        let dispatched = self
+                            .queue_mutation_guard(&Command::RenameSession {
+                                session: key.clone(),
+                                name: name.clone(),
+                                expected_service: expected_service.clone(),
+                                expected_opening_incarnation: *expected_opening_incarnation,
+                            })
+                            .and_then(|()| {
+                                self.dispatch_rename(
+                                    lease.clone(),
+                                    name.clone(),
+                                    observer.deadline.expect("rename deadline"),
+                                    completion.clone(),
+                                )
+                            });
+                        if let Err(error) = dispatched {
+                            observer.completion.mark_no_effect();
+                            self.finish_runtime_completion(observer.completion, Err(error));
                         }
-                        _ => result.clone(),
-                    };
-                    self.finish_runtime_intent_observer(observer.completion, result);
+                        continue;
+                    }
+                    let result = result.clone();
+                    self.finish_runtime_completion(observer.completion, result);
                 }
                 if self.state.sessions.runtime_intents[&id]
                     .observers
@@ -628,6 +812,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Ok(false) => return None,
             Err(error) => return Some(Err(error)),
             Ok(true) => {}
+        }
+        if self.state.sessions.runtime_intents[id]
+            .observers
+            .iter()
+            .any(|observer| matches!(observer.continuation, RuntimeContinuation::Reserved))
+            && let Err(error) = self.validate_reserved_start_selection(key)
+        {
+            return Some(Err(error));
         }
         let selection = self.startup_selection(id);
         let prior = self

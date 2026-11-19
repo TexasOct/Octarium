@@ -312,7 +312,7 @@ fn history_page_stream_exceeds_the_generic_object_limit() {
     });
     let expected = serde_json::to_vec(&reply).unwrap();
     assert!(expected.len() > limits.max_chunked_bytes as usize);
-    let (writer, receiver) = writer(limits.clone());
+    let (writer, receiver) = writer(limits);
     let accounting = writer.queued_bytes.clone();
     let sequence = id.sequence;
     let read = thread::spawn(move || {

@@ -39,7 +39,10 @@ use super::{
 };
 use crate::ipc::ledger::Ledger;
 
+mod provisioning;
 mod removal;
+#[cfg(test)]
+mod tests;
 
 /// Concurrent operations the daemon executes at once.
 const EXECUTOR_THREADS: usize = 4;
@@ -66,13 +69,34 @@ pub struct DaemonState {
     /// Serializes acquisition publication with captured registry deletion.
     /// Normal admissions try-lock so a draining removal never blocks a caller.
     workspace_admission: RwLock<()>,
+    #[cfg(test)]
+    provisioning_preflight: Mutex<
+        Option<
+            Arc<
+                dyn octarium_api::workspace::provisioning::WorkspaceReservationPreflight
+                    + Send
+                    + Sync,
+            >,
+        >,
+    >,
     tickets: Mutex<HashMap<u64, Ticket>>,
+    /// Internal execution interests are not authenticated connection IDs.
+    provisioning_holds: Mutex<std::collections::HashSet<WorkspaceKey>>,
+    provisioning_running: AtomicUsize,
+    provisioning_executions: Mutex<
+        HashMap<
+            octarium_api::workspace::drafts::WorkspaceProvisioningId,
+            provisioning::execution::Execution,
+        >,
+    >,
     next_ticket: AtomicU64,
     ledger: Ledger,
     pub(crate) outputs: pty_output::OutputRegistry,
     pub(crate) git: GitService,
     pub(crate) pty: PtyService,
     pub(crate) files: super::files::FileService,
+    #[cfg(unix)]
+    file_operations: octarium_store::persistence::FileOperationJournal,
     executor: Executor,
     stopping: AtomicBool,
     in_flight: AtomicUsize,
@@ -84,6 +108,8 @@ pub struct DaemonState {
     close_owners: Mutex<HashMap<u64, octarium_api::SessionCloseOwner>>,
 }
 
+#[cfg(unix)]
+mod file_create;
 pub(crate) mod pty_output;
 mod recovery;
 
@@ -118,6 +144,8 @@ pub struct WorkspaceSlot {
     owners: HashMap<u64, usize>,
     release: Option<(octarium_api::commands::ReleasePreparation, bool)>,
     release_revision: u64,
+    /// External file effects remain active through journal receipt publication.
+    active_file_creates: usize,
 }
 
 struct Ticket {
@@ -144,6 +172,11 @@ impl DaemonState {
         capabilities: WireCapabilities,
         service: ServiceId,
     ) -> Self {
+        #[cfg(unix)]
+        let file_operations = octarium_store::persistence::FileOperationJournal::new(
+            owner.paths().root().join("daemon-file-operations-v1"),
+            owner.backend_id().clone(),
+        );
         Self {
             info,
             service,
@@ -151,13 +184,20 @@ impl DaemonState {
             owner: Mutex::new(owner),
             workspaces: Mutex::new(HashMap::new()),
             workspace_admission: RwLock::new(()),
+            #[cfg(test)]
+            provisioning_preflight: Mutex::new(None),
             tickets: Mutex::new(HashMap::new()),
+            provisioning_holds: Mutex::new(std::collections::HashSet::new()),
+            provisioning_running: AtomicUsize::new(0),
+            provisioning_executions: Mutex::new(HashMap::new()),
             next_ticket: AtomicU64::new(0),
             ledger: Ledger::new(),
             outputs: pty_output::OutputRegistry::default(),
             git: GitService::default(),
             pty: PtyService::default(),
             files: super::files::FileService::default(),
+            #[cfg(unix)]
+            file_operations,
             executor: Executor::new(),
             stopping: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
@@ -168,6 +208,16 @@ impl DaemonState {
             inflight: Mutex::new(HashMap::new()),
             close_owners: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_provisioning_preflight(
+        &self,
+        preflight: Arc<
+            dyn octarium_api::workspace::provisioning::WorkspaceReservationPreflight + Send + Sync,
+        >,
+    ) {
+        *self.provisioning_preflight.lock_or_recover() = Some(preflight);
     }
 
     pub fn info(&self) -> &BackendInfo {
@@ -188,6 +238,11 @@ impl DaemonState {
 
     /// Retain a workspace slot, or attach to the one already retained.
     pub fn acquire(&self, origin: u64, workspace: &WorkspaceKey) -> WireWorkspacePoll {
+        self.acquire_interest(Some(origin), workspace)
+    }
+
+    /// None is the internal provisioning hold, never a fabricated client ID.
+    fn acquire_interest(&self, origin: Option<u64>, workspace: &WorkspaceKey) -> WireWorkspacePoll {
         let Ok(_admission) = self.workspace_admission.try_read() else {
             return WireWorkspacePoll::Failed {
                 ticket: 0,
@@ -198,8 +253,13 @@ impl DaemonState {
             };
         };
         let wire_workspace = WireWorkspaceKey::from(workspace);
-        if let Some(slot) = self.workspaces.lock_or_recover().get_mut(workspace) {
-            *slot.owners.entry(origin).or_insert(0) += 1;
+        // Acquisition lookup and ticket publication share the same lock order
+        // as promotion. No caller can miss both sides of that transition.
+        let mut workspaces = self.workspaces.lock_or_recover();
+        if let Some(slot) = workspaces.get_mut(workspace) {
+            if let Some(origin) = origin {
+                *slot.owners.entry(origin).or_insert(0) += 1;
+            }
             return WireWorkspacePoll::Ready {
                 ticket: slot.ticket,
                 service: WireServiceId::from(&slot.handle.identity()),
@@ -211,7 +271,9 @@ impl DaemonState {
             .iter_mut()
             .find(|(_, ticket)| &ticket.workspace == workspace)
         {
-            *entry.owners.entry(origin).or_insert(0) += 1;
+            if let Some(origin) = origin {
+                *entry.owners.entry(origin).or_insert(0) += 1;
+            }
             return WireWorkspacePoll::Pending { ticket: *ticket };
         }
         let acquired = {
@@ -226,10 +288,11 @@ impl DaemonState {
                     Ticket {
                         workspace: workspace.clone(),
                         token,
-                        owners: HashMap::from([(origin, 1)]),
+                        owners: origin.into_iter().map(|origin| (origin, 1)).collect(),
                     },
                 );
                 drop(tickets);
+                drop(workspaces);
                 self.poll_admitted(origin, ticket)
             }
             Ok(None) => WireWorkspacePoll::Failed {
@@ -257,15 +320,17 @@ impl DaemonState {
                 ),
             };
         };
-        self.poll_admitted(origin, ticket)
+        self.poll_admitted(Some(origin), ticket)
     }
 
-    fn poll_admitted(&self, origin: u64, ticket: u64) -> WireWorkspacePoll {
-        let found = self.tickets.lock_or_recover().get(&ticket).map(|entry| {
+    fn poll_admitted(&self, origin: Option<u64>, ticket: u64) -> WireWorkspacePoll {
+        let workspaces = self.workspaces.lock_or_recover();
+        let tickets = self.tickets.lock_or_recover();
+        let found = tickets.get(&ticket).map(|entry| {
             (
                 entry.workspace.clone(),
                 entry.token.clone(),
-                entry.owners.get(&origin).copied(),
+                origin.is_none_or(|origin| entry.owners.contains_key(&origin)),
             )
         });
         let (workspace, token, owned) = match found {
@@ -275,25 +340,23 @@ impl DaemonState {
                 // The first poll promotes it to a slot; later polls of that
                 // same ticket observe the already-composed slot instead of
                 // being told the ticket vanished.
-                let ready = self
-                    .workspaces
-                    .lock_or_recover()
+                let ready = workspaces
                     .iter()
                     .find(|(_, slot)| slot.ticket == ticket)
                     .map(|(workspace, slot)| {
                         (
                             workspace.clone(),
                             WireServiceId::from(&slot.handle.identity()),
-                            slot.owners.get(&origin).copied(),
+                            origin.is_none_or(|origin| slot.owners.contains_key(&origin)),
                         )
                     });
                 return match ready {
-                    Some((workspace, service, Some(_))) => WireWorkspacePoll::Ready {
+                    Some((workspace, service, true)) => WireWorkspacePoll::Ready {
                         ticket,
                         service,
                         workspace: WireWorkspaceKey::from(&workspace),
                     },
-                    Some((_, _, None)) => lease_denied(ticket),
+                    Some((_, _, false)) => lease_denied(ticket),
                     None => WireWorkspacePoll::Failed {
                         ticket,
                         error: WireBackendError::new(
@@ -304,9 +367,11 @@ impl DaemonState {
                 };
             }
         };
-        if owned.is_none() {
+        if !owned {
             return lease_denied(ticket);
         }
+        drop(tickets);
+        drop(workspaces);
         let polled = {
             let mut owner = self.owner.lock_or_recover();
             owner.poll_workspace(&token)
@@ -329,32 +394,33 @@ impl DaemonState {
                         };
                     }
                 };
-                let owners = self
-                    .tickets
-                    .lock_or_recover()
-                    .remove(&ticket)
-                    .map(|ticket| ticket.owners)
-                    .unwrap_or_default();
                 let mut workspaces = self.workspaces.lock_or_recover();
-                if let Some(slot) = workspaces.get_mut(&workspace) {
-                    // Another poll of the same shared ticket may have
-                    // published the workspace first. Merge instead of
-                    // replacing its owners with an empty ticket.
-                    for (origin, references) in owners {
-                        *slot.owners.entry(origin).or_insert(0) += references;
+                let mut tickets = self.tickets.lock_or_recover();
+                if let Some(slot) = workspaces.get(&workspace) {
+                    if slot.ticket != ticket {
+                        return lease_denied(ticket);
                     }
-                } else {
+                    // A second poll observes the first promotion, without
+                    // replacing its owners or restoring a withdrawn origin.
+                } else if let Some(entry) = tickets.remove(&ticket) {
                     workspaces.insert(
                         workspace.clone(),
                         WorkspaceSlot {
                             handle,
                             ticket,
                             token,
-                            owners,
+                            owners: entry.owners,
                             release: None,
                             release_revision: 0,
+                            active_file_creates: 0,
                         },
                     );
+                } else {
+                    return lease_denied(ticket);
+                }
+                if origin.is_some_and(|origin| !workspaces[&workspace].owners.contains_key(&origin))
+                {
+                    return lease_denied(ticket);
                 }
                 WireWorkspacePoll::Ready {
                     ticket,
@@ -593,8 +659,44 @@ impl DaemonState {
                 description,
             } => registry.register_project(root, display_name, description),
             Command::UpdateProject { project } => registry.update_project(project),
+            Command::RenameProject {
+                backend,
+                project,
+                expected_generation,
+                expected_revision,
+                name,
+            } => {
+                if &backend != owner.backend_id() {
+                    return Err(WireBackendError::from(&octarium_api::BackendError::new(
+                        octarium_api::ErrorCode::WrongBackend,
+                        "project belongs to another backend",
+                    )));
+                }
+                registry
+                    .rename_project(&project, &expected_generation, expected_revision, name)
+                    .map(|(name, revision)| CommandResult::ProjectRenamed {
+                        backend,
+                        project,
+                        generation: expected_generation,
+                        revision,
+                        name,
+                    })
+            }
             Command::RegisterWorkspace { definition } => registry.register_workspace(definition),
             Command::UpdateWorkspace { definition } => registry.update_workspace(definition),
+            Command::RenameWorkspace {
+                workspace,
+                expected_revision,
+                name,
+            } => {
+                if &workspace.backend != owner.backend_id() {
+                    return Err(WireBackendError::from(&octarium_api::BackendError::new(
+                        octarium_api::ErrorCode::WrongBackend,
+                        "workspace belongs to another backend",
+                    )));
+                }
+                registry.rename_workspace(&workspace.workspace, expected_revision, name)
+            }
             Command::FlushPersistence => registry
                 .flush()
                 .map(|revision| CommandResult::Applied { revision }),
@@ -679,6 +781,16 @@ impl DaemonState {
     ) -> Result<WireRetired, WireBackendError> {
         let _admission = self.workspace_operation()?;
         let mut workspaces = self.workspaces.lock_or_recover();
+        if self
+            .provisioning_holds
+            .lock_or_recover()
+            .contains(workspace)
+        {
+            return Err(WireBackendError::new(
+                WireErrorCode::Busy,
+                "workspace provisioning still owns its original operation",
+            ));
+        }
         match workspaces.get_mut(workspace) {
             Some(slot) => match (slot.owners.len(), slot.owners.get_mut(&origin)) {
                 (_, Some(count)) if *count > 1 => {
@@ -714,6 +826,15 @@ impl DaemonState {
                     format!("workspace {} is not acquired", workspace.workspace.as_str()),
                 ));
             }
+        }
+        if workspaces
+            .get(workspace)
+            .is_some_and(|slot| slot.active_file_creates != 0)
+        {
+            return Err(WireBackendError::new(
+                WireErrorCode::Busy,
+                "workspace file mutation has not settled",
+            ));
         }
         // Begin retirement while the slot still owns its lease. If admission
         // fails, the slot and the closing connection's lease must survive so a
@@ -1170,7 +1291,12 @@ impl DaemonState {
 
     /// Stop admitting work and wait for accepted operations to finish.
     pub fn begin_shutdown(&self) {
-        self.stopping.store(true, Ordering::Release);
+        {
+            // Fresh execution admission holds this same lock through the host
+            // enqueue. Shutdown wins before that enqueue or fences later work.
+            let _slots = self.workspaces.lock_or_recover();
+            self.stopping.store(true, Ordering::Release);
+        }
         self.outputs.shutdown();
         self.git.begin_shutdown();
         self.pty.begin_shutdown();

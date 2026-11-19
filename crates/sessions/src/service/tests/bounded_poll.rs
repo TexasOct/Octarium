@@ -475,7 +475,8 @@ fn legacy_default_is_unchanged_and_every_rejected_configuration_is_inert() {
 
     // Every refusal leaves the disabled mode and all ownership fields exactly
     // where they were.
-    let cases: Vec<Box<dyn Fn(&mut BoundedHarness)>> = vec![
+    type RefusalSetup = Box<dyn Fn(&mut BoundedHarness)>;
+    let cases: Vec<RefusalSetup> = vec![
         Box::new(|h| h.service.poll_in_flight = true),
         Box::new(|h| {
             h.service.poll_batch.push_back(event("retained"));

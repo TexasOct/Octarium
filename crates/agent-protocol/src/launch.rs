@@ -20,6 +20,11 @@ pub struct AgentLaunchRequest {
     pub storage_root: Option<PathBuf>,
     /// Re-open existing agent state. `None` starts fresh.
     pub resume: Option<NativeSessionRef>,
+    /// Require a new native process for this existing, exact durable member.
+    /// A scoped directory checks this nonzero epoch and absence of a confirmed
+    /// native binding atomically. It must never substitute a resume locator or
+    /// return an already-running process. None preserves ordinary resume policy.
+    pub fresh_membership_epoch: Option<u64>,
     /// Model/thinking to apply to the first turn.
     pub selection: RecordedSelection,
 }
@@ -31,6 +36,7 @@ impl AgentLaunchRequest {
             workspace: workspace.into(),
             storage_root: None,
             resume: None,
+            fresh_membership_epoch: None,
             selection: RecordedSelection::default(),
         }
     }

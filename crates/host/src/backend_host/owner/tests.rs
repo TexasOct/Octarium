@@ -16,6 +16,43 @@ use crate::{
     sessions::RuntimeAdapter,
 };
 
+#[test]
+fn reservation_without_a_directory_refuses_without_acquiring_or_reading_settings() {
+    let (_directory, owner, keys, count) = fixture(2);
+    let octarium_store::workspaces::RegistryAccess::Ready((before_revision, registry)) =
+        owner.registry().try_snapshot_with_revision().unwrap()
+    else {
+        panic!("isolated fixture registry must be immediately readable");
+    };
+    let before_workspaces = registry.workspaces.len();
+    let project = registry
+        .workspaces
+        .iter()
+        .find(|row| row.id == keys[0].workspace)
+        .unwrap()
+        .project_id
+        .clone();
+    let port = owner.workspace_reservation_preflight(&project);
+    let result = port.validate_session(
+        "pi",
+        &octarium_api::workspace::drafts::WorkspaceDraftSettings::default(),
+        &octarium_api::workspace::drafts::WorkspaceDraftPayload {
+            text: "original".into(),
+            attachments: vec![],
+        },
+    );
+    assert_eq!(result.unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    assert!(owner.workspace_tokens().is_empty());
+    let octarium_store::workspaces::RegistryAccess::Ready((after_revision, after)) =
+        owner.registry().try_snapshot_with_revision().unwrap()
+    else {
+        panic!("preflight must leave the registry immediately readable");
+    };
+    assert_eq!(after_revision, before_revision);
+    assert_eq!(after.workspaces.len(), before_workspaces);
+}
+
 struct DormantRuntime;
 impl RuntimeAdapter for DormantRuntime {
     fn status(&self, _: &SessionId) -> RuntimeStatus {
@@ -183,7 +220,14 @@ fn held_registry_leaves_original_acquisition_unstarted_and_owner_available() {
 fn admitted_unexposed_slots_remain_owned_until_explicit_all_owner_shutdown() {
     let (_directory, mut owner, keys, count) = fixture(2);
     let a = owner.acquire_workspace(keys[0].clone()).unwrap();
-    let b = owner.acquire_workspace(keys[1].clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let b = loop {
+        if let Some(token) = owner.try_acquire_workspace(keys[1].clone()).unwrap() {
+            break token;
+        }
+        assert!(Instant::now() < deadline, "second acquisition stalled");
+        thread::yield_now();
+    };
     let (_, handle_a) = ready(&mut owner, &a);
     let (_, handle_b) = ready(&mut owner, &b);
     let identity = handle_b.identity();
@@ -560,3 +604,4 @@ fn project_settings_reader_uses_captured_policy_without_acquiring_workspace_or_s
 }
 
 mod neutral;
+mod provisioning;

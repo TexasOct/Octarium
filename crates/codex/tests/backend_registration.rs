@@ -479,6 +479,53 @@ fn assert_backend_first_send(mode: &str) {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+        // Seeing the resumed answer and usage is not the end of the native
+        // turn or settings/history synchronization. Release generation 2 just
+        // as explicitly as generation 1 before asking the host to retire.
+        let until = Instant::now() + Duration::from_secs(3);
+        let resumed_lease = loop {
+            let query = retry(|| {
+                handle.query(Query::Session {
+                    session: session.clone(),
+                })
+            });
+            let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
+            if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
+                && snapshot.settings.operation.is_none()
+                && snapshot.conversation.phase == octarium_domain::ConversationPhase::Settled
+                && let Some(resumed) = snapshot.settings.confirmed_lease.clone()
+            {
+                assert!(resumed.generation > lease.generation);
+                break resumed;
+            }
+            assert!(
+                Instant::now() < until,
+                "resumed Codex did not finish attached synchronization: {snapshot:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let release = retry(|| {
+            handle.command(Command::ReleaseSession {
+                lease: resumed_lease.clone(),
+            })
+        });
+        let released = release.wait_timeout(Duration::from_secs(3)).unwrap();
+        assert!(
+            matches!(released, RequestPoll::Ready(Ok(CommandResult::Released { lease: ref actual })) if actual == &resumed_lease),
+            "explicit resumed release: {released:?}"
+        );
+        let query = retry(|| {
+            handle.query(Query::Session {
+                session: session.clone(),
+            })
+        });
+        let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) =
+            query.wait_timeout(Duration::from_secs(2)).unwrap()
+        else {
+            panic!("resumed release snapshot unavailable")
+        };
+        assert_eq!(snapshot.generation, None);
+        assert_eq!(binding(), native);
         let startup: Vec<serde_json::Value> =
             std::fs::read_to_string(root.join("native-startup-requests.jsonl"))
                 .unwrap()
@@ -499,10 +546,11 @@ fn assert_backend_first_send(mode: &str) {
             "legacy metadata remains read-only"
         );
     }));
-    host.shutdown(Duration::from_secs(3)).unwrap();
+    let shutdown = host.shutdown(Duration::from_secs(3));
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
     }
+    shutdown.unwrap();
 }
 
 fn retry<T>(mut operation: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {

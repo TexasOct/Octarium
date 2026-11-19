@@ -215,6 +215,7 @@ fn dependencies(
 
 fn request(session: &SessionId, workspace: &Path) -> octarium_agent_protocol::AgentLaunchRequest {
     octarium_agent_protocol::AgentLaunchRequest {
+        fresh_membership_epoch: None,
         session: session.clone(),
         workspace: workspace.to_path_buf(),
         storage_root: Some(workspace.to_path_buf()),

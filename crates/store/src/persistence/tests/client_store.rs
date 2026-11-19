@@ -367,17 +367,23 @@ fn captured_client_removal_original_receipt_refuses_real_mutation_without_replay
             let original = authority.workspaces[&a].clone();
             if mutation == 2 {
                 let mut replacement = original.clone();
-                replacement.name = "Replacement definition".into();
                 replacement
                     .session_ids
                     .push(octarium_domain::SessionId::new("replacement-owned"));
                 registry.update_workspace(replacement).unwrap();
             } else if mutation != 3 {
-                let mut changed = original.clone();
-                changed.name = "Actual concurrent rename".into();
-                registry.update_workspace(changed).unwrap();
+                let naming = registry.workspace_naming(&original.id).unwrap();
+                registry
+                    .rename_workspace(
+                        &original.id,
+                        naming.revision,
+                        "Actual concurrent rename".into(),
+                    )
+                    .unwrap();
                 if mutation == 1 {
-                    registry.update_workspace(original).unwrap();
+                    registry
+                        .rename_workspace(&original.id, naming.revision + 1, original.name)
+                        .unwrap();
                 }
             }
             // Mutation precedes this actual store gate: no split→adapter inversion.
@@ -1429,18 +1435,49 @@ fn coordinator_coalesces_and_flushes_the_newest_preferences() {
 }
 
 #[test]
+fn client_preferences_read_v1_backend_without_rewriting_backend_or_activation() {
+    let dir = tempdir().unwrap();
+    let (store, paths, _client_path, legacy) = activated(dir.path());
+    let backend_path = paths.backend_state_path("gen-one");
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&fs::read(&backend_path).unwrap()).unwrap();
+    old.as_object_mut()
+        .unwrap()
+        .remove("provisioningNativeAcks");
+    old["version"] = 1.into();
+    old.as_object_mut().unwrap().remove("workspaceNaming");
+    old.as_object_mut().unwrap().remove("provisioning");
+    old.as_object_mut().unwrap().remove("provisioningDispatch");
+    let old_bytes = serde_json::to_vec_pretty(&old).unwrap();
+    fs::write(&backend_path, &old_bytes).unwrap();
+    let activation_before = fs::read(paths.activation_path()).unwrap();
+    let legacy_before = fs::read(&legacy).unwrap();
+    assert_eq!(store.load().unwrap().appearance, AppearancePreference::Dark);
+    let newest = ClientPreferences::new(AppearancePreference::Light, ThemePreset::Blue, None);
+    store.apply(&newest).unwrap();
+    assert_eq!(store.load().unwrap(), newest);
+    assert_eq!(fs::read(&backend_path).unwrap(), old_bytes);
+    assert_eq!(
+        fs::read(paths.activation_path()).unwrap(),
+        activation_before
+    );
+    assert_eq!(fs::read(&legacy).unwrap(), legacy_before);
+}
+
+#[test]
 fn preference_write_revalidates_the_current_backend_registry() {
     let dir = tempdir().unwrap();
     let (store, paths, client_path, legacy) = activated(dir.path());
     store.load().unwrap();
     let backend_path = paths.backend_state_path("gen-one");
-    let mut backend: crate::persistence::BackendStateV1 =
+    let mut backend: crate::persistence::BackendStateV2 =
         serde_json::from_slice(&fs::read(&backend_path).unwrap()).unwrap();
     let mut client: crate::persistence::ClientStateV4 =
         serde_json::from_slice(&fs::read(&client_path).unwrap()).unwrap();
     client.active_workspace = None;
     fs::write(&client_path, serde_json::to_vec_pretty(&client).unwrap()).unwrap();
     backend.workspaces.clear();
+    backend.workspace_naming.clear();
     fs::write(&backend_path, serde_json::to_vec_pretty(&backend).unwrap()).unwrap();
     let before = fs::read(&client_path).unwrap();
     let backend_before = fs::read(&backend_path).unwrap();

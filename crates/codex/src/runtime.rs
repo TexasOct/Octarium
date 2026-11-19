@@ -14,7 +14,7 @@ use octarium_agent_protocol::{intent::ExtensionAnswer, *};
 use octarium_domain::SessionId;
 use octarium_sync::PoisonExt;
 
-use crate::CodexConfig;
+use crate::{CodexConfig, MAX_PROMPT_BYTES};
 
 #[cfg(unix)]
 mod worker;
@@ -180,7 +180,6 @@ const EVENT_CAPACITY: usize = 256;
 const EVENT_BYTES: usize = 16 * 1024 * 1024;
 const COMMAND_CAPACITY: usize = 64;
 // Limits apply before channel admission/JSON allocation, not only at write time.
-const MAX_PROMPT_BYTES: usize = 64 * 1024;
 
 #[derive(Default)]
 struct Queue {

@@ -83,7 +83,7 @@ pub enum HostRebindPoll {
 }
 #[derive(Clone, Debug, PartialEq)]
 struct TargetFacts {
-    registry_state: crate::persistence::BackendStateV1,
+    registry_state: crate::persistence::BackendStateV2,
     registry: Option<(
         crate::domain::workspace::WorkspaceDefinition,
         crate::domain::workspace::ProjectMetadata,

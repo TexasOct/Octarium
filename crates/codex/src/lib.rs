@@ -15,6 +15,9 @@ pub use runtime::CodexHost;
 
 pub const KEY: &str = "codex";
 
+/// Exact raw UTF-8 prompt ceiling, shared by native dispatch and product preflight.
+pub const MAX_PROMPT_BYTES: usize = 64 * 1024;
+
 /// Captured launch policy. Construction never probes or starts the executable.
 #[derive(Clone, Debug)]
 pub struct CodexConfig {

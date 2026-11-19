@@ -58,6 +58,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             // Other commands cannot capture pre-read selection or authorize this slot.
             return Err(ExecutionFeedback::Starting);
         }
+        if let Some(fresh) = &owned.fresh_start
+            && (selection != fresh.selection
+                || owned.native.is_some()
+                || owned.native_identity.is_some())
+        {
+            return Err(ExecutionFeedback::StartFailed(
+                "fresh startup selection or source changed".into(),
+            ));
+        }
         if owned.generation.is_some() {
             return Ok(ExecutionReady::Attached);
         }
@@ -174,6 +183,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.next_start_token = token;
         let workspace_root = PathBuf::from(&self.sessions[id].workspace_root);
         let native = self.sessions[id].native.clone();
+        let fresh_membership_epoch = self.sessions[id]
+            .fresh_start
+            .as_ref()
+            .map(|fresh| fresh.epoch);
         let session_root = self
             .session_storage_root(id, &workspace_root)
             .map_err(|error| ExecutionFeedback::StartFailed(error.to_string()))?;
@@ -237,11 +250,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         .map_err(|_| "runtime supervisor lock is poisoned".to_owned())?;
                     match runtime.status(&start_session_id) {
                         RuntimeStatus::Stopping { .. } => Err("runtime is stopping".to_owned()),
+                        RuntimeStatus::Running { .. } if fresh_membership_epoch.is_some() => {
+                            Err("fresh startup cannot adopt an existing generation".to_owned())
+                        }
                         RuntimeStatus::Running { .. } | RuntimeStatus::NotRunning => {
                             if let Some(context) = log_identity {
                                 runtime.bind_session_identity(&start_session_id, context);
                             }
                             runtime.start(octarium_agent_protocol::AgentLaunchRequest {
+                                fresh_membership_epoch,
                                 session: start_session_id.clone(),
                                 workspace: workspace_root.clone(),
                                 storage_root: Some(session_root.clone()),
@@ -310,11 +327,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
         generation: u64,
     ) -> Result<(), ExecutionFeedback> {
+        self.revoke_reserved_prompt(id);
         let Some(owned) = self.sessions.get_mut(id) else {
             return Err(ExecutionFeedback::NotOpen);
         };
         if !owned.close_open {
             return Err(ExecutionFeedback::Stopping);
+        }
+        if owned.fresh_start.is_some() {
+            return Err(ExecutionFeedback::StartFailed(
+                "fresh generation requires its original start outcome".into(),
+            ));
         }
         // A lagging adapter status or a late start result cannot reattach a
         // generation whose exact retirement already has a retained record.
@@ -338,6 +361,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if owned.generation != Some(generation) {
             owned.prompt_input = None;
             owned.prompt_settings_ready = None;
+            owned.dispatch_settings = None;
             if let Some((_, gate)) = owned.queue_dispatch_gate.take() {
                 gate.set_authority(None, false);
             }
@@ -396,6 +420,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 if !self.stops.contains_key(&(id.clone(), generation))
                     && let Some(owned) = self.sessions.get_mut(&id)
                 {
+                    owned.fresh_start = None;
                     owned.native = Some(started.native.locator.clone());
                     owned.native_identity = Some(started.native);
                 }
@@ -460,6 +485,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub(super) fn fail_start(&mut self, id: &SessionId, message: String) {
+        self.revoke_reserved_prompt(id);
         if let Some(owned) = self.sessions.get_mut(id) {
             if let Some(attempt) = &mut owned.start_attempt
                 && attempt.terminal.is_none()

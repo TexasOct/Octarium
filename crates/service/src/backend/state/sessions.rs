@@ -7,6 +7,9 @@ pub(in crate::backend) struct SessionsState {
     pub(in crate::backend) sessions: HashMap<SessionId, SessionResource>,
     pub(in crate::backend) opening: crate::backend::lifecycle::OpeningState,
     pub(in crate::backend) prompts: HashMap<SessionId, session::PendingPrompt>,
+    pub(in crate::backend) native_prompt_naming: Vec<session::NativePromptNaming>,
+    pub(in crate::backend) reserved_prompts: Vec<crate::backend::provisioning::Pending>,
+    pub(in crate::backend) reserved_starts: Vec<crate::backend::provisioning::Starting>,
     pub(in crate::backend) runtime_intents: HashMap<SessionId, session::PendingRuntimeIntent>,
     pub(in crate::backend) child_history: subagents::ChildHistoryState,
 }

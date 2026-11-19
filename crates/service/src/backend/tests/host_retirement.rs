@@ -305,10 +305,7 @@ fn host_retirement_producer_exhaustion_refuses_actual_launch_without_wrap_or_job
     ));
     let rename = h
         .backend
-        .command(Command::RenameSession {
-            session: key.clone(),
-            name: "intent".into(),
-        })
+        .command(rename_command(&h, &key, "intent".into()))
         .unwrap();
     h.worker.inner.run_once();
     assert!(matches!(

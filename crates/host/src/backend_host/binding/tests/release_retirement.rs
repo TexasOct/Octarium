@@ -385,33 +385,48 @@ fn actual_host_rejects_foreign_none_bindings_and_exhausted_transition_issuance()
 
 #[test]
 fn actual_runtime_replacement_invalidates_approval_and_preserves_cancellable_source() {
-    let mut f = fixture(true);
-    let (trace, release) = inject(&mut f);
+    let (mut f, step, _runtime, trace, release) = controlled_host_fixture();
     drop(release);
-    let key = attach(&mut f.host, &f.a, "replace-before-approval");
+    controlled_attach(&mut f, &step, "replace-before-approval");
     let source = f.host.binding();
-    let token = f.host.prepare_rebind(&source, Some(f.b)).unwrap();
-    observe(&mut f.host, &token, |p| {
-        matches!(p, HostRebindPoll::Prepared(_))
-    });
-    trace.lock().unwrap().generations.insert(key.session, 99);
+    let token = f.host.prepare_rebind(&source, Some(f.b.clone())).unwrap();
+    assert!(matches!(
+        step.poll(&mut f.host, &token),
+        HostRebindPoll::Prepared(_)
+    ));
+    trace
+        .lock()
+        .unwrap()
+        .generations
+        .insert(crate::domain::SessionId::new("replace-before-approval"), 99);
+    // The stepped fixture has physically returned attachment jobs and does
+    // not run queued polls during approval. This isolates stale generation
+    // from the separate, valid runtime-contention refusal.
     f.host.approve_rebind(&token).unwrap();
+    let refused = step.poll(&mut f.host, &token);
+    let HostRebindPoll::Failed { phase, detail, .. } = refused else {
+        panic!("expected the original approval refusal: {refused:?}");
+    };
+    assert_eq!(phase, HostRebindPhase::Approving);
+    assert!(detail.contains("StaleGeneration"), "{detail}");
+    assert_eq!(f.host.binding(), source);
+    assert_eq!(trace.lock().unwrap().stops, 0);
+    step.run_jobs();
+    f.host.cancel_rebind(&token).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        if let HostRebindPoll::Failed { phase, detail, .. } = f.host.poll_rebind(&token).unwrap() {
-            assert_eq!(phase, HostRebindPhase::Approving);
-            assert!(detail.contains("StaleGeneration"));
+        step.run_jobs();
+        let value = step.poll(&mut f.host, &token);
+        if matches!(value, HostRebindPoll::Cancelled) {
             break;
         }
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(2));
+        assert!(!matches!(value, HostRebindPoll::Failed { .. }), "{value:?}");
+        assert!(Instant::now() < deadline, "cancellation stalled: {value:?}");
+        thread::yield_now();
     }
     assert_eq!(f.host.binding(), source);
     assert_eq!(trace.lock().unwrap().stops, 0);
-    f.host.cancel_rebind(&token).unwrap();
-    observe(&mut f.host, &token, |p| {
-        matches!(p, HostRebindPoll::Cancelled)
-    });
+    step.run_jobs();
     f.host.shutdown(Duration::from_secs(2)).unwrap();
 }
 

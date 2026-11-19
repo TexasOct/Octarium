@@ -531,3 +531,38 @@ fn unprofiled_direct_host_preserves_typed_adapter_refusal_instead_of_start_failu
     );
     assert!(h.service.sessions[&id].host.pending.is_empty());
 }
+
+#[test]
+fn delivered_prompt_receipt_is_exact_version_full_lease_and_native_id_without_images() {
+    let mut h = Harness::new();
+    let id = SessionId::new("delivered-native-receipt");
+    h.open(&id.0);
+    h.run_start(&id);
+    assert!(h.service.delivered_prompt_receipt(&id).is_none());
+    h.service
+        .defer_prompt(&id, "original".into(), false, ComposerMode::Steer);
+    let version = h.service.deferred_prompt(&id).unwrap().version;
+    h.service.flush_deferred_prompt(&id);
+    let (delivered, lease, receipt) = h.service.delivered_prompt_receipt(&id).unwrap();
+    assert_eq!(delivered, version);
+    assert_eq!(lease, h.service.lease(&id).unwrap());
+    assert_eq!(
+        h.service.test_pending_command(&id, &receipt).unwrap().kind,
+        "prompt"
+    );
+    assert!(
+        h.service.sessions[&id].host.accepted_prompts.is_empty(),
+        "receipt must not depend on image recovery"
+    );
+    h.service.defer_prompt(
+        &id,
+        "replacement pending".into(),
+        false,
+        ComposerMode::Steer,
+    );
+    assert_ne!(h.service.deferred_prompt(&id).unwrap().version, delivered);
+    assert_eq!(
+        h.service.delivered_prompt_receipt(&id).unwrap(),
+        (delivered, lease, receipt)
+    );
+}

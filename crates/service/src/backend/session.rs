@@ -44,18 +44,22 @@ mod projection;
 mod prompt;
 mod queries;
 pub(in crate::backend) mod reading;
+mod rename;
 pub(in crate::backend) mod settings;
 mod settings_commands;
 mod workspace_release;
 
 pub(in crate::backend) use interaction::{EditorTextState, ExtensionState, PendingCompact};
 pub(in crate::backend) use permissions::{PendingDecision, withdrawn};
-pub(in crate::backend) use prompt::{PendingPrompt, PendingRuntimeIntent};
+pub(in crate::backend) use prompt::{NativePromptNaming, PendingPrompt, PendingRuntimeIntent};
+pub(in crate::backend) use rename::PendingRename;
 
 #[derive(Clone, Copy)]
 enum AgentAdmission {
     Bind,
     BindAndSelectProject,
+    /// Existing reserved membership; never bind/create or adopt a saved source.
+    Fresh(u64),
 }
 
 /// Maps an execution refusal onto the API error vocabulary. Refusals are typed
@@ -127,50 +131,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .ok_or_else(|| BackendError::new(ErrorCode::NotFound, "workspace is not registered"))?;
         debug_assert_eq!(definition.project_id, project.id);
         Ok(project.id.as_path().to_path_buf())
-    }
-
-    pub(super) fn rename_session(
-        &mut self,
-        lease: RuntimeLease,
-        name: String,
-    ) -> Result<CommandResult, BackendError> {
-        self.validate_lease(&lease)?;
-        let session = lease.session;
-        if self.prompt_prepared(&session) {
-            return Err(BackendError::new(
-                ErrorCode::Busy,
-                "session is prepared for release",
-            ));
-        }
-        if name.trim().is_empty() {
-            return Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "session name is empty",
-            ));
-        }
-        let command = octarium_agent_protocol::SessionIntent::RenameSession {
-            name: Some(name.trim().to_owned()),
-        };
-        self.state
-            .services
-            .runtime
-            .runtime_intent_guard(&session.session)
-            .map_err(|feedback| feedback_error(&session, feedback))?;
-        self.state
-            .services
-            .runtime
-            .validate_intent(&session.session, &command)
-            .map_err(|error| feedback_error(&session, error.into()))?;
-        self.state
-            .services
-            .runtime
-            .send_command(&session.session, command)
-            .map_err(|feedback| feedback_error(&session, feedback))?;
-        if let Some(resource) = self.state.sessions.get_mut(&session.session) {
-            resource.set_name(Some(name.trim().to_owned()));
-        }
-        self.publish_session(&session.session)?;
-        Ok(CommandResult::Applied { revision: 0 })
     }
 
     pub(super) fn set_session_title(

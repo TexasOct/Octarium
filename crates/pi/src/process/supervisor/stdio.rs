@@ -309,7 +309,7 @@ pub(super) fn spawn_stdout_reader(mut stdout: ChildStdout, context: PipeContext)
                         observation: events
                             .producer
                             .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
-                        session_id: session_id,
+                        session_id,
                         generation,
                         kind: RuntimeEventKind::Record(record),
                     },

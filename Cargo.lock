@@ -5151,6 +5151,7 @@ dependencies = [
 name = "octarium-api"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "octarium-domain",
  "octarium-sync",
  "serde",
@@ -5435,6 +5436,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]

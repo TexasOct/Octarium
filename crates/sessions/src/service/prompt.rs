@@ -52,6 +52,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         queue: bool,
         mode: ComposerMode,
     ) {
+        self.revoke_reserved_prompt(id);
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.host.defer(DeferredIntent::Prompt {
                 text,
@@ -398,6 +399,18 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .unwrap_or_default()
     }
 
+    /// Transport receipt for the exact delivered version, never native acceptance.
+    /// Callers must capture their own payload before dispatch and match the version;
+    /// this latest-only view must not be used to recover another request's text.
+    pub fn delivered_prompt_receipt(&self, id: &SessionId) -> Option<(u64, RuntimeLease, String)> {
+        let receipt = self.sessions.get(id)?.host.last_prompt_delivery.as_ref()?;
+        Some((
+            receipt.version,
+            self.sessions.get(id)?.delivered_prompt_lease.clone()?,
+            receipt.request_id.clone()?,
+        ))
+    }
+
     pub fn delivered_prompt(&self, id: &SessionId) -> Option<(u64, RuntimeLease)> {
         let receipt = self.sessions.get(id)?.host.last_prompt_delivery.as_ref()?;
         Some((
@@ -412,6 +425,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Retire unsent work synchronously; cancellation cannot re-arm its worker.
     pub fn retire_prompt(&mut self, id: &SessionId) {
+        self.revoke_reserved_prompt(id);
         if let Some(owned) = self.sessions.get_mut(id) {
             if let Some(attempt) = &mut owned.start_attempt
                 && attempt.terminal.is_none()

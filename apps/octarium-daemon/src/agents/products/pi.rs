@@ -53,6 +53,14 @@ impl AgentProfile for PiProfile {
         availability_from(octarium_pi::runtime::cached())
     }
 
+    fn workspace_reservation_input_policy(
+        &self,
+    ) -> Option<octarium_agent_protocol::WorkspaceReservationInputPolicy> {
+        Some(octarium_agent_protocol::WorkspaceReservationInputPolicy {
+            max_text_bytes: None,
+        })
+    }
+
     fn new_subagent_inspection(
         &self,
         target: octarium_domain::session::subagents::SubagentInspectionTarget,

@@ -24,6 +24,8 @@ not make the execution Backend the owner of client drafts.
 | [metadata](src/persistence/metadata.rs), [state](src/persistence/state.rs), [preferences](src/persistence/preferences.rs) | `UiStateV3` metadata store and validation, backend/client state documents and client preference store | [Client preference](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [drafts](src/persistence/drafts.rs), [file_drafts](src/persistence/drafts/file_drafts.rs) | File editor draft format and scoped generation adapter; preserve migration/rollback input | [Workspace switch](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [session_drafts](src/persistence/drafts/session_drafts.rs) | Client-local composer payload plus import receipts through `api::SessionDraftPersistence`; not part of Backend metadata | [Late recovery custody](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
+| [file_operations](src/persistence/file_operations.rs) | Daemon effect journal; not a live directory grant | [Files original custody](../../docs/spec/workspace/client-preference-persistence-contract.md#client-file-create-custody) |
+| [private_directory](src/persistence/private_directory.rs) | Shared pinned-directory, stable-lock and bounded atomic-replacement IO; not operation policy | [Files original custody](../../docs/spec/workspace/client-preference-persistence-contract.md#client-file-create-custody) |
 | [draft_scope](src/persistence/drafts/draft_scope.rs) | Shared backend/workspace key validation for both draft domains | [Typed identities](../api/README.md) |
 | [workspaces](src/workspaces.rs) | Registry admission/removal and dock snapshot validation | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [switch](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [registry api](src/workspaces/api.rs) | Adapter facade over [removal](src/workspaces/api/removal.rs), [membership](src/workspaces/api/registry.rs) and [sessions](src/workspaces/api/sessions.rs) change domains | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
@@ -52,7 +54,23 @@ in one backend-document mutation. Existing legacy owners are frozen in that same
 transaction. Validation failure leaves the original document unchanged; ordinary
 session binding does not mutate the default. See
 [atomic registry tests](src/workspaces/api/tests.rs) and the composed
-[service tests](../service/src/tests/agent_creation.rs).
+[service tests](../service/src/backend/tests/agent_creation.rs).
+
+Workspace names use backend-owned provenance, a naming revision and a settled
+flag in `BackendStateV5`. The shared strict [decoder](src/persistence/state/backend_state/codec.rs) reads v1–v4 without rewriting them;
+legacy names remain settled and the next backend write publishes v5 at the
+existing path. `WorkspaceRegistryAdapter::rename_workspace` is a name-only CAS
+that preserves concurrent membership; full-definition updates reject changed
+names. The API/wire/daemon name-only route publishes the exact committed naming
+fence; the NSH shared naming dialog uses that route, while automatic-title production remains separate. See [schema and naming contract](../../docs/spec/workspace/client-preference-persistence-contract.md#backend-schema-and-workspace-naming)
+and [durable naming tests](src/workspaces/api/tests/naming.rs). The atomic
+Placeholder allocator and trusted accepted-text reducer preserve membership and
+name fences; the shared pure candidate reducer keeps whole graphemes within the
+32-grapheme source base and 256-byte persisted bound. It is not acceptance proof.
+
+The client no longer persists a pre-workspace draft or window documents; the
+former window-document and workspace-draft stores were removed. The first send is
+an in-memory Reserve then Execute (see the client README).
 
 `BackendStateV1` also carries additive, default-empty `sessionReadCursors`
 (omitted when empty). Old empty documents stay readable; an old strict reader
@@ -78,8 +96,31 @@ Revision CAS uses a stable process lock, and an identical transaction can retry
 an uncertain post-rename receipt. Directory durability is retried even when mkdir
 already succeeded. Sending/clearing payloads retains import proofs. Independent
 client namespaces do not share proofs; non-Unix locking is currently unsupported.
-See [store regressions](src/persistence/drafts/session_drafts/tests.rs) for process-lock,
-kill/restart, retained-proof and directory-sync retry evidence.
+## Files original-operation journal
+
+`FileOperationJournal` is a blocking daemon/worker API, not client persistence or
+an execution grant. It requires a dedicated absolute private root, pins its
+directory handle, uses no-follow private regular documents and stable process
+locks, and persists the immutable intent before a fresh owner may begin. The
+non-cloneable lease spans effects and receipt durability. Duplicate/recovered
+Prepared records are query-only; abandoned InFlight becomes durable Unknown only
+after exclusive acquisition proves there is no live executor. Failed writes
+poison in-memory execution permission, including uncertain post-rename syncs.
+Completed/Refused/Unknown are never reset or replayed. Existence/watch events do
+not prove success. The current namespace is backend-wide shared-token authority,
+not authenticated per-client isolation; raw credentials are never persisted.
+Serialized directory evidence cannot recreate a live grant.
+[Live directory captures](src/files/service/live_create.rs) retain the root and
+parent handles, validate freshness before an exclusive regular-file create, and
+bind the exact intent to the journal lease before effects. File and parent syncs
+precede a Completed receipt; post-effect uncertainty remains Unknown, not a
+cleanup/existence-based success claim. Directory intent is durably Unsupported
+until exact-created-identity publication is available. Daemon origin/generation
+grants and its typed route consume this service separately from editor Save;
+client-side custody and feature/dialog
+integration is still pending and creation controls stay unavailable.
+See [journal regressions](src/persistence/file_operations/tests.rs) for killed
+process recovery, Busy custody, strict damaged-input refusal and sync uncertainty.
 
 ## Checks
 
@@ -106,3 +147,100 @@ an origin. `SessionDraftPersistence::commit_document` atomically commits the
 complete document and fails closed on unsupported custom ports. Older ordinary
 payload commits preserve both proof sets; old strict readers refuse nonempty
 new fields rather than dropping them. No wire schema or second store is added.
+
+## First-Send reservation foundation
+
+The canonical registry document is `BackendStateV5`; `BackendStateV2`,
+`BackendStateV3` and `BackendStateV4` remain source-compatible aliases, not old
+serializers. Strict v1–v4 readers reject mixed/new fields and preserve names,
+bindings, membership epochs, generation and revision without writing. Every
+subsequent backend write emits v5 at the same `backend-state-v1.json` path.
+Required `provisioning`, `provisioningDispatch` and `provisioningNativeAcks` lists
+cannot default away originals, consumed dispatch slots or native evidence. Only
+v1/v2 documents retain their 1 MiB read limit; v3–v5 use a separate 32 MiB budget
+(client/activation budgets are unchanged),
+including complete pretty-serialized overhead.
+
+[`reserve_workspace_original`](src/workspaces/api/provisioning.rs) commits the
+original/client correlation, placeholder name, workspace/session membership,
+epoch, immutable agent and requested/effective settings in one existing adapter
+transaction. The trusted host preflight runs outside both registry locks and may
+read a snapshot; those observations are not authority. After the callback, the
+committing transaction revalidates backend/project registration, destination,
+duplicate/conflict and capacity before admission. The lane does not mutate the
+project agent default. The ledger holds at most 64 originals, never evicted.
+Those are separate from the existing 16-live-workspace bound: each reservation
+also inserts a live Placeholder, so reaching 64 requires removing destination
+workspaces while retaining originals. The 64-record/32 MiB budget refusals are
+`Oversized`; the existing live-workspace cap remains `Unsupported`. Exact
+duplicates return the original without a registry write or new permission; any
+changed intent/proposal conflicts. Deleted destinations do not erase originals
+or make duplicate reservation recreate them.
+
+Caller-proposed workspace/session IDs must be allocated once and retained with
+the immutable original through uncertain IO. Missing observations never authorize
+new IDs, automatic retry/reconciliation or Execute. The atomic writer's synced
+temporary file, rename and platform-supported generation-directory sync are the
+durability receipt; exact duplicates reread the retained record without a second
+write or directory sync.
+The existing process write mutex is NOT cross-process locking: this foundation
+requires the existing exclusive backend registry-owner premise; independent
+processes must not write the same generation concurrently. Reservation itself
+performs no startup or delivery; the separate daemon executor consumes a newly
+won slot. Client draft handoff and first-Send UI wiring remain pending.
+See [reservation tests](src/workspaces/api/tests/provisioning.rs).
+
+### Durable dispatch-slot consumption
+
+`WorkspaceRegistryAdapter::arm_workspace_dispatch` requires the exact retained
+reservation and revalidates its live project, workspace ownership, session
+membership epoch and effective agent in the same locked transaction. Unrelated
+registry writes and naming do not invalidate the membership fence. A new
+append-only `WorkspaceDispatchArmed` observation preserves the original immutable
+Reserved record. Only the call that receives a successful NEW durable write
+acknowledgment returns a private, non-Clone/nonserializable
+`WorkspaceDispatchWinner`; it is not reconstructed by Inspect, a duplicate call
+or restart. It is dispatch-slot custody, not a runtime lease, acceptance or Send.
+
+`AlreadyArmed`, winner drop, deleted destinations and uncertain write receipts
+never reset the marker or create another winner. `workspace_dispatch_armed` is
+read-only; Missing after uncertain I/O is not permission to automatically arm or
+send. The store implements no nondelivery retry, runtime executor, draft handoff
+or UI Send. The daemon executor consumes the private winner through the service
+and independently fences the current service/member/runtime before any effect.
+`WorkspaceDispatchWinner::with_current_member` consumes the winner against its
+original registry adapter. It rereads activation, the exact original/marker and
+live membership under the process writer lock, holding that authority through
+one callback. This blocking disk operation belongs on a trusted background
+worker, never a UI/service event pump. The callback must be bounded, nonblocking
+and non-reentrant into registry IO, and must still fence its own service/runtime
+lease. Callback error, refusal or panic cannot return another winner. This is
+connected to the sessions dispatcher through the service-owned intake. Markers
+retain strictly increasing commit revisions; read-only v3 migration supplies an
+empty marker list. Old strict readers refuse newer versions instead of discarding
+them: binary rollback requires the retained
+pre-upgrade document, never an automatic downgrade or ledger reset. See
+[dispatch controls](src/workspaces/api/tests/provisioning/dispatch.rs).
+
+### Durable historical native acknowledgement
+
+`WorkspaceDispatchWinner::with_current_member_recording` returns original-adapter-
+and generation-bound, non-Clone/nonserializable `WorkspaceNativeAckRecorder`
+custody after a live-fenced transport send. This is not acceptance proof. Only
+the trusted service’s exact positive native Prompt correlation may produce the
+private proof whose consuming `record_native_ack` calls the blocking recorder on
+an IO worker. Recording rereads activated state and atomically appends the
+validated `WorkspaceNativeAckReceipt`; transport admission, decoding a receipt,
+marker observation and restart cannot mint recording custody.
+
+The required v5 `provisioningNativeAcks` ledger is append-only, bounded by the
+existing originals/dispatch and whole-document budgets. Historical backend,
+destination, full-range decimal-string service epoch, runtime generation, opening
+incarnation, native request and both original/dispatch revisions must correlate.
+An identical receipt is a no-write read; conflicting evidence cannot overwrite it.
+History survives resource removal and reopening without granting a current lease.
+Read-only v1–v4 migration supplies an empty ACK list; uncertain writes remain
+Unknown and never permit replay. Execute/Inspect prefer durable history over
+process-local Pending/Unknown and marker-only fallback, including after restart.
+This does not settle the client draft or prove whole-task completion. See
+[native ACK controls](src/workspaces/api/tests/provisioning/native_ack.rs).

@@ -64,9 +64,21 @@ Pi confirms native identity with a private startup `get_state`; Codex confirms
 and atomically persists that identity against current membership before returning
 startup success. `RuntimeService` retains the confirmed identity and gates
 `flush_deferred_prompt` on it. Neither a Running status nor a settings readback
-substitutes for this barrier. Failure or conflicting identity stops the started
-generation and leaves the prompt unsent; later readbacks validate the native ID,
-never compare it with the unrelated local resource ID.
+substitutes for this barrier. Failure or conflicting identity leaves the prompt
+unsent and initiates a bounded stop off the event pump. The exact child/generation
+and producer custody remain owned until physical stop and drain are proven; a
+start error, timed-out stop or empty output is not that proof. Later readbacks
+validate the native ID, never compare it with the unrelated local resource ID.
+
+The local reserved fresh-start continuation opens only a new Pathless retained
+owner for the existing reservation. Its exact nonzero membership epoch and
+recorded selection survive startup; saved/confirmed source substitution and
+joining an already-running generation are refused. Final confirmation rechecks
+current owner, agent and epoch in the durable transaction and rejects any
+competing native binding, including an identical one. Speculative process startup
+may precede that confirmation, but reserved Prompt delivery may not. Cancellation
+acts only on the original retained owner, without stopping a replacement or
+discarding close-preparation custody.
 
 ### Current lifetime and exact retirement continuation
 
@@ -305,8 +317,11 @@ The Backend idle controls
 and `late_applied_activity_cannot_reopen_admission_after_idle_reservation` still
 assert immediate `Stopping` for eligible prompts. Their recorded failures remain
 failures until their full chronology is migrated and verified; changing this
-contract does not make them pass. Direct pending-start/late-producer cleanup
-coverage and native desktop acceptance also remain separate from contract scope.
+contract does not make them pass. Fresh reserved startup now has deterministic
+pending-start/late-generation and replacement-owner controls. The real directory,
+boxed/reserved wrappers and service also test hidden failed-start cleanup across
+legacy and bounded polling. These controls do not constitute native desktop or
+provider acceptance, and do not close unrelated lifecycle acceptance gates.
 
 ## 7. Wrong versus correct
 

@@ -95,6 +95,7 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
         .lock()
         .unwrap()
         .start(octarium_agent_protocol::AgentLaunchRequest {
+            fresh_membership_epoch: None,
             session: key.session.clone(),
             workspace: h.project_root.to_path_buf(),
             storage_root: Some(h.worker.state.services.runtime.session_root().to_path_buf()),
@@ -574,6 +575,7 @@ fn queue_control_actual_replacement_is_untouched_and_late_clear_cannot_abort() {
             .lock()
             .unwrap()
             .start(octarium_agent_protocol::AgentLaunchRequest {
+                fresh_membership_epoch: None,
                 session: key.session.clone(),
                 workspace: h.project_root.to_path_buf(),
                 storage_root: Some(h.worker.state.services.runtime.session_root().to_path_buf()),
@@ -754,10 +756,7 @@ fn queue_control_blocks_competing_session_mutations_preparations_release_and_idl
             session: key.clone(),
             intent: octarium_api::commands::SettingsIntent::Refresh,
         },
-        Command::RenameSession {
-            session: key.clone(),
-            name: "new".into(),
-        },
+        rename_command(&h, &key, "new".into()),
         Command::PrepareSessionClose {
             session: key.clone(),
         },

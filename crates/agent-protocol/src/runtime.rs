@@ -312,6 +312,18 @@ pub trait AgentRuntimeHost: Send {
 
     fn status(&self, session: &SessionId) -> AgentStatus;
 
+    /// Retained cleanup that is not represented by an attached session.
+    ///
+    /// This is a nonblocking, side-effect-free lifecycle observation, separate
+    /// from output exhaustion and queue custody. A failed start may have created
+    /// a process without returning a generation to its caller. Its owner reports
+    /// true until that exact process and retained custody have been reaped.
+    /// Compositions aggregate their own responsibility and forward child state.
+    /// False is not proof that running sessions were explicitly stopped.
+    fn has_pending_cleanup(&self) -> bool {
+        false
+    }
+
     /// Bring a session up and return its generation. The implementation owns
     /// discovery, argv, environment, storage layout and handshake, and may block
     /// on any of them: callers run this off the UI thread.

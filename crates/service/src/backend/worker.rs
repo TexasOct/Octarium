@@ -3,6 +3,7 @@ use super::*;
 /// Owns the worker thread and the exclusive mutable state.
 pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
     pub(super) terminal_rx: terminal::Inbox,
+    pub(super) reserved_rx: provisioning::Inbox,
     pub(super) inner: Arc<Inner>,
     pub(super) state: BackendState<A>,
     pub(super) command_rx: RequestReceiver<Command, CommandResult>,
@@ -206,6 +207,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.state.services.published_registry_revision = Some(revision);
             }
         }
+        self.collect_reserved_acceptance();
         self.refresh_session_read_registry(std::time::Instant::now());
         let mut history_probes = 8;
         let mut history_scan = 64;
@@ -479,6 +481,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let ready = resource.settings.synchronized
                 && resource.settings.operation.is_none()
                 && resource.settings.failure.is_none();
+            let lifecycle_ready = !self.prompt_prepared(&SessionKey {
+                workspace: self.state.services.workspace.clone(),
+                session: id.clone(),
+            });
+            self.state.services.runtime.sync_reserved_prompt_settings(
+                id,
+                resource.runtime_generation(),
+                &resource.settings,
+                lifecycle_ready,
+            );
             self.state.services.runtime.set_prompt_input_policy(
                 id,
                 resource.runtime_generation(),
@@ -506,6 +518,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         self.state.services.runtime.pause_prompt_delivery(false);
         self.advance_prompts(std::time::Instant::now());
+        self.drain_reserved_intake();
         // Capture a Prompt-owned attempt before synchronization advances its opening fence.
         self.advance_runtime_intents();
         self.collect_prompt_delivery();
@@ -520,6 +533,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.tick_child_history(&mut changed);
         self.expire_command_discoveries();
         self.expire_native_commands();
+        self.advance_renames(std::time::Instant::now());
         self.expire_permission_decisions();
         for id in self.reconcile_editor_text() {
             if !changed.contains(&id) {
@@ -546,6 +560,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         history_probes: &mut usize,
         history_scan: &mut usize,
     ) -> Option<crate::runtime::RuntimeEvent> {
+        if self.state.services.runtime.event_dequeue_blocked() {
+            // The head is retained while the dispatch result is registered.
+            // Preserve any preview pressure already associated with it.
+            return None;
+        }
         let Some(current) = self.state.services.runtime.queued_event_is_current() else {
             self.state.history.preview_pressure.take();
             return None;
@@ -827,7 +846,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         change: impl FnOnce(&WorkspaceRegistryAdapter) -> Result<CommandResult, BackendError>,
     ) -> Result<CommandResult, BackendError> {
         let result = change(&self.state.services.registry)?;
-        self.publish_registry()?;
+        // The adapter already committed. Observer publication cannot replace
+        // that exact receipt with a failure or invite mutation replay. Retire
+        // the stale stream instead; retained request outcomes stay readable.
+        if self.publish_registry().is_err() {
+            let _ = self.inner.hub.close();
+        }
         Ok(result)
     }
 

@@ -55,6 +55,16 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
             Err(outcome) => outcome,
         },
         OPERATION_COMMAND => command(state, origin, request),
+        octarium_wire::workspace_provisioning::OPERATION_WORKSPACE_PROVISIONING => {
+            crate::backend::provisioning::answer(state, request)
+        }
+        octarium_wire::workspace_provisioning::OPERATION_WORKSPACE_EXECUTION => {
+            crate::backend::provisioning::answer_execution(state, request)
+        }
+        #[cfg(unix)]
+        octarium_wire::file_create::OPERATION_FILE_CREATE => {
+            crate::backend::files::answer_create(state, origin, request)
+        }
         octarium_wire::files::OPERATION_FILE_ACCESS => {
             crate::backend::files::answer(state, origin, request)
         }
@@ -939,6 +949,25 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    #[test]
+    fn original_registry_command_success_and_failure_stay_observable() {
+        let receipt = octarium_wire::catalog::WireCommandResult::Applied { revision: 9 };
+        let success = completed(&receipt);
+        assert!(matches!(
+            retained_outcome(WorkKind::Command, serde_json::to_value(success).unwrap()),
+            WireRetainedOutcome::Command { result: WireCommandOutcome::Completed { body } } if *body == receipt
+        ));
+        let failure = failed(WireBackendError::new(
+            WireErrorCode::StaleRevision,
+            "original fence changed",
+        ));
+        assert!(matches!(
+            retained_outcome(WorkKind::Command, serde_json::to_value(failure).unwrap()),
+            WireRetainedOutcome::Command { result: WireCommandOutcome::Failed { error } }
+                if error.code == WireErrorCode::StaleRevision && error.detail == "original fence changed"
+        ));
+    }
 
     #[test]
     fn failure_payload_keeps_detail_separate_from_the_error_code() {

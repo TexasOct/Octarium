@@ -664,11 +664,11 @@ fn two_subscribers_and_an_independent_adapter_observe_refreshed_read_state() {
     for reader in [&first_reader.subscription, &second_reader.subscription] {
         let mut seen = None;
         while let SubscriptionPoll::Event(event) = reader.try_poll().unwrap() {
-            if let BackendEvent::SessionChanged(snapshot) = event.value {
-                if snapshot.key.session == session {
-                    seen = Some(snapshot.read_state.clone());
-                    break;
-                }
+            if let BackendEvent::SessionChanged(snapshot) = event.value
+                && snapshot.key.session == session
+            {
+                seen = Some(snapshot.read_state.clone());
+                break;
             }
         }
         assert_eq!(seen.unwrap().read_through, Some(first.clone()));

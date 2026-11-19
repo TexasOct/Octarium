@@ -24,7 +24,7 @@ knows about GPUI, the desktop, PTYs or Git.
 | --- | --- | --- |
 | [backend_host](src/backend_host.rs), [services](src/services.rs), [config](src/config.rs) | Startup configuration, split-store construction and captured runtime policy | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
 | [binding](src/backend_host/binding.rs), [runtime_dependencies](src/backend_host/runtime_dependencies.rs) | Staged host replacement/recovery and the lazy injected adapter/offline reader | [Host binding](../../docs/spec/workspace/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
-| [owner](src/backend_host/owner.rs), [execution](src/backend_host/execution.rs) | Application-owned workspace slots and shared execution admission | [Workspace policy/status](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [owner](src/backend_host/owner.rs), [reserved forwarding](src/backend_host/owner/provisioning.rs), [execution](src/backend_host/execution.rs) | Application-owned workspace slots, consuming attached/fresh reserved-prompt forwarding and shared execution admission | [Workspace policy/status](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [execution_reservations](src/execution_reservations.rs) | Separate reservation seam; its source records that `RuntimeService` start/send paths are not wired to it yet | [Ownership boundaries](../../docs/spec/architecture/directory-structure.md) |
 
 `LocalBackendOwner::project_settings_reader` exposes the captured session-free SDK
@@ -34,6 +34,30 @@ The UI/desktop caller owns asynchronous request/page identity and publication.
 `project_agent_settings_reader` is side-effect-free; `project_agent_selection` is
 a separate explicit durable mutation. Workspace-scoped `Query::ProjectAgentSettings`
 runs through retained background opening producers, never on the event pump.
+
+`LocalBackendOwner::workspace_reservation_preflight` captures the directory’s
+bounded cached project settings and static, default-denied product input policy.
+Validation never discovers models, spawns a runtime, acquires a workspace or
+provides an executor. An owner without an injected directory refuses without SDK
+reads or registry mutations. This reservation preflight is distinct from the
+existing execution-reservation seam above, which remains unwired to start/send.
+
+`LocalBackendOwner::dispatch_reserved_prompt` consumes a newly won store dispatch
+slot and forwards it only through the exact retained acquisition, ready host and
+already-attached lease/opening incarnation. It does not acquire, open, start, arm
+or retry; failed, missing, retired and transitioning slots refuse without creating
+a replacement. The service retains original request custody and completes its
+observer only on the matching native Prompt ACK. It returns the service-issued
+private proof; downstream daemon execution consumes its original-adapter recorder
+and durably commits historical evidence before success. Host forwarding itself
+neither writes the ACK nor settles the client draft. `LocalBackendOwner::start_reserved_prompt`
+uses the same exact acquisition/host guards and forwards the consuming winner to
+the service-owned fresh Pathless continuation instead of requiring an attached
+lease. The daemon Execute route uses this fresh forwarding; neither forwarding
+method creates an acquisition or owns a second startup state machine. UI Send is
+not connected. Admission retirement notifies uncertainty but does not manufacture
+semantic settlement or force a stop. Exact release and physical drain remain
+separate from that observer result.
 
 ## Bounded draining
 
@@ -47,9 +71,14 @@ inner explicit exhaustion status and releases drained execution claims once,
 exactly like the ordinary `poll`, without filtering envelopes by claim, generation
 or `can_deliver`. The boxed adapter forwards that status rather than inferring it
 from batch shape or emptiness. Availability and fanout are re-read on every acquisition rather
-than cached across lifecycle mutations. No `RuntimeService` or worker caller is
-migrated to this port yet; the port contract lives in the
-[agent protocol](../agent-protocol/README.md).
+than cached across lifecycle mutations. Bounded service polling remains opt-in;
+the port contract lives in the [agent protocol](../agent-protocol/README.md).
+
+Both wrappers also forward `has_pending_cleanup` independently of output or claim
+exhaustion. Failed-start child custody can outlive the returned start error, with
+no attached session for the caller to inspect. The service keeps retirement and
+cleanup polling eligible until that owner reports completion; neither an empty
+batch nor `drained: true` releases this responsibility.
 
 The boxed adapter also delegates `accounted_poll` directly. The reserved
 adapter captures its fanout independently of the count-only port and returns
@@ -83,9 +112,10 @@ A moved module is not re-exported from `crates/backend`. Callers import
 | [host tests](src/backend_host/tests.rs), [idle](src/backend_host/tests/idle.rs) | Stable local identity, activation and idle retirement |
 | [binding tests](src/backend_host/binding/tests.rs) | Staged replacement and rebind through [candidate admission](src/backend_host/binding/tests/candidate_admission.rs), [commit admission](src/backend_host/binding/tests/commit_admission.rs), [controlled runtime](src/backend_host/binding/tests/controlled_runtime.rs), [host switching](src/backend_host/binding/tests/host_switching.rs), [recovery](src/backend_host/binding/tests/recovery.rs), [release retirement](src/backend_host/binding/tests/release_retirement.rs) and [validation lifecycle](src/backend_host/binding/tests/validation_lifecycle.rs) |
 | [runtime dependency tests](src/backend_host/binding/tests/runtime_dependencies.rs), [lazy policy](src/backend_host/runtime_dependencies/tests.rs) | Captured adapter/offline-reader policy and its lazy construction |
-| [owner tests](src/backend_host/owner/tests.rs), [neutral cases](src/backend_host/owner/tests/neutral.rs) | Workspace slots, admission tokens and shutdown polling |
+| [owner tests](src/backend_host/owner/tests.rs), [neutral cases](src/backend_host/owner/tests/neutral.rs), [reserved forwarding](src/backend_host/owner/tests/provisioning.rs) | Workspace slots, exact consuming dispatch admission, native-response custody, explicit release/drain and shutdown polling |
 | [execution tests](src/backend_host/execution/tests.rs) | Shared execution admission across retained workspaces |
 | [bounded and accounted poll tests](src/backend_host/runtime_dependencies/tests/bounded_poll.rs), [reserved runtime poll tests](src/backend_host/execution/tests/bounded_poll.rs) | Boxed forwarding, fanout capture, zero guard and release parity through the actual wrappers |
+| [failed-start cleanup](src/backend_host/runtime_dependencies/tests/cleanup.rs) | Real directory, boxed/reserved wrappers and service retirement across legacy/bounded polling; physical stop and custody drain are independent |
 | [reservation tests](src/execution_reservations/tests.rs), [startup](src/execution_reservations/tests/startup.rs) | Claims surviving handle drop and failed startup |
 | [services tests](src/services/tests.rs), [configured](src/services/tests/configured.rs), [runtime dependencies](src/services/tests/runtime_dependencies.rs) | Store/service composition and configured runtime capture |
 | [test support](src/test_support.rs) | Deterministic `RuntimeAdapter`, event injection and the isolated split store the cases start from |
