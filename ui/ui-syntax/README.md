@@ -16,13 +16,13 @@ diagnostics, binding fences, or the highlighter NSH editors use.
 - [Facade](src/lib.rs): `bundled`, `editor`, `highlight`, `parsing`, `preview`, `registry`, `service`
 - [Syntax-resource binding contract](../../docs/spec/ui/syntax-resource-binding-contract.md)
 - [File presentation](../../docs/spec/ui/file-presentation-contract.md): highlighting is normal source behavior, not a Preview mode
-- [Resource provenance and supported format](resources/syntax/README.md)
+- [Resource provenance and supported format](../../assets/syntax/README.md)
 
 ## Module groups
 
 | Group / source | Responsibility | Contract route |
 | --- | --- | --- |
-| [build.rs](build.rs), [bundled.rs](src/bundled.rs), [resources](resources/syntax) | Automatically discovered embedded grammar/theme closure, upstream source and licenses | [Resource provenance](resources/syntax/README.md) |
+| [build.rs](build.rs), [bundled.rs](src/bundled.rs), [resources](../../assets/syntax) | Automatically discovered embedded grammar/theme closure, upstream source and licenses | [Resource provenance](../../assets/syntax/README.md) |
 | [registry.rs](src/registry.rs) | Accepted resource state: independent syntax/theme revisions, candidate acceptance and the cheap thread-safe handle | [Resource acceptance](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [registry/catalog.rs](src/registry/catalog.rs) | Accepted `Snapshot` and the catalog types consumers read: language detection hints, theme selection, status/diagnostics | [Resource acceptance](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [registry/build.rs](src/registry/build.rs) | Linking/validation of accepted grammar definitions and theme building from the bundled baseline plus user sources | [Resource acceptance](../../docs/spec/ui/syntax-resource-binding-contract.md) |

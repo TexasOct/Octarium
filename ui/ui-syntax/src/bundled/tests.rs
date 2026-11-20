@@ -18,7 +18,7 @@ fn resource_paths(root: &Path, extension: &str) -> Vec<PathBuf> {
 
 #[test]
 fn generated_manifest_embeds_every_production_resource_and_no_fixtures() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/syntax");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/syntax");
     let grammar_root = root.join("grammars");
     let files = resource_paths(&grammar_root, "sublime-syntax");
     assert_eq!(GRAMMARS.len(), files.len());

@@ -1,4 +1,4 @@
-//! Unmodified upstream resources. See resources/syntax/README.md for revisions.
+//! Unmodified upstream resources. See the workspace’s assets/syntax/README.md for revisions.
 use std::io::Cursor;
 
 use syntect::{

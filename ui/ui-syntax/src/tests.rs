@@ -299,7 +299,7 @@ fn theme_import_update_failure_and_recovery_do_not_replace_syntax() {
     let user = tempfile::tempdir().unwrap();
     reload(&registry, user.path());
     let old_syntax = registry.snapshot().syntaxes.clone();
-    let theme = include_str!("../resources/syntax/themes/InspiredGitHub.tmTheme");
+    let theme = include_str!("../../../assets/syntax/themes/InspiredGitHub.tmTheme");
     let path = user.path().join("Custom.tmTheme");
     std::fs::write(&path, theme).unwrap();
     reload(&registry, user.path());
@@ -497,7 +497,7 @@ fn actual_upstream_override_is_adopted_and_invalid_upstream_is_rejected() {
     let before_override = registry.snapshot();
     std::fs::write(
         directory.path().join("Diff.sublime-syntax"),
-        include_str!("../resources/syntax/grammars/packages/Diff/Diff.sublime-syntax"),
+        include_str!("../../../assets/syntax/grammars/packages/Diff/Diff.sublime-syntax"),
     )
     .unwrap();
     reload(&registry, directory.path());
@@ -534,7 +534,7 @@ fn actual_upstream_override_is_adopted_and_invalid_upstream_is_rejected() {
     let accepted = registry.snapshot();
     std::fs::write(
         directory.path().join("GraphQL.sublime-syntax"),
-        include_str!("../resources/syntax/fixtures/GraphQL.sublime-syntax"),
+        include_str!("../../../assets/syntax/fixtures/GraphQL.sublime-syntax"),
     )
     .unwrap();
     reload(&registry, directory.path());

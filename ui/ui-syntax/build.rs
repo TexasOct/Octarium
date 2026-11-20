@@ -30,7 +30,8 @@ fn collect(directory: &Path, extension: &str, files: &mut Vec<PathBuf>) {
 }
 
 fn main() {
-    let root = Path::new("resources/syntax");
+    const ASSET_ROOT: &str = "../../assets/syntax";
+    let root = Path::new(ASSET_ROOT);
     let mut grammars = Vec::new();
     let mut themes = Vec::new();
     collect(&root.join("grammars"), "sublime-syntax", &mut grammars);
@@ -45,7 +46,7 @@ fn main() {
             .to_str()
             .expect("UTF-8 grammar path")
             .replace('\\', "/");
-        let include = format!("/resources/syntax/grammars/{name}");
+        let include = format!("/{ASSET_ROOT}/grammars/{name}");
         generated.push_str(&format!(
             "    ({name:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {include:?}))),\n"
         ));
@@ -65,7 +66,7 @@ fn main() {
             .to_str()
             .expect("UTF-8 theme path")
             .replace('\\', "/");
-        let include = format!("/resources/syntax/themes/{relative}");
+        let include = format!("/{ASSET_ROOT}/themes/{relative}");
         generated.push_str(&format!(
             "    ({id:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {include:?}))),\n"
         ));
