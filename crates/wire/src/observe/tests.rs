@@ -1,0 +1,456 @@
+use octarium_api::{
+    BackendId, FileKey, RequestId, ServiceId, SessionKey, WorkspaceKey,
+    files::DirectoryEntry,
+    git::{GitChange, GitPath, GitPathStatus, GitRepository, GitStatus},
+    observe::{
+        Status,
+        resources::{Directory, DirectoryPatch, GitOverview},
+        summary::{
+            Attention, Coverage, Inventory, MemberSummary, TaskEvidence, Work, WorkspaceChange,
+            WorkspaceMembers,
+        },
+    },
+};
+use octarium_domain::{
+    RuntimeState, SessionId, SessionSummary,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
+
+use super::*;
+
+fn nz(value: u64) -> NonZeroU64 {
+    NonZeroU64::new(value).unwrap()
+}
+fn workspace() -> WorkspaceKey {
+    WorkspaceKey {
+        backend: BackendId::parse("local").unwrap(),
+        workspace: WorkspaceId::new(),
+    }
+}
+fn open(interest: Interest) -> Open {
+    let service = ServiceId {
+        backend: interest.backend().clone(),
+        epoch: u128::MAX,
+    };
+    Open {
+        request: RequestId {
+            service: service.clone(),
+            sequence: 19,
+        },
+        stream: StreamId {
+            service,
+            connection: ConnectionGeneration(nz(4)),
+            subscription: SubscriptionId(nz(5)),
+            interest_generation: InterestGeneration(nz(6)),
+        },
+        interest,
+    }
+}
+fn event(open: &Open, delivery: WireDelivery) -> WireEvent {
+    WireEvent {
+        stream: (&open.stream).into(),
+        interest: (&open.interest).try_into().unwrap(),
+        delivery,
+    }
+}
+fn roundtrip<T: Serialize + serde::de::DeserializeOwned>(value: &T) -> T {
+    serde_json::from_value(serde_json::to_value(value).unwrap()).unwrap()
+}
+fn baseline(open: &Open, value: &Baseline) -> WireEvent {
+    event(
+        open,
+        WireDelivery::Baseline {
+            opened: (&open.request).into(),
+            cursor: Cursor(0),
+            value: Box::new(value.try_into().unwrap()),
+        },
+    )
+}
+fn change(open: &Open, value: WireChange) -> WireEvent {
+    event(
+        open,
+        WireDelivery::Change {
+            base: Cursor(0),
+            cursor: Cursor(8),
+            value: Box::new(value),
+        },
+    )
+}
+
+#[test]
+fn open_close_and_event_reject_wrong_epoch_connection_request_and_interest() {
+    let open = open(Interest::MemberSummaries {
+        backend: workspace().backend,
+    });
+    let dto = WireControl::try_from(&Control::Open(open.clone())).unwrap();
+    assert_eq!(
+        Control::try_from(roundtrip(&dto)).unwrap(),
+        Control::Open(open.clone())
+    );
+    let mut wrong = serde_json::to_value(&dto).unwrap();
+    wrong["stream"]["service"]["epoch"] = "17".into();
+    assert!(Control::try_from(serde_json::from_value::<WireControl>(wrong).unwrap()).is_err());
+    let mut wrong = serde_json::to_value(&dto).unwrap();
+    wrong["stream"]["subscription"] = 0.into();
+    assert!(serde_json::from_value::<WireControl>(wrong).is_err());
+    assert!(
+        open.validate_connection(&open.stream.service, ConnectionGeneration(nz(7)))
+            .is_err()
+    );
+
+    let mut rx = Receiver::new(open.clone()).unwrap();
+    let value = Baseline::MemberSummaries(Inventory::default());
+    let good = baseline(&open, &value);
+    let mut wrong = good.clone();
+    wrong.stream.connection = ConnectionGeneration(nz(7));
+    assert!(rx.receive(wrong).is_err());
+    let mut wrong = good.clone();
+    wrong.interest = WireInterest::GitOverview {
+        workspace: (&workspace()).into(),
+        scope: GitScope::Repository,
+    };
+    assert!(rx.receive(wrong).is_err());
+    let mut wrong = good.clone();
+    let WireDelivery::Baseline { opened, .. } = &mut wrong.delivery else {
+        unreachable!()
+    };
+    opened.sequence += 1;
+    assert!(rx.receive(wrong).is_err());
+    assert_eq!(rx.state().status(), Status::AwaitingBaseline);
+    rx.receive(roundtrip(&good)).unwrap();
+    assert_eq!(rx.value(), Some(&value));
+
+    let close = Close {
+        request: RequestId {
+            sequence: 20,
+            ..open.request.clone()
+        },
+        stream: open.stream.clone(),
+        interest: open.interest.clone(),
+    };
+    let dto = WireControl::try_from(&Control::Close(close.clone())).unwrap();
+    let Control::Close(decoded) = Control::try_from(roundtrip(&dto)).unwrap() else {
+        panic!("not close")
+    };
+    decoded.validate_for(rx.state()).unwrap();
+    assert!(
+        Close {
+            request: open.request.clone(),
+            ..close
+        }
+        .validate_for(rx.state())
+        .is_err()
+    );
+    rx.receive(roundtrip(&event(
+        &open,
+        WireDelivery::Resync {
+            reason: ResyncReason::Overflow,
+        },
+    )))
+    .unwrap();
+    assert_eq!(rx.value(), None);
+    assert!(rx.receive(good).is_err());
+    rx.receive(roundtrip(&event(
+        &open,
+        WireDelivery::Closed {
+            reason: CloseReason::Released,
+        },
+    )))
+    .unwrap();
+    assert_eq!(rx.state().status(), Status::Closed(CloseReason::Released));
+}
+
+#[test]
+fn summary_membership_patch_rejects_cross_workspace_and_duplicate_keys_atomically() {
+    let workspace = self::workspace();
+    let open = open(Interest::MemberSummaries {
+        backend: workspace.backend.clone(),
+    });
+    let mut rx = Receiver::new(open.clone()).unwrap();
+    let mut member = MemberSummary {
+        session: SessionKey {
+            workspace: workspace.clone(),
+            session: SessionId::new(" exact session "),
+        },
+        membership_epoch: nz(9),
+        work: Work::Task {
+            runtime_generation: nz(2),
+            task_generation: nz(5),
+            evidence: TaskEvidence::Running,
+        },
+        attention: Attention {
+            permission: true,
+            input: false,
+        },
+    };
+    let members = WorkspaceMembers {
+        workspace: workspace.clone(),
+        coverage: Coverage::Complete,
+        members: vec![member.clone()],
+    };
+    let value = Baseline::MemberSummaries(Inventory {
+        workspaces: vec![members.clone()],
+    });
+    let mut duplicate = members.clone();
+    duplicate.members.push(member.clone());
+    assert!(
+        rx.receive(baseline(
+            &open,
+            &Baseline::MemberSummaries(Inventory {
+                workspaces: vec![duplicate]
+            })
+        ))
+        .is_err()
+    );
+    rx.receive(roundtrip(&baseline(&open, &value))).unwrap();
+    let mut foreign = member.clone();
+    foreign.session.workspace = self::workspace();
+    let update = |member| WorkspaceChange::Update {
+        workspace: workspace.clone(),
+        coverage: Coverage::Partial,
+        upserts: vec![member],
+        removals: vec![],
+    };
+    assert!(
+        rx.receive(change(
+            &open,
+            WireChange::MemberSummaries(vec![(&update(foreign)).into()])
+        ))
+        .is_err()
+    );
+    assert_eq!(rx.value(), Some(&value));
+    assert_eq!(rx.state().status(), Status::Observing(Cursor(0)));
+    member.work = Work::Task {
+        runtime_generation: nz(2),
+        task_generation: nz(5),
+        evidence: TaskEvidence::Succeeded,
+    };
+    let good = change(
+        &open,
+        WireChange::MemberSummaries(vec![(&update(member.clone())).into()]),
+    );
+    rx.receive(roundtrip(&good)).unwrap();
+    assert!(rx.receive(good).is_err());
+    assert_eq!(
+        rx.value(),
+        Some(&Baseline::MemberSummaries(Inventory {
+            workspaces: vec![WorkspaceMembers {
+                coverage: Coverage::Partial,
+                members: vec![member],
+                ..members
+            }]
+        }))
+    );
+}
+
+#[test]
+fn directory_patch_requires_canonical_exact_children_and_seeded_removals() {
+    let workspace = workspace();
+    let path = |value| WorkspaceFileId::new(value).unwrap();
+    let open = open(Interest::FilesDirectory {
+        workspace: workspace.clone(),
+        directory: Some(path("src")),
+    });
+    let mut rx = Receiver::new(open.clone()).unwrap();
+    let entry = DirectoryEntry {
+        name: "lib.rs".into(),
+        file: FileKey {
+            workspace: workspace.clone(),
+            file: path("src/lib.rs"),
+        },
+        is_directory: false,
+        is_symlink: false,
+        size: Some(19),
+        modified: None,
+    };
+    let value = Baseline::FilesDirectory(Directory {
+        entries: vec![entry.clone()],
+    });
+    let start = baseline(&open, &value);
+    let mut alias = start.clone();
+    let WireInterest::FilesDirectory { directory, .. } = &mut alias.interest else {
+        unreachable!()
+    };
+    *directory = Some(WireWorkspaceFileId::new("./src").unwrap());
+    assert!(rx.receive(alias).is_err());
+    let mut missing = serde_json::to_value(&start).unwrap();
+    missing["interest"]
+        .as_object_mut()
+        .unwrap()
+        .remove("directory");
+    assert!(serde_json::from_value::<WireEvent>(missing).is_err());
+    rx.receive(roundtrip(&start)).unwrap();
+    let patch = |upserts, removals| {
+        WireChange::FilesDirectory((&DirectoryPatch { upserts, removals }).try_into().unwrap())
+    };
+    let nested = DirectoryEntry {
+        file: FileKey {
+            workspace: workspace.clone(),
+            file: path("src/nested/lib.rs"),
+        },
+        ..entry.clone()
+    };
+    assert!(
+        rx.receive(change(&open, patch(vec![nested], vec![entry.file.clone()])))
+            .is_err()
+    );
+    assert_eq!(rx.value(), Some(&value));
+    assert!(
+        rx.receive(change(
+            &open,
+            patch(
+                vec![],
+                vec![FileKey {
+                    workspace,
+                    file: path("src/missing")
+                }]
+            )
+        ))
+        .is_err()
+    );
+    rx.receive(roundtrip(&change(&open, patch(vec![], vec![entry.file]))))
+        .unwrap();
+    assert_eq!(
+        rx.value(),
+        Some(&Baseline::FilesDirectory(Directory::default()))
+    );
+}
+
+#[test]
+fn git_overview_rejects_linked_worktree_swap_and_mismatched_query_scope() {
+    let open = open(Interest::GitOverview {
+        workspace: workspace(),
+        scope: GitScope::Workspace,
+    });
+    let mut rx = Receiver::new(open.clone()).unwrap();
+    let repository = GitRepository {
+        common_directory: "/repo/.git".into(),
+        git_directory: "/repo/.git/worktrees/linked".into(),
+        worktree_root: "/linked".into(),
+        workspace_root: "/linked/subdir".into(),
+    };
+    let value = GitOverview {
+        repository,
+        status: GitStatus::default(),
+    };
+    rx.receive(roundtrip(&baseline(
+        &open,
+        &Baseline::GitOverview(value.clone()),
+    )))
+    .unwrap();
+    let mut next = value.clone();
+    next.status.head.branch = Some("main".into());
+    let good = change(&open, WireChange::GitOverview((&next).try_into().unwrap()));
+    let mut wrong = good.clone();
+    let WireInterest::GitOverview { scope, .. } = &mut wrong.interest else {
+        unreachable!()
+    };
+    *scope = GitScope::Repository;
+    assert!(rx.receive(wrong).is_err());
+    let mut wider = next.clone();
+    wider.status.paths.push(GitPathStatus {
+        path: GitPath::new(b"subdir-lookalike/file".to_vec()).unwrap(),
+        original_path: None,
+        index: GitChange::Modified,
+        worktree: GitChange::Modified,
+        conflicted: false,
+        submodule: None,
+    });
+    assert!(
+        rx.receive(change(
+            &open,
+            WireChange::GitOverview((&wider).try_into().unwrap())
+        ))
+        .is_err()
+    );
+    let mut swapped = next.clone();
+    swapped.repository.git_directory = "/repo/.git/worktrees/other".into();
+    assert!(
+        rx.receive(change(
+            &open,
+            WireChange::GitOverview((&swapped).try_into().unwrap())
+        ))
+        .is_err()
+    );
+    rx.receive(roundtrip(&good)).unwrap();
+    assert_eq!(rx.value(), Some(&Baseline::GitOverview(next)));
+}
+
+#[test]
+fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
+    let session = SessionKey {
+        workspace: workspace(),
+        session: SessionId::new("detail"),
+    };
+    let open = open(Interest::SessionDetail {
+        session: session.clone(),
+        timeline_limit: nz(9),
+    });
+    let before = octarium_api::snapshots::SessionSnapshot {
+        summary: SessionSummary {
+            id: session.session.clone(),
+            session_file: None,
+            workspace_root: "/tmp".into(),
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Idle,
+            unread_activity: false,
+        },
+        key: session,
+        opening: None,
+        generation: None,
+        input_capabilities: None,
+        permissions: vec![],
+        permission_timeout: None,
+        commands: None,
+        transition_prepared: false,
+        extension_request_version: None,
+        editor_text: None,
+        revision: 2,
+        transcript: Default::default(),
+        conversation: (&octarium_domain::session::projection::ConversationState::default()).into(),
+        reading_window: None,
+        read_state: Default::default(),
+        settings: Default::default(),
+        runtime: RuntimeState::Idle,
+        queue: vec![],
+        queue_state: None,
+    };
+    let mut rx = Receiver::new(open.clone()).unwrap();
+    let mut wrong = before.clone();
+    wrong.summary.id = SessionId::new("other");
+    assert!(
+        rx.receive(baseline(&open, &Baseline::SessionDetail(Box::new(wrong))))
+            .is_err()
+    );
+    rx.receive(roundtrip(&baseline(
+        &open,
+        &Baseline::SessionDetail(Box::new(before.clone())),
+    )))
+    .unwrap();
+    let mut after = before.clone();
+    after.revision = 4;
+    after.summary.name = Some("renamed".into());
+    let good = WireSessionUpdate::between(&before, &after, 0).unwrap();
+    let mut wrong = good.clone();
+    wrong.key.session = "other".into();
+    assert!(
+        rx.receive(change(&open, WireChange::SessionDetail(Box::new(wrong))))
+            .is_err()
+    );
+    let mut wrong = good.clone();
+    wrong.base_revision = 1;
+    assert!(
+        rx.receive(change(&open, WireChange::SessionDetail(Box::new(wrong))))
+            .is_err()
+    );
+    assert_eq!(rx.state().status(), Status::Observing(Cursor(0)));
+    rx.receive(roundtrip(&change(
+        &open,
+        WireChange::SessionDetail(Box::new(good)),
+    )))
+    .unwrap();
+    assert_eq!(rx.value(), Some(&Baseline::SessionDetail(Box::new(after))));
+}

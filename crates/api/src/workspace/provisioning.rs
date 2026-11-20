@@ -83,9 +83,7 @@ pub(crate) fn validate_input_parts(
 ) -> Result<(), BackendError> {
     // Match durable registry identities, not editable labels. Whitespace in a
     // session identity is significant, as it is in the original registry.
-    if session.0.is_empty()
-        || session.0.len() > 512
-        || session.0.chars().any(char::is_control)
+    if !crate::identity::is_durable_session_id(session)
         || matches!(&target.agent, WorkspaceDraftAgent::Session { agent }
             if agent.is_empty() || agent.len() > 128
                 || !agent.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)))

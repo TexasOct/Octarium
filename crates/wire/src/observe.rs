@@ -1,0 +1,529 @@
+//! DTOs for typed observation; not registered as served operations by this crate.
+use std::num::NonZeroU64;
+
+use octarium_api::observe::{
+    Baseline, Close, CloseReason, ConnectionGeneration, Control, Cursor, Delivery, GitScope,
+    Interest, InterestGeneration, Open, ResyncReason, StreamId, StreamState, SubscriptionId,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    error::WireBackendError,
+    ids::{
+        WireBackendId, WireRequestId, WireServiceId, WireSessionKey, WireWorkspaceFileId,
+        WireWorkspaceKey,
+    },
+    session::{WireSessionSnapshot, WireSessionUpdate},
+};
+
+mod resources;
+mod summary;
+pub use resources::*;
+pub use summary::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WireInterest {
+    MemberSummaries {
+        backend: WireBackendId,
+    },
+    SessionDetail {
+        session: WireSessionKey,
+        timeline_limit: NonZeroU64,
+    },
+    FilesDirectory {
+        workspace: WireWorkspaceKey,
+        // Null is the root; omission is not an implicit root interest.
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        directory: Option<WireWorkspaceFileId>,
+    },
+    GitOverview {
+        workspace: WireWorkspaceKey,
+        scope: GitScope,
+    },
+}
+
+impl TryFrom<&Interest> for WireInterest {
+    type Error = WireBackendError;
+    fn try_from(value: &Interest) -> Result<Self, Self::Error> {
+        value.validate().map_err(invalid)?;
+        Ok(match value {
+            Interest::MemberSummaries { backend } => Self::MemberSummaries {
+                backend: WireBackendId::from_api(backend),
+            },
+            Interest::SessionDetail {
+                session,
+                timeline_limit,
+            } => Self::SessionDetail {
+                session: session.into(),
+                timeline_limit: *timeline_limit,
+            },
+            Interest::FilesDirectory {
+                workspace,
+                directory,
+            } => Self::FilesDirectory {
+                workspace: workspace.into(),
+                directory: directory
+                    .as_ref()
+                    .map(WireWorkspaceFileId::from_api)
+                    .transpose()?,
+            },
+            Interest::GitOverview { workspace, scope } => Self::GitOverview {
+                workspace: workspace.into(),
+                scope: *scope,
+            },
+        })
+    }
+}
+
+impl WireInterest {
+    pub fn to_api(&self) -> Result<Interest, WireBackendError> {
+        let value = match self {
+            Self::MemberSummaries { backend } => Interest::MemberSummaries {
+                backend: backend.to_api()?,
+            },
+            Self::SessionDetail {
+                session,
+                timeline_limit,
+            } => Interest::SessionDetail {
+                session: session.to_api()?,
+                timeline_limit: *timeline_limit,
+            },
+            Self::FilesDirectory {
+                workspace,
+                directory,
+            } => Interest::FilesDirectory {
+                workspace: workspace.to_api()?,
+                directory: directory
+                    .as_ref()
+                    .map(resources::relative_file)
+                    .transpose()?,
+            },
+            Self::GitOverview { workspace, scope } => Interest::GitOverview {
+                workspace: workspace.to_api()?,
+                scope: *scope,
+            },
+        };
+        value.validate().map_err(invalid)?;
+        Ok(value)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireStreamId {
+    pub service: WireServiceId,
+    pub connection: ConnectionGeneration,
+    pub subscription: SubscriptionId,
+    pub interest_generation: InterestGeneration,
+}
+
+impl From<&StreamId> for WireStreamId {
+    fn from(value: &StreamId) -> Self {
+        Self {
+            service: (&value.service).into(),
+            connection: value.connection,
+            subscription: value.subscription,
+            interest_generation: value.interest_generation,
+        }
+    }
+}
+
+impl WireStreamId {
+    fn to_api(&self) -> Result<StreamId, WireBackendError> {
+        Ok(StreamId {
+            service: self.service.to_api()?,
+            connection: self.connection,
+            subscription: self.subscription,
+            interest_generation: self.interest_generation,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WireControl {
+    Open {
+        request: WireRequestId,
+        stream: WireStreamId,
+        interest: WireInterest,
+    },
+    Close {
+        request: WireRequestId,
+        stream: WireStreamId,
+        interest: WireInterest,
+    },
+}
+
+impl TryFrom<&Control> for WireControl {
+    type Error = WireBackendError;
+    fn try_from(value: &Control) -> Result<Self, Self::Error> {
+        Ok(match value {
+            Control::Open(open) => {
+                open.validate().map_err(invalid)?;
+                Self::Open {
+                    request: (&open.request).into(),
+                    stream: (&open.stream).into(),
+                    interest: (&open.interest).try_into()?,
+                }
+            }
+            Control::Close(close) => {
+                close.validate().map_err(invalid)?;
+                Self::Close {
+                    request: (&close.request).into(),
+                    stream: (&close.stream).into(),
+                    interest: (&close.interest).try_into()?,
+                }
+            }
+        })
+    }
+}
+
+impl TryFrom<WireControl> for Control {
+    type Error = WireBackendError;
+    fn try_from(value: WireControl) -> Result<Self, Self::Error> {
+        Ok(match value {
+            WireControl::Open {
+                request,
+                stream,
+                interest,
+            } => {
+                let open = Open {
+                    request: request.to_api()?,
+                    stream: stream.to_api()?,
+                    interest: interest.to_api()?,
+                };
+                open.validate().map_err(invalid)?;
+                Self::Open(open)
+            }
+            WireControl::Close {
+                request,
+                stream,
+                interest,
+            } => {
+                let close = Close {
+                    request: request.to_api()?,
+                    stream: stream.to_api()?,
+                    interest: interest.to_api()?,
+                };
+                close.validate().map_err(invalid)?;
+                Self::Close(close)
+            }
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireEvent {
+    pub stream: WireStreamId,
+    pub interest: WireInterest,
+    pub delivery: WireDelivery,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WireDelivery {
+    Baseline {
+        opened: WireRequestId,
+        cursor: Cursor,
+        value: Box<WireBaseline>,
+    },
+    Change {
+        base: Cursor,
+        cursor: Cursor,
+        value: Box<WireChange>,
+    },
+    Resync {
+        reason: ResyncReason,
+    },
+    Closed {
+        reason: CloseReason,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum WireBaseline {
+    MemberSummaries(WireInventory),
+    SessionDetail(Box<WireSessionSnapshot>),
+    FilesDirectory(WireDirectory),
+    GitOverview(WireGitOverview),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum WireChange {
+    MemberSummaries(Vec<WireWorkspaceChange>),
+    SessionDetail(Box<WireSessionUpdate>),
+    FilesDirectory(WireDirectoryPatch),
+    GitOverview(WireGitOverview),
+}
+
+/// Decode and apply one exact stream atomically. Errors leave the projection
+/// and delivered cursor unchanged; the driver can resync only this stream.
+pub struct Receiver {
+    state: StreamState,
+    value: Option<Baseline>,
+}
+
+impl Receiver {
+    pub fn new(open: Open) -> Result<Self, WireBackendError> {
+        Ok(Self {
+            state: StreamState::new(open).map_err(invalid)?,
+            value: None,
+        })
+    }
+
+    pub fn state(&self) -> &StreamState {
+        &self.state
+    }
+    pub fn value(&self) -> Option<&Baseline> {
+        self.value.as_ref()
+    }
+
+    pub fn receive(&mut self, event: WireEvent) -> Result<(), WireBackendError> {
+        let stream = event.stream.to_api()?;
+        let interest = event.interest.to_api()?;
+        let delivery = match &event.delivery {
+            WireDelivery::Baseline { cursor, .. } => Delivery::Baseline(*cursor),
+            WireDelivery::Change { base, cursor, .. } => Delivery::Change {
+                base: *base,
+                cursor: *cursor,
+            },
+            WireDelivery::Resync { reason } => Delivery::Resync(*reason),
+            WireDelivery::Closed { reason } => Delivery::Closed(*reason),
+        };
+        self.state
+            .check(&stream, &interest, delivery)
+            .map_err(invalid)?;
+        let next = match event.delivery {
+            WireDelivery::Baseline { opened, value, .. } => {
+                if opened.to_api()? != self.state.open().request {
+                    return Err(WireBackendError::invalid(
+                        "baseline answers a different Open",
+                    ));
+                }
+                Some(value.decode(&stream, &interest)?)
+            }
+            WireDelivery::Change {
+                base,
+                cursor,
+                value,
+            } => Some(value.apply(&stream, &interest, self.value.as_ref(), base, cursor)?),
+            WireDelivery::Resync { .. } | WireDelivery::Closed { .. } => None,
+        };
+        self.state
+            .advance(&stream, &interest, delivery)
+            .map_err(invalid)?;
+        self.value = next;
+        Ok(())
+    }
+
+    /// A gap or overflow discovered locally invalidates this projection before
+    /// reopening. The driver must allocate a fresh stream, not rewind this one.
+    pub fn invalidate(&mut self, reason: ResyncReason) -> Result<(), WireBackendError> {
+        let open = self.state.open().clone();
+        self.state
+            .advance(&open.stream, &open.interest, Delivery::Resync(reason))
+            .map_err(invalid)?;
+        self.value = None;
+        Ok(())
+    }
+}
+
+fn invalid(error: octarium_api::observe::ObservationError) -> WireBackendError {
+    WireBackendError::invalid(error.to_string())
+}
+
+impl TryFrom<&Baseline> for WireBaseline {
+    type Error = WireBackendError;
+
+    fn try_from(value: &Baseline) -> Result<Self, Self::Error> {
+        Ok(match value {
+            Baseline::MemberSummaries(value) => Self::MemberSummaries(value.into()),
+            Baseline::SessionDetail(value) => {
+                Self::SessionDetail(Box::new(value.as_ref().try_into()?))
+            }
+            Baseline::FilesDirectory(value) => Self::FilesDirectory(value.try_into()?),
+            Baseline::GitOverview(value) => Self::GitOverview(value.try_into()?),
+        })
+    }
+}
+
+impl WireBaseline {
+    fn decode(self, stream: &StreamId, interest: &Interest) -> Result<Baseline, WireBackendError> {
+        match (self, interest) {
+            (Self::MemberSummaries(value), Interest::MemberSummaries { backend }) => {
+                let value = value.to_api()?;
+                value.validate(backend).map_err(invalid)?;
+                Ok(Baseline::MemberSummaries(value))
+            }
+            (
+                Self::SessionDetail(value),
+                Interest::SessionDetail {
+                    session,
+                    timeline_limit,
+                },
+            ) => {
+                let snapshot = (*value).try_into()?;
+                validate_session(&snapshot, stream, session, *timeline_limit)?;
+                Ok(Baseline::SessionDetail(Box::new(snapshot)))
+            }
+            (
+                Self::FilesDirectory(value),
+                Interest::FilesDirectory {
+                    workspace,
+                    directory,
+                },
+            ) => {
+                let value = value.to_api()?;
+                value
+                    .validate(workspace, directory.as_ref())
+                    .map_err(invalid)?;
+                Ok(Baseline::FilesDirectory(value))
+            }
+            (Self::GitOverview(value), Interest::GitOverview { scope, .. }) => {
+                let value: octarium_api::observe::resources::GitOverview = value.try_into()?;
+                value.validate_scope(*scope).map_err(invalid)?;
+                Ok(Baseline::GitOverview(value))
+            }
+            _ => Err(WireBackendError::invalid(
+                "baseline does not match interest",
+            )),
+        }
+    }
+}
+
+impl WireChange {
+    fn apply(
+        self,
+        stream: &StreamId,
+        interest: &Interest,
+        before: Option<&Baseline>,
+        base: Cursor,
+        cursor: Cursor,
+    ) -> Result<Baseline, WireBackendError> {
+        match (self, interest, before) {
+            (
+                Self::MemberSummaries(changes),
+                Interest::MemberSummaries { backend },
+                Some(Baseline::MemberSummaries(before)),
+            ) => {
+                let changes = changes
+                    .into_iter()
+                    .map(WireWorkspaceChange::into_api)
+                    .collect::<Result<_, _>>()?;
+                let next = before.apply(backend, changes).map_err(invalid)?;
+                Ok(Baseline::MemberSummaries(next))
+            }
+            (
+                Self::SessionDetail(patch),
+                Interest::SessionDetail {
+                    session,
+                    timeline_limit,
+                },
+                Some(Baseline::SessionDetail(before)),
+            ) => {
+                if !patch.matches_delivery(base.0, cursor.0) {
+                    return Err(WireBackendError::invalid(
+                        "detail patch has a different cursor interval",
+                    ));
+                }
+                let next = patch.apply(before)?;
+                validate_session(&next, stream, session, *timeline_limit)?;
+                if next.revision < before.revision {
+                    return Err(WireBackendError::invalid(
+                        "detail revision rewinds the session",
+                    ));
+                }
+                Ok(Baseline::SessionDetail(Box::new(next)))
+            }
+            (
+                Self::FilesDirectory(patch),
+                Interest::FilesDirectory {
+                    workspace,
+                    directory,
+                },
+                Some(Baseline::FilesDirectory(before)),
+            ) => {
+                let next = before
+                    .apply(workspace, directory.as_ref(), patch.to_api()?)
+                    .map_err(invalid)?;
+                Ok(Baseline::FilesDirectory(next))
+            }
+            (
+                Self::GitOverview(next),
+                Interest::GitOverview { scope, .. },
+                Some(Baseline::GitOverview(before)),
+            ) => {
+                let next: octarium_api::observe::resources::GitOverview = next.try_into()?;
+                next.validate_scope(*scope).map_err(invalid)?;
+                if next.repository != before.repository {
+                    return Err(WireBackendError::invalid(
+                        "resolved repository or worktree changed; reopen observation",
+                    ));
+                }
+                Ok(Baseline::GitOverview(next))
+            }
+            _ => Err(WireBackendError::invalid(
+                "change does not match baseline and interest",
+            )),
+        }
+    }
+}
+
+fn validate_session(
+    snapshot: &octarium_api::snapshots::SessionSnapshot,
+    stream: &StreamId,
+    session: &octarium_api::SessionKey,
+    limit: NonZeroU64,
+) -> Result<(), WireBackendError> {
+    let check_lease = |lease: &octarium_api::identity::RuntimeLease| {
+        lease.session == *session
+            && lease.service == stream.service
+            && Some(lease.generation) == snapshot.generation
+    };
+    if snapshot.key != *session
+        || snapshot.summary.id != session.session
+        || snapshot.conversation.timeline.len() as u64 > limit.get()
+        || snapshot
+            .settings
+            .confirmed_lease
+            .as_ref()
+            .is_some_and(|lease| !check_lease(lease))
+        || snapshot
+            .editor_text
+            .as_ref()
+            .is_some_and(|editor| !check_lease(&editor.lease))
+        || snapshot
+            .queue
+            .iter()
+            .any(|item| !check_lease(item.item.lease()))
+        || [
+            &snapshot.read_state.latest,
+            &snapshot.read_state.read_through,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|message| message.session != *session)
+    {
+        return Err(WireBackendError::invalid(
+            "session detail does not match its exact interest, service or window",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

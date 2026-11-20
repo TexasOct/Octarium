@@ -139,6 +139,11 @@ pub struct WorkspaceKey {
     pub backend: BackendId,
     pub workspace: WorkspaceId,
 }
+/// Durable registry session IDs preserve whitespace, unlike editable labels.
+pub(crate) fn is_durable_session_id(session: &SessionId) -> bool {
+    !session.0.is_empty() && session.0.len() <= 512 && !session.0.chars().any(char::is_control)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct SessionKey {
     pub workspace: WorkspaceKey,

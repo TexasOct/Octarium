@@ -33,6 +33,7 @@ pub mod git;
 pub mod ids;
 pub mod lifecycle;
 mod numeric_map;
+pub mod observe;
 pub mod pty;
 pub mod registry;
 pub mod session;

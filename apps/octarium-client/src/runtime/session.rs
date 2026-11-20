@@ -2,6 +2,7 @@
 
 pub(crate) mod closing;
 pub(crate) mod history;
+pub(crate) mod lane;
 
 use octarium_api::commands::{PromptMode, SessionInitialState};
 use octarium_domain::session::PromptImage;

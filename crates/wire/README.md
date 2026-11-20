@@ -10,6 +10,7 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 | [src/conversation.rs](src/conversation.rs) | Owned transcript, timeline, activity and conversation snapshot DTOs; [src/conversation/patch.rs](src/conversation/patch.rs) conversation field and exact-tail timeline patches; [src/conversation/notice.rs](src/conversation/notice.rs) message notices |
 | [src/conversation/history_preview.rs](src/conversation/history_preview.rs) | Owned saved-session preview source, recorded selections and preview |
 | [src/conversation/subagents.rs](src/conversation/subagents.rs) | Owned subagent observations, inspections and requests |
+| [src/observe.rs](src/observe.rs) | Foundation typed observation controls and delivery DTOs; contextual validation and atomic apply for one exact subscription |
 | [src/lifecycle.rs](src/lifecycle.rs) | Retained outcomes, cancellation, permissions, models, settings controls and subscriptions; [src/lifecycle/controls.rs](src/lifecycle/controls.rs) advertised controls |
 | [src/session.rs](src/session.rs) | Session snapshots, openings, settings intents and queue payloads; [src/session/patch.rs](src/session/patch.rs) cursor-fenced subscription-local field replacements; [src/session/reading.rs](src/session/reading.rs) service-persisted message keys, read state and unread counts |
 | [src/files.rs](src/files.rs) | File preview, save targets, fingerprints and loaded/stat answers; [src/files/access.rs](src/files/access.rs) editor/image access and directory watches |
@@ -35,6 +36,18 @@ Related contracts with their own public modules are reached at
 Other implementation files, such as `files/access.rs`, remain private and their
 public types are exposed by the owning module. The crate root does not expose
 business DTOs directly; it owns the schema entry points and [`WireEnvelope`](src/lib.rs).
+
+## Typed observation foundation
+
+`octarium_wire::observe::{WireControl, WireEvent, Receiver}` is the typed
+boundary for backend member summaries, exact session detail, a single Files
+directory and a scoped Git overview. This module does not register product
+routes or advertise a new handshake generation. At integration, validate Open
+against the authenticated connection, install the receive slot before sending
+it, and keep one receiver per exact stream. Invalid delivery does not advance a
+cursor; loss requires invalidating the projection and opening a fresh stream.
+Resolved Git worktree changes require a fresh baseline. A parsed DTO does not
+authorize or acquire any resource.
 
 ## Rules
 - Current schema/min is 21/21: upgrade client and daemon together.

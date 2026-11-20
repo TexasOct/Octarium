@@ -3,6 +3,10 @@
 pub(super) mod backend;
 pub(super) mod registry;
 
+// Registered foundation; the current product workers are not yet cut over.
+#[allow(dead_code)]
+pub(crate) mod controller;
+
 #[cfg(test)]
 mod tests;
 

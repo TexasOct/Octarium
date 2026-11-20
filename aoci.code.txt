@@ -412,6 +412,7 @@ tests.rs[TR4L]: F:验证重命名回执、注册表读回与刷新收敛 | R:- |
 ===/<repository>/apps/octarium-client/src/runtime/session/===
 closing.rs[AR6M]: F:调度工作线程拥有的会话关闭，按原请求保留和结算观察 | R:code:apps/octarium-client/src/runtime/session.rs | A:CloseAuthority,SessionClose,poll_closes | S:前台导航不能置换原关闭请求；退休观察仍可能需要结算
 history.rs[AR5S]: F:发布已保存会话历史的分页和导航观察值 | R:code:apps/octarium-client/src/runtime/session.rs | A:HistoryView,project_history | S:页所有权仍归 ui-sessions，运行时只发布观察
+lane.rs[AR6S]: F:按精确会话身份管理共享收发通道及端点代次 | R:code:apps/octarium-client/src/runtime/session/lane/detail.rs,code:apps/octarium-client/src/runtime/session/lane/command.rs | A:SessionDirectory,SessionLane | S:通道本身不握有执行器或传输权限；仅在没有外部持有者时驱逐。
 
 ===/<repository>/apps/octarium-client/src/runtime/session/closing/===
 tests.rs[TR4L]: F:验证关闭准入、执行结果和原令牌清理 | R:- | A:- | S:执行超时与部分拆卸保持未知；清理仅可重试取消原令牌，不重试关闭。
@@ -423,6 +424,7 @@ tab.rs[DD5S]: F:从同一已准入快照派生标签所需的会话状态与结�
 backend.rs[AR5T]: F:为单个后端持有已捕获的连接策略、控制权限及附接状态 | R:code:apps/octarium-client/src/runtime/workspace.rs | A:BackendOwner,connect,disconnect | S:工作区租约不归此所有者
 registry.rs[AR6M]: F:经控制通道处理草稿设置、工作区注册和受请求围栏保护的注册表刷新 | R:code:apps/octarium-client/src/ipc/control.rs | A:DraftSettingsReceipt,discover_draft_settings,create_workspace,refresh_draft_registry | S:工作区名称从首会话标题派生，仅在同项目按不区分大小写的重名加后缀；刷新读回后复核范围和版本。
 tests.rs[TR4T]: F:验证主机名展示跟随新准入连接，但不构成工作区写入授权 | R:code:apps/octarium-client/src/runtime/workspace.rs | A:- | S:-
+controller.rs[AW6T]: F:组织工作区行为状态、项目范围、序号与类型化拒绝 | R:- | A:WorkspaceController,ProjectScope,Refusal | S:只产生动作，不执行磁盘或网络操作。
 
 ===/<repository>/apps/octarium-client/src/runtime/workspace/backend/===
 tests.rs[TR4T]: F:验证后端替换和失败隔离，以及本地托管启动 | R:code:apps/octarium-client/src/runtime/workspace/backend.rs | A:- | S:一个后端失败不能撤销另一个后端的已持有状态
@@ -458,6 +460,7 @@ host.rs[AR7S]: F:组合 daemon 后端和对外公布的能力 | R:- | A:Host,ope
 provisioning.rs[IN6T]: F:解码并路由工作区预留与执行请求 | R:- | A:answer,answer_execution | S:预留命名空间由 daemon 提供；图片执行由操作名选择，回执均不证明草稿交接。
 pty.rs[RH6L]: F:提供终端生命周期请求与工作区终端占用查询 | R:- | A:PtyService,answer,has_workspace_terminals | S:未结清状态或线程清理会阻挡归档，保留输出不会；打开仅重试效果前的根查询。
 state.rs[AR7L]: F:管理 daemon 工作区槽位、租约、注册表与清退 | R:- | A:DaemonState,WorkspaceSlot,registry_snapshot,file_workspace_root | S:注册表竞争报告 Busy；文件根仅对 I/O 前的此读做至多两秒重试。
+resources.rs[DR7L]: F:按已验证来源与订阅持有身份登记共享资源、投递和回收动作 | R:code:apps/octarium-daemon/src/backend/resources/archive.rs | A:ResourceHub,VerifiedDirectory | S:来源不是授权；最后一个持有释放后须确认生产者清理才能复用。单纯释放观察不终止会话。
 
 ===/<repository>/apps/octarium-daemon/src/backend/files/===
 create.rs[AD6M]: F:为已授权连接签发有界目录捕获，并在线性化准入后持有原创建操作 | R:code:apps/octarium-daemon/src/backend/state/file_create.rs | A:DirectoryCapture,Create,AdmittedCreate,inspect | S:准入与作用域撤销相互约束；持有目录捕获不等于已接受原创建
@@ -677,7 +680,7 @@ error.rs[DG5T]: F:定义统一后端错误码、文件冲突和资源超限数�
 events.rs[RM6L]: F:原子注册观察者与初始快照，并按观察者有界投递增量 | R:code:crates/api/src/snapshots.rs | A:EventWakes,BackendEvent,Event,SubscriptionPoll | S:注册不能留下初始快照与事件之间的间隙；落后时需要重同步
 files.rs[DD5T]: F:表达受限文件的预览、目录、可编辑内容与保存目标 | R:code:crates/api/src/files/operations.rs | A:EditableText,DirectoryEntry,Preview,SaveTarget | S:实际文件身份解析仍是后端操作
 git.rs[DD6M]: F:定义中立 Git 观察、路径和明确的本机磁盘变更请求 | R:code:crates/api/src/queries.rs | A:GitRepository,GitObservation,GitSnapshot,GitCommit,GitCommitTarget | S:本机绝对 Git 路径不等于 Files 授权
-identity.rs[DG6M]: F:定义后端和服务代次等稳定标识及其分配方式 | R:code:crates/api/src/backend.rs | A:BackendId,ServiceId,allocate_service_id | S:-
+identity.rs[DG6M]: F:定义服务代次、后端与资源身份，并校验持久会话标识 | R:code:crates/api/src/backend.rs | A:BackendId,ServiceId,SessionKey,allocate_service_id | S:持久会话标识保留空白，不按可编辑标签修剪。
 lib.rs[LG5T]: F:导出不依赖 UI 和具体 agent 协议的本地服务契约 | R:code:crates/api/src/backend.rs | A:- | S:-
 permission.rs[DI5T]: F:汇集认证权限消费者、响应请求和决定保留接口 | R:code:crates/api/src/permission/consumer.rs,code:crates/api/src/permission/decision.rs | A:- | S:-
 queries.rs[DG6S]: F:定义后端类型化读取请求和结果，包括历史预览与翻页 | R:- | A:- | S:尾部锚点为排他，before 优先；无法解析锚点则落到 EOF。
@@ -686,6 +689,7 @@ session.rs[DB5T]: F:汇集会话关闭、草稿、输入策略与历史读取契
 snapshots.rs[DD5T]: F:汇集后端、会话、设置及注册表的中立快照类型 | R:code:crates/api/src/events.rs | A:- | S:-
 terminal_agents.rs[DO5S]: F:表达受管终端的 agent 运行身份、活动和覆盖度观察 | R:code:crates/api/src/snapshots.rs | A:TerminalAgentRunId,TerminalAgentLifecycle,TerminalAgentWork,TerminalAgentCoverage | S:ANSI 输出不能当作工作证据
 workspace.rs[DB5T]: F:汇集预工作区草稿、可信预留和原生确认的数据契约 | R:code:crates/api/src/workspace/drafts.rs,code:crates/api/src/workspace/provisioning.rs | A:- | S:-
+observe.rs[LN6M]: F:定义只读订阅兴趣、流身份、游标和观察状态迁移 | R:- | A:Interest,StreamId,Open | S:兴趣不授予权限；补丁须关联原流和已提交基线，失步后用新流恢复。
 
 ===/<repository>/crates/api/src/commands/===
 queue.rs[DB6S]: F:描述队列恢复范围、队列项身份与控制负载 | R:code:crates/api/src/session/queue_recovery.rs | A:QueueRecoveryKey,QueueRecoverySnapshot,QueueControlKind,QueueItemAction | S:-
@@ -1527,6 +1531,7 @@ private_directory.rs[PD4T]: F:提供私有文档访问的跨平台入口，选�
 split_store.rs[LP4T]: F:组织分离存储的激活、持久化线程协调、终结和迁移，集中承载代次目录与关闭顺序的相互依赖。 | R:- | A:activation,coordinator,finalization,migration | S:-
 state.rs[PD4T]: F:公开同一存储代次的后端与客户端文档；后端持有项目及工作区定义，客户端持有偏好、导航与中立停靠快照。 | R:- | A:BackendStateV5,ClientStateV4 | S:加载时两份文档交叉校验。
 tests.rs[TQ4S]: F:组织客户端存储、协调器、拆分存储及元数据校验回归，提供工作区恢复替身与停靠布局往返夹具。 | R:code:crates/store/src/persistence.rs | A:- | S:恢复夹具区分路径缺失与拒绝。
+client_store.rs[LP5T]: F:公开客户端展示文档、布局与持久写入入口 | R:code:crates/store/src/persistence/client_store/writer.rs | A:ClientStore,SaveTicket,FlushOutcome | S:展示状态不提供资源授权或旧版本导入。
 
 ===/<repository>/crates/store/src/persistence/drafts/===
 draft_scope.rs[DI4T]: F:为客户端草稿读写提供后端及工作区作用域，复用作用域校验验证文件或会话键，并区分身份和存储错误。 | R:code:crates/store/src/persistence/drafts/file_drafts.rs | A:DraftScope,DraftAdapterError,validate_session_key,validate_file_key | S:-
@@ -1740,6 +1745,7 @@ pty.rs[LM6M]: F:定义 PTY 打开、查找、附接和输出授权的线格式�
 registry.rs[LM5S]: F:定义注册表、项目验证、归档与移除线协议 | R:- | A:- | S:移除保持工作区顺序和捕获的释放准备；客户端已刷盘不免除 daemon 核验。
 session.rs[LM6L]: F:定义拥有数据的会话快照与生命周期 DTO，映射对话、转录、历史、设置、提示交付回执及释放进度。 | R:code:crates/wire/src/conversation.rs,code:crates/wire/src/session/patch.rs | A:WireSessionSnapshot,WireDeliveryReceipt,WireReleaseProgress | S:提示交付保留原版本并校验租约和请求身份；待释放状态不同于已释放。
 workspace.rs[LM3T]: F:提供工作区命名及供应 wire 模块入口 | R:- | A:- | S:-
+observe.rs[IN6L]: F:转换订阅控制和事件信封并校验精确资源、基线和增量接收状态 | R:code:crates/api/src/observe.rs | A:WireInterest,WireControl,WireEvent,Receiver | S:仅定义消息，不注册生产路由；失步后原流不能继续接受更新。
 
 ===/<repository>/crates/wire/src/conversation/===
 history_page.rs[LM5T]: F:表达带所属服务、会话实例、视图、续页及计费信息的有序有界历史页，在入站转换时校验作用域与容量。 | R:code:crates/wire/src/catalog.rs | A:WireSessionHistoryPage | S:单页不是完整历史或执行许可；视图与续页标识有独立长度预算。
@@ -2715,4 +2721,41 @@ tests.rs[TM4S]: F:验证供应执行请求及接收回执的精确协议形状 |
 
 ===/<repository>/ui/ui-surface/src/menu/===
 tests.rs[TU4S]: F:验证明暗主题的菜单触发器在展开和关闭间切换 | R:- | A:- | S:检查实际填充色与无障碍展开状态，不验证原生弹窗几何。
+
+===/<repository>/apps/octarium-client/src/runtime/session/lane/===
+command.rs[AM6M]: F:管理每会话有界命令队列、异步等待者和回执归属 | R:- | A:CommandReceipt,SubmitError,ReceiptError | S:连接中止区分未交付与上游接手后未知；丢弃等待者不会取消原操作。
+detail.rs[AM6M]: F:校验并应用单会话详情基线与补丁并唤醒观察者 | R:- | A:DetailFrame,DetailStatus,ResyncReason | S:原始队列溢出要求重建，只有已提交的视图允许合并；锁外计算后重查代次。
+tests.rs[TM5M]: F:验证会话收发隔离、回执顺序、失步及观察撤回 | R:code:apps/octarium-client/src/runtime/session/lane.rs | A:- | S:挂起单会话命令回执期间，同会话详情与另一会话命令均可推进。
+
+===/<repository>/apps/octarium-client/src/runtime/workspace/controller/===
+creation.rs[AW6M]: F:区分本地新建草稿、显式注册和绑定原预留的首次发送阶段 | R:- | A:BeginDraft,CreateWorkspace,FirstSendEffect | S:结果不明或恢复出的原单只允许查询，预留成功不是送达。
+layout.rs[AU6S]: F:协调内容区布局意图、资源决策与布局提交 | R:- | A:LayoutIntent,LayoutFence,ApplyLayout | S:只有已接受的业务结果且原布局修订和标签代次有效才可提交；磁盘重试不能重做业务操作。
+lifecycle.rs[AW6M]: F:管理工作区归档与恢复、编辑保全及标签引用失效 | R:- | A:TabGeneration,RegistryChange,RegistryEffect | S:归档先保全编辑，再提交注册表请求；纯客户端对象的释放不产生 IPC。
+navigation.rs[AU5T]: F:为每窗切换生成带请求身份的布局检查点、兴趣撤回和恢复意图 | R:- | A:Selection,SwitchEffects,RestoreLayout | S:观察回执只可恢复仍然匹配的目标，布局取最新已提交值。
+order.rs[DU5S]: F:校验项目内拖序并生成本地显示顺序 | R:- | A:MoveWithinProject,OrderView,ApplyOrder | S:落点重新校验项目、可见成员和顺序版本，不更改后端成员关系。
+tests.rs[TW5L]: F:验证工作区新建首发、导航、拖序、布局和归档控制器产生的动作 | R:code:apps/octarium-client/src/runtime/workspace/controller.rs | A:- | S:检查旧回执不能重开标签或覆盖新目标，不代表已挂载实际窗口。
+
+===/<repository>/apps/octarium-daemon/src/backend/resources/===
+archive.rs[DW7M]: F:通过持久归档记录、清理票据与资源确认协调归档提交 | R:code:apps/octarium-daemon/src/backend/resources.rs | A:ArchiveJournal,ArchiveIntent,ArchiveRecord | S:先持久标记归档中，再撤权；只在专属资源清理和已接纳写入结清或移交后发布归档。重启不能采信旧代票据。
+tests.rs[TR5L]: F:验证共享持有释放、跨工作区来源隔离、归档原单恢复及过期确认 | R:code:apps/octarium-daemon/src/backend/resources/archive.rs | A:- | S:区分最终共享引用与另一个工作区仍持有的引用。
+
+===/<repository>/crates/api/src/observe/===
+demand.rs[DN5S]: F:按授权与连接范围合并相同资源的订阅需求 | R:code:crates/api/src/observe.rs | A:DemandManager,Demand | S:最后一个消费者退出后同一兴趣须换代，不取消已接纳的应用操作。
+resources.rs[DB5S]: F:定义目录基线与补丁及限定工作树的 Git 概览 | R:- | A:Directory,DirectoryPatch,GitOverview | S:概览不承载提交与差异正文；目录补丁不得改动其他目录项。
+summary.rs[DB6M]: F:归并授权范围内的工作区成员及任务证据，投影活动状态和运行数 | R:- | A:MemberSummary,Coverage,Attention | S:空闲进程及缺失覆盖不是完成证据，较高优先级状态不掩盖并发运行数。
+tests.rs[TN5S]: F:验证订阅游标失步、引用合并与工作区摘要的状态优先级 | R:code:crates/api/src/observe.rs | A:- | S:-
+
+===/<repository>/crates/store/src/persistence/client_store/===
+document.rs[PD6L]: F:校验客户端展示文档并按修订归并偏好、项目内顺序、窗口导航和工作区布局 | R:code:crates/store/src/persistence/client_store/layout.rs | A:Revision,WindowId,ProjectKey,SettingsPatch | S:归档清除标签引用而保留纯布局，恢复不会重新打开标签。
+layout.rs[DU6M]: F:定义内容区分屏、面板、标签及辅助区域的可恢复布局和校验 | R:- | A:WorkspaceLayout,PaneTree,LayoutEpoch,TabContent | S:文件、会话和终端引用属于布局的工作区，不是活连接或句柄；归档清除停放标签。
+tests.rs[TP5L]: F:验证展示文档修订、完整布局、项目顺序和归档引用清理 | R:code:crates/store/src/persistence/client_store/document.rs | A:- | S:无效树与陈旧修改不能改变已接纳布局。
+writer.rs[PD7L]: F:提供单写者展示存储、按键观察、异步写入与刷盘状态 | R:code:crates/store/src/persistence/client_store/document.rs | A:ClientStore,SaveTicket,FlushOutcome,Watch | S:接纳先于落盘；写失败保留最新状态，重试只写快照，不重放业务。已有损坏文档不以默认值替换。
+
+===/<repository>/crates/store/src/persistence/client_store/writer/===
+tests.rs[TP5S]: F:验证阻塞与失败写入时内存可见性、旧回执隔离和重试范围 | R:code:crates/store/src/persistence/client_store/writer.rs | A:- | S:旧回执不能清除较新已接纳修改。
+
+===/<repository>/crates/wire/src/observe/===
+resources.rs[IN5S]: F:转换订阅使用的目录基线、目录补丁与 Git 概览 | R:code:crates/api/src/observe/resources.rs | A:- | S:目录项路径须与其规范表示完全相同，不接受归一化别名。
+summary.rs[IN5S]: F:转换成员摘要、覆盖范围及工作区成员更新的消息结构 | R:code:crates/api/src/observe/summary.rs | A:WireMemberSummary | S:成员代次为非零，与流游标分离。
+tests.rs[TN5L]: F:验证类型化订阅消息往返、接收基线、增量与资源身份校验 | R:code:crates/wire/src/observe.rs | A:- | S:覆盖目录、工作树与会话范围不匹配，不能将旧订阅当作新观察。
 

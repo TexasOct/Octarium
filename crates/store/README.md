@@ -12,6 +12,7 @@ not make the execution Backend the owner of client drafts.
 | [Cargo.toml](Cargo.toml) | Package `octarium-store`; API, domain, protocol, logging and filesystem dependencies |
 | [src/lib.rs](src/lib.rs) | Public module declarations |
 | [persistence](src/persistence.rs) | Metadata/draft/preference domains and split-store lifecycle |
+| [persistence::client_store](src/persistence/client_store.rs) | New client-only presentation Store foundation; not wired into the product |
 | [workspaces](src/workspaces.rs) | Workspace registry, mounts, dock snapshot adapter, restore and switch |
 | [files](src/files.rs) | Workspace file service, resources, editor I/O, image previews and structure watch |
 
@@ -154,6 +155,37 @@ writer. Narrow patches reread and validate the document, preserving appearance,
 fonts, syntax and workspace snapshots in either coalescing order. They do not
 write backend authority or bypass corrupt/foreign input. See
 [file-tree regressions](src/persistence/preferences/client_store/remote/tests/file_tree.rs).
+
+## Client presentation Store foundation
+
+[`persistence::client_store::ClientStore`](src/persistence/client_store.rs) opens one
+writer per client data directory and is cloned into windows and Settings. Its
+only document is `client-presentation/presentation.json` (schema 1); it takes
+`presentation.lock` in that private namespace. Missing data reads as defaults.
+Corrupt, foreign, duplicate-key, or oversized data fails closed. No legacy
+state, drafts, history, or pending operations are read or rewritten.
+
+`Selector` reads and watches one exact key (Settings, workspace layout, project
+order, or logical window navigation). The atomic watch baseline and coalescing
+updates are accepted memory values, not disk events. Layout stores split/pane/tab
+identities, visible and parked tabs, region placement/order/visibility/preferred
+size, Inspector page, and Files expansions. The controller assigns stable local
+window/layout element IDs and submits only resolved layout changes with a revision
+and epoch. Local archive clearance strips all tab references and affected window
+selections, retains geometry, and fences further edits until explicitly reenabled.
+The controller owns registry lifecycle correlation, resource cleanup, editor
+confirmation, and current project membership/visibility; the Store does not infer
+any of those facts. A window's accepted navigation revision can fence its own
+pending navigation; it is not a service or observation generation.
+
+`submit` accepts into memory immediately. The single writer coalesces full
+snapshots and confirms `SaveTicket` revisions only after successful atomic
+replacement and sync. An older write cannot mark a newer revision durable.
+A failure leaves accepted values dirty and pauses saves until explicit `retry`,
+which saves the latest snapshot without resubmitting the patch. Stop submissions
+before a deadline-bounded exit `flush`; timeout does not cancel accepted work or
+confirm durability. The writer uses the existing Unix private IO and process lock,
+with no weaker non-Unix fallback. No product route uses this foundation yet.
 
 ## Files original-operation journal
 
