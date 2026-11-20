@@ -1,5 +1,26 @@
 //! Registry authority and captured removal, independent of a selected workspace.
 use octarium_api as api;
+pub const OPERATION_WORKSPACE_ARCHIVES: &str = "registry.workspace_archives";
+pub const OPERATION_SET_WORKSPACE_ARCHIVED: &str = "registry.set_workspace_archived";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireWorkspaceArchives {
+    pub schema: u32,
+    pub version: super::catalog::WireRegistryVersion,
+    pub workspaces: Vec<super::catalog::WireWorkspaceDefinition>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireSetWorkspaceArchived {
+    pub schema: u32,
+    pub service: super::ids::WireServiceId,
+    pub workspace: super::ids::WireWorkspaceKey,
+    pub version: super::catalog::WireRegistryVersion,
+    pub archived: bool,
+}
+
 use serde::{Deserialize, Serialize};
 
 use crate::{

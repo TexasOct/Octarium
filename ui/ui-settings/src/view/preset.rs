@@ -95,9 +95,7 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
                         .border_color(style::color(ColorRole::SoftBorder))
                         .bg(pair(value.palette().light[0], value.palette().dark[0]))
                         .child(
-                            text("✓")
-                                .modern_type(style::typography::SETTINGS_ROW)
-                                .font_weight(style::weight::EMPHASIS)
+                            style::icon("check")
                                 .text_color(style::color(ColorRole::OnAccent))
                                 .style_when(
                                     move || feedback.get().preferences.theme_preset != value,

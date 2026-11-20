@@ -68,7 +68,6 @@ impl SessionPort for Port {
     fn acknowledge_binding(&self, _: u64, _: SessionKey, _: u64, _: u64) -> Result<(), String> {
         Ok(())
     }
-    fn composing(&self, _: bool) {}
     fn send(&self, _: u64, _: SendIntent) -> Result<(), String> {
         Err("not used".into())
     }
@@ -184,13 +183,7 @@ fn SearchFixture() -> impl IntoElement {
         SignalEquals::Never,
     );
     let port = Rc::new(Port::default());
-    let composer = Composer::new(
-        model,
-        signal(Some(key)),
-        signal(false),
-        Some(port.clone()),
-        Rc::new(|| {}),
-    );
+    let composer = Composer::new(model, signal(Some(key)), Some(port.clone()), Rc::new(|| {}));
     composer.start();
     let copy = signal_with(
         Rc::new(RefCell::new(I18n::new(Default::default()))),

@@ -6,7 +6,10 @@
 //! from a narrow retained-host projection. Tracked and untracked reads retain
 //! their original reactive behaviour. Intents
 //! leave only through [`SessionPort`].
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
@@ -20,7 +23,7 @@ use super::{
         coordination_pending, handoff_pending, pending_text, propose_insertion, propose_ordinary,
         submit_first_edit,
     },
-    port::SessionPort,
+    port::{CompositionPin, SessionPort},
     protocol::{CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure, EditorRequest},
 };
 use crate::{
@@ -110,18 +113,18 @@ impl PickerSearch {
 pub struct Composer<M: ComposerModel> {
     model: Signal<M>,
     selected: Signal<Option<SessionKey>>,
-    /// The other retained native input (the file editor). Either composition
-    /// freezes selection, submissions and re-proposals.
-    other_composition: Signal<bool>,
+    composition_pin: Rc<RefCell<Option<CompositionPin>>>,
     port: Option<Rc<dyn SessionPort>>,
     on_composition_end: Rc<dyn Fn()>,
     composing: Signal<bool>,
     current: Memo<Option<SessionRow>>,
     editor_value: Memo<String>,
+    has_committed_text: Memo<bool>,
     edits: Signal<Vec<LocalEdit>>,
     applied_edits: Signal<Vec<EditAck>>,
     composition_text: Signal<String>,
     composition_row: Signal<Option<SessionRow>>,
+    deferred_send: Signal<Option<Rc<(u64, SendIntent)>>>,
     awaiting_submission: Signal<Option<(SessionKey, u64)>>,
     submission_sequence: Signal<u64>,
     awaiting_stop: Signal<Option<u64>>,
@@ -161,20 +164,18 @@ fn fallback_render(text: &octarium_i18n::message::UiText) -> String {
 }
 
 impl<M: ComposerModel> Composer<M> {
-    /// `selected` and `other_composition` stay app-owned; the composer only
-    /// reads them. `on_composition_end` runs after a composition is released,
-    /// inside a tracked model read, so the app can reconcile its selection.
+    /// `selected` stays app-owned; the composer only reads it. `on_composition_end` runs after a
+    /// composition is released, inside a tracked model read, so the app can reconcile its
+    /// selection.
     pub fn new(
         model: Signal<M>,
         selected: Signal<Option<SessionKey>>,
-        other_composition: Signal<bool>,
         port: Option<Rc<dyn SessionPort>>,
         on_composition_end: Rc<dyn Fn()>,
     ) -> Self {
         Self::with_sequencer(
             model,
             selected,
-            other_composition,
             port,
             on_composition_end,
             ComposerSequencer::default(),
@@ -185,7 +186,6 @@ impl<M: ComposerModel> Composer<M> {
     pub fn with_sequencer(
         model: Signal<M>,
         selected: Signal<Option<SessionKey>>,
-        other_composition: Signal<bool>,
         port: Option<Rc<dyn SessionPort>>,
         on_composition_end: Rc<dyn Fn()>,
         sequencer: ComposerSequencer,
@@ -232,16 +232,20 @@ impl<M: ComposerModel> Composer<M> {
         Self {
             model,
             selected,
-            other_composition,
+            composition_pin: Rc::default(),
             port,
             on_composition_end,
             composing,
             current,
             editor_value,
+            has_committed_text: computed(move || {
+                !composing.get() && editor_value.with(|text| !text.trim().is_empty())
+            }),
             edits,
             applied_edits: signal(Vec::new()),
             composition_text,
             composition_row,
+            deferred_send: signal(None),
             awaiting_submission: signal(None),
             submission_sequence: signal(0),
             awaiting_stop: signal(None),
@@ -290,6 +294,7 @@ impl<M: ComposerModel> Composer<M> {
             || self
                 .completion
                 .with(|completion| completion.insertion.is_some())
+            || self.deferred_send.with(Option::is_some)
             || self.awaiting_submission.get().is_some()
             || self.awaiting_stop.get().is_some()
             || self.awaiting_queue.get().is_some()
@@ -428,12 +433,16 @@ impl<M: ComposerModel> Composer<M> {
                 });
             });
         });
+        self.release_composition_pin_if_settled();
+        self.flush_send();
     }
 
     pub fn session_settings_disabled(&self, intent: &SettingsSubmission) -> bool {
         self.permission_source().is_none()
             || self.settings_awaiting.get().is_some()
-            || (intent.input.switches_agent() && self.awaiting_submission.get().is_some())
+            || (intent.input.switches_agent()
+                && (self.deferred_send.with(Option::is_some)
+                    || self.awaiting_submission.with(Option::is_some)))
             || self.current.with(|current| {
                 current.as_ref().is_none_or(|row| {
                     row.session_settings.target.as_ref() != Some(&intent.target)
@@ -570,7 +579,7 @@ impl<M: ComposerModel> Composer<M> {
 
     /// Permission controls may act only from the real, currently adopted editor source.
     pub fn permission_source(&self) -> Option<Proposal> {
-        if self.composing.get() || self.other_composition.get() || self.handoff_pending() {
+        if self.composing.get() || self.handoff_pending() {
             return None;
         }
         self.adopted_source()
@@ -581,7 +590,6 @@ impl<M: ComposerModel> Composer<M> {
     /// source. Never use this predicate as command authority.
     pub fn ordinary_edit_sync(&self) -> bool {
         if self.composing.get()
-            || self.other_composition.get()
             || self.awaiting_submission.with(Option::is_some)
             || self
                 .completion
@@ -698,10 +706,12 @@ impl<M: ComposerModel> Composer<M> {
     }
 
     fn composition_from_source(&self, source: Source, text: String, active: bool) {
-        if let Some(port) = &self.port {
-            port.composing(active);
-        }
         if active && !self.composing.get() {
+            *self.composition_pin.borrow_mut() = self
+                .port
+                .as_ref()
+                .zip(source.key.as_ref())
+                .and_then(|(port, key)| port.pin_composition(key));
             let row = self
                 .model
                 .with(|model| {
@@ -724,7 +734,16 @@ impl<M: ComposerModel> Composer<M> {
         self.composing.set(active);
         if !active {
             self.composition_row.set(None);
+            self.release_composition_pin_if_settled();
             (self.on_composition_end)();
+        }
+    }
+
+    fn release_composition_pin_if_settled(&self) {
+        // Unmark captures a final edit. Keep protecting the draft until the
+        // worker has acknowledged it, including during mailbox backpressure.
+        if !self.composing.get_untracked() && self.edits.with_untracked(Vec::is_empty) {
+            self.composition_pin.borrow_mut().take();
         }
     }
 
@@ -739,7 +758,6 @@ impl<M: ComposerModel> Composer<M> {
             || row.session_settings.agent_switch_pending
             || self.local_agent_switch_pending()
             || self.composing.get()
-            || self.other_composition.get()
             || !self.binding.with(|binding| binding.ready(&source))
         {
             return None;
@@ -1098,26 +1116,59 @@ impl<M: ComposerModel> Composer<M> {
             .with(|pending| pending.is_some_and(|(_, switches_agent)| switches_agent))
     }
 
+    fn send_context_ready(&self, row: &SessionRow) -> bool {
+        (row.composer.sendable || row.composer.send_context_ready)
+            && row.composer.editable
+            && !row.session_settings.agent_switch_pending
+            && self
+                .model
+                .with(|model| model.connected() && model.workspace() == Some(&row.key.workspace))
+    }
+
     pub fn send_disabled(&self) -> bool {
-        // A marked editor cannot send. Do not subscribe this control to native
-        // snapshots, edit receipts or row publications until composition ends.
+        // Marked text is not committed. Local committed text, not the worker's
+        // edit/disk watermark, determines whether we can accept a click.
         self.composing.get()
+            || self.deferred_send.with(Option::is_some)
             || self.awaiting_submission.with(Option::is_some)
             || self.local_agent_switch_pending()
             || !self.current.with(|current| {
-                current.as_ref().is_some_and(|row| {
-                    row.composer.sendable && !row.session_settings.agent_switch_pending
+                current
+                    .as_ref()
+                    .is_some_and(|row| self.send_context_ready(row))
+            })
+            || !self.has_committed_text.get()
+            || !self.send_source_owned()
+    }
+
+    fn send_source_owned(&self) -> bool {
+        // A status-only reproposal can be in flight after an edit ACK. It
+        // does not revoke the native editor's ownership of the same draft.
+        let Some(source) = self.desired_source() else {
+            return false;
+        };
+        let authority = self.model.with(ComposerModel::request);
+        self.binding
+            .with(|binding| binding.owns_editable_source(&source, authority))
+            && self.current.with(|current| {
+                self.adopted_row.with(|adopted| {
+                    current
+                        .as_ref()
+                        .zip(adopted.as_ref())
+                        .is_some_and(|(row, owner)| {
+                            row.key == owner.key
+                                && row.generation == owner.generation
+                                && row.incarnation == owner.incarnation
+                        })
                 })
             })
-            || self.handoff_pending()
     }
 
     pub fn send(&self) {
-        if self.send_disabled() {
+        if self.port.is_none() || self.send_disabled() {
             return;
         }
-        let (Some(port), Some(row), Some(service)) = (
-            &self.port,
+        let (Some(row), Some(service)) = (
             self.current.get(),
             self.model.with(|model| model.service().cloned()),
         ) else {
@@ -1126,22 +1177,15 @@ impl<M: ComposerModel> Composer<M> {
         let Some(mode) = row.composer.mode else {
             return;
         };
-        let Some(submission) = self
-            .sequencer
-            .next_after(self.submission_sequence.get_untracked())
-        else {
-            return;
-        };
-        let key = row.key.clone();
         let intent = SendIntent {
-            submission,
-            key: key.clone(),
+            submission: 0,
+            key: row.key.clone(),
             service,
             generation: row.generation,
             incarnation: row.incarnation,
             slot: row.composer.slot,
             mode,
-            text: row.composer.text.clone(),
+            text: self.editor_value.get(),
             images: row.composer.images.clone(),
             files: row.composer.files.clone(),
             occurrences: row
@@ -1152,18 +1196,90 @@ impl<M: ComposerModel> Composer<M> {
                 .collect(),
             binding: row.composer.binding,
             restoration: row.composer.restoration,
-            durable_revision: row
-                .composer
-                .durable_revision
-                .expect("sendable durable draft"),
+            // Resolve from the matching durable worker projection, never from
+            // the pre-edit revision visible when the user clicks.
+            durable_revision: 0,
         };
-        match port.send(self.model.with(|model| model.request()), intent) {
-            Ok(()) => {
-                self.submission_sequence.set(submission);
-                self.awaiting_submission.set(Some((key, submission)));
-            }
-            Err(error) => self.model.update(|model| model.set_error(error)),
+        let request = self.model.with(|model| model.request());
+        batch(|| {
+            self.deferred_send.set(Some(Rc::new((request, intent))));
+            self.flush_send();
+        });
+    }
+
+    fn flush_send(&self) {
+        let (Some(port), Some(pending)) = (&self.port, self.deferred_send.get_untracked()) else {
+            return;
+        };
+        let (request, capture) = pending.as_ref();
+        if self.composing.get() {
+            return;
         }
+        let cancel = || {
+            self.deferred_send.set(None);
+            self.model.update(|model| {
+                model.set_error("Message not sent: the draft or its delivery context changed. Click Send to try again.".into());
+            });
+        };
+        let Some(row) = self.current.get() else {
+            cancel();
+            return;
+        };
+        let draft = &row.composer;
+        if !self
+            .model
+            .with(|model| model.request() == *request && model.service() == Some(&capture.service))
+            || row.key != capture.key
+            || row.generation != capture.generation
+            || row.incarnation != capture.incarnation
+            || draft.slot != capture.slot
+            || draft.mode != Some(capture.mode)
+            || draft.binding != capture.binding
+            || draft.restoration != capture.restoration
+            || !self.send_context_ready(&row)
+            || self.local_agent_switch_pending()
+            || self.editor_failure().is_some()
+            || !self.editor_value.with(|text| text == &capture.text)
+            || draft.images != capture.images
+            || draft.files != capture.files
+            || draft
+                .attachments
+                .iter()
+                .map(|a| a.occurrence)
+                .ne(capture.occurrences.iter().copied())
+        {
+            cancel();
+            return;
+        }
+        let Some(durable_revision) = draft.durable_revision else {
+            return;
+        };
+        if !draft.sendable || draft.text != capture.text || self.handoff_pending() {
+            return;
+        }
+        let Some(submission) = self
+            .sequencer
+            .next_after(self.submission_sequence.get_untracked())
+        else {
+            cancel();
+            return;
+        };
+        let intent = SendIntent {
+            submission,
+            durable_revision,
+            ..capture.clone()
+        };
+        batch(|| {
+            match port.send(*request, intent) {
+                Ok(()) => {
+                    self.submission_sequence.set(submission);
+                    self.awaiting_submission
+                        .set(Some((capture.key.clone(), submission)));
+                }
+                Err(error) => self.model.update(|model| model.set_error(error)),
+            }
+            self.deferred_send.set(None);
+        });
     }
 }
 

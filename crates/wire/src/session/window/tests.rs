@@ -372,6 +372,19 @@ fn referenced_completed_output_is_retained_without_a_byte_limit() {
     );
     assert!(view.conversation.activities.contains_key("live"));
     assert!(!view.conversation.activities.contains_key("unreferenced"));
+
+    let mut returned = source.conversation.activities["unreferenced"].clone();
+    returned.awaiting_process_exit = true;
+    source
+        .conversation
+        .activities
+        .insert("unreferenced".into(), returned);
+    let bytes = serde_json::to_vec(&WireSessionSnapshot::windowed(&source, 300).unwrap()).unwrap();
+    let view: SessionSnapshot = serde_json::from_slice::<WireSessionSnapshot>(&bytes)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert!(view.conversation.activities["unreferenced"].awaiting_process_exit);
     assert!(source.conversation.activities["finished"].output.is_some());
 }
 

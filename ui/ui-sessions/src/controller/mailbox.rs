@@ -38,7 +38,10 @@ use super::{
     history::HistoryPager,
 };
 use crate::{
-    composer::{edits::EditAck, port::SessionPort},
+    composer::{
+        edits::EditAck,
+        port::{CompositionPin, SessionPort},
+    },
     row::SessionRow,
 };
 
@@ -49,6 +52,8 @@ const ACKS: usize = 64;
 
 #[cfg(test)]
 mod tests;
+
+type CompositionPins = Arc<Mutex<HashMap<SessionKey, usize>>>;
 
 struct Edit {
     key: SessionKey,
@@ -132,7 +137,7 @@ pub struct SessionInboxInit {
     edits: Arc<Mutex<Vec<Edit>>>,
     applied: Arc<Mutex<Vec<EditAck>>>,
     created: Arc<Mutex<Vec<CreatedSession>>>,
-    composing: Arc<AtomicBool>,
+    composing: CompositionPins,
     commands: Receiver<Command>,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
     logger: Option<Logger>,
@@ -175,7 +180,7 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
     let edits = Arc::new(Mutex::new(Vec::new()));
     let applied = Arc::new(Mutex::new(Vec::new()));
     let created = Arc::new(Mutex::new(Vec::new()));
-    let composing = Arc::new(AtomicBool::new(false));
+    let composing = CompositionPins::default();
     let (commands, received) = mpsc::sync_channel(COMMANDS);
     let restore_queued = Arc::new(Mutex::new(HashMap::new()));
     (
@@ -209,7 +214,7 @@ pub struct SessionMailbox {
     applied: Arc<Mutex<Vec<EditAck>>>,
     sequence: AtomicU64,
     created: Arc<Mutex<Vec<CreatedSession>>>,
-    composing: Arc<AtomicBool>,
+    composing: CompositionPins,
     commands: SyncSender<Command>,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
 }
@@ -355,8 +360,23 @@ impl SessionPort for SessionMailbox {
             .map_err(|_| "Native binding acknowledgment is pending; the worker will retry".into())
     }
 
-    fn composing(&self, active: bool) {
-        self.composing.store(active, Ordering::Release);
+    fn pin_composition(&self, key: &SessionKey) -> Option<CompositionPin> {
+        let pins = Arc::clone(&self.composing);
+        let key = key.clone();
+        *pins
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key.clone())
+            .or_default() += 1;
+        Some(CompositionPin(Some(Box::new(move || {
+            let mut pins = pins.lock().unwrap_or_else(|e| e.into_inner());
+            if let std::collections::hash_map::Entry::Occupied(mut entry) = pins.entry(key) {
+                *entry.get_mut() -= 1;
+                if *entry.get() == 0 {
+                    entry.remove();
+                }
+            }
+        }))))
     }
 
     fn send(&self, request: u64, intent: SendIntent) -> Result<(), String> {
@@ -475,7 +495,7 @@ pub struct SessionInbox {
     applied: Arc<Mutex<Vec<EditAck>>>,
     retained: Vec<Edit>,
     created: Arc<Mutex<Vec<CreatedSession>>>,
-    composing: Arc<AtomicBool>,
+    composing: CompositionPins,
     commands: Receiver<Command>,
     watermarks: Watermarks,
     /// Local edits, ACKs and receipts that changed a row's controller views
@@ -490,14 +510,17 @@ pub struct SessionInbox {
 }
 
 impl SessionInbox {
-    /// The native editor holds a composition.
-    pub fn composing(&self) -> bool {
-        self.composing.load(Ordering::Acquire)
+    /// A retained native editor holds this session’s draft.
+    pub fn composing(&self, key: &SessionKey) -> bool {
+        self.composing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(key)
     }
 
-    /// Composition or an unapplied edit pins the selected draft.
-    pub fn pinned(&self) -> bool {
-        self.composing() || !self.retained.is_empty()
+    /// Protect only the target session from rebinding and restoration.
+    pub fn pinned(&self, key: &SessionKey) -> bool {
+        self.composing(key) || self.retained.iter().any(|edit| &edit.key == key)
     }
 
     /// No edit is waiting to be applied.
@@ -588,7 +611,7 @@ impl SessionInbox {
             // Local draft custody survives observation replacement/disconnection.
             // Never retarget a captured removal through the current selection.
             if let Command::ImportAttachments(intent) = command {
-                if self.composing() {
+                if self.composing(&intent.key) {
                     outcome.fail("Attachment import is unavailable during composition".into());
                 } else {
                     self.apply_into(session, &mut outcome);
@@ -605,7 +628,7 @@ impl SessionInbox {
                 continue;
             }
             if let Command::RemoveAttachment(intent) = command {
-                if self.composing() {
+                if self.composing(&intent.key) {
                     outcome.fail("Attachment removal is unavailable during composition".into());
                 } else {
                     self.apply_into(session, &mut outcome);
@@ -721,7 +744,7 @@ impl SessionInbox {
                     }
                 }
                 Command::SessionSettings(_, intent) => {
-                    if self.composing() {
+                    if self.composing(&intent.target.session) {
                         outcome.fail("Settings are unavailable during composition".into());
                         continue;
                     }
@@ -739,7 +762,7 @@ impl SessionInbox {
                     }
                 }
                 Command::NewAgentSession(_, intent) => {
-                    if self.composing() {
+                    if self.composing(&intent.target.session) {
                         outcome.fail("New session is unavailable during composition".into());
                         continue;
                     }
@@ -755,7 +778,7 @@ impl SessionInbox {
                     }
                 }
                 Command::Send(_, intent) => {
-                    if self.composing() {
+                    if self.composing(&intent.key) {
                         session.feedback(
                             &intent.key,
                             "Delivery was not submitted during native composition".into(),
@@ -780,7 +803,7 @@ impl SessionInbox {
                     }
                 }
                 Command::ChangeQueueItem(_, intent) => {
-                    if self.composing() || !self.retained.is_empty() {
+                    if self.pinned(&intent.target.lease.session) {
                         outcome.fail(
                             "Queue action was not submitted during native composition.".into(),
                         );
@@ -795,7 +818,7 @@ impl SessionInbox {
                     }
                 }
                 Command::StopWork(_, intent) => {
-                    if self.composing() {
+                    if self.composing(&intent.target.lease.session) {
                         outcome.fail("Stop was not submitted during native composition.".into());
                         continue;
                     }
@@ -953,6 +976,7 @@ impl SessionInbox {
             rebuilt.push(row.key.clone());
             let Some(snapshot) = snapshots.get(&row.key) else {
                 if row.composer.sendable {
+                    row.composer.send_context_ready = false;
                     row.composer.sendable = false;
                 }
                 if row.queue.target.is_some() {

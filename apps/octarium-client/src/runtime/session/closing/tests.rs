@@ -352,6 +352,7 @@ impl Harness {
         let (sessions, inbox) = mailbox::channel();
         worker.inbox = inbox;
         let connection = Connection {
+            worker_thread: None,
             terminal: worker.terminal.clone(),
             terminals: worker.terminals.clone(),
             actions: worker.actions.clone(),
@@ -362,6 +363,7 @@ impl Harness {
             sessions: Rc::new(sessions),
             locale: worker.locale.clone(),
             panes,
+            registry_refreshes: Default::default(),
             file_creates: worker.file_creates.clone(),
             projects: mpsc::sync_channel(1).0,
             creations: mpsc::sync_channel(1).0,
@@ -388,6 +390,7 @@ impl Harness {
         std::mem::replace(
             &mut self.connection,
             Connection {
+                worker_thread: None,
                 terminal: Arc::default(),
                 terminals: Arc::default(),
                 actions: Arc::default(),
@@ -398,6 +401,7 @@ impl Harness {
                 sessions: Rc::new(sessions),
                 locale: Arc::default(),
                 panes: mpsc::sync_channel(1).0,
+                registry_refreshes: Default::default(),
                 file_creates: files::create::Owner::new(),
                 projects: mpsc::sync_channel(1).0,
                 creations: mpsc::sync_channel(1).0,

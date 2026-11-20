@@ -198,8 +198,11 @@ by closing an editor. This intentionally supersedes the former presentation-only
 close policy; it is not a claim of completed backend close integration.
 
 Each native composer, file input and terminal leaf retains its own composition
-pin. Navigation, split changes, settings and resize gestures respect the union
-of those pins. Composer commands and permission replies use shared monotonic
+pin. Shared navigation and layout operations that can replace an editor respect
+the union of those pins, but it is not a window-wide opacity policy. A composer
+uses its own marked-text state; Files Tree receives only the file editor’s
+composition state. Worker draft reconciliation and queue recovery check the
+target session, not unrelated editors. Composer commands and permission replies use shared monotonic
 submission IDs; the one polling loop drains edit acknowledgements once and
 routes them to each exact retained binding. The shell's editable-focus Escape
 binding exists only while a dismissible
@@ -1066,12 +1069,13 @@ boundary/semantic-label controls, three source-map assertions and eight bounded
 image assertions pass. These do not constitute a complete system clipboard,
 image-modal, live-provider streaming or full native interaction acceptance. See the [migration plan](../../../../docs/plans/11-06-nsh-ui-migration/implement.md).
 
-## New-workspace page
+## New workspace
 
-`ui/pages/workspace_draft.rs` mounts the new-workspace page: a title, project and
-agent dropdowns, and a prompt card whose toolbar carries model/thinking dropdowns
-and Send. `ui-sessions::composer::local_draft` owns the retained native editor;
-the client supplies text and receives correlated edits, paste and composition
-callbacks. The mounted form lives in memory for the page's lifetime. Send uses
-`window/provisioning.rs` and tracks the original result. On acceptance, the
-client resets only an unchanged form and separately fences destination navigation.
+The sidebar registers a new workspace in the selected project. The global
+entry uses the current workspace’s project, or the first registered project
+when no workspace is selected. `window/workspace.rs` selects the exact returned
+key and waits for its observation and Dock restoration before invoking the
+normal New Session action. The resulting empty Session Tab uses the ordinary
+composer; no first Send or agent startup is required. A later workspace
+selection supersedes automatic navigation without undoing registration. The
+retained draft/first-send code is not a sidebar entry point.

@@ -484,6 +484,24 @@ impl PtyService {
         // configuration have been cleaned up, not merely signalled.
         terminal.join_until(Instant::now() + Duration::from_secs(4))
     }
+    pub(crate) fn has_workspace_terminals(&self, workspace: &WorkspaceKey) -> bool {
+        self.state
+            .lock_or_recover()
+            .terminals
+            .values()
+            .any(|terminal| {
+                &terminal.workspace == workspace
+                    && (!matches!(
+                        terminal.output.lock_or_recover().status,
+                        WirePtyStatus::Exited { .. } | WirePtyStatus::Failed { .. }
+                    ) || terminal
+                        .worker
+                        .lock_or_recover()
+                        .as_ref()
+                        .is_some_and(|worker| !worker.is_finished()))
+            })
+    }
+
     pub fn retire(&self, workspace: &WorkspaceKey) {
         let state = self.state.lock_or_recover();
         for terminal in state
@@ -595,12 +613,16 @@ impl Terminal {
                 // Once selection is observed, even an exact original intent must
                 // not reattach to a different (or explicitly cleared) session.
                 if let Some(locator) = &requested.restore {
-                    return self.agent.lock_or_recover().as_ref().is_some_and(|reporter| {
-                        let snapshot = reporter.snapshot();
-                        snapshot.resume_observed
-                            && snapshot.kind == requested.kind.into()
-                            && snapshot.resume_locator.as_ref() == Some(locator)
-                    });
+                    return self
+                        .agent
+                        .lock_or_recover()
+                        .as_ref()
+                        .is_some_and(|reporter| {
+                            let snapshot = reporter.snapshot();
+                            snapshot.resume_observed
+                                && snapshot.kind == requested.kind.into()
+                                && snapshot.resume_locator.as_ref() == Some(locator)
+                        });
                 }
                 initial == requested
             }

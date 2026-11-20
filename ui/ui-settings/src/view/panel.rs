@@ -637,16 +637,21 @@ impl SettingsPanel {
                         .gap(px(space::XS))
                         .child(text(move || copy.text(label)).flex_1().min_w(px(0.0)))
                         .child(
-                            text("✓")
-                                .w(px(16.0))
-                                .h(px(16.0))
-                                .text_center()
+                            style::row()
+                                .size(px(16.0))
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
                                 .rounded(px(16.0))
                                 .bg(style::color(ColorRole::Accent))
-                                .text_color(style::color(ColorRole::OnAccent))
                                 .style_when(
                                     move || feedback.get().preferences.appearance != value,
                                     |s| s.opacity(0.0),
+                                )
+                                .child(
+                                    style::icon("check")
+                                        .size(px(12.0))
+                                        .text_color(style::color(ColorRole::OnAccent)),
                                 ),
                         ),
                 ),

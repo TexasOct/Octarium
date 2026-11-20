@@ -23,7 +23,7 @@ use octarium_wire::{
     lifecycle::{
         WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult, WireSubscriptionSnapshot,
     },
-    workspace_naming::{WireWorkspaceNameProvenance, WireWorkspaceNaming},
+    workspace::naming::{WireWorkspaceNameProvenance, WireWorkspaceNaming},
 };
 
 use super::*;

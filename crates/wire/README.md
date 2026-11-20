@@ -9,13 +9,12 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 | [src/catalog.rs](src/catalog.rs) | Query/command/result DTOs, capabilities, bootstrap and workspace lifecycle |
 | [src/conversation.rs](src/conversation.rs) | Owned transcript, timeline, activity and conversation snapshot DTOs; [src/conversation/patch.rs](src/conversation/patch.rs) conversation field and exact-tail timeline patches; [src/conversation/notice.rs](src/conversation/notice.rs) message notices |
 | [src/conversation/history_preview.rs](src/conversation/history_preview.rs) | Owned saved-session preview source, recorded selections and preview |
-| [src/subagents.rs](src/subagents.rs) | Owned subagent observations, inspections and requests |
+| [src/conversation/subagents.rs](src/conversation/subagents.rs) | Owned subagent observations, inspections and requests |
 | [src/lifecycle.rs](src/lifecycle.rs) | Retained outcomes, cancellation, permissions, models, settings controls and subscriptions; [src/lifecycle/controls.rs](src/lifecycle/controls.rs) advertised controls |
 | [src/session.rs](src/session.rs) | Session snapshots, openings, settings intents and queue payloads; [src/session/patch.rs](src/session/patch.rs) cursor-fenced subscription-local field replacements; [src/session/reading.rs](src/session/reading.rs) service-persisted message keys, read state and unread counts |
 | [src/files.rs](src/files.rs) | File preview, save targets, fingerprints and loaded/stat answers; [src/files/access.rs](src/files/access.rs) editor/image access and directory watches |
-| [src/file_create.rs](src/file_create.rs) | Exclusive file-create capture/execute and original-only receipt inspection; serialized evidence is not a grant |
-| [src/workspace_naming.rs](src/workspace_naming.rs) | Backend-owned workspace naming provenance, revision and settlement DTOs |
-| [src/workspace_provisioning.rs](src/workspace_provisioning.rs) | Durable reservation originals and membership facts; daemon-owned client correlation |
+| [src/files/create.rs](src/files/create.rs) | Exclusive file-create capture/execute and original-only receipt inspection; serialized evidence is not a grant |
+| [src/workspace.rs](src/workspace.rs) | [Naming](src/workspace/naming.rs) owns provenance, revision and settlement DTOs; [provisioning](src/workspace/provisioning.rs) owns durable reservation originals, membership facts and execution DTOs |
 | [src/git.rs](src/git.rs) | Git jobs, observations and mutation receipts |
 | [src/pty.rs](src/pty.rs) | PTY mappings, redacted output grants and terminal snapshots |
 | [src/registry.rs](src/registry.rs) | Registry snapshots/removal, captured authority, import and project validation |
@@ -30,10 +29,12 @@ Every business domain is a module and every type is reached through its owner:
 `octarium_wire::session::WireFieldUpdate`,
 `octarium_wire::files::WireFileAccess`,
 `octarium_wire::registry::WireCapturedRegistryAuthority`.
-`octarium_wire::*` and `octarium_wire::Wire<Domain>` paths do not exist; the
-crate root exposes only the schema entry points and [`WireEnvelope`](src/lib.rs).
-Child modules are private implementation files re-exported by their owner, so
-the owner path above is canonical and the file name still names the module.
+Related contracts with their own public modules are reached at
+`octarium_wire::files::create`, `octarium_wire::conversation::subagents`,
+`octarium_wire::workspace::naming`, and `octarium_wire::workspace::provisioning`.
+Other implementation files, such as `files/access.rs`, remain private and their
+public types are exposed by the owning module. The crate root does not expose
+business DTOs directly; it owns the schema entry points and [`WireEnvelope`](src/lib.rs).
 
 ## Rules
 - Current schema/min is 21/21: upgrade client and daemon together.
@@ -101,14 +102,20 @@ the owner path above is canonical and the file name still names the module.
   anything. `Hello`/`Ready` negotiate the highest common schema.
 - `WireCapabilities` carries the host's schema window and non-operation `features`;
   the client gates affordances on the served inventory.
+- `files.tree_stream.v2` adds opt-in per-directory entry deltas to the v1 push
+  stream. Each interest token starts with a snapshot; subsequent upserts and
+  removals apply only to that token’s seeded baseline in stream revision order.
+  An error or a snapshot without a delta base clears the baseline. A missing
+  revision requires resubscription, never a periodic directory read.
 - The additive `files.create.v1` operation is served only with
   `files.create_file.v1`. Capture/Execute bind the full daemon service, acquired
   workspace, connection-owned one-use grant and immutable directory evidence.
   Serialized evidence is not a grant. Inspect uses the backend/workspace/operation
   key independently of the old epoch, acquisition or root and never executes.
   Receipt phases remain Prepared/InFlight/Completed/Refused/Unknown; a missing
-  record, Busy or lost reply never authorizes replay. Directory intent currently
-  returns a durable Unsupported refusal, not a fabricated mkdir receipt.
+  record, Busy or lost reply never authorizes replay. Folder creation additionally
+  requires `files.create_directory.v1` and an exclusive publication from the
+  daemon’s same-filesystem private stage.
   Unsupported peers refuse the additive operation; it adds no separate schema bump.
 - The additive `workspace.provisioning.v1` operation requires the served
   `workspace.provisioning.reserve.v1` feature. Reserve binds the full expected
@@ -123,8 +130,10 @@ the owner path above is canonical and the file name still names the module.
   starts a process, acquires a workspace, hands off a draft or claims Send/native
   acceptance. Unsupported peers refuse; there is no separate schema bump.
 - Separate `workspace.provisioning.execute.v1` requires
-  `workspace.provisioning.execute_pi_text.v1` at the same schema/minimum 21/21.
-  [workspace_provisioning/execution](src/workspace_provisioning/execution.rs) owns
+  `workspace.provisioning.execute_pi_text.v1`; `workspace.provisioning.execute_images.v1`
+  requires `workspace.provisioning.execute_pi_images.v1`. Both use schema/minimum 21/21
+  and share the same retained original and Inspect contract.
+  [workspace/provisioning/execution](src/workspace/provisioning/execution.rs) owns
   strict Execute/Inspect envelopes for the exact reserved original. Execute may
   start only a newly armed Pi text original; Inspect and duplicates are reads,
   never restart permission. The existing `AcceptedInProcess` tag projects durable

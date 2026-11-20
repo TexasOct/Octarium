@@ -32,6 +32,16 @@ fn DraftNavigationFixture() -> impl IntoElement {
                 .accessibility_label("Show navigation")
                 .on_press(move || drawer.set(true)),
         )
+        .child({
+            let state = state.clone();
+            nsh_base::button()
+                .accessibility_label("Open draft fixture")
+                .on_press(move || {
+                    if state.open_draft(None) {
+                        drawer.set(false);
+                    }
+                })
+        })
         .child(
             nsh_base::button()
                 .accessibility_label("Show workspace")
@@ -92,9 +102,7 @@ fn DraftNavigationFixture() -> impl IntoElement {
 }
 
 fn open_draft(ui: &mut MenuHarness) {
-    let label = octarium_i18n::I18n::new(SupportedLocale::EnUs)
-        .tr(octarium_i18n::message::MessageId::WorkspaceDraftOpen, &[]);
-    ui.press(&label);
+    ui.press("Open draft fixture");
 }
 
 fn width(ui: &MenuHarness, label: &str) -> f32 {
@@ -130,7 +138,7 @@ fn retained_draft_wrapper_never_competes_with_workspace_or_settings() {
 }
 
 #[test]
-fn compact_draft_action_dismisses_navigation_only_after_admitted_navigation() {
+fn compact_new_workspace_without_connection_keeps_navigation_open() {
     let mut ui = MenuHarness::new(&Root::new::<DraftNavigationFixture>(|| ()), 500.0, 900.0);
     ui.press("Show navigation");
     assert!(
@@ -143,8 +151,10 @@ fn compact_draft_action_dismisses_navigation_only_after_admitted_navigation() {
             .0
             > 0.0
     );
-    ui.press("Pin native input");
-    open_draft(&mut ui);
+    let label = octarium_i18n::I18n::new(SupportedLocale::EnUs)
+        .tr(octarium_i18n::message::MessageId::WorkspaceDraftOpen, &[]);
+    assert!(ui.accessibility[&ui.labels[&label]].state.disabled);
+    ui.press(&label);
     assert!(
         ui.core
             .measure(ui.labels["Navigation is open"])
@@ -156,33 +166,7 @@ fn compact_draft_action_dismisses_navigation_only_after_admitted_navigation() {
             > 0.0
     );
     assert_eq!(width(&ui, "Retained draft"), 0.0);
-    ui.press("Unpin native input");
-    open_draft(&mut ui);
-    assert_eq!(
-        ui.core
-            .measure(ui.labels["Navigation is open"])
-            .unwrap()
-            .frame
-            .size
-            .height
-            .0,
-        0.0
-    );
-    assert!(width(&ui, "Retained draft") > 480.0);
-    assert_eq!(width(&ui, "Retained workspace"), 0.0);
-    ui.press("Show navigation");
-    open_draft(&mut ui);
-    assert_eq!(
-        ui.core
-            .measure(ui.labels["Navigation is open"])
-            .unwrap()
-            .frame
-            .size
-            .height
-            .0,
-        0.0,
-        "repeated activation also dismisses the compact drawer"
-    );
+    assert!(width(&ui, "Retained workspace") > 480.0);
 }
 
 #[test]

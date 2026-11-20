@@ -390,7 +390,7 @@ pub struct PreparationProgress {
 }
 struct State {
     progress: PreparationProgress,
-    confirmation: Option<String>,
+    confirmation: Option<(String, FileCreateKind)>,
 }
 struct Shared {
     state: Mutex<State>,
@@ -410,7 +410,12 @@ impl PreparationTicket {
     }
     /// Enqueue one explicit confirmation. This does not admit dispatch.
     /// Invalid names and executor Busy retain the same capture, without auto-retry.
+    #[cfg(test)]
     pub fn confirm(&self, name: String) -> Result<(), BackendError> {
+        self.confirm_kind(name, FileCreateKind::File)
+    }
+
+    pub(crate) fn confirm_kind(&self, name: String, kind: FileCreateKind) -> Result<(), BackendError> {
         // One bounded message, no hidden queue of arbitrary-size GUI strings.
         if name.len() > 255 {
             return Err(error(
@@ -427,7 +432,7 @@ impl PreparationTicket {
             ));
         }
         check_deadline(state.progress.ready_until.expect("ready deadline"))?;
-        state.confirmation = Some(name);
+        state.confirmation = Some((name, kind));
         state.progress.phase = PreparationPhase::Confirming;
         state.progress.error = None;
         drop(state);
@@ -752,7 +757,7 @@ impl Job {
         loop {
             self.ticket.0.admission.check()?;
             check_deadline(deadline)?;
-            let name = {
+            let (name, kind) = {
                 let mut state = self
                     .ticket
                     .0
@@ -793,7 +798,7 @@ impl Job {
                     operation: FileOperationId::generate()?,
                 },
                 authority: captured.authority().clone(),
-                kind: FileCreateKind::File,
+                kind,
                 name,
             };
             if let Err(failure) = intent.validate() {
@@ -811,7 +816,7 @@ impl Job {
             self.ticket.0.admission.check()?;
             check_deadline(deadline)?;
             let prepared = captured
-                .prepare(intent.key.operation, intent.name)
+                .prepare_kind(intent.key.operation, intent.name, intent.kind)
                 .map_err(remote_error)?;
             let execution = Ticket::pending();
             let completion = Completion(execution.clone());

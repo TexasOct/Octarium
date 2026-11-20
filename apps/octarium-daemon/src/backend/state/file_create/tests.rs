@@ -1,6 +1,6 @@
-use octarium_api::files::operations::{
-    FileCreateKind, FileOperationId, FileOperationRefusal, FileOperationStatus,
-};
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use octarium_api::files::operations::FileOperationRefusal;
+use octarium_api::files::operations::{FileCreateKind, FileOperationId, FileOperationStatus};
 
 use super::*;
 
@@ -225,14 +225,25 @@ fn removal_fence_and_scope_reacquisition_cannot_retarget_a_capture() {
             ),
         )
         .unwrap();
-    assert!(matches!(
-        receipt.status,
-        FileOperationStatus::Refused {
-            reason: FileOperationRefusal::Unsupported,
-            ..
-        }
-    ));
-    assert!(!dir.path().join("project/folder").exists());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        assert!(matches!(
+            receipt.status,
+            FileOperationStatus::Completed { .. }
+        ));
+        assert!(dir.path().join("project/folder").is_dir());
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        assert!(matches!(
+            receipt.status,
+            FileOperationStatus::Refused {
+                reason: FileOperationRefusal::Unsupported,
+                ..
+            }
+        ));
+        assert!(!dir.path().join("project/folder").exists());
+    }
     state.shutdown().unwrap();
 }
 

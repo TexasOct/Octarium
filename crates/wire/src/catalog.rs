@@ -38,7 +38,7 @@ use crate::{
         WirePromptMode, WireQueueItemAction, WireQueueItemId, WireQueueRecoveryKey,
         WireReleasePreparation, WireSessionSnapshot,
     },
-    workspace_naming::WireWorkspaceNaming,
+    workspace::naming::WireWorkspaceNaming,
 };
 
 /// Operation names a client sends. Names stay in one place so both halves of
@@ -358,6 +358,9 @@ impl TryFrom<&Query> for WireQuery {
             Query::Settings { session } => Self::Settings {
                 session: WireSessionKey::from(session),
             },
+            Query::CheckWorkspaceArchive => {
+                return Err(WireBackendError::invalid("daemon-local query"));
+            }
             Query::ValidateWorkspaceRelease { token } => Self::ValidateWorkspaceRelease {
                 token: WirePreparationToken::from(token),
             },
@@ -453,6 +456,9 @@ impl TryFrom<&QueryResult> for WireQueryResult {
             }
             QueryResult::Settings(settings) => {
                 Self::Settings(WireSettingsSnapshot::from(&**settings))
+            }
+            QueryResult::WorkspaceArchiveReady => {
+                return Err(WireBackendError::invalid("daemon-local query result"));
             }
             QueryResult::ReleaseValidated(preparation) => {
                 Self::ReleaseValidated(WireReleasePreparation::try_from(preparation)?)
@@ -1073,14 +1079,14 @@ pub enum WireCommand {
     },
     InspectSubagentObservation {
         lease: WireRuntimeLease,
-        request: crate::subagents::WireObservationInspectRequest,
+        request: crate::conversation::subagents::WireObservationInspectRequest,
     },
     RefreshSubagentObservation {
         lease: WireRuntimeLease,
     },
     SteerSubagentObservation {
         lease: WireRuntimeLease,
-        request: crate::subagents::WireObservationSteerRequest,
+        request: crate::conversation::subagents::WireObservationSteerRequest,
     },
     CancelSubagentInspection {
         lease: WireRuntimeLease,
@@ -1903,11 +1909,11 @@ pub enum WireCommandResult {
     QueueItemChanged(crate::session::WireQueueItemReceipt),
     ObservationInspectionDispatched {
         lease: WireRuntimeLease,
-        request: crate::subagents::WireObservationInspectRequest,
+        request: crate::conversation::subagents::WireObservationInspectRequest,
     },
     ChildSteeringDispatched {
         lease: WireRuntimeLease,
-        request: crate::subagents::WireObservationSteerRequest,
+        request: crate::conversation::subagents::WireObservationSteerRequest,
     },
     Released {
         lease: WireRuntimeLease,
@@ -1957,7 +1963,7 @@ impl WireCommandResult {
                 naming,
                 revision,
             } => {
-                if naming.provenance != crate::workspace_naming::WireWorkspaceNameProvenance::User
+                if naming.provenance != crate::workspace::naming::WireWorkspaceNameProvenance::User
                     || !naming.auto_name_settled
                     || naming.revision == 0
                     || naming.revision > *revision
@@ -3113,10 +3119,10 @@ mod tests {
             },
             WireCommand::InspectSubagentObservation {
                 lease: lease.clone(),
-                request: crate::subagents::WireObservationInspectRequest {
+                request: crate::conversation::subagents::WireObservationInspectRequest {
                     request_id: "inspect-1".into(),
-                    target: crate::subagents::WireObservationTarget {
-                        identity: crate::subagents::WireObservationIdentity {
+                    target: crate::conversation::subagents::WireObservationTarget {
+                        identity: crate::conversation::subagents::WireObservationIdentity {
                             owner_session_uuid: "owner-1".into(),
                             provider_id: "provider-1".into(),
                             run_id: "run-1".into(),
@@ -3132,10 +3138,10 @@ mod tests {
             },
             WireCommand::SteerSubagentObservation {
                 lease: lease.clone(),
-                request: crate::subagents::WireObservationSteerRequest {
+                request: crate::conversation::subagents::WireObservationSteerRequest {
                     request_id: "steer-1".into(),
-                    target: crate::subagents::WireObservationTarget {
-                        identity: crate::subagents::WireObservationIdentity {
+                    target: crate::conversation::subagents::WireObservationTarget {
+                        identity: crate::conversation::subagents::WireObservationIdentity {
                             owner_session_uuid: "owner-1".into(),
                             provider_id: "provider-1".into(),
                             run_id: "run-1".into(),
@@ -3354,7 +3360,7 @@ mod tests {
                 name: "Renamed".into(),
                 revision: 9,
                 naming: WireWorkspaceNaming {
-                    provenance: crate::workspace_naming::WireWorkspaceNameProvenance::User,
+                    provenance: crate::workspace::naming::WireWorkspaceNameProvenance::User,
                     revision: 4,
                     auto_name_settled: true,
                 },
@@ -3448,10 +3454,10 @@ mod tests {
             }),
             WireCommandResult::ObservationInspectionDispatched {
                 lease: lease.clone(),
-                request: crate::subagents::WireObservationInspectRequest {
+                request: crate::conversation::subagents::WireObservationInspectRequest {
                     request_id: "inspect-1".into(),
-                    target: crate::subagents::WireObservationTarget {
-                        identity: crate::subagents::WireObservationIdentity {
+                    target: crate::conversation::subagents::WireObservationTarget {
+                        identity: crate::conversation::subagents::WireObservationIdentity {
                             owner_session_uuid: "owner-1".into(),
                             provider_id: "provider-1".into(),
                             run_id: "run-1".into(),
@@ -3464,10 +3470,10 @@ mod tests {
             },
             WireCommandResult::ChildSteeringDispatched {
                 lease: lease.clone(),
-                request: crate::subagents::WireObservationSteerRequest {
+                request: crate::conversation::subagents::WireObservationSteerRequest {
                     request_id: "steer-1".into(),
-                    target: crate::subagents::WireObservationTarget {
-                        identity: crate::subagents::WireObservationIdentity {
+                    target: crate::conversation::subagents::WireObservationTarget {
+                        identity: crate::conversation::subagents::WireObservationIdentity {
                             owner_session_uuid: "owner-1".into(),
                             provider_id: "provider-1".into(),
                             run_id: "run-1".into(),
@@ -3521,7 +3527,7 @@ mod tests {
     #[test]
     fn registry_naming_fences_are_required_exact_and_not_inferred_from_titles() {
         let naming = WireWorkspaceNaming {
-            provenance: crate::workspace_naming::WireWorkspaceNameProvenance::LegacyPreserved,
+            provenance: crate::workspace::naming::WireWorkspaceNameProvenance::LegacyPreserved,
             revision: 0,
             auto_name_settled: true,
         };
@@ -3587,7 +3593,7 @@ mod tests {
             name: "Renamed".into(),
             revision: 20,
             naming: WireWorkspaceNaming {
-                provenance: crate::workspace_naming::WireWorkspaceNameProvenance::User,
+                provenance: crate::workspace::naming::WireWorkspaceNameProvenance::User,
                 revision: 5,
                 auto_name_settled: true,
             },
@@ -3604,7 +3610,7 @@ mod tests {
     #[test]
     fn workspace_rename_receipts_reject_uncommitted_or_inconsistent_names() {
         let valid = WireWorkspaceNaming {
-            provenance: crate::workspace_naming::WireWorkspaceNameProvenance::User,
+            provenance: crate::workspace::naming::WireWorkspaceNameProvenance::User,
             revision: 5,
             auto_name_settled: true,
         };
@@ -3637,16 +3643,16 @@ mod tests {
                 ..valid.clone()
             },
             WireWorkspaceNaming {
-                provenance: crate::workspace_naming::WireWorkspaceNameProvenance::Placeholder,
+                provenance: crate::workspace::naming::WireWorkspaceNameProvenance::Placeholder,
                 auto_name_settled: false,
                 ..valid.clone()
             },
             WireWorkspaceNaming {
-                provenance: crate::workspace_naming::WireWorkspaceNameProvenance::FirstUserText,
+                provenance: crate::workspace::naming::WireWorkspaceNameProvenance::FirstUserText,
                 ..valid.clone()
             },
             WireWorkspaceNaming {
-                provenance: crate::workspace_naming::WireWorkspaceNameProvenance::LegacyPreserved,
+                provenance: crate::workspace::naming::WireWorkspaceNameProvenance::LegacyPreserved,
                 ..valid
             },
         ] {

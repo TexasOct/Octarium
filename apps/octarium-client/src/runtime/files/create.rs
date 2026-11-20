@@ -272,13 +272,18 @@ impl RootTicket {
             PreparationState::Refused(error) => Err(error.clone()),
         }
     }
+    #[cfg(test)]
     pub(crate) fn confirm(&self, name: String) -> Result<(), BackendError> {
+        self.confirm_kind(name, octarium_api::files::operations::FileCreateKind::File)
+    }
+
+    pub(crate) fn confirm_kind(&self, name: String, kind: octarium_api::files::operations::FileCreateKind) -> Result<(), BackendError> {
         match &*self.state.lock_or_recover() {
             PreparationState::Queued => Err(BackendError::new(
                 ErrorCode::Busy,
                 "Directory capture has not started",
             )),
-            PreparationState::Started(ticket) => ticket.confirm(name),
+            PreparationState::Started(ticket) => ticket.confirm_kind(name, kind),
             PreparationState::Refused(error) => Err(error.clone()),
         }
     }

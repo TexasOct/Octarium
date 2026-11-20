@@ -59,7 +59,7 @@ impl Connection {
             )
             .start()
         });
-        thread::Builder::new()
+        let worker = thread::Builder::new()
             .name("octarium-nsh-client".into())
             .spawn(move || {
                 let inbox = inbox.into_inbox();
@@ -111,6 +111,7 @@ impl Connection {
                 .run();
             })?;
         Ok(Self {
+            worker_thread: Some(worker.thread().clone()),
             local_preferences,
             terminal,
             terminals,
@@ -122,6 +123,7 @@ impl Connection {
             sessions: Rc::new(sessions),
             locale,
             panes,
+            registry_refreshes: Default::default(),
             file_creates,
             projects,
             creations,
@@ -164,6 +166,10 @@ impl Connection {
         })
     }
 
+    pub(crate) fn files_wake(&self) -> Arc<super::files::wake::FilesWake> {
+        self.latest.lock_or_recover().files_wake.clone()
+    }
+
     pub(crate) fn stop(&self) {
         self.file_creates.stop(&self.stop);
         self.sessions.close();
@@ -178,23 +184,36 @@ impl Drop for Connection {
 
 impl Worker {
     pub(super) fn publish(&mut self) {
+        self.publish_with_files_hint(false);
+    }
+
+    pub(super) fn publish_with_files_hint(&mut self, files_changed: bool) {
         if !self.stop.load(Ordering::Acquire)
             && self.request.load(Ordering::Acquire) == self.model.request
         {
             let dirty = std::mem::take(&mut self.model.sessions_dirty);
             let reset = std::mem::take(&mut self.model.sessions_reset);
-            let mut latest = self.latest.lock_or_recover();
-            latest.draft_control =
-                match (self.model.registry_service.as_ref(), self.backend.control()) {
-                    (Some(service), Ok(control))
-                        if self.model.connected
-                            && self.model.registry_request == Some(self.model.request) =>
-                    {
-                        Some((self.model.request, service.clone(), control.clone()))
-                    }
-                    _ => None,
-                };
-            latest.publish(self.model.clone(), dirty, reset);
+            let model = self.model.clone();
+            let draft_control = match (self.model.registry_service.as_ref(), self.backend.control())
+            {
+                (Some(service), Ok(control))
+                    if self.model.connected
+                        && self.model.registry_request == Some(self.model.request) =>
+                {
+                    Some((self.model.request, service.clone(), control.clone()))
+                }
+                _ => None,
+            };
+            let wake = {
+                let mut latest = self.latest.lock_or_recover();
+                latest.draft_control = draft_control;
+                latest.publish(model, dirty, reset);
+                latest.files_pending |= files_changed;
+                latest.files_pending.then(|| latest.files_wake.clone())
+            };
+            if let Some(wake) = wake {
+                wake.notify();
+            }
         }
     }
 
@@ -252,6 +271,7 @@ impl Worker {
         let mut stopping_at = None;
         loop {
             let stopping = self.stop.load(Ordering::Acquire);
+            let files_error = self.model.files.error.clone();
             let mut changed = self.apply_edits();
             changed |= self.poll_retired_sessions();
             if stopping {
@@ -331,19 +351,20 @@ impl Worker {
             changed |= self.poll_creation();
             self.poll_closes();
             changed |= self.poll_workspace_rename();
-            changed |= self.project_files();
+            let files_changed = self.project_files() || self.model.files.error != files_error;
+            changed |= files_changed;
             changed |= self.git.tick();
             if self.model.git != self.git.view {
                 self.model.git = self.git.view.clone();
                 changed = true;
             }
             changed |= self.apply_edits();
-            let pinned = self.inbox.pinned();
             for snapshot in self.snapshots.values() {
-                if self
-                    .session
-                    .reconcile(snapshot, self.model.service.as_ref(), pinned)
-                {
+                if self.session.reconcile(
+                    snapshot,
+                    self.model.service.as_ref(),
+                    self.inbox.pinned(&snapshot.key),
+                ) {
                     changed = true;
                     self.inbox.mark_dirty(snapshot.key.clone());
                 }
@@ -361,7 +382,10 @@ impl Worker {
                 self.inbox.mark_all_dirty();
             }
             changed |= self.inbox.deliver_created(&mut self.session);
-            if self.session.poll_queue(&self.snapshots, pinned, stopping) {
+            if self
+                .session
+                .poll_queue(&self.snapshots, &|key| self.inbox.pinned(key), stopping)
+            {
                 changed = true;
                 self.inbox.mark_all_dirty();
             }
@@ -374,9 +398,9 @@ impl Worker {
             // Publish paging availability from the same snapshot as the reading.
             changed |= self.project_history();
             if changed {
-                self.publish();
+                self.publish_with_files_hint(files_changed);
             }
-            thread::sleep(POLL_INTERVAL);
+            thread::park_timeout(POLL_INTERVAL);
         }
         // Accepted draft writes outlive their observers. Cleanup never joins on the UI.
         // Process termination is not a flush barrier; an unsaved notice is not durability.

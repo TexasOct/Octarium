@@ -227,6 +227,37 @@ pub(crate) fn mounted_editor_for(path: &str) -> (Editor, FilesScope) {
 }
 
 #[test]
+fn archive_fences_editor_admission_and_refuses_unsaved_edits() {
+    let (editor, scope) = mounted_editor();
+    let document = editor.view().documents[0].clone();
+    let guard = editor.prepare_archive().unwrap();
+    assert!(
+        editor
+            .edit(
+                document.file.clone(),
+                document.incarnation,
+                "blocked".into()
+            )
+            .is_err()
+    );
+    drop(guard);
+
+    editor
+        .edit(
+            document.file.clone(),
+            document.incarnation,
+            "unsaved".into(),
+        )
+        .unwrap();
+    assert!(editor.prepare_archive().is_err());
+    let view = wait(&editor, |view| {
+        view.documents.first().is_some_and(|doc| doc.dirty)
+    });
+    assert_eq!(view.documents[0].text, "unsaved");
+    assert_eq!(view.scope, Some(scope));
+}
+
+#[test]
 fn canonical_aliases_share_buffer_and_workspace_rebind_retains_unsaved_text() {
     let scope = scope();
     let drafts = Arc::new(Drafts::default());

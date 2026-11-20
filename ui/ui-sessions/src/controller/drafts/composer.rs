@@ -40,6 +40,8 @@ pub struct ComposerView {
     /// Affirmative proof that every hydrated lane has no text, images, files or imports.
     pub all_drafts_empty: bool,
     pub editable: bool,
+    /// Delivery authority and policy, independent of draft contents and disk settlement.
+    pub send_context_ready: bool,
     pub sendable: bool,
     pub pending: bool,
     pub status: UiText,
@@ -62,6 +64,7 @@ impl Default for ComposerView {
             durable_revision: None,
             all_drafts_empty: false,
             editable: false,
+            send_context_ready: false,
             sendable: false,
             pending: false,
             status: UiText::message(MessageId::ComposerLoadingDraft),
@@ -70,6 +73,7 @@ impl Default for ComposerView {
     }
 }
 
+#[derive(Clone, PartialEq)]
 pub struct SendIntent {
     pub submission: u64,
     pub key: SessionKey,
@@ -591,6 +595,16 @@ impl Composers {
         } else {
             UiText::verbatim("")
         };
+        let send_context_ready = ready
+            && service.is_some()
+            && state.opened.as_ref() == service
+            && !importing
+            && state.disk_error.is_none()
+            && policy_error.is_none()
+            && !state.uncertain
+            && state.send.is_none()
+            && slot == delivery.slot()
+            && delivery.sendable();
         ComposerView {
             slot,
             mode: delivery.mode(),
@@ -628,16 +642,9 @@ impl Composers {
                             && !state.imports.iter().any(|job| job.slot == slot)
                     }),
             editable: ready,
-            sendable: ready
-                && service.is_some()
-                && state.opened.as_ref() == service
+            send_context_ready,
+            sendable: send_context_ready
                 && !dirty
-                && !importing
-                && policy_error.is_none()
-                && !state.uncertain
-                && state.send.is_none()
-                && slot == delivery.slot()
-                && delivery.sendable()
                 && (!state.drafts.draft(slot).trim().is_empty()
                     || !images.is_empty()
                     || !state.drafts.draft_files(slot).is_empty()),

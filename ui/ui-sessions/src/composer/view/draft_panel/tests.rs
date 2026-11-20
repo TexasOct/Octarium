@@ -10,7 +10,10 @@ use nsh_core::{
 use super::*;
 use crate::composer::{local_draft::LocalDraftEditor, macos};
 
-thread_local! { static REMOVED: Cell<Option<u64>> = const { Cell::new(None) }; }
+thread_local! {
+    static REMOVED: Cell<Option<u64>> = const { Cell::new(None) };
+    static ADDED: Cell<usize> = const { Cell::new(0) };
+}
 
 #[component]
 fn Fixture() -> impl IntoElement {
@@ -46,6 +49,8 @@ fn Fixture() -> impl IntoElement {
             copy: copy.read_only(),
             attachments: attachments.read_only(),
             image_label: "Image".into(),
+            add_attachment: Rc::new(|| ADDED.set(ADDED.get() + 1)),
+            add_attachment_disabled: computed(|| false),
             remove_attachment: Rc::new(move |id| {
                 REMOVED.set(Some(id));
                 attachments.update(|rows| rows.retain(|row| row.occurrence != id));
@@ -62,6 +67,7 @@ struct Mounted {
     editors: Vec<NodeId>,
     tiles: HashSet<NodeId>,
     remove_buttons: HashSet<NodeId>,
+    add_button: Option<NodeId>,
 }
 impl Mounted {
     fn settle(&mut self, core: &mut Core<ApproxTextEngine>) {
@@ -73,6 +79,9 @@ impl Mounted {
                         self.editors.push(id)
                     }
                     MountItem::ViewProps { id, props } => {
+                        if props.accessibility.label.as_deref() == Some("Add images…") {
+                            self.add_button = Some(id);
+                        }
                         if props.test_id.as_deref() == Some("composer-attachment-tile") {
                             self.tiles.insert(id);
                         }
@@ -99,6 +108,7 @@ impl Mounted {
 #[test]
 fn removing_one_of_two_equal_attachments_keeps_the_other_tile_and_native_editor() {
     REMOVED.set(None);
+    ADDED.set(0);
     let size = Size::new(Points(640.0), Points(420.0));
     let mut core = Core::new(ApproxTextEngine, size);
     core.set_environment(nsh_core::element::Environment {
@@ -113,6 +123,12 @@ fn removing_one_of_two_equal_attachments_keeps_the_other_tile_and_native_editor(
     let editor = mounted.editors[0];
     assert_eq!(mounted.tiles.len(), 2);
     assert_eq!(mounted.remove_buttons.len(), 2);
+    assert!(core.component_event(
+        mounted.add_button.unwrap(),
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    assert_eq!(ADDED.get(), 1);
     let x = |id: &NodeId| core.measure(*id).unwrap().page.x.0;
     let first_tile = *mounted
         .tiles

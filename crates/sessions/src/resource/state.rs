@@ -439,7 +439,13 @@ impl SessionResource {
 
     /// Includes descendant execution and notices that still need this runtime.
     pub fn has_retained_work(&self) -> bool {
-        self.has_active_work() || self.conversation.has_retained_extension_work()
+        self.has_active_work()
+            || self.conversation.has_retained_extension_work()
+            || self
+                .conversation
+                .activities
+                .values()
+                .any(|activity| activity.awaiting_process_exit)
     }
 }
 
@@ -607,6 +613,7 @@ impl SessionResource {
             self.queue_source_revision += 1;
         }
         self.omit_running_tool_timings();
+        self.conversation.clear_pending_tool_process_exits();
         if self.conversation.finish_work(Instant::now()) {
             self.transcript_revision.sources += 1;
             self.prompt_history_revision += 1;

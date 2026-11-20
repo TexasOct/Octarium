@@ -6,13 +6,13 @@
 use octarium_api as api;
 use serde::{Deserialize, Serialize};
 
+use super::subagents::WireRetainedObservation;
 use crate::{
     conversation::{WireConversationSnapshot, WireHistoryBatch},
     error::WireBackendError,
     files::WireFileFingerprint,
     ids::WirePath,
     lifecycle::{WireModelChoice, WireThinkingChoice},
-    subagents::WireRetainedObservation,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

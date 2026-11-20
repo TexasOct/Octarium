@@ -24,6 +24,27 @@ Then src/a.rs!",
 }
 
 #[test]
+fn chinese_prose_keeps_slashes_and_only_links_the_standalone_path() {
+    let doc = plain_file_links(
+        "优化files这里的按钮交互，文件/文件夹的操作需要注意，文件在同级。\n\
+         另外新建文件/文件夹的时候参考图3，具体实现见 （目录/文件.rs:12）。",
+    );
+    let [Block::Paragraph { content }] = &doc.blocks[..] else {
+        panic!("expected paragraph")
+    };
+    assert_eq!(
+        *content,
+        vec![
+            Inline::text("优化files这里的按钮交互，文件/文件夹的操作需要注意，文件在同级。"),
+            Inline::Break,
+            Inline::text("另外新建文件/文件夹的时候参考图3，具体实现见 （"),
+            link("目录/文件.rs:12", Inline::text("目录/文件.rs:12")),
+            Inline::text("）。"),
+        ]
+    );
+}
+
+#[test]
 fn rich_projection_preserves_existing_links_and_inline_code_labels() {
     let explicit = link("https://example.com", Inline::text("/tmp/example.rs"));
     let code = Inline::Code {

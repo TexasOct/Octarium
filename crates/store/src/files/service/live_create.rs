@@ -1,4 +1,4 @@
-//! Live Unix directory custody for one journalled exclusive empty-file create.
+//! Live Unix directory custody for one journalled exclusive file or folder create.
 //! Serialized directory identities cannot construct this grant. Daemon admission
 //! must still hold its workspace-removal fence and supply its current service.
 use std::{
@@ -17,6 +17,9 @@ use octarium_api::{
 
 use super::{WorkspaceService, unix_file};
 use crate::persistence::FileOperationLease;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod directory;
 
 /// Non-cloneable, non-serializable live authority. An in-root directory alias is
 /// resolved once: this retains its canonical destination, never the alias text.
@@ -121,7 +124,7 @@ impl FileCreateGrant {
     /// never removes an exposed entry or grants a retry. Recovered Prepared is
     /// query-only, even if this process can capture matching directory evidence.
     ///
-    /// Directory creation is explicitly refused before effects: mkdir followed
+    /// Publishing a folder requires a pinned private same-filesystem stage: mkdir followed
     /// by open cannot prove which directory object was created under substitution.
     /// A future identity-preserving publication primitive must close that gap.
     pub fn execute(
@@ -176,7 +179,9 @@ impl FileCreateGrant {
             )?;
             return record(&lease);
         }
-        if original.intent.kind == FileCreateKind::Directory {
+        let is_directory = original.intent.kind == FileCreateKind::Directory;
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        if is_directory {
             lease.refuse(
                 FileOperationRefusal::Unsupported,
                 "identity-preserving exclusive directory publication is not available".into(),
@@ -217,15 +222,65 @@ impl FileCreateGrant {
         }
         let name = unix_file::name(std::ffi::OsStr::new(&original.intent.name))
             .map_err(|error| failure(ErrorCode::InvalidInput, error))?;
-        let file = match unix_file::open_named(
-            &self.parent,
-            &name,
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NONBLOCK,
-        ) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let mut staged = if is_directory {
+            let (private_root, stage_name) = lease.directory_stage();
+            match private_root
+                .try_clone()
+                .and_then(|root| directory::StagedDirectory::new(root, &stage_name, &self.parent))
+            {
+                Ok(staged) => Some(staged),
+                Err(error) => {
+                    lease.refuse(
+                        if error.raw_os_error() == Some(libc::EXDEV) { FileOperationRefusal::Unsupported } else { FileOperationRefusal::NoEffect },
+                        detail("could not stage a folder in the private journal on the same filesystem", error),
+                    )?;
+                    return record(&lease);
+                }
+            }
+        } else {
+            None
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if staged.is_some()
+            && self
+                .service
+                .verify_parent(&self.parent_path, &self.parent)
+                .is_err()
+        {
+            lease.refuse(
+                FileOperationRefusal::StaleAuthority,
+                "captured directory changed before folder publication".into(),
+            )?;
+            return record(&lease);
+        }
+        let open_file = || {
+            unix_file::open_named(
+                &self.parent,
+                &name,
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NONBLOCK,
+            )
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let created = match &mut staged {
+            Some(stage) => stage
+                .directory
+                .try_clone()
+                .and_then(|file| stage.publish(&self.parent, &name).map(|()| file)),
+            None => open_file(),
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let created = open_file();
+        let file = match created {
             Ok(file) => file,
             Err(error) => {
                 let refusal = match error.raw_os_error() {
-                    Some(libc::EEXIST) => Some(FileOperationRefusal::Collision),
+                    Some(libc::EEXIST | libc::ENOTEMPTY) => Some(FileOperationRefusal::Collision),
+                    Some(libc::EXDEV | libc::ENOTSUP | libc::ENOSYS | libc::EINVAL)
+                        if is_directory =>
+                    {
+                        Some(FileOperationRefusal::Unsupported)
+                    }
                     Some(libc::EACCES | libc::EPERM | libc::EROFS) => {
                         Some(FileOperationRefusal::Denied)
                     }
@@ -247,10 +302,14 @@ impl FileCreateGrant {
         let confirm = (|| -> io::Result<FileObjectIdentity> {
             at(Stage::AfterEffect)?;
             let metadata = file.metadata()?;
-            if !metadata.is_file() {
-                return Err(io::Error::other("created handle is not a regular file"));
+            if (is_directory && !metadata.is_dir()) || (!is_directory && !metadata.is_file()) {
+                return Err(io::Error::other("created handle has the wrong entry type"));
             }
             file.sync_all()?;
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if let Some(stage) = &staged {
+                stage.sync_source()?;
+            }
             at(Stage::BeforeParentSync)?;
             self.parent.sync_all()?;
             at(Stage::BeforeReceipt)?;
@@ -262,7 +321,12 @@ impl FileCreateGrant {
             use std::os::unix::fs::MetadataExt as _;
             if present.st_dev as u64 != metadata.dev()
                 || present.st_ino != metadata.ino()
-                || present.st_mode & libc::S_IFMT != libc::S_IFREG
+                || present.st_mode & libc::S_IFMT
+                    != if is_directory {
+                        libc::S_IFDIR
+                    } else {
+                        libc::S_IFREG
+                    }
             {
                 return Err(io::Error::other(
                     "created entry was replaced before receipt",

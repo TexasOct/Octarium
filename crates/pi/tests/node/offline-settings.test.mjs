@@ -280,7 +280,7 @@ export default async function(pi) {
   pi.registerProvider('fixture', {
     api: 'openai-completions', baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'fixture-only',
     models: [{ id: 'extension-chat', name: 'Extension Chat', reasoning: true,
-      input: ['text'], contextWindow: 32000, maxTokens: 4096,
+      input: ['text', 'image'], contextWindow: 32000, maxTokens: 4096,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }]
   });
   pi.registerVirtualModel({ provider: 'fixture-router', id: 'auto', name: 'Auto',
@@ -297,6 +297,7 @@ test('catalog includes async extension providers, virtual models and their capab
   assert.deepEqual(data.models.map(m => [m.provider, m.id]), [
     ['fixture', 'extension-chat'], ['fixture-router', 'auto'],
   ]);
+  assert.deepEqual(data.models.find(m => m.provider === 'fixture').input, ['text', 'image']);
   assert.deepEqual(data.default, {
     model: { provider: 'fixture', modelId: 'extension-chat' }, thinking: 'high',
   });

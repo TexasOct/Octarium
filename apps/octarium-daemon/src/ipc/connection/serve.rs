@@ -186,6 +186,7 @@ fn route_request(
     match request.name.as_str() {
         OPERATION_SUBSCRIBE => subscribe(state, origin, request, writer, limits, subscriptions),
         OPERATION_UNSUBSCRIBE => unsubscribe(request, writer, subscriptions),
+        octarium_wire::files::OPERATION_FILES_TREE => super::files_tree::route(state, origin, request, writer, subscriptions),
         _ => admit(state, origin, request, writer.clone()),
     }
 }

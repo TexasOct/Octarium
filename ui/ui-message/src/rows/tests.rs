@@ -171,6 +171,45 @@ fn shared_reading_kind_preserves_language_raw_copy_and_source_keys_across_locale
 }
 
 #[test]
+fn appending_raw_evidence_does_not_hide_the_tool_group() {
+    let locale = SessionLocale::new(SupportedLocale::EnUs);
+    let info = |key, kind, label: &str| DisplayRow {
+        sent_at: None,
+        key: DisplayKey(key),
+        sources: vec![],
+        body: DisplayBody::Information(InformationModel {
+            kind,
+            label: Some(label.into()),
+            summary: Default::default(),
+            sections: vec![],
+            expandable: false,
+            error: false,
+            state: Some(ActivityState::Succeeded),
+            timing: None,
+            execution_duration: None,
+        }),
+    };
+    let tool = info(1, InformationKind::Tool, "shell");
+    let raw = info(2, InformationKind::Raw, "provider-only evidence");
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(std::slice::from_ref(&tool), |_| false);
+    let before = project(1, &groups, &locale, None);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].children.len(), 1);
+
+    groups.rebuild(&[tool, raw.clone()], |_| false);
+    let after = project(1, &groups, &locale, None);
+    assert_eq!(after.len(), 1, "trailing raw evidence hid the entire group");
+    assert!(after[0].group && after[0].disclosure);
+    assert_eq!(after[0].id, before[0].id);
+    assert_eq!(after[0].status, before[0].status);
+    assert_eq!(after[0].children, before[0].children);
+
+    groups.rebuild(&[raw], |_| false);
+    assert!(project(1, &groups, &locale, None).is_empty());
+}
+
+#[test]
 fn tool_duration_preserves_explicit_timing_provenance_without_inventing_a_clock() {
     use crate::domain::session::activity::ActivityTiming;
     for (timing, expected) in [

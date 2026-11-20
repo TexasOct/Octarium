@@ -46,6 +46,8 @@ pub(crate) struct Snapshot {
     /// Control bootstrap authority for registry navigation, not observation IO.
     pub(crate) registry_service: Option<octarium_api::ServiceId>,
     pub(crate) registry_request: Option<u64>,
+    pub(crate) archive: super::archive::ArchiveView,
+    pub(crate) registry_version: Option<octarium_api::snapshots::RegistryVersion>,
     pub(crate) status: Status,
     pub(crate) error: Option<String>,
     pub(crate) connected: bool,
@@ -97,6 +99,8 @@ impl Snapshot {
             service: None,
             registry_service: None,
             registry_request: None,
+            registry_version: None,
+            archive: Default::default(),
             status: Status::Connecting,
             error: None,
             connected: false,
@@ -122,6 +126,7 @@ impl Snapshot {
         backend: &octarium_api::BackendId,
         registry: &RegistrySnapshot,
     ) {
+        self.registry_version = registry.version.clone();
         self.projects = registry
             .projects
             .iter()

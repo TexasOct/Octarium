@@ -14,6 +14,7 @@ use crate::nsh::{
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Target {
     Project(ProjectId),
+    NewWorkspace(ProjectId),
     Workspace(ProjectId, WorkspaceKey),
 }
 
@@ -179,6 +180,20 @@ impl Binding {
                     title: project.title.clone(),
                     diagnostic,
                     expanded,
+                    selected: false,
+                    summary: None,
+                    section_start: false,
+                });
+            }
+            if mode == Mode::Projects && expanded && children.is_empty() && diagnostic.is_none() {
+                rows.push(Row {
+                    service: model.registry_service.clone(),
+                    request: model.request,
+                    target: Target::NewWorkspace(project.id.clone()),
+                    occurrence: 0,
+                    title: project.title.clone(),
+                    diagnostic: None,
+                    expanded: false,
                     selected: false,
                     summary: None,
                     section_start: false,

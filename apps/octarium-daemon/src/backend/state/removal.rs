@@ -327,7 +327,10 @@ fn expired() -> WireBackendError {
         "original removal deadline exceeded; do not replay",
     )
 }
-fn wait<T: Clone>(handle: RequestHandle<T>, deadline: Instant) -> Result<T, WireBackendError> {
+pub(super) fn wait<T: Clone>(
+    handle: RequestHandle<T>,
+    deadline: Instant,
+) -> Result<T, WireBackendError> {
     loop {
         match handle.try_poll() {
             Ok(RequestPoll::Ready(result)) => {

@@ -1,7 +1,7 @@
 //! Worker-local occurrence custody. Equal payloads remain independent occurrences.
 use std::sync::Arc;
 
-use octarium_api::SessionKey;
+use octarium_api::{SessionKey, workspace::drafts::WorkspaceDraftAttachment};
 use octarium_domain::{
     ConversationDrafts,
     session::{DraftMode, PromptImage},
@@ -315,6 +315,21 @@ pub(super) fn name(source: &AttachmentSource) -> String {
         AttachmentSource::ClipboardImage(_) => "Clipboard image".into(),
     }
 }
+/// Read a selected local image through the same bounded decoder as the session composer.
+/// Call from an IO worker, not the view thread.
+pub fn load_draft_image(path: std::path::PathBuf) -> Result<WorkspaceDraftAttachment, UiText> {
+    let AttachmentContent::Image(image) = load(AttachmentSource::Path(path))? else {
+        return Err(UiText::message(
+            MessageId::ComposerAttachmentClipboardUnsupported,
+        ));
+    };
+    Ok(WorkspaceDraftAttachment::Image {
+        mime_type: image.mime_type,
+        data: image.data.to_string(),
+        display_name: image.display_name,
+    })
+}
+
 pub(super) fn load(source: AttachmentSource) -> Result<AttachmentContent, UiText> {
     use std::io::Read as _;
 

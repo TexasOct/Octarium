@@ -82,11 +82,14 @@ Send/Stop admission and the Send label are equality-filtered derived values;
 the attachment action has its own busy/admission value. Marked input short-circuits
 Send before subscribing to native snapshots, local edits or binding receipts.
 Candidate/caret updates still run the exact editor protocol, but do not republish
-unchanged control properties. Handoff checks borrow the retained ledgers rather
-than cloning their text and pending edits. Actions continue to revalidate live
-authority; these presentation values never replace proposal/adoption or ACK proof.
-The mounted invalidation regression counts production property callbacks and
-checks disable/recovery, exact edit ACK, labels, Stop and selection withdrawal.
+unchanged control properties. In a live delivery context, Send uses whether the
+latest committed editor text contains a non-whitespace character. Attachments by
+themselves do not enable the button. Edit ACK and disk settlement do not toggle
+that state: a click captures the current payload and waits for the matching
+durable draft and handoff before entering the mailbox. An intervening draft or
+delivery-context change cancels the deferred click rather than sending new text.
+The mounted regressions cover unchanged properties, IME commit, delayed draft
+save, exact Send payload, labels, Stop and selection withdrawal.
 
 ## Modern native presentation boundary
 

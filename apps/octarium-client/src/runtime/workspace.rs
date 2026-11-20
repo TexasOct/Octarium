@@ -263,11 +263,11 @@ impl Worker {
                 .map_err(|_| "Editor registry unavailable")?
                 .get(&scope.workspace)
                 .cloned();
-            let editor_workspace = control
-                .open_workspace_key(scope.workspace.clone())
-                .map_err(|error| error.to_string())?;
+            // File operations retain their source independently without acquiring
+            // a second daemon observer for this observation.
+            let editor_workspace = observation.workspace.clone();
             if let Some(editor) = existing {
-                editor.attach(scope.clone(), Arc::new(editor_workspace))?;
+                editor.attach(scope.clone(), editor_workspace)?;
             } else {
                 // Reuse the detached client's actual namespace and generation.
                 let store = crate::preferences::open_remote_preferences(
@@ -281,7 +281,7 @@ impl Worker {
                 ));
                 let editor = Editor::start(
                     scope.clone(),
-                    Arc::new(editor_workspace),
+                    editor_workspace,
                     Arc::new(drafts),
                     self.request.clone(),
                 )?;

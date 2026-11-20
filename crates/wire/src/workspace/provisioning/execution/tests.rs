@@ -1,8 +1,8 @@
-use super::*;
-use crate::{
-    WIRE_SCHEMA_VERSION,
-    workspace_provisioning::tests::{record, service},
+use super::{
+    super::tests::{record, service},
+    *,
 };
+use crate::WIRE_SCHEMA_VERSION;
 
 fn execute() -> WireWorkspaceExecutionRequest {
     WireWorkspaceExecutionRequest {

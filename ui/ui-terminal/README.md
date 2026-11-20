@@ -134,7 +134,7 @@ changing terminal events or synthesizing pointer releases. Native focus/IME and
 interactive overlay acceptance remain separate from offscreen routing tests.
 
 `view::agent_icon(TerminalAgentKind) -> Svg` renders the existing official
-[agent artwork](resources/brand/README.md) at the shared control icon size.
+[agent artwork](../../assets/icons/brand/README.md) at the shared control icon size.
 It is decorative: menus and other containing controls own accessible names.
 Claude/Pi retain their brand fills; Codex/OpenCode inherit foreground color.
 Their bounds clip intrinsic SVG overflow so large source viewBoxes do not add

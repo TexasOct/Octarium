@@ -143,7 +143,9 @@ production composition entrypoints.
   existing acquire/committed-release flow before captured registry removal; this
   operation does not bypass removal proofs.
 - Separate `workspace.provisioning.execute.v1` requires
-  `workspace.provisioning.execute_pi_text.v1`. It checks the exact durable original,
+  `workspace.provisioning.execute_pi_text.v1`. The image counterpart is
+  `workspace.provisioning.execute_images.v1`, gated by
+  `workspace.provisioning.execute_pi_images.v1`. Both check the exact durable original,
   arms before any startup, and forwards its private winner through the retained
   acquisition to the service-owned fresh Pathless continuation. The daemon keeps
   at most 64 process originals without eviction and at most two running Execute

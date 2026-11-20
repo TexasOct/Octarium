@@ -85,12 +85,39 @@ enum Command {
     Close(EditorIntent, FileClose),
     CloseDecision(FileClose, EditorAction),
     CloseRetained(WorkspaceFileId, u64, FileClose),
+    CheckArchive(SyncSender<bool>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArchiveAdmission {
+    Open,
+    Checking,
+    Archived,
+}
+
+/// Freezes editor admission until the original archive operation returns.
+pub struct ArchiveGuard(Editor);
+
+impl ArchiveGuard {
+    pub fn commit(self) {
+        *self.0.0.archive.lock_or_recover() = ArchiveAdmission::Archived;
+    }
+}
+
+impl Drop for ArchiveGuard {
+    fn drop(&mut self) {
+        let mut admission = self.0.0.archive.lock_or_recover();
+        if *admission == ArchiveAdmission::Checking {
+            *admission = ArchiveAdmission::Open;
+        }
+    }
 }
 
 struct Shared {
     workspace: WorkspaceKey,
     authority: Arc<AtomicU64>,
     commands: SyncSender<Command>,
+    archive: Mutex<ArchiveAdmission>,
     edits: Arc<Mutex<HashMap<WorkspaceFileId, Edit>>>,
     view: Mutex<EditorView>,
     sequence: AtomicU64,
@@ -134,6 +161,7 @@ impl Editor {
             workspace: scope.workspace.clone(),
             authority: authority.clone(),
             commands,
+            archive: Mutex::new(ArchiveAdmission::Open),
             edits: Arc::new(Mutex::new(HashMap::new())),
             view: Mutex::new(EditorView::default()),
             sequence: AtomicU64::new(0),
@@ -157,6 +185,7 @@ impl Editor {
                     error: None,
                     sequence: 0,
                     pending_opens: HashMap::new(),
+                    source_in_flight: 0,
                     prepared: HashMap::new(),
                     activation_results: Vec::new(),
                     preparation_results: Vec::new(),
@@ -208,15 +237,24 @@ impl Editor {
                         Err(mpsc::RecvTimeoutError::Disconnected) => None,
                     };
                     let shared = weak.upgrade();
+                    let archived = shared.as_ref().is_some_and(|shared| {
+                        *shared.archive.lock_or_recover() == ArchiveAdmission::Archived
+                    });
+                    let attaching = matches!(&command, Some(Command::Attach(..)));
                     // Edit admission and document retirement share this lock.
                     // Every admitted edit is applied before a close receipt can
                     // remove its incarnation and publish the replacement view.
                     let mut edits = final_edits.lock_or_recover();
                     actor.apply_edits(&mut edits);
+                    if archived {
+                        actor.scope = None;
+                        actor.execute = Arc::new(|_| Err("Workspace is archived".into()));
+                    }
                     if let Some(command) = command {
                         actor.command(command);
                     }
                     while let Ok(outcome) = outcomes.try_recv() {
+                        actor.source_in_flight -= 1;
                         actor.outcome(outcome);
                     }
                     for document in &mut actor.documents {
@@ -230,6 +268,13 @@ impl Editor {
                         }
                         for (result, value) in actor.activation_results.drain(..) {
                             *result.lock_or_recover() = Some(value);
+                        }
+                        drop(edits);
+                        if attaching && actor.scope.is_some() {
+                            let mut admission = shared.archive.lock_or_recover();
+                            if *admission == ArchiveAdmission::Archived {
+                                *admission = ArchiveAdmission::Open;
+                            }
                         }
                     } else {
                         while let Ok(command) = receiver.try_recv() {
@@ -335,14 +380,53 @@ impl Editor {
         self.send(Command::CloseRetained(file, incarnation, receipt.clone()))?;
         Ok(receipt)
     }
+    /// Run off the UI thread. The FIFO probe sees admitted commands and edits
+    /// before the caller may release the workspace's source lane.
+    pub fn prepare_archive(&self) -> Result<ArchiveGuard, String> {
+        let (reply, result) = mpsc::sync_channel(1);
+        {
+            let mut admission = self.0.archive.lock_or_recover();
+            if *admission == ArchiveAdmission::Archived {
+                // A restored workspace can be archived again without opening
+                // it. The retained editor is already fenced in that case.
+                return Ok(ArchiveGuard(self.clone()));
+            }
+            if *admission != ArchiveAdmission::Open {
+                return Err("File editor is not ready to archive".into());
+            }
+            self.0
+                .commands
+                .try_send(Command::CheckArchive(reply))
+                .map_err(|_| "File editor is busy; try again")?;
+            *admission = ArchiveAdmission::Checking;
+        }
+        let guard = ArchiveGuard(self.clone());
+        if result.recv_timeout(Duration::from_secs(2)) != Ok(true) {
+            return Err(
+                "Save or close edited files and wait for file operations before archiving".into(),
+            );
+        }
+        Ok(guard)
+    }
+
     fn send(&self, command: Command) -> Result<(), String> {
+        let admission = self.0.archive.lock_or_recover();
+        if *admission != ArchiveAdmission::Open
+            && !(*admission == ArchiveAdmission::Archived
+                && matches!(&command, Command::Attach(..)))
+        {
+            return Err("Workspace is being archived or is already archived".into());
+        }
         let scope = match &command {
             Command::Attach(scope, _) | Command::Open(scope, _) => Some(scope),
             Command::Action(intent) | Command::Activate(intent, _) | Command::Close(intent, _) => {
                 Some(&intent.scope)
             }
             Command::Prepare(intent) => Some(&intent.scope),
-            Command::Detach | Command::CloseDecision(..) | Command::CloseRetained(..) => None,
+            Command::Detach
+            | Command::CloseDecision(..)
+            | Command::CloseRetained(..)
+            | Command::CheckArchive(_) => None,
         };
         if scope.is_some_and(|scope| {
             scope.workspace != self.0.workspace
@@ -386,6 +470,10 @@ impl Editor {
         incarnation: u64,
         text: String,
     ) -> Result<Option<u64>, String> {
+        let admission = self.0.archive.lock_or_recover();
+        if *admission != ArchiveAdmission::Open {
+            return Err("Workspace is being archived or is already archived".into());
+        }
         let mut edits = self
             .0
             .edits
@@ -488,6 +576,7 @@ struct Actor {
     error: Option<String>,
     sequence: u64,
     pending_opens: HashMap<WorkspaceFileId, u64>,
+    source_in_flight: usize,
     prepared: HashMap<u64, PreparedOpen>,
     activation_results: Vec<(ActivationState, Result<(), String>)>,
     preparation_results: Vec<(PreparedOpen, Result<OpenedFile, String>)>,
@@ -546,6 +635,15 @@ impl Actor {
         self.prepared
             .retain(|_, pending| pending.state.strong_count() > 0);
         match command {
+            Command::CheckArchive(reply) => {
+                let ready = self.source_in_flight == 0
+                    && self.closes.is_empty()
+                    && self.documents.iter().all(|document| {
+                        let state = document.view();
+                        !state.dirty && !state.saving && !state.loading && !state.close_requested
+                    });
+                let _ = reply.send(ready);
+            }
             Command::CloseRetained(file, incarnation, receipt) => {
                 self.begin_close(self.retained_scope.clone(), file, incarnation, receipt);
             }
@@ -715,7 +813,7 @@ impl Actor {
         }
     }
     fn run(
-        &self,
+        &mut self,
         scope: FilesScope,
         file: WorkspaceFileId,
         incarnation: u64,
@@ -727,6 +825,7 @@ impl Actor {
             .find(|c| c.file == file && c.incarnation == incarnation)
             .map(|c| c.execute.clone())
             .unwrap_or_else(|| self.execute.clone());
+        self.source_in_flight += 1;
         let send = self.results.clone();
         // An admitted write is run exactly once, including if observation moves.
         // Its result belongs to the retained document, never a reopened tab.

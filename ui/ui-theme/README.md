@@ -28,9 +28,9 @@ projection; the user-selectable presets and their accent values are client
 settings and live in `octarium_domain::settings::appearance`
 (`ThemePreset::palette()`). [fonts.rs](src/fonts.rs) keeps the
 measured macOS reading-family rule, and [icons.rs](src/icons.rs) keeps the product
-icon family as name → SVG bytes with its grid assertions. The tool `wrench`
-uses [Lucide's original artwork](https://github.com/lucide-icons/lucide/blob/main/icons/wrench.svg),
-adapted only to the shared 1.65 stroke; the terminal artwork is unchanged.
+icon family as semantic key → SVG with grid assertions. The embedded Tabler
+subset lives in [assets/icons/tabler](../../assets/icons/tabler/README.md);
+terminal agent marks keep their original artwork.
 
 Spacing, sizing, radii and type are logical-pixel and root-rem numbers in
 [lib.rs](src/lib.rs). Type roles that scale with the interface rem expose
@@ -50,7 +50,7 @@ sizes, the reading-family substitution or the icon family.
 | [design.rs](src/design.rs) | Shared opaque Modern colour roles, spacing, shape, type metrics, dimensions and breakpoints; `weight` uses NSH `FontWeight` | [Modern design contract](../../docs/plans/11-06-nsh-ui-migration/design.md) |
 | [quiet.rs](src/quiet.rs) | Toolkit-independent Quiet projection values: light/dark 27-role tables and raised/hover fills (presets live in `octarium-domain`) | [GPUI removal feasibility](../../docs/plans/11-06-nsh-ui-migration/research/gpui-removal-feasibility.md) |
 | [fonts.rs](src/fonts.rs) | The macOS virtual-system-family substitution reading text must use; preferences and per-target resolution stay in `octarium-domain` | [Preference persistence boundary](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| [icons.rs](src/icons.rs) | Product icon family: 24-unit grid, 1.65 stroke, name → embedded SVG, path lookup | [Icon provenance](../../docs/previews/README.md) |
+| [icons.rs](src/icons.rs) | Product icon family: 24-unit grid, stroke width 2, semantic key → embedded SVG, path lookup | [Icon provenance](../../assets/icons/tabler/README.md) |
 | [style.rs](src/style.rs) | The NSH adapter: tokens, `ModernStyled`, and the shared recipes — `action`/`row`, `icon(name)` (the family drawing as an NSH vector `svg` in the current text color, `dimension::ICON`), `icon_action(name)` (C03 square icon command: transparent rest, hover/pressed/selected fills, focus ring, disabled opacity) and `label_action(name)` (icon + label command for sidebar footers and segments). Unknown icon names draw nothing; the UI architecture guard fails on a literal name without a drawing | [Controls contract](../../docs/spec/ui/ui-controls-contract.md) |
 | [lib.rs](src/lib.rs) | Facade over the four modules above: `design` (the single table of colours, spacing, shape, dimensions, breakpoints and type roles), `fonts`, `icons` and `style` | [Style tuning owners](../../docs/spec/ui/ui-style-system.md#style-tuning-entry-points) |
 

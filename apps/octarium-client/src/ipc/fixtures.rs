@@ -153,7 +153,7 @@ impl ScriptedControl {
                 octarium_wire::catalog::OPERATION_BOOTSTRAP => {
                     let mut capabilities = WireCapabilities::catalog();
                     capabilities.features.push(
-                        octarium_wire::workspace_provisioning::FEATURE_WORKSPACE_PROVISIONING_RESERVE.to_owned(),
+                        octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_PROVISIONING_RESERVE.to_owned(),
                     );
                     serde_json::to_value(WireBootstrap {
                         schema: octarium_wire::WIRE_SCHEMA_VERSION,

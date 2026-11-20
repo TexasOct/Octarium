@@ -9,7 +9,7 @@ use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireWorkspacePoll,
     error::{WireBackendError, WireErrorCode},
-    workspace_provisioning::{
+    workspace::provisioning::{
         WireWorkspaceExecutionAction, WireWorkspaceExecutionReply, WireWorkspaceExecutionRequest,
         WireWorkspaceExecutionState,
     },
@@ -84,6 +84,7 @@ impl DaemonState {
     pub(crate) fn answer_workspace_execution(
         &self,
         request: WireWorkspaceExecutionRequest,
+        images: bool,
     ) -> Result<WireWorkspaceExecutionReply, WireBackendError> {
         request.validate()?;
         match request.action {
@@ -117,6 +118,12 @@ impl DaemonState {
             } => {
                 self.validate_execution_service(&expected_service.to_api()?, true)?;
                 let record = record.to_api(self.provisioning_client())?;
+                if !images && !record.original.intent.payload.attachments.is_empty() {
+                    return Err(WireBackendError::new(
+                        WireErrorCode::Unsupported,
+                        "the text execution route does not accept attachments",
+                    ));
+                }
                 let operation = record.original.intent.operation.clone();
                 // Only the exact durable original may occupy retained capacity.
                 // This read grants no arm/start permission; the arm transaction
@@ -251,17 +258,19 @@ impl DaemonState {
                 "daemon is stopping",
             ));
         }
+        let payload = &record.original.intent.payload;
         if record.effective_agent != "pi"
-            || !record.original.intent.payload.attachments.is_empty()
-            || record.original.intent.payload.text.trim().is_empty()
             || record.effective_settings.model.is_none()
             || record.effective_settings.thinking.is_none()
         {
             return Err(WireBackendError::new(
                 WireErrorCode::Unsupported,
-                "execution requires explicit Pi text settings",
+                "execution requires explicit Pi model and thinking settings",
             ));
         }
+        payload
+            .first_prompt_images()
+            .map_err(|error| WireBackendError::from(&error))?;
         let _running = Running::acquire(self)?;
         let mut hold = self.hold_execution(&record.destination.workspace)?;
         let registry = self.owner.lock_or_recover().registry();

@@ -9,6 +9,7 @@ mod drawer;
 mod icons;
 pub use drawer::{FILES_DRAWER, FilesDrawerPage};
 mod resources;
+pub use octarium_api::files::operations::FileCreateKind;
 pub use resources::ResourceTarget;
 mod toolbar;
 
@@ -62,6 +63,7 @@ pub struct CreateTarget {
     pub key: crate::TreeProjectionKey,
     pub path: crate::FilesTreePath,
     pub kind: TreeProjectionKind,
+    pub create_kind: FileCreateKind,
 }
 impl CreateTarget {
     fn new(scope: FilesScope, item: &TreeProjectionItem) -> Self {
@@ -70,6 +72,7 @@ impl CreateTarget {
             key: item.key.clone(),
             path: item.path.clone(),
             kind: item.kind.clone(),
+            create_kind: FileCreateKind::File,
         }
     }
     pub fn parent_relative(&self) -> Option<String> {
@@ -91,6 +94,12 @@ impl CreateTarget {
 }
 pub type Create = Rc<dyn Fn(CreateTarget, ElementRef) -> Result<(), UiText>>;
 
+/// Client-owned naming state, mounted in the tree at the captured parent.
+#[derive(Clone)]
+pub struct InlineCreate(pub Rc<InlineCreateSlot>);
+pub type InlineCreateSlot =
+    dyn Fn(Option<(FilesScope, crate::TreeProjectionKey, usize)>) -> AnyElement;
+
 fn contents<M: FilesModel>(
     model: Signal<M>,
     submit: Submit,
@@ -109,6 +118,9 @@ fn contents<M: FilesModel>(
         }
     };
     let toolbar_submit = submit.clone();
+    let row_create = create.clone();
+    let inline = use_context::<InlineCreate>();
+    let root_input = inline.as_ref().map(|inline| (inline.0)(None));
     let selected_target = signal(None::<ResourceTarget>);
     let menus = resources::Menus::new(model);
     let row_menus = menus.clone();
@@ -139,7 +151,12 @@ fn contents<M: FilesModel>(
                         copy.with(|i18n| i18n.borrow_mut().tr(MessageId::ShellNotConnected, &[]))
                     } else if model.files().scope.is_none() {
                         copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileBrowserNotReady, &[]))
-                    } else if let Some(path) = &model.files().loading {
+                    } else if let Some(path) = model
+                        .files()
+                        .loading
+                        .as_ref()
+                        .filter(|path| **path == crate::FilesTreePath::Root)
+                    {
                         format!(
                             "{} {}",
                             copy.with(|i18n| i18n
@@ -158,7 +175,7 @@ fn contents<M: FilesModel>(
                         model.selected().is_some()
                             && model.connected()
                             && model.files().scope.is_some()
-                            && model.files().loading.is_none()
+                            && model.files().loading.as_ref() != Some(&crate::FilesTreePath::Root)
                     })
                 },
                 |style| style.hidden(),
@@ -170,6 +187,7 @@ fn contents<M: FilesModel>(
                 .flex_1()
                 .min_h(px(0.0))
                 .min_w(px(0.0))
+                .children(root_input)
                 .child(each(
                     move || {
                         tree.with(|tree| {
@@ -180,26 +198,35 @@ fn contents<M: FilesModel>(
                     },
                     |(scope, item, _, _)| (scope.clone(), item.key.clone()),
                     move |row, _| {
-                        resources::context(
-                            row_menus.clone(),
-                            row,
-                            view().child(tree_row(
+                        let (scope, item, depth, _) = row.get_untracked();
+                        let input = inline.as_ref().and_then(|inline| {
+                            (item.kind == TreeProjectionKind::Directory)
+                                .then(|| (inline.0)(Some((scope, item.key, depth + 1))))
+                        });
+                        view()
+                            .flex_col()
+                            .child(resources::context(
+                                row_menus.clone(),
                                 row,
+                                view().child(tree_row(
+                                    row,
+                                    model,
+                                    submit.clone(),
+                                    open.clone(),
+                                    selected_target,
+                                    refused,
+                                    copy,
+                                )),
                                 model,
-                                submit.clone(),
-                                open.clone(),
-                                selected_target,
+                                resources::Actions {
+                                    submit: submit.clone(),
+                                    open_file: open.clone(),
+                                    create: row_create.clone(),
+                                },
                                 refused,
                                 copy,
-                            )),
-                            model,
-                            resources::Actions {
-                                submit: submit.clone(),
-                                open_file: open.clone(),
-                            },
-                            refused,
-                            copy,
-                        )
+                            ))
+                            .children(input)
                     },
                 )),
         )
@@ -485,7 +512,7 @@ fn tree_row<M: FilesModel>(
                         icons::source(&item.kind, &item.name, item.expanded, item.is_symlink)
                     })
                     .size(px(style::dimension::FILE_TREE_ICON))
-                    .text_color(style::color(ColorRole::Muted))
+                    .text_color(move || style::color(icons::color_role(&row.get().1.kind)))
                     .flex_none(),
                 )
                 .child(

@@ -7,6 +7,8 @@ mod tests;
 
 pub const OPERATION_WORKSPACE_EXECUTION: &str = "workspace.provisioning.execute.v1";
 pub const FEATURE_WORKSPACE_EXECUTION: &str = "workspace.provisioning.execute_pi_text.v1";
+pub const OPERATION_WORKSPACE_IMAGE_EXECUTION: &str = "workspace.provisioning.execute_images.v1";
+pub const FEATURE_WORKSPACE_IMAGE_EXECUTION: &str = "workspace.provisioning.execute_pi_images.v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

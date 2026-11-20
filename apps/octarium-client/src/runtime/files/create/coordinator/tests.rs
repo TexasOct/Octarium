@@ -19,7 +19,7 @@ use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities, WireRegistrySnapshot},
-    file_create::{
+    files::create::{
         FEATURE_FILE_CREATE, OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateReply,
         WireFileCreateRequest, WireFileCreateValue,
     },
@@ -103,7 +103,7 @@ fn peer(
         },
     )
 }
-fn capture_reply(scope: octarium_wire::file_create::WireFileCreateScope) -> Outcome {
+fn capture_reply(scope: octarium_wire::files::create::WireFileCreateScope) -> Outcome {
     completed(WireFileCreateReply {
         schema: WIRE_SCHEMA_VERSION,
         value: WireFileCreateValue::Captured {

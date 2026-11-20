@@ -2,7 +2,7 @@
 use octarium_protocol::Outcome;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
-    file_create::{WireFileCreateReply, WireFileCreateValue},
+    files::create::{WireFileCreateReply, WireFileCreateValue},
 };
 
 use super::*;
@@ -58,7 +58,7 @@ fn original_check_is_single_flight_and_late_result_survives_hide_and_navigation(
     ui.press("Prepare root");
     ready(&mut ui, &mut h);
     change(&mut ui, "original.txt");
-    ui.press("Create");
+    submit(&mut ui);
     // Durable progress can render before the execution worker has released its
     // permit. Wait for query admission, not just an intermediate status string.
     until(&mut ui, &mut h, |ui| {
@@ -116,7 +116,7 @@ fn original_check_is_single_flight_and_late_result_survives_hide_and_navigation(
             .values()
             .any(|s| s.contains("File creation is durably confirmed."))
     );
-    assert!(ui.accessibility[&ui.labels["Create"]].state.disabled);
+    assert!(ui.inputs.values().all(|input| !input.editable));
     assert_eq!(captures.load(Ordering::SeqCst), 1);
     assert_eq!(executes.load(Ordering::SeqCst), 1);
     assert_eq!(inspections.load(Ordering::SeqCst), 1);
@@ -163,7 +163,7 @@ fn missing_failed_and_busy_queries_do_not_erase_a_durable_creation_receipt() {
     ui.press("Prepare root");
     ready(&mut ui, &mut h);
     change(&mut ui, "confirmed.txt");
-    ui.press("Create");
+    submit(&mut ui);
     until(&mut ui, &mut h, |ui| {
         ui.texts
             .values()
@@ -191,7 +191,7 @@ fn missing_failed_and_busy_queries_do_not_erase_a_durable_creation_receipt() {
             .values()
             .any(|s| s.contains("File creation is durably confirmed."))
     );
-    assert!(ui.accessibility[&ui.labels["Create"]].state.disabled);
+    assert!(ui.inputs.values().all(|input| !input.editable));
     assert!(
         !ui.texts
             .values()
@@ -219,7 +219,7 @@ fn missing_failed_and_busy_queries_do_not_erase_a_durable_creation_receipt() {
             .values()
             .any(|s| s.contains("The original outcome is unknown."))
     );
-    assert!(ui.accessibility[&ui.labels["Create"]].state.disabled);
+    assert!(ui.inputs.values().all(|input| !input.editable));
     assert_eq!(inspections.load(Ordering::SeqCst), 3);
     assert_eq!(executes.load(Ordering::SeqCst), 1);
 }

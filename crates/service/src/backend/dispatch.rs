@@ -493,6 +493,23 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ))
             }
             Query::Settings { session } => self.session_settings(session),
+            Query::CheckWorkspaceArchive => {
+                if !self.state.sessions.opening.retirement_ready()?
+                    || self.state.queue.queue_reconciliation.has_retained_work()
+                    || self
+                        .state
+                        .sessions
+                        .sessions
+                        .keys()
+                        .any(|id| self.settled_semantic_work(id))
+                {
+                    return Err(BackendError::new(
+                        ErrorCode::Busy,
+                        "Workspace has unfinished session work",
+                    ));
+                }
+                Ok(QueryResult::WorkspaceArchiveReady)
+            }
             Query::ValidateWorkspaceRelease { token } => self.validate_workspace_release(token),
             Query::WorkspaceReleaseProgress { token } => self.workspace_release_progress(token),
         }

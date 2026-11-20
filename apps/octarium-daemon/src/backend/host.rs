@@ -60,16 +60,27 @@ impl Host {
                 .push(octarium_wire::session::FEATURE_STREAM_DELTA.to_owned());
         }
         capabilities.features.push(
-            octarium_wire::workspace_provisioning::FEATURE_WORKSPACE_PROVISIONING_RESERVE
+            octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_PROVISIONING_RESERVE
                 .to_owned(),
         );
         capabilities
             .features
-            .push(octarium_wire::workspace_provisioning::FEATURE_WORKSPACE_EXECUTION.to_owned());
+            .push(octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_EXECUTION.to_owned());
+        capabilities.features.push(
+            octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_IMAGE_EXECUTION.to_owned(),
+        );
         #[cfg(unix)]
         capabilities
             .features
-            .push(octarium_wire::file_create::FEATURE_FILE_CREATE.to_owned());
+            .push(octarium_wire::files::create::FEATURE_FILE_CREATE.to_owned());
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        capabilities
+            .features
+            .push(octarium_wire::files::create::FEATURE_DIRECTORY_CREATE.to_owned());
+        capabilities
+            .features
+            .push(octarium_wire::files::FEATURE_FILES_TREE_STREAM.to_owned());
+        capabilities.features.push(octarium_wire::files::FEATURE_FILES_TREE_DELTA.to_owned());
         let served = capabilities.api_capabilities();
         let info = BackendInfo {
             backend_id: owner.backend_id().as_str().to_owned(),

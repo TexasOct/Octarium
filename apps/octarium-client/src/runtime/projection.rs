@@ -100,9 +100,12 @@ fn merge_sessions(
             && previous_rows.contains_key(&session.key)
             && previous_tabs.contains_key(&session.key)
         {
-            // Settings confirmations advance independently of the transcript. Reproject
-            // the controls (including their submission authority) on the retained row.
-            if !Arc::ptr_eq(previous, session) && previous.settings != session.settings {
+            // Streaming deltas and settings confirmations can advance without
+            // a source revision bump. Reproject the retained row in either case.
+            if !Arc::ptr_eq(previous, session)
+                && (previous.transcript.stream != session.transcript.stream
+                    || previous.settings != session.settings)
+            {
                 dirty.push(session.key.clone());
             }
             rows.push(previous_rows.remove(&session.key).unwrap());
@@ -316,12 +319,15 @@ impl Worker {
             && let Some(local) = &local
             && let Some(preferences) = local.file_tree()
         {
-            match FileBrowser::start_with_preferences(
+            let files = observation.workspace.files();
+            let runtime = thread::current();
+            match FileBrowser::subscribe(
                 scope,
                 observation.workspace.workspace_root().display().to_string(),
-                observation.workspace.files().workspace_service(),
+                move || files.clone().directory_replica(),
                 self.request.clone(),
                 preferences,
+                move || runtime.unpark(),
             ) {
                 Ok(browser) => self.files = Some(browser),
                 Err(error) => self.model.files.error = Some(error),
@@ -341,6 +347,7 @@ impl Worker {
                 })
                 .map(|_| observation.workspace.workspace_root().to_path_buf())
         });
+        view.can_create_directory = view.workspace_root.is_some() && self.observation.as_ref().is_some_and(|o| o.workspace.files().supports_directory_create());
         view.preferences_error = local.as_ref().and_then(|local| local.error());
         // Ordinary tree progress cannot acknowledge a refused command. Merge its
         // separately retained diagnostic after taking the latest actor projection.
@@ -627,6 +634,59 @@ mod session_projection_tests {
             let expected: Vec<_> = dirty.then(|| source.key.clone()).into_iter().collect();
             assert_eq!(merged.dirty, expected, "reproject only the changed picker");
             assert_eq!((merged.rows_built, merged.tabs_built), (0, 0));
+        }
+    }
+
+    #[test]
+    fn successive_live_revisions_reproject_without_rebuilding_the_tab() {
+        let mut live = snapshot("live");
+        Arc::make_mut(&mut live).conversation.phase = octarium_domain::ConversationPhase::Streaming;
+        let other = snapshot("other");
+        let service = service();
+        let mut merged = merge_sessions(
+            &HashMap::new(),
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &[live.clone(), other.clone()],
+            &service,
+            false,
+        );
+        let (_, mut inbox) = channel();
+        for (stream, expected) in [
+            (1, vec![live.key.clone()]),
+            (2, vec![live.key.clone()]),
+            (2, vec![]),
+        ] {
+            Arc::make_mut(&mut live).transcript.stream = stream;
+            let mut retained = merged
+                .sessions
+                .into_iter()
+                .map(|row| (row.key.clone(), row))
+                .collect();
+            merged = merge_sessions(
+                &merged.snapshots,
+                &mut retained,
+                &mut merged.tabs,
+                &[live.clone(), other.clone()],
+                &service,
+                false,
+            );
+            assert_eq!((merged.rows_built, merged.tabs_built), (0, 0));
+            let dirty = merged.dirty.iter().cloned().collect();
+            let rebuilt = inbox.project(
+                &SessionHandle::default(),
+                &mut merged.sessions,
+                Projection {
+                    request: 1,
+                    service: Some(&service),
+                    owner: None,
+                    snapshots: &merged.snapshots,
+                    project: &|_| None,
+                    dirty: &dirty,
+                    all: false,
+                },
+            );
+            assert_eq!(rebuilt, expected);
         }
     }
 

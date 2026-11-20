@@ -20,6 +20,7 @@ fn tool() -> nsh_core::element::View {
         .outline(px(0.0))
         .hover(|s| s.bg(clear).text_color(style::color(ColorRole::Text)))
         .active(|s| s.bg(clear).text_color(style::color(ColorRole::Accent)))
+        .selected(|s| s.bg(clear).text_color(style::color(ColorRole::Accent)))
         .text_color(style::color(ColorRole::Muted))
 }
 fn small(name: &str) -> impl IntoElement {
@@ -63,7 +64,7 @@ pub(super) fn toolbar<M: FilesModel>(
             |(scope, root, _, _)| (scope.clone(), root.key.clone()),
             move |row, _| {
                 let create = stored(create.clone());
-                let trigger = element_ref();
+
                 let (scope, root, _, _) = row.get_untracked();
                 let key = root.key;
                 let available = {
@@ -198,39 +199,67 @@ pub(super) fn toolbar<M: FilesModel>(
                             )),
                     )
                     .child(view().flex_1().min_w(px(0.0)))
-                    .child(
-                        tool()
-                            .element_ref(&trigger)
-                            .flex_none()
-                            .label(move || label(copy, MessageId::FileNewFile))
-                            .disabled(move || !available.get())
-                            .on_press(move || {
-                                if !available.get_untracked() {
-                                    return;
-                                }
-                                let (scope, root, _, _) = row.get_untracked();
-                                let target = selected_target
-                                    .get_untracked()
-                                    .unwrap_or_else(|| ResourceTarget::new(scope.clone(), &root));
-                                let current = model.with_untracked(|m| {
-                                    target.scope == scope
-                                        && m.files().tree.as_ref().is_some_and(|root| {
-                                            target.create_target().matches(root)
-                                        })
-                                });
-                                if !current {
-                                    refused(Err(UiText::message(
-                                        MessageId::FileCreateSelectionStale,
-                                    )));
-                                    return;
-                                }
-                                refused(
-                                    create.with(|create| create(target.create_target(), trigger)),
-                                );
-                            })
-                            .child(small("file-plus")),
+                    .children(
+                        [
+                            (FileCreateKind::File, MessageId::FileNewFile, "file-plus"),
+                            (
+                                FileCreateKind::Directory,
+                                MessageId::FileNewFolder,
+                                "folder-plus",
+                            ),
+                        ]
+                        .into_iter()
+                        .map(move |(kind, id, icon)| {
+                            let trigger = element_ref();
+                            let can_create = move || {
+                                kind == FileCreateKind::File
+                                    || model.with(|m| m.files().can_create_directory)
+                            };
+                            tool()
+                                .element_ref(&trigger)
+                                .flex_none()
+                                .label(move || {
+                                    if can_create() {
+                                        label(copy, id)
+                                    } else {
+                                        format!(
+                                            "{} · {}",
+                                            label(copy, id),
+                                            label(copy, MessageId::FileCreateDirectoryUnsupported)
+                                        )
+                                    }
+                                })
+                                .disabled(move || !available.get() || !can_create())
+                                .on_press(move || {
+                                    if !available.get_untracked() || !untracked(can_create) {
+                                        return;
+                                    }
+                                    let (scope, root, _, _) = row.get_untracked();
+                                    let target =
+                                        selected_target.get_untracked().unwrap_or_else(|| {
+                                            ResourceTarget::new(scope.clone(), &root)
+                                        });
+                                    let current = model.with_untracked(|m| {
+                                        !(target.is_symlink
+                                            && target.kind == TreeProjectionKind::Directory)
+                                            && target.scope == scope
+                                            && m.files().tree.as_ref().is_some_and(|root| {
+                                                target.create_target().matches(root)
+                                            })
+                                    });
+                                    if !current {
+                                        refused(Err(UiText::message(
+                                            MessageId::FileCreateSelectionStale,
+                                        )));
+                                        return;
+                                    }
+                                    let mut target = target.create_target();
+                                    target.create_kind = kind;
+                                    refused(create.with(|create| create(target, trigger)));
+                                })
+                                .child(small(icon))
+                        }),
                     )
-                    .child(unavailable(copy, MessageId::FileNewFolder, "folder-plus"))
                     .child(
                         tool()
                             .flex_none()
@@ -249,7 +278,13 @@ pub(super) fn toolbar<M: FilesModel>(
                                     dispatch(FilesAction::SetPreferences(Change::ToggleHidden))
                                 });
                             })
-                            .child(small("eye")),
+                            .child(dynamic(move || {
+                                small(if preferences().show_hidden {
+                                    "eye"
+                                } else {
+                                    "eye-off"
+                                })
+                            })),
                     )
                     .child(
                         tool()
@@ -263,21 +298,4 @@ pub(super) fn toolbar<M: FilesModel>(
                     )
             },
         ))
-}
-fn unavailable(copy: CopySignal, id: MessageId, icon: &str) -> impl IntoElement {
-    tool()
-        .flex_none()
-        .disabled(true)
-        .label(move || {
-            format!(
-                "{} · {}",
-                label(copy, id),
-                if id == MessageId::FileNewFolder {
-                    label(copy, MessageId::FileCreateDirectoryUnsupported)
-                } else {
-                    label(copy, MessageId::FileNotYetAvailable)
-                }
-            )
-        })
-        .child(small(icon))
 }

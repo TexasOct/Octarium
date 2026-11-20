@@ -22,7 +22,7 @@ impl Custody {
     fn poll_queue(
         &mut self,
         snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
-        pinned: bool,
+        pinned: &dyn Fn(&SessionKey) -> bool,
         stopping: bool,
     ) -> bool {
         self.retained_snapshots.extend(
@@ -103,7 +103,7 @@ impl SessionHandle {
     pub fn poll_queue(
         &mut self,
         snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
-        pinned: bool,
+        pinned: &dyn Fn(&SessionKey) -> bool,
         stopping: bool,
     ) -> bool {
         self.with(|owner| owner.poll_queue(snapshots, pinned, stopping))

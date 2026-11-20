@@ -4,7 +4,7 @@ use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::WireBackendError,
-    workspace_provisioning::{WireWorkspaceProvisioningReply, WireWorkspaceProvisioningRequest},
+    workspace::provisioning::{WireWorkspaceProvisioningReply, WireWorkspaceProvisioningRequest},
 };
 
 use crate::{
@@ -21,7 +21,9 @@ pub(crate) fn answer_execution(state: &DaemonState, request: &OperationRequest) 
             )));
         }
     };
-    match state.answer_workspace_execution(payload) {
+    let images = request.name.as_str()
+        == octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_IMAGE_EXECUTION;
+    match state.answer_workspace_execution(payload, images) {
         Ok(reply) => completed(&reply),
         Err(error) => failed(error),
     }
@@ -42,11 +44,11 @@ pub(crate) fn answer(state: &DaemonState, request: &OperationRequest) -> Outcome
         Err(error) => return failed(error),
     };
     let operation = match &command {
-        octarium_wire::workspace_provisioning::WorkspaceProvisioningCommand::Reserve {
+        octarium_wire::workspace::provisioning::WorkspaceProvisioningCommand::Reserve {
             request,
             ..
         } => request.intent.operation.as_str().to_owned(),
-        octarium_wire::workspace_provisioning::WorkspaceProvisioningCommand::Inspect {
+        octarium_wire::workspace::provisioning::WorkspaceProvisioningCommand::Inspect {
             operation,
             ..
         } => operation.as_str().to_owned(),

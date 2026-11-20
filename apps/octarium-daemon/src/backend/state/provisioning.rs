@@ -8,7 +8,7 @@ use octarium_api::workspace::{
 use octarium_sync::PoisonExt;
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
-    workspace_provisioning::WorkspaceProvisioningCommand,
+    workspace::provisioning::WorkspaceProvisioningCommand,
 };
 
 use super::DaemonState;

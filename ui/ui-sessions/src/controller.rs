@@ -37,7 +37,7 @@ mod drafts;
 mod history;
 pub use drafts::{
     AttachmentContent, AttachmentSource, AttachmentView, ComposerView, DraftFactory,
-    ImportAttachments, RemoveAttachment, SendIntent,
+    ImportAttachments, RemoveAttachment, SendIntent, load_draft_image,
 };
 mod inspections;
 pub mod mailbox;

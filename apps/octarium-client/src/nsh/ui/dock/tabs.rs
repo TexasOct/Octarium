@@ -153,15 +153,15 @@ pub(crate) fn tabs(
                             |row| row.item.clone(),
                             move |row, _| {
                                 let guard = state.clone();
-                                let disabled = computed(move || {
-                                    guard.navigation_blocked()
-                                        || row.with(|row| {
-                                            !model.with(|model| row.scope.present(model))
-                                                || row.menu.identity().is_some_and(|identity| {
-                                                    !model.with(|model| identity.present(model))
-                                                })
-                                        })
+                                let unavailable = computed(move || {
+                                    row.with(|row| {
+                                        !model.with(|model| row.scope.present(model))
+                                            || row.menu.identity().is_some_and(|identity| {
+                                                !model.with(|model| identity.present(model))
+                                            })
+                                    })
                                 });
+                                let disabled = computed(move || unavailable.get() || guard.navigation_blocked());
                                 let select = pane.clone();
                                 let close = pane.clone();
                                 let closable = true;
@@ -206,6 +206,7 @@ pub(crate) fn tabs(
                                             state.clone(),
                                             move || row.get_untracked().item,
                                             style::tab()
+                                                .disabled_style(|s| s.opacity(move || style::availability_opacity(unavailable.get(), 1.0)))
                                                 .flex_shrink(1.0)
                                                 .selected(move || {
                                                     selected.get().as_ref() == Some(&row.get().item)
@@ -304,6 +305,7 @@ pub(crate) fn tabs(
                                                 move || {
                                                     let close = close.clone();
                                                     style::tab_close()
+                                                        .disabled_style(|s| s.opacity(move || style::availability_opacity(unavailable.get(), octarium_ui_theme::design::state::TAB_CLOSE_OPACITY)))
                                                         .disabled(move || disabled.get())
                                                         .accessibility_label(move || {
                                                             let row = row.get();
@@ -339,8 +341,9 @@ pub(crate) fn tabs(
             move || tr(copy, MessageId::ShellAddTab),
             {
                 let state = create.clone();
-                move || state.navigation_blocked() || model.with(|m| m.selected.is_none())
+                move || state.navigation_blocked()
             },
+            move || model.with(|m| m.selected.is_none()),
             || false,
             move || add_menu(create.clone(), create_pane.clone(), copy),
         ))
@@ -351,6 +354,7 @@ pub(crate) fn tabs(
                 let state = options_state.clone();
                 move || state.navigation_blocked()
             },
+            || false,
             || false,
             move || {
                 options_menu(

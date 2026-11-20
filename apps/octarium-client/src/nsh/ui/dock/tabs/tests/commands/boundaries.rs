@@ -40,6 +40,34 @@ fn starting_composition_closes_the_context_menu_and_ending_it_does_not_reopen() 
 }
 
 #[test]
+fn ime_navigation_guard_does_not_dim_dock_tabs_or_panel_menus() {
+    let mut ui = ui();
+    let mut copy = I18n::new(SupportedLocale::EnUs);
+    let tab = ui
+        .labels
+        .iter()
+        .find(|(label, _)| label.starts_with("Open session a"))
+        .unwrap()
+        .1;
+    let targets = [
+        *tab,
+        ui.labels[&copy.tr(MessageId::ShellAddTab, &[])],
+        ui.labels[&copy.tr(MessageId::WorkspacePanelOptions, &[])],
+    ];
+    let opacity = targets.map(|id| ui.styles[&id].opacity);
+    run(&mut ui, |state| state.file_composing.set(true));
+    for (id, opacity) in targets.into_iter().zip(opacity) {
+        assert!(ui.accessibility[&id].state.disabled);
+        assert_eq!(ui.styles[&id].opacity, opacity, "IME dimmed {id:?}");
+    }
+    run(&mut ui, |state| state.file_composing.set(false));
+    for (id, opacity) in targets.into_iter().zip(opacity) {
+        assert!(!ui.accessibility[&id].state.disabled);
+        assert_eq!(ui.styles[&id].opacity, opacity);
+    }
+}
+
+#[test]
 fn minimum_geometry_disables_only_the_directions_that_would_make_an_undersized_pane() {
     let mut ui = ui();
     resize(&mut ui, dimension::SPLIT_PANE_MIN * 1.5, 1000.0);

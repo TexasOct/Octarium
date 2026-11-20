@@ -212,8 +212,8 @@ impl SessionSnapshot {
                 )
             })
             .collect();
-        // Completed activities stay only while referenced by the retained suffix;
-        // their outputs are not byte-truncated. Live work stays observable.
+        // Completed activities stay only while referenced by the retained suffix.
+        // A returned command whose process is still observed is live work.
         let mut tool_ids = std::collections::HashSet::new();
         for item in &body.timeline {
             if let octarium_domain::TimelineItem::Message(message)
@@ -237,7 +237,7 @@ impl SessionSnapshot {
                     | octarium_domain::session::activity::ActivityState::Running
                     | octarium_domain::session::activity::ActivityState::WaitingForInput
             );
-            if !live && !tool_ids.contains(id.as_str()) {
+            if !live && !activity.awaiting_process_exit && !tool_ids.contains(id.as_str()) {
                 continue;
             }
             body.activities.insert(id.clone(), activity.clone());

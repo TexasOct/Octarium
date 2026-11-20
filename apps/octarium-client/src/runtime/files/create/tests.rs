@@ -17,7 +17,7 @@ use octarium_wire::{
         OPERATION_BOOTSTRAP, OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_RELEASE,
         WireBootstrap, WireCapabilities, WireRegistrySnapshot, WireRetired, WireWorkspacePoll,
     },
-    file_create::{
+    files::create::{
         FEATURE_FILE_CREATE, OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateReply,
         WireFileCreateRequest, WireFileCreateValue,
     },
@@ -76,7 +76,7 @@ fn registry() -> WireRegistrySnapshot {
         ..Default::default()
     })
 }
-pub(crate) fn captured(scope: octarium_wire::file_create::WireFileCreateScope) -> Outcome {
+pub(crate) fn captured(scope: octarium_wire::files::create::WireFileCreateScope) -> Outcome {
     assert_eq!(
         scope.to_api().unwrap().0,
         service(7),
@@ -103,7 +103,7 @@ pub(crate) fn captured(scope: octarium_wire::file_create::WireFileCreateScope) -
         },
     })
 }
-pub(crate) fn receipt(intent: octarium_wire::file_create::WireFileOperationIntent) -> Outcome {
+pub(crate) fn receipt(intent: octarium_wire::files::create::WireFileOperationIntent) -> Outcome {
     let record = FileOperationRecord {
         intent: intent.to_api().unwrap(),
         revision: 3,
@@ -210,6 +210,7 @@ impl Harness {
         worker.pane_intents = inbox;
         let (sessions, _) = mailbox::channel();
         let connection = Connection {
+            worker_thread: None,
             terminal: worker.terminal.clone(),
             terminals: worker.terminals.clone(),
             actions: worker.actions.clone(),
@@ -220,6 +221,7 @@ impl Harness {
             sessions: Rc::new(sessions),
             locale: worker.locale.clone(),
             panes,
+            registry_refreshes: Default::default(),
             file_creates: worker.file_creates.clone(),
             projects: mpsc::sync_channel(1).0,
             creations: mpsc::sync_channel(1).0,
@@ -273,6 +275,11 @@ pub(crate) struct MountedHarness {
     _directory: tempfile::TempDir,
 }
 impl MountedHarness {
+    pub(crate) fn publish_files_error(&mut self, error: &str) {
+        self.worker.model.files.error = Some(error.into());
+        self.worker.publish_with_files_hint(true);
+    }
+
     pub(crate) fn pump(&mut self) {
         self.worker.pane_commands();
     }

@@ -182,6 +182,7 @@ pub fn composer_attachment_tile(
         )
     });
     view()
+        .group()
         .flex_none()
         .relative()
         .w(px(dimension::COMPOSER_ATTACHMENT_TILE))
@@ -199,7 +200,7 @@ pub fn composer_attachment_tile(
                 .h_full()
                 .rounded(px(style::shape::INPUT))
                 .bg(style::color(ColorRole::Inset))
-                .focus(|s| {
+                .focus_visible(|s| {
                     s.outline(px(dimension::FOCUS_RING))
                         .outline_color(style::color(ColorRole::Focus))
                 })
@@ -215,6 +216,7 @@ pub fn composer_attachment_tile(
                             .rounded(px(style::shape::INPUT))
                             .into_element()
                     } else {
+                        let loading = matches!(attachment.content, AttachmentContent::Loading);
                         view()
                             .w_full()
                             .h_full()
@@ -228,7 +230,11 @@ pub fn composer_attachment_tile(
                                     AttachmentContent::Image(_) => "image",
                                 })
                                 .w(px(dimension::CONTROL_HEIGHT))
-                                .h(px(dimension::CONTROL_HEIGHT)),
+                                .h(px(dimension::CONTROL_HEIGHT))
+                                .style_when(
+                                    move || loading && !reduce_motion(),
+                                    |s| s.animate_spin(),
+                                ),
                             )
                             .into_element()
                     }
@@ -241,10 +247,16 @@ pub fn composer_attachment_tile(
                 .right(px(0.0))
                 .z_index(1)
                 .child(
-                    style::compact_icon_action("circle-x")
+                    style::compact_icon_action("close")
                         .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
                         .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                        .bg(style::color(ColorRole::Inset))
+                        .bg(AdaptiveColor::TRANSPARENT)
+                        .opacity(0.0)
+                        .group_hover(|s| s.opacity(1.0))
+                        .hover(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(1.0))
+                        .active(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(0.75))
+                        .focus_visible(|s| s.opacity(1.0))
+                        .disabled_style(|s| s.opacity(0.0))
                         .accessibility_label(move || {
                             Some(
                                 tr(
@@ -349,6 +361,15 @@ fn preview(
         .into_element()
 }
 
+pub(super) fn add_button(
+    copy: Translations,
+    label: MessageId,
+    unavailable: Memo<bool>,
+) -> nsh_base::ButtonElement {
+    style::icon_action_with_availability("paperclip", unavailable)
+        .accessibility_label(move || Some(tr(copy, label, &[]).into()))
+}
+
 pub(super) fn add<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
     let busy = signal(false);
     let gate = state.clone();
@@ -358,8 +379,7 @@ pub(super) fn add<M: ComposerModel>(state: Composer<M>, copy: Translations) -> i
         busy.get() || (skin.attachment_remove_disabled() && !skin.ordinary_edit_transient())
     });
     let notify = use_context::<super::ComposerFeedback>();
-    style::icon_action_with_availability("paperclip", unavailable)
-        .accessibility_label(move || Some(tr(copy, MessageId::ComposerAttachmentAdd, &[]).into()))
+    add_button(copy, MessageId::ComposerAttachmentAdd, unavailable)
         .disabled(move || {
             #[cfg(test)]
             super::probes::attachment();

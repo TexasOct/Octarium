@@ -19,12 +19,14 @@ struct SubscriptionQueueState {
 pub(super) struct SubscriptionQueue {
     id: u64,
     state: Mutex<SubscriptionQueueState>,
+    wake: Mutex<Option<std::thread::Thread>>,
 }
 
 impl SubscriptionQueue {
     pub(super) fn new(id: u64) -> Self {
         Self {
             id,
+            wake: Mutex::new(None),
             state: Mutex::new(SubscriptionQueueState {
                 frames: VecDeque::new(),
                 last_event_revision: 0,
@@ -35,6 +37,11 @@ impl SubscriptionQueue {
     }
 
     pub(super) fn push(&self, frame: SubscriptionFrame) {
+        self.push_frame(frame);
+        if let Some(worker) = self.wake.lock_or_recover().as_ref() { worker.unpark(); }
+    }
+
+    fn push_frame(&self, frame: SubscriptionFrame) {
         let mut state = self.state.lock_or_recover();
         if state.closed {
             return;
@@ -113,6 +120,10 @@ impl RemoteSubscription {
 
     pub fn try_next(&self) -> Option<SubscriptionFrame> {
         self.queue.pop()
+    }
+
+    pub(crate) fn wake_current_thread(&self) {
+        *self.queue.wake.lock_or_recover() = Some(std::thread::current());
     }
 
     /// Ask the daemon to stop the subscription and wait for its acknowledgement.

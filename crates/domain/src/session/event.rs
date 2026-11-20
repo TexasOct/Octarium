@@ -81,6 +81,12 @@ pub enum SessionEvent {
         tool_name: String,
         state: super::activity::ActivityState,
     },
+    /// The producer still owns (or has settled) a returned command process.
+    ToolProcessExitPending {
+        tool_call_id: String,
+        tool_name: String,
+        pending: bool,
+    },
     HookObserved(super::hook::HookObservation),
     HookRetentionUpdated(super::hook::HookRetention),
     ToolEnd {

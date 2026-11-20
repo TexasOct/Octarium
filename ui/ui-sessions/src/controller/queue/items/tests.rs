@@ -371,11 +371,11 @@ fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_pre
         items.tick();
         stops.tick();
         assert!(
-            !items.restore(&mut composers, &snapshots, true),
+            !items.restore(&mut composers, &snapshots, &|_| true),
             "composition defers import"
         );
         assert!(
-            !stops.restore(&mut composers, &snapshots, false),
+            !stops.restore(&mut composers, &snapshots, &|_| false),
             "item-owned Stop never imports"
         );
         if stop_first {
@@ -390,8 +390,8 @@ fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_pre
         stops.tick();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         loop {
-            items.restore(&mut composers, &snapshots, false);
-            stops.restore(&mut composers, &snapshots, false);
+            items.restore(&mut composers, &snapshots, &|_| false);
+            stops.restore(&mut composers, &snapshots, &|_| false);
             composers.tick();
             if items.is_settled() && stops.is_settled() && composers.is_settled() {
                 break;
@@ -402,7 +402,7 @@ fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_pre
         for _ in 0..3 {
             items.tick();
             stops.tick();
-            items.restore(&mut composers, &snapshots, false);
+            items.restore(&mut composers, &snapshots, &|_| false);
         }
         let document = store.load(&snapshot.key).unwrap();
         assert_eq!(document.drafts().prompt, "existing\n\nreturned");
@@ -482,7 +482,7 @@ fn legacy_receipt_proof_retains_original_payload_and_reports_block_without_impor
     snapshot.revision += 1;
     let snapshots = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
     for _ in 0..4 {
-        assert!(!items.restore(&mut composers, &snapshots, false));
+        assert!(!items.restore(&mut composers, &snapshots, &|_| false));
         composers.tick();
         items.tick();
     }
@@ -554,7 +554,7 @@ fn malformed_item_receipt_identity_never_imports_even_valid_looking_payloads() {
         assert!(!items.restore(
             &mut composers,
             &HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]),
-            false
+            &|_| false
         ));
         assert!(items.originals[0].receipt.is_none());
         assert!(!items.view(&snapshot, Some(&backend.service)).cards[0].mutable);

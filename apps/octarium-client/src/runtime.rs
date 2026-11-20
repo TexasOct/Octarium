@@ -40,6 +40,7 @@ use snapshot::{NativeTab, Snapshot, Status};
 
 use crate::{ClientControl, RemoteWorkspace};
 
+pub(crate) mod archive;
 mod dispatch;
 mod failure;
 pub(crate) mod files;
@@ -56,7 +57,9 @@ mod tests;
 mod workspace;
 pub(crate) use session::closing::SessionCloseResult;
 use workspace::backend::BackendOwner;
-pub(crate) use workspace::registry::{DraftSettingsReceipt, DraftSettingsResult};
+pub(crate) use workspace::registry::{
+    CreateWorkspaceResult, DraftSettingsReceipt, DraftSettingsResult,
+};
 
 /// Intents on the shared bounded worker mailbox.
 enum PaneIntent {
@@ -64,6 +67,7 @@ enum PaneIntent {
     PrepareFileRoot(files::create::PreparationQueued),
     RecoverFileCreate(files::create::RecoveryQueued),
     RenameRegistry(rename::Queued),
+    WorkspaceArchive(archive::Action),
     RenameSession(rename::SessionQueued),
     CloseSession(session::closing::Queued),
     Files(FilesIntent),
@@ -95,6 +99,10 @@ struct PublicationScope {
 
 #[derive(Default)]
 pub(crate) struct Latest {
+    files_wake: Arc<files::wake::FilesWake>,
+    // Keep the hint live until the window takes a snapshot. A racing publish
+    // can make the window’s nonblocking take miss, so it must wake it again.
+    files_pending: bool,
     model: Option<Snapshot>,
     draft_control: Option<(u64, ServiceId, ClientControl)>,
     /// Keys dirtied since the last `take`, bounded by the observed scope's
@@ -136,6 +144,7 @@ impl Latest {
 
     fn take(&mut self) -> Option<Snapshot> {
         let mut model = self.model.take()?;
+        self.files_pending = false;
         model.sessions_dirty = self.dirty.drain().collect();
         model.sessions_reset = std::mem::take(&mut self.reset);
         Some(model)
@@ -224,6 +233,7 @@ mod latest_tests {
 
 /// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
 pub(crate) struct Connection {
+    worker_thread: Option<thread::Thread>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,
     actions: Arc<Mutex<Option<Action>>>,
@@ -236,6 +246,7 @@ pub(crate) struct Connection {
     /// Projection input for retained readings; the worker reprojects on change.
     locale: Arc<Mutex<SupportedLocale>>,
     panes: SyncSender<PaneIntent>,
+    registry_refreshes: workspace::registry::Refreshes,
     file_creates: files::create::Owner,
     /// Project roots the user chose to register; never a selection.
     projects: SyncSender<std::path::PathBuf>,

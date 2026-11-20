@@ -592,6 +592,20 @@ impl RemoteClient {
         )
     }
 
+    #[cfg(feature = "nsh")]
+    pub(crate) fn subscribe_files(self: &Arc<Self>, workspace: WireWorkspaceKey, entry_deltas: bool) -> Result<RemoteSubscription, RemoteError> {
+        use octarium_wire::files::{OPERATION_FILES_TREE, WireFilesTreeAction, WireFilesTreeRequest};
+        let id = self.next_subscription.fetch_add(1, Ordering::Relaxed) + 1;
+        let queue = Arc::new(SubscriptionQueue::new(id));
+        self.control_lane.subscriptions.lock_or_recover().insert(id, queue.clone());
+        let stream = RemoteSubscription { client: self.clone(), id, queue, stopped: AtomicBool::new(false) };
+        let ack: u64 = self.call(OPERATION_FILES_TREE, serde_json::to_value(WireFilesTreeRequest {
+            schema: WIRE_SCHEMA_VERSION, subscription: id, action: WireFilesTreeAction::Open { workspace, entry_deltas },
+        })?)?;
+        if ack != id { return Err(RemoteError::Closed("unexpected Files subscription acknowledgement".into())); }
+        Ok(stream)
+    }
+
     fn subscribe_mode(
         self: &Arc<Self>,
         workspace: &WireWorkspaceKey,

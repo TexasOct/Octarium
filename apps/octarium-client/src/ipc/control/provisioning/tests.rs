@@ -22,7 +22,7 @@ use octarium_domain::{
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
-    workspace_provisioning::{
+    workspace::provisioning::{
         OPERATION_WORKSPACE_PROVISIONING, WireWorkspaceProvisioningReply,
         WireWorkspaceReservationRecord,
     },
@@ -131,9 +131,9 @@ fn prepared_reserve_is_not_sent_until_execute_and_has_no_client_namespace() {
             return None;
         }
         let arguments = request.arguments.clone();
-        let request: octarium_wire::workspace_provisioning::WireWorkspaceProvisioningRequest =
+        let request: octarium_wire::workspace::provisioning::WireWorkspaceProvisioningRequest =
             serde_json::from_value(arguments.clone()).unwrap();
-        let octarium_wire::workspace_provisioning::WorkspaceProvisioningCommand::Reserve {
+        let octarium_wire::workspace::provisioning::WorkspaceProvisioningCommand::Reserve {
             request: api_request,
             ..
         } = request
@@ -230,9 +230,9 @@ fn inspect_uses_the_original_operation_at_a_new_epoch_and_never_reserves() {
             return None;
         }
         captured.lock().unwrap().push(request.arguments.clone());
-        let request: octarium_wire::workspace_provisioning::WireWorkspaceProvisioningRequest =
+        let request: octarium_wire::workspace::provisioning::WireWorkspaceProvisioningRequest =
             serde_json::from_value(request.arguments.clone()).unwrap();
-        let octarium_wire::workspace_provisioning::WorkspaceProvisioningCommand::Inspect {
+        let octarium_wire::workspace::provisioning::WorkspaceProvisioningCommand::Inspect {
             operation,
             ..
         } = request
@@ -278,10 +278,10 @@ fn missing_inspect_receipt_and_execute_without_receipt_are_not_success() {
         if request.name.as_str() != OPERATION_WORKSPACE_PROVISIONING {
             return None;
         }
-        let request: octarium_wire::workspace_provisioning::WireWorkspaceProvisioningRequest =
+        let request: octarium_wire::workspace::provisioning::WireWorkspaceProvisioningRequest =
             serde_json::from_value(request.arguments.clone()).unwrap();
         let operation = match request.action {
-            octarium_wire::workspace_provisioning::WireWorkspaceProvisioningAction::Inspect {
+            octarium_wire::workspace::provisioning::WireWorkspaceProvisioningAction::Inspect {
                 operation,
                 ..
             } => operation,
@@ -361,7 +361,7 @@ fn matching_invalid_agent_receipt_stays_unknown_without_an_execution_attempt() {
     let mut response = reply(&request);
     let record = response.record.as_mut().unwrap();
     record.original.intent.target.agent =
-        octarium_wire::workspace_provisioning::WireWorkspaceDraftAgent::Session {
+        octarium_wire::workspace::provisioning::WireWorkspaceDraftAgent::Session {
             agent: "agent/name".into(),
         };
     record.effective_agent = "agent/name".into();

@@ -76,16 +76,15 @@ impl LocalBackend {
 fn validate_record(record: &WorkspaceReservationRecord) -> Result<(), BackendError> {
     record.validate()?;
     if record.effective_agent != "pi"
-        || !record.original.intent.payload.attachments.is_empty()
-        || record.original.intent.payload.text.trim().is_empty()
         || record.effective_settings.model.is_none()
         || record.effective_settings.thinking.is_none()
     {
         return Err(BackendError::new(
             ErrorCode::Unsupported,
-            "reserved startup requires explicit Pi text settings",
+            "reserved startup requires explicit Pi settings",
         ));
     }
+    record.original.intent.payload.first_prompt_images()?;
     Ok(())
 }
 

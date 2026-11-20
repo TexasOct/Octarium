@@ -211,8 +211,20 @@ impl WorkspaceRegistryAdapter {
                 revision: state.state.revision,
             }),
             projects: state.state.projects.values().cloned().collect(),
-            workspaces: state.state.workspaces.values().cloned().collect(),
-            workspace_naming: state.state.workspace_naming.clone(),
+            workspaces: state
+                .state
+                .workspaces
+                .values()
+                .filter(|row| !state.state.archived_workspaces.contains(&row.id))
+                .cloned()
+                .collect(),
+            workspace_naming: state
+                .state
+                .workspace_naming
+                .iter()
+                .filter(|(id, _)| !state.state.archived_workspaces.contains(*id))
+                .map(|(id, naming)| (id.clone(), naming.clone()))
+                .collect(),
         }
     }
 
@@ -245,8 +257,20 @@ impl WorkspaceRegistryAdapter {
                     revision: state.state.revision,
                 }),
                 projects: state.state.projects.values().cloned().collect(),
-                workspaces: state.state.workspaces.values().cloned().collect(),
-                workspace_naming: state.state.workspace_naming.clone(),
+                workspaces: state
+                    .state
+                    .workspaces
+                    .values()
+                    .filter(|row| !state.state.archived_workspaces.contains(&row.id))
+                    .cloned()
+                    .collect(),
+                workspace_naming: state
+                    .state
+                    .workspace_naming
+                    .iter()
+                    .filter(|(id, _)| !state.state.archived_workspaces.contains(*id))
+                    .map(|(id, naming)| (id.clone(), naming.clone()))
+                    .collect(),
             },
         )))
     }
@@ -265,6 +289,9 @@ impl WorkspaceRegistryAdapter {
                 ));
             }
         };
+        if state.state.archived_workspaces.contains(id) {
+            return Ok(RegistryAccess::Ready(None));
+        }
         Ok(RegistryAccess::Ready(
             state.state.workspaces.get(id).and_then(|definition| {
                 state
@@ -289,6 +316,9 @@ impl WorkspaceRegistryAdapter {
                 BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
             }
         })?;
+        if state.state.archived_workspaces.contains(id) {
+            return Ok(None);
+        }
         Ok(state.state.workspaces.get(id).and_then(|definition| {
             state
                 .state
@@ -301,9 +331,48 @@ impl WorkspaceRegistryAdapter {
     /// Resolve a registered workspace definition and its owning project.
     pub fn registered(&self, id: &WorkspaceId) -> Option<(WorkspaceDefinition, ProjectMetadata)> {
         let state = self.state.lock_or_recover();
+        if state.state.archived_workspaces.contains(id) {
+            return None;
+        }
         let definition = state.state.workspaces.get(id)?.clone();
         let project = state.state.projects.get(&definition.project_id)?.clone();
         Some((definition, project))
+    }
+
+    pub fn archived_workspaces(&self) -> (String, u64, Vec<WorkspaceDefinition>) {
+        let state = self.state.lock_or_recover();
+        let rows = state
+            .state
+            .archived_workspaces
+            .iter()
+            .filter_map(|id| state.state.workspaces.get(id).cloned())
+            .collect();
+        (state.generation.clone(), state.state.revision, rows)
+    }
+
+    pub fn set_workspace_archived(
+        &self,
+        id: &WorkspaceId,
+        generation: &str,
+        revision: u64,
+        archived: bool,
+    ) -> Result<(), BackendError> {
+        self.mutate(|state| {
+            state.mutate(|candidate| {
+                if candidate.generation != generation || candidate.revision != revision {
+                    return Err(BackendStateError::StaleRegistryRevision);
+                }
+                if !candidate.workspaces.contains_key(id) {
+                    return Err(BackendStateError::MissingWorkspace);
+                }
+                if archived {
+                    candidate.archived_workspaces.insert(id.clone());
+                } else {
+                    candidate.archived_workspaces.remove(id);
+                }
+                Ok(())
+            })
+        })
     }
 
     /// Apply a registry change to the candidate document, validate it, persist

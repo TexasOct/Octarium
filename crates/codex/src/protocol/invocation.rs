@@ -49,6 +49,11 @@ impl Projection {
         // output buffer and native history admission for the eventual exit.
         // Neither output prose nor turn completion determines an exit status.
         Ok(vec![
+            SessionEvent::ToolProcessExitPending {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                pending: true,
+            },
             SessionEvent::ToolPresentationUpdated {
                 tool_call_id: tool_call_id.clone(),
                 tool_name: tool_name.clone(),

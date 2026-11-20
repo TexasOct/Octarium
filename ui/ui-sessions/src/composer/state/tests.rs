@@ -96,13 +96,7 @@ fn mounted_fixture_propagates_assertion_failures_to_the_test_harness() {
     );
 }
 fn make_composer() -> Composer<Model> {
-    Composer::new(
-        signal(Model::default()),
-        signal(None),
-        signal(false),
-        None,
-        Rc::new(|| {}),
-    )
+    Composer::new(signal(Model::default()), signal(None), None, Rc::new(|| {}))
 }
 fn key() -> SessionKey {
     SessionKey {

@@ -66,6 +66,8 @@ pub enum Query {
         file: FileKey,
         generation: u64,
     },
+    /// Daemon-local preflight while admission is fenced.
+    CheckWorkspaceArchive,
     ValidateWorkspaceRelease {
         token: PreparationToken,
     },
@@ -78,6 +80,7 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum QueryResult {
+    WorkspaceArchiveReady,
     TerminalAgents(crate::terminal_agents::TerminalAgentStates),
     Registry(RegistrySnapshot),
     Agents(Vec<AgentOption>),

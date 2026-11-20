@@ -176,6 +176,7 @@ impl Harness {
         worker.pane_intents = inbox;
         let (sessions, _) = mailbox::channel();
         let connection = Connection {
+            worker_thread: None,
             terminal: worker.terminal.clone(),
             terminals: worker.terminals.clone(),
             actions: worker.actions.clone(),
@@ -186,6 +187,7 @@ impl Harness {
             sessions: Rc::new(sessions),
             locale: worker.locale.clone(),
             panes,
+            registry_refreshes: Default::default(),
             file_creates: worker.file_creates.clone(),
             projects: mpsc::sync_channel(1).0,
             creations: mpsc::sync_channel(1).0,
@@ -234,6 +236,174 @@ fn receipt(capture: &Capture) -> CommandResult {
         revision: 29,
     }
 }
+#[test]
+fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
+    for (projected_revision, projected_name, expected_reads) in [
+        (3, "Old project", 1),
+        (4, "Old project", 1),
+        (4, "New project", 0),
+        (5, "Renamed again", 0),
+    ] {
+        use std::sync::atomic::AtomicUsize;
+
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counter = reads.clone();
+        let peer = peer(move |request| {
+            if request.name.as_str() == octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+            None
+        });
+        let mut harness = Harness::new(peer.control.clone());
+        let (_, scope) = model();
+        let project =
+            ProjectId::from_persisted_path(std::path::Path::new("/rename-fixture")).unwrap();
+        let version = octarium_api::snapshots::RegistryVersion {
+            generation: "registry-1".into(),
+            revision: 3,
+        };
+        let capture = ProjectCapture {
+            request: scope.request,
+            service: scope.service.clone(),
+            project: project.clone(),
+            title: "Old project".into(),
+            version: version.clone(),
+        };
+        harness.worker.model.projects.push(snapshot::ProjectRow {
+            id: project.clone(),
+            title: projected_name.into(),
+            version: Some(octarium_api::snapshots::RegistryVersion {
+                revision: projected_revision,
+                ..version.clone()
+            }),
+        });
+        let ticket = Ticket::pending();
+        complete(
+            &ticket,
+            RegistryCommandOutcome::Completed(Box::new(CommandResult::ProjectRenamed {
+                backend: scope.service.backend.clone(),
+                project,
+                generation: version.generation,
+                revision: 4,
+                name: "New project".into(),
+            })),
+        );
+        harness.worker.renames.insert(
+            scope.service.backend,
+            Job {
+                capture: RegistryCapture::Project(capture),
+                name: "New project".into(),
+                ticket: ticket.clone(),
+            },
+        );
+        harness.pump();
+        assert_eq!(ticket.phase(), Phase::Completed);
+        assert_eq!(
+            reads.load(Ordering::Relaxed),
+            expected_reads,
+            "revision {projected_revision}, {projected_name}"
+        );
+    }
+}
+
+#[test]
+fn duplicate_draft_registry_refreshes_share_one_read_and_can_retry_after_busy() {
+    use std::sync::atomic::AtomicUsize;
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = reads.clone();
+    let peer = peer(move |request| {
+        if request.name.as_str() == octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT
+            && counter.fetch_add(1, Ordering::Relaxed) == 0
+        {
+            return Some(Outcome::Failed {
+                error: octarium_protocol::ErrorBody::new("busy", "workspace registry contended"),
+            });
+        }
+        None
+    });
+    let mut harness = Harness::new(peer.control.clone());
+    let connection = harness.detach();
+    let (_, scope) = model();
+    let operation = octarium_api::workspace::drafts::WorkspaceProvisioningId::generate().unwrap();
+    for _ in 0..8 {
+        connection.refresh_draft_registry(scope.request, scope.service.clone(), operation.clone());
+    }
+    harness.pump();
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    assert_eq!(harness.worker.model.workspaces[0].title, "Old name");
+    connection.refresh_draft_registry(scope.request, scope.service, operation);
+    harness.pump();
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn separate_provisioning_operations_do_not_share_an_older_refresh() {
+    use std::sync::atomic::AtomicUsize;
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = reads.clone();
+    let peer = peer(move |request| {
+        if request.name.as_str() == octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+        None
+    });
+    let mut harness = Harness::new(peer.control.clone());
+    let connection = harness.detach();
+    let (_, scope) = model();
+    for _ in 0..2 {
+        let operation =
+            octarium_api::workspace::drafts::WorkspaceProvisioningId::generate().unwrap();
+        connection.refresh_draft_registry(scope.request, scope.service.clone(), operation);
+    }
+    harness.pump();
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn registry_refresh_does_not_publish_after_navigation_or_over_a_newer_revision() {
+    for navigate in [false, true] {
+        let navigation = Arc::new(AtomicU64::new(1));
+        let requests = navigation.clone();
+        let (_, scope) = model();
+        let mut incoming = registry(&scope.workspace).to_api().unwrap();
+        incoming.version = Some(octarium_api::snapshots::RegistryVersion {
+            generation: "registry-1".into(),
+            revision: if navigate { 6 } else { 4 },
+        });
+        let peer = peer(move |request| {
+            if request.name.as_str() != octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT {
+                return None;
+            }
+            if navigate {
+                requests.store(2, Ordering::Release);
+            }
+            Some(completed(WireRegistrySnapshot::from(&incoming)))
+        });
+        let mut harness = Harness::new(peer.control.clone());
+        harness.worker.request = navigation;
+        harness.worker.model.registry_version = Some(octarium_api::snapshots::RegistryVersion {
+            generation: "registry-1".into(),
+            revision: 5,
+        });
+        harness
+            .worker
+            .refresh_registry(scope.request, &scope.service);
+        assert_eq!(harness.worker.model.workspaces[0].title, "Old name");
+        assert_eq!(
+            harness
+                .worker
+                .model
+                .registry_version
+                .as_ref()
+                .unwrap()
+                .revision,
+            5
+        );
+    }
+}
+
 fn pending() -> (Worker, Ticket, Capture) {
     let (model, capture) = model();
     let mut worker = session::closing::tests::worker();

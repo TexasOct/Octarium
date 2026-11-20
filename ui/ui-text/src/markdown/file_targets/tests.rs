@@ -85,6 +85,10 @@ fn token_recognition_leaves_surrounding_punctuation_and_links_alone() {
     for (source, path) in [
         ("(../other/src/main.rs:12:3),", "../other/src/main.rs:12:3"),
         ("/tmp/路.txt。", "/tmp/路.txt"),
+        ("（目录/文件.rs:12），", "目录/文件.rs:12"),
+        ("src/Makefile#L3", "src/Makefile#L3"),
+        ("./Makefile", "./Makefile"),
+        ("src/.gitignore", "src/.gitignore"),
         ("/123", "/123"),
         ("[file:///tmp/my%20file.rs]", "file:///tmp/my%20file.rs"),
     ] {
@@ -94,6 +98,14 @@ fn token_recognition_leaves_surrounding_punctuation_and_links_alone() {
         "https://example.com/file",
         "//example.com/file",
         "1/2",
+        "1/2.3",
+        "1/2:3",
+        "and/or",
+        "文件/文件夹的操作需要注意，文件在同级。",
+        "新建文件/文件夹的时候参考图3。",
+        "请看src/main.rs，之后继续。",
+        "src/文件，说明.md",
+        "./文件/文件夹，另外继续。",
         "./src/",
         "a:0",
     ] {

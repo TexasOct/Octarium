@@ -29,6 +29,7 @@ impl Worker {
                 PaneIntent::PrepareFileRoot(queued) => queued.dispatch(self),
                 PaneIntent::RecoverFileCreate(queued) => queued.dispatch(self),
                 PaneIntent::RenameRegistry(queued) => queued.dispatch(self),
+                PaneIntent::WorkspaceArchive(action) => self.workspace_archive(action),
                 PaneIntent::RenameSession(queued) => queued.dispatch(self),
                 PaneIntent::CloseSession(queued) => queued.dispatch(self),
                 PaneIntent::Registry(queued) => queued.dispatch(self),

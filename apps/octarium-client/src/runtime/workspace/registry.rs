@@ -1,5 +1,5 @@
 //! Registry reads and request-fenced project settings discovery.
-use octarium_api::snapshots::ProjectAgentSettings;
+use octarium_api::{snapshots::ProjectAgentSettings, workspace::drafts::WorkspaceProvisioningId};
 use octarium_sync::PoisonExt;
 
 use crate::runtime::*;
@@ -17,6 +17,42 @@ pub(crate) struct DraftSettingsReceipt {
 }
 
 pub(crate) type DraftSettingsResult = Arc<Mutex<Option<DraftSettingsReceipt>>>;
+pub(crate) type CreateWorkspaceResult = Arc<Mutex<Option<Result<WorkspaceKey, String>>>>;
+
+#[derive(Default)]
+pub(in crate::runtime) struct Refreshes(Arc<Mutex<HashSet<RefreshKey>>>);
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct RefreshKey {
+    request: u64,
+    service: ServiceId,
+    // A different settled mutation may require a newer view, even on the
+    // same connection. Do not merge it into an older read already in flight.
+    operation: WorkspaceProvisioningId,
+}
+
+pub(in crate::runtime) struct Refresh {
+    active: Arc<Mutex<HashSet<RefreshKey>>>,
+    key: RefreshKey,
+}
+
+impl Refreshes {
+    fn admit(&self, key: RefreshKey) -> Option<Refresh> {
+        self.0
+            .lock_or_recover()
+            .insert(key.clone())
+            .then(|| Refresh {
+                active: self.0.clone(),
+                key,
+            })
+    }
+}
+
+impl Drop for Refresh {
+    fn drop(&mut self) {
+        self.active.lock_or_recover().remove(&self.key);
+    }
+}
 
 pub(in crate::runtime) enum Queued {
     DraftSettings {
@@ -27,9 +63,12 @@ pub(in crate::runtime) enum Queued {
         agent: Option<String>,
         result: DraftSettingsResult,
     },
-    Refresh {
+    Refresh(Refresh),
+    CreateWorkspace {
         request: u64,
         service: ServiceId,
+        project: octarium_domain::workspace::ProjectId,
+        result: CreateWorkspaceResult,
     },
 }
 
@@ -44,11 +83,29 @@ impl Queued {
                 agent,
                 result,
             } => worker.read_draft_settings(backend, service, request, project, agent, result),
-            Self::Refresh { request, service } => worker.refresh_registry(request, &service),
+            Self::CreateWorkspace {
+                request,
+                service,
+                project,
+                result,
+            } => {
+                *result.lock_or_recover() =
+                    Some(worker.create_workspace(request, &service, project));
+            }
+            Self::Refresh(refresh) => {
+                worker.refresh_registry(refresh.key.request, &refresh.key.service);
+                // Keep admission through the read and publication. Dropping
+                // also releases it on shutdown, rejection or a full mailbox.
+            }
         }
     }
 
     pub(in crate::runtime) fn refuse(self) {
+        if let Self::CreateWorkspace { result, .. } = &self {
+            *result.lock_or_recover() = Some(Err(
+                "The connection closed before the workspace was created".into(),
+            ));
+        }
         if let Self::DraftSettings {
             backend,
             service,
@@ -71,6 +128,24 @@ impl Queued {
 }
 
 impl Connection {
+    pub(crate) fn create_workspace(
+        &self,
+        request: u64,
+        service: ServiceId,
+        project: octarium_domain::workspace::ProjectId,
+    ) -> Result<CreateWorkspaceResult, String> {
+        let result = Arc::new(Mutex::new(None));
+        self.panes
+            .try_send(PaneIntent::Registry(Queued::CreateWorkspace {
+                request,
+                service,
+                project,
+                result: result.clone(),
+            }))
+            .map_err(|_| "Workspace creation mailbox busy or unavailable".to_string())?;
+        Ok(result)
+    }
+
     /// Session-free project/agent discovery; the worker fences the exact
     /// registry/service/project before reading backend settings.
     pub(crate) fn discover_draft_settings(
@@ -96,11 +171,23 @@ impl Connection {
     }
 
     /// Request a read-only registry refresh after a settled first send.
-    pub(crate) fn refresh_draft_registry(&self, request: u64, service: ServiceId) {
-        if !self.stop.load(Ordering::Acquire) && self.request.load(Ordering::Acquire) == request {
+    pub(crate) fn refresh_draft_registry(
+        &self,
+        request: u64,
+        service: ServiceId,
+        operation: WorkspaceProvisioningId,
+    ) {
+        if !self.stop.load(Ordering::Acquire)
+            && self.request.load(Ordering::Acquire) == request
+            && let Some(refresh) = self.registry_refreshes.admit(RefreshKey {
+                request,
+                service,
+                operation,
+            })
+        {
             let _ = self
                 .panes
-                .try_send(PaneIntent::Registry(Queued::Refresh { request, service }));
+                .try_send(PaneIntent::Registry(Queued::Refresh(refresh)));
         }
     }
 }
@@ -112,16 +199,64 @@ impl Worker {
     }
 
     pub(in crate::runtime) fn refresh_registry(&mut self, request: u64, service: &ServiceId) {
-        if self.current_registry(request, service)
+        if !self.stop.load(Ordering::Acquire)
+            && self.current_registry(request, service)
             && let Ok(control) = self.backend.control()
             && let Ok(registry) = control.registry_snapshot_at(service)
+            && !self.stop.load(Ordering::Acquire)
             && self.current_registry(request, service)
+            && !self.model.registry_version.as_ref().is_some_and(|current| {
+                registry.version.as_ref().is_some_and(|incoming| {
+                    current.generation == incoming.generation
+                        && current.revision > incoming.revision
+                })
+            })
         {
             self.model.registry(&service.backend, &registry);
             if self.model.status == Status::NoWorkspaces && !self.model.workspaces.is_empty() {
                 self.model.status = Status::SelectWorkspace;
             }
         }
+    }
+
+    fn create_workspace(
+        &mut self,
+        request: u64,
+        service: &ServiceId,
+        project: octarium_domain::workspace::ProjectId,
+    ) -> Result<WorkspaceKey, String> {
+        use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
+
+        if self.stop.load(Ordering::Acquire)
+            || !self.current_registry(request, service)
+            || !self.model.projects.iter().any(|row| row.id == project)
+        {
+            return Err("The project registry changed before workspace creation".into());
+        }
+        let used: HashSet<_> = self
+            .model
+            .workspaces
+            .iter()
+            .filter(|row| row.project_id == project)
+            .map(|row| row.title.to_lowercase())
+            .collect();
+        let name = (1..=used.len() + 1)
+            .map(|number| format!("Workspace {number}"))
+            .find(|name| !used.contains(&name.to_lowercase()))
+            .expect("one more candidate than occupied names");
+        let definition = WorkspaceDefinition {
+            id: WorkspaceId::new(),
+            project_id: project,
+            name,
+            session_ids: Vec::new(),
+        };
+        let key = self
+            .backend
+            .control()?
+            .register_workspace_at(service, &definition)
+            .map_err(|error| error.to_string())?;
+        self.refresh_registry(request, service);
+        Ok(key)
     }
 
     fn read_draft_settings(

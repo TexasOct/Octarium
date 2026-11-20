@@ -37,7 +37,9 @@ pub(crate) fn inspector(
         open: layout.inspector_open(),
         overlay: layout.inspector_overlay,
         width: layout.inspector_width,
-        blocked: state.composition_blocked(),
+        // Opening the menu doesn’t replace the editor. The page selection
+        // callback above still goes through the live navigation guard.
+        blocked: computed(|| false),
         segments: vec![
             option(
                 AuxiliaryPage::Files,

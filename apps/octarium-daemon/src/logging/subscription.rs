@@ -192,7 +192,7 @@ impl UpdateKind {
             WireSubscriptionEventBody::RegistryChanged { .. } => Self::Registry,
             WireSubscriptionEventBody::TerminalAgentsChanged { .. } => Self::TerminalAgents,
             WireSubscriptionEventBody::QueueRecoveriesChanged => Self::QueueRecoveries,
-            WireSubscriptionEventBody::WorkspaceReleased { .. } => Self::Other,
+            WireSubscriptionEventBody::WorkspaceReleased { .. } | WireSubscriptionEventBody::FileDirectoryChanged { .. } | WireSubscriptionEventBody::FileDirectoryPatched { .. } => Self::Other,
             WireSubscriptionEventBody::SessionChanged { .. } => Self::SessionChanged,
             WireSubscriptionEventBody::SessionUpdated { .. } => Self::SessionUpdated,
             WireSubscriptionEventBody::SessionReleased { .. } => Self::SessionReleased,

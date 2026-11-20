@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod image_picker;
+
 pub(crate) fn page(
     state: ViewState,
     copy: Copy,
@@ -29,6 +31,26 @@ pub(crate) fn page(
         body.get_untracked(),
         &tr(copy, MessageId::WorkspaceDraftEditorLabel),
     );
+
+    // A project-scoped sidebar action is a one-shot choice, not a pin on the picker.
+    {
+        let state = state.clone();
+        effect(move || {
+            let Some((request, service, project)) = state.draft_project.get() else {
+                return;
+            };
+            state.draft_project.set(None);
+            let row = model.with_untracked(|model| {
+                if !model.matches_registry(request, &service) {
+                    return None;
+                }
+                model.projects.iter().find(|row| row.id == project).cloned()
+            });
+            if let Some(row) = row {
+                choose_project(&state, selected_project, target, dirty, row);
+            }
+        });
+    }
 
     // Default to the current workspace's project, else the first one. A later
     // explicit choice always wins.
@@ -233,6 +255,37 @@ pub(crate) fn page(
     let composing = state.draft_composing;
     let image_label = tr(copy, MessageId::WorkspaceDraftImage);
     let event_image_label = image_label.clone();
+    let append_attachments = move |added: Vec<WorkspaceDraftAttachment>| {
+        if added.is_empty() {
+            return;
+        }
+        let mut next = next_occurrence.get_untracked();
+        entries.update(|entries| {
+            for attachment in added {
+                next = next.saturating_add(1);
+                entries.push(DraftAttachment {
+                    occurrence: next,
+                    attachment,
+                });
+            }
+        });
+        next_occurrence.set(next);
+        save_from_editor(body.get_untracked());
+    };
+    let picking_images = signal(false);
+    let sending = signal(false);
+    let (add_attachment, add_attachment_disabled) = image_picker::action(
+        image_picker::Input {
+            page,
+            composing,
+            picking_images,
+            sending,
+            body,
+            entries,
+        },
+        copy,
+        append_attachments,
+    );
     let source = editor.source(
         save_from_editor,
         move |marked| composing.set(marked),
@@ -270,22 +323,7 @@ pub(crate) fn page(
             {
                 added.push(attachment);
             }
-            if added.is_empty() {
-                return;
-            }
-            let mut next = next_occurrence.get_untracked();
-            entries.update(|entries| {
-                for attachment in added {
-                    next = next.saturating_add(1);
-                    entries.push(DraftAttachment {
-                        occurrence: next,
-                        attachment,
-                    });
-                }
-            });
-            next_occurrence.set(next);
-            touched.set(true);
-            save_from_editor(body.get_untracked());
+            append_attachments(added);
         },
     );
 
@@ -307,6 +345,8 @@ pub(crate) fn page(
             save: save_error,
             discovery,
             confirmed_settings,
+            picking_images,
+            sending,
         },
     );
 
@@ -432,6 +472,8 @@ pub(crate) fn page(
                             copy,
                             attachments: entries.read_only(),
                             image_label,
+                            add_attachment,
+                            add_attachment_disabled,
                             remove_attachment: Rc::new(move |occurrence| {
                                 entries.update(|entries| entries.retain(|entry| entry.occurrence != occurrence));
                                 touched.set(true);

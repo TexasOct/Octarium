@@ -353,8 +353,6 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
         .flex_1()
         .min_h(px(0.0))
         .min_w(px(0.0))
-        .modern_card()
-        .style_when(compact, |s| s.border(px(0.0)).rounded(px(0.0)))
         .child(
             view()
                 .flex_col()

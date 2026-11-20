@@ -3,6 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
+    SessionKey,
     commands::{QueueItemAction, QueueItemReceipt, QueueRecoveryKey},
     identity::QueueItemId,
     snapshots::SessionSnapshot,
@@ -257,11 +258,8 @@ impl Items {
         &mut self,
         composers: &mut Composers,
         snapshots: &HashMap<octarium_api::SessionKey, Arc<SessionSnapshot>>,
-        pinned: bool,
+        pinned: &dyn Fn(&SessionKey) -> bool,
     ) -> bool {
-        if pinned {
-            return false;
-        }
         let mut changed = false;
         for o in &mut self.originals {
             if o.restored {
@@ -274,6 +272,9 @@ impl Items {
                 operation: r.operation.clone(),
                 lease: r.lease.clone(),
             };
+            if pinned(&key.lease.session) {
+                continue;
+            }
             let Some(snapshot) = snapshots.get(&key.lease.session) else {
                 continue;
             };

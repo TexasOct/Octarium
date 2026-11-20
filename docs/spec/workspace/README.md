@@ -11,6 +11,10 @@
 | [Workspace dock snapshot](workspace-dock-snapshot-contract.md) | 中立布局数据、UI adapter、wire compatibility、observer snapshots、Terminal/Subagents 恢复 | 当前 |
 | [Activated client preferences](client-preference-persistence-contract.md) | split generation、偏好/Dock writer、恢复、注册/移除和最终 close deadline | 当前 |
 
+## 工作区归档
+
+在侧栏右键归档单个工作区；在侧栏底部的「Daemon 归档」中恢复当前连接的 daemon 上的工作区。归档保留原工作区 ID、项目和会话历史。Daemon 在归档成功前确认会话释放和资源退出，之后拒绝重新打开该工作区。正在执行任务、有运行中的终端或还有其他连接在观察时，不强制归档。恢复只让工作区重新可选，不主动启动会话。
+
 ## 当前代码入口
 
 - 前台选择与 retained navigation：[Client](../../../apps/octarium-client/README.md)；

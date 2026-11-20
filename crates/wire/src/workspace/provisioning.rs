@@ -23,8 +23,9 @@ const VALIDATION_CLIENT: &str = "wire-validation";
 
 mod execution;
 pub use execution::{
-    FEATURE_WORKSPACE_EXECUTION, OPERATION_WORKSPACE_EXECUTION, WireWorkspaceExecutionAction,
-    WireWorkspaceExecutionReply, WireWorkspaceExecutionRequest, WireWorkspaceExecutionState,
+    FEATURE_WORKSPACE_EXECUTION, FEATURE_WORKSPACE_IMAGE_EXECUTION, OPERATION_WORKSPACE_EXECUTION,
+    OPERATION_WORKSPACE_IMAGE_EXECUTION, WireWorkspaceExecutionAction, WireWorkspaceExecutionReply,
+    WireWorkspaceExecutionRequest, WireWorkspaceExecutionState,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

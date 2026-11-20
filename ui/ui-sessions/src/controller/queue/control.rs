@@ -3,6 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
+    SessionKey,
     commands::{QueueControlKind, QueueControlReceipt, QueueRecoveryKey},
     identity::RuntimeLease,
     snapshots::SessionSnapshot,
@@ -258,11 +259,8 @@ impl Stops {
         &mut self,
         composers: &mut Composers,
         snapshots: &HashMap<octarium_api::SessionKey, Arc<SessionSnapshot>>,
-        pinned: bool,
+        pinned: &dyn Fn(&SessionKey) -> bool,
     ) -> bool {
-        if pinned {
-            return false;
-        }
         let mut changed = false;
         for original in &mut self.originals {
             if original.restored {
@@ -282,6 +280,9 @@ impl Stops {
                 operation: receipt.operation.clone(),
                 lease: receipt.lease.clone(),
             };
+            if pinned(&key.lease.session) {
+                continue;
+            }
             let Some(snapshot) = snapshots.get(&key.lease.session) else {
                 continue;
             };
@@ -579,7 +580,7 @@ mod tests {
             assert!(stops.tick());
             let before_save = stops.originals[0].feedback.clone();
             assert_eq!(before_save.is_some(), abort_fails);
-            stops.restore(&mut composers, &snapshots, false);
+            stops.restore(&mut composers, &snapshots, &|_| false);
             assert!(!stops.originals[0].restored);
             assert_eq!(stops.originals[0].feedback, before_save);
 
@@ -587,7 +588,7 @@ mod tests {
             while !stops.originals[0].restored {
                 assert!(Instant::now() < deadline, "Stop draft save did not settle");
                 composers.tick();
-                stops.restore(&mut composers, &snapshots, false);
+                stops.restore(&mut composers, &snapshots, &|_| false);
                 std::thread::sleep(Duration::from_millis(2));
             }
             let expected = if has_payload && !abort_fails {
@@ -599,7 +600,7 @@ mod tests {
                 before_save
             };
             assert_eq!(stops.originals[0].feedback, expected);
-            assert!(!stops.restore(&mut composers, &snapshots, false));
+            assert!(!stops.restore(&mut composers, &snapshots, &|_| false));
             assert_eq!(stops.originals[0].feedback, expected);
             assert_eq!(
                 store.load(&lease.session).unwrap().drafts().prompt,
@@ -704,7 +705,7 @@ mod tests {
                 );
                 snapshots.insert(key, snapshot);
             }
-            assert!(!stops.restore(&mut composers, &snapshots, false));
+            assert!(!stops.restore(&mut composers, &snapshots, &|_| false));
             composers.tick();
             for snapshot in snapshots.values() {
                 assert_eq!(

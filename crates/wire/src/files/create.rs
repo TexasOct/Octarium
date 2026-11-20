@@ -11,6 +11,7 @@ use crate::{
 
 pub const OPERATION_FILE_CREATE: &str = "files.create.v1";
 pub const FEATURE_FILE_CREATE: &str = "files.create_file.v1";
+pub const FEATURE_DIRECTORY_CREATE: &str = "files.create_directory.v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

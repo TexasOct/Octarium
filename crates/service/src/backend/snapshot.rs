@@ -319,6 +319,7 @@ pub(in crate::backend) fn model_option(
     model: &octarium_agent_protocol::AvailableModel,
 ) -> octarium_api::snapshots::ModelOption {
     octarium_api::snapshots::ModelOption {
+        supports_image_input: model.supports_image_input(),
         identity: model_choice_from_available(model),
         name: model.name.clone(),
         reasoning: model.reasoning,

@@ -1,5 +1,22 @@
 //! Window workspace selection and reconnect admission.
-use octarium_api::ServiceId;
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_domain::workspace::ProjectId;
+use octarium_sync::PoisonExt;
+
+#[derive(Clone)]
+pub(super) enum Creation {
+    Registering {
+        request: u64,
+        service: ServiceId,
+        project: ProjectId,
+        receipt: crate::runtime::CreateWorkspaceResult,
+    },
+    Opening {
+        request: u64,
+        key: WorkspaceKey,
+        dock: DockSelectionStamp,
+    },
+}
 
 use super::*;
 
@@ -98,13 +115,159 @@ impl ViewState {
             }
         });
     }
-    /// Explicit navigation from the always-available Draft action.
-    pub(crate) fn open_draft(&self) -> bool {
+    pub(crate) fn workspace_creation_blocked(&self) -> Memo<bool> {
+        let state = self.clone();
+        computed(move || {
+            state.connection.is_none()
+                || state.workspace_creation.get().is_some()
+                || state.navigation_blocked()
+                || state.model.with(|model| {
+                    !model.connected
+                        || model.registry_request != Some(model.request)
+                        || model.registry_service.is_none()
+                        || model.projects.is_empty()
+                })
+        })
+    }
+
+    /// The global entry uses the active workspace's project when available.
+    pub(crate) fn create_workspace(&self, project: Option<ProjectId>) -> bool {
+        if self.workspace_creation_blocked().get_untracked() {
+            return false;
+        }
+        let Some(connection) = &self.connection else {
+            return false;
+        };
+        let Some((request, service, project)) = self.model.with_untracked(|model| {
+            let project = project
+                .or_else(|| {
+                    model
+                        .workspaces
+                        .iter()
+                        .find(|row| Some(&row.key) == model.selected.as_ref())
+                        .map(|row| row.project_id.clone())
+                })
+                .or_else(|| model.projects.first().map(|row| row.id.clone()))?;
+            model.projects.iter().any(|row| row.id == project).then(|| {
+                (
+                    model.request,
+                    model.registry_service.clone().unwrap(),
+                    project,
+                )
+            })
+        }) else {
+            return false;
+        };
+
+        match connection.create_workspace(request, service.clone(), project.clone()) {
+            Ok(receipt) => {
+                self.workspace_creation.set(Some(Creation::Registering {
+                    request,
+                    service,
+                    project,
+                    receipt,
+                }));
+                true
+            }
+            Err(error) => {
+                self.model.update(|model| model.error = Some(error));
+                false
+            }
+        }
+    }
+
+    pub(super) fn poll_workspace_creation(&self) {
+        match self.workspace_creation.get_untracked() {
+            Some(Creation::Registering {
+                request,
+                service,
+                project,
+                receipt,
+            }) => {
+                if !self
+                    .model
+                    .with_untracked(|model| model.matches_registry(request, &service))
+                {
+                    // A newer workspace selection/reconnect wins. A registered row
+                    // remains in the daemon even if we no longer open it here.
+                    self.workspace_creation.set(None);
+                    return;
+                }
+                let Some(result) = receipt.lock_or_recover().take() else {
+                    return;
+                };
+                self.workspace_creation.set(None);
+                let result = result.and_then(|key| {
+                    if self.navigation_blocked() {
+                        return Ok(());
+                    }
+                    let connection = self.connection.as_ref().ok_or("Connection unavailable")?;
+                    if let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref() {
+                        checkpoint();
+                    }
+                    let mut selection = self.workspace_selection.get_untracked();
+                    let request =
+                        connection.select_provisioned(key.clone(), request, service, project)?;
+                    selection.record_admitted(request, key.clone());
+                    self.present_workspace_selection(selection);
+                    self.workspace_creation.set(Some(Creation::Opening {
+                        request,
+                        key,
+                        dock: self.active_selection_revision(),
+                    }));
+                    Ok(())
+                });
+                if let Err(error) = result {
+                    self.model.update(|model| model.error = Some(error));
+                }
+            }
+            Some(Creation::Opening { request, key, dock }) => {
+                let (current, observing, opening) = self.model.with_untracked(|model| {
+                    (
+                        model.request == request && model.selected.as_ref() == Some(&key),
+                        model.status == Status::Observing && model.service.is_some(),
+                        model.status == Status::OpeningWorkspace,
+                    )
+                });
+                if !current || (!opening && !observing) {
+                    self.workspace_creation.set(None);
+                } else if observing
+                    && let Some(unchanged) = self.provisioned_dock_ready(request, dock)
+                {
+                    self.workspace_creation.set(None);
+                    if unchanged && !self.navigation_blocked() {
+                        self.create_session();
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Open the standalone draft for retained shell fixtures.
+    #[cfg(test)]
+    pub(crate) fn open_draft(
+        &self,
+        project: Option<(
+            u64,
+            octarium_api::ServiceId,
+            octarium_domain::workspace::ProjectId,
+        )>,
+    ) -> bool {
         if self.navigation_blocked() {
             return false;
         }
         self.page.set(Page::LocalDraft);
+        self.draft_project.set(project);
         true
+    }
+
+    pub(crate) fn checkpoint_archive_layout(&self, key: &octarium_api::WorkspaceKey) {
+        if self.selected_workspace.get_untracked().as_ref() == Some(key)
+            && let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref()
+        {
+            checkpoint();
+        }
     }
 
     pub(crate) fn select_workspace(&self, key: octarium_api::WorkspaceKey) {
@@ -162,18 +325,22 @@ impl ViewState {
     fn present_workspace_selection(&self, selection: WorkspaceSelection) {
         let request = selection.request();
         let selected = selection.selected().cloned();
-        self.workspace_selection.set(selection);
-        self.page.set(Page::Workspace);
-        self.clear_leaf_selections();
-        // Drop the old binding facts. Admission is not observation.
-        self.model.update(|model| {
-            model.request = request;
-            model.selected = selected;
-            model.service = None;
-            model.registry_request = None;
-            model.sessions.clear();
-            model.error = None;
-            model.status = Status::OpeningWorkspace;
+        // Publish the target and clear outgoing selections together so pane
+        // projections never recompute against a half-switched workspace.
+        batch(|| {
+            self.workspace_selection.set(selection);
+            self.page.set(Page::Workspace);
+            self.clear_leaf_selections();
+            // Drop the old binding facts. Admission is not observation.
+            self.model.update(|model| {
+                model.request = request;
+                model.selected = selected;
+                model.service = None;
+                model.registry_request = None;
+                model.sessions.clear();
+                model.error = None;
+                model.status = Status::OpeningWorkspace;
+            });
         });
     }
 
@@ -209,5 +376,64 @@ impl ViewState {
             _ if current != captured => Some(false),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use nsh_core::element::reactive::Runtime;
+    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_domain::{SessionId, workspace::WorkspaceId};
+
+    use super::*;
+    use crate::nsh::window::pane::projection::{Pane, PaneItem};
+
+    #[test]
+    fn admitted_workspace_switch_publishes_only_target_pane_items() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let workspace = |name| WorkspaceKey {
+            backend: BackendId::parse("pane-test").unwrap(),
+            workspace: WorkspaceId::parse(name).unwrap(),
+        };
+        let (outgoing, incoming) = (workspace("outgoing"), workspace("incoming"));
+        let session = SessionKey {
+            workspace: outgoing.clone(),
+            session: SessionId::new("outgoing-session"),
+        };
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let (owner, state) = create_root(|| {
+            let state = ViewState::fixture_unavailable().for_leaf(0);
+            state.model.update(|model| model.selected = Some(outgoing));
+            state.selected.set(Some(session.clone()));
+            state.placements.update(|placements| {
+                let target = placements
+                    .destinations
+                    .entry((incoming.clone(), LeafId(0)))
+                    .or_default();
+                target.items = vec![PaneItem::Terminal(7)];
+            });
+            let items = Pane::new(&state).items();
+            let seen = Rc::clone(&seen);
+            effect(move || seen.borrow_mut().push(items.get()));
+            state
+        });
+        assert_eq!(*seen.borrow(), vec![vec![PaneItem::Session(session)]]);
+        seen.borrow_mut().clear();
+
+        let mut selection = state.workspace_selection.get_untracked();
+        selection.record_admitted(7, incoming.clone());
+        state.present_workspace_selection(selection);
+
+        assert_eq!(*seen.borrow(), vec![vec![PaneItem::Terminal(7)]]);
+        assert!(state.selected.get_untracked().is_none());
+        state.model.with_untracked(|model| {
+            assert_eq!(model.selected.as_ref(), Some(&incoming));
+            assert_eq!(model.request, 7);
+            assert_eq!(model.status, Status::OpeningWorkspace);
+        });
+        owner.dispose();
     }
 }

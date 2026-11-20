@@ -19,17 +19,15 @@
 //! `octarium_api::Query`/`Command` does not add it here; the daemon refuses it as
 //! unsupported until this crate and its conversions learn it.
 //!
-//! Every business domain is addressable by its own module
-//! (`catalog`, `conversation`, `subagents`, `lifecycle`, `session`, `files`,
-//! `git`, `pty`, `registry`, `workspace_provisioning`, `clock`, `error`, `ids`). Only the schema
-//! entry points live at the crate root; consumers name the owning module so a flat
-//! vocabulary cannot silently grow back.
+//! Consumers reach protocol types through their owning module. File creation
+//! lives in [`files::create`], subagent observation in [`conversation::subagents`],
+//! and workspace naming and provisioning in [`workspace`]. The crate root
+//! contains the envelope and schema entry points, not a flat DTO vocabulary.
 
 pub mod catalog;
 pub mod clock;
 pub mod conversation;
 pub mod error;
-pub mod file_create;
 pub mod files;
 pub mod git;
 pub mod ids;
@@ -38,9 +36,7 @@ mod numeric_map;
 pub mod pty;
 pub mod registry;
 pub mod session;
-pub mod subagents;
-pub mod workspace_naming;
-pub mod workspace_provisioning;
+pub mod workspace;
 
 use error::{WireBackendError, WireErrorCode};
 

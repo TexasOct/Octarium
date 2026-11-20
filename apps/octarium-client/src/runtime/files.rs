@@ -1,6 +1,7 @@
 //! Runtime adapter for the workspace file browser, editors and Git reader.
 //! File creation and original receipt recovery share this feature owner.
 pub(crate) mod create;
+pub(crate) mod wake;
 
 use super::*;
 
@@ -33,7 +34,11 @@ impl Connection {
         }
         self.panes
             .try_send(PaneIntent::Files(intent))
-            .map_err(|e| format!("Files command not admitted: {e}"))
+            .map_err(|e| format!("Files command not admitted: {e}"))?;
+        if let Some(worker) = &self.worker_thread {
+            worker.unpark();
+        }
+        Ok(())
     }
 }
 

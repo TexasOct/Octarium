@@ -18,7 +18,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         Instant::now()
     }
 
-    fn settled_semantic_work(&self, id: &SessionId) -> bool {
+    pub(in crate::backend) fn settled_semantic_work(&self, id: &SessionId) -> bool {
         self.state.sessions.get(id).is_none_or(|resource| {
             resource.has_retained_work() || !resource.settings.unsent_reads.is_empty()
         }) || self.state.interaction.native_commands.contains_key(id)

@@ -122,6 +122,14 @@ pub struct AvailableModel {
 }
 
 impl AvailableModel {
+    /// Whether the model registry explicitly declares image input.
+    pub fn supports_image_input(&self) -> bool {
+        self.metadata
+            .get("input")
+            .and_then(Value::as_array)
+            .is_some_and(|input| input.iter().any(|kind| kind.as_str() == Some("image")))
+    }
+
     pub fn identity(&self) -> ModelIdentity {
         ModelIdentity::new(self.provider.clone(), self.id.clone())
     }

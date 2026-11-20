@@ -984,18 +984,20 @@ impl ConversationState {
         }
     }
 
+    /// Stop tracking native exits without fabricating a completion receipt.
+    pub fn clear_pending_tool_process_exits(&mut self) {
+        for activity in self.activities.values_mut() {
+            if activity.awaiting_process_exit {
+                activity.awaiting_process_exit = false;
+            }
+        }
+    }
+
     fn accepts_tool_annotations(activity: &ActivityItem) -> bool {
         matches!(
             activity.state,
             ActivityState::Queued | ActivityState::Running
-        ) || (activity.kind == ActivityKind::Tool
-            && activity.state == ActivityState::Succeeded
-            && activity
-                .presentation
-                .as_ref()
-                .and_then(|presentation| presentation.terminal.as_ref())
-                .and_then(|terminal| terminal.process_id.as_ref())
-                .is_some())
+        ) || activity.awaiting_process_exit
     }
 
     fn apply_tool_result(
@@ -1216,6 +1218,18 @@ impl ConversationState {
                     )
                 {
                     activity.state = state;
+                }
+            }
+            SessionEvent::ToolProcessExitPending {
+                tool_call_id,
+                tool_name,
+                pending,
+            } => {
+                if let Some(activity) = self.activities.get_mut(&tool_call_id)
+                    && activity.kind == ActivityKind::Tool
+                    && activity.label == tool_name
+                {
+                    activity.awaiting_process_exit = pending;
                 }
             }
             SessionEvent::ToolPresentationUpdated {

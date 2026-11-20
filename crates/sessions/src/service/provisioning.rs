@@ -170,11 +170,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             || self
                 .session_profile(id)
                 .is_none_or(|profile| profile.identity().key.as_str() != "pi")
-            || !record.original.intent.payload.attachments.is_empty()
         {
             return Err(BackendError::new(
                 ErrorCode::Unsupported,
-                "reserved dispatch requires the exact Pi text destination",
+                "reserved dispatch requires the exact Pi destination",
             ));
         }
         let owned = &self.sessions[id];
@@ -206,16 +205,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 "original reserved dispatch is still retained",
             ));
         }
-        let text = record.original.intent.payload.text.trim().to_owned();
-        if text.is_empty() {
-            return Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "reserved prompt is empty",
-            ));
-        }
+        let payload = &record.original.intent.payload;
         let command = SessionIntent::Prompt {
-            text,
-            images: Vec::new(),
+            text: payload.text.trim().to_owned(),
+            images: payload.first_prompt_images()?,
             delivery: PromptDelivery::Now,
         };
         self.validate_intent(id, &command)

@@ -66,7 +66,7 @@ fn completion_refreshes_only_the_original_parent_once_and_never_a_later_scope() 
         ui.press("New file");
         ready(&mut ui, &mut h);
         change(&mut ui, "new.txt");
-        ui.press("Create");
+        submit(&mut ui);
         h.pump();
         waiting.recv_timeout(Duration::from_secs(3)).unwrap();
         run(&mut ui, move |state| {

@@ -4,6 +4,7 @@ name              = "octarium-api"
 version.workspace = true
 
 [dependencies]
+base64.workspace = true
 getrandom.workspace       = true
 octarium-domain.workspace = true
 octarium-sync.workspace   = true

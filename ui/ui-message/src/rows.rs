@@ -199,10 +199,18 @@ pub fn project(
     groups
         .rows
         .iter()
-        .filter(|row| user_visible(row))
-        .map(|row| {
+        .filter_map(|row| {
+            let group = groups.headers.get(&row.key);
+            // A header borrows its body from the last child. Classify the
+            // group by its children, not by that incidental body kind.
+            if !group.map_or_else(
+                || user_visible(row),
+                |g| g.children.iter().any(user_visible),
+            ) {
+                return None;
+            }
             let mut native = native_row(namespace, row, locale, started);
-            if let Some(group) = groups.headers.get(&row.key) {
+            if let Some(group) = group {
                 let native = Arc::get_mut(&mut native.0).expect("newly projected row");
                 native.title = group.label(locale);
                 native.status = group.operations_label(locale);
@@ -244,7 +252,7 @@ pub fn project(
                     .unwrap_or_default();
                 native.accessibility_label = format!("{} · {}", native.title, native.status);
             }
-            native
+            Some(native)
         })
         .collect()
 }

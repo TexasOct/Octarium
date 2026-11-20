@@ -528,7 +528,7 @@ fn queue_mailbox_projects_backend_cards_dispatches_all_actions_and_fences_stale_
         assert!(outcome.error.is_some());
         assert_eq!(f.inbox.watermarks().queue, 1);
         assert!(f.backend.try_next().is_none());
-        f.mailbox.composing(true);
+        let pin = f.mailbox.pin_composition(&key).unwrap();
         f.mailbox.change_queue_item(1, intent(2)).unwrap();
         assert!(
             f.inbox
@@ -547,7 +547,17 @@ fn queue_mailbox_projects_backend_cards_dispatches_all_actions_and_fences_stale_
                 .is_some()
         );
         assert!(f.backend.try_next().is_none());
-        f.mailbox.composing(false);
+        let replacement = f.mailbox.pin_composition(&key).unwrap();
+        let sibling = f.backend.session("other-composer");
+        let _sibling_pin = f.mailbox.pin_composition(&sibling).unwrap();
+        drop(pin);
+        assert!(
+            f.inbox.pinned(&key),
+            "retiring one host must not release the replacement"
+        );
+        drop(replacement);
+        assert!(!f.inbox.pinned(&key));
+        assert!(f.inbox.pinned(&sibling));
         f.mailbox.change_queue_item(1, intent(3)).unwrap();
         assert!(
             f.inbox
@@ -583,7 +593,7 @@ fn queue_mailbox_projects_backend_cards_dispatches_all_actions_and_fences_stale_
                 error: None,
             })))
             .unwrap();
-        f.handle.poll_queue(&f.snapshots, false, false);
+        f.handle.poll_queue(&f.snapshots, &|_| false, false);
         let snapshot = Arc::make_mut(f.snapshots.get_mut(&key).unwrap());
         snapshot.revision += 1;
         snapshot.queue.clear();

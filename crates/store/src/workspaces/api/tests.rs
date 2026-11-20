@@ -700,6 +700,61 @@ fn a_rejected_mutation_leaves_the_durable_registry_unchanged() {
 }
 
 #[test]
+fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "gen-one");
+    let octarium_api::CommandResult::ProjectRegistered(project) = adapter
+        .register_project(root, "Project".into(), None)
+        .unwrap()
+    else {
+        panic!("expected project")
+    };
+    let workspace = WorkspaceId::parse("ws-archive").unwrap();
+    adapter
+        .register_workspace(WorkspaceDefinition {
+            id: workspace.clone(),
+            project_id: project.id,
+            name: "Saved".into(),
+            session_ids: vec![],
+        })
+        .unwrap();
+    let session = SessionId::new("sess-archive");
+    adapter.assign_session(&workspace, session.clone()).unwrap();
+    let before = adapter.snapshot();
+    let version = before.version.unwrap();
+    let definition = before.workspaces[0].clone();
+    let naming = before.workspace_naming[&workspace].clone();
+    adapter
+        .set_workspace_archived(&workspace, &version.generation, version.revision, true)
+        .unwrap();
+    drop(adapter);
+
+    let adapter = WorkspaceRegistryAdapter::open_published(paths, "gen-one", backend_id()).unwrap();
+    let archive = adapter.archived_workspaces();
+    assert_eq!(archive.2, vec![definition.clone()]);
+    assert!(adapter.snapshot().workspaces.is_empty());
+    assert!(adapter.snapshot().workspace_naming.is_empty());
+    assert!(adapter.try_registered(&workspace).unwrap().is_none());
+    assert_eq!(
+        adapter
+            .set_workspace_archived(&workspace, &version.generation, version.revision, false)
+            .unwrap_err()
+            .code,
+        octarium_api::ErrorCode::StaleRevision
+    );
+    adapter
+        .set_workspace_archived(&workspace, &archive.0, archive.1, false)
+        .unwrap();
+    let restored = adapter.snapshot();
+    assert_eq!(restored.workspaces, vec![definition]);
+    assert_eq!(restored.workspaces[0].session_ids, vec![session]);
+    assert_eq!(restored.workspace_naming[&workspace], naming);
+    assert!(adapter.archived_workspaces().2.is_empty());
+}
+
+#[test]
 fn workspace_registration_and_session_assignment_are_scoped() {
     let dir = tempdir().unwrap();
     let project_root = dir.path().join("project");

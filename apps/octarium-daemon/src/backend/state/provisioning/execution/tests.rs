@@ -26,6 +26,7 @@ struct Trace {
     held: VecDeque<AgentEnvelope>,
     starts: usize,
     prompts: Vec<String>,
+    prompt_images: Vec<serde_json::Value>,
     hold_prompt: bool,
     receipts: u64,
 }
@@ -105,6 +106,7 @@ impl AgentRuntimeHost for Runtime {
         trace.receipts += 1;
         let request = format!("execution-{}", trace.receipts);
         if kind == "prompt" {
+            trace.prompt_images.push(value["images"].clone());
             trace
                 .prompts
                 .push(value["message"].as_str().unwrap().to_owned());
@@ -180,6 +182,68 @@ fn fixture() -> (tempfile::TempDir, DaemonState, Arc<Mutex<Trace>>) {
     state.set_provisioning_preflight(Arc::new(Allow));
     (dir, state, trace)
 }
+#[test]
+fn archive_reclaims_acquired_workspace_and_restore_opens_a_new_runtime() {
+    use octarium_wire::{
+        catalog::WireWorkspacePoll, ids::WireWorkspaceKey, registry::WireSetWorkspaceArchived,
+    };
+
+    let (_dir, state, _) = fixture();
+    let snapshot = state.registry_snapshot().unwrap();
+    let key = WorkspaceKey {
+        backend: state.service.backend.clone(),
+        workspace: snapshot.workspaces[0].to_api().unwrap().id,
+    };
+    let acquire = || {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut poll = state.acquire(1, &key);
+        loop {
+            match poll {
+                WireWorkspacePoll::Ready { service, .. } => return service,
+                WireWorkspacePoll::Pending { ticket } if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(2));
+                    poll = state.poll(1, ticket);
+                }
+                _ => panic!("workspace did not open: {poll:?}"),
+            }
+        }
+    };
+    let first = acquire();
+    let change = |version, archived| WireSetWorkspaceArchived {
+        schema: WIRE_SCHEMA_VERSION,
+        service: (&state.service).into(),
+        workspace: WireWorkspaceKey::from(&key),
+        version,
+        archived,
+    };
+    assert!(matches!(
+        state.acquire(2, &key),
+        WireWorkspacePoll::Ready { .. }
+    ));
+    let version = state.registry_snapshot().unwrap().version.unwrap();
+    assert_eq!(
+        state
+            .set_workspace_archived(1, change(version.clone(), true))
+            .unwrap_err()
+            .code,
+        WireErrorCode::Busy
+    );
+    state.release(2, &key).unwrap();
+    state
+        .set_workspace_archived(1, change(version, true))
+        .unwrap();
+    assert!(state.owner.lock_or_recover().workspace_tokens().is_empty());
+    assert!(matches!(
+        state.acquire(1, &key),
+        WireWorkspacePoll::Failed { .. }
+    ));
+    state
+        .set_workspace_archived(1, change(state.workspace_archives().version, false))
+        .unwrap();
+    assert_ne!(acquire(), first);
+    state.shutdown().unwrap();
+}
+
 fn dependencies(trace: Arc<Mutex<Trace>>) -> RuntimeDependencies {
     let runtime = trace;
     let reader = Arc::new(|_: &std::path::Path| {
@@ -194,6 +258,14 @@ fn dependencies(trace: Arc<Mutex<Trace>>) -> RuntimeDependencies {
     .with_profile(Arc::new(Profile))
 }
 fn reserve(state: &DaemonState) -> WorkspaceReservationRecord {
+    reserve_payload(state, "hello", Vec::new())
+}
+
+fn reserve_payload(
+    state: &DaemonState,
+    text: &str,
+    attachments: Vec<octarium_api::workspace::drafts::WorkspaceDraftAttachment>,
+) -> WorkspaceReservationRecord {
     let mut request = reservation::request(
         state,
         reservation::project(state),
@@ -208,20 +280,24 @@ fn reserve(state: &DaemonState) -> WorkspaceReservationRecord {
             id: "model".into(),
         });
     request.intent.target.settings.thinking = Some("off".into());
-    request.intent.payload.attachments.clear();
+    request.intent.payload.text = text.into();
+    request.intent.payload.attachments = attachments;
     state.reserve_workspace(request).unwrap()
 }
 fn execute(
     state: &DaemonState,
     record: &WorkspaceReservationRecord,
 ) -> Result<WireWorkspaceExecutionReply, WireBackendError> {
-    state.answer_workspace_execution(WireWorkspaceExecutionRequest {
-        schema: WIRE_SCHEMA_VERSION,
-        action: WireWorkspaceExecutionAction::Execute {
-            expected_service: (&state.service).into(),
-            record: Box::new(record.into()),
+    state.answer_workspace_execution(
+        WireWorkspaceExecutionRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            action: WireWorkspaceExecutionAction::Execute {
+                expected_service: (&state.service).into(),
+                record: Box::new(record.into()),
+            },
         },
-    })
+        false,
+    )
 }
 fn inspect(
     state: &DaemonState,
@@ -230,13 +306,16 @@ fn inspect(
     let mut service = state.service.clone();
     service.epoch += 1;
     let reply = state
-        .answer_workspace_execution(WireWorkspaceExecutionRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            action: WireWorkspaceExecutionAction::Inspect {
-                expected_service: (&service).into(),
-                operation: record.original.intent.operation.as_str().into(),
+        .answer_workspace_execution(
+            WireWorkspaceExecutionRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                action: WireWorkspaceExecutionAction::Inspect {
+                    expected_service: (&service).into(),
+                    operation: record.original.intent.operation.as_str().into(),
+                },
             },
-        })
+            false,
+        )
         .unwrap();
     reply.validate().unwrap();
     reply
@@ -340,7 +419,7 @@ fn execution_refuses_shutdown_before_arming_or_acquiring() {
 #[test]
 fn named_execution_route_validates_authority_and_observes_without_starting() {
     use octarium_protocol::{OperationName, OperationRequest, Outcome, RequestId};
-    use octarium_wire::workspace_provisioning::OPERATION_WORKSPACE_EXECUTION;
+    use octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_EXECUTION;
     let (_dir, state, trace) = fixture();
     let record = reserve(&state);
     let request = |arguments| OperationRequest {
@@ -558,9 +637,10 @@ fn execution_retains_original_across_disconnect_and_accepts_only_native_ack() {
     let (_dir, state, trace) = fixture();
     let record = reserve(&state);
     trace.lock().unwrap().hold_prompt = true;
-    assert!(state.capabilities.features.iter().any(
-        |feature| feature == octarium_wire::workspace_provisioning::FEATURE_WORKSPACE_EXECUTION
-    ));
+    assert!(
+        state.capabilities.features.iter().any(|feature| feature
+            == octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_EXECUTION)
+    );
     std::thread::scope(|scope| {
         let execution = scope.spawn(|| execute(&state, &record).unwrap());
         wait(|| !trace.lock().unwrap().held.is_empty());
@@ -602,6 +682,74 @@ fn execution_retains_original_across_disconnect_and_accepts_only_native_ack() {
     assert!(state.provisioning_holds.lock_or_recover().is_empty());
     assert_eq!(trace.lock().unwrap().starts, 1);
     assert_eq!(trace.lock().unwrap().prompts, ["hello"]);
+    settle_task(&state, &record, &trace);
+    state.shutdown().unwrap();
+}
+
+#[test]
+fn image_first_prompt_dispatches_once_and_remains_inspectable() {
+    use octarium_api::workspace::drafts::WorkspaceDraftAttachment;
+    use octarium_protocol::{OperationName, OperationRequest};
+    use octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_IMAGE_EXECUTION;
+    let (_dir, state, trace) = fixture();
+    let data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1FUAAAAASUVORK5CYII=";
+    let image = WorkspaceDraftAttachment::Image {
+        mime_type: "image/png".into(),
+        data: data.into(),
+        display_name: Some("screen.png".into()),
+    };
+    let record = reserve_payload(&state, "", vec![image.clone(), image]);
+    let request = WireWorkspaceExecutionRequest {
+        schema: WIRE_SCHEMA_VERSION,
+        action: WireWorkspaceExecutionAction::Execute {
+            expected_service: (&state.service).into(),
+            record: Box::new((&record).into()),
+        },
+    };
+    assert_eq!(
+        state
+            .answer_workspace_execution(request.clone(), false)
+            .unwrap_err()
+            .code,
+        WireErrorCode::Unsupported
+    );
+    assert_eq!(trace.lock().unwrap().starts, 0);
+    let operation = OperationRequest {
+        id: octarium_protocol::RequestId::new(
+            state.info().backend_id.clone(),
+            state.info().epoch,
+            1,
+        ),
+        name: OperationName::new(OPERATION_WORKSPACE_IMAGE_EXECUTION).unwrap(),
+        arguments: serde_json::to_value(&request).unwrap(),
+    };
+    let octarium_protocol::Outcome::Completed { body } =
+        crate::ipc::dispatch::answer(&state, 99, &operation)
+    else {
+        panic!("image execution operation did not complete");
+    };
+    let reply: WireWorkspaceExecutionReply = serde_json::from_value(body).unwrap();
+    assert!(matches!(
+        reply.execution,
+        WireWorkspaceExecutionState::AcceptedInProcess { .. }
+    ));
+    assert_eq!(
+        state.answer_workspace_execution(request, true).unwrap(),
+        reply
+    );
+    assert_eq!(inspect(&state, &record), reply);
+    {
+        let trace = trace.lock().unwrap();
+        assert_eq!(trace.starts, 1);
+        assert_eq!(trace.prompts, [""]);
+        let images = trace.prompt_images[0].as_array().unwrap();
+        assert_eq!(images.len(), 2);
+        assert!(
+            images
+                .iter()
+                .all(|image| image["data"] == data && image["mimeType"] == "image/png")
+        );
+    }
     settle_task(&state, &record, &trace);
     state.shutdown().unwrap();
 }

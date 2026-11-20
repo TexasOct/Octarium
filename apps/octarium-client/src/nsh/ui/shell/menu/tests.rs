@@ -392,6 +392,7 @@ fn MenuFixture() -> impl IntoElement {
             || "Actions".into(),
             move || blocked.get(),
             || false,
+            || false,
             move || {
                 let captured = target.get();
                 vec![

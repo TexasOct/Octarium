@@ -299,7 +299,6 @@ impl ViewState {
                 let mut composer = Composer::with_sequencer(
                     model,
                     selected,
-                    self.file_composing,
                     self.port.clone(),
                     Rc::new(move || {
                         if end_alive.get() {

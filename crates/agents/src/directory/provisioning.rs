@@ -21,6 +21,7 @@ struct CacheEntry {
 }
 struct CachedCatalog {
     models: HashMap<ModelIdentity, Vec<ThinkingLevel>>,
+    image_models: std::collections::HashSet<ModelIdentity>,
     default: ModelDefaults,
 }
 impl CachedCatalog {
@@ -37,8 +38,12 @@ impl CachedCatalog {
             return None;
         }
         let mut models = HashMap::new();
+        let mut image_models = std::collections::HashSet::new();
         for model in &catalog.models {
             let identity = model.identity();
+            if model.supports_image_input() {
+                image_models.insert(identity.clone());
+            }
             if !valid_identity(&identity) || models.insert(identity, Vec::new()).is_some() {
                 return None;
             }
@@ -72,11 +77,16 @@ impl CachedCatalog {
         }
         Some(Self {
             models,
+            image_models,
             default: catalog.default.clone(),
         })
     }
 
-    fn validate(&self, settings: &WorkspaceDraftSettings) -> Result<(), BackendError> {
+    fn validate(
+        &self,
+        settings: &WorkspaceDraftSettings,
+        images: bool,
+    ) -> Result<(), BackendError> {
         let requested = settings
             .model
             .as_ref()
@@ -89,6 +99,11 @@ impl CachedCatalog {
             .models
             .get(model)
             .ok_or_else(|| unavailable("Requested model is not in the cached catalog"))?;
+        if images && !self.image_models.contains(model) {
+            return Err(unavailable(
+                "The selected model does not declare image input",
+            ));
+        }
         if let Some(level) = &settings.thinking {
             let level = ThinkingLevel::from(level.as_str());
             if !level.is_known() || !levels.contains(&level) {
@@ -190,6 +205,16 @@ impl WorkspaceReservationPreflight for Preflight {
             .profile
             .workspace_reservation_input_policy()
             .ok_or_else(|| unavailable("Agent has no verified reservation input policy"))?;
+        let images = payload
+            .attachments
+            .iter()
+            .any(|entry| matches!(entry, WorkspaceDraftAttachment::Image { .. }));
+        if images {
+            if agent != "pi" || settings.model.is_none() {
+                return Err(unavailable("Reserved images require an explicit Pi model"));
+            }
+            payload.first_prompt_images()?;
+        }
         {
             let cache = self.directory.settings_cache.lock_or_recover();
             cache
@@ -197,17 +222,12 @@ impl WorkspaceReservationPreflight for Preflight {
                 .get(&(self.project.clone(), agent.to_owned()))
                 .and_then(|entry| entry.catalog.as_ref())
                 .ok_or_else(|| unavailable("Discover project settings before reserving"))?
-                .validate(settings)?;
+                .validate(settings, images)?;
         }
         let mut files = Vec::new();
         for attachment in &payload.attachments {
             match attachment {
-                WorkspaceDraftAttachment::Image { .. } => {
-                    return Err(BackendError::new(
-                        ErrorCode::Unsupported,
-                        "Model-specific image input is not verified for reservation",
-                    ));
-                }
+                WorkspaceDraftAttachment::Image { .. } => {}
                 WorkspaceDraftAttachment::TextFile { name, text } => files.push(PromptFile {
                     name: name.clone(),
                     text: Arc::from(text.as_str()),

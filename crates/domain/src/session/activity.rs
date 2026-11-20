@@ -123,6 +123,8 @@ pub struct ActivityData {
     pub presentation: Option<super::tool::ToolPresentation>,
     pub output: Option<Vec<super::message::ContentBlock>>,
     pub output_final: bool,
+    /// The invocation returned, but its native process is still observed.
+    pub awaiting_process_exit: bool,
 }
 
 impl ActivityItem {
@@ -148,6 +150,7 @@ impl ActivityItem {
             presentation: None,
             output: None,
             output_final: false,
+            awaiting_process_exit: false,
         }))
     }
 }

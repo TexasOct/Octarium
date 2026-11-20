@@ -57,7 +57,6 @@ impl Mailbox {
                     .composer
                     .sendable = sendable;
             }
-            next.files_composing = state.navigation_blocked();
             state.publish_accepted_model(next);
             self.acks.borrow_mut().push(ack);
             state.drain_session_acknowledgements();
@@ -94,7 +93,6 @@ impl Mailbox {
                     .composer
                     .sendable = sendable;
             }
-            next.files_composing = state.navigation_blocked();
             state.publish_accepted_model(next);
             self.acks.borrow_mut().push(ack);
         });
@@ -119,7 +117,6 @@ impl Mailbox {
             self.pending_sendable.set(Some(row.composer.sendable));
             row.composer.sendable = false;
             row.composer.edit_version = ack.version;
-            next.files_composing = state.navigation_blocked();
             state.publish_accepted_model(next);
         });
     }
@@ -154,7 +151,6 @@ impl SessionPort for Mailbox {
         self.bindings.set(self.bindings.get() + 1);
         Ok(())
     }
-    fn composing(&self, _: bool) {}
     fn send(&self, _: u64, _: SendIntent) -> Result<(), String> {
         Ok(())
     }
@@ -385,7 +381,7 @@ fn Fixture() -> impl IntoElement {
             transitions.borrow_mut().insert(
                 host.id.clone(),
                 computed(move || {
-                    crate::nsh::ui::conversation_view::conversation_transition(
+                    crate::nsh::ui::conversation::conversation_transition(
                         &presentation_state,
                         Some(&presentation_host),
                     )
@@ -499,6 +495,79 @@ fn core() -> Core<ApproxTextEngine> {
 fn retained_session_hosts_mount_once_keep_drafts_selection_and_route_current_placement() {
     retained_host_round_trip(true);
 }
+#[test]
+fn marked_text_is_local_to_the_native_composer_that_received_it() {
+    let mut core = core();
+    let (left, right) = run(&mut core, || {
+        let state = probe().state;
+        let left = fixture_session(&state, LeafId(0));
+        let right = state
+            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
+            .unwrap();
+        (left, fixture_session(&state, right))
+    });
+    core.commit();
+    for host in [&left, &right] {
+        emit(
+            &mut core,
+            host,
+            EditorKind::Adopted,
+            "",
+            false,
+            Selection::default(),
+        );
+    }
+    core.commit();
+    emit(
+        &mut core,
+        &left,
+        EditorKind::Changed,
+        "字",
+        true,
+        Selection { anchor: 1, head: 1 },
+    );
+    emit(
+        &mut core,
+        &right,
+        EditorKind::Changed,
+        "independent",
+        false,
+        Selection {
+            anchor: 11,
+            head: 11,
+        },
+    );
+    let l = left.clone();
+    let r = right.clone();
+    run(&mut core, move || {
+        assert!(l.composer.composing().get());
+        assert!(!r.composer.composing().get());
+        assert_eq!(r.composer.editor_value().get(), "independent");
+        assert!(probe().state.navigation_blocked());
+    });
+    emit(
+        &mut core,
+        &right,
+        EditorKind::Changed,
+        "候",
+        true,
+        Selection { anchor: 1, head: 1 },
+    );
+    emit(
+        &mut core,
+        &left,
+        EditorKind::Changed,
+        "字",
+        false,
+        Selection { anchor: 1, head: 1 },
+    );
+    run(&mut core, move || {
+        assert!(!left.composer.composing().get());
+        assert!(right.composer.composing().get());
+        assert!(probe().state.navigation_blocked());
+    });
+}
+
 #[test]
 fn shared_ack_drain_also_settles_in_forward_reply_order() {
     retained_host_round_trip(false);
@@ -907,9 +976,7 @@ fn publication_during_native_composition_defers_then_poll_recovers_with_old_cust
 fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() {
     use octarium_i18n::message::MessageId;
 
-    use crate::nsh::{
-        ui::conversation_view::conversation_transition, window::pane::projection::Pane,
-    };
+    use crate::nsh::{ui::conversation::conversation_transition, window::pane::projection::Pane};
     for a_in_right in [false, true] {
         let mut core = core();
         let (a, b, owner, parked) = run(&mut core, move || {
@@ -1020,7 +1087,7 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
 fn conversation_preparing_copy_follows_moved_host_and_real_composition() {
     use octarium_i18n::message::MessageId;
 
-    use crate::nsh::ui::conversation_view::conversation_transition;
+    use crate::nsh::ui::conversation::conversation_transition;
     let mut core = core();
     let (a, b, right) = run(&mut core, || {
         let p = probe();

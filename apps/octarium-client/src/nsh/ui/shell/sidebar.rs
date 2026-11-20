@@ -1,4 +1,5 @@
 //! Retained, Backend-scoped workspace navigation over the shared disclosure owner.
+mod archive;
 mod binding;
 mod model;
 mod presentation;
@@ -32,6 +33,8 @@ pub(crate) fn navigation(
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
     let model = state.model;
+    let page = state.page;
+    let in_draft = move || page.with(|page| *page == crate::nsh::window::Page::LocalDraft);
     let footer = footer(state.clone(), settings_open, copy);
     let handle = layout.drawer_handle(
         octarium_ui_surface::drawer::resize::DrawerSide::Left,
@@ -57,8 +60,8 @@ pub(crate) fn navigation(
     let composing = state.composition_blocked();
     let adding_blocked = computed(move || add_unavailable || !connected.get() || composing.get());
     let (heading_add, empty_add) = (state.clone(), state.clone());
-    let open_draft = state.clone();
-    let draft_layout = layout.clone();
+    let create_workspace = state.clone();
+    let workspace_creation_blocked = state.workspace_creation_blocked();
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
     let compact = layout.compact;
     let width = layout.navigation_width;
@@ -109,6 +112,14 @@ pub(crate) fn navigation(
                         }))
                         .child(
                             style::icon_action("folder-plus")
+                                .disabled_style(|s| {
+                                    s.opacity(move || {
+                                        style::availability_opacity(
+                                            add_unavailable || !connected.get(),
+                                            1.0,
+                                        )
+                                    })
+                                })
                                 .accessibility_label(move || {
                                     Some(tr(MessageId::NavigatorAddProjectFolder).into())
                                 })
@@ -130,10 +141,10 @@ pub(crate) fn navigation(
                     style::label_action("plus")
                         .w_full()
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
-                        .disabled(move || composing.get())
+                        .disabled(move || workspace_creation_blocked.get())
                         .on_press(move || {
-                            if open_draft.open_draft() {
-                                draft_layout.open_session(&open_draft);
+                            if create_workspace.create_workspace(None) {
+                                overlay_open.set(false);
                             }
                         })
                         .child(text(move || tr(MessageId::WorkspaceDraftOpen))),
@@ -160,6 +171,14 @@ pub(crate) fn navigation(
                         )
                         .child(
                             style::label_action("plus")
+                                .disabled_style(|s| {
+                                    s.opacity(move || {
+                                        style::availability_opacity(
+                                            add_unavailable || !connected.get(),
+                                            1.0,
+                                        )
+                                    })
+                                })
                                 .accessibility_label(move || {
                                     Some(tr(MessageId::NavigatorAddProjectFolder).into())
                                 })
@@ -203,6 +222,7 @@ pub(crate) fn navigation(
                     move |row, _| {
                         let captured = row.get_untracked();
                         let project = matches!(captured.target, Target::Project(_));
+                        let placeholder = matches!(captured.target, Target::NewWorkspace(_));
                         let select = state.clone();
                         let guarded = state.clone();
                         let workspace_layout = layout.clone();
@@ -240,14 +260,14 @@ pub(crate) fn navigation(
                                     .text_color(style::color(ColorRole::Text))
                             })
                             .active(|s| s.bg(style::color(ColorRole::Raised)))
-                            .focus(|s| {
+                            .focus_visible(|s| {
                                 s.outline(px(dimension::BORDER))
                                     .outline_color(style::color(ColorRole::Focus))
                                     .outline_offset(px(0.0))
                             })
                             // Admission remains guarded without dimming navigation facts.
                             .disabled_style(|s| s.opacity(1.0))
-                            .selected(move || row.get().selected)
+                            .selected(move || !in_draft() && row.get().selected)
                             .selected_style(|s| {
                                 s.bg(style::color(ColorRole::Hover))
                                     .text_color(style::color(ColorRole::Text))
@@ -289,6 +309,11 @@ pub(crate) fn navigation(
                                         binding.borrow_mut().toggle(id);
                                         disclosure_revision.update(|revision| *revision += 1);
                                     }
+                                    Target::NewWorkspace(project) => {
+                                        if select.create_workspace(Some(project.clone())) {
+                                            overlay_open.set(false);
+                                        }
+                                    }
                                     Target::Workspace(_, key) => {
                                         select.select_workspace(key.clone());
                                         workspace_layout.open_session(&select);
@@ -296,7 +321,11 @@ pub(crate) fn navigation(
                                     }
                                 }
                             })
-                            .child(presentation::row_content(row, project, copy))
+                            .child(if placeholder {
+                                presentation::new_workspace(copy).into_element()
+                            } else {
+                                presentation::row_content(row, project, copy).into_element()
+                            })
                             .child(when(
                                 move || row.get().diagnostic.is_some(),
                                 move || {
@@ -333,11 +362,31 @@ fn rename_menu(
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
     let guarded = state.clone();
+    let archive_state = state.clone();
     nsh_base::context_menu()
-        .disabled(move || !row_can_rename(&guarded, &row.get()))
+        .disabled(move || {
+            !row_can_rename(&guarded, &row.get()) && !archive::can_archive(&guarded, &row.get())
+        })
         .popup_style(|s| s.modern_overlay_card())
         .trigger(button)
         .child(when(|| true, octarium_ui_theme::occlusion::modal))
+        .child(when(
+            move || matches!(row.get().target, Target::Workspace(..)),
+            move || {
+                let enabled = archive_state.clone();
+                let archive_state = archive_state.clone();
+                dynamic(move || {
+                    let enabled = enabled.clone();
+                    let archive_state = archive_state.clone();
+                    octarium_ui_surface::menu::action(
+                        "inbox",
+                        copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorArchiveWorkspace, &[])),
+                    )
+                    .disabled(move || !archive::can_archive(&enabled, &row.get()))
+                    .on_select(move || archive::archive(&archive_state, &row.get_untracked()))
+                })
+            },
+        ))
         .child(dynamic(move || {
             let guarded = state.clone();
             let select = state.clone();
@@ -365,6 +414,7 @@ fn rename_menu(
                     Target::Workspace(_, key) => {
                         select.rename_workspace(captured.request, captured.service, key, trigger)
                     }
+                    Target::NewWorkspace(_) => {}
                 }
             })
         }))
@@ -402,6 +452,7 @@ fn footer(
     let model = state.model;
     let composing = state.composition_blocked();
     let reconnect_unavailable = state.connection.is_none();
+    let archive_manager = archive::manager(state.clone(), copy);
     let reconnect = state;
     let hostname = move || {
         model
@@ -441,6 +492,12 @@ fn footer(
                         .tooltip(presentation::hint(move || tr(MessageId::ShellReconnect)))
                         .child(
                             style::icon_action("refresh-cw")
+                                .disabled_style(|s| {
+                                    s.opacity(style::availability_opacity(
+                                        reconnect_unavailable,
+                                        1.0,
+                                    ))
+                                })
                                 .accessibility_label(move || {
                                     Some(tr(MessageId::ShellReconnect).into())
                                 })
@@ -449,6 +506,7 @@ fn footer(
                         ),
                 ),
         )
+        .child(archive_manager)
         .child(when(
             move || {
                 model.with(|m| {
@@ -480,6 +538,7 @@ fn footer(
                         .tooltip(presentation::hint(move || tr(MessageId::SettingsTitle)))
                         .child(
                             style::icon_action("settings-2")
+                                .disabled_style(|s| s.opacity(1.0))
                                 .bg(style::color(ColorRole::Inset))
                                 .accessibility_label(move || {
                                     Some(tr(MessageId::SettingsTitle).into())
@@ -503,6 +562,12 @@ fn label(row: &Row, copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> Strin
         Target::Project(_) if row.expanded => MessageId::ShellCollapseProject,
         Target::Project(_) => MessageId::ShellExpandProject,
         Target::Workspace(_, _) => MessageId::ShellSelectWorkspace,
+        Target::NewWorkspace(_) => {
+            return copy.with(|i18n| {
+                let action = i18n.borrow_mut().tr(MessageId::WorkspaceDraftOpen, &[]);
+                format!("{action} — {}", row.title)
+            });
+        }
     };
     copy.with(|i18n| {
         i18n.borrow_mut()

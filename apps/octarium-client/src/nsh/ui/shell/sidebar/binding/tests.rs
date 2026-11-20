@@ -2,6 +2,35 @@ use super::*;
 use crate::nsh::window::model::{ProjectRow as RegistryProject, Status};
 
 #[test]
+fn expanded_empty_project_has_a_scoped_create_row_only_in_project_view() {
+    let (snapshot, _) = crate::runtime::rename::tests::model();
+    let mut model = Model::from(snapshot);
+    let workspace = model.workspaces.pop().unwrap();
+    let project = workspace.project_id.clone();
+    model.projects.push(RegistryProject {
+        id: project.clone(),
+        title: workspace.project.clone(),
+        version: None,
+    });
+    let mut binding = Binding::default();
+    let rows = binding.rows(&model, Mode::Projects);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].target, Target::Project(project.clone()));
+    assert_eq!(rows[1].target, Target::NewWorkspace(project.clone()));
+    assert_eq!(rows[1].service, model.registry_service);
+    assert!(!rows[1].selected);
+    assert!(binding.rows(&model, Mode::Activity).is_empty());
+
+    binding.toggle(&project);
+    assert_eq!(binding.rows(&model, Mode::Projects).len(), 1);
+    binding.toggle(&project);
+    model.workspaces.push(workspace);
+    let rows = binding.rows(&model, Mode::Projects);
+    assert_eq!(rows.len(), 2);
+    assert!(matches!(&rows[1].target, Target::Workspace(id, _) if id == &project));
+}
+
+#[test]
 fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
     let (snapshot, _) = crate::runtime::rename::tests::model();
     let mut model = Model::from(snapshot);

@@ -13,6 +13,8 @@ pub struct ModelOption {
     /// Originating model capacity; zero is known, None is unknown.
     pub context_window: Option<u64>,
     pub levels: Vec<ThinkingChoice>,
+    /// Affirmative image input evidence from the model catalog.
+    pub supports_image_input: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {

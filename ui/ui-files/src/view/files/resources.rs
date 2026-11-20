@@ -9,6 +9,7 @@ type CopySignal = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
 pub(super) struct Actions {
     pub(super) submit: Submit,
     pub(super) open_file: Open,
+    pub(super) create: Create,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +36,7 @@ impl ResourceTarget {
             key: self.key.clone(),
             path: self.path.clone(),
             kind: self.kind.clone(),
+            create_kind: FileCreateKind::File,
         }
     }
     fn matches(&self, item: &TreeProjectionItem) -> bool {
@@ -74,7 +76,10 @@ impl ResourceTarget {
 
 #[derive(Clone, Copy, Debug)]
 enum Action {
+    NewFile,
+    NewFolder,
     Open,
+    Refresh,
     Absolute,
     Relative,
     Rename,
@@ -82,8 +87,11 @@ enum Action {
     Paste,
 }
 impl Action {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 9] = [
+        Self::NewFile,
+        Self::NewFolder,
         Self::Open,
+        Self::Refresh,
         Self::Absolute,
         Self::Relative,
         Self::Rename,
@@ -92,7 +100,10 @@ impl Action {
     ];
     fn label(self) -> MessageId {
         match self {
+            Self::NewFile => MessageId::FileNewFile,
+            Self::NewFolder => MessageId::FileNewFolder,
             Self::Open => MessageId::FileResourceOpen,
+            Self::Refresh => MessageId::FileResourceRefresh,
             Self::Absolute => MessageId::FileCopyAbsolutePath,
             Self::Relative => MessageId::FileCopyRelativePath,
             Self::Rename => MessageId::FileResourceRename,
@@ -102,7 +113,10 @@ impl Action {
     }
     fn icon(self) -> &'static str {
         match self {
+            Self::NewFile => "file-plus",
+            Self::NewFolder => "folder-plus",
             Self::Open => "file",
+            Self::Refresh => "refresh-cw",
             Self::Absolute | Self::Relative | Self::Copy => "copy",
             Self::Rename => "pencil",
             Self::Paste => "clipboard",
@@ -147,6 +161,9 @@ fn reason<M: FilesModel>(
     let Some(target) = target.filter(|target| target.present(model)) else {
         return Some(MessageId::FileResourceStale);
     };
+    if matches!(action, Action::NewFolder) && !model.files().can_create_directory {
+        return Some(MessageId::FileCreateDirectoryUnsupported);
+    }
     if matches!(action, Action::Absolute | Action::Relative) {
         return path_text(target, action, model).err();
     }
@@ -166,6 +183,11 @@ fn invoke<M: FilesModel>(
     }
     let target = target.expect("admitted resource target");
     match action {
+        Action::Refresh => submit(FilesIntent {
+            scope: target.scope.clone(),
+            key: target.key.clone(),
+            action: FilesAction::Refresh,
+        }),
         Action::Open if target.kind == TreeProjectionKind::Directory => submit(FilesIntent {
             scope: target.scope.clone(),
             key: target.key.clone(),
@@ -245,20 +267,34 @@ fn inventory<M: FilesModel>(
     model: Signal<M>,
     target: Option<ResourceTarget>,
     actions: Actions,
-    popup: Popup,
-    witness: Signal<Option<PopupExit>>,
+    menu: &Menus,
+    trigger: ElementRef,
     refused: impl Fn(Result<(), UiText>) + Copy + 'static,
     copy: CopySignal,
 ) -> Vec<AnyElement> {
     let Actions {
         submit,
         open_file: open,
+        create,
     } = actions;
+    let popup = &menu.popup;
+    let witness = menu.witness;
     // Actions without a backing interface are omitted, not shown disabled.
     Action::ALL
         .into_iter()
         .filter(|action| !matches!(action, Action::Rename | Action::Copy | Action::Paste))
+        .filter(|action| match action {
+            Action::Refresh => target
+                .as_ref()
+                .is_some_and(|t| t.kind == TreeProjectionKind::Directory && !t.is_symlink),
+            Action::NewFile | Action::NewFolder => target.as_ref().is_some_and(|t| {
+                t.create_target().parent_relative().is_some()
+                    && !(t.kind == TreeProjectionKind::Directory && t.is_symlink)
+            }),
+            _ => true,
+        })
         .map(|action| {
+            let create = stored(create.clone());
             let target = stored(target.clone());
             let popup = stored(popup.clone());
             let submit = stored(submit.clone());
@@ -299,6 +335,19 @@ fn inventory<M: FilesModel>(
                     if blocked() {
                         return;
                     }
+                    if matches!(action, Action::NewFile | Action::NewFolder) {
+                        let target = target.with(|target| target.clone());
+                        if let Some(target) =
+                            target.filter(|target| model.with_untracked(|m| target.present(m)))
+                        {
+                            let mut create_target = target.create_target();
+                            if matches!(action, Action::NewFolder) {
+                                create_target.create_kind = FileCreateKind::Directory;
+                            }
+                            refused(create.with(|create| create(create_target, trigger)));
+                        }
+                        return;
+                    }
                     refused(model.with_untracked(|model| {
                         target.with(|target| {
                             submit.with(|submit| {
@@ -333,7 +382,12 @@ pub(super) fn context<M: FilesModel>(
     refused: impl Fn(Result<(), UiText>) + Copy + 'static,
     copy: CopySignal,
 ) -> impl IntoElement {
-    let Actions { submit, open_file } = actions;
+    let Actions {
+        submit,
+        open_file,
+        create,
+    } = actions;
+    let trigger_ref = element_ref();
     let (scope, item, _, _) = row.get_untracked();
     let identity = (scope, item.key);
     let opening_identity = identity.clone();
@@ -397,7 +451,7 @@ pub(super) fn context<M: FilesModel>(
         .on_cancel(move || canceled.canceled())
         .on_position(move |event: &nsh_base::MenuEvent| positioned.positioned(event))
         .popup_style(|s| s.modern_overlay_card().p(px(space::XS)))
-        .trigger(trigger)
+        .trigger(view().element_ref(&trigger_ref).child(trigger))
         .child(popup.guard())
         .child(dynamic(move || {
             view().flex_col().flex_none().children(untracked(|| {
@@ -407,9 +461,10 @@ pub(super) fn context<M: FilesModel>(
                     Actions {
                         submit: submit.clone(),
                         open_file: open_file.clone(),
+                        create: create.clone(),
                     },
-                    popup.clone(),
-                    menus.witness,
+                    &menus,
+                    trigger_ref,
                     refused,
                     copy,
                 )

@@ -156,9 +156,10 @@ fn nested_delta_batch_keeps_content_and_source_facts_in_order() {
 #[test]
 fn returned_process_output_can_finish_without_reopening_the_invocation() {
     use crate::session::tool::TerminalObservation;
-    for (outcome, process, accepts) in [
+    for (outcome, process, pending) in [
         (ActivityState::Succeeded, true, true),
-        (ActivityState::Succeeded, false, false),
+        (ActivityState::Succeeded, false, true),
+        (ActivityState::Succeeded, true, false),
         (ActivityState::Interrupted, true, false),
         (ActivityState::Cancelled, true, false),
         (ActivityState::Failed, true, false),
@@ -186,6 +187,12 @@ fn returned_process_output_can_finish_without_reopening_the_invocation() {
             execution_duration: None,
             projection: None,
         });
+        state.apply(SessionEvent::ToolProcessExitPending {
+            tool_call_id: "call".into(),
+            tool_name: "source-tool".into(),
+            pending,
+        });
+        let accepts = pending;
         for (text, final_output) in [
             ("partial", false),
             ("final", true),

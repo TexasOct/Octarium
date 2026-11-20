@@ -12,11 +12,11 @@ use super::{
     WireActivityItem, WireConversationPhase, WireEntryMetadata, WireExtensionRequest,
     WireExtensionWidgetState, WireHookRetention, WireNormalizedMessage, WireObservedToolTiming,
     WireSessionEntry, WireSessionPlan, WireStreamingMessage, WireTimelineItem, WireUsageSnapshot,
+    subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot},
 };
 use crate::{
     clock::{WireElapsedMs, WireRemainingMs},
     error::WireBackendError,
-    subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -14,6 +14,17 @@ use crate::controller::{
     SendIntent, SettingsSubmission, StopIntent,
 };
 
+/// One editor’s protection for its adopted draft. Dropping it releases only this owner.
+pub struct CompositionPin(pub(crate) Option<Box<dyn FnOnce()>>);
+
+impl Drop for CompositionPin {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.take() {
+            release();
+        }
+    }
+}
+
 pub trait SessionPort {
     /// Admit one captured native edit. The version is admission only.
     fn edit(
@@ -37,8 +48,10 @@ pub trait SessionPort {
         restoration: u64,
     ) -> Result<(), String>;
 
-    /// Tell the worker native composition (IME) is pinned or released.
-    fn composing(&self, active: bool);
+    /// Protect only the original session while the native editor owns marked text.
+    fn pin_composition(&self, _key: &SessionKey) -> Option<CompositionPin> {
+        None
+    }
 
     fn send(&self, request: u64, intent: SendIntent) -> Result<(), String>;
 

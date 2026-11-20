@@ -96,6 +96,7 @@ impl Drawer {
                             })
                         },
                         move || blocked.get(),
+                        || false,
                         move || overflow.shown.get(),
                         move || {
                             let option = overflow.clone();

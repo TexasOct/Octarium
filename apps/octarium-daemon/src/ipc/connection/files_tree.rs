@@ -1,0 +1,469 @@
+//! The daemon owns both enumeration and the native change feed. This worker
+//! sends directory replacements, never a hint requiring a second client read.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use octarium_api::WorkspaceKey;
+use octarium_protocol::{FrameKind, OperationRequest};
+use octarium_store::files::{StructureWatch, WorkspaceError, WorkspaceService};
+use octarium_sync::PoisonExt;
+use octarium_wire::{
+    error::{WireBackendError, WireErrorCode},
+    files::{
+        MAX_FILE_WATCH_DIRECTORIES, MAX_FILES_DELTA_BASE_BYTES, WireDirectoryChange,
+        WireDirectoryInterest, WireFileDirectoryUpdate, WireFileFailure, WireFileNode,
+        WireFilesTreeAction, WireFilesTreeRequest, file_delta_weight,
+    },
+    ids::WirePath,
+    lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
+};
+
+use super::{
+    subscription::{MAX_SUBSCRIPTIONS, SubscriptionHandle, Subscriptions},
+    writer::{CloseReason, Writer},
+};
+use crate::backend::state::DaemonState;
+
+type Interest = BTreeMap<PathBuf, WireDirectoryInterest>;
+
+#[derive(Clone, Default)]
+pub(super) struct InterestMailbox {
+    pending: Arc<Mutex<Option<Interest>>>,
+    worker: Arc<Mutex<Option<thread::Thread>>>,
+}
+impl InterestMailbox {
+    pub(super) fn wake(&self) {
+        if let Some(worker) = self.worker.lock_or_recover().as_ref() {
+            worker.unpark();
+        }
+    }
+    fn replace(&self, interest: Interest) {
+        *self.pending.lock_or_recover() = Some(interest);
+        self.wake();
+    }
+}
+
+pub(super) fn route(
+    state: &Arc<DaemonState>,
+    origin: u64,
+    request: OperationRequest,
+    writer: &Writer,
+    subscriptions: &Subscriptions,
+) {
+    let id = request.id;
+    if id.backend != state.info().backend_id || id.epoch != state.info().epoch {
+        return writer.send_failed(
+            id,
+            WireBackendError::new(
+                WireErrorCode::StaleEpoch,
+                "Files stream names a different daemon",
+            ),
+        );
+    }
+    let payload: WireFilesTreeRequest = match serde_json::from_value(request.arguments) {
+        Ok(payload) => payload,
+        Err(e) => {
+            return writer.send_failed(
+                id,
+                WireBackendError::invalid(format!("invalid Files stream request: {e}")),
+            );
+        }
+    };
+    if payload.subscription == 0 || !octarium_wire::schema_is_supported(payload.schema) {
+        return writer.send_failed(
+            id,
+            WireBackendError::invalid("invalid Files stream identity or schema"),
+        );
+    }
+    let subscription = payload.subscription;
+    match payload.action {
+        WireFilesTreeAction::SetInterest { directories } => {
+            let result = parse_interest(directories).and_then(|interest| {
+                let subscriptions = subscriptions.lock_or_recover();
+                let mailbox = subscriptions
+                    .get(&subscription)
+                    .and_then(|handle| handle.files.as_ref())
+                    .ok_or_else(|| {
+                        WireBackendError::new(WireErrorCode::NotOpen, "Files stream is closed")
+                    })?;
+                mailbox.replace(interest);
+                Ok(())
+            });
+            match result {
+                Ok(()) => {
+                    writer.deliver_completed(id, subscription);
+                }
+                Err(error) => writer.send_failed(id, error),
+            }
+        }
+        WireFilesTreeAction::Open {
+            workspace,
+            entry_deltas,
+        } => {
+            let workspace = match workspace.to_api() {
+                Ok(workspace) => workspace,
+                Err(error) => return writer.send_failed(id, error),
+            };
+            let generation = match state.handle(origin, &workspace) {
+                Ok(_) => state.files.scope_generation(origin, &workspace),
+                Err(error) => return writer.send_failed(id, error),
+            };
+            let Some(generation) = generation else {
+                return writer.send_failed(
+                    id,
+                    WireBackendError::new(WireErrorCode::NotOpen, "Files scope has ended"),
+                );
+            };
+            let mailbox = InterestMailbox::default();
+            let stop = Arc::new(AtomicBool::new(false));
+            {
+                let mut streams = subscriptions.lock_or_recover();
+                if streams.contains_key(&subscription) || streams.len() >= MAX_SUBSCRIPTIONS {
+                    return writer.send_failed(
+                        id,
+                        WireBackendError::new(
+                            WireErrorCode::Backpressure,
+                            "Files subscription slot unavailable",
+                        ),
+                    );
+                }
+                streams.insert(
+                    subscription,
+                    SubscriptionHandle {
+                        stop: stop.clone(),
+                        files: Some(mailbox.clone()),
+                    },
+                );
+            }
+            let worker = Producer {
+                state: state.clone(),
+                origin,
+                workspace,
+                generation,
+                subscription,
+                entry_deltas,
+                mailbox,
+                writer: writer.clone(),
+                stop: stop.clone(),
+            };
+            let streams = subscriptions.clone();
+            if let Err(error) = thread::Builder::new()
+                .name("daemon-files-replica".into())
+                .spawn(move || {
+                    worker.run();
+                    let mut streams = streams.lock_or_recover();
+                    if streams
+                        .get(&subscription)
+                        .is_some_and(|handle| Arc::ptr_eq(&handle.stop, &stop))
+                    {
+                        streams.remove(&subscription);
+                    }
+                })
+            {
+                subscriptions.lock_or_recover().remove(&subscription);
+                return writer.send_failed(
+                    id,
+                    WireBackendError::new(WireErrorCode::WorkerFailed, error.to_string()),
+                );
+            }
+            writer.deliver_completed(id, subscription);
+        }
+    }
+}
+
+fn parse_interest(directories: Vec<WireDirectoryInterest>) -> Result<Interest, WireBackendError> {
+    if directories.len() > MAX_FILE_WATCH_DIRECTORIES {
+        return Err(WireBackendError::invalid(
+            "Files subscription has too many directories",
+        ));
+    }
+    let mut result = BTreeMap::new();
+    for directory in directories {
+        let path = directory
+            .path
+            .as_ref()
+            .map(WirePath::to_path_buf)
+            .unwrap_or_default();
+        if directory.token == 0
+            || (directory.path.is_some()
+                && (path.as_os_str().is_empty()
+                    || !path
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))))
+            || result.insert(path, directory).is_some()
+        {
+            return Err(WireBackendError::invalid(
+                "Files interest must identify distinct workspace-relative directories",
+            ));
+        }
+    }
+    Ok(result)
+}
+
+struct Producer {
+    state: Arc<DaemonState>,
+    origin: u64,
+    workspace: WorkspaceKey,
+    generation: u64,
+    subscription: u64,
+    entry_deltas: bool,
+    mailbox: InterestMailbox,
+    writer: Writer,
+    stop: Arc<AtomicBool>,
+}
+impl Producer {
+    fn current(&self) -> bool {
+        !self.stop.load(Ordering::Acquire)
+            && !self.writer.is_closed()
+            && self
+                .state
+                .files
+                .scope_generation(self.origin, &self.workspace)
+                == Some(self.generation)
+    }
+
+    fn run(self) {
+        let mut revision = 0;
+        if let Err(reason) = self.produce(&mut revision)
+            && !self.stop.load(Ordering::Acquire)
+            && !self.writer.is_closed()
+            && !self.writer.try_frame(
+                FrameKind::Resync,
+                &WireResync {
+                    subscription: self.subscription,
+                    revision,
+                    reason,
+                },
+            )
+        {
+            self.writer.close(CloseReason::SubscriptionLoss);
+        }
+    }
+
+    fn produce(&self, revision: &mut u64) -> Result<(), String> {
+        *self.mailbox.worker.lock_or_recover() = Some(thread::current());
+        let root = self
+            .state
+            .file_workspace_root(&self.workspace)
+            .map_err(|e| e.detail)?;
+        let service = WorkspaceService::for_workspace(root, self.workspace.workspace.clone())
+            .map_err(|e| e.to_string())?;
+        let mut watch = if self.entry_deltas {
+            StructureWatch::with_entry_metadata(service.clone())?
+        } else {
+            StructureWatch::new(service.clone())?
+        };
+        let worker = thread::current();
+        watch.set_wake(Arc::new(move || worker.unpark()));
+        let mut interest = Interest::new();
+        let mut sent = BTreeMap::<PathBuf, SentDirectory>::new();
+        let mut dirty = BTreeSet::new();
+        while self.current() {
+            if let Some(next) = self.mailbox.pending.lock_or_recover().take() {
+                dirty.retain(|path| next.contains_key(path));
+                sent.retain(|path, _| next.get(path) == interest.get(path));
+                dirty.extend(
+                    next.keys()
+                        .filter(|path| next.get(*path) != interest.get(*path))
+                        .cloned(),
+                );
+                watch.set_directories(next.keys().cloned().collect());
+                interest = next;
+            }
+            if let Some(change) = watch.take_changes() {
+                if let Some(error) = change.failure() {
+                    return Err(error.to_owned());
+                }
+                dirty.extend(
+                    interest
+                        .keys()
+                        .filter(|path| {
+                            change.is_full()
+                                || change
+                                    .directories()
+                                    .any(|changed| changed == path.as_path())
+                        })
+                        .cloned(),
+                );
+                // Lexical directory aliases can be invalidated by canonical events.
+                if !change.is_full() {
+                    dirty.extend(
+                        interest
+                            .keys()
+                            .filter(|path| {
+                                !path.as_os_str().is_empty()
+                                    && service.root().join(path).canonicalize().is_ok_and(
+                                        |canonical| {
+                                            canonical != service.root().join(path)
+                                                && change.directories().any(|changed| {
+                                                    canonical == service.root().join(changed)
+                                                })
+                                        },
+                                    )
+                            })
+                            .cloned(),
+                    );
+                }
+            }
+            if let Some(path) = dirty.pop_first() {
+                let admission = self.state.workspace_operation().map_err(|e| e.detail)?;
+                if !self.current() {
+                    break;
+                }
+                let entries = listing(&service, &path);
+                drop(admission);
+                if !self.current() {
+                    break;
+                }
+                let fingerprint = fingerprint(&entries)?;
+                let previous = sent.get(&path);
+                if previous.is_some_and(|old| old.fingerprint == fingerprint) {
+                    continue;
+                }
+                let directory = interest[&path].clone();
+                let mut baseline = None;
+                let event = if self.entry_deltas {
+                    let retained: usize = sent
+                        .iter()
+                        .filter(|(key, _)| *key != &path)
+                        .filter_map(|(_, old)| old.baseline.as_ref().map(|base| base.weight))
+                        .sum();
+                    baseline = entries.as_ref().ok().and_then(|nodes| {
+                        Baseline::new(nodes, MAX_FILES_DELTA_BASE_BYTES.saturating_sub(retained))
+                    });
+                    let change = match (previous.and_then(|old| old.baseline.as_ref()), &baseline) {
+                        (Some(old), Some(next)) => next.diff_from(old),
+                        _ => WireDirectoryChange::Snapshot {
+                            entries,
+                            delta_base: baseline.is_some(),
+                        },
+                    };
+                    WireSubscriptionEventBody::FileDirectoryPatched { directory, change }
+                } else {
+                    WireSubscriptionEventBody::FileDirectoryChanged {
+                        update: WireFileDirectoryUpdate { directory, entries },
+                    }
+                };
+                *revision += 1;
+                if !self.writer.send_event(WireSubscriptionEvent {
+                    subscription: self.subscription,
+                    revision: *revision,
+                    event,
+                }) {
+                    return Err("Files stream could not deliver a directory update".into());
+                }
+                sent.insert(
+                    path,
+                    SentDirectory {
+                        fingerprint,
+                        baseline,
+                    },
+                );
+            } else {
+                // Only recheck lease lifetime; no filesystem reads or network
+                // requests occur while the subscription is idle.
+                thread::park_timeout(Duration::from_secs(1));
+            }
+        }
+        Err("Files workspace subscription ended".into())
+    }
+}
+
+struct SentDirectory {
+    fingerprint: u64,
+    baseline: Option<Baseline>,
+}
+
+struct Baseline {
+    nodes: BTreeMap<String, WireFileNode>,
+    weight: usize,
+}
+
+impl Baseline {
+    fn new(nodes: &[WireFileNode], budget: usize) -> Option<Self> {
+        let weight = nodes.iter().map(file_delta_weight).sum();
+        if weight > budget {
+            return None;
+        }
+        Some(Self {
+            nodes: nodes
+                .iter()
+                .map(|node| (node.path.as_str().to_owned(), node.clone()))
+                .collect(),
+            weight,
+        })
+    }
+
+    fn diff_from(&self, old: &Self) -> WireDirectoryChange {
+        let upserts = self
+            .nodes
+            .iter()
+            .filter(|(key, node)| old.nodes.get(*key) != Some(*node))
+            .map(|(_, node)| node.clone())
+            .collect();
+        let removes = old
+            .nodes
+            .iter()
+            .filter(|(key, _)| !self.nodes.contains_key(*key))
+            .map(|(_, node)| node.path.clone())
+            .collect();
+        WireDirectoryChange::Delta { upserts, removes }
+    }
+}
+
+fn fingerprint(entries: &Result<Vec<WireFileNode>, WireFileFailure>) -> Result<u64, String> {
+    use std::hash::Hasher;
+    struct Sink(std::collections::hash_map::DefaultHasher);
+    impl std::io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.write(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut sink = Sink(Default::default());
+    serde_json::to_writer(&mut sink, entries).map_err(|e| e.to_string())?;
+    Ok(sink.0.finish())
+}
+
+fn listing(service: &WorkspaceService, path: &Path) -> Result<Vec<WireFileNode>, WireFileFailure> {
+    service
+        .list_dir(path)
+        .map_err(|error| match error {
+            WorkspaceError::Denied => WireFileFailure::Denied,
+            WorkspaceError::Missing => WireFileFailure::Missing,
+            WorkspaceError::Unreadable(detail) => WireFileFailure::ReadFailed { detail },
+        })
+        .and_then(|nodes| {
+            nodes
+                .into_iter()
+                .filter_map(|node| {
+                    node.relative_path.to_str()?;
+                    Some(
+                        WirePath::from_path(&node.relative_path)
+                            .map(|path| WireFileNode {
+                                name: node.name,
+                                path,
+                                is_directory: node.is_directory,
+                                is_symlink: node.is_symlink,
+                                size: node.size,
+                                modified: node.modified,
+                            })
+                            .map_err(|error| WireFileFailure::ReadFailed {
+                                detail: error.detail,
+                            }),
+                    )
+                })
+                .collect()
+        })
+}

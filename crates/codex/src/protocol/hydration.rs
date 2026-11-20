@@ -2,6 +2,16 @@
 //! completion or execution identity from thread status.
 use super::*;
 
+fn public_record(record: &Value) -> Value {
+    let mut record = record.clone();
+    if let Some(object) = record.as_object_mut() {
+        object.remove(OBSERVED_FILE_OUTPUT);
+        object.remove(OBSERVED_TERMINAL);
+        object.remove(OBSERVED_COMMAND_PROCESS);
+    }
+    record
+}
+
 impl Projection {
     pub(crate) fn hydrate_terminal_turn(&mut self, turn: &Value) -> Result<(), String> {
         let id = token(&turn["id"]).ok_or("missing hydrated turn identity")?;
@@ -29,6 +39,12 @@ impl Projection {
         if !self.completed_turns.contains(turn) {
             return Err("Codex history item has no confirmed terminal turn".into());
         }
+        self.commit_completed_record(record)
+    }
+
+    // Pages are read-only observations of individually completed items. They
+    // do not certify a terminal turn or establish authority to resume it.
+    fn commit_completed_record(&mut self, record: &Value) -> Result<(), String> {
         let item = &record["item"];
         crate::tools::validate_terminal(item)?;
         if !matches!(item["type"].as_str(), Some("userMessage"))
@@ -53,13 +69,11 @@ impl Projection {
         record: &Value,
         _saved: Option<&Value>,
     ) -> Result<(), String> {
-        let mut record = record.clone();
-        if let Some(object) = record.as_object_mut() {
-            object.remove(OBSERVED_FILE_OUTPUT);
-            object.remove(OBSERVED_TERMINAL);
-            object.remove(OBSERVED_COMMAND_PROCESS);
-        }
-        self.hydrate_record(&record)
+        self.hydrate_record(&public_record(record))
+    }
+
+    pub(crate) fn hydrate_page_record(&mut self, record: &Value) -> Result<(), String> {
+        self.commit_completed_record(&public_record(record))
     }
 
     pub(super) fn observed_file_output<'a>(

@@ -27,6 +27,8 @@ pub(super) struct Input {
     pub save: SaveFeedback,
     pub discovery: Signal<Discovery>,
     pub confirmed_settings: Signal<Option<SettingsRequest>>,
+    pub picking_images: Signal<bool>,
+    pub sending: Signal<bool>,
 }
 
 fn scope(model: &Model) -> Option<(u64, ServiceId)> {
@@ -37,11 +39,12 @@ fn scope(model: &Model) -> Option<(u64, ServiceId)> {
     (service.epoch != 0).then(|| (model.request, service.clone()))
 }
 
-fn confirmed_pi_target(
+pub(super) fn confirmed_pi_target(
     target: &WorkspaceDraftTarget,
     scope: &(u64, ServiceId),
     confirmed: Option<&SettingsRequest>,
     discovery: &Discovery,
+    images: bool,
 ) -> bool {
     let (Some((request, service, project, agent)), Discovery::Ready(settings)) =
         (confirmed, discovery)
@@ -68,6 +71,7 @@ fn confirmed_pi_target(
     settings.settings.models.iter().any(|option| {
         option.identity.provider == model.provider
             && option.identity.id == model.id
+            && (!images || option.supports_image_input)
             && target
                 .settings
                 .thinking
@@ -88,8 +92,8 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
     let composing = state.draft_composing;
     let occlusion = use_context::<Occlusion>();
     let notifications = use_context::<Notifications>();
-    let connected = signal(None::<(Scope, bool)>);
-    let pending = signal(false);
+    let connected = signal(None::<(Scope, bool, bool)>);
+    let pending = input.sending;
     let observer = Rc::new(RefCell::new(
         None::<(navigation::Intent, ProvisioningObserver)>,
     ));
@@ -106,7 +110,8 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
                     .draft_authority(current.0, &current.1)?;
                 let send = authority.control.supports_workspace_provisioning_reserve()
                     && authority.control.supports_workspace_execution();
-                Some((current, send))
+                let images = authority.control.supports_workspace_image_execution();
+                Some((current, send, images))
             });
             connected.set(connection_scope);
             let result = observer
@@ -131,7 +136,11 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
                     }
                     if let Some(connection) = connection.as_ref() {
                         let (request, service) = &intent.scope;
-                        connection.refresh_draft_registry(*request, service.clone());
+                        connection.refresh_draft_registry(
+                            *request,
+                            service.clone(),
+                            intent.operation.clone(),
+                        );
                     }
                     navigation.replace(Some(destination));
                 }
@@ -151,15 +160,24 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
             || occlusion.is_some_and(Occlusion::blocked)
             || composing.get()
             || pending.get()
+            || input.picking_images.get()
             || input.save.error.with(Option::is_some)
-            || input.body.with(|body| body.trim().is_empty())
-            || input.entries.with(|entries| !entries.is_empty())
+            || (input.body.with(|body| body.trim().is_empty()) && input.entries.with(Vec::is_empty))
+            || input.entries.with(|entries| {
+                entries.iter().any(|entry| {
+                    !matches!(&entry.attachment, WorkspaceDraftAttachment::Image { .. })
+                })
+            })
         {
             return false;
         }
-        let Some((captured, true)) = connected.get() else {
+        let Some((captured, true, image_route)) = connected.get() else {
             return false;
         };
+        let images = input.entries.with(|entries| !entries.is_empty());
+        if images && !image_route {
+            return false;
+        }
         model.with(|model| {
             scope(model).as_ref() == Some(&captured)
                 && input.target.with(|target| {
@@ -170,6 +188,7 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
                                 &captured,
                                 input.confirmed_settings.get().as_ref(),
                                 &input.discovery.get(),
+                                images,
                             )
                     })
                 })
@@ -205,7 +224,15 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
             );
             return;
         };
-        let payload = content(input.body.get_untracked(), &[], &Some(target.clone()), None).payload;
+        let payload = input.entries.with_untracked(|entries| {
+            content(
+                input.body.get_untracked(),
+                entries,
+                &Some(target.clone()),
+                None,
+            )
+            .payload
+        });
         match provisioning::provision(target, payload, operation.clone(), authority) {
             Ok(next) => {
                 navigation.take();
@@ -239,6 +266,30 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
             text(move || {
                 if pending.get() {
                     tr(copy, MessageId::WorkspaceDraftSendPending)
+                } else if input.entries.with(|entries| {
+                    entries.iter().any(|entry| {
+                        !matches!(&entry.attachment, WorkspaceDraftAttachment::Image { .. })
+                    })
+                }) {
+                    tr(copy, MessageId::WorkspaceDraftSendImagesOnly)
+                } else if input.entries.with(|entries| !entries.is_empty()) {
+                    match (connected.get(), input.target.get(), input.discovery.get()) {
+                        (Some((_, true, false)), _, _) => {
+                            tr(copy, MessageId::WorkspaceDraftSendImageUpgrade)
+                        }
+                        (_, Some(target), Discovery::Ready(settings))
+                            if target.settings.model.as_ref().is_some_and(|model| {
+                                settings.settings.models.iter().any(|option| {
+                                    option.identity.provider == model.provider
+                                        && option.identity.id == model.id
+                                        && !option.supports_image_input
+                                })
+                            }) =>
+                        {
+                            tr(copy, MessageId::WorkspaceDraftSendImageModel)
+                        }
+                        _ => String::new(),
+                    }
                 } else {
                     String::new()
                 }
@@ -274,6 +325,14 @@ fn feedback(report: ProvisioningReport) -> (MessageId, FeedbackLevel) {
         | Err(ProvisioningFailure::Reservation(
             WorkspaceProvisioningOutcome::Unknown(_) | WorkspaceProvisioningOutcome::Busy(_),
         )) => (WorkspaceDraftSendUnknown, Warning),
+        Err(ProvisioningFailure::InvalidPrompt(error)) => {
+            let message = if error.code == octarium_api::ErrorCode::Oversized {
+                WorkspaceDraftSendImagesTooLarge
+            } else {
+                WorkspaceDraftSendInvalidImage
+            };
+            (message, Error)
+        }
         Err(ProvisioningFailure::Local(error)) => {
             eprintln!("first send failed locally: {error}");
             (WorkspaceDraftSendFailed, Error)

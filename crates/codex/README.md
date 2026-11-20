@@ -160,6 +160,18 @@ declared supported. Observing native compaction does not imply command support.
 Capability declarations do not replace the outstanding acceptance gates above.
 No adapter code changes authentication, login or user configuration files.
 
+## Backward history paging
+
+The Codex catalog serves older transcript entries via descending `thread/items/list`
+requests against the captured `CODEX_HOME` and thread ID. It returns oldest-first
+pages and uses the same entry IDs as live projection, with exact parent links
+across page boundaries (including boundaries inside a tool call/result pair).
+A reader uses private, bounded continuations; thread or rollout changes reset the
+view rather than mixing history from different revisions. The rollout path comes
+from the public API and is used only for metadata checks, not to read entries.
+Paging is read-only: it does not start or resume a thread. This does not replace
+the separately bounded full hydration required for opening or resuming a thread.
+
 ## Process and receipt ownership
 
 A readiness-driven worker owns protocol state and writes; a separate reaper owns

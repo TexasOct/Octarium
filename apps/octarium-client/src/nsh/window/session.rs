@@ -308,22 +308,18 @@ impl ViewState {
     /// New-session presses are unavailable without an observed workspace,
     /// during composition, or while one creation is still open.
     pub(crate) fn creating_blocked(&self) -> Memo<bool> {
-        let (model, composing, file_composing, terminal_composing, awaiting) = (
-            self.model,
-            self.composing(),
-            self.file_composing,
-            self.terminal_composing,
-            self.session_awaiting,
-        );
+        let unavailable = self.creating_unavailable();
+        let state = self.clone();
+        computed(move || unavailable.get() || state.navigation_blocked())
+    }
+
+    pub(crate) fn creating_unavailable(&self) -> Memo<bool> {
+        let (model, awaiting) = (self.model, self.session_awaiting);
         let unavailable = self.connection.is_none();
         let state = self.clone();
         computed(move || {
             unavailable
-                || state.navigation_blocked()
                 || state.leaf_close_locked()
-                || composing.get()
-                || file_composing.get()
-                || terminal_composing.get()
                 || awaiting.get().is_some()
                 || model.with(|model| {
                     !model.connected

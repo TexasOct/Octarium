@@ -14,6 +14,8 @@ use std::{
     thread,
 };
 
+mod replica;
+
 use octarium_api::WorkspaceKey;
 use octarium_domain::settings::file_tree::{FileTreePreferenceChange, FileTreePreferences};
 use octarium_sync::PoisonExt;
@@ -40,6 +42,7 @@ pub struct FilesView {
     /// cannot acknowledge it, and it never replaces an actor/admission error.
     pub preferences_error: Option<String>,
     pub loading: Option<FilesTreePath>,
+    pub can_create_directory: bool,
     pub preferences: FileTreePreferences,
 }
 #[derive(Clone)]
@@ -168,55 +171,44 @@ impl FileBrowser {
                                 workspace_root: None,
                                 error: combine_errors(error, watch_error),
                                 preferences_error: None,
+                                can_create_directory: false,
                                 loading,
                                 preferences: model.preferences(),
                             });
                         }
                     };
+                // A separate list lane keeps disclosure and watch processing live
+                // during filesystem I/O. Only one request is dispatched at a time.
+                let (reads, jobs) = mpsc::channel::<TreeLoadRequest>();
+                let (results, completed) = mpsc::channel();
+                let actor = thread::current();
+                if let Err(error) = thread::Builder::new()
+                    .name("octarium-files-list".into())
+                    .spawn(move || {
+                        while let Ok(load) = jobs.recv() {
+                            let result = list(&load.path);
+                            if results.send((load, result)).is_err() {
+                                break;
+                            }
+                            actor.unpark();
+                        }
+                    })
+                {
+                    publish_state(&model, Some(error.to_string()), None, &watch_error);
+                    return;
+                }
+                let mut in_flight: Option<TreeLoadRequest> = None;
                 let mut intent_error = None;
-                publish_state(&model, None, None, &watch_error);
                 while current() {
                     model.set_preferences(*actor_preferences.lock_or_recover());
                     // Apply queued disclosure and original watch invalidations
                     // before starting a read and again before adopting it.
                     while let Ok(intent) = receiver.try_recv() {
-                        intent_error = apply_intent(
-                            &mut model,
-                            &actor_scope,
-                            intent,
-                            &mut pending,
-                            &|model, error| publish_state(model, error, None, &watch_error),
-                        );
+                        intent_error = apply_intent(&mut model, &actor_scope, intent, &mut pending);
                     }
                     invalidate_watch(&mut model, &mut watch, &mut pending, &mut watch_error);
-                    if let Some(load) = pending.pop_front() {
-                        if !model.request_is_current(&load) {
-                            continue;
-                        }
-                        if !current() {
-                            break;
-                        }
-                        publish_state(
-                            &model,
-                            intent_error.clone(),
-                            Some(load.path.clone()),
-                            &watch_error,
-                        );
-                        let result = list(&load.path);
-                        if !current() {
-                            break;
-                        }
-                        while let Ok(intent) = receiver.try_recv() {
-                            intent_error = apply_intent(
-                                &mut model,
-                                &actor_scope,
-                                intent,
-                                &mut pending,
-                                &|model, error| publish_state(model, error, None, &watch_error),
-                            );
-                        }
-                        model.set_preferences(*actor_preferences.lock_or_recover());
-                        invalidate_watch(&mut model, &mut watch, &mut pending, &mut watch_error);
+                    if let Ok((load, result)) = completed.try_recv() {
+                        in_flight = None;
                         match result {
                             Ok(nodes) => match model.apply_loaded(&load, nodes) {
                                 Ok(followups) => enqueue(&mut pending, followups),
@@ -234,13 +226,31 @@ impl FileBrowser {
                         if let Some(watch) = watch.as_mut() {
                             watch.set_directories(model.watch_directories());
                         }
-                        publish_state(&model, intent_error.clone(), None, &watch_error);
-                    } else {
-                        publish_state(&model, intent_error.clone(), None, &watch_error);
-                        // submit, watch publication and Drop unpark this actor.
-                        // A wake racing this call is retained by std::thread.
-                        thread::park();
                     }
+                    pending.retain(|load| model.request_is_current(load));
+                    let loading = in_flight
+                        .iter()
+                        .chain(pending.iter())
+                        .find(|load| model.request_is_current(load))
+                        .map(|load| load.path.clone());
+                    if let Some(load) = pending.pop_front_if(|_| in_flight.is_none()) {
+                        // Publish loading before the I/O worker can begin.
+                        publish_state(&model, intent_error.clone(), loading, &watch_error);
+                        if reads.send(load.clone()).is_err() {
+                            publish_state(
+                                &model,
+                                Some("Files listing worker stopped".into()),
+                                None,
+                                &watch_error,
+                            );
+                            break;
+                        }
+                        in_flight = Some(load);
+                    } else {
+                        publish_state(&model, intent_error.clone(), loading, &watch_error);
+                    }
+                    // Commands, reads, watch publication and Drop wake this actor.
+                    thread::park();
                 }
                 model.teardown();
             })
@@ -360,22 +370,17 @@ fn apply_intent(
     scope: &FilesScope,
     intent: FilesIntent,
     pending: &mut VecDeque<TreeLoadRequest>,
-    publish: &impl Fn(&FilesTreeModel, Option<String>),
 ) -> Option<String> {
     if &intent.scope != scope {
         return None;
     }
     let TreeProjectionKey::Node(path) = intent.key else {
-        let error = "Not a directory control".to_owned();
-        publish(model, Some(error.clone()));
-        return Some(error);
+        return Some("Not a directory control".into());
     };
     let result = match intent.action {
         FilesAction::SetPreferences(change) => {
             if path != FilesTreePath::Root {
-                let error = "File-tree preferences require the captured root".to_owned();
-                publish(model, Some(error.clone()));
-                return Some(error);
+                return Some("File-tree preferences require the captured root".into());
             }
             let mut preferences = model.preferences();
             change.apply(&mut preferences);
@@ -395,14 +400,9 @@ fn apply_intent(
     match result {
         Ok(loads) => {
             enqueue(pending, loads);
-            publish(model, None);
             None
         }
-        Err(error) => {
-            let error = error.to_string();
-            publish(model, Some(error.clone()));
-            Some(error)
-        }
+        Err(error) => Some(error.to_string()),
     }
 }
 

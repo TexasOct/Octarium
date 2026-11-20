@@ -75,7 +75,87 @@ fn no_connection_even_for_queued_reconnect_before_local_settings_are_applied() {
 }
 
 #[test]
+fn archive_and_restore_an_observed_workspace_preserves_explicit_reacquisition() {
+    let (connection, _daemon, key, _directory) = observed_workspace_fixture();
+    let current = wait_model(&connection, |model| model.service.is_some());
+    let editor = connection
+        .editor(&key)
+        .expect("the real editor has attached");
+    let original_scope = current.files.scope.clone().unwrap();
+    let first_service = current.service.clone();
+    let service = current.registry_service.unwrap();
+    connection
+        .workspace_archive(
+            current.request,
+            service.clone(),
+            Some((key.clone(), current.registry_version.unwrap(), true)),
+        )
+        .unwrap();
+    let archived = wait_model(&connection, |model| {
+        model.archive.rows.iter().any(|row| row.id == key.workspace) && model.workspaces.is_empty()
+    });
+    assert!(archived.selected.is_none());
+    assert!(archived.service.is_none());
+    assert_eq!(archived.archive.deselected.as_ref(), Some(&key));
+    assert!(
+        editor
+            .open(
+                original_scope,
+                octarium_domain::workspace::WorkspaceFileId::new("file.txt").unwrap()
+            )
+            .is_err(),
+        "old editor admission stays fenced"
+    );
+
+    connection
+        .workspace_archive(
+            archived.request,
+            service,
+            Some((key.clone(), archived.archive.version.unwrap(), false)),
+        )
+        .unwrap();
+    let restored = wait_model(&connection, |model| {
+        model.workspaces.iter().any(|row| row.key == key)
+    });
+    assert!(restored.selected.is_none());
+    assert!(restored.service.is_none());
+    assert!(restored.archive.rows.is_empty());
+
+    let request = connection.select(key.clone()).unwrap();
+    let reacquired = wait_model(&connection, |model| {
+        model.request == request && model.service.is_some()
+    });
+    assert_ne!(reacquired.service, first_service);
+    assert_eq!(reacquired.selected, Some(key));
+    connection.stop();
+}
+
+#[test]
 fn observation_close_withdraws_model_and_keeps_selection_for_explicit_reacquire() {
+    let (connection, mut daemon, key, _directory) = observed_workspace_fixture();
+    let observed = wait_model(&connection, |model| model.service.is_some());
+    let request = observed.request;
+    assert_eq!(observed.selected.as_ref(), Some(&key));
+    assert!(observed.registry_service.is_some());
+    assert!(observed.sessions.is_empty());
+
+    // Stop only this fixture, never the user's daemon or a discovered process.
+    daemon.0.take().unwrap().shutdown();
+    let failed = wait_model(&connection, |model| {
+        model.status == Status::ObservationUnavailable
+    });
+    assert_eq!(failed.request, request);
+    assert_eq!(failed.selected.as_ref(), Some(&key));
+    assert!(failed.error.is_some());
+    assert!(failed.service.is_none());
+    assert!(failed.registry_service.is_none());
+    assert!(failed.registry_request.is_none());
+    assert!(connection.terminals.lock().unwrap().current.is_empty());
+    assert!(connection.terminal.lock().unwrap().is_none());
+    connection.stop();
+}
+
+fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempfile::TempDir) {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let directory = tempfile::Builder::new()
@@ -86,7 +166,7 @@ fn observation_close_withdraws_model_and_keeps_selection_for_explicit_reacquire(
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let socket = directory.path().join("d.sock");
-    let mut daemon = DaemonGuard(Some(
+    let daemon = DaemonGuard(Some(
         LocalDaemon::start(
             program,
             &socket,
@@ -114,26 +194,6 @@ fn observation_close_withdraws_model_and_keeps_selection_for_explicit_reacquire(
     wait_model(&connection, |model| {
         model.connected && model.status == Status::SelectWorkspace
     });
-    let request = connection.select(key.clone()).unwrap();
-    let observed = wait_model(&connection, |model| {
-        model.request == request && model.status == Status::Observing && model.service.is_some()
-    });
-    assert_eq!(observed.selected.as_ref(), Some(&key));
-    assert!(observed.registry_service.is_some());
-    assert!(observed.sessions.is_empty());
-
-    // Stop only this fixture, never the user's daemon or a discovered process.
-    daemon.0.take().unwrap().shutdown();
-    let failed = wait_model(&connection, |model| {
-        model.status == Status::ObservationUnavailable
-    });
-    assert_eq!(failed.request, request);
-    assert_eq!(failed.selected.as_ref(), Some(&key));
-    assert!(failed.error.is_some());
-    assert!(failed.service.is_none());
-    assert!(failed.registry_service.is_none());
-    assert!(failed.registry_request.is_none());
-    assert!(connection.terminals.lock().unwrap().current.is_empty());
-    assert!(connection.terminal.lock().unwrap().is_none());
-    connection.stop();
+    connection.select(key.clone()).unwrap();
+    (connection, daemon, key, directory)
 }

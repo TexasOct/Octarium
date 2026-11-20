@@ -43,16 +43,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let status = state.clone();
     let send_gate = state.clone();
     let send_disabled = computed(move || send_gate.send_disabled());
-    let send_skin = state.clone();
-    let send_unavailable = computed(move || {
-        let withdrawn = !send_skin
-            .current()
-            .with(|row| row.as_ref().is_some_and(|row| row.composer.sendable))
-            || send_disabled.get();
-        // The ordinary typing handoff between a keystroke and its exact ACK is
-        // not a capability change; keep the ready skin while it settles.
-        withdrawn && !send_skin.ordinary_edit_transient()
-    });
+
     let send = state.clone();
     let send_label = state.clone();
     let send_label = computed(move || {
@@ -170,7 +161,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                         .on_press(move || stop.stop_active_work()),
                 )
                 .child(
-                    style::send_action_with_availability(send_unavailable)
+                    style::send_action_with_availability(send_disabled)
                         .accessibility_label(move || {
                             Some(super::tr(copy, send_label.get(), &[]).into())
                         })

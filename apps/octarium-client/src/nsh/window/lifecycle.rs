@@ -86,6 +86,7 @@ impl ViewState {
             model,
             selected_workspace,
             page: signal(Page::Workspace),
+            draft_project: signal(None),
             draft_composing: signal(false),
             tab_activity: signal(Default::default()),
             tab_foreground: signal(true),
@@ -132,6 +133,7 @@ impl ViewState {
             focused_content: signal(None),
             layout_checkpoint: Default::default(),
             layout_ready: signal(None),
+            workspace_creation: signal_with(None, SignalEquals::Never),
             leaf_owner,
             leaf_index: 0,
             routed: true,
@@ -143,6 +145,15 @@ impl ViewState {
         let composing = state.terminal_composing;
         effect(move || composing.set(pins.with(|pins| pins.iter().any(|(_, pin)| pin.get()))));
         if let Some(connection) = &state.connection {
+            let files_wake = connection.files_wake();
+            let files_poller = state.clone();
+            let files_task = spawn(async move {
+                loop {
+                    files_wake.notified().await;
+                    batch(|| files_poller.poll_connection());
+                }
+            });
+            cleanup(move || files_task.cancel());
             let poller = state.clone();
             // One batch per frame: the composer's steps write signals inside
             // other signals' `update` closures (an error into the model while
@@ -190,6 +201,12 @@ impl ViewState {
         let model = self.model;
         self.submit_session_hosts();
         if let Some(next) = poller.take().filter(|next| {
+            if next.selected.is_none()
+                && let Some(key) = next.archive.deselected.as_ref()
+            {
+                self.workspace_selection
+                    .update(|selection| selection.accept_archived(next.request, key));
+            }
             self.workspace_selection.with_untracked(|selection| {
                 selection.publish(SelectionPublication {
                     request: next.request,
@@ -203,13 +220,12 @@ impl ViewState {
             // Old observation models may be discarded, but their local
             // edit success proofs travel independently of observation.
             let mut next = Model::from(next);
-            next.files_composing = self.navigation_blocked();
             next.active_file = active_file(&next, poller);
             self.publish_accepted_model(next);
         }
         self.poll_file_navigation();
         let active_file = model.with_untracked(|model| active_file(model, poller));
-        let files_composing = self.navigation_blocked();
+        let files_composing = self.file_composing.get_untracked();
         if model.with_untracked(|model| {
             model.active_file != active_file || model.files_composing != files_composing
         }) {
@@ -222,6 +238,7 @@ impl ViewState {
         // Neither this channel nor EditAck below is a workspace publication.
         let created = poller.sessions().take_created();
         self.dispatch_created_sessions(created);
+        self.poll_workspace_creation();
         self.drain_session_acknowledgements();
         // Recheck deferred capacity/composition/close transitions even when
         // this frame carries no new worker publication.
@@ -229,7 +246,9 @@ impl ViewState {
     }
     /// Accepted worker publication, shared with in-memory lifecycle regressions.
     /// The poller performs the workspace/request acceptance check before entry.
-    pub(super) fn publish_accepted_model(&self, next: Model) {
+    pub(super) fn publish_accepted_model(&self, mut next: Model) {
+        // Only the file editor can change Files Tree’s composition state.
+        next.files_composing = self.file_composing.get_untracked();
         self.model.set(next);
         // Borrow the accepted publication for follow-up instead of cloning the
         // whole model. Signal reads retain this snapshot across nested writes.

@@ -15,15 +15,16 @@ use octarium_domain::session::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use self::subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot};
 use crate::{
     clock::{WireElapsedMs, WireRemainingMs},
     error::WireBackendError,
-    subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot},
 };
 
 mod history_page;
 pub use history_page::*;
 mod history_preview;
+pub mod subagents;
 
 pub use history_preview::*;
 
@@ -1522,6 +1523,8 @@ pub struct WireActivityItem {
     pub presentation: Option<WireToolPresentation>,
     pub output: Option<Vec<WireContentBlock>>,
     pub output_final: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_process_exit: bool,
 }
 
 impl From<&domain_activity::ActivityItem> for WireActivityItem {
@@ -1544,6 +1547,7 @@ impl From<&domain_activity::ActivityItem> for WireActivityItem {
                 .as_ref()
                 .map(|blocks| blocks.iter().map(Into::into).collect()),
             output_final: value.output_final,
+            awaiting_process_exit: value.awaiting_process_exit,
         }
     }
 }
@@ -1568,6 +1572,7 @@ impl From<WireActivityItem> for domain_activity::ActivityItem {
             .output
             .map(|blocks| blocks.into_iter().map(Into::into).collect());
         activity.output_final = value.output_final;
+        activity.awaiting_process_exit = value.awaiting_process_exit;
         activity
     }
 }

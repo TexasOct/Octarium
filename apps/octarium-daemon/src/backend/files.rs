@@ -121,6 +121,10 @@ impl FileService {
             owner.scopes.insert(workspace.clone(), generation);
         }
     }
+    pub(crate) fn scope_generation(&self, origin: u64, workspace: &WorkspaceKey) -> Option<u64> {
+        self.state.lock_or_recover().origins.get(&origin)?.scopes.get(workspace).copied()
+    }
+
     pub fn release_origin(&self, origin: u64) {
         self.state.lock_or_recover().origins.remove(&origin);
     }

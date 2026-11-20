@@ -5,10 +5,14 @@ use std::rc::Rc;
 use nsh_core::{overlay::Align, prelude::*};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
+#[cfg(test)]
+mod tests;
+
 pub fn panel_menu(
     icon: &'static str,
     label: impl Fn() -> String + 'static,
     blocked: impl Fn() -> bool + 'static,
+    unavailable: impl Fn() -> bool + 'static,
     selected: impl Fn() -> bool + 'static,
     items: impl Fn() -> Vec<AnyElement> + 'static,
 ) -> impl IntoElement {
@@ -16,6 +20,7 @@ pub fn panel_menu(
         icon,
         label,
         blocked,
+        unavailable,
         selected,
         items,
         octarium_ui_theme::occlusion::Popup::new(),
@@ -26,10 +31,12 @@ pub fn panel_menu_for_popup(
     icon: &'static str,
     label: impl Fn() -> String + 'static,
     blocked: impl Fn() -> bool + 'static,
+    unavailable: impl Fn() -> bool + 'static,
     selected: impl Fn() -> bool + 'static,
     items: impl Fn() -> Vec<AnyElement> + 'static,
     popup: octarium_ui_theme::occlusion::Popup,
 ) -> impl IntoElement {
+    let unavailable = computed(unavailable);
     let open = signal(false);
     let content_height = signal(None::<f32>);
     let blocked = Rc::new(blocked);
@@ -37,7 +44,7 @@ pub fn panel_menu_for_popup(
     let trigger_blocked = blocked.clone();
     // A composition starting while a menu is open must also revoke the menu.
     effect(move || {
-        if blocked() && open.get() {
+        if (unavailable.get() || blocked()) && open.get() {
             open.set(false);
         }
     });
@@ -46,7 +53,7 @@ pub fn panel_menu_for_popup(
         .open(move || Some(open.get()))
         .on_open_change(move |event: &nsh_base::MenuEvent| {
             if let nsh_base::MenuEvent::OpenChange(next, _) = event {
-                let next = *next && !opening_blocked();
+                let next = *next && !unavailable.get_untracked() && !opening_blocked();
                 popup.open_change(next);
                 open.set(next);
             }
@@ -75,11 +82,21 @@ pub fn panel_menu_for_popup(
         .trigger(
             style::disclosure_action(icon)
                 .label(label)
-                .disabled(move || trigger_blocked())
+                .disabled(move || unavailable.get() || trigger_blocked())
+                .disabled_style(|s| {
+                    s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
+                })
                 .style_when(
-                    move || open.get() || selected(),
+                    move || !open.get() && selected(),
                     |s| {
                         s.bg(style::color(ColorRole::Raised))
+                            .text_color(style::color(ColorRole::Text))
+                    },
+                )
+                .style_when(
+                    move || open.get(),
+                    |s| {
+                        s.bg(style::color(ColorRole::Inset))
                             .text_color(style::color(ColorRole::Text))
                     },
                 ),

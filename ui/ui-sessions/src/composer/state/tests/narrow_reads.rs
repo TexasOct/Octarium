@@ -235,7 +235,6 @@ fn composer() -> Composer<Published> {
     Composer::new(
         signal(published()),
         signal(Some(key())),
-        signal(false),
         None,
         Rc::new(|| {}),
     )
@@ -411,9 +410,6 @@ fn narrow_permission_reads_keep_exact_source_epoch_and_custody_fences() {
             assert!(c.attachment_remove_disabled());
             assert!(c.session_settings_disabled(&intent));
         };
-        c.other_composition.set(true);
-        assert_blocked();
-        c.other_composition.set(false);
         c.model
             .update(|m| m.workspace.workspace = WorkspaceId::parse("other").unwrap());
         assert_blocked();
@@ -527,7 +523,7 @@ fn ordinary_edit_presentation_keeps_all_source_and_command_fences() {
         };
         c.editor_event(&changed);
         assert!(c.ordinary_edit_sync());
-        assert!(c.send_disabled());
+        assert!(!c.send_disabled());
         assert!(c.attachment_remove_disabled());
         assert!(c.permission_source().is_none());
 
@@ -535,9 +531,6 @@ fn ordinary_edit_presentation_keeps_all_source_and_command_fences() {
         c.composing.set(true);
         assert!(!c.ordinary_edit_sync());
         c.composing.set(false);
-        c.other_composition.set(true);
-        assert!(!c.ordinary_edit_sync());
-        c.other_composition.set(false);
         c.awaiting_submission.set(Some((key(), 1)));
         assert!(!c.ordinary_edit_sync());
         c.awaiting_submission.set(None);

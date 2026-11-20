@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_theme::{
     occlusion::TooltipContent,
-    style::{self, ColorRole, ModernStyled, dimension, typography, weight},
+    style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
 };
 
 use super::{
@@ -93,12 +93,37 @@ fn activity(row: ReadSignal<Row>) -> Activity {
     })
 }
 
+pub(super) fn new_workspace(copy: Copy) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(dimension::SIDEBAR_ROW_GAP))
+        .child(
+            style::icon("plus")
+                .flex_none()
+                .text_color(style::color(ColorRole::Accent)),
+        )
+        .child(
+            text(move || tr(copy, MessageId::WorkspaceDraftOpen))
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate(),
+        )
+        .child(
+            style::icon("chevron-right")
+                .flex_none()
+                .text_color(style::color(ColorRole::Quiet)),
+        )
+}
+
 pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> impl IntoElement {
     view()
         .flex_col()
         .w_full()
         .min_w(px(0.0))
-        .gap(px(3.0))
+        .gap(px(space::XXS))
         .child(
             view()
                 .flex_row()
@@ -113,7 +138,9 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                         } else {
                             "folder"
                         };
-                        style::icon(icon).text_color(style::color(ColorRole::Accent))
+                        style::icon(icon)
+                            .flex_none()
+                            .text_color(style::color(ColorRole::Accent))
                     })
                     .into_element()
                 } else {
@@ -219,14 +246,14 @@ fn metadata(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
             })
         })
     };
-    // One flex row: each attribute owns its text bounds. Avoid nested groups
-    // that can measure at intrinsic width and paint over the next attribute.
+    // Pack by caption width rather than reserving columns. Only shrink the
+    // labels when the row runs out of room; each keeps its own tooltip.
     view()
         .flex_row()
         .min_w(px(0.0))
         .w_full()
         .pl(px(dimension::ICON + dimension::SIDEBAR_ROW_GAP))
-        .gap(px(6.0))
+        .gap(px(space::SM))
         .font_weight(weight::REGULAR)
         .child(value(
             "git-branch",
@@ -256,16 +283,18 @@ fn value(
     short: impl Fn() -> String + 'static,
     full: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
+    const ICON: f32 = 11.0;
     view()
         .flex_auto()
-        .min_w(px(14.0))
+        .flex_grow(0.0)
+        .min_w(px(ICON + space::XS))
         .flex_row()
         .items_center()
-        .gap(px(3.0))
+        .gap(px(space::XS))
         .overflow_hidden()
         .text_color(style::color(ColorRole::Quiet))
         .tooltip(hint(full))
-        .child(style::icon(icon).flex_none().w(px(11.0)).h(px(11.0)))
+        .child(style::icon(icon).flex_none().w(px(ICON)).h(px(ICON)))
         .child(
             view().flex_auto().min_w(px(0.0)).overflow_hidden().child(
                 text(short)

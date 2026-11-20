@@ -34,6 +34,7 @@ pub(crate) struct ProvisioningAuthority {
 #[derive(Debug)]
 pub(crate) enum ProvisioningFailure {
     Local(BackendError),
+    InvalidPrompt(BackendError),
     Reservation(WorkspaceProvisioningOutcome),
 }
 
@@ -102,6 +103,18 @@ fn run(
 ) {
     let mut acceptance = None;
     let outcome = (|| {
+        if !intent.payload.attachments.is_empty()
+            && !authority.control.supports_workspace_image_execution()
+        {
+            return Err(ProvisioningFailure::Local(BackendError::new(
+                ErrorCode::Unsupported,
+                "this daemon does not advertise reserved Pi image execution",
+            )));
+        }
+        intent
+            .payload
+            .first_prompt_images()
+            .map_err(ProvisioningFailure::InvalidPrompt)?;
         let prepared = authority
             .control
             .prepare_workspace_reservation(

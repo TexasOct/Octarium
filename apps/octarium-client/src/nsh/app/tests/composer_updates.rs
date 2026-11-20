@@ -11,7 +11,7 @@ use octarium_ui_sessions::composer::{
 use super::*;
 use crate::nsh::window::session::hosts::{
     SessionHost,
-    tests::{Mailbox, fixture_session},
+    tests::{Mailbox, fixture_session, publish_fixture_model},
 };
 
 thread_local! {
@@ -22,11 +22,19 @@ thread_local! {
 
 #[component]
 fn ComposerWorkspace() -> impl IntoElement {
+    render_composer_workspace(false)
+}
+
+#[component]
+fn ComposerWorkspaceWithSidebar() -> impl IntoElement {
+    render_composer_workspace(true)
+}
+
+fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
     let mut state = ViewState::fixture_unavailable();
     let mailbox = Rc::new(Mailbox::default());
     MAILBOX.with(|slot| *slot.borrow_mut() = Some(mailbox.clone()));
     state.port = Some(mailbox as Rc<dyn SessionPort>);
-    provide_context(style::CompositionVisualPolicy(state.composition_blocked()));
     provide_context(crate::nsh::ui::notifications::Notifications::new());
     let copy = signal_with(
         Rc::new(RefCell::new(octarium_i18n::I18n::new(
@@ -39,6 +47,7 @@ fn ComposerWorkspace() -> impl IntoElement {
     state.model.update(|m| {
         let row = &mut m.sessions[0];
         row.composer.sendable = true;
+        row.composer.send_context_ready = true;
         row.composer.removable = true;
         row.composer.text = "draft".into();
         m.status = crate::nsh::window::model::Status::Observing;
@@ -76,6 +85,14 @@ fn ComposerWorkspace() -> impl IntoElement {
                 .optional_label(Some("Composer test action".into()))
                 .on_press(|| ACTION.with(|a| a.borrow_mut().take().unwrap())()),
         )
+        .child(with_sidebar.then(|| {
+            crate::nsh::ui::shell::sidebar::navigation(
+                state.clone(),
+                layout.clone(),
+                signal(false),
+                copy.read_only(),
+            )
+        }))
         .child(
             workspace_area(&state, &layout, signal(false)).child(
                 octarium_ui_surface::dock::frame(layout.compact)
@@ -219,6 +236,34 @@ fn send_replaces_native_composer_without_replacing_the_reading_scroll() {
 }
 
 #[test]
+fn marked_text_keeps_sidebar_commands_visually_available_but_protected() {
+    use octarium_i18n::message::MessageId;
+
+    let mut app = MenuHarness::new(
+        &Root::new::<ComposerWorkspaceWithSidebar>(|| ()),
+        1600.,
+        1000.,
+    );
+    emit(&mut app, EditorKind::Adopted, "draft", false, 5);
+    let mut copy = octarium_i18n::I18n::new(SupportedLocale::EnUs);
+    let settings = app.labels[&copy.tr(MessageId::SettingsTitle, &[])];
+    let create_workspace = app.labels[&copy.tr(MessageId::WorkspaceDraftOpen, &[])];
+    let assert_controls = |app: &MenuHarness, composing| {
+        assert_eq!(app.styles[&settings].opacity, 1.0);
+        assert_eq!(app.accessibility[&settings].state.disabled, composing);
+        // This fixture has no real registry/connection to create a workspace.
+        assert!(app.accessibility[&create_workspace].state.disabled);
+    };
+    assert_controls(&app, false);
+    emit(&mut app, EditorKind::Changed, "draft候", true, 6);
+    assert_controls(&app, true);
+    emit(&mut app, EditorKind::Changed, "draft候选", true, 7);
+    assert_controls(&app, true);
+    emit(&mut app, EditorKind::Changed, "draft", false, 5);
+    assert_controls(&app, false);
+}
+
+#[test]
 fn marked_text_and_selection_updates_do_not_repaint_unchanged_sibling_controls() {
     let mut app = MenuHarness::new(&Root::new::<ComposerWorkspace>(|| ()), 1600., 1000.);
     emit(&mut app, EditorKind::Adopted, "draft", false, 5);
@@ -231,13 +276,37 @@ fn marked_text_and_selection_updates_do_not_repaint_unchanged_sibling_controls()
         octarium_i18n::message::MessageId::ComposerAttachmentAdd,
         &[],
     )];
-    let inspector = descendants(&app, app.labels["Composer test inspector"]);
+    let tree = app.labels["Toggle directory src"];
+    let file_nodes = descendants(&app, tree);
+    let baseline_style = app.styles[&tree].clone();
+    let baseline_disabled = app.accessibility[&tree].state.disabled;
+    assert!(
+        !baseline_disabled,
+        "fixture must have an actionable Files row"
+    );
     let mut siblings = descendants(&app, send);
     siblings.extend(descendants(&app, add));
-    siblings.extend(inspector);
-    // Start of composition genuinely disables controls. Only subsequent updates
-    // with the same admission state must avoid repainting these siblings.
+    siblings.extend(file_nodes.iter().copied());
+    let assert_files_unchanged = |app: &mut MenuHarness| {
+        run(app, || {
+            STATE.with(|s| {
+                let slot = s.borrow();
+                let state = &slot.as_ref().unwrap().0;
+                publish_fixture_model(state, state.model.get_untracked());
+                assert!(!state.model.get_untracked().files_composing);
+            })
+        });
+        assert_eq!(app.styles[&tree], baseline_style);
+        assert_eq!(app.accessibility[&tree].state.disabled, baseline_disabled);
+        assert!(app.updates.iter().all(|(id, kind)| !file_nodes.contains(id)
+            || !matches!(
+                *kind,
+                "props" | "style" | "text" | "canvas" | "label" | "create" | "delete"
+            )));
+    };
+    app.updates.clear();
     emit(&mut app, EditorKind::Changed, "draft候", true, 6);
+    assert_files_unchanged(&mut app);
     app.updates.clear();
     for (text, head) in [
         ("draft候选", 7),
@@ -266,6 +335,9 @@ fn marked_text_and_selection_updates_do_not_repaint_unchanged_sibling_controls()
         STATE.with(|s| s.borrow().as_ref().unwrap().1.composer.composing().get())
     });
     assert!(composing);
+    app.updates.clear();
+    emit(&mut app, EditorKind::Changed, "draft候選", false, 7);
+    assert_files_unchanged(&mut app);
 }
 
 fn settle_editor(app: &mut MenuHarness) {
@@ -303,8 +375,10 @@ fn ordinary_edit_skin_does_not_hide_revoked_or_unavailable_controls() {
         settle_editor(&mut app);
         let actions = composer_actions(&app);
         emit(&mut app, EditorKind::Changed, "draftx", false, 6);
+        let [send, add] = actions;
+        assert!(!app.accessibility[&send].state.disabled);
+        assert!(app.accessibility[&add].state.disabled);
         for id in actions {
-            assert!(app.accessibility[&id].state.disabled);
             assert_eq!(app.styles[&id].opacity, 1.0);
         }
         run(&mut app, move || {
@@ -349,9 +423,10 @@ fn empty_draft_changes_send_appearance_once_instead_of_per_edit() {
     settle_editor(&mut app);
     let [send, add] = composer_actions(&app);
     emit(&mut app, EditorKind::Changed, "", false, 0);
+    assert!(app.accessibility[&send].state.disabled);
     assert_eq!(
-        app.styles[&send].opacity, 1.0,
-        "local sync alone does not dim"
+        app.styles[&send].opacity,
+        octarium_ui_theme::design::state::DISABLED_OPACITY
     );
     settle_editor(&mut app);
     settle_editor(&mut app);
@@ -372,22 +447,12 @@ fn empty_draft_changes_send_appearance_once_instead_of_per_edit() {
         !app.accessibility[&add].state.disabled,
         "empty draft still accepts attachments"
     );
-    // The worker's unready publication and the user's own keystroke cannot be
-    // told apart from the row, so the ordinary transaction keeps the ready ink;
-    // the settled authority below still dims through the command gate.
     emit(&mut app, EditorKind::Changed, "x", false, 1);
     assert_eq!(app.styles[&send].opacity, 1.0);
-    assert!(
-        app.accessibility[&send].state.disabled,
-        "the ready ink grants no authority"
-    );
+    assert!(!app.accessibility[&send].state.disabled);
     settle_editor(&mut app);
     settle_editor(&mut app);
-    assert_eq!(
-        app.styles[&send].opacity,
-        octarium_ui_theme::design::state::DISABLED_OPACITY,
-        "settled worker authority still dims"
-    );
+    assert_eq!(app.styles[&send].opacity, 1.0);
     run(&mut app, || {
         STATE.with(|s| {
             s.borrow().as_ref().unwrap().0.model.update(|m| {
@@ -442,8 +507,8 @@ fn ordinary_append_and_delete_keep_surrounding_chrome_stable_through_edit_ack() 
     for text in ["draftx", "draft", "drafty", "draft"] {
         emit(&mut app, EditorKind::Changed, text, false, text.len());
         assert!(
-            app.accessibility[&send].state.disabled,
-            "pending edits must still block Send"
+            !app.accessibility[&send].state.disabled,
+            "Send accepts committed text while the edit is pending"
         );
         assert!(
             app.accessibility[&add].state.disabled,
@@ -501,8 +566,8 @@ fn ordinary_append_and_delete_keep_surrounding_chrome_stable_through_edit_ack() 
             "published-but-unacknowledged draft must not withdraw the skin"
         );
         assert!(
-            app.accessibility[&send].state.disabled,
-            "the unacknowledged frame grants no authority"
+            !app.accessibility[&send].state.disabled,
+            "worker publication must not disable Send while editing"
         );
         assert_eq!(
             targets

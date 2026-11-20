@@ -238,6 +238,39 @@ impl Connection {
 const MAX_UNRESOLVED_RENAMES: usize = 8;
 
 impl Worker {
+    fn project_rename_already_projected(
+        &self,
+        capture: &ProjectCapture,
+        result: &RegistryCommandOutcome,
+    ) -> bool {
+        let RegistryCommandOutcome::Completed(result) = result else {
+            return false;
+        };
+        let CommandResult::ProjectRenamed {
+            generation,
+            revision,
+            name,
+            ..
+        } = result.as_ref()
+        else {
+            return false;
+        };
+        let mut rows = self
+            .model
+            .projects
+            .iter()
+            .filter(|row| row.id == capture.project);
+        self.current_registry(capture.request, &capture.service)
+            && rows.next().is_some_and(|row| {
+                row.version.as_ref().is_some_and(|version| {
+                    version.generation == *generation
+                        && (version.revision > *revision
+                            || (version.revision == *revision && row.title == *name))
+                })
+            })
+            && rows.next().is_none()
+    }
+
     pub(super) fn poll_workspace_rename(&mut self) -> bool {
         let jobs = std::mem::take(&mut self.renames);
         let mut changed = false;
@@ -249,7 +282,8 @@ impl Worker {
             changed = true;
             let phase = receipt_phase(&job.capture, &job.name, &result);
             if let RegistryCapture::Project(capture) = &job.capture
-                && (phase == Phase::Completed
+                && ((phase == Phase::Completed
+                    && !self.project_rename_already_projected(capture, &result))
                     || matches!(
                         &result, RegistryCommandOutcome::Failed(error)
                             if matches!(error.code, octarium_api::ErrorCode::StaleRevision | octarium_api::ErrorCode::StaleService | octarium_api::ErrorCode::NotFound)

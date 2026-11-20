@@ -49,6 +49,12 @@ impl WorkspaceSelection {
         self.selected.as_ref()
     }
 
+    pub(crate) fn accept_archived(&mut self, request: u64, workspace: &WorkspaceKey) {
+        if self.request == request && self.selected.as_ref() == Some(workspace) {
+            self.selected = None;
+        }
+    }
+
     pub(crate) fn record_admitted(&mut self, request: u64, workspace: WorkspaceKey) {
         self.request = request;
         self.selected = Some(workspace);

@@ -100,7 +100,6 @@ fn AgentChipFixture() -> impl IntoElement {
     let composer = Composer::new(
         signal(Model { service, row }),
         signal(Some(key)),
-        signal(false),
         None,
         Rc::new(|| {}),
     );

@@ -10,6 +10,35 @@ use crate::{
 
 mod preferences;
 
+#[test]
+fn replica_rejects_old_tokens_and_preserves_rows_while_refreshing() {
+    use crate::DirectoryUpdate;
+    let mut tree = FilesTreeModel::new(workspace_id(), "root", []);
+    let root = tree.begin_root_load().unwrap();
+    let update = |path: &str, token, entries| DirectoryUpdate {
+        path: PathBuf::from(path),
+        token,
+        entries: Ok(entries),
+    };
+    tree.adopt_directory(update("", root.generation, vec![directory("src")]));
+    let dir = FilesTreePath::entry("src").unwrap();
+    let first = tree.expand(&dir).unwrap().pop().unwrap();
+    tree.adopt_directory(update("src", first.generation, vec![file("src/before")]));
+    tree.collapse(&dir).unwrap();
+    assert_eq!(
+        tree.replica_interest(),
+        vec![(PathBuf::new(), root.generation)]
+    );
+    let second = tree.expand(&dir).unwrap().pop().unwrap();
+    tree.adopt_directory(update("src", first.generation, vec![file("src/stale")]));
+    let view = tree.projection().unwrap();
+    assert_eq!(view.children[0].children[0].name, "before");
+    tree.adopt_directory(update("src", second.generation, vec![file("src/after")]));
+    tree.refresh_replica_root().unwrap();
+    let view = tree.projection().unwrap();
+    assert_eq!(view.children[0].children[0].name, "after");
+}
+
 fn workspace_id() -> WorkspaceId {
     WorkspaceId::new()
 }

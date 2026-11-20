@@ -55,14 +55,15 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
             Err(outcome) => outcome,
         },
         OPERATION_COMMAND => command(state, origin, request),
-        octarium_wire::workspace_provisioning::OPERATION_WORKSPACE_PROVISIONING => {
+        octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_PROVISIONING => {
             crate::backend::provisioning::answer(state, request)
         }
-        octarium_wire::workspace_provisioning::OPERATION_WORKSPACE_EXECUTION => {
+        octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_EXECUTION
+        | octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_IMAGE_EXECUTION => {
             crate::backend::provisioning::answer_execution(state, request)
         }
         #[cfg(unix)]
-        octarium_wire::file_create::OPERATION_FILE_CREATE => {
+        octarium_wire::files::create::OPERATION_FILE_CREATE => {
             crate::backend::files::answer_create(state, origin, request)
         }
         octarium_wire::files::OPERATION_FILE_ACCESS => {
@@ -82,6 +83,23 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
         OPERATION_REGISTRY_REGISTER_WORKSPACE => register_workspace(state, request),
         OPERATION_REGISTRY_SNAPSHOT => registry_snapshot(state, request),
         octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY => registry_authority(state, request),
+        octarium_wire::registry::OPERATION_WORKSPACE_ARCHIVES => {
+            match serde_json::from_value::<WireRegistrySnapshotRequest>(request.arguments.clone()) {
+                Ok(payload) if octarium_wire::schema_is_supported(payload.schema) => {
+                    completed(&state.workspace_archives())
+                }
+                _ => failed(WireBackendError::invalid("invalid archive list request")),
+            }
+        }
+        octarium_wire::registry::OPERATION_SET_WORKSPACE_ARCHIVED => {
+            match serde_json::from_value(request.arguments.clone()) {
+                Ok(payload) => match state.set_workspace_archived(origin, payload) {
+                    Ok(()) => completed(&()),
+                    Err(error) => failed(error),
+                },
+                Err(error) => failed(WireBackendError::invalid(error.to_string())),
+            }
+        }
         octarium_wire::registry::OPERATION_REGISTRY_REMOVE => {
             match serde_json::from_value::<octarium_wire::registry::WireRegistryRemoval>(
                 request.arguments.clone(),
@@ -177,6 +195,7 @@ fn dispatch_query(
     let workspace = payload.workspace.to_api().map_err(failed)?;
     *stage = "decode";
     let mut query: octarium_api::Query = payload.query.try_into().map_err(failed)?;
+    let admission = state.workspace_operation().map_err(failed)?;
     *stage = "workspace";
     let handle = state.handle(origin, &workspace).map_err(failed)?;
     let retained = if let octarium_api::Query::RequestOutcome { request: external } = &query {
@@ -200,6 +219,7 @@ fn dispatch_query(
     *stage = "admit";
     let pending = admit_before_handle(|| handle.query(query.clone()))
         .map_err(|error| failed(WireBackendError::from(&error)))?;
+    drop(admission);
     *backend_sequence = Some(pending.id().sequence);
     let early = state.begin_inflight(
         origin,

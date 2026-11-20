@@ -1,8 +1,10 @@
 //! Client-only pre-workspace custody. No daemon resource exists by implication.
 use std::{future::Future, pin::Pin};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use octarium_domain::{
     SessionId,
+    session::PromptImage,
     workspace::{ProjectId, TerminalAgentKind, WorkspaceId},
 };
 use serde::{Deserialize, Serialize};
@@ -38,6 +40,51 @@ impl std::fmt::Debug for WorkspaceDraftPayload {
 impl WorkspaceDraftPayload {
     pub fn is_empty(&self) -> bool {
         self.text.trim().is_empty() && self.attachments.is_empty()
+    }
+
+    /// Validate and preserve the exact image occurrences in a frozen Pi first prompt.
+    /// Other attachment kinds are editable in the draft, but not deliverable by this path.
+    pub fn first_prompt_images(&self) -> Result<Vec<PromptImage>, BackendError> {
+        validate_payload(self)?;
+        if self.is_empty() {
+            return Err(invalid("reserved prompt is empty"));
+        }
+        self.attachments
+            .iter()
+            .map(|attachment| {
+                let WorkspaceDraftAttachment::Image {
+                    mime_type,
+                    data,
+                    display_name,
+                } = attachment
+                else {
+                    return Err(BackendError::new(
+                        ErrorCode::Unsupported,
+                        "only image attachments can be sent with a reserved Pi prompt",
+                    ));
+                };
+                let bytes = STANDARD
+                    .decode(data)
+                    .map_err(|_| invalid("invalid workspace image encoding"))?;
+                let valid = match mime_type.as_str() {
+                    "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+                    "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
+                    "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+                    "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+                    _ => false,
+                };
+                if !valid {
+                    return Err(invalid(
+                        "unsupported workspace image format or mismatched MIME type",
+                    ));
+                }
+                Ok(PromptImage {
+                    mime_type: mime_type.clone(),
+                    data: data.as_str().into(),
+                    display_name: display_name.clone(),
+                })
+            })
+            .collect()
     }
 }
 

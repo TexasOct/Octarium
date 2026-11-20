@@ -63,6 +63,57 @@ pub(super) fn fixture_with_dependencies(
 }
 
 #[test]
+fn archive_hides_and_refuses_acquisition_until_restored_without_composing() {
+    let (_dir, state, key) = fixture();
+    let change = |version, archived| octarium_wire::registry::WireSetWorkspaceArchived {
+        schema: octarium_wire::WIRE_SCHEMA_VERSION,
+        service: octarium_wire::ids::WireServiceId::from(&state.service),
+        workspace: WireWorkspaceKey::from(&key),
+        version,
+        archived,
+    };
+    let before = state.registry_snapshot().unwrap();
+    let initial = before.version.unwrap();
+    state
+        .set_workspace_archived(1, change(initial.clone(), true))
+        .unwrap();
+    assert!(
+        state
+            .registry_snapshot()
+            .unwrap()
+            .to_api()
+            .unwrap()
+            .workspaces
+            .is_empty()
+    );
+    assert!(matches!(
+        state.acquire(1, &key),
+        WireWorkspacePoll::Failed { .. }
+    ));
+    let archives = state.workspace_archives();
+    assert_eq!(archives.workspaces[0].to_api().unwrap().id, key.workspace);
+    assert!(
+        state
+            .set_workspace_archived(1, change(initial, false))
+            .is_err()
+    );
+    state
+        .set_workspace_archived(1, change(archives.version, false))
+        .unwrap();
+    assert!(state.workspace_archives().workspaces.is_empty());
+    assert_eq!(
+        state
+            .registry_snapshot()
+            .unwrap()
+            .to_api()
+            .unwrap()
+            .workspaces[0]
+            .id,
+        key.workspace
+    );
+}
+
+#[test]
 fn preselection_workspace_rename_publishes_exact_fences_without_runtime_composition() {
     let (_dir, state, workspace) = fixture();
     let before = state.registry_snapshot().unwrap().to_api().unwrap();

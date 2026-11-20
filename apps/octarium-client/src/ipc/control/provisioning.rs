@@ -15,7 +15,7 @@ use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_protocol::RequestId;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
-    workspace_provisioning::{
+    workspace::provisioning::{
         FEATURE_WORKSPACE_PROVISIONING_RESERVE, OPERATION_WORKSPACE_PROVISIONING,
         WireWorkspaceProvisioningAction, WireWorkspaceProvisioningReply,
         WireWorkspaceProvisioningRequest,

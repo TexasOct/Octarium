@@ -37,6 +37,11 @@ pub struct RemoteFiles {
     workspace: WorkspaceKey,
     daemon: octarium_wire::ids::WireServiceId,
     create_file: bool,
+    create_directory: bool,
+    #[cfg(feature = "nsh")]
+    tree_stream: bool,
+    #[cfg(feature = "nsh")]
+    tree_delta: bool,
 }
 impl RemoteFiles {
     pub(crate) fn new(
@@ -52,9 +57,20 @@ impl RemoteFiles {
                 .capabilities
                 .features
                 .iter()
-                .any(|feature| feature == octarium_wire::file_create::FEATURE_FILE_CREATE),
+                .any(|feature| feature == octarium_wire::files::create::FEATURE_FILE_CREATE),
+            #[cfg(feature = "nsh")]
+            tree_stream: bootstrap.capabilities.features.iter().any(|f| f == octarium_wire::files::FEATURE_FILES_TREE_STREAM),
+            #[cfg(feature = "nsh")]
+            tree_delta: bootstrap.capabilities.features.iter().any(|f| f == octarium_wire::files::FEATURE_FILES_TREE_DELTA),
+            create_directory: bootstrap
+                .capabilities
+                .features
+                .iter()
+                .any(|feature| feature == octarium_wire::files::create::FEATURE_DIRECTORY_CREATE),
         }
     }
+    pub(crate) fn supports_directory_create(&self) -> bool { self.create_file && self.create_directory }
+
     pub fn workspace(&self) -> &WorkspaceKey {
         &self.workspace
     }

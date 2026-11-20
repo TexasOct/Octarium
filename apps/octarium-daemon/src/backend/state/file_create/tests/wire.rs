@@ -1,6 +1,6 @@
 //! Exercise the real named dispatcher and strict typed DTOs over the real store.
 use octarium_protocol::{OperationName, OperationRequest, Outcome, RequestId};
-use octarium_wire::{WIRE_SCHEMA_VERSION, file_create::*};
+use octarium_wire::{WIRE_SCHEMA_VERSION, files::create::*};
 
 use super::*;
 
@@ -243,7 +243,7 @@ fn typed_dispatch_refuses_wrong_scope_and_damaged_payload_without_consuming_gran
 }
 
 #[test]
-fn typed_directory_is_durably_unsupported_and_missing_inspection_is_not_execution() {
+fn typed_directory_has_a_durable_result_and_missing_inspection_is_not_execution() {
     let (dir, state, workspace) = fixture();
     acquire(&state, 1, &workspace);
     let (scope, grant, authority) = capture(&state, &workspace);
@@ -259,6 +259,7 @@ fn typed_directory_is_durably_unsupported_and_missing_inspection_is_not_executio
         },
     )
     .unwrap();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     assert!(matches!(
         reply.value,
         WireFileCreateValue::Original {
@@ -272,7 +273,15 @@ fn typed_directory_is_durably_unsupported_and_missing_inspection_is_not_executio
             ..
         }
     ));
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     assert!(!dir.path().join("project/folder").exists());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        assert!(matches!(reply.value, WireFileCreateValue::Original {
+            record: Some(WireFileOperationRecord { status: WireFileOperationStatus::Completed { .. }, .. }), ..
+        }));
+        assert!(dir.path().join("project/folder").is_dir());
+    }
     intent.key.operation = FileOperationId::generate().unwrap().as_str().into();
     let reply = answer(
         &state,

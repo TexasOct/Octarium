@@ -339,7 +339,7 @@ append-only provisioning custody.
 Unknown save outcomes require explicit reload and exact original save retry.
 The mounted status is nonmodal and polls payload-free status rather than cloning
 draft bodies. The standalone native editor and read-only target discovery are
-mounted. The Pi text first-Send coordinator uses the same lease-owning worker.
+mounted. The Pi first-Send coordinator uses the same lease-owning worker.
 Merely opening or
 editing the page creates no backend/workspace or fake session key/controller,
 and the existing eager project/workspace route is unchanged. Coverage exercises the
@@ -430,8 +430,11 @@ the same body. Legacy active drafts conservatively retain the editable payload.
 Checked reload reconciles the exact attempted settlement and preserves queued
 edits. Explicit Inspect can return archived proof locally without replay.
 
-The NSH Draft page enables first Send for an adopted text-only Pi composer with
-confirmed project and model settings on the current daemon. Check original send
+The NSH Draft page enables first Send for an adopted Pi composer with confirmed
+project and model settings on the current daemon. The first prompt can contain
+text, images, or both; images require a selected model that declares image input
+and a daemon that advertises reserved image execution. The original preserves
+attachment order and duplicates. Check original send
 queries the retained operation. After durable settlement, the page requests a
 best-effort registry refresh. Automatic selection requires the same editor and
 foreground intent, the listed project and workspace, the observed native opening,
@@ -656,7 +659,8 @@ performs no discovery, process spawn, SDK read or acquisition. It requires cache
 exact provider/model identity and known supported thinking, with a static
 default-denied input policy. Text-file framing is shared with ordinary delivery;
 Codex checks 64 KiB of raw framed UTF-8, Pi has no invented text ceiling, and
-images remain Unsupported without model-specific capability evidence.
+Pi images require an explicit provider/model with affirmative image input
+evidence in the project catalog and a valid, bounded frozen payload.
 
 One existing adapter transaction reserves the original, project-local unique
 Placeholder workspace, session membership/epoch and effective agent/settings.
@@ -726,7 +730,7 @@ retained service and runtime lease through the actual effect. This store
 operation alone provides neither runtime dispatch nor native acceptance.
 
 The sessions owner now implements a trusted one-attempt dispatcher for an
-already-attached Pi text destination. It consumes the winner, requires exact
+already-attached Pi destination. It consumes the winner, requires exact
 settled settings from the same retained resource, and holds original membership
 and runtime-generation guards through bounded send. Withdrawal and send entry
 share one atomic ordering point; winning work retains its producer until drain.
@@ -786,8 +790,11 @@ A separate host `start_reserved_prompt` forwarding call exposes the fresh-start
 service continuation through the same exact retained-acquisition guards; the host
 does not implement another startup state machine. The daemon
 `workspace.provisioning.execute.v1` operation, gated by
-`workspace.provisioning.execute_pi_text.v1` at schema 21, checks the exact durable
-reservation and arms before acquisition or startup. Its 64 retained process
+`workspace.provisioning.execute_pi_text.v1`, remains text-only. The separate
+`workspace.provisioning.execute_images.v1` operation is gated by
+`workspace.provisioning.execute_pi_images.v1` at the same schema 21. Both check
+the exact durable reservation and arm before acquisition or startup. They share
+the same original-only Inspect, custody and native-ACK rules. The 64 retained process
 originals are not evicted. At most two Execute calls wait on its existing four
 request workers, leaving capacity for Inspect and explicit control. Acquisition
 and ticket promotion share one lock order; internal interest has no fabricated

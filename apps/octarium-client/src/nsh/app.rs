@@ -30,7 +30,6 @@ pub fn App() -> impl IntoElement {
     let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
     let local_ready = Arc::new(AtomicBool::new(false));
     let state = ViewState::new(local_ready.clone());
-    provide_context(style::CompositionVisualPolicy(state.composition_blocked()));
     let pane = Pane::new(&state);
     let notifications = feedback::install(&state);
     let layout = Layout::new(&state, &pane);

@@ -32,6 +32,8 @@ pub struct DraftComposerPanel {
     pub attachments: ReadSignal<Vec<DraftAttachment>>,
     pub image_label: String,
     pub remove_attachment: Rc<dyn Fn(u64)>,
+    pub add_attachment: Rc<dyn Fn()>,
+    pub add_attachment_disabled: Memo<bool>,
 }
 
 /// Mount the source editor once; changing attachments only rebuilds keyed tiles.
@@ -49,6 +51,8 @@ pub fn draft_panel(
         attachments,
         image_label,
         remove_attachment,
+        add_attachment,
+        add_attachment_disabled,
     } = panel;
     let attachment_height = signal(0.0_f32);
     let editor_height = computed(move || {
@@ -111,6 +115,15 @@ pub fn draft_panel(
         ))
         .child(
             composer_toolbar()
+                .child(
+                    super::attachments::add_button(
+                        copy,
+                        octarium_i18n::message::MessageId::WorkspaceDraftAddImages,
+                        add_attachment_disabled,
+                    )
+                    .disabled(move || add_attachment_disabled.get())
+                    .on_press(move || add_attachment()),
+                )
                 .child(
                     composer_picker_group()
                         .child(model_picker)

@@ -114,7 +114,7 @@ impl Recoveries {
         &mut self,
         composers: &mut Composers,
         snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
-        pinned: bool,
+        pinned: &dyn Fn(&SessionKey) -> bool,
         stopping: bool,
     ) -> bool {
         let now = Instant::now();
@@ -206,7 +206,7 @@ impl Recoveries {
                         let Some(snapshot) = snapshots.get(&transfer.key.lease.session) else {
                             continue;
                         };
-                        if pinned {
+                        if pinned(&transfer.key.lease.session) {
                             continue;
                         }
                         if let Err(error) = composers.observe(&transfer.key.lease.session) {
@@ -367,7 +367,7 @@ mod tests {
         }]);
         let mut composers = Composers::without_persistence();
         let snapshots = HashMap::new();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         let request = receiver.try_recv().unwrap();
         assert!(request.completion.begin_execution().unwrap());
         assert!(
@@ -386,7 +386,7 @@ mod tests {
                 payloads: vec![],
             }))
             .unwrap();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         assert!(receiver.try_recv().is_err());
         assert!(matches!(
             recoveries.custody.as_ref().unwrap().transfers[0].phase,
@@ -400,7 +400,7 @@ mod tests {
         recoveries.discover_key(&key);
         let mut composers = Composers::without_persistence();
         let snapshots = HashMap::new();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         let request = receiver.try_recv().unwrap();
         assert!(request.completion.begin_execution().unwrap());
         recoveries.withdraw();
@@ -410,7 +410,7 @@ mod tests {
             .completion
             .complete(Ok(CommandResult::Applied { revision: 1 }))
             .unwrap();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         assert!(recoveries.is_settled());
         assert!(receiver.try_recv().is_err());
         assert!(!composers.recovery_durable(&key));
@@ -461,7 +461,7 @@ mod tests {
         ));
         let snapshots = HashMap::from([(key.lease.session.clone(), snapshot.clone())]);
         recoveries.discover_key(&key);
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         let request = receiver.try_recv().unwrap();
         assert!(request.completion.begin_execution().unwrap());
         let claim = RequestId {
@@ -486,7 +486,7 @@ mod tests {
                 }],
             }))
             .unwrap();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         assert!(!composers.recovery_durable(&key));
         assert!(receiver.try_recv().is_err());
         composers.tick();
@@ -498,7 +498,7 @@ mod tests {
             vec![image.clone(), image]
         );
         assert_eq!(commit.payload.imported(), std::slice::from_ref(&key));
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         assert!(receiver.try_recv().is_err()); // accepted disk request is not durability
         commit
             .completion
@@ -511,7 +511,7 @@ mod tests {
             .unwrap();
         composers.tick();
         assert!(composers.recovery_durable(&key));
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         let ack = receiver.try_recv().unwrap();
         assert!(ack.completion.begin_execution().unwrap());
         assert!(
@@ -523,10 +523,10 @@ mod tests {
                 "known ACK refusal",
             )))
             .unwrap();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         assert!(receiver.try_recv().is_err());
         recoveries.custody.as_mut().unwrap().transfers[0].retry = Instant::now();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         let retry = receiver.try_recv().unwrap();
         assert!(retry.completion.begin_execution().unwrap());
         assert!(
@@ -540,7 +540,7 @@ mod tests {
                 claim,
             }))
             .unwrap();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         assert!(matches!(
             recoveries.custody.as_ref().unwrap().transfers[0].phase,
             Phase::Done
@@ -643,7 +643,7 @@ mod receipt_origin_tests {
         );
         assert!(!composers.import_item_receipt(&key, &batch("tail"), &snapshot));
         recoveries.discover_key(&key);
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         let claim_request = receiver.try_recv().unwrap();
         claim_request.completion.begin_execution().unwrap();
         let claim = RequestId {
@@ -659,14 +659,14 @@ mod receipt_origin_tests {
                 payloads: batch("late flight"),
             }))
             .unwrap();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         assert!(
             receiver.try_recv().is_err(),
             "import admission is not ACK authority"
         );
         assert!(!composers.recovery_durable(&key));
         settle(&mut composers);
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         let ack = receiver.try_recv().unwrap();
         assert!(
             matches!(&ack.payload, Command::AcknowledgeQueueRecovery { key: actual, claim: token } if actual == &key && token == &claim)
@@ -679,7 +679,7 @@ mod receipt_origin_tests {
                 claim,
             }))
             .unwrap();
-        recoveries.tick(&mut composers, &snapshots, false, false);
+        recoveries.tick(&mut composers, &snapshots, &|_| false, false);
         assert!(receiver.try_recv().is_err());
         let saved = store.load(&key.lease.session).unwrap();
         assert_eq!(saved.drafts().prompt, "unsent\n\ntail\n\nlate flight");
@@ -733,7 +733,7 @@ mod receipt_origin_tests {
             ));
             let snapshots = HashMap::from([(key.lease.session.clone(), snapshot)]);
             recoveries.discover_key(&key);
-            recoveries.tick(&mut composers, &snapshots, false, false);
+            recoveries.tick(&mut composers, &snapshots, &|_| false, false);
             let request = receiver.try_recv().unwrap();
             request.completion.begin_execution().unwrap();
             request
@@ -748,7 +748,7 @@ mod receipt_origin_tests {
                     payloads: batch("late"),
                 }))
                 .unwrap();
-            recoveries.tick(&mut composers, &snapshots, false, false);
+            recoveries.tick(&mut composers, &snapshots, &|_| false, false);
             composers.tick();
             if legacy {
                 assert!(
@@ -769,7 +769,7 @@ mod receipt_origin_tests {
                 composers.tick();
             }
             for _ in 0..3 {
-                recoveries.tick(&mut composers, &snapshots, false, false);
+                recoveries.tick(&mut composers, &snapshots, &|_| false, false);
             }
             assert!(!composers.recovery_durable(&key));
             assert!(

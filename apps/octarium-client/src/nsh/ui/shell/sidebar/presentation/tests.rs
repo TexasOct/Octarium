@@ -18,15 +18,23 @@ const BRANCH: &str = "release/2026/very-long-feature-name";
 const PROJECT: &str = "特别长的跨主机测试项目名称";
 const HOST: &str = "very-long-hostname.workspace.example.local";
 const WORKTREE: &str = "linked-worktree-for-the-release-2026-feature";
+const SHORT_METADATA: [&str; 4] = ["main", "app", "mini.local", "feature"];
+const LONG_METADATA: [&str; 4] = [BRANCH, PROJECT, HOST, WORKTREE];
 
 #[derive(Clone, PartialEq, Props)]
 struct FixtureProps {
     activity_view: Prop<bool>,
+    short: Prop<bool>,
     width: Prop<f32>,
 }
 
 #[component]
 fn Fixture(props: FixtureProps) -> impl IntoElement {
+    let [branch, project, host, worktree] = if props.short.get() {
+        SHORT_METADATA
+    } else {
+        LONG_METADATA
+    };
     let row = signal(Row {
         service: None,
         request: 0,
@@ -43,11 +51,11 @@ fn Fixture(props: FixtureProps) -> impl IntoElement {
         expanded: false,
         selected: true,
         summary: Some(Summary {
-            daemon: HOST.into(),
-            project: props.activity_view.get().then(|| PROJECT.into()),
+            daemon: host.into(),
+            project: props.activity_view.get().then(|| project.into()),
             git: Some(GitFacts {
-                branch: Some(BRANCH.into()),
-                worktree: Path::new("/worktrees").join(WORKTREE),
+                branch: Some(branch.into()),
+                worktree: Path::new("/worktrees").join(worktree),
             }),
             activity: Activity::Active,
         }),
@@ -64,6 +72,17 @@ fn Fixture(props: FixtureProps) -> impl IntoElement {
 
 #[test]
 fn workspace_metadata_has_one_line_and_separate_text_bounds_in_both_views() {
+    assert_metadata_layout(LONG_METADATA);
+}
+
+#[test]
+fn short_workspace_metadata_keeps_even_gaps_without_stretching() {
+    assert_metadata_layout(SHORT_METADATA);
+}
+
+fn assert_metadata_layout(captions: [&str; 4]) {
+    let [branch_caption, project, host, worktree] = captions;
+    let short = captions == SHORT_METADATA;
     for width in [132.0, 244.0, 312.0] {
         for activity_view in [false, true] {
             let size = Size::new(px(400.0), px(120.0));
@@ -71,6 +90,7 @@ fn workspace_metadata_has_one_line_and_separate_text_bounds_in_both_views() {
             core.set_components(nsh_base::registry());
             core.mount_root(&Root::new::<Fixture>(move || FixtureProps {
                 activity_view: activity_view.into(),
+                short: short.into(),
                 width: width.into(),
             }));
             let mut texts = HashMap::new();
@@ -80,7 +100,7 @@ fn workspace_metadata_has_one_line_and_separate_text_bounds_in_both_views() {
                 for item in batch.items {
                     if let MountItem::Text { id, text, .. } = item {
                         let caption = text.text.to_string();
-                        if [TITLE, BRANCH, PROJECT, HOST, WORKTREE].contains(&caption.as_str()) {
+                        if caption == TITLE || captions.contains(&caption.as_str()) {
                             assert_eq!((text.max_lines, text.ellipsize), (1, EllipsizeMode::Tail));
                             texts.insert(caption, id);
                         }
@@ -90,15 +110,15 @@ fn workspace_metadata_has_one_line_and_separate_text_bounds_in_both_views() {
             let measure = |caption: &str| core.measure(texts[caption]).unwrap();
             let title = measure(TITLE);
             let metadata = if activity_view {
-                vec![BRANCH, PROJECT, HOST, WORKTREE]
+                captions.to_vec()
             } else {
-                vec![BRANCH, HOST, WORKTREE]
+                vec![branch_caption, host, worktree]
             };
-            let branch = measure(BRANCH);
+            let branch = measure(branch_caption);
             assert!(title.page.y.0 < branch.page.y.0);
             assert!(title.page.x.0 + title.frame.size.width.0 <= width + 0.5);
             let mut right = title.page.x.0;
-            for caption in metadata {
+            for (index, caption) in metadata.into_iter().enumerate() {
                 let item = measure(caption);
                 assert!(
                     (item.page.y.0 - branch.page.y.0).abs() <= 0.5,
@@ -108,6 +128,10 @@ fn workspace_metadata_has_one_line_and_separate_text_bounds_in_both_views() {
                     item.page.x.0 >= right - 0.5,
                     "metadata overlaps: {caption} at {width} pt"
                 );
+                if short && width == 312.0 && index != 0 {
+                    let gap = item.page.x.0 - right;
+                    assert!(gap <= 24.0, "unexpected gap before {caption}: {gap} pt");
+                }
                 right = item.page.x.0 + item.frame.size.width.0;
                 assert!(
                     right <= width + 0.5,

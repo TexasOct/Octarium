@@ -218,6 +218,80 @@ impl FilesTreeModel {
             .collect()
     }
 
+    /// Stable interest identity until this branch is refreshed, collapsed or replaced.
+    pub(crate) fn replica_interest(&self) -> Vec<(std::path::PathBuf, u64)> {
+        self.nodes
+            .iter()
+            .filter(|(path, node)| {
+                node.expanded
+                    && node.kind == FileNodeKind::Directory
+                    && node.request_generation != 0
+                    && self.ancestors_current(path)
+            })
+            .map(|(path, node)| {
+                (
+                    path.as_relative_path().to_path_buf(),
+                    node.request_generation,
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn adopt_directory(&mut self, update: crate::DirectoryUpdate) {
+        let path = if update.path.as_os_str().is_empty() {
+            FilesTreePath::Root
+        } else if let Ok(path) = FilesTreePath::entry(&update.path) {
+            path
+        } else {
+            return;
+        };
+        if !self.active
+            || !self.ancestors_current(&path)
+            || !self.nodes.get(&path).is_some_and(|node| {
+                node.expanded
+                    && node.kind == FileNodeKind::Directory
+                    && node.request_generation == update.token
+            })
+        {
+            return;
+        }
+        self.pending.insert(path.clone());
+        let load = TreeLoadRequest {
+            workspace_id: self.workspace_id.clone(),
+            workspace_generation: self.workspace_generation,
+            path,
+            generation: update.token,
+        };
+        match update.entries {
+            Ok(nodes) => {
+                if let Err(error) = self.apply_loaded(&load, nodes) {
+                    self.apply_error(&load, WorkspaceError::Unreadable(error.to_string()));
+                }
+            }
+            Err(error) => {
+                self.apply_error(&load, error);
+            }
+        }
+    }
+
+    /// Renew the root snapshot without discarding the displayed replica. Other
+    /// branches keep their live subscriptions and are reconciled by the root update.
+    pub(crate) fn refresh_replica_root(&mut self) -> Result<(), TreeModelError> {
+        self.ensure_active()?;
+        if self
+            .nodes
+            .get(&FilesTreePath::Root)
+            .is_some_and(|node| node.expanded)
+        {
+            self.start_load(&FilesTreePath::Root)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn replica_loading(&self) -> Option<FilesTreePath> {
+        self.pending.iter().next().cloned()
+    }
+
     pub fn begin_root_load(&mut self) -> Result<TreeLoadRequest, TreeModelError> {
         self.ensure_active()?;
         self.workspace_generation = next_tree_token();

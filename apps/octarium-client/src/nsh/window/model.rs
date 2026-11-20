@@ -59,6 +59,8 @@ pub(crate) struct Model {
     /// Control bootstrap authority for registry navigation, not observation IO.
     pub(crate) registry_service: Option<octarium_api::ServiceId>,
     pub(crate) registry_request: Option<u64>,
+    pub(crate) registry_version: Option<octarium_api::snapshots::RegistryVersion>,
+    pub(crate) archive: crate::runtime::archive::ArchiveView,
     pub(crate) status: Status,
     pub(crate) error: Option<String>,
     pub(crate) connected: bool,
@@ -117,6 +119,8 @@ impl From<Snapshot> for Model {
             service,
             registry_service,
             registry_request,
+            registry_version,
+            archive,
             status,
             error,
             connected,
@@ -134,6 +138,7 @@ impl From<Snapshot> for Model {
             creating,
             created,
             creation_settled,
+            ..
         } = snapshot;
         Self {
             request,
@@ -141,6 +146,8 @@ impl From<Snapshot> for Model {
             service,
             registry_service,
             registry_request,
+            registry_version,
+            archive,
             status: status.into(),
             error,
             connected,

@@ -1,6 +1,6 @@
 //! Shell chrome, dock/reading presentation, settings, pages,
 //! retained host mounts and window overlays.
-pub(crate) mod conversation_view;
+pub(crate) mod conversation;
 // Sessions-list presentation and data projection are paused by product scope.
 // Keep the implementation available without mounting or compiling its wiring.
 // pub(crate) mod conversations;

@@ -9,8 +9,10 @@ use octarium_domain::files::FileFingerprint as DomainFingerprint;
 use crate::{error::WireBackendError, ids::WireFileKey};
 
 mod access;
-
+pub mod create;
+mod tree_stream;
 pub use access::*;
+pub use tree_stream::*;
 
 /// JSON numbers stop at `u64`; a nanosecond timestamp crosses as text so the
 /// full `u128` value survives.

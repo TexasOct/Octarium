@@ -11,7 +11,7 @@ use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
-    file_create::FEATURE_FILE_CREATE,
+    files::create::FEATURE_FILE_CREATE,
     ids::{WireBackendId, WireServiceId},
     registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
 };

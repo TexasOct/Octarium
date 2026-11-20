@@ -32,7 +32,7 @@ Nothing here knows about GPUI, the desktop, or backend composition.
 | [lifecycle](src/service/lifecycle.rs), [startup](src/service/startup.rs), [stop](src/service/stop.rs), [idle](src/service/idle.rs) | Ownership lifecycle, start reservation and bounded retry, exact-generation stop custody, idle-release grace | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [poll](src/service/poll.rs), [prompt](src/service/prompt.rs), [queue](src/service/queue.rs) | Poll scheduling and burst drain, deferred/retained prompt delivery, queue custody phases and dispatch authority | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [bounded](src/service/bounded.rs), [poll](src/service/poll.rs), [idle](src/service/idle.rs), [lifecycle](src/service/lifecycle.rs), [queue](src/service/queue.rs) | Opt-in bounded and accounted poll ownership, typed failures, maintenance, retirement cleanup and drain gates | [Retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
-| [provisioning](src/service/provisioning.rs), [dispatch arbitration](src/service/dispatch.rs) | Consuming, already-attached Pi text transport, exact original registry/runtime/settings fences and nonwaiting withdrawal with retained producer drain | [Dispatch custody](../../docs/spec/workspace/client-preference-persistence-contract.md#durable-dispatch-slot-marker) |
+| [provisioning](src/service/provisioning.rs), [dispatch arbitration](src/service/dispatch.rs) | Consuming, already-attached Pi text and image transport, exact original registry/runtime/settings fences and nonwaiting withdrawal with retained producer drain | [Dispatch custody](../../docs/spec/workspace/client-preference-persistence-contract.md#durable-dispatch-slot-marker) |
 | [validation](src/service/validation.rs), [command](src/service/command.rs), [inspection](src/service/inspection.rs), [logging](src/service/logging.rs) | Capability and lifecycle admission, command/settings delivery, inspection transport, diagnostic snapshots | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
 | [instrumentation alias](../telemetry/src/lib.rs) | Bounded, reviewable event fields for session start, dispatch and stop | [Logging policy](../logging/README.md) |
 
@@ -158,7 +158,7 @@ that fresh generation.
 ## Reserved prompt transport
 
 `RuntimeService::dispatch_reserved_prompt` consumes a newly acknowledged store
-`WorkspaceDispatchWinner` for one already-attached Pi text destination. It does
+`WorkspaceDispatchWinner` for one already-attached Pi destination. It does
 not Open, Create, Ensure, replace an ordinary prompt, reconnect or retry. Exact
 confirmed model/thinking and lifecycle facts must come from the same retained
 resource through `sync_reserved_prompt_settings`, never reservation/chooser

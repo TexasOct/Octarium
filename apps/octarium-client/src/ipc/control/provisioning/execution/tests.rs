@@ -205,6 +205,66 @@ fn preparation_captures_complete_record_and_only_consuming_execute_sends() {
 }
 
 #[test]
+fn images_require_the_negotiated_image_route_and_never_fall_back_to_text() {
+    let mut reservation = original().reservation;
+    reservation.intent.payload.attachments.push(
+        octarium_api::workspace::drafts::WorkspaceDraftAttachment::Image {
+            mime_type: "image/png".into(),
+            data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1FUAAAAASUVORK5CYII=".into(),
+            display_name: None,
+        },
+    );
+    let original = WorkspaceExecutionOriginal::new(reservation).unwrap();
+    let older = peer(service(7), true, |request| {
+        assert_eq!(request.name.as_str(), OPERATION_BOOTSTRAP);
+        None
+    });
+    assert!(matches!(
+        older
+            .control
+            .prepare_workspace_execution(&service(7), original.clone()),
+        Err(RemoteError::Unsupported(_))
+    ));
+
+    let record = original.wire_record();
+    let response = reply(&original, accepted(7));
+    let newer = peer(service(7), true, move |request| {
+        match request.name.as_str() {
+            OPERATION_BOOTSTRAP => {
+                let mut advertised = bootstrap(&service(7), true);
+                advertised
+                    .capabilities
+                    .features
+                    .push(FEATURE_WORKSPACE_IMAGE_EXECUTION.into());
+                Some(completed(advertised))
+            }
+            OPERATION_WORKSPACE_IMAGE_EXECUTION => {
+                let request: WireWorkspaceExecutionRequest =
+                    serde_json::from_value(request.arguments.clone()).unwrap();
+                let WireWorkspaceExecutionAction::Execute { record: actual, .. } = request.action
+                else {
+                    panic!("Execute expected")
+                };
+                assert_eq!(*actual, record);
+                Some(completed(response.clone()))
+            }
+            name if name == OPERATION_WORKSPACE_EXECUTION => {
+                panic!("never drop images and fall back to text")
+            }
+            _ => None,
+        }
+    });
+    let prepared = newer
+        .control
+        .prepare_workspace_execution(&service(7), original)
+        .unwrap();
+    assert!(matches!(
+        prepared.execute(),
+        WorkspaceExecutionOutcome::Accepted(_)
+    ));
+}
+
+#[test]
 fn compact_reservation_requires_complete_local_original_before_dropping_payload() {
     use octarium_api::workspace::drafts::{
         WorkspaceDraftAttachment, WorkspaceDraftProvisioningOriginal,
@@ -521,7 +581,7 @@ fn every_complete_reservation_field_is_correlated_not_only_operation() {
             }
             8 => {
                 record.original.intent.target.agent =
-                    octarium_wire::workspace_provisioning::WireWorkspaceDraftAgent::Session {
+                    octarium_wire::workspace::provisioning::WireWorkspaceDraftAgent::Session {
                         agent: "other".into(),
                     };
                 record.effective_agent = "other".into();
@@ -535,7 +595,7 @@ fn every_complete_reservation_field_is_correlated_not_only_operation() {
                 response.operation = operation;
             }
             10 => record.original.intent.payload.attachments.push(
-                octarium_wire::workspace_provisioning::WireWorkspaceDraftAttachment::TextFile {
+                octarium_wire::workspace::provisioning::WireWorkspaceDraftAttachment::TextFile {
                     name: "extra".into(),
                     text: "text".into(),
                 },

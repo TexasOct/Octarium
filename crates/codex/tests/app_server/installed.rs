@@ -44,11 +44,10 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
     )
     .unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let mut host = CodexHost::new(
-        CodexConfig::new(launcher)
-            .with_read_only()
-            .with_startup_timeout(Duration::from_secs(20)),
-    );
+    let config = CodexConfig::new(launcher)
+        .with_read_only()
+        .with_startup_timeout(Duration::from_secs(20));
+    let mut host = CodexHost::new(config.clone());
     let (tx, wake) = mpsc::channel();
     host.set_event_ready_wake(Some(Arc::new(move || {
         let _ = tx.send(());
@@ -108,8 +107,25 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
             matches!(&event.kind, AgentEvent::Response(response) if response.id.as_deref()==Some(selection.as_str())))
         });
         assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::Response(response) if matches!(&response.payload, ResponsePayload::Selection(Ok(selection)) if selection.session_id == started.native.session_id.0))));
-        let native = started.native.locator;
+        let native = started.native.locator.clone();
         assert!(host.stop(&session, Duration::from_secs(3)).is_terminal());
+        let catalog = octarium_codex::CodexCatalog::new(config);
+        let mut source = catalog
+            .open_history_pages(root.path(), &started.native, HistoryOpenLimits::default())
+            .unwrap();
+        let limit = HistoryPageLimits::new(1).unwrap();
+        let tail = source.read(None, limit).unwrap();
+        let end = &tail.entries[0];
+        assert!(matches!(&end.kind, SessionEntryKind::Message(message)
+            if message.plain_text() == "Native Codex fixture reply 1"));
+        let older = source.read(tail.next_older.as_ref(), limit).unwrap();
+        assert_eq!(older.entries.len(), 1);
+        assert_eq!(end.meta.parent_id, older.entries[0].meta.id);
+        let anchored = source
+            .read_tail_before(end.meta.id.as_deref().unwrap(), limit)
+            .unwrap();
+        assert_eq!(anchored.entries[0].meta.id, older.entries[0].meta.id);
+        drop(source);
         assert_eq!(
             host.start(AgentLaunchRequest::new(session.clone(), root.path()).resuming(native))
                 .unwrap()

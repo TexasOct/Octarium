@@ -16,7 +16,7 @@ use std::{
 };
 
 use octarium_ui_files::{FilesTreePath, TreeProjectionItem, TreeProjectionKey, TreeProjectionKind};
-use octarium_wire::file_create::{
+use octarium_wire::files::create::{
     OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateRequest,
 };
 
@@ -45,6 +45,7 @@ fn FileFixture() -> impl IntoElement {
         Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     );
+    provide_context(inline_file_create(state.clone(), copy.read_only()));
     view()
         .flex_col()
         .w_full()
@@ -75,7 +76,6 @@ fn FileFixture() -> impl IntoElement {
             state.clone(),
             copy.read_only(),
         ))
-        .child(naming(state, copy.read_only()))
         .child(text(move || {
             format!("native-occluded:{}", occlusion.blocked())
         }))
@@ -126,7 +126,7 @@ fn until(ui: &mut MenuHarness, h: &mut MountedHarness, predicate: impl Fn(&MenuH
     }
 }
 fn ready(ui: &mut MenuHarness, h: &mut MountedHarness) {
-    until(ui, h, |ui| ui.inputs.values().any(|input| input.editable));
+    until(ui, h, |ui| ui.texts.values().any(|text| text.contains("original directory is captured")));
 }
 fn submit(ui: &mut MenuHarness) {
     let input = *ui.inputs.keys().next().unwrap();
@@ -183,8 +183,8 @@ fn capture_gates_confirmation_and_native_ime_keeps_the_exact_untrimmed_name() {
     h.install(&peer);
     let (mut ui, mut h) = files_ui(h, false);
     ui.press("New file");
-    assert!(ui.accessibility[&ui.labels["Create"]].state.disabled);
-    assert!(!ui.inputs.values().next().unwrap().editable);
+    assert!(ui.modals.is_empty());
+    assert!(ui.inputs.values().next().unwrap().editable);
     run(&mut ui, |state| {
         state
             .file_naming
@@ -203,8 +203,7 @@ fn capture_gates_confirmation_and_native_ime_keeps_the_exact_untrimmed_name() {
     change(&mut ui, "  chosen 🐙.txt  ");
     composing(&mut ui, true);
     assert!(ui.inputs[&input].editable);
-    assert!(ui.accessibility[&ui.labels["Create"]].state.disabled);
-    assert!(!ui.modals.values().next().unwrap().close_on_escape);
+    assert!(ui.modals.is_empty());
     submit(&mut ui);
     h.pump();
     assert_eq!(executes.load(Ordering::SeqCst), 0);
@@ -216,7 +215,7 @@ fn capture_gates_confirmation_and_native_ime_keeps_the_exact_untrimmed_name() {
             .values()
             .any(|t| t == "File creation is durably confirmed.")
     });
-    assert!(ui.accessibility[&ui.labels["Create"]].state.disabled);
+    assert!(!ui.inputs[&input].editable);
     assert_eq!(captures.load(Ordering::SeqCst), 1);
     assert_eq!(executes.load(Ordering::SeqCst), 1);
 }
@@ -373,7 +372,7 @@ fn a_hidden_original_retains_late_success_or_unknown_without_focus_or_replay() {
         ui.press("Prepare root");
         ready(&mut ui, &mut h);
         change(&mut ui, "new.rs");
-        ui.press("Create");
+        submit(&mut ui);
         waiting.recv_timeout(Duration::from_secs(3)).unwrap();
         ui.press("Dismiss");
         run(&mut ui, |state| {
@@ -463,7 +462,8 @@ fn a_hidden_original_retains_late_success_or_unknown_without_focus_or_replay() {
             });
             assert!(!state.file_name_is_current(&current.token));
         });
-        assert_eq!(ui.modals.len(), 1);
+        assert_eq!(ui.inputs.len(), 1);
+        assert!(ui.modals.is_empty());
         // The resumed presentation must mount live callbacks even when a batch
         // coalesces visible -> hidden -> visible into the same final boolean.
         let dismiss = ui.labels["Dismiss"];
@@ -508,7 +508,7 @@ fn target_replacement_retires_an_unsent_form_instead_of_reviving_it() {
     });
     assert!(
         ui.modals.is_empty(),
-        "an invalidated, unsent modal must not obstruct the replacement"
+        "an invalidated, unsent inline form must not obstruct the replacement"
     );
     run(&mut ui, |state| {
         assert!(

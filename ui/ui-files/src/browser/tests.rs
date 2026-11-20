@@ -10,6 +10,7 @@ use super::*;
 use crate::TreeProjectionKind;
 
 mod preferences;
+mod replica;
 
 fn scope(request: u64, incarnation: u64) -> FilesScope {
     FilesScope {
@@ -149,10 +150,11 @@ fn collapse_while_reading_and_queued_refresh_fence_old_result_without_stalling_o
         .submit(intent(&s, "dir", FilesAction::Expand))
         .unwrap();
     blocked.recv_timeout(Duration::from_secs(1)).unwrap();
-    // Admission is memory-only while the same actor's list is blocked.
+    // Disclosure must publish before the blocked listing can return.
     actor
         .submit(intent(&s, "dir", FilesAction::Collapse))
         .unwrap();
+    await_view(&actor, |v| !v.tree.as_ref().unwrap().children[0].expanded && v.loading.is_none());
     actor
         .submit(intent(&s, "dir", FilesAction::Expand))
         .unwrap();
@@ -217,7 +219,7 @@ fn a_b_a_current_intent_and_incarnation_never_adopt_old_pending_read() {
     assert_eq!(view.scope, Some(fresh_scope));
 }
 #[test]
-fn full_queue_and_disposed_actor_are_visible_nonblocking_refusals() {
+fn disposing_actor_does_not_wait_for_an_in_flight_listing() {
     let s = scope(1, 1);
     let (entered, blocked) = mpsc::channel();
     let (release, gate) = mpsc::channel();
@@ -233,15 +235,7 @@ fn full_queue_and_disposed_actor_are_visible_nonblocking_refusals() {
     )
     .unwrap();
     blocked.recv_timeout(Duration::from_secs(1)).unwrap();
-    for _ in 0..16 {
-        actor.submit(intent(&s, "", FilesAction::Refresh)).unwrap();
-    }
-    assert!(
-        actor
-            .submit(intent(&s, "", FilesAction::Refresh))
-            .unwrap_err()
-            .contains("not admitted")
-    );
+    assert_eq!(actor.latest().unwrap().loading, Some(FilesTreePath::Root));
     let stopping = actor.stop.clone();
     let latest = actor.latest.clone();
     drop(actor);

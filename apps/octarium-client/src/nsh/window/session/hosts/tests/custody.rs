@@ -480,7 +480,13 @@ fn pending_submission_pins_a_body_until_its_processing_watermark() {
         row.composer.sendable = true;
         row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
         row.composer.durable_revision = Some(1);
+        row.composer.text = "send this draft".into();
         state.publish_accepted_model(next);
+    });
+    core.commit();
+    run(&mut core, move || {
+        adopt(&sending_for_send);
+        probe().state.submit_session_hosts();
         sending_for_send.composer.send();
         assert!(sending_for_send.composer.retention_pending());
     });

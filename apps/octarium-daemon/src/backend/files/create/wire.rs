@@ -3,7 +3,7 @@ use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
-    file_create::{
+    files::create::{
         WireFileCreateAction, WireFileCreateReply, WireFileCreateRequest, WireFileCreateScope,
         WireFileCreateValue,
     },

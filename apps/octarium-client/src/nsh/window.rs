@@ -73,6 +73,13 @@ pub(crate) struct ViewState {
     /// Dock navigation observes workspace changes, not transcript publications.
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
     pub(crate) page: Signal<Page>,
+    pub(crate) draft_project: Signal<
+        Option<(
+            u64,
+            octarium_api::ServiceId,
+            octarium_domain::workspace::ProjectId,
+        )>,
+    >,
     /// The local draft composer is the only other navigation-blocking owner.
     pub(crate) draft_composing: Signal<bool>,
     tab_activity: Signal<tab_activity::Ledger>,
@@ -149,6 +156,7 @@ pub(crate) struct ViewState {
     >,
     layout_checkpoint: LayoutCheckpoint,
     layout_ready: Signal<Option<workspace::LayoutReady>>,
+    workspace_creation: Signal<Option<workspace::Creation>>,
     leaf_owner: Owner,
     leaf_index: usize,
     routed: bool,

@@ -530,7 +530,7 @@ impl Projection {
                         );
                     }
                     let previous = self.items.remove(&key);
-                    self.returned_commands.remove(&key);
+                    let returned_command = self.returned_commands.remove(&key);
                     if let Some(index) =
                         self.item_starts.iter().position(|(owner, _)| owner == &key)
                     {
@@ -614,6 +614,13 @@ impl Projection {
                     }
                     for entry in entries {
                         events.push(SessionEvent::EntryAppended { entry });
+                    }
+                    if returned_command {
+                        events.push(SessionEvent::ToolProcessExitPending {
+                            tool_call_id: crate::tools::key(&self.thread, &turn, &id),
+                            tool_name: "shell".into(),
+                            pending: false,
+                        });
                     }
                     if let Some(active) = resume {
                         self.show_stream(&active, &mut events);

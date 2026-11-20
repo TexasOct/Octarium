@@ -6,11 +6,13 @@ use octarium_api::{
     BackendError, ErrorCode,
     files::operations::{FileCreateObservation, FileOperationAuthority, FileOperationStatus},
 };
-#[cfg(test)]
-use octarium_ui_files::TreeProjectionKey;
-use octarium_ui_files::view::{
-    files::CreateTarget,
-    new_file::{NewFilePhase, RefreshCreatedDirectory, can_confirm, can_edit},
+use octarium_ui_files::{
+    TreeProjectionKey,
+    browser::FilesScope,
+    view::{
+        files::{CreateTarget, FileCreateKind},
+        new_file::{NewFilePhase, RefreshCreatedDirectory, can_confirm, can_edit},
+    },
 };
 use octarium_ui_theme::style::ColorRole;
 
@@ -83,10 +85,11 @@ impl Fields {
             token: Rc::new(()),
             refresh: Rc::new(RefreshCreatedDirectory::new(
                 capture.scope.clone(),
-                parent_key,
+                parent_key.clone(),
             )),
             capture,
             target,
+            parent_key,
             restore_focus: Rc::new(move || {
                 trigger.focus();
             }),
@@ -107,6 +110,7 @@ pub(crate) struct Naming {
     pub(crate) token: Rc<()>,
     capture: Capture,
     target: CreateTarget,
+    parent_key: TreeProjectionKey,
     refresh: Rc<RefreshCreatedDirectory>,
     restore_focus: Rc<dyn Fn()>,
     ticket: RootTicket,
@@ -122,6 +126,28 @@ pub(crate) struct Naming {
     receipt_view: Signal<bool>,
 }
 impl Naming {
+    pub(crate) fn kind(&self) -> FileCreateKind {
+        self.target.create_kind
+    }
+
+    pub(crate) fn anchor(&self) -> (&FilesScope, &TreeProjectionKey) {
+        (&self.capture.scope, &self.parent_key)
+    }
+
+    pub(crate) fn editable(&self) -> Memo<bool> {
+        let report = self.report;
+        let confirming = self.confirming;
+        computed(move || {
+            !confirming.get()
+                && report.with(|r| {
+                    matches!(
+                        r.phase,
+                        None | Some(PreparationPhase::Capturing | PreparationPhase::Ready)
+                    )
+                })
+        })
+    }
+
     pub(crate) fn ready(&self) -> Memo<bool> {
         let report = self.report;
         let confirming = self.confirming;
@@ -167,6 +193,7 @@ impl ViewState {
                 && m.selected.as_ref() == Some(&capture.scope.workspace)
                 && m.service.as_ref() == Some(&capture.service)
                 && m.files.scope.as_ref() == Some(&capture.scope)
+                && (target.create_kind == FileCreateKind::File || m.files.can_create_directory)
                 && target.scope == capture.scope
                 && m.files
                     .tree
@@ -187,6 +214,7 @@ impl ViewState {
             key,
             path: octarium_ui_files::FilesTreePath::Root,
             kind: octarium_ui_files::TreeProjectionKind::Directory,
+            create_kind: FileCreateKind::File,
         };
         self.prepare_file_target(capture, target, trigger)
     }
@@ -217,7 +245,9 @@ impl ViewState {
         if self.navigation_blocked()
             || self.close_confirmation_open()
             || self.naming.with(|n| n.is_some())
-            || self.file_naming.with(|f| f.is_some())
+            || self
+                .file_naming
+                .with(|f| f.as_ref().is_some_and(|f| !f.completed()))
             || !self.file_target_current(&capture, &target)
         {
             return Err(BackendError::new(
@@ -272,6 +302,31 @@ impl ViewState {
                 .is_some_and(|f| f.visible.get_untracked() && Rc::ptr_eq(&f.token, token))
         })
     }
+    pub(crate) fn submit_inline_file_name(&self) {
+        let Some(file) = self.file_naming.get_untracked() else {
+            return;
+        };
+        if !file.visible.get_untracked()
+            || !can_confirm(
+                file.editable().get_untracked(),
+                file.composing.get_untracked(),
+                &file.value.get_untracked(),
+            )
+            || self.navigation_blocked()
+        {
+            return;
+        }
+        // Remember this one Enter while the exact directory grant arrives.
+        if file
+            .report
+            .with_untracked(|r| matches!(r.phase, None | Some(PreparationPhase::Capturing)))
+        {
+            file.confirming.set(true);
+        } else {
+            self.confirm_file_name();
+        }
+    }
+
     pub(crate) fn confirm_file_name(&self) {
         let Some(file) = self.file_naming.get_untracked() else {
             return;
@@ -297,7 +352,10 @@ impl ViewState {
             return;
         }
         file.confirming.set(true);
-        if let Err(error) = file.ticket.confirm(file.value.get_untracked()) {
+        if let Err(error) = file
+            .ticket
+            .confirm_kind(file.value.get_untracked(), file.kind())
+        {
             file.confirming.set(false);
             file.report.update(|r| r.error = Some(error));
         }
@@ -376,6 +434,11 @@ impl ViewState {
                 ..Default::default()
             },
         };
+        let became_ready = next.phase == Some(PreparationPhase::Ready)
+            && file
+                .report
+                .with_untracked(|r| matches!(r.phase, None | Some(PreparationPhase::Capturing)));
+        let queued_enter = file.confirming.get_untracked();
         if matches!(
             next.phase,
             Some(PreparationPhase::Ready | PreparationPhase::Finished)
@@ -410,6 +473,11 @@ impl ViewState {
             // Even an unconfirmed persistence attempt retains its original.
             self.file_naming_fields.custody.borrow_mut().take();
             self.file_naming.set(None);
+        }
+        // A queued Enter is consumed exactly once and only while its form owns
+        // a freshly ready grant. Dismissal/target loss never dispatch it.
+        if file.visible.get_untracked() && queued_enter && became_ready {
+            self.confirm_file_name();
         }
         // Do not discard unknown originals. Recovery UI is a separate explicit
         // interaction; there is no automatic Inspect or retry from this poller.

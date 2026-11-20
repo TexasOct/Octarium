@@ -43,12 +43,19 @@ use crate::{
 /// How long a subscription poller waits between empty polls.
 const SUBSCRIPTION_POLL: Duration = Duration::from_millis(15);
 /// Subscriptions one lane may hold before the daemon reports backpressure.
-const MAX_SUBSCRIPTIONS: usize = 16;
+pub(super) const MAX_SUBSCRIPTIONS: usize = 16;
 
 #[cfg(test)]
 mod logging_tests;
 pub(super) struct SubscriptionHandle {
     pub(super) stop: Arc<AtomicBool>,
+    pub(super) files: Option<super::files_tree::InterestMailbox>,
+}
+impl Drop for SubscriptionHandle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(files) = &self.files { files.wake(); }
+    }
 }
 
 pub(super) type Subscriptions = Arc<Mutex<HashMap<u64, SubscriptionHandle>>>;
@@ -276,7 +283,7 @@ fn start_subscription(
     let stop = Arc::new(AtomicBool::new(false));
     subscriptions.lock_or_recover().insert(
         payload.subscription,
-        SubscriptionHandle { stop: stop.clone() },
+        SubscriptionHandle { stop: stop.clone(), files: None },
     );
     let poller_writer = writer.clone();
     let poller_limits = *limits;
@@ -320,7 +327,6 @@ pub(super) fn unsubscribe(
     let removed = subscriptions
         .lock_or_recover()
         .remove(&payload.subscription)
-        .map(|handle| handle.stop.store(true, Ordering::Release))
         .is_some();
     writer.send_result(OperationResult::new(
         id,
@@ -601,6 +607,7 @@ pub(super) fn event_requested(
     body: &WireSubscriptionEventBody,
 ) -> bool {
     match body {
+        WireSubscriptionEventBody::FileDirectoryChanged { .. } | WireSubscriptionEventBody::FileDirectoryPatched { .. } => false,
         WireSubscriptionEventBody::RegistryChanged { .. } => {
             resources.contains(&WireSubscriptionResource::Registry)
         }

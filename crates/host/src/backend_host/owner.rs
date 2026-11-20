@@ -385,6 +385,27 @@ impl LocalBackendOwner {
         })
     }
 
+    /// Forget a fully joined host so archived workspaces no longer use slot capacity.
+    pub fn forget_retired_workspace(
+        &mut self,
+        token: &WorkspaceAcquireToken,
+    ) -> Result<(), BackendError> {
+        let slot = self.slot_mut(token)?;
+        if !matches!(slot.state, SlotState::Retired)
+            || slot
+                .retirement
+                .as_ref()
+                .is_none_or(|retirement| retirement.error.is_some())
+        {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "workspace retirement has not completed",
+            ));
+        }
+        self.slots.remove(&token.workspace);
+        Ok(())
+    }
+
     pub fn acquire_workspace(
         &mut self,
         workspace: WorkspaceKey,

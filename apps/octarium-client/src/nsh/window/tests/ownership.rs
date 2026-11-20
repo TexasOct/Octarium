@@ -44,7 +44,6 @@ impl SessionPort for BindingMailbox {
     fn acknowledge_binding(&self, _: u64, _: SessionKey, _: u64, _: u64) -> Result<(), String> {
         Ok(())
     }
-    fn composing(&self, _: bool) {}
     fn send(&self, _: u64, _: octarium_ui_sessions::controller::SendIntent) -> Result<(), String> {
         Err("not used".into())
     }

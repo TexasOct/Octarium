@@ -39,6 +39,58 @@ fn returned_command_invocation_finishes_before_its_background_process() {
     for event in p.notification("item/started", &start).unwrap() {
         state.apply(event);
     }
+    let visible = |state: &octarium_domain::ConversationState| {
+        use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+        use octarium_domain::{RuntimeState, SessionId, SessionSummary, workspace::WorkspaceId};
+        let id = SessionId::new("window-probe");
+        let snapshot = SessionSnapshot {
+            key: SessionKey {
+                workspace: WorkspaceKey {
+                    backend: BackendId::parse("local").unwrap(),
+                    workspace: WorkspaceId::new(),
+                },
+                session: id.clone(),
+            },
+            summary: SessionSummary {
+                id,
+                session_file: None,
+                workspace_root: "/tmp".into(),
+                name: None,
+                name_display: None,
+                first_message: None,
+                last_activity: 0,
+                runtime_state: RuntimeState::Idle,
+                unread_activity: false,
+            },
+            opening: None,
+            generation: Some(1),
+            input_capabilities: None,
+            permissions: vec![],
+            permission_timeout: None,
+            commands: None,
+            transition_prepared: false,
+            extension_request_version: None,
+            editor_text: None,
+            revision: 1,
+            transcript: Default::default(),
+            conversation: state.into(),
+            reading_window: None,
+            read_state: Default::default(),
+            settings: Default::default(),
+            runtime: RuntimeState::Idle,
+            queue: vec![],
+            queue_state: None,
+        };
+        snapshot
+            .windowed(300)
+            .conversation
+            .activities
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let tool = crate::tools::key("thread", "turn", "call");
+    assert_eq!(visible(&state), std::slice::from_ref(&tool));
     let receipt = json!({"threadId":"thread","turnId":"turn","item":{"type":"function_call_output","call_id":"call","output":"Process running with session ID 42"}});
     let events = p
         .notification("rawResponseItem/completed", &receipt)
@@ -60,6 +112,11 @@ fn returned_command_invocation_finishes_before_its_background_process() {
     assert_eq!(
         state.activities.values().next().unwrap().state,
         octarium_domain::ActivityState::Succeeded
+    );
+    assert_eq!(
+        visible(&state),
+        std::slice::from_ref(&tool),
+        "invocation return is not process exit"
     );
     assert_eq!(p.items.len(), 1, "retain the background process owner");
     assert!(
@@ -111,6 +168,13 @@ fn returned_command_invocation_finishes_before_its_background_process() {
         state.apply(event);
     }
     assert_eq!(state.activities.len(), 1);
+    assert_eq!(visible(&state), [tool]);
+    assert!(
+        state
+            .activities
+            .values()
+            .all(|activity| !activity.awaiting_process_exit)
+    );
     assert_eq!(
         state.activities.values().next().unwrap().state,
         octarium_domain::ActivityState::Failed

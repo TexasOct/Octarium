@@ -39,6 +39,7 @@ use super::{
 };
 use crate::ipc::ledger::Ledger;
 
+mod archive;
 mod provisioning;
 mod removal;
 #[cfg(test)]
@@ -450,6 +451,7 @@ impl DaemonState {
         description: Option<String>,
     ) -> Result<WireProjectRegistered, WireBackendError> {
         let project = super::files::validate(root)?;
+        let _admission = self.workspace_operation()?;
         let owner = self.owner.lock_or_recover();
         let result = owner
             .registry()
@@ -474,6 +476,7 @@ impl DaemonState {
         &self,
         definition: &octarium_wire::catalog::WireWorkspaceDefinition,
     ) -> Result<WireWorkspaceRegistered, WireBackendError> {
+        let _admission = self.workspace_operation()?;
         let owner = self.owner.lock_or_recover();
         let result = owner
             .registry()
@@ -650,6 +653,7 @@ impl DaemonState {
             },
             other => other,
         };
+        let _admission = self.workspace_operation()?;
         let owner = self.owner.lock_or_recover();
         let registry = owner.registry();
         let result = match command {
@@ -893,7 +897,7 @@ impl DaemonState {
         self.workspace_admission.try_read().map_err(|_| {
             WireBackendError::new(
                 WireErrorCode::Busy,
-                "workspace mutation is fenced by registry removal",
+                "workspace operations are temporarily fenced by a registry transition",
             )
         })
     }

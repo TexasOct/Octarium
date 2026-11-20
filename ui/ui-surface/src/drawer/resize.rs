@@ -94,6 +94,7 @@ pub fn resize_grip(
     let dragging = move || resize.with(|state| state.origin.is_some());
     let highlighted = move || !disabled.get() && interaction.get() != ResizeHandleState::Idle;
     style::resize_target()
+        .disabled_style(|s| s.opacity(1.0))
         .group_named("drawer-resize")
         .absolute()
         .top(px(0.0))

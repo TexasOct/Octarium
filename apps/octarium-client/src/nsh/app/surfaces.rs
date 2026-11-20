@@ -184,9 +184,13 @@ pub(super) fn mount(
                             })
                             .p(move || px(gap.get()))
                             .child(
-                                pages
-                                    .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
-                                    .expect("registered settings page"),
+                                octarium_ui_surface::dock::frame(compact)
+                                    .bg(workspace_fill)
+                                    .child(
+                                        pages
+                                            .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
+                                            .expect("registered settings page"),
+                                    ),
                             ),
                         )
                         .child(
@@ -213,7 +217,15 @@ pub(super) fn mount(
                         )
                         // Sessions list intentionally unmounted: no column or
                         // list-data projection is part of the message window.
-                        .child(draft_area(&panel_state, settings_open).child(draft_page))
+                        .child(
+                            draft_area(&panel_state, settings_open)
+                                .p(move || px(gap.get()))
+                                .child(
+                                    octarium_ui_surface::dock::frame(compact)
+                                        .bg(workspace_fill)
+                                        .child(draft_page),
+                                ),
+                        )
                         .child(
                             workspace_area(&panel_state, &panel_layout, settings_open).child({
                                 pages

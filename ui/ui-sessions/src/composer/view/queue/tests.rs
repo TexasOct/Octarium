@@ -61,6 +61,7 @@ struct Port(
     RefCell<Vec<QueueIntent>>,
     RefCell<Vec<crate::controller::ImportAttachments>>,
     RefCell<Option<Vec<(EditAck, String)>>>,
+    RefCell<Option<Vec<SendIntent>>>,
 );
 impl SessionPort for Port {
     fn edit(
@@ -94,13 +95,17 @@ impl SessionPort for Port {
     fn acknowledge_binding(&self, _: u64, _: SessionKey, _: u64, _: u64) -> Result<(), String> {
         Ok(())
     }
-    fn composing(&self, _: bool) {}
     fn change_queue_item(&self, _: u64, intent: QueueIntent) -> Result<(), String> {
         self.0.borrow_mut().push(intent);
         Ok(())
     }
-    fn send(&self, _: u64, _: SendIntent) -> Result<(), String> {
-        panic!("queue control must not synthesize Send")
+    fn send(&self, _: u64, intent: SendIntent) -> Result<(), String> {
+        self.3
+            .borrow_mut()
+            .as_mut()
+            .expect("unexpected Send")
+            .push(intent);
+        Ok(())
     }
     fn stop_work(&self, _: u64, _: StopIntent) -> Result<(), String> {
         panic!("priority must not abort")
@@ -223,13 +228,7 @@ fn Fixture() -> impl IntoElement {
     let port = Rc::new(Port::default());
     let selected = signal(Some(key));
     SELECTED.set(Some(selected));
-    let composer = Composer::new(
-        model,
-        selected,
-        signal(false),
-        Some(port.clone()),
-        Rc::new(|| {}),
-    );
+    let composer = Composer::new(model, selected, Some(port.clone()), Rc::new(|| {}));
     composer.start();
     let copy = signal_with(
         Rc::new(RefCell::new(octarium_i18n::I18n::new(Default::default()))),

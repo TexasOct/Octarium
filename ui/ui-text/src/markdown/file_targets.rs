@@ -121,19 +121,40 @@ pub fn file_token(token: &str) -> Option<std::ops::Range<usize>> {
     }
     let start = token.len()
         - token
-            .trim_start_matches(['(', '[', '{', '<', '\'', '"', '`'])
+            .trim_start_matches([
+                '(', '[', '{', '<', '\'', '"', '`', '（', '【', '《', '「', '『', '“', '‘',
+            ])
             .len();
     let text = token[start..].trim_end_matches([
-        ')', ']', '}', '>', '\'', '"', '`', ',', '.', ';', '!', '，', '。', '；',
+        ')', ']', '}', '>', '\'', '"', '`', ',', '.', ';', '!', '，', '。', '；', '、', '！', '？',
+        '：', '）', '】', '》', '」', '』', '”', '’',
     ]);
+    // Whitespace isn't a reliable word boundary in CJK prose. Never link
+    // across a sentence delimiter, even when a fragment looks like a filename.
+    if text.contains([
+        '，', '。', '；', '、', '！', '？', '：', '（', '）', '【', '】', '《', '》', '「', '」',
+        '『', '』', '“', '”', '‘', '’',
+    ]) {
+        return None;
+    }
     let target = parse_file_link(text)?;
     let path = target.path.to_str()?;
-    // Avoid interpreting fractions and trailing-slash directories as files.
-    if path.ends_with('/')
-        || !path.contains('/')
-        || (!target.path.is_absolute() && !path.chars().any(char::is_alphabetic))
-    {
+    if path.ends_with('/') || !path.contains('/') {
         return None;
+    }
+    if !target.path.is_absolute() && !path.starts_with("./") && !path.starts_with("../") {
+        // A bare slash can be prose (e.g. 文件/文件夹 or and/or). Require
+        // a location suffix or evidence in the final component, not a dot
+        // elsewhere in the token.
+        let name = target.path.file_name()?.to_str()?;
+        if !path.chars().any(char::is_alphabetic)
+            || (target.line.is_none()
+                && !name.rsplit_once('.').is_some_and(|(_, suffix)| {
+                    !suffix.is_empty() && suffix.chars().all(char::is_alphanumeric)
+                }))
+        {
+            return None;
+        }
     }
     Some(start..start + text.len())
 }

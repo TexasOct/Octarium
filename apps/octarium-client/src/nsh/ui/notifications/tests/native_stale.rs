@@ -102,7 +102,6 @@ fn NativeRace() -> impl IntoElement {
     let composer = Composer::new(
         model,
         signal(Some(key)),
-        signal(false),
         Some(mailbox.clone()),
         Rc::new(|| {}),
     );
@@ -404,7 +403,17 @@ fn committed_text_race(ime: bool) {
         ));
         d.act(|f| {
             assert!(f.composer.composing().get());
-            assert!(f.inbox.composing());
+            assert!(
+                f.inbox.composing(
+                    f.composer
+                        .editor_proposal()
+                        .unwrap()
+                        .source
+                        .key
+                        .as_ref()
+                        .unwrap()
+                )
+            );
             assert!(f.composer.send_disabled());
             assert!(f.composer.permission_source().is_none());
         });

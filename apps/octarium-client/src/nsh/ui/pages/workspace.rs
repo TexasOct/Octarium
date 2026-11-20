@@ -209,7 +209,7 @@ pub(in crate::nsh) fn workspace_tiles(
                 focus,
                 || 0.0,
                 move || {
-                    crate::nsh::ui::conversation_view::conversation_reading(
+                    crate::nsh::ui::conversation::conversation_reading(
                         clip_state.clone(),
                         layout.clone(),
                         reading_visible,

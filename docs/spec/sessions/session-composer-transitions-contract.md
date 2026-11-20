@@ -313,7 +313,7 @@ changing editor identity or draft ownership.
 
 Good: the queue source held `old`, the editor now shows `new`, and `clear_queue` restored `old\n\nreturned` before the idle notification. Prompt shows `new\n\nreturned`, followed by any distinct existing Prompt, with complete image multiplicity and an empty consumed source.
 
-Base: a queue payload with a whitespace-only caption and an image becomes a sendable idle Prompt with the same visible caption and image. An explicit Steer-to-Follow-up choice still displays Follow-up's independent draft.
+Base: a queue payload with a whitespace-only caption and an image becomes an idle Prompt with the same visible caption and image. The worker still recognizes this recovered payload, but the Composer Send button requires non-whitespace committed text. An explicit Steer-to-Follow-up choice still displays Follow-up's independent draft.
 
 Bad: rebind idle input to an old Prompt without adopting the visible queue payload; clear a local draft because `clear_queue` returned empty; enable thinking from stale offline levels; or move every import job whenever the displayed mode changes.
 

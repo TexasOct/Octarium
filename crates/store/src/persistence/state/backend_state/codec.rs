@@ -84,6 +84,7 @@ pub fn decode_backend_state(bytes: &[u8]) -> Result<BackendStateV4, MigrationErr
                 session_epochs: old.session_epochs,
                 projects: old.projects,
                 workspaces: old.workspaces,
+                archived_workspaces: Default::default(),
                 workspace_naming: old.workspace_naming.unwrap_or_default(),
                 project_agents: old.project_agents,
                 session_agents: old.session_agents,

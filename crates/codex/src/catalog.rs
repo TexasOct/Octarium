@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use crate::{protocol::Projection, runtime::CatalogConnection, storage};
 
+mod history_pages;
+
 /// Native history and model discovery under one captured launch policy.
 pub struct CodexCatalog(pub(crate) crate::CodexConfig);
 impl CodexCatalog {
@@ -244,6 +246,23 @@ impl AgentCatalog for CodexCatalog {
             binding: None,
             history,
         })
+    }
+    fn open_history_pages(
+        &self,
+        workspace: &Path,
+        identity: &NativeSessionIdentity,
+        limits: octarium_agent_protocol::HistoryOpenLimits,
+    ) -> Result<
+        Box<dyn octarium_agent_protocol::HistoryPageSource>,
+        octarium_agent_protocol::HistoryPageError,
+    > {
+        self.validate_identity(identity)?;
+        Ok(Box::new(history_pages::CodexHistoryPages::open(
+            self.0.clone(),
+            workspace,
+            identity,
+            limits,
+        )?))
     }
     fn read_captured(
         &self,

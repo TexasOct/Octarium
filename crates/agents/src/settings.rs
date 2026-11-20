@@ -12,6 +12,7 @@ pub fn settings_snapshot(catalog: &ModelCatalog) -> octarium_api::snapshots::Set
         .models
         .iter()
         .map(|model| ModelOption {
+            supports_image_input: model.supports_image_input(),
             identity: ModelChoice {
                 provider: model.provider.clone(),
                 id: model.id.clone(),

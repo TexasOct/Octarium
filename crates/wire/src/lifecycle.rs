@@ -436,6 +436,13 @@ pub struct WireSubscriptionEvent {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireSubscriptionEventBody {
+    FileDirectoryPatched {
+        directory: crate::files::WireDirectoryInterest,
+        change: crate::files::WireDirectoryChange,
+    },
+    FileDirectoryChanged {
+        update: crate::files::WireFileDirectoryUpdate,
+    },
     /// Observation facts only; grants no body coverage or operation authority.
     SessionMetadataChanged {
         session: Box<crate::session::WireSessionMetadata>,
@@ -685,6 +692,8 @@ pub struct WireModelOption {
     pub reasoning: bool,
     pub context_window: Option<u64>,
     pub levels: Vec<WireThinkingChoice>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_image_input: bool,
 }
 
 impl From<&api::snapshots::ModelOption> for WireModelOption {
@@ -695,6 +704,7 @@ impl From<&api::snapshots::ModelOption> for WireModelOption {
             reasoning: value.reasoning,
             context_window: value.context_window,
             levels: value.levels.iter().map(WireThinkingChoice::from).collect(),
+            supports_image_input: value.supports_image_input,
         }
     }
 }
@@ -964,6 +974,7 @@ impl WireSelectedModel {
 impl WireModelOption {
     fn to_api(&self) -> api::snapshots::ModelOption {
         api::snapshots::ModelOption {
+            supports_image_input: self.supports_image_input,
             identity: api::commands::ModelChoice {
                 provider: self.identity.provider.clone(),
                 id: self.identity.id.clone(),

@@ -23,7 +23,7 @@ use octarium_protocol::{OperationName, OperationRequest, Outcome, RequestId};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     ids::{WireBackendId, WireServiceId},
-    workspace_provisioning::{
+    workspace::provisioning::{
         FEATURE_WORKSPACE_PROVISIONING_RESERVE, OPERATION_WORKSPACE_PROVISIONING,
         WireWorkspaceProvisioningAction, WireWorkspaceProvisioningReply,
         WireWorkspaceProvisioningRequest, WireWorkspaceReservationRecord,

@@ -508,11 +508,12 @@ try {
   // Only display-safe fields cross the boundary; credentials/base URLs/headers stay in Node.
   writeResult(
     JSON.stringify({
-      models: models.map(({ provider, id, name, reasoning }) => ({
+      models: models.map(({ provider, id, name, reasoning, input }) => ({
         provider,
         id,
         name,
         reasoning,
+        ...(Array.isArray(input) ? { input: input.filter((kind) => kind === "text" || kind === "image") } : {}),
       })),
       capabilities,
       default: {

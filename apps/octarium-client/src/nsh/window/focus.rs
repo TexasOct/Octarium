@@ -8,7 +8,7 @@ use octarium_ui_terminal::focus::{Handoff, PopupStatus};
 use octarium_ui_theme::occlusion::{ExitState, Occlusion, PopupExit};
 
 use crate::nsh::window::{
-    ViewState,
+    Page, ViewState,
     pane::{item::PaneItem, placement::ResourcePlacementId, projection::Pane},
 };
 
@@ -138,6 +138,7 @@ impl ViewState {
                     })
             });
         if !current
+            || self.page.get_untracked() != Page::Workspace
             || self.navigation_blocked()
             || self
                 .closes
@@ -246,7 +247,7 @@ impl ViewState {
         workspace: &WorkspaceKey,
         focus: &LayoutFocus,
     ) -> bool {
-        if self.navigation_blocked() {
+        if self.page.get_untracked() != Page::Workspace || self.navigation_blocked() {
             return false;
         }
         let owner = self.for_leaf(focus.leaf as usize);

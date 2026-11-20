@@ -88,6 +88,8 @@ pub fn splitter(
         }
     });
     style::resize_grip()
+        // Layout inhibition protects the input, not the divider’s appearance.
+        .disabled_style(|s| s.opacity(1.0))
         .element_ref(&focus)
         .absolute()
         .left(move || px(layout.get().bounds[0]))

@@ -543,7 +543,7 @@ fn receipt_write_failure_after_exposed_effect_is_unknown_and_original_recovers_q
 }
 
 #[test]
-fn abandoned_prepared_is_query_only_and_directory_creation_is_explicitly_unsupported() {
+fn abandoned_prepared_is_query_only() {
     let f = Fixture::new();
     let (grant, intent, lease) = f.prepare("target");
     drop(lease);
@@ -559,13 +559,32 @@ fn abandoned_prepared_is_query_only_and_directory_creation_is_explicitly_unsuppo
             .status,
         FileOperationStatus::Prepared
     );
-    let grant = f.capture("");
-    let intent = f.operation(&grant, FileCreateKind::Directory, "folder");
-    let lease = f.journal.prepare(intent.clone()).unwrap();
-    let result = grant.execute(lease, &f.authority).unwrap();
-    refused(&result, FileOperationRefusal::Unsupported);
-    assert_eq!(result.revision, 2);
-    assert!(!f.service.root().join("folder").exists());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn folder_creation_publishes_exact_identity_and_never_replaces_an_existing_directory() {
+    let f = Fixture::new();
+    let create = || {
+        let grant = f.capture("");
+        let intent = f.operation(&grant, FileCreateKind::Directory, "folder");
+        let lease = f.journal.prepare(intent.clone()).unwrap();
+        (intent, grant.execute(lease, &f.authority).unwrap())
+    };
+    let (intent, result) = create();
+    let folder = f.service.root().join("folder");
+    let metadata = fs::symlink_metadata(&folder).unwrap();
+    assert!(metadata.is_dir());
+    assert_eq!(
+        result.status,
+        FileOperationStatus::Completed {
+            entry: identity(&metadata)
+        }
+    );
+    fs::write(folder.join("keep"), "original").unwrap();
+    let (_, collision) = create();
+    refused(&collision, FileOperationRefusal::Collision);
+    assert_eq!(fs::read_to_string(folder.join("keep")).unwrap(), "original");
     assert_eq!(
         record(&f.journal.inspect(&intent.key).unwrap()).unwrap(),
         result

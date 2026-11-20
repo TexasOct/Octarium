@@ -17,6 +17,7 @@ mod attachment_draft;
 pub(super) mod composer;
 pub use attachment_draft::{
     AttachmentContent, AttachmentSource, AttachmentView, ImportAttachments, RemoveAttachment,
+    load_draft_image,
 };
 pub use composer::{ComposerView, SendIntent};
 

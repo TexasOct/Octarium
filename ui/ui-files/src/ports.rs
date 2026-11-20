@@ -16,6 +16,21 @@ pub struct WorkspaceNode {
     pub modified: Option<u64>,
 }
 
+/// Ordered directory replacements from one acquired workspace stream.
+pub struct DirectoryUpdate {
+    pub path: PathBuf,
+    pub token: u64,
+    pub entries: Result<Vec<WorkspaceNode>, WorkspaceError>,
+}
+
+pub trait DirectoryReplica: Send {
+    /// Replace the complete interest set. A changed token requests a fresh snapshot.
+    fn set_interest(&mut self, directories: Vec<(PathBuf, u64)>);
+    /// Memory-only, with a terminal error on an invalidated replica.
+    fn take_updates(&mut self) -> Result<Vec<DirectoryUpdate>, String>;
+    fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>);
+}
+
 #[derive(Clone)]
 pub struct WorkspaceService {
     workspace: octarium_domain::workspace::WorkspaceId,

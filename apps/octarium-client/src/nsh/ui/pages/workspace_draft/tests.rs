@@ -40,6 +40,53 @@ fn image_attachments_require_a_base64_data_url() {
 }
 
 #[test]
+fn first_send_checks_image_input_for_the_exact_confirmed_provider_and_model() {
+    use octarium_api::{
+        commands::ModelChoice,
+        snapshots::{AgentOption, ModelOption},
+    };
+    let backend = BackendId::parse("backend-a").unwrap();
+    let service = ServiceId {
+        backend: backend.clone(),
+        epoch: 9,
+    };
+    let mut target = saved_target(std::path::Path::new("/saved/root"), &backend);
+    target.agent = WorkspaceDraftAgent::Session { agent: "pi".into() };
+    target.settings.thinking = None;
+    let scope = (42, service.clone());
+    let confirmed = (42, service, target.project.clone(), Some("pi".to_owned()));
+    let model = |provider, supports_image_input| ModelOption {
+        identity: ModelChoice::new(provider, "saved-model"),
+        name: "Same model ID".into(),
+        reasoning: false,
+        context_window: None,
+        levels: Vec::new(),
+        supports_image_input,
+    };
+    let discovery = Discovery::Ready(Rc::new(ProjectAgentSettings::new(
+        vec![AgentOption::new("pi", "Pi", true, None)],
+        "pi",
+        SettingsSnapshot {
+            models: vec![
+                model("saved-provider", false),
+                model("image-provider", true),
+            ],
+            ..SettingsSnapshot::default()
+        },
+    )));
+    let check = |target: &WorkspaceDraftTarget, images| {
+        first_send::confirmed_pi_target(target, &scope, Some(&confirmed), &discovery, images)
+    };
+    assert!(check(&target, false));
+    assert!(!check(&target, true));
+    target.settings.model.as_mut().unwrap().provider = "image-provider".into();
+    assert!(check(&target, true));
+    assert!(!first_send::confirmed_pi_target(
+        &target, &scope, None, &discovery, true
+    ));
+}
+
+#[test]
 fn settings_receipt_rejects_a_reconnected_service() {
     let backend = BackendId::parse("backend-a").unwrap();
     let service = ServiceId {

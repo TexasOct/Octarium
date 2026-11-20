@@ -126,7 +126,7 @@ fn emit(
 }
 
 #[test]
-fn daemon_session_create_open_edit_send_and_observe_reply() {
+fn daemon_new_workspace_opens_first_session_before_send() {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py to build the real daemon");
     let directory = tempfile::tempdir().unwrap();
@@ -154,18 +154,6 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
         .control()
         .select_project_agent(&root, "fixture")
         .unwrap();
-    let workspace = daemon
-        .control()
-        .register_workspace(octarium_wire::catalog::WireWorkspaceDefinition {
-            id: "composer-round-trip".into(),
-            project: octarium_wire::ids::WirePath::from_path(&root).unwrap(),
-            name: "Composer".into(),
-            sessions: vec![],
-        })
-        .unwrap()
-        .workspace
-        .to_api()
-        .unwrap();
     CONFIG.with(|slot| *slot.borrow_mut() = Some((socket, directory.path().join("client"))));
     let mut core = Core::new(ApproxTextEngine, Size::new(Points(900.0), Points(700.0)));
     core.set_components(nsh_base::registry());
@@ -181,22 +169,29 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
         .unwrap();
     let mut host = None;
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut selected = false;
-    let mut created = false;
+    let mut requested = false;
+    let mut workspace = None;
     let mut edited = false;
     let mut sent = false;
     loop {
         tick(&mut core, driver, &mut host);
-        let target = workspace.clone();
-        if !selected && run(&mut core, driver, |s| s.model.get().connected) {
-            run(&mut core, driver, move |s| s.select_workspace(target));
-            selected = true;
+        if !requested && run(&mut core, driver, |s| !s.workspace_creation_blocked().get()) {
+            assert!(run(&mut core, driver, |s| s.create_workspace(None)));
+            requested = true;
         }
-        if selected && !created && run(&mut core, driver, |s| !s.creating_blocked().get()) {
-            run(&mut core, driver, |s| s.create_session());
-            created = true;
+        if workspace.is_none() {
+            workspace = run(&mut core, driver, |s| {
+                let model = s.model.get();
+                let selected = model.selected.as_ref()?;
+                let session = s.current()?;
+                assert_eq!(&session.key.workspace, selected);
+                assert_eq!(s.page.get(), Page::Workspace);
+                assert_eq!(model.sessions.len(), 1);
+                Some(selected.clone())
+            });
         }
-        if !edited
+        if workspace.is_some()
+            && !edited
             && run(&mut core, driver, |s| {
                 s.selected_host()
                     .and_then(|h| h.composer.permission_source())
@@ -236,7 +231,7 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
         }
         assert!(
             Instant::now() < deadline,
-            "session round trip stalled: selected={selected} created={created} edited={edited} sent={sent}; {}",
+            "workspace round trip stalled: requested={requested} workspace={workspace:?} edited={edited} sent={sent}; {}",
             run(&mut core, driver, |s| {
                 let model = s.model.get();
                 format!(
@@ -255,6 +250,7 @@ fn daemon_session_create_open_edit_send_and_observe_reply() {
         );
         thread::sleep(Duration::from_millis(10));
     }
+    let workspace = workspace.expect("New workspace with its first session");
     // Drive the production queue/worker receipts. Never inject resolve_close.
     use octarium_domain::workspace::WorkspaceFileId;
 

@@ -110,11 +110,72 @@ impl Panel {
 }
 
 #[test]
+fn send_accepts_committed_text_without_waiting_for_ack_or_disk() {
+    let mut panel = Panel::new();
+    let (composer, model, port) = FIXTURE.take().unwrap();
+    *port.2.borrow_mut() = Some(Vec::new());
+    *port.3.borrow_mut() = Some(Vec::new());
+    let label = MessageId::SessionSendAccessibility;
+    panel.action(move || {
+        model.update(|m| {
+            let draft = &mut m.row.composer;
+            draft.mode = Some(PromptMode::Prompt);
+            draft.send_context_ready = true;
+        })
+    });
+    panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
+    panel.editor(&composer, EditorKind::Changed, "", false, 0);
+    assert!(panel.disabled(label));
+    panel.editor(&composer, EditorKind::Changed, " \n", false, 2);
+    assert!(panel.disabled(label));
+    panel.editor(&composer, EditorKind::Changed, "中文", true, 2);
+    assert!(panel.disabled(label));
+    panel.editor(&composer, EditorKind::Changed, "中文", false, 2);
+    assert!(!panel.disabled(label));
+    let c = composer.clone();
+    panel.action(move || {
+        c.send();
+        c.send();
+        c.submit_pending();
+    });
+    assert!(port.3.borrow().as_ref().unwrap().is_empty());
+    let (ack, text) = port.2.borrow().as_ref().unwrap().last().unwrap().clone();
+    let c = composer.clone();
+    panel.action(move || {
+        model.update(|m| {
+            m.row.composer.edit_version = ack.version;
+            m.row.composer.text = text;
+        });
+        c.retire_applied_edits(vec![ack]);
+    });
+    assert!(port.3.borrow().as_ref().unwrap().is_empty());
+    panel.action(move || {
+        model.update(|m| {
+            m.row.composer.sendable = true;
+            m.row.composer.durable_revision = Some(7);
+        });
+        composer.retire_applied_edits(vec![]);
+        composer.retire_applied_edits(vec![]);
+    });
+    let sends = port.3.borrow();
+    let [sent] = sends.as_deref().unwrap() else {
+        panic!("expected one Send")
+    };
+    assert_eq!(sent.text, "中文");
+    assert_eq!(sent.durable_revision, 7);
+}
+
+#[test]
 fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_properties() {
     let mut panel = Panel::new();
     let (composer, model, port) = FIXTURE.take().unwrap();
     *port.2.borrow_mut() = Some(Vec::new());
-    panel.action(move || model.update(|m| m.row.composer.sendable = true));
+    panel.action(move || {
+        model.update(|m| {
+            m.row.composer.send_context_ready = true;
+            m.row.composer.sendable = true;
+        })
+    });
     panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
     let send = panel.control(MessageId::SessionSendAccessibility).0;
     let add = panel.control(MessageId::ComposerAttachmentAdd).0;
@@ -142,22 +203,40 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
     assert!(panel.disabled(MessageId::ComposerAttachmentAdd));
     panel.editor(&composer, EditorKind::Changed, "unsent draft", false, 12);
     assert!(
-        panel.disabled(MessageId::SessionSendAccessibility),
-        "native commit still waits for its worker ACK"
+        !panel.disabled(MessageId::SessionSendAccessibility),
+        "committed text can be submitted before its worker ACK"
     );
+    super::super::super::probes::take();
     let c = composer.clone();
     panel.action(move || nsh_core::element::batch(|| c.submit_pending()));
     let ack = port.2.borrow().as_ref().unwrap().last().unwrap().0.clone();
     let c = composer.clone();
     panel.action(move || {
         nsh_core::element::batch(|| {
-            model.update(|m| m.row.composer.edit_version = ack.version);
+            model.update(|m| {
+                m.row.composer.edit_version = ack.version;
+                m.row.composer.sendable = false;
+                m.row.composer.status =
+                    octarium_i18n::message::UiText::message(MessageId::ComposerSavingDraft);
+            });
             c.retire_applied_edits(vec![ack]);
         })
     });
     assert!(
         !panel.disabled(MessageId::SessionSendAccessibility),
-        "unmark + exact ACK must restore Send"
+        "edit ACK must not withdraw Send while the draft is still saving"
+    );
+    panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
+    panel.action(move || {
+        model.update(|m| {
+            m.row.composer.sendable = true;
+            m.row.composer.durable_revision = Some(7);
+        })
+    });
+    assert_eq!(
+        super::super::super::probes::take().0,
+        0,
+        "ACK and save must not republish Send props"
     );
     assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
     assert_eq!(panel.control(MessageId::SessionSendAccessibility).0, send);
@@ -175,6 +254,7 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
     // The equality boundary must not freeze real admission or label changes.
     panel.action(move || {
         model.update(|m| {
+            m.row.composer.send_context_ready = false;
             m.row.composer.sendable = false;
             m.row.composer.removable = false;
             m.row.stop.visible = true;

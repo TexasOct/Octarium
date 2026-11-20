@@ -681,6 +681,7 @@ fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstr
                 thinking: None,
             }),
             models: vec![ModelOption {
+                supports_image_input: false,
                 identity,
                 name: "Catalog".into(),
                 reasoning: true,

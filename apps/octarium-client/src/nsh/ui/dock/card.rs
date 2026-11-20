@@ -6,7 +6,7 @@ use octarium_ui_theme::style;
 
 use crate::nsh::{
     ui::{
-        conversation_view::conversation,
+        conversation::conversation,
         shell::layout::{CompactPage, Layout},
     },
     window::{ViewState, pane::projection::Pane},
@@ -56,6 +56,7 @@ pub(in crate::nsh::ui) fn pane_card(
                         let disabled = state.clone();
                         let layout = back_layout.clone();
                         style::icon_action("chevron-left")
+                            .disabled_style(|s| s.opacity(1.0))
                             .accessibility_label(move || {
                                 Some(
                                     back_copy

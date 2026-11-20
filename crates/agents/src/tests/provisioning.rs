@@ -22,11 +22,12 @@ struct Product {
     fail: AtomicBool,
     first_read: Option<(Arc<Barrier>, Arc<Barrier>)>,
     catalog: Mutex<ModelCatalog>,
+    key: &'static str,
 }
 impl AgentProfile for Product {
     fn identity(&self) -> AgentIdentity {
         AgentIdentity {
-            key: AgentKey::new("test"),
+            key: AgentKey::new(self.key),
             display_name: "Test".into(),
             version: Default::default(),
         }
@@ -98,12 +99,20 @@ impl AgentCatalog for Product {
     }
 }
 fn setup(first_read: Option<(Arc<Barrier>, Arc<Barrier>)>) -> (AgentDirectory, Arc<Product>) {
+    setup_for("test", first_read)
+}
+
+fn setup_for(
+    key: &'static str,
+    first_read: Option<(Arc<Barrier>, Arc<Barrier>)>,
+) -> (AgentDirectory, Arc<Product>) {
     let identity = ModelIdentity::new("provider", "model");
     let product = Arc::new(Product {
         reads: AtomicUsize::new(0),
         unavailable: AtomicBool::new(false),
         fail: AtomicBool::new(false),
         first_read,
+        key,
         catalog: Mutex::new(ModelCatalog {
             models: vec![AvailableModel {
                 provider: identity.provider.clone(),
@@ -132,7 +141,7 @@ fn setup(first_read: Option<(Arc<Barrier>, Arc<Barrier>)>) -> (AgentDirectory, A
         )
         .unwrap();
     (
-        AgentDirectory::new(registry, AgentKey::new("test")).unwrap(),
+        AgentDirectory::new(registry, AgentKey::new(key)).unwrap(),
         product,
     )
 }
@@ -297,6 +306,52 @@ fn cached_preflight_uses_exact_file_framing_raw_bytes_and_refuses_unverified_ima
         ErrorCode::Unsupported
     );
     assert_eq!(product.reads.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn cached_pi_preflight_requires_image_input_on_the_exact_selected_model() {
+    let f = fixture();
+    let (directory, product) = setup_for("pi", None);
+    let mut other = product.catalog.lock().unwrap().models[0].clone();
+    other.provider = "other".into();
+    other
+        .metadata
+        .insert("input".into(), serde_json::json!(["text", "image"]));
+    product.catalog.lock().unwrap().models.push(other);
+    directory
+        .project_settings(&f.registry, &f.project, Some("pi"))
+        .unwrap();
+    let preflight = directory.workspace_reservation_preflight(&f.project);
+    let mut image = WorkspaceDraftPayload {
+        text: String::new(),
+        attachments: vec![WorkspaceDraftAttachment::Image {
+            mime_type: "image/png".into(),
+            data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1FUAAAAASUVORK5CYII=".into(),
+            display_name: None,
+        }],
+    };
+    assert_eq!(
+        preflight
+            .validate_session("pi", &settings(), &image)
+            .unwrap_err()
+            .code,
+        ErrorCode::Unsupported
+    );
+    let mut selected = settings();
+    selected.model.as_mut().unwrap().provider = "other".into();
+    selected.thinking = None;
+    preflight.validate_session("pi", &selected, &image).unwrap();
+    let WorkspaceDraftAttachment::Image { data, .. } = &mut image.attachments[0] else {
+        unreachable!()
+    };
+    *data = "not base64".into();
+    assert_eq!(
+        preflight
+            .validate_session("pi", &selected, &image)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
 }
 
 #[test]

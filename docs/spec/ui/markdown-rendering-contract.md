@@ -302,8 +302,11 @@ Wrong: count raw brackets through code spans, recover an outer reference around 
 ### 1. Scope and trigger
 
 In the session transcript, click a Markdown file link, a recognized path in prose,
-or a filename in inline code. Auto-linking changes only the reading projection,
-not the stored text or its Copy result. Tool path summaries, code blocks and
+or a filename in inline code. A bare relative path in prose needs a file-like
+final component or a valid line suffix; a slash alone is not enough. Inferred
+links do not span Chinese sentence punctuation. When a path is ambiguous, use
+an explicit Markdown destination or inline code. Auto-linking changes only the
+reading projection, not the stored text or its Copy result. Tool path summaries, code blocks and
 literal terminal/source/JSON message content keep their existing selection path.
 In the interactive terminal, click an OSC 8 local file link or ⌘-click a bare
 absolute path. Hover shows a pointing hand when the terminal can handle the

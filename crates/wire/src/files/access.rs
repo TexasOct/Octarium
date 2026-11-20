@@ -99,7 +99,7 @@ pub enum WireFileValue {
     },
     Closed,
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WireFileNode {
     pub name: String,
     pub path: WirePath,

@@ -18,7 +18,7 @@ const read = createInterface({ input: process.stdin });
 for await (const line of read) {
   const request = JSON.parse(line);
   assert.equal(request.jsonrpc, undefined);
-  if (mode.startsWith("catalog-")) fs.appendFileSync(`${process.cwd()}/catalog-requests.jsonl`, JSON.stringify(request) + "\n");
+  if (mode.startsWith("catalog-") || mode === "history-pages") fs.appendFileSync(`${process.cwd()}/catalog-requests.jsonl`, JSON.stringify(request) + "\n");
   if (mode.startsWith("settings-")) fs.appendFileSync(`${process.cwd()}/settings-requests.jsonl`, JSON.stringify(request) + "\n");
   if (request.method === "initialize") {
     if (mode === "silent") continue;
@@ -84,7 +84,7 @@ for await (const line of read) {
     loadHistory();
     assert.equal(request.params.threadId, "native-thread");
     assert.equal(request.params.includeTurns, false);
-    reply(request, { thread: { id: "native-thread", model: selectedModel, reasoningEffort: ["settings-read-mismatch", "settings-same-event-first"].includes(mode.replace(/-read-only$/, "")) ? "low" : effort, modelProvider: "fixture", cwd: process.cwd(), ephemeral: false } });
+    reply(request, { thread: { id: "native-thread", updatedAt: 1700000000, path: stateFile, model: selectedModel, reasoningEffort: ["settings-read-mismatch", "settings-same-event-first"].includes(mode.replace(/-read-only$/, "")) ? "low" : effort, modelProvider: "fixture", cwd: process.cwd(), ephemeral: false } });
   } else if(request.method === "thread/name/set") {name=request.params.name;reply(request,{});
   } else if (request.method === "thread/turns/list") {
     loadHistory();
@@ -99,7 +99,17 @@ for await (const line of read) {
         send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turnId, status: "completed", items: [] } } });
       }
     }
-    reply(request, { data: history, nextCursor: null });
+    if (mode === "history-pages") {
+      assert.equal(request.params.sortDirection, "desc");
+      const {limit, cursor = "0"} = request.params;
+      assert.ok(Number.isInteger(limit) && limit > 0 && limit <= 100);
+      const start = Number(cursor);
+      const data = [...history].reverse().slice(start, start + limit);
+      const end = start + data.length;
+      reply(request, {data, nextCursor: end < history.length ? String(end) : null});
+    } else {
+      reply(request, { data: history, nextCursor: null });
+    }
   } else if (request.method === "model/list") {
     reply(request, { data: ["fixture-model","fixture-other"].map(model=>({ id:model,model, displayName:model, isDefault:model==="fixture-model", defaultReasoningEffort:"medium",supportedReasoningEfforts:[{reasoningEffort:"medium",description:"Medium"},{reasoningEffort:"high",description:"High"}] })), nextCursor: null });
   } else if (request.method === "turn/start") {

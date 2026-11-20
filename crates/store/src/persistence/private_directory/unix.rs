@@ -56,6 +56,11 @@ impl Directory {
         Ok(())
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(in crate::persistence) fn handle(&self) -> &File {
+        &self.0
+    }
+
     fn open_entry(&self, name: &CString, flags: libc::c_int) -> io::Result<File> {
         // SAFETY: directory owns a live descriptor and name is NUL-terminated;
         // mode is supplied for O_CREAT. A successful descriptor is adopted once.

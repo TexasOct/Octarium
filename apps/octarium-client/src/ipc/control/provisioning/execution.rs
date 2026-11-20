@@ -9,10 +9,12 @@ use octarium_protocol::RequestId;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap},
-    workspace_provisioning::{
-        FEATURE_WORKSPACE_EXECUTION, OPERATION_WORKSPACE_EXECUTION, WireWorkspaceExecutionAction,
-        WireWorkspaceExecutionReply, WireWorkspaceExecutionRequest, WireWorkspaceExecutionState,
-        WireWorkspaceReservationOriginal, WireWorkspaceReservationRecord,
+    workspace::provisioning::{
+        FEATURE_WORKSPACE_EXECUTION, FEATURE_WORKSPACE_IMAGE_EXECUTION,
+        OPERATION_WORKSPACE_EXECUTION, OPERATION_WORKSPACE_IMAGE_EXECUTION,
+        WireWorkspaceExecutionAction, WireWorkspaceExecutionReply, WireWorkspaceExecutionRequest,
+        WireWorkspaceExecutionState, WireWorkspaceReservationOriginal,
+        WireWorkspaceReservationRecord,
     },
 };
 
@@ -203,11 +205,19 @@ fn check_lane(lane: &RemoteClient, expected: &ServiceId) -> Result<(), RemoteErr
 impl ClientControl {
     /// Initial-lane display hint only. Preparation rechecks the admitted lane.
     pub fn supports_workspace_execution(&self) -> bool {
+        self.supports_execution_feature(FEATURE_WORKSPACE_EXECUTION)
+    }
+
+    pub fn supports_workspace_image_execution(&self) -> bool {
+        self.supports_execution_feature(FEATURE_WORKSPACE_IMAGE_EXECUTION)
+    }
+
+    fn supports_execution_feature(&self, required: &str) -> bool {
         self.bootstrap()
             .capabilities
             .features
             .iter()
-            .any(|feature| feature == FEATURE_WORKSPACE_EXECUTION)
+            .any(|feature| feature == required)
     }
 
     /// Worker-only preparation validates the exact expected daemon and reads its
@@ -219,6 +229,14 @@ impl ClientControl {
         original: WorkspaceExecutionOriginal,
     ) -> Result<PreparedWorkspaceExecution, RemoteError> {
         original.check_backend(expected)?;
+        let (operation, required) = if original.reservation.intent.payload.attachments.is_empty() {
+            (OPERATION_WORKSPACE_EXECUTION, FEATURE_WORKSPACE_EXECUTION)
+        } else {
+            (
+                OPERATION_WORKSPACE_IMAGE_EXECUTION,
+                FEATURE_WORKSPACE_IMAGE_EXECUTION,
+            )
+        };
         let request = WireWorkspaceExecutionRequest {
             schema: WIRE_SCHEMA_VERSION,
             action: WireWorkspaceExecutionAction::Execute {
@@ -243,15 +261,16 @@ impl ClientControl {
             .capabilities
             .features
             .iter()
-            .any(|feature| feature == FEATURE_WORKSPACE_EXECUTION)
+            .any(|feature| feature == required)
         {
             return Err(RemoteError::Unsupported(
-                "this daemon does not advertise reserved Pi text execution".into(),
+                "this daemon does not advertise the required reserved Pi input route".into(),
             ));
         }
         let arguments = serde_json::to_value(request)?;
         let id = lane.reserve_request()?;
         Ok(PreparedWorkspaceExecution {
+            operation,
             lane,
             id,
             original,
@@ -263,6 +282,7 @@ impl ClientControl {
 /// Not Clone. A consuming call uses only its captured lane and reserved request
 /// ID; disconnect, replacement, dropping an observer or Unknown cannot replay it.
 pub struct PreparedWorkspaceExecution {
+    operation: &'static str,
     lane: Arc<RemoteClient>,
     id: RequestId,
     original: WorkspaceExecutionOriginal,
@@ -293,7 +313,7 @@ impl PreparedWorkspaceExecution {
     pub fn execute(self) -> WorkspaceExecutionOutcome {
         let result = self.lane.call_at::<WireWorkspaceExecutionReply>(
             self.id.sequence,
-            OPERATION_WORKSPACE_EXECUTION,
+            self.operation,
             self.arguments,
         );
         self.original.observe_reply(result, true)

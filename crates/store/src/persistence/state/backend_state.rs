@@ -73,6 +73,8 @@ pub struct BackendStateV5 {
     pub session_epochs: HashMap<octarium_domain::SessionId, u64>,
     pub projects: HashMap<ProjectId, ProjectMetadata>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub archived_workspaces: HashSet<WorkspaceId>,
     /// Required in v2: missing metadata must not silently reopen automatic naming.
     pub workspace_naming: HashMap<WorkspaceId, WorkspaceNaming>,
     /// Mutable project default. It never changes an existing session binding.
@@ -114,6 +116,7 @@ impl BackendStateV5 {
             projects: HashMap::new(),
             workspaces: HashMap::new(),
             workspace_naming: HashMap::new(),
+            archived_workspaces: HashSet::new(),
             project_agents: HashMap::new(),
             session_agents: HashMap::new(),
             session_bindings: HashMap::new(),
@@ -159,6 +162,13 @@ impl BackendStateV5 {
         }
         let mut owners = HashSet::new();
         let mut names = HashSet::new();
+        if !self
+            .archived_workspaces
+            .iter()
+            .all(|id| self.workspaces.contains_key(id))
+        {
+            return Err(BackendStateError::MissingWorkspace);
+        }
         for (workspace_id, definition) in &self.workspaces {
             if workspace_id != &definition.id
                 || !self.projects.contains_key(&definition.project_id)
@@ -285,6 +295,9 @@ impl BackendStateV5 {
             .ok_or(BackendStateError::RevisionExhausted)?;
         let mut candidate = self.clone();
         let result = change(&mut candidate)?;
+        candidate
+            .archived_workspaces
+            .retain(|id| candidate.workspaces.contains_key(id));
         candidate
             .workspace_naming
             .retain(|id, _| candidate.workspaces.contains_key(id));

@@ -12,7 +12,7 @@ use octarium_api::{
 use octarium_protocol::RequestId;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
-    file_create::{
+    files::create::{
         OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateReply, WireFileCreateRequest,
         WireFileCreateScope, WireFileCreateValue,
     },
@@ -109,6 +109,7 @@ pub struct CapturedFileDirectory {
     scope: WireFileCreateScope,
     grant: u64,
     authority: FileOperationAuthority,
+    create_directory: bool,
 }
 impl CapturedFileDirectory {
     pub fn authority(&self) -> &FileOperationAuthority {
@@ -121,6 +122,13 @@ impl CapturedFileDirectory {
         operation: FileOperationId,
         name: String,
     ) -> Result<PreparedFileCreate, RemoteError> {
+        self.prepare_kind(operation, name, FileCreateKind::File)
+    }
+
+    pub(crate) fn prepare_kind(self, operation: FileOperationId, name: String, kind: FileCreateKind) -> Result<PreparedFileCreate, RemoteError> {
+        if kind == FileCreateKind::Directory && !self.create_directory {
+            return Err(RemoteError::Operation(octarium_api::BackendError::new(octarium_api::ErrorCode::Unsupported, "The daemon does not support folder creation")));
+        }
         let (_, workspace) = self.scope.to_api()?;
         let intent = FileOperationIntent {
             key: octarium_api::files::operations::FileOperationKey {
@@ -129,7 +137,7 @@ impl CapturedFileDirectory {
                 operation,
             },
             authority: self.authority,
-            kind: FileCreateKind::File,
+            kind,
             name,
         };
         let original = FileCreateOriginal::from_intent(intent).map_err(RemoteError::Operation)?;
@@ -230,6 +238,7 @@ impl RemoteFiles {
                 scope,
                 grant,
                 authority: authority.to_api()?,
+                create_directory: self.supports_directory_create(),
             }),
             _ => Err(RemoteError::Closed(
                 "directory capture reply differs from the original target".into(),

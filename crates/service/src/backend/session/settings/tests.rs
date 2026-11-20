@@ -50,6 +50,7 @@ fn settings(key: &SessionKey) -> SettingsSnapshot {
             ..Default::default()
         }),
         models: vec![ModelOption {
+            supports_image_input: false,
             identity: model,
             name: "Backend model name".into(),
             reasoning: true,

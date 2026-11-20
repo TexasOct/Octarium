@@ -256,7 +256,11 @@ impl ViewState {
     }
 
     pub(crate) fn can_resume_name(&self) -> bool {
-        !self.navigation_blocked() && !self.close_confirmation_open() && !self.file_name_visible()
+        !self.navigation_blocked() && !self.resume_name_unavailable()
+    }
+
+    pub(crate) fn resume_name_unavailable(&self) -> bool {
+        self.close_confirmation_open() || self.file_name_visible()
     }
 
     pub(crate) fn resume_name(&self) -> bool {

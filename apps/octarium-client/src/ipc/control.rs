@@ -272,6 +272,26 @@ impl ClientControl {
             .map_err(|error| RemoteError::Closed(error.to_string()))
     }
 
+    /// Register on the captured daemon lane; never reconnect a stale mutation.
+    pub(crate) fn register_workspace_at(
+        &self,
+        expected: &octarium_api::ServiceId,
+        definition: &octarium_domain::workspace::WorkspaceDefinition,
+    ) -> Result<octarium_api::WorkspaceKey, RemoteError> {
+        if &self.daemon_service_id()? != expected {
+            return Err(RemoteError::Operation(octarium_api::BackendError::new(
+                octarium_api::ErrorCode::StaleService,
+                "workspace registry belongs to a different daemon service",
+            )));
+        }
+        let request = WireRegisterWorkspaceRequest::new(definition.into());
+        let registered: WireWorkspaceRegistered = self.client.call(
+            OPERATION_REGISTRY_REGISTER_WORKSPACE,
+            serde_json::to_value(request)?,
+        )?;
+        Ok(registered.workspace.to_api()?)
+    }
+
     /// Read the agent settings and available agents of a project.
     pub fn project_settings(
         &self,

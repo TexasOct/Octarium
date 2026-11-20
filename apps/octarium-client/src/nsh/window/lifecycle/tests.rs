@@ -5,6 +5,37 @@ use octarium_ui_sessions::row::{RowRecord, SessionRow};
 
 use super::*;
 
+thread_local! {
+    static FILES_CONNECTION: std::cell::RefCell<Option<Connection>> = const { std::cell::RefCell::new(None) };
+}
+
+#[component]
+fn FilesWakeFixture() -> impl IntoElement {
+    let state = ViewState::fixture(FILES_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap()));
+    text(move || {
+        state
+            .model
+            .with(|m| m.files.error.clone().unwrap_or_default())
+    })
+}
+
+#[test]
+fn files_publication_reaches_the_window_without_advancing_timers() {
+    use nsh_core::element::Root;
+
+    use crate::{nsh::ui::shell::menu::tests::MenuHarness, runtime::files::create::tests::Harness};
+
+    let (connection, mut runtime) = Harness::new().detach();
+    FILES_CONNECTION.with(|slot| *slot.borrow_mut() = Some(connection));
+    let mut ui = MenuHarness::new(&Root::new::<FilesWakeFixture>(|| ()), 320.0, 240.0);
+    ui.settle();
+    let error = "Files wake delivered";
+    assert!(!ui.texts.values().any(|s| s == error));
+    runtime.publish_files_error(error);
+    ui.settle(); // Runs ready component tasks; no interval or manual window poll.
+    assert!(ui.texts.values().any(|s| s == error));
+}
+
 #[test]
 fn accepted_publication_preserves_equality_and_settles_leaf_waits() {
     let runtime = Runtime::default();

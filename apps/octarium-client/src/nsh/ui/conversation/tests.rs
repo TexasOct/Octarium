@@ -112,7 +112,7 @@ fn ColdReading() -> impl IntoElement {
                     visible.set(!visible.get_untracked());
                 }),
         )
-        .child(crate::nsh::ui::conversation_view::conversation(
+        .child(crate::nsh::ui::conversation::conversation(
             state,
             layout,
             computed(move || visible.get()),

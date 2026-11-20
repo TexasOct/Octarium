@@ -297,7 +297,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             });
                         let settled = matches!(&event.kind,
                             crate::runtime::RuntimeEventKind::Session(pi_event)
-                                if (matches!(pi_event, octarium_domain::session::event::SessionEvent::AgentSettled)
+                                if (matches!(pi_event, octarium_domain::session::event::SessionEvent::AgentSettled
+                                    | octarium_domain::session::event::SessionEvent::ToolProcessExitPending { pending: false, .. })
                                     || matches!(pi_event, octarium_domain::session::event::SessionEvent::SessionLiveness(value) if !value.active && value.subagents_registered)));
                         let ended = matches!(&event.kind,
                             crate::runtime::RuntimeEventKind::Session(pi_event)

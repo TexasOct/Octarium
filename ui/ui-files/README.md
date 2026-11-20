@@ -26,7 +26,7 @@ tree copy.
 | [navigator/model.rs](src/navigator/model.rs) | Lazy tree nodes, expansion/currentness, load requests, error states, projection revision and the watch-directory set (no filesystem enumeration) | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [navigator/projection.rs](src/navigator/projection.rs), [navigator/sorting.rs](src/navigator/sorting.rs) | Filtered, deterministically sorted visible rows and the projection-model trait | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [ports.rs](src/ports.rs) | `WorkspaceService` (`list_dir`, `watch`), node and error values, the `DirectoryWatch` trait — the tree's I/O seam | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [browser.rs](src/browser.rs) | `FileBrowser`: one directory actor per observation over a `WorkspaceService`; disclosure, manual refresh, watch invalidation, the request fence and `FilesScope`/`FilesView`/`FilesIntent` | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [browser.rs](src/browser.rs) | `FileBrowser`: one projection actor per Files observation; applies daemon directory replacements through `DirectoryReplica`, owns disclosure and refresh tokens, and publishes `FilesView` | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [editor.rs](src/editor.rs), [editor/](src/editor/) | `Editor`: retained canonical buffers per workspace, one `store::FileResource` per `Document`, ordered draft writer, edits applied before close retirement. [`editor/source.rs`](src/editor/source.rs) is the source I/O seam (`SourceFiles`: resolve/load/save/stat); [`editor/access.rs`](src/editor/access.rs) restores a draft before asking for source text | [Draft and delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
 | [git/port.rs](src/git/port.rs), [git/reader.rs](src/git/reader.rs) | The `GitService`/`GitJob`/`GitReadJob` seam and `GitReader`: one latest read, prepared on the caller (memory only), run on its executor, validated against scope, repository authority and revision | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [view.rs](src/view.rs), [view/](src/view/) | NSH panes: `files` (tree), `editor` (current source/preview, Save/Check disk/Close/conflict/recreate) and `git` (status, history, commit files, diff). They read the App model through `FilesModel` on the App's own signal and receive open/navigation and admission as closures. The editor registers the injected `ui-syntax` service's accepted grammars once per generation and labels internal Code projections; this does not yet highlight the editable source input | [UI contracts](../../docs/spec/ui/README.md), [syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
@@ -109,12 +109,13 @@ Folders use closed/open artwork without a separate disclosure arrow. Empty folde
 only change their artwork and expanded accessibility state, adding no child row.
 Adjacent expanded rows continue the subtle current-theme guides.
 Selected + hover/pressed retain the selected fill; focus and disabled states
-remain independent. A bounded set of Catppuccin Icons folder and file-type SVGs
-(Latte for light, Mocha for dark, MIT notice in `resources/catppuccin-icons/`)
-serves folders (closed/open) and files (Rust, TOML, Markdown, JSON, JavaScript,
-TypeScript, Python, YAML, shell, HTML, CSS). Symlink/loading/error/unsupported-name
-precedence is preserved; unknown names use the Catppuccin fallback. No Git ignored/modified coloring is
-inferred from filenames, and no full generated icon-theme loader is restored.
+remain independent. The tree and dock file tabs share the original
+[Catppuccin pack](../../assets/icons/catppuccin/README.md) for files and folders
+(Latte in light mode, Mocha in dark mode). The build embeds both complete sets
+and the upstream associations for filenames, compound extensions and named
+folders. Unmatched entries use generic Catppuccin icons. Symlink and status
+rows keep precedence and use Tabler; warnings and errors keep semantic theme
+colors. The view neither infers Git state nor reads project-local icon themes.
 
 Tree content is retained behind an equality boundary containing the full
 `FilesScope` and tree. Composition-only and unrelated app publications compare
@@ -127,31 +128,40 @@ is not a revision/pointer shortcut or a claim of zero-cost model publication.
 
 The pane-level toolbar is one horizontally scrollable row, in this order: sort
 field (Name/Type/Modified), direction, New file, New folder, Show hidden, Refresh.
-Its controls are borderless with visible keyboard focus. Open and Copy path
-remain in the row context menu; there is no separate resource menu or action
-column. Sort choices use icon-and-label radio items.
-New file hands the exact activated row (or explicit root with no selection) and
-trigger ElementRef to the App’s captured naming owner. File targets use the clicked
-lexical parent, never the active editor referent. Stale rows/scopes refuse, not
-fallback to root. New folder stays disabled: exact-object exclusive directory
-publication is missing. The App owns daemon entry authority, mutation
-receipts and retained-editor preflight; they are not simulated local effects.
-Admission revalidates the exact root scope and key, connection and composition.
-Refresh reloads expanded directories; a collapsed root instead invalidates its
-lazy cache and waits for expansion without opening it or adopting an old read.
-Normal updates still use daemon-owned filesystem observation consumed through
-WatchOpen/WatchPoll; manual refresh is only a fallback.
+Its controls use foreground or icon feedback, with visible keyboard focus.
+Sort choices use icon-and-label radio items.
+New file and New folder mount a naming input inside the tree. The toolbar uses
+its selection (or the root); a row context menu uses the exact clicked row.
+Creation targets a folder's children or a file's lexical siblings. Stale targets
+never fall back to root. Folder creation is capability-gated; safe publication
+also requires the daemon's private stage and the destination on the same filesystem.
+The App owns entry authority and original mutation receipts independently of tree updates.
+
+The production tree negotiates `files.tree_stream.v2`: one stream per acquired
+workspace observation. The daemon pushes the first listing, then entry upserts
+and removals for subscribed directories. The client applies them to its local
+directory replica before reconciling the tree. Older peers use v1 directory
+replacements; directories beyond the v2 baseline budget use pushed snapshots.
+Expansion, collapse, and explicit refresh adjust interest; sorting and filtering
+are local. No client WatchPoll or List request drives the tree. Old interest
+identities are ignored, and a lost stream requires a fresh subscription via
+Refresh rather than falling back to polling.
+
+A disclosure command wakes the client runtime. The tree projection in turn
+wakes the window when it publishes, rather than waiting for the next UI timer.
+On a first expansion the tree can show loading before the listing arrives.
+Reopening a loaded folder shows its cached children while the daemon supplies
+a fresh snapshot for the new interest.
 
 Resource menus freeze the exact scope, entry key, lexical path, kind and symlink
 status when opened. Context opening does not activate, select or expand its row.
-Open, Copy absolute path and Copy relative path revalidate that captured entry
-both for availability and invocation. The header uses the activated selection or
+New file, New folder, Open, folder Refresh, and Copy absolute/relative path
+use the captured entry, revalidating it before applying the action. The header uses the activated selection or
 an explicit hidden root when nothing was selected; a stale selection never
 falls back to root. Relative root copies as `.`. Absolute copy uses the typed
 workspace root, never its display label or a canonical editor referent; missing
 or non-UTF-8 roots are unavailable rather than replacement-encoded. Clipboard
-dispatch is not an OS success acknowledgement. Rename, Copy resource and Paste
-remain disabled with localized missing-contract reasons.
+dispatch is not an OS success acknowledgement. Rename, Copy resource and Paste are omitted until backed by real operations.
 
 Each opening retains its original popup witness after the lazy occlusion guard
 mounts. IME, disconnect or a competing overlay cancels it, including an overlay
@@ -225,11 +235,7 @@ matching the receipt to the in-memory original.
 - The GPUI navigator view, editor, preview, Git views, image tabs and panel
   registry were deleted with the renderer (2026-11-09); their invariants are in
   the [migration records](../../docs/plans/11-06-nsh-ui-migration/history/records.md).
-  The git symbol table still has no code consumer. Four original Atom core
-  glyphs in `resources/atom-material-icons/` serve link and status rows; folder
-  and file rows and the dock's file tab draw the Catppuccin artwork in
-  `resources/catppuccin-icons/` (Latte or Mocha by appearance). The historical
-  full theme association loader remains retired.
+  The historical full theme association loader remains retired.
 
 ## Tests and scoped checks
 

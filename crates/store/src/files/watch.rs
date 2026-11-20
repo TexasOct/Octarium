@@ -27,6 +27,7 @@ struct State {
     ready: Option<StructureChanges>,
     desired: BTreeSet<PathBuf>,
     scope_pending: bool,
+    entry_metadata: bool,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 type Shared = Arc<(Mutex<State>, Condvar)>;
@@ -57,9 +58,19 @@ pub struct StructureWatch {
 impl StructureWatch {
     /// Starts one background worker; no directory traversal happens on the caller.
     pub fn new(service: WorkspaceService) -> Result<Self, String> {
+        Self::start(service, false)
+    }
+
+    /// Observe changes that can affect directory entry size or modified time.
+    pub fn with_entry_metadata(service: WorkspaceService) -> Result<Self, String> {
+        Self::start(service, true)
+    }
+
+    fn start(service: WorkspaceService, entry_metadata: bool) -> Result<Self, String> {
         let shared: Shared = Arc::new((
             Mutex::new(State {
                 desired: BTreeSet::from([PathBuf::new()]),
+                entry_metadata,
                 ..Default::default()
             }),
             Condvar::new(),
@@ -119,7 +130,8 @@ fn signal(shared: &Shared, root: &Path, event: notify::Result<Event>) {
     match event {
         Err(error) => state.error = Some(error.to_string().chars().take(512).collect()),
         Ok(event) => {
-            // Content writes/access/metadata do not change the tree structure.
+            // Files replicas also expose size/mtime; the legacy structure
+            // watcher still ignores content and metadata modifications.
             if !event.need_rescan()
                 && !matches!(
                     event.kind,
@@ -129,6 +141,11 @@ fn signal(shared: &Shared, root: &Path, event: notify::Result<Event>) {
                         | EventKind::Any
                         | EventKind::Other
                 )
+                && !(state.entry_metadata
+                    && matches!(
+                        event.kind,
+                        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
+                    ))
             {
                 return;
             }

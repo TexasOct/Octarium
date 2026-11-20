@@ -73,6 +73,10 @@ pub struct RemoteWorkspace {
 }
 
 impl RemoteWorkspace {
+    pub(crate) fn archive_client(&self) -> &RemoteClient {
+        &self.client
+    }
+
     /// Daemon identity captured by this lane, distinct from the workspace epoch.
     pub fn daemon_service_id(&self) -> Result<ServiceId, RemoteError> {
         self.bootstrap()
@@ -865,6 +869,10 @@ fn apply_event(
             Ok(Some(BackendEvent::TerminalAgentsChanged(agents)))
         }
         WireSubscriptionEventBody::QueueRecoveriesChanged => Ok(None),
+        WireSubscriptionEventBody::FileDirectoryChanged { .. } | WireSubscriptionEventBody::FileDirectoryPatched { .. } => Err(BackendError::new(
+            ErrorCode::InvalidInput,
+            "Files event on a backend subscription",
+        )),
         WireSubscriptionEventBody::WorkspaceReleased {
             workspace: released,
         } => {

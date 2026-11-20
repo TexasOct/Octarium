@@ -8,56 +8,6 @@ use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, ele
 use super::*;
 
 #[component]
-fn CompositionPolicyFixture() -> impl IntoElement {
-    let composing = signal(false);
-    provide_context(CompositionVisualPolicy(computed(move || composing.get())));
-    let opacity = disabled_opacity();
-    view()
-        .child(text(move || format!("opacity:{}", opacity())))
-        .child(
-            nsh_base::button()
-                .accessibility_label("Start composition")
-                .on_press(move || composing.set(true)),
-        )
-}
-
-#[test]
-fn composition_policy_keeps_surroundings_readable_and_restores_disabled_opacity() {
-    let mut core = Core::new(
-        ApproxTextEngine,
-        nsh_core::Size::new(Points(600.0), Points(400.0)),
-    );
-    core.set_components(nsh_base::registry());
-    core.mount_root(&Root::new::<CompositionPolicyFixture>(|| ()));
-    let mut target = None;
-    let mut initial = false;
-    for item in core.commit().unwrap().items {
-        match item {
-            MountItem::Text { text, .. } => initial |= text.text == "opacity:0.45",
-            MountItem::ViewProps { id, props }
-                if props.accessibility.label.as_deref() == Some("Start composition") =>
-            {
-                target = Some(id)
-            }
-            _ => {}
-        }
-    }
-    assert!(initial);
-    assert!(core.component_event(
-        target.unwrap(),
-        nsh_core::EventKind::Press,
-        &nsh_core::EventPayload::None
-    ));
-    assert!(
-        core.commit()
-            .unwrap()
-            .items
-            .into_iter()
-            .any(|item| matches!(item, MountItem::Text { text, .. } if text.text == "opacity:1"))
-    );
-}
-
-#[component]
 fn StateFixture() -> impl IntoElement {
     view()
         .flex_col()
@@ -119,8 +69,10 @@ fn StateFixture() -> impl IntoElement {
         )
         .child(tab_close().accessibility_label("Close tab"))
         .child(send_action().accessibility_label("Send"))
+        .child(icon_action("plus").accessibility_label("Icon action"))
+        .child(label_action("plus").accessibility_label("Label action"))
         .child(
-            disclosure_action("sidebar")
+            disclosure_action("panel-left")
                 .optional_label(Some("Disclosure".into()))
                 .accessibility_state(nsh_core::AccessibilityState {
                     expanded: Some(true),
@@ -198,13 +150,165 @@ fn resolved_combined_states_keep_preview_surfaces_and_one_disclosure_host() {
         );
     }
     assert_ne!(styles[&labels["Send"]].background_color, send);
-    core.set_states(labels["Idle tab"], nsh_core::tailwind::state::FOCUSED);
-    for item in core.commit().unwrap().items {
-        if let MountItem::ViewStyle { id, style } = item {
-            styles.insert(id, *style);
+}
+
+#[component]
+fn CompositionProtectedControls() -> impl IntoElement {
+    let blocked = signal(false);
+    let unavailable = signal(false);
+    view()
+        .flex_col()
+        .child(
+            nsh_base::button()
+                .accessibility_label("Toggle composition")
+                .on_press(move || blocked.update(|value| *value = !*value)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Toggle availability")
+                .on_press(move || unavailable.update(|value| *value = !*value)),
+        )
+        .child(
+            disclosure_action("panel-left-open")
+                .label("Sidebar")
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get()),
+        )
+        .child(
+            icon_action("settings-2")
+                .accessibility_label("Settings")
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get()),
+        )
+        .child(
+            label_action("plus")
+                .accessibility_label("New workspace")
+                .disabled_style(|s| s.opacity(1.0))
+                .disabled(move || blocked.get()),
+        )
+        .child(
+            icon_action("refresh-cw")
+                .accessibility_label("Reconnect")
+                .disabled_style(|s| s.opacity(move || availability_opacity(unavailable.get(), 1.0)))
+                .disabled(move || blocked.get() || unavailable.get()),
+        )
+}
+
+#[test]
+fn composition_gate_changes_accessibility_without_dimming_available_controls() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(700.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<CompositionProtectedControls>(|| ()));
+
+    let mut labels = HashMap::new();
+    let mut styles = HashMap::new();
+    let mut disabled = HashMap::new();
+    for (transition, is_blocked, is_unavailable) in [
+        (None, false, false),
+        (Some("Toggle composition"), true, false),
+        (Some("Toggle availability"), true, true),
+        (Some("Toggle composition"), false, true),
+        (Some("Toggle availability"), false, false),
+    ] {
+        if let Some(label) = transition {
+            assert!(core.component_event(
+                labels[label],
+                nsh_core::EventKind::Press,
+                &nsh_core::EventPayload::None
+            ));
+            core.run_component_tasks();
+        }
+        for item in core.commit().unwrap().items {
+            match item {
+                MountItem::ViewProps { id, props } => {
+                    if let Some(label) = props.accessibility.label {
+                        labels.insert(label.to_string(), id);
+                        disabled.insert(id, props.accessibility.state.disabled);
+                    }
+                }
+                MountItem::ViewStyle { id, style } => {
+                    styles.insert(id, style.opacity);
+                }
+                _ => {}
+            }
+        }
+        for label in ["Sidebar", "Settings", "New workspace", "Reconnect"] {
+            let id = labels[label];
+            let really_unavailable = label == "Reconnect" && is_unavailable;
+            assert_eq!(disabled[&id], is_blocked || really_unavailable, "{label}");
+            assert_eq!(
+                styles[&id],
+                availability_opacity(really_unavailable, 1.0),
+                "{label}"
+            );
         }
     }
-    assert!(styles[&labels["Idle tab"]].outline.is_visible());
+}
+
+#[test]
+fn control_rings_distinguish_pointer_focus_from_keyboard_focus() {
+    use nsh_core::{platform::InputModality, tailwind::state::FOCUSED};
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(900.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<StateFixture>(|| ()));
+    let mut labels = HashMap::new();
+    let mut styles = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if let Some(label) = props.accessibility.label {
+                    labels.insert(label.to_string(), id);
+                }
+            }
+            MountItem::ViewStyle { id, style } => {
+                styles.insert(id, *style);
+            }
+            _ => {}
+        }
+    }
+    let collect_styles = |core: &mut Core<ApproxTextEngine>, styles: &mut HashMap<_, _>| {
+        for item in core.commit().into_iter().flat_map(|batch| batch.items) {
+            if let MountItem::ViewStyle { id, style } = item {
+                styles.insert(id, *style);
+            }
+        }
+    };
+    for label in [
+        "Disclosure",
+        "Selected tab",
+        "Close tab",
+        "Selected file",
+        "Selected card",
+        "Send",
+        "Icon action",
+        "Label action",
+    ] {
+        let id = labels[label];
+        let fill = styles[&id].background_color;
+        core.set_input_modality(InputModality::Pointer);
+        core.set_states(id, FOCUSED);
+        collect_styles(&mut core, &mut styles);
+        assert!(!styles[&id].outline.is_visible(), "pointer focus: {label}");
+        assert_eq!(styles[&id].background_color, fill);
+
+        core.set_input_modality(InputModality::Keyboard);
+        collect_styles(&mut core, &mut styles);
+        assert!(styles[&id].outline.is_visible(), "keyboard focus: {label}");
+        assert_eq!(styles[&id].background_color, fill);
+
+        core.set_states(id, 0);
+        // NSH holds a blur without an incoming focus until the next frame.
+        core.run_frame(std::time::Instant::now());
+        collect_styles(&mut core, &mut styles);
+        assert!(!styles[&id].outline.is_visible(), "blur: {label}");
+    }
 }
 
 #[test]
@@ -275,9 +379,6 @@ fn files_content_geometry_and_combined_states_preserve_selection_focus_and_disab
         }
         assert_eq!(styles[&labels["Selected file"]].background_color, selected);
         assert!(styles[&labels["Disabled file"]].opacity < 1.0);
-        if states & FOCUSED != 0 {
-            assert!(styles[&labels["Selected file"]].outline.is_visible());
-        }
     }
 }
 
@@ -372,9 +473,6 @@ fn picker_and_card_recipes_resolve_real_combined_states_on_one_host() {
                     nsh_core::Color::TRANSPARENT
                 );
                 assert_eq!(styles[&labels[label]].background_color, palette(fill));
-            }
-            if states & FOCUSED != 0 {
-                assert!(styles[&labels["Selected card"]].outline.is_visible());
             }
         }
     }

@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "app_server/history_pages.rs"]
+mod history_pages;
 #[path = "app_server/hooks.rs"]
 mod hooks;
 #[path = "app_server/hydration.rs"]

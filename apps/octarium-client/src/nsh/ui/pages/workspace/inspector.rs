@@ -73,7 +73,6 @@ fn register_subagents(
             })
         })
     });
-    let composing = state.composition_blocked();
     let connection = state.connection.clone();
     let inspect: Inspect = Rc::new(move |request, intent| {
         connection
@@ -85,7 +84,7 @@ fn register_subagents(
         .register_drawer(move || SubagentsDrawerPage {
             source,
             visible: layout.subagents_visible,
-            composing,
+            composing: computed(|| false),
             inspect: inspect.clone(),
             copy,
         })
@@ -114,12 +113,14 @@ fn register_files(
     });
     let open = state.files_open_callback();
     let create = state.files_create_callback();
+    let inline = crate::nsh::ui::shell::naming::inline_file_create(state.clone(), copy);
     pages
         .register_drawer(move || FilesDrawerPage {
             model: state.model,
             submit: submit.clone(),
             open: open.clone(),
             create: create.clone(),
+            inline: inline.clone(),
             visible: layout.files_visible,
             copy,
         })
@@ -141,12 +142,11 @@ fn register_git(
             .ok_or_else(|| "Git connection unavailable".to_owned())
             .and_then(|connection| connection.git_intent(intent))
     });
-    let blocked = state.composition_blocked();
     pages
         .register_drawer(move || GitDrawerPage {
             model: state.model,
             submit: admit.clone(),
-            blocked,
+            blocked: computed(|| false),
             visible: layout.git_visible,
             copy,
         })

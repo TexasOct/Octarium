@@ -10,6 +10,7 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 
 mod serve;
+mod files_tree;
 mod subscription;
 mod subscription_patch;
 mod upload;

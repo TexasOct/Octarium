@@ -28,7 +28,7 @@
 1. `item/started` 建立已有命令活动及进程关联，状态 Running。
 2. 只有已观察命令的精确 thread/turn/call ID 才接受 raw function-call output。未知、空 ID、其他 raw item 和重复回执不制造调用、结果行或关联。输出只校验协议形状，不解析文字决定成功或失败。
 3. 调用返回发布 `ToolPresentationUpdated` 和 `ToolEnd(Succeeded)`，停止已有 Backend 本地调用计时。结果正文直接规范化自该返回回执的 string/array output，不再用旧的 aggregatedOutput 缓冲替代。没有原生进程时长时不伪造该时长。这里表示调用返回，后续原生失败仍可修正状态。
-4. 保留原生 item、输出缓冲和 process owner，不提前提交 canonical 历史。后台输出继续更新同一项活动；轮询不将其重新切回 Running。已有 typed process 关联的成功工具允许接收晚到输出/terminal 注解，但注解不能重开执行状态，也不能覆盖已确认的最终输出。
+4. 保留原生 item、输出缓冲和 process owner，不提前提交 canonical 历史。显式的待退出事件让窗口保留同一工具活动，并阻止自动空闲释放；不将已返回调用重新切回 Running。后台输出和 terminal 注解可继续更新，但不能覆盖已确认的最终输出。原生退出接替临时活动；若运行时停止或断开，则清除待退出状态，不推断进程退出结果。
 5. 真正 `item/completed` 仍采纳原生终态、退出码、最终输出和执行时长，并提交 canonical 历史。非零退出变为 Failed，原工具身份不变。返回回执之后的 turn 结束或中断不撤销已经观察到的调用返回。
 6. Raw instructions、reasoning、user messages 和其他 response items 不进入第二份转录；`rawResponse/completed` 不重复累计 canonical `thread/tokenUsage/updated` 已报告的用量。
 7. 已带可验证终态的工具快照，即使从 `item/started` 到达，也直接按完成路径进入 stream；public `functionCallOutput` 独立结果具有显式 Succeeded，但不虚构缺失的 call ID。仅有局部输出、状态仍为 inProgress 的消息继续流式更新，不能统一判为完成。

@@ -4,7 +4,7 @@ use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_surface::{DrawerPage, Page, PageDescriptor, PageId};
 
-use super::{Create, FilesModel, Open, Submit, files_panel};
+use super::{Create, FilesModel, InlineCreate, Open, Submit, files_panel};
 
 pub const FILES_DRAWER: PageDescriptor = PageDescriptor {
     id: PageId("octarium.files/explorer"),
@@ -17,6 +17,7 @@ pub struct FilesDrawerPage<M> {
     pub submit: Submit,
     pub open: Open,
     pub create: Create,
+    pub inline: InlineCreate,
     pub visible: Memo<bool>,
     pub copy: ReadSignal<Rc<RefCell<I18n>>>,
 }
@@ -25,6 +26,7 @@ impl<M: FilesModel + 'static> Page for FilesDrawerPage<M> {
     const DESCRIPTOR: PageDescriptor = FILES_DRAWER;
 
     fn mount(self) -> AnyElement {
+        provide_context(self.inline);
         files_panel(
             self.model,
             self.submit,

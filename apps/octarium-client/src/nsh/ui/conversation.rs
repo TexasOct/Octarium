@@ -198,6 +198,7 @@ pub(crate) fn conversation_reading(
         }
     });
     let creating_blocked = state.creating_blocked();
+    let creating_unavailable = state.creating_unavailable();
     let opening = computed(move || {
         model.with(|model| {
             matches!(
@@ -295,6 +296,11 @@ pub(crate) fn conversation_reading(
                 let create = create.clone();
                 style::empty_state("message-square", &title, &detail).child(
                     style::label_action("plus")
+                        .disabled_style(|s| {
+                            s.opacity(move || {
+                                style::availability_opacity(creating_unavailable.get(), 1.0)
+                            })
+                        })
                         .disabled(move || creating_blocked.get())
                         .accessibility_label(move || {
                             Some(

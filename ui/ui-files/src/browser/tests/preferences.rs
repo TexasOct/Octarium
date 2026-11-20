@@ -85,7 +85,7 @@ fn rapid_deltas_compose_while_listing_is_blocked_without_reloading() {
     );
 }
 #[test]
-fn preference_state_coalesces_even_when_disclosure_queue_is_full() {
+fn preference_state_publishes_with_disclosure_while_listing_is_blocked() {
     let s = scope(1, 1);
     let (entered, blocked) = mpsc::channel();
     let (release, gate) = mpsc::channel();
@@ -101,17 +101,14 @@ fn preference_state_coalesces_even_when_disclosure_queue_is_full() {
     )
     .unwrap();
     blocked.recv_timeout(Duration::from_secs(1)).unwrap();
-    // Expand on an already expanded root is a no-op, but still fills admission.
-    for _ in 0..16 {
-        actor.submit(intent(&s, "", FilesAction::Expand)).unwrap();
-    }
-    assert!(actor.submit(intent(&s, "", FilesAction::Expand)).is_err());
+    actor.submit(intent(&s, "", FilesAction::Expand)).unwrap();
     let expected = FileTreePreferences {
         field: Field::Modified,
         direction: Direction::Descending,
         show_hidden: false,
     };
     actor.set_preferences(&s, expected).unwrap();
+    await_view(&actor, |v| v.preferences == expected && v.loading.is_some());
     release.send(()).unwrap();
     await_view(&actor, |v| v.preferences == expected && v.loading.is_none());
 }

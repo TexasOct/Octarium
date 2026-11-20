@@ -43,7 +43,6 @@ fn lost_capture_authority_preserves_marked_text_until_native_composition_ends() 
         });
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let disabled = ui.accessibility[&ui.labels["Create"]].state.disabled;
             let ended = Rc::new(Cell::new(false));
             let output = ended.clone();
             run(&mut ui, move |state| {
@@ -57,7 +56,7 @@ fn lost_capture_authority_preserves_marked_text_until_native_composition_ends() 
                         .get_untracked(),
                 );
             });
-            if ended.get() && disabled {
+            if ended.get() {
                 break;
             }
             assert!(Instant::now() < deadline);
@@ -68,7 +67,7 @@ fn lost_capture_authority_preserves_marked_text_until_native_composition_ends() 
             ui.inputs[&input].editable,
             "marked text keeps the same native editor after readiness is revoked"
         );
-        assert!(!ui.modals.values().next().unwrap().close_on_escape);
+        assert!(ui.modals.is_empty());
         submit(&mut ui);
         assert_eq!(executes.load(Ordering::SeqCst), 0);
         composing(&mut ui, false);
@@ -124,7 +123,7 @@ fn close_confirmation_waits_for_the_file_form_without_losing_its_capture() {
             "keep-this-name.txt"
         );
     });
-    assert_eq!(ui.modals.len(), 1);
+    assert!(ui.modals.is_empty());
     assert_eq!(ui.inputs.len(), 1);
     ui.press("Dismiss");
     assert_eq!(ui.modals.len(), 1);

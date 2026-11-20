@@ -427,6 +427,7 @@ impl SessionResource {
             | SessionEvent::ToolOutputUpdated { .. }
             | SessionEvent::ToolEnd { .. }
             | SessionEvent::ToolStateUpdated { .. }
+            | SessionEvent::ToolProcessExitPending { .. }
             | SessionEvent::HookObserved(_)
             | SessionEvent::HookRetentionUpdated(_)
             | SessionEvent::QueueUpdate { .. }
@@ -597,6 +598,7 @@ impl SessionResource {
         let was_attached = self.runtime.attached;
         let before = crate::instrumentation::state(&self.summary.runtime_state);
         self.omit_running_tool_timings();
+        self.conversation.clear_pending_tool_process_exits();
         if self.conversation.interrupt_compaction() {
             self.transcript_revision.sources += 1;
             self.prompt_history_revision += 1;

@@ -30,9 +30,16 @@ fn naming_status(
 ) -> impl IntoElement {
     let naming = state.naming;
     let resume = state.clone();
+    let unavailable = {
+        let state = state.clone();
+        computed(move || state.resume_name_unavailable())
+    };
     let resume_guard = state;
     view().flex_row().flex_none().child(
         style::icon_action("clock")
+            .disabled_style(|s| {
+                s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
+            })
             .accessibility_label(move || {
                 Some(
                     copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorRenameStatus, &[]))
@@ -130,6 +137,7 @@ pub(crate) fn titlebar(
                 .gap(px(dimension::BREADCRUMB_GAP))
                 .child(
                     style::disclosure_action("panel-left-open")
+                        .disabled_style(|s| s.opacity(1.0))
                         .element_ref(&navigation_trigger)
                         .disabled(move || blocked.get())
                         .accessibility_state(move || AccessibilityState {
@@ -197,6 +205,7 @@ pub(crate) fn titlebar(
                 .child(naming_status(state.clone(), copy))
                 .child(
                     style::icon_action("sun")
+                        .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
                         .accessibility_label(move || Some(tr(MessageId::SettingsTheme).into()))
                         .selected(move || dark.get())
@@ -208,6 +217,7 @@ pub(crate) fn titlebar(
                 )
                 .child(
                     style::disclosure_action("panel-right-open")
+                        .disabled_style(|s| s.opacity(1.0))
                         .element_ref(&inspector_trigger)
                         .accessibility_state(move || AccessibilityState {
                             expanded: Some(inspector_open.get()),
