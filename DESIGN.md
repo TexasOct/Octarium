@@ -52,7 +52,7 @@ NSH 框架层以官方 [Design Guides](https://nsh.dev/docs/design-guides) 与
 | NSH 原生窗口材质 | [nsh/ui/shell/material.rs](apps/octarium-client/src/nsh/ui/shell/material.rs) | app-local BehindWindow、背景条件恢复、实时减少透明效果降级；不改前景 opacity 或偏好状态 |
 | 旧视图的间距、圆角、文字和尺寸 | [ui-theme/src/lib.rs](ui/ui-theme/src/lib.rs) | 中立数值（逻辑像素／rem 倍数），渲染适配层负责转成自身类型 |
 | 字体选择与阅读族替换 | [fonts.rs](ui/ui-theme/src/fonts.rs) | 偏好与继承留在 domain；本文件只保留 macOS 虚拟系统族的替换规则 |
-| 产品图标族 | [icons.rs](ui/ui-theme/src/icons.rs) 与 [resources/icons](ui/ui-theme/resources/icons) | 24 网格、1.65 描边的统一轮廓图标；名称、字节与网格断言，不持有渲染器 asset source |
+| 产品图标族 | [icons.rs](ui/ui-theme/src/icons.rs) 与 [Tabler SVG](assets/icons/tabler) | 24 网格、2 描边的统一轮廓图标；名称、字节与网格断言，不持有渲染器 asset source |
 | 重复控件的样式 | [ui-theme/src/style.rs](ui/ui-theme/src/style.rs) | NSH adapter 返回标准控件；旧 `octarium-component` 控件包已删除 |
 | 页面结构与响应式布局 | 各功能 crate 的视图 | 决定分栏、内容宽度、局部间距和滚动区域 |
 | 状态、命令与副作用 | 原有功能或服务所有者 | 不转移到样式 helper 中 |
@@ -116,7 +116,7 @@ accent。状态色独立于强调色。普通元信息保持普通文字，Badge
 | 正文 | `BODY_SMALL` 12/18、`BODY_MEDIUM` 14/20 | 辅助正文与主要阅读内容 |
 | 标题 | `TITLE_SMALL` 14/20、`TITLE_MEDIUM` 16/24 | 局部标题和章节标题 |
 | 公共尺寸 | `VALUE_CONTROL_HEIGHT`、`PANE_HEADER_HEIGHT` 及其他 `sizing` 角色 | 按职责引用，不能仅因当前同为 40 而相互替代 |
-| 图标 | 24 单位网格、1.65 描边、圆角端点与连接 | 全产品一套轮廓图标族；图形取自 preview 与 Lucide 两套现成绘制，不手工近似；Kit 仍拥有图标名称与行为，Files 树保留 Atom Material 文件类型图标 |
+| 图标 | 24 单位网格、2 描边、圆角端点与连接 | 产品控件和状态使用 Tabler；Files 树的文件、文件夹及文件标签用 Catppuccin（浅色 Latte／深色 Mocha）；收藏用实心星；品牌标识与系统原生控件保留原样 |
 
 表内尺寸单位为当前逻辑像素，文字格式为字号/行高。字重独立设置。
 新文字同时选择字号与行高；迁移已有样式时，不应顺便改变原来继承的行高。

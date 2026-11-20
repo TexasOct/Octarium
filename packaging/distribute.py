@@ -366,7 +366,7 @@ def linux(stage, binary, daemon, supervisor):
         "Icon=octarium\nCategories=Development;\nTerminal=false\n"
     )
     (app / "octarium.desktop").write_text(desktop)
-    shutil.copy2(ROOT / "packaging/octarium.svg", app / "octarium.svg")
+    shutil.copy2(ROOT / "assets/icons/brand/octarium.svg", app / "octarium.svg")
     for folder, name, text in [
         ("applications", "octarium.desktop", desktop),
         ("icons/hicolor/scalable/apps", "octarium.svg", (app / "octarium.svg").read_text()),

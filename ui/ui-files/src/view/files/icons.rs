@@ -1,147 +1,84 @@
-//! Bounded Catppuccin Icons file and folder artwork (MIT, see
-//! `resources/catppuccin-icons/`), one Latte and one Mocha copy each, selected by
-//! the current appearance. The Files tree and the dock's file tab draw the same
-//! [`file_source`]. Links and semantic states keep the bounded Atom core glyphs.
-//! No generated theme loader, filesystem lookup or invented Git-state coloring.
+//! Embedded Catppuccin file and folder art; Tabler for link and status rows.
 use nsh_core::element::{ImageSrc, dark};
+use octarium_ui_theme::{icons, style::ColorRole};
 
 use crate::navigator::projection::TreeProjectionKind;
 
+#[derive(Clone, Copy)]
+struct Flavors {
+    latte: &'static str,
+    mocha: &'static str,
+}
+
+include!(concat!(env!("OUT_DIR"), "/catppuccin.rs"));
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Artwork {
-    File,
-    Folder,
-    FolderOpen,
-    Rust,
-    Toml,
-    Markdown,
-    Json,
-    JavaScript,
-    TypeScript,
-    Python,
-    Yaml,
-    Shell,
-    Html,
-    Css,
-    Link,
-    Loading,
-    Warning,
-    Error,
+    Catppuccin(usize),
+    Tabler(&'static str),
 }
 
-fn artwork(kind: &TreeProjectionKind, name: &str, expanded: bool, symlink: bool) -> Artwork {
+fn lookup<T: Copy>(entries: &[(&str, T)], key: &str) -> Option<T> {
+    entries
+        .binary_search_by_key(&key, |&(name, _)| name)
+        .ok()
+        .map(|index| entries[index].1)
+}
+
+/// Full name first (Cargo.toml, .gitignore), then suffixes longest first
+/// (d.ts before ts), then the leading stem (Dockerfile.prod).
+fn file_icon(name: &str) -> Artwork {
+    let matched = std::iter::once(name)
+        .chain(name.match_indices('.').map(|(dot, _)| &name[dot + 1..]))
+        .find_map(|key| lookup(FILES, key))
+        .or_else(|| {
+            name.split_once('.')
+                .and_then(|(stem, _)| lookup(FILES, stem))
+        });
+    Artwork::Catppuccin(matched.unwrap_or(DEFAULT_FILE))
+}
+
+fn folder_icon(name: &str, expanded: bool) -> Artwork {
+    let (closed, open) = lookup(FOLDERS, name).unwrap_or(DEFAULT_FOLDER);
+    Artwork::Catppuccin(if expanded { open } else { closed })
+}
+
+fn tree_icon(kind: &TreeProjectionKind, name: &str, expanded: bool, symlink: bool) -> Artwork {
     match kind {
-        TreeProjectionKind::Loading => Artwork::Loading,
-        TreeProjectionKind::Error { .. } => Artwork::Error,
-        TreeProjectionKind::UnsupportedFilename { .. } => Artwork::Warning,
-        TreeProjectionKind::File | TreeProjectionKind::Directory if symlink => Artwork::Link,
-        TreeProjectionKind::Directory if expanded => Artwork::FolderOpen,
-        TreeProjectionKind::Directory => Artwork::Folder,
-        TreeProjectionKind::File => file_artwork(name),
-        TreeProjectionKind::Sentinel => Artwork::File,
+        TreeProjectionKind::Loading => Artwork::Tabler("loader"),
+        TreeProjectionKind::Error { .. } => Artwork::Tabler("alert-circle"),
+        TreeProjectionKind::UnsupportedFilename { .. } => Artwork::Tabler("triangle-alert"),
+        TreeProjectionKind::File | TreeProjectionKind::Directory if symlink => {
+            Artwork::Tabler("link")
+        }
+        TreeProjectionKind::Directory => folder_icon(name, expanded),
+        TreeProjectionKind::File => file_icon(name),
+        TreeProjectionKind::Sentinel => Artwork::Catppuccin(DEFAULT_FILE),
     }
 }
 
-/// Deliberately bounded, filename-derived presentation only. Never a file ID or
-/// an editor-language claim. Unknown/extensionless names keep the fallback.
-fn file_artwork(name: &str) -> Artwork {
-    match name.rsplit_once('.').map(|(_, extension)| extension) {
-        Some("rs") => Artwork::Rust,
-        Some("toml") => Artwork::Toml,
-        Some("md" | "markdown") => Artwork::Markdown,
-        Some("json" | "jsonc") => Artwork::Json,
-        Some("js" | "mjs" | "cjs") => Artwork::JavaScript,
-        Some("ts" | "mts" | "cts") => Artwork::TypeScript,
-        Some("py" | "pyi") => Artwork::Python,
-        Some("yaml" | "yml") => Artwork::Yaml,
-        Some("sh" | "bash" | "zsh") => Artwork::Shell,
-        Some("html" | "htm") => Artwork::Html,
-        Some("css") => Artwork::Css,
-        _ => Artwork::File,
+pub(super) fn color_role(kind: &TreeProjectionKind) -> ColorRole {
+    match kind {
+        TreeProjectionKind::Error { .. } => ColorRole::Danger,
+        TreeProjectionKind::UnsupportedFilename { .. } => ColorRole::Warning,
+        _ => ColorRole::Muted,
     }
 }
 
-fn same(svg: &'static str) -> (&'static str, &'static str) {
-    (svg, svg)
-}
-
-/// The Latte (light) and Mocha (dark) markup for one artwork.
-fn flavors(artwork: Artwork) -> (&'static str, &'static str) {
-    match artwork {
-        Artwork::Folder => (
-            include_str!("../../../resources/catppuccin-icons/latte/_folder.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/_folder.svg"),
-        ),
-        Artwork::FolderOpen => (
-            include_str!("../../../resources/catppuccin-icons/latte/_folder_open.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/_folder_open.svg"),
-        ),
-        Artwork::File => (
-            include_str!("../../../resources/catppuccin-icons/latte/_file.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/_file.svg"),
-        ),
-        Artwork::Rust => (
-            include_str!("../../../resources/catppuccin-icons/latte/rust.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/rust.svg"),
-        ),
-        Artwork::Toml => (
-            include_str!("../../../resources/catppuccin-icons/latte/toml.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/toml.svg"),
-        ),
-        Artwork::Markdown => (
-            include_str!("../../../resources/catppuccin-icons/latte/markdown.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/markdown.svg"),
-        ),
-        Artwork::Json => (
-            include_str!("../../../resources/catppuccin-icons/latte/json.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/json.svg"),
-        ),
-        Artwork::JavaScript => (
-            include_str!("../../../resources/catppuccin-icons/latte/javascript.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/javascript.svg"),
-        ),
-        Artwork::TypeScript => (
-            include_str!("../../../resources/catppuccin-icons/latte/typescript.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/typescript.svg"),
-        ),
-        Artwork::Python => (
-            include_str!("../../../resources/catppuccin-icons/latte/python.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/python.svg"),
-        ),
-        Artwork::Yaml => (
-            include_str!("../../../resources/catppuccin-icons/latte/yaml.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/yaml.svg"),
-        ),
-        Artwork::Shell => (
-            include_str!("../../../resources/catppuccin-icons/latte/bash.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/bash.svg"),
-        ),
-        Artwork::Html => (
-            include_str!("../../../resources/catppuccin-icons/latte/html.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/html.svg"),
-        ),
-        Artwork::Css => (
-            include_str!("../../../resources/catppuccin-icons/latte/css.svg"),
-            include_str!("../../../resources/catppuccin-icons/mocha/css.svg"),
-        ),
-        Artwork::Link => same(include_str!(
-            "../../../resources/atom-material-icons/core/link.svg"
-        )),
-        Artwork::Loading => same(include_str!(
-            "../../../resources/atom-material-icons/core/loading.svg"
-        )),
-        Artwork::Warning => same(include_str!(
-            "../../../resources/atom-material-icons/core/warning.svg"
-        )),
-        Artwork::Error => same(include_str!(
-            "../../../resources/atom-material-icons/core/error.svg"
-        )),
+impl Artwork {
+    fn markup(self, dark_appearance: bool) -> &'static str {
+        match self {
+            Self::Catppuccin(id) => {
+                let Flavors { latte, mocha } = DRAWINGS[id];
+                if dark_appearance { mocha } else { latte }
+            }
+            Self::Tabler(key) => icons::markup(key).expect("Files status icon must be registered"),
+        }
     }
-}
 
-fn markup(artwork: Artwork, dark: bool) -> &'static str {
-    let (latte, mocha) = flavors(artwork);
-    if dark { mocha } else { latte }
+    fn image(self) -> ImageSrc {
+        ImageSrc::svg_markup(self.markup(dark()))
+    }
 }
 
 pub(super) fn source(
@@ -150,98 +87,104 @@ pub(super) fn source(
     expanded: bool,
     symlink: bool,
 ) -> ImageSrc {
-    ImageSrc::svg_markup(markup(artwork(kind, name, expanded, symlink), dark()))
+    tree_icon(kind, name, expanded, symlink).image()
 }
 
-/// The artwork of a plain file named `name`: the dock's file tab draws exactly
-/// what the Files tree draws for that file.
+/// The dock tab and tree use the same drawing for a regular file.
 pub fn file_source(name: &str) -> ImageSrc {
-    source(&TreeProjectionKind::File, name, false, false)
+    file_icon(name).image()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn catppuccin_file_artwork_is_bounded_and_unknown_names_keep_fallback() {
-        for (name, expected) in [
-            ("lib.rs", Artwork::Rust),
-            ("Cargo.toml", Artwork::Toml),
-            ("README.md", Artwork::Markdown),
-            ("settings.json", Artwork::Json),
-            ("settings.jsonc", Artwork::Json),
-            ("main.js", Artwork::JavaScript),
-            ("main.ts", Artwork::TypeScript),
-            ("main.py", Artwork::Python),
-            ("ci.yml", Artwork::Yaml),
-            ("run.sh", Artwork::Shell),
-            ("index.html", Artwork::Html),
-            ("main.css", Artwork::Css),
-            ("unknown.banana", Artwork::File),
-            ("LICENSE", Artwork::File),
-        ] {
-            assert_eq!(
-                artwork(&TreeProjectionKind::File, name, false, false),
-                expected
-            );
-            for dark in [false, true] {
-                let svg = markup(expected, dark);
-                assert!(svg.contains("<svg"));
-                assert!(
-                    !svg.contains("currentColor"),
-                    "Catppuccin fills are fixed per flavor, not templates"
-                );
-            }
-            assert_ne!(
-                markup(expected, false),
-                markup(expected, true),
-                "Latte and Mocha are distinct drawings"
-            );
-        }
+    macro_rules! original {
+        ($flavor:literal, $svg:literal) => {
+            include_str!(concat!(
+                "../../../../../assets/icons/catppuccin/icons/",
+                $flavor,
+                "/",
+                $svg,
+                ".svg"
+            ))
+        };
     }
 
     #[test]
-    fn status_and_symlink_precedence_survive_filename_associations() {
-        for (kind, expanded, symlink, expected) in [
-            (TreeProjectionKind::Directory, false, false, Artwork::Folder),
+    fn full_pack_resolves_new_project_formats_and_special_names() {
+        use TreeProjectionKind::File;
+        for (name, expected) in [
+            ("main.go", original!("latte", "go")),
+            ("Widget.swift", original!("latte", "swift")),
+            ("App.svelte", original!("latte", "svelte")),
+            ("photo.heic", original!("latte", "image")),
+            ("Cargo.toml", original!("latte", "cargo")),
+            ("README.md", original!("latte", "readme")),
+            (".gitignore", original!("latte", "git")),
+            ("types.d.ts", original!("latte", "typescript-def")),
+            ("main.ts", original!("latte", "typescript")),
+            ("Dockerfile.prod", original!("latte", "docker")),
+            (".data.json", original!("latte", "json")),
+            ("artifact.myunknownformat", original!("latte", "_file")),
+            ("UNRECOGNIZED", original!("latte", "_file")),
+        ] {
+            let icon = file_icon(name);
+            assert_eq!(tree_icon(&File, name, false, false), icon, "{name}");
+            assert_eq!(icon.markup(false), expected, "{name}");
+        }
+        assert_eq!(file_icon("main.go").markup(true), original!("mocha", "go"));
+    }
+
+    #[test]
+    fn directory_variants_use_both_flavors_and_keep_generic_fallback() {
+        use TreeProjectionKind::{Directory, Sentinel};
+        assert_eq!(
+            tree_icon(&Directory, ".github", false, false).markup(false),
+            original!("latte", "folder_github")
+        );
+        assert_eq!(
+            tree_icon(&Directory, ".github", true, false).markup(true),
+            original!("mocha", "folder_github_open")
+        );
+        assert_eq!(
+            tree_icon(&Directory, "_unknown_", false, false).markup(true),
+            original!("mocha", "_folder")
+        );
+        assert_eq!(
+            tree_icon(&Directory, "_unknown_", true, false).markup(false),
+            original!("latte", "_folder_open")
+        );
+        assert_eq!(
+            tree_icon(&Sentinel, "main.go", false, false),
+            Artwork::Catppuccin(DEFAULT_FILE)
+        );
+    }
+
+    #[test]
+    fn link_and_status_icons_still_take_precedence() {
+        use TreeProjectionKind::*;
+        for (kind, key, role) in [
+            (Directory, "link", ColorRole::Muted),
+            (File, "link", ColorRole::Muted),
+            (Loading, "loader", ColorRole::Muted),
             (
-                TreeProjectionKind::Directory,
-                true,
-                false,
-                Artwork::FolderOpen,
-            ),
-            (TreeProjectionKind::Directory, true, true, Artwork::Link),
-            (TreeProjectionKind::File, false, true, Artwork::Link),
-            (TreeProjectionKind::Loading, true, true, Artwork::Loading),
-            (
-                TreeProjectionKind::Error {
+                Error {
                     error: crate::WorkspaceError::Denied,
                 },
-                true,
-                true,
-                Artwork::Error,
+                "alert-circle",
+                ColorRole::Danger,
             ),
             (
-                TreeProjectionKind::UnsupportedFilename { count: 2 },
-                false,
-                true,
-                Artwork::Warning,
+                UnsupportedFilename { count: 2 },
+                "triangle-alert",
+                ColorRole::Warning,
             ),
-            (TreeProjectionKind::Sentinel, false, false, Artwork::File),
         ] {
-            assert_eq!(artwork(&kind, "lib.rs", expanded, symlink), expected);
-        }
-        for folder in [Artwork::Folder, Artwork::FolderOpen] {
-            for dark in [false, true] {
-                let svg = markup(folder, dark);
-                assert!(svg.contains("<svg"));
-                assert!(
-                    !svg.contains("currentColor"),
-                    "Catppuccin folders are fixed per flavor, not templates"
-                );
-            }
-            assert_ne!(markup(folder, false), markup(folder, true));
+            let icon = tree_icon(&kind, "lib.rs", true, true);
+            assert_eq!(icon, Artwork::Tabler(key));
+            assert_eq!(color_role(&kind), role);
+            assert!(icon.markup(false).contains("currentColor"));
         }
     }
 }

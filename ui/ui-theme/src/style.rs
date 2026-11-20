@@ -24,19 +24,21 @@ pub fn quiet_scroll() -> nsh_core::element::Scroll {
     scroll().scrollbar(false)
 }
 
-/// Composition pins block commands, but must not obscure surrounding information.
-#[derive(Clone, Copy)]
-pub struct CompositionVisualPolicy(pub Memo<bool>);
-
-fn disabled_opacity() -> impl Fn() -> f32 {
-    let policy = use_context::<CompositionVisualPolicy>();
-    move || {
-        if policy.is_some_and(|policy| policy.0.get()) {
-            1.0
-        } else {
-            crate::design::state::DISABLED_OPACITY
-        }
+/// Resting opacity for a control whose command may be temporarily gated
+/// without being intrinsically unavailable (for example during native IME).
+pub fn availability_opacity(unavailable: bool, ready: f32) -> f32 {
+    if unavailable {
+        crate::design::state::DISABLED_OPACITY
+    } else {
+        ready
     }
+}
+
+// Keep the default declaration static. NSH applies reactive declarations after
+// static ones, so a reactive default would mask a caller's static override even
+// when the caller put it later in the same disabled variant.
+const fn disabled_opacity() -> f32 {
+    crate::design::state::DISABLED_OPACITY
 }
 
 /// One Modern role, reactively projected through the shell's accent preset.
@@ -364,16 +366,12 @@ pub fn settings_select() -> nsh_base::SelectElement {
 }
 
 /// One product icon from [`crate::icons`], drawn in the current text color at
-/// the control icon size. The name is the drawing's file stem
+/// the control icon size. The name is a product icon key
 /// (`"panel-left-close"`); an unknown name draws nothing rather than a
 /// substitute glyph. Icons are decoration: the control carrying one names
 /// itself with an accessibility label.
 pub fn icon(name: &str) -> Svg {
-    let markup = crate::icons::DRAWINGS
-        .binary_search_by(|(candidate, _)| (*candidate).cmp(name))
-        .ok()
-        .and_then(|index| std::str::from_utf8(crate::icons::DRAWINGS[index].1).ok())
-        .unwrap_or_default();
+    let markup = crate::icons::markup(name).unwrap_or_default();
     svg(ImageSrc::svg_markup(markup))
         .flex_none()
         .w(px(dimension::ICON))
@@ -388,21 +386,13 @@ pub fn icon_action(name: &str) -> nsh_base::ButtonElement {
     icon_action_size(name, dimension::ICON)
 }
 
-/// Keep ordinary draft synchronization from flashing an otherwise available
-/// command. The caller still supplies real disabled/AX semantics and rechecks
-/// authority on activation; this only overrides the disabled variant's ink.
+/// Reflect actual availability, not a transient input gate. The caller still
+/// supplies disabled/AX semantics and rechecks authority on activation.
 pub fn icon_action_with_availability(
     name: &str,
     unavailable: Memo<bool>,
 ) -> nsh_base::ButtonElement {
-    let disabled_opacity = disabled_opacity();
-    let opacity = computed(move || {
-        if unavailable.get() {
-            disabled_opacity()
-        } else {
-            1.0
-        }
-    });
+    let opacity = computed(move || availability_opacity(unavailable.get(), 1.0));
     // Base and disabled resolve from the same effective appearance. Updating a
     // reactive disabled variant alone races the native disabled-state restyle.
     icon_action(name)
@@ -432,7 +422,7 @@ fn icon_action_size(name: &str, icon_size: f32) -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::Text))
         })
         .active(|style| style.bg(color(ColorRole::Raised)))
-        .focus(focus_ring)
+        .focus_visible(focus_ring)
         .selected_style(|style| {
             style
                 .bg(color(ColorRole::Raised))
@@ -541,7 +531,7 @@ pub fn selectable_card() -> nsh_base::ButtonElement {
         .modern_type(typography::UI)
         .hover(|s| s.bg(color(ColorRole::Hover)))
         .active(|s| s.bg(color(ColorRole::Raised)))
-        .focus(focus_ring)
+        .focus_visible(focus_ring)
         .selected_style(|s| {
             s.bg(color(ColorRole::Selection))
                 .text_color(color(ColorRole::Accent))
@@ -568,7 +558,7 @@ pub fn label_action(name: &str) -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::Text))
         })
         .active(|style| style.bg(color(ColorRole::Raised)))
-        .focus(focus_ring)
+        .focus_visible(focus_ring)
         .selected_style(|style| {
             style
                 .bg(color(ColorRole::Raised))
@@ -609,7 +599,7 @@ pub fn empty_state(name: &str, title: &str, detail: &str) -> View {
 /// Preserve the legacy `View` signatures while completing their state skins.
 /// Native press/disabled semantics remain with the caller's control root.
 fn control_feedback(base: View) -> View {
-    feedback(base).focus(focus_ring)
+    feedback(base).focus_visible(focus_ring)
 }
 
 /// The shared pointer and disabled states, without a focus treatment: the
@@ -653,7 +643,7 @@ fn quiet_button() -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::Text))
         })
         .active(|style| style.bg(color(ColorRole::Raised)))
-        .focus(focus_ring)
+        .focus_visible(focus_ring)
         .disabled_style(|style| style.opacity(disabled_opacity()))
 }
 
@@ -671,7 +661,7 @@ pub fn tab() -> nsh_base::ButtonElement {
         .bg(AdaptiveColor::TRANSPARENT)
         .font_weight(weight::REGULAR)
         .active(|style| style.bg(color(ColorRole::Raised)))
-        .focus(focus_ring)
+        .focus_visible(focus_ring)
         .disabled_style(|style| style.opacity(disabled_opacity()))
         .role(AccessibilityRole::Tab)
         .min_w(px(0.0))
@@ -802,14 +792,7 @@ pub fn send_action() -> nsh_base::ButtonElement {
 /// The send recipe with stable rest ink during ordinary local edit ACKs only.
 /// No hover/pressed feedback or command authority is granted by this skin.
 pub fn send_action_with_availability(unavailable: Memo<bool>) -> nsh_base::ButtonElement {
-    let disabled_opacity = disabled_opacity();
-    let opacity = computed(move || {
-        if unavailable.get() {
-            disabled_opacity()
-        } else {
-            1.0
-        }
-    });
+    let opacity = computed(move || availability_opacity(unavailable.get(), 1.0));
     let background = move || {
         color(if unavailable.get() {
             ColorRole::Hover

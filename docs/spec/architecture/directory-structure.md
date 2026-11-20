@@ -105,6 +105,9 @@ not a cross-package API.
   [Test organization](../engineering/testing-guidelines.md).
   `apps/octarium-client/tests/architecture.rs` enforces this by rejecting any
   `#[path]` registration outside a `#[cfg(test)]` scope in crate and app sources.
+- Bundled UI artwork and syntax resources live under workspace-root
+  [`assets/`](../../../assets/README.md). Product icons and built-in syntax are
+  embedded at build time; user-imported syntax is separate.
 - All project-owned JavaScript uses ESM `.mjs` (no TypeScript build step).
   Third-party packages and frozen evidence keep their original filenames.
   Catalogs live in `crates/i18n/locales/`. Pi's embedded JavaScript helpers,

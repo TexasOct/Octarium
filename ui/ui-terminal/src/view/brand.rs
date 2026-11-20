@@ -7,10 +7,12 @@ use octarium_ui_theme::style::dimension;
 /// Authored brand colors are preserved; monochrome marks inherit the foreground.
 pub fn agent_icon(kind: TerminalAgentKind) -> Svg {
     let markup = match kind {
-        TerminalAgentKind::ClaudeCode => include_str!("../../resources/brand/claude-code.svg"),
-        TerminalAgentKind::Codex => include_str!("../../resources/brand/codex.svg"),
-        TerminalAgentKind::OpenCode => include_str!("../../resources/brand/opencode.svg"),
-        TerminalAgentKind::Pi => include_str!("../../resources/brand/pi.svg"),
+        TerminalAgentKind::ClaudeCode => {
+            include_str!("../../../../assets/icons/brand/claude-code.svg")
+        }
+        TerminalAgentKind::Codex => include_str!("../../../../assets/icons/brand/codex.svg"),
+        TerminalAgentKind::OpenCode => include_str!("../../../../assets/icons/brand/opencode.svg"),
+        TerminalAgentKind::Pi => include_str!("../../../../assets/icons/brand/pi.svg"),
     };
     svg(ImageSrc::svg_markup(markup))
         .flex_none()

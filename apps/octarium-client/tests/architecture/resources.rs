@@ -1,10 +1,6 @@
-use std::{
-    collections::{BTreeSet, HashSet},
-    fs,
-    path::PathBuf,
-};
+use std::{collections::BTreeSet, path::PathBuf};
 
-use super::scanner::{MEMBER_GROUPS, member_path, rust_files, source, tokens, workspace_root};
+use super::scanner::{MEMBER_GROUPS, rust_files, source, tokens, workspace_root};
 
 // Kit names one drawing per Lucide file; the product family owns one drawing
 // per name any UI crate renders. The variant rule inverts Kit's build script
@@ -26,17 +22,9 @@ fn icon_file_name(variant: &str) -> String {
     name
 }
 
-fn product_icon_drawings() -> HashSet<String> {
-    let dir = member_path("octarium-ui-theme").join("resources/icons");
-    let drawings: HashSet<String> = fs::read_dir(&dir)
-        .unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
-        .flatten()
-        .filter_map(|entry| entry.path().file_stem().map(|stem| stem.to_owned()))
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .collect();
-    assert!(!drawings.is_empty(), "{} holds no drawings", dir.display());
-    drawings
-}
+// Exercise the real registry even when the optional UI crate is disabled.
+#[path = "../../../../ui/ui-theme/src/icons.rs"]
+mod product_icons;
 
 fn workspace_sources() -> Vec<PathBuf> {
     let root = workspace_root();
@@ -63,20 +51,24 @@ fn icon_file_names_invert_the_kit_variant_rule() {
 
 #[test]
 fn style_icon_names_have_product_drawings() {
-    // `style::icon`, `icon_action` and `label_action` take a drawing's file
-    // stem; an unknown name draws nothing, so a typo must fail here instead.
-    let drawings = product_icon_drawings();
+    // Shared recipes take a semantic icon key. An unknown key draws nothing,
+    // so typos must fail here rather than disappear at runtime.
     let mut missing = BTreeSet::new();
     for file in workspace_sources() {
         let text = source(&file);
-        for call in ["icon(\"", "icon_action(\"", "label_action(\""] {
+        for call in [
+            "icon(\"",
+            "icon_action(\"",
+            "label_action(\"",
+            "disclosure_action(\"",
+        ] {
             for (index, _) in text.match_indices(call) {
                 let rest = &text[index + call.len()..];
                 // The quote is escaped: the guards' source masker does not know
                 // char literals and would read a bare one as an opening string.
                 if let Some(end) = rest.find('\u{22}') {
                     let name = &rest[..end];
-                    if !drawings.contains(name) {
+                    if product_icons::markup(name).is_none() {
                         missing.insert(format!("{name} ({})", file.display()));
                     }
                 }
@@ -85,20 +77,19 @@ fn style_icon_names_have_product_drawings() {
     }
     assert!(
         missing.is_empty(),
-        "add drawings under ui/ui-theme/resources/icons for: {missing:?}"
+        "register Tabler artwork in ui/ui-theme/src/icons.rs for: {missing:?}"
     );
 }
 
 #[test]
 fn ui_crates_render_the_product_icon_family() {
-    let drawings = product_icon_drawings();
     let mut missing = BTreeSet::new();
     for file in workspace_sources() {
         let words = tokens(&source(&file));
         for window in words.windows(4) {
             if window[0] == "IconName" && window[1] == ":" && window[2] == ":" {
                 let name = icon_file_name(&window[3]);
-                if !drawings.contains(&name) {
+                if product_icons::drawing(&format!("icons/{name}.svg")).is_none() {
                     missing.insert(format!("{name} ({})", window[3]));
                 }
             }
@@ -106,6 +97,6 @@ fn ui_crates_render_the_product_icon_family() {
     }
     assert!(
         missing.is_empty(),
-        "add Octarium drawings under ui/ui-theme/resources/icons for: {missing:?}"
+        "register Tabler artwork in ui/ui-theme/src/icons.rs for: {missing:?}"
     );
 }

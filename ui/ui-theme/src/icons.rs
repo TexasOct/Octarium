@@ -1,150 +1,138 @@
-//! Octarium's product icon family and the asset source that installs it.
+//! Compile-time Tabler artwork keyed by stable Octarium icon names.
 //!
-//! Every drawing uses one family grid: a 24 unit box and one outline stroke of
-//! 1.65 with round caps and joins. Artwork comes from two established sources —
-//! the Quiet preview drawings and the Lucide set the icon catalog ships — so
-//! margins, containers and internal spacing are the ones those features already
-//! use instead of a hand-drawn approximation. Kit keeps owning icon names and
-//! behavior; these files replace the artwork rendered by chrome, navigation,
-//! transcript, inspector and overlays so the whole product shows one family.
-//! Filled drawings such as `resources/icons/star-fill.svg` carry state, not
-//! decoration.
-//!
-//! The Files tree's Atom Material artwork (7 tracked SVGs under
-//! `octarium-ui-files/resources/atom-material-icons/`) is separate from this
-//! family and currently has no code consumer; nothing here replaces it. A feature
-//! that starts rendering a Kit icon absent from [`DRAWINGS`] adds its drawing
-//! here instead of accepting the Kit artwork's heavier stroke.
-//!
-//! This module is neutral data: the family grid, the embedded drawings and the
-//! path lookup carry no renderer type. A renderer adapter owns installation
-//! (asset source, image decode) and maps [`drawing`] into its own asset API.
+//! The registry maps semantic names to upstream SVGs in `assets/icons/tabler`.
+//! Renderers supply the tint via `currentColor`; filled variants communicate state.
 
-/// One embedded drawing: the icon name and its SVG source.
-///
-/// Sorted by name, which [`drawing`] relies on. Keep the list in step with the
-/// icon names the application renders; the UI architecture guard fails when a
-/// used name has no drawing.
 macro_rules! drawings {
-    ($($name:literal),* $(,)?) => {
+    ($($name:literal => $file:literal),* $(,)?) => {
         &[$((
             $name,
-            include_bytes!(concat!("../resources/icons/", $name, ".svg")) as &[u8],
+            include_str!(concat!("../../../assets/icons/tabler/", $file)),
         )),*]
     };
 }
 
-pub const DRAWINGS: &[(&str, &[u8])] = drawings![
-    "arrow-down",
-    "arrow-right",
-    "arrow-up",
-    "asterisk",
-    "ban",
-    "book-open",
-    "bot",
-    "brain",
-    "brain-circuit",
-    "calendar",
-    "case-sensitive",
-    "check",
-    "chevron-down",
-    "chevron-left",
-    "chevron-right",
-    "chevron-up",
-    "chevrons-up-down",
-    "circle-check",
-    "circle-gauge",
-    "circle-minus",
-    "circle-x",
-    "clock",
-    "close",
-    "code",
-    "columns-2",
-    "copy",
-    "dash",
-    "ellipsis",
-    "external-link",
-    "eye",
-    "eye-off",
-    "file",
-    "file-plus",
-    "file-text",
-    "files",
-    "folder",
-    "folder-open",
-    "folder-plus",
-    "git-branch",
-    "globe",
-    "image",
-    "import",
-    "inbox",
-    "info",
-    "inspector",
-    "layout-dashboard",
-    "list",
-    "loader",
-    "loader-circle",
-    "maximize",
-    "message-square",
-    "minimize",
-    "minus",
-    "moon",
-    "palette",
-    "panel-bottom",
-    "panel-bottom-open",
-    "panel-left",
-    "panel-left-close",
-    "panel-left-open",
-    "panel-right",
-    "panel-right-close",
-    "panel-right-open",
-    "paperclip",
-    "pause",
-    "pencil",
-    "plus",
-    "refresh-cw",
-    "replace",
-    "rows-2",
-    "save",
-    "search",
-    "server",
-    "settings",
-    "settings-2",
-    "sort-ascending",
-    "sort-descending",
-    "square",
-    "square-terminal",
-    "star",
-    "star-fill",
-    "sun",
-    "terminal",
-    "trash",
-    "triangle-alert",
-    "undo-2",
-    "user",
-    "window-close",
-    "window-maximize",
-    "window-minimize",
-    "window-restore",
-    "worktree",
-    "wrench",
+/// Sorted by semantic name for binary search, not by upstream filename.
+pub const DRAWINGS: &[(&str, &str)] = drawings![
+    "alert-circle" => "outline/alert-circle.svg",
+    "arrow-down" => "outline/arrow-down.svg",
+    "arrow-right" => "outline/arrow-right.svg",
+    "arrow-up" => "outline/arrow-up.svg",
+    "asterisk" => "outline/asterisk.svg",
+    "ban" => "outline/ban.svg",
+    "book-open" => "outline/book.svg",
+    "bot" => "outline/robot.svg",
+    "brain" => "outline/brain.svg",
+    "brain-circuit" => "outline/circuit-cell.svg",
+    "calendar" => "outline/calendar.svg",
+    "case-sensitive" => "outline/letter-case.svg",
+    "check" => "outline/check.svg",
+    "chevron-down" => "outline/chevron-down.svg",
+    "chevron-left" => "outline/chevron-left.svg",
+    "chevron-right" => "outline/chevron-right.svg",
+    "chevron-up" => "outline/chevron-up.svg",
+    "chevrons-up-down" => "outline/selector.svg",
+    "circle-check" => "outline/circle-check.svg",
+    "circle-gauge" => "outline/gauge.svg",
+    "circle-minus" => "outline/circle-minus.svg",
+    "circle-x" => "outline/circle-x.svg",
+    "clock" => "outline/clock.svg",
+    "close" => "outline/x.svg",
+    "code" => "outline/code.svg",
+    "columns-2" => "outline/layout-columns.svg",
+    "copy" => "outline/copy.svg",
+    "dash" => "outline/minus.svg",
+    "ellipsis" => "outline/dots.svg",
+    "external-link" => "outline/external-link.svg",
+    "eye" => "outline/eye.svg",
+    "eye-off" => "outline/eye-off.svg",
+    "file" => "outline/file.svg",
+    "file-plus" => "outline/file-plus.svg",
+    "file-text" => "outline/file-description.svg",
+    "files" => "outline/files.svg",
+    "folder" => "outline/folder.svg",
+    "folder-open" => "outline/folder-open.svg",
+    "folder-plus" => "outline/folder-plus.svg",
+    "git-branch" => "outline/git-branch.svg",
+    "globe" => "outline/globe.svg",
+    "image" => "outline/photo.svg",
+    "import" => "outline/download.svg",
+    "inbox" => "outline/inbox.svg",
+    "info" => "outline/info-circle.svg",
+    "inspector" => "outline/layout-sidebar-right.svg",
+    "layout-dashboard" => "outline/layout-dashboard.svg",
+    "link" => "outline/link.svg",
+    "list" => "outline/list.svg",
+    "loader" => "outline/loader.svg",
+    "loader-circle" => "outline/loader-2.svg",
+    "maximize" => "outline/maximize.svg",
+    "message-square" => "outline/message.svg",
+    "minimize" => "outline/minimize.svg",
+    "minus" => "outline/minus.svg",
+    "moon" => "outline/moon.svg",
+    "palette" => "outline/palette.svg",
+    "panel-bottom" => "outline/layout-bottombar.svg",
+    "panel-bottom-open" => "outline/layout-bottombar-expand.svg",
+    "panel-left" => "outline/layout-sidebar.svg",
+    "panel-left-close" => "outline/layout-sidebar-left-collapse.svg",
+    "panel-left-open" => "outline/layout-sidebar-left-expand.svg",
+    "panel-right" => "outline/layout-sidebar-right.svg",
+    "panel-right-close" => "outline/layout-sidebar-right-collapse.svg",
+    "panel-right-open" => "outline/layout-sidebar-right-expand.svg",
+    "paperclip" => "outline/paperclip.svg",
+    "pause" => "outline/player-pause.svg",
+    "pencil" => "outline/pencil.svg",
+    "plus" => "outline/plus.svg",
+    "refresh-cw" => "outline/refresh.svg",
+    "replace" => "outline/replace.svg",
+    "rows-2" => "outline/layout-rows.svg",
+    "save" => "outline/device-floppy.svg",
+    "search" => "outline/search.svg",
+    "server" => "outline/server.svg",
+    "settings" => "outline/settings.svg",
+    "settings-2" => "outline/adjustments-horizontal.svg",
+    "sort-ascending" => "outline/sort-ascending.svg",
+    "sort-descending" => "outline/sort-descending.svg",
+    "square" => "outline/square.svg",
+    "square-terminal" => "outline/terminal-2.svg",
+    "star" => "outline/star.svg",
+    "star-fill" => "filled/star.svg",
+    "sun" => "outline/sun.svg",
+    "terminal" => "outline/terminal.svg",
+    "trash" => "outline/trash.svg",
+    "triangle-alert" => "outline/alert-triangle.svg",
+    "undo-2" => "outline/arrow-back-up.svg",
+    "user" => "outline/user.svg",
+    "window-close" => "outline/x.svg",
+    "window-maximize" => "outline/square.svg",
+    "window-minimize" => "outline/minus.svg",
+    "window-restore" => "outline/squares.svg",
+    "worktree" => "outline/git-fork.svg",
+    "wrench" => "outline/tool.svg",
 ];
 
-/// The family drawing for the asset path Kit asks for, if this family owns it.
+/// Look up SVG markup for a semantic icon name (not an upstream filename).
+pub fn markup(name: &str) -> Option<&'static str> {
+    DRAWINGS
+        .binary_search_by_key(&name, |(candidate, _)| *candidate)
+        .ok()
+        .and_then(|index| {
+            // Tabler source files start with a metadata comment. Pass only the
+            // SVG element to renderers that expect markup to start at the root.
+            let source = DRAWINGS[index].1;
+            source.find("<svg").map(|start| &source[start..])
+        })
+}
+
+/// Look up bytes for callers using the `icons/<name>.svg` asset path.
 pub fn drawing(path: &str) -> Option<&'static [u8]> {
     let name = path.strip_prefix("icons/")?.strip_suffix(".svg")?;
-    DRAWINGS
-        .binary_search_by(|(candidate, _)| (*candidate).cmp(name))
-        .ok()
-        .map(|index| DRAWINGS[index].1)
+    markup(name).map(str::as_bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Drawings that state something by fill instead of stroke alone.
-    const FILLED: &[&str] = &["star-fill"];
 
     #[test]
     fn drawings_are_sorted_and_unique() {
@@ -184,30 +172,39 @@ mod tests {
     }
 
     #[test]
-    fn drawings_keep_the_product_outline_geometry() {
-        for (name, bytes) in DRAWINGS {
-            let path = format!("icons/{name}.svg");
-            let svg = std::str::from_utf8(bytes).expect("drawing is UTF-8");
-            assert!(svg.starts_with("<svg xmlns="), "{path} is not an SVG");
-            for attribute in [
-                "viewBox=\"0 0 24 24\"",
-                "stroke=\"currentColor\"",
-                "stroke-width=\"1.65\"",
-                "stroke-linecap=\"round\"",
-                "stroke-linejoin=\"round\"",
-            ] {
-                assert!(svg.contains(attribute), "{path} must declare {attribute}");
-            }
-            let fill = if FILLED.contains(name) {
-                "fill=\"currentColor\""
+    fn drawings_keep_tabler_geometry_and_theme_tint() {
+        for (name, _) in DRAWINGS {
+            let svg = markup(name).unwrap_or_else(|| panic!("{name} is not an SVG"));
+            assert!(svg.starts_with("<svg"), "{name} is not an SVG");
+            assert!(svg.contains("viewBox=\"0 0 24 24\""), "{name} grid");
+            assert!(!svg.contains('#'), "{name} must stay tintable");
+            let attributes: &[&str] = if *name == "star-fill" {
+                &["fill=\"currentColor\""]
             } else {
-                "fill=\"none\""
+                &[
+                    "fill=\"none\"",
+                    "stroke=\"currentColor\"",
+                    "stroke-width=\"2\"",
+                    "stroke-linecap=\"round\"",
+                    "stroke-linejoin=\"round\"",
+                ]
             };
-            assert!(svg.contains(fill), "{path} must declare {fill}");
-            assert!(
-                !svg.contains('#'),
-                "{path} must stay tintable instead of naming a color"
-            );
+            for attribute in attributes {
+                assert!(svg.contains(attribute), "{name} must declare {attribute}");
+            }
+        }
+    }
+
+    #[test]
+    fn state_pairs_use_distinct_artwork() {
+        for (a, b) in [
+            ("star", "star-fill"),
+            ("folder", "folder-open"),
+            ("window-maximize", "window-restore"),
+            ("panel-left-open", "panel-left-close"),
+            ("panel-right-open", "panel-right-close"),
+        ] {
+            assert_ne!(markup(a).unwrap(), markup(b).unwrap(), "{a} / {b}");
         }
     }
 }
