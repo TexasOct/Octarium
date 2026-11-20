@@ -231,7 +231,7 @@ fn gpui_diagnostic_dispatch_precedes_profile_and_native_components() {
     let profile = run
         .find("crate::managed_profile_from_environment()")
         .unwrap();
-    let components = run.find("components: components()").unwrap();
+    let components = run.find("let components = components(").unwrap();
     assert!(parse < diagnostic && diagnostic < profile && profile < components);
     assert!(run.find("Launch::Help").unwrap() < profile);
     assert!(run.find("Err(error)").unwrap() < profile);

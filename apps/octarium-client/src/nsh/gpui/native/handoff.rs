@@ -1,10 +1,14 @@
 //! A menu opened over a native editor hands the keyboard back to the surface.
 //! Kept apart from keyboard.rs, whose routing native-only harnesses compile alone.
-use std::{cell::RefCell, ffi::c_void};
+use std::{
+    cell::RefCell,
+    ffi::c_void,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use nsh_platform_macos::{
     objc2::{MainThreadMarker, msg_send, rc::Retained, sel},
-    objc2_app_kit::{NSResponder, NSView, NSWindow},
+    objc2_app_kit::{NSEvent, NSResponder, NSView, NSWindow},
 };
 
 unsafe extern "C" {
@@ -21,11 +25,12 @@ thread_local! {
     /// Views of the mounted native hosts: a menu that opens over one of them
     /// must find the host that holds the window's keyboard.
     static MOUNTED: RefCell<Vec<Retained<NSView>>> = const { RefCell::new(Vec::new()) };
-    /// The native editor whose keyboard focus was taken for an overlay, if any.
-    static RELEASED: RefCell<Option<Retained<NSResponder>>> = const { RefCell::new(None) };
-    /// The surface ancestor the keyboard went to instead; only while it still
-    /// holds the keyboard does the editor get it back.
-    static RELEASED_TO: RefCell<Option<Retained<NSView>>> = const { RefCell::new(None) };
+    static RELEASED: RefCell<Option<Handoff>> = const { RefCell::new(None) };
+}
+
+struct Handoff {
+    editor: Retained<NSView>,
+    surface: Retained<NSView>,
 }
 
 pub(super) fn mounted(view: Retained<NSView>) {
@@ -51,57 +56,90 @@ pub(super) fn release_to_surface() {
         let Some(window) = host.window() else {
             continue;
         };
-        let Some(first) = window.firstResponder() else {
-            continue;
-        };
-        let Some(view) = first.downcast_ref::<NSView>() else {
-            continue;
-        };
-        if !view.isDescendantOf(&host) {
+        if !window.isKeyWindow() {
             continue;
         }
-        window.makeFirstResponder(None);
-        if let Some(target) = composed_text_view(&host, &window) {
-            RELEASED.with_borrow_mut(|released| {
-                released.get_or_insert(first.clone());
-            });
-            RELEASED_TO.with_borrow_mut(|released_to| {
-                released_to.get_or_insert(target);
-            });
+        if window_owns_responder(&window) {
+            reclaim_surface(&host, &window);
             return;
         }
-        // SAFETY: NSView's superview accessor on the main thread.
-        let mut ancestor = unsafe { host.superview() };
-        while let Some(view) = ancestor {
-            let responder: &NSResponder = &view;
-            if window.makeFirstResponder(Some(responder)) {
+        if host.isHiddenOrHasHiddenAncestor() {
+            continue;
+        }
+        let Some(editor) = window
+            .firstResponder()
+            .and_then(|first| first.downcast::<NSView>().ok())
+        else {
+            continue;
+        };
+        if !editor.isDescendantOf(&host) {
+            continue;
+        }
+        let Some(surface) = composed_text_view(&host) else {
+            return;
+        };
+        // A successful makeFirstResponder can leave NSWindow itself as the
+        // responder. Don't record a transfer to a plain attachment or window.
+        if window.makeFirstResponder(None) {
+            window.makeFirstResponder(Some(&surface));
+            if holds_keyboard(&window, &surface) {
                 RELEASED.with_borrow_mut(|released| {
-                    released.get_or_insert(first.clone());
+                    *released = Some(Handoff { editor, surface });
                 });
-                RELEASED_TO.with_borrow_mut(|released_to| {
-                    released_to.get_or_insert(view);
-                });
-                break;
+            } else {
+                window.makeFirstResponder(Some(&editor));
             }
-            // SAFETY: as above.
-            ancestor = unsafe { view.superview() };
         }
         return;
     }
 }
 
-/// Makes the nearest ancestor that accepts composed text the first responder,
-/// so an input method has somewhere to insert while the menu's field is focused.
-fn composed_text_view(host: &NSView, window: &NSWindow) -> Option<Retained<NSView>> {
+/// NSH can focus an input while AppKit is still sending text to NSWindow.
+/// Treat only that fallback as unowned; never steal another view's responder.
+fn window_owns_responder(window: &NSWindow) -> bool {
+    let responder: &NSResponder = window;
+    window
+        .firstResponder()
+        .as_deref()
+        .is_none_or(|current| std::ptr::eq(current, responder))
+}
+
+fn reclaim_surface(host: &NSView, window: &NSWindow) {
+    if let Some(surface) = composed_text_view(host) {
+        window.makeFirstResponder(Some(&surface));
+    }
+}
+
+/// Repair native delivery before AppKit dispatches the original overlay click.
+/// This is also needed when focus fell back after the overlay's initial take.
+pub(super) fn recover_after_click(host: &NSView, event: &NSEvent) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(window) = host.window() else {
+        return;
+    };
+    if window.isKeyWindow()
+        && event.window(mtm).as_deref() == Some(&*window)
+        && window_owns_responder(&window)
+    {
+        reclaim_surface(host, &window);
+    }
+}
+
+/// Find the GPUI text client before changing the AppKit first responder.
+fn composed_text_view(host: &NSView) -> Option<Retained<NSView>> {
     // SAFETY: NSView's superview accessor on the main thread.
     let mut ancestor = unsafe { host.superview() };
     while let Some(view) = ancestor {
-        // SAFETY: asking a live main-thread view for the input-method selector,
-        // then handing it the keyboard only when it accepts.
+        // SAFETY: querying selectors of a live main-thread view.
         let composes: bool = unsafe {
-            msg_send![&*view, respondsToSelector: sel!(setMarkedText:selectedRange:replacementRange:)]
+            let mark: bool = msg_send![&*view, respondsToSelector: sel!(setMarkedText:selectedRange:replacementRange:)];
+            let insert: bool =
+                msg_send![&*view, respondsToSelector: sel!(insertText:replacementRange:)];
+            mark && insert
         };
-        if composes && window.makeFirstResponder(Some(&view)) {
+        if composes {
             return Some(view);
         }
         // SAFETY: as above.
@@ -110,66 +148,94 @@ fn composed_text_view(host: &NSView, window: &NSWindow) -> Option<Retained<NSVie
     None
 }
 
-/// Returns the keyboard to the editor [`release_to_surface`] took it from, as
-/// long as nothing moved it since and the editor is still there.
+fn holds_keyboard(window: &NSWindow, view: &NSView) -> bool {
+    let responder: &NSResponder = view;
+    window
+        .firstResponder()
+        .as_deref()
+        .is_some_and(|current| std::ptr::eq(current, responder))
+}
+
+/// Return focus only while the same surface still holds it in the original window.
 fn give_back_to_editor() {
-    let Some(editor) = RELEASED.with_borrow_mut(Option::take) else {
+    let Some(Handoff { editor, surface }) = RELEASED.with_borrow_mut(Option::take) else {
         return;
     };
-    let released_to = RELEASED_TO.with_borrow_mut(Option::take);
-    let Some(view) = editor.downcast_ref::<NSView>() else {
+    let Some(window) = editor.window() else {
         return;
     };
-    let Some(window) = view.window() else {
-        return;
-    };
-    if view.isHiddenOrHasHiddenAncestor() {
-        return;
+    // Updating an inactive window's saved responder does not activate it.
+    if !editor.isHiddenOrHasHiddenAncestor() && holds_keyboard(&window, &surface) {
+        window.makeFirstResponder(Some(&editor));
     }
-    // Only a keyboard nobody moved since the handoff goes back: a terminal the
-    // user clicked keeps it, and an editor the user focused is left alone.
-    let holds_it = released_to.as_deref().is_some_and(|root| {
-        window.firstResponder().as_deref().is_some_and(|current| {
-            std::ptr::eq(
-                root as *const NSView as *const (),
-                current as *const NSResponder as *const (),
-            )
-        })
-    });
-    if !holds_it {
-        return;
-    }
-    window.makeFirstResponder(Some(&editor));
 }
 
-/// [`give_back_to_editor`] on the main thread, after the close that asked for it.
 pub(super) fn give_back_on_main() {
-    on_main(give_back_work);
+    on_main(give_back_to_editor);
 }
 
-extern "C" fn give_back_work(_: *mut c_void) {
-    give_back_to_editor();
-}
-
-/// [`release_to_surface`] on the main thread. Menus are placed on the engine
-/// thread, where AppKit's first responder cannot be changed, and the host views
-/// [`MOUNTED`] holds belong to the main thread.
 pub(super) fn release_on_main() {
-    on_main(release_work);
+    on_main(release_to_surface);
 }
 
-extern "C" fn release_work(_: *mut c_void) {
-    release_to_surface();
+// Overlay lifecycle notifications arrive on the NSH engine thread; AppKit's
+// responder changes run on the main thread. A close can enqueue a restore just
+// before another overlay opens, while GPUI still looks like the same responder.
+static REQUESTS: AtomicU64 = AtomicU64::new(0);
+
+struct Request {
+    sequence: u64,
+    work: fn(),
 }
 
-fn on_main(work: extern "C" fn(*mut c_void)) {
-    // SAFETY: the main queue is a process-wide libdispatch object, and `work`
-    // ignores its null context and runs once on the main thread.
+impl Request {
+    fn new(requests: &AtomicU64, work: fn()) -> Self {
+        Self {
+            sequence: requests.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
+            work,
+        }
+    }
+
+    fn run(self, requests: &AtomicU64) {
+        if self.sequence == requests.load(Ordering::Acquire) {
+            (self.work)();
+        }
+    }
+}
+
+fn on_main(work: fn()) {
+    let request = Box::into_raw(Box::new(Request::new(&REQUESTS, work)));
+    // SAFETY: the main queue runs this callback once and owns the boxed context
+    // until then. The request carries no AppKit objects across threads.
     unsafe {
         dispatch_async_f(
             std::ptr::addr_of!(_dispatch_main_q).cast(),
-            std::ptr::null_mut(),
-            work,
+            request.cast(),
+            run,
         );
+    }
+}
+
+extern "C" fn run(context: *mut c_void) {
+    // SAFETY: this consumes the unique allocation passed by on_main.
+    let request = unsafe { Box::from_raw(context.cast::<Request>()) };
+    request.run(&REQUESTS);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reopened_overlay_invalidates_a_queued_focus_restore() {
+        use super::*;
+
+        let requests = AtomicU64::new(0);
+        static TAKES: AtomicU64 = AtomicU64::new(0);
+        let prior_close = Request::new(&requests, || panic!("stale close restored native focus"));
+        let reopen = Request::new(&requests, || {
+            TAKES.fetch_add(1, Ordering::Relaxed);
+        });
+        prior_close.run(&requests);
+        reopen.run(&requests);
+        assert_eq!(TAKES.load(Ordering::Relaxed), 1);
     }
 }

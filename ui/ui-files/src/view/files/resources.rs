@@ -351,6 +351,7 @@ pub(super) fn context<M: FilesModel>(
     let opened = popup.clone();
     let closed = popup.clone();
     let canceled = popup.clone();
+    let positioned = popup.clone();
     let armed = menus.armed;
     let occlusion = use_context::<Occlusion>();
     nsh_base::context_menu()
@@ -394,6 +395,7 @@ pub(super) fn context<M: FilesModel>(
             closed.closed();
         })
         .on_cancel(move || canceled.canceled())
+        .on_position(move |event: &nsh_base::MenuEvent| positioned.positioned(event))
         .popup_style(|s| s.modern_overlay_card().p(px(space::XS)))
         .trigger(trigger)
         .child(popup.guard())

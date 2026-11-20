@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, rc::Rc, time::Duration};
 use nsh_core::prelude::*;
 use octarium_ui_theme::{
     native::{ClipScope, Presentation},
-    occlusion::{CoverageObserver, KeyboardRelease},
+    occlusion::{CoverageObserver, FocusObserver, KeyboardRelease},
 };
 
 #[derive(Clone, Default)]
@@ -56,7 +56,37 @@ fn measured(element: ElementRef) -> Signal<Option<[f32; 4]>> {
     bounds
 }
 
-pub(in crate::nsh) fn install() {
+// Passed from the Rust launcher, never decoded from UI/JS props.
+impl nsh_core::element::Props for super::native::FocusGate {
+    fn spec(_: &mut nsh_core::element::TsTypes) -> Vec<nsh_core::element::PropSpec> {
+        Vec::new()
+    }
+
+    fn initial() -> Self {
+        Self::default()
+    }
+
+    fn set(
+        &mut self,
+        name: &str,
+        value: Option<nsh_core::element::AnyValue>,
+    ) -> Result<bool, nsh_core::element::PropError> {
+        ().set(name, value)
+    }
+
+    fn set_slot(&mut self, _: &str, _: Option<Slot>) -> bool {
+        false
+    }
+
+    fn set_children(&mut self, _: Children) -> bool {
+        false
+    }
+}
+
+pub(in crate::nsh) fn install(focus_gate: super::native::FocusGate) {
+    provide_context(FocusObserver(Rc::new(move |blocked| {
+        focus_gate.set_blocked(blocked);
+    })));
     let covers = signal(BTreeMap::<usize, Option<[f32; 4]>>::new());
     provide_context(CoverageObserver(Rc::new(move |id, region| {
         untracked(|| {

@@ -4,17 +4,25 @@ use std::ptr::NonNull;
 use block2::RcBlock;
 use nsh_platform_macos::{
     objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject},
-    objc2_app_kit::{NSEvent, NSEventMask, NSView},
+    objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSView},
 };
 
 /// Owned by exactly one mounted native subtree, removed before detaching it.
 pub(super) struct Keyboard(Retained<AnyObject>);
 
 impl Keyboard {
-    pub(super) fn new(view: Retained<NSView>) -> Self {
+    pub(super) fn new(
+        view: Retained<NSView>,
+        on_click: impl Fn(&NSView, &NSEvent) + 'static,
+    ) -> Self {
         let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
             // SAFETY: AppKit's local monitor supplies a live event on the main thread.
             let event_ref = unsafe { event.as_ref() };
+            if event_ref.r#type() == NSEventType::LeftMouseDown {
+                on_click(&view, event_ref);
+                // Keep stock hit testing, caret placement and selection intact.
+                return event.as_ptr();
+            }
             if route(&view, event_ref) {
                 std::ptr::null_mut()
             } else {
@@ -26,7 +34,7 @@ impl Keyboard {
         Self(
             unsafe {
                 NSEvent::addLocalMonitorForEventsMatchingMask_handler(
-                    NSEventMask::KeyDown,
+                    NSEventMask::KeyDown | NSEventMask::LeftMouseDown,
                     &handler,
                 )
             }

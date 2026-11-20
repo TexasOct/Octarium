@@ -32,12 +32,18 @@ pub type CoverageChange = Option<Option<[f32; 4]>>;
 #[derive(Clone)]
 pub struct CoverageObserver(pub Rc<dyn Fn(usize, CoverageChange)>);
 
+/// Reports window-wide focus custody at the lease transition, independently
+/// of popup geometry and before native component props are delivered.
+#[derive(Clone)]
+pub struct FocusObserver(pub Rc<dyn Fn(bool)>);
+
 #[derive(Clone)]
 pub struct Lease(Rc<LeaseState>);
 struct LeaseState {
     owner: Option<Occlusion>,
     active: Cell<bool>,
     observer: Option<CoverageObserver>,
+    focus_observer: Option<FocusObserver>,
     region: Cell<Option<[f32; 4]>>,
     full_window: bool,
 }
@@ -52,15 +58,21 @@ impl LeaseState {
             // cleans up. Never read reactively or panic during late release.
             untracked(|| {
                 if let Some(count) = owner.0.try_get() {
+                    let next = if active {
+                        count + 1
+                    } else {
+                        count.saturating_sub(1)
+                    };
+                    if (count > 0) != (next > 0)
+                        && let Some(observer) = &self.focus_observer
+                    {
+                        (observer.0)(next > 0);
+                    }
                     batch(|| {
                         if active && let Some(acquisition) = owner.1.try_get() {
                             owner.1.try_set(acquisition.wrapping_add(1));
                         }
-                        owner.0.try_set(if active {
-                            count + 1
-                        } else {
-                            count.saturating_sub(1)
-                        });
+                        owner.0.try_set(next);
                     });
                 }
             });
@@ -88,6 +100,7 @@ impl Lease {
             owner: None,
             active: Cell::new(false),
             observer: use_context::<CoverageObserver>(),
+            focus_observer: None,
             region: Cell::new(None),
             full_window: false,
         }))
@@ -103,6 +116,7 @@ impl Lease {
             owner: use_context::<Occlusion>(),
             active: Cell::new(false),
             observer,
+            focus_observer: use_context::<FocusObserver>(),
             region: Cell::new(None),
             full_window,
         }));

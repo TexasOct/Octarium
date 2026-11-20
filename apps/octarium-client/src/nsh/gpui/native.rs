@@ -1,5 +1,10 @@
 //! Mount the existing AppKit component in a GPUI Fast native surface.
 //! This deliberately does not translate NSTextView/Grid input into GPUI input.
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use nsh_platform_gpui::{
     NativeComponent,
     gpui::{
@@ -22,12 +27,35 @@ pub(super) mod lifecycle;
 pub(super) mod placement;
 use lifecycle::{Event, record};
 
+/// Shared by the NSH root and every AppKit host in its GPUI window. The
+/// native thread must not decide custody from a possibly stale mount prop.
+#[derive(Clone, Default)]
+pub struct FocusGate(Arc<AtomicBool>);
+
+impl PartialEq for FocusGate {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl FocusGate {
+    #[allow(dead_code)] // The standalone native-edit probe has no NSH root.
+    pub(super) fn set_blocked(&self, blocked: bool) {
+        self.0.store(blocked, Ordering::Release);
+    }
+
+    fn blocked(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 pub(super) struct Host {
     host: Box<dyn AppKitComponent>,
     surface: Option<Surface>,
     scale: f32,
     keyboard: Option<keyboard::Keyboard>,
     focus_blocked: bool,
+    focus_gate: Option<FocusGate>,
     placed: bool,
     placement: placement::Placement,
     coverage: Option<coverage::Coverage>,
@@ -53,6 +81,7 @@ impl Host {
             scale: 1.0,
             keyboard: None,
             focus_blocked: false,
+            focus_gate: None,
             placed: false,
             placement: placement::Placement::default(),
             coverage: None,
@@ -65,6 +94,12 @@ impl Host {
 
     pub(super) fn with_context(mut self, context: nsh_platform_gpui::ComponentContext) -> Self {
         self.context = Some(context);
+        self
+    }
+
+    #[allow(dead_code)] // The standalone native-edit probe has no NSH root.
+    pub(super) fn with_focus_gate(mut self, gate: FocusGate) -> Self {
+        self.focus_gate = Some(gate);
         self
     }
 
@@ -101,7 +136,12 @@ impl Host {
         view.setAutoresizingMask(NSAutoresizingMaskOptions(0));
         view.setFrame(parent.bounds());
         parent.addSubview(&view);
-        self.keyboard = Some(keyboard::Keyboard::new(view));
+        let focus_gate = self.focus_gate.clone();
+        self.keyboard = Some(keyboard::Keyboard::new(view, move |host, event| {
+            if focus_gate.as_ref().is_some_and(FocusGate::blocked) {
+                handoff::recover_after_click(host, event);
+            }
+        }));
         self.coverage = Some(coverage::Coverage::new(parent));
         platform.set_visible(false).expect("hide unplaced host");
         self.surface = Some(owned);
@@ -301,7 +341,11 @@ impl NativeComponent for Host {
         self.mount(window, cx);
         // A late queued focus request must not steal focus from a popup or
         // resurrect a parked pane. Other protocol commands retain their custody.
-        if name == "restoreFocus" && (!self.placed || self.focus_blocked) {
+        if name == "restoreFocus"
+            && (!self.placed
+                || self.focus_blocked
+                || self.focus_gate.as_ref().is_some_and(FocusGate::blocked))
+        {
             return;
         }
         self.host.command(name, args);

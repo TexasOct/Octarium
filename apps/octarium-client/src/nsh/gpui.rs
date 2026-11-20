@@ -6,38 +6,57 @@ use std::{process::ExitCode, rc::Rc, time::Instant};
 use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
 
 mod native;
+use self::native::FocusGate;
 #[cfg(test)]
 mod placement_tests;
 pub(super) mod presentation;
 #[cfg(test)]
 mod presentation_tests;
 
-#[nsh_core::prelude::component]
-fn PresentedApp() -> impl nsh_core::prelude::IntoElement {
-    presentation::install();
-    crate::nsh::app::app()
+struct PresentedApp;
+
+impl nsh_core::element::Component for PresentedApp {
+    type Props = FocusGate;
+    type Event = nsh_core::element::NoEvent;
+
+    fn view(
+        focus_gate: Self::Props,
+        _: nsh_core::element::Scope<Self::Event>,
+    ) -> impl nsh_core::element::IntoElement {
+        presentation::install(focus_gate);
+        crate::nsh::app::app()
+    }
 }
 
-fn components() -> Components {
+fn components(focus_gate: native::FocusGate) -> Components {
     let components = Components::default();
+    let composer_gate = focus_gate.clone();
     components.register(
         octarium_ui_sessions::composer::macos::NAME,
-        Rc::new(|context| {
+        Rc::new(move |context| {
             let events = context.clone();
             let host = octarium_ui_sessions::composer::macos::native_host(move |name, value| {
                 events.emit(name, value);
             });
-            Box::new(native::Host::new(host).with_context(context))
+            Box::new(
+                native::Host::new(host)
+                    .with_context(context)
+                    .with_focus_gate(composer_gate.clone()),
+            )
         }),
     );
     components.register(
         octarium_ui_terminal::view::COMPONENT,
-        Rc::new(|context| {
+        Rc::new(move |context| {
             let events = context.clone();
             let host = octarium_ui_terminal::view::native_host(move |name, value| {
                 events.emit(name, value);
             });
-            Box::new(native::Host::new(host).with_context(context))
+            Box::new(
+                native::Host::new(host)
+                    .with_context(context)
+                    .with_focus_gate(focus_gate.clone()),
+            )
         }),
     );
     components
@@ -111,12 +130,15 @@ pub(super) fn run() -> ExitCode {
         "startup profile initialized once"
     );
     let started = Instant::now();
+    let focus_gate = native::FocusGate::default();
+    let components = components(focus_gate.clone());
+    let root = Root::new::<PresentedApp>(move || focus_gate.clone());
     let code = nsh_platform_gpui::run_app(
-        AppSource::Rust(Root::of::<PresentedApp>().tokens(octarium_ui_theme::style::tokens())),
+        AppSource::Rust(root.tokens(octarium_ui_theme::style::tokens())),
         AppOptions {
             title: "Octarium · GPUI Fast (experimental)".into(),
             size: (1180, 780),
-            components: components(),
+            components,
             ..Default::default()
         },
     );

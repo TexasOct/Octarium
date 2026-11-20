@@ -90,6 +90,7 @@ pub fn naming_dialog(f: NamingForm) -> impl IntoElement {
                 .p(px(space::LG))
                 .child(
                     view()
+                        .element_ref(&octarium_ui_theme::occlusion::region(|| true))
                         .modern_overlay_card()
                         .flex_col()
                         .w(px(440.0))

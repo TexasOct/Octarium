@@ -7,7 +7,7 @@ use crate::nsh::ui::shell::menu::tests::MenuHarness;
 
 fn content(regional: bool) -> AnyElement {
     if regional {
-        install();
+        install(Default::default());
     }
     let outer = element_ref();
     let inner = element_ref();
@@ -65,7 +65,7 @@ thread_local! {
 
 #[component]
 fn OwnerScopes() -> impl IntoElement {
-    install();
+    install(Default::default());
     let owner = Owner::current();
     let inherited = Clips(vec![computed(|| Some([0., 0., 600., 400., 0.]))]);
     provide_context(inherited);
@@ -144,9 +144,10 @@ fn gpui_endpoint_has_no_hitbox_area_but_retains_slot_props_and_nested_clips() {
 
 #[component]
 fn MenuCoverage() -> impl IntoElement {
-    install();
+    install(Default::default());
     octarium_ui_theme::occlusion::Occlusion::install();
     let open = signal(false);
+    let popup = octarium_ui_theme::occlusion::Popup::new();
     view()
         .w_full()
         .h_full()
@@ -163,7 +164,8 @@ fn MenuCoverage() -> impl IntoElement {
             |n| n,
         ))
         .child(
-            octarium_ui_theme::occlusion::menu()
+            popup
+                .menu()
                 .trigger(
                     nsh_base::button()
                         .accessibility_label("open")
@@ -171,6 +173,7 @@ fn MenuCoverage() -> impl IntoElement {
                 )
                 .on_open_change(move |event: &nsh_base::MenuEvent| {
                     if let nsh_base::MenuEvent::OpenChange(value, _) = event {
+                        popup.open_change(*value);
                         open.set(*value);
                     }
                 })
@@ -198,6 +201,10 @@ fn actual_menu_publishes_bounded_coverage_through_exit_then_releases_it() {
     app.press("open");
     clock.advance_to(clock.now() + Duration::from_millis(20));
     app.settle();
+    assert_eq!(
+        app.component_props[&id]["gpuiLayout"]["inputBlocked"],
+        false
+    );
     let holes = app.component_props[&id]["gpuiLayout"]["holes"]
         .as_array()
         .unwrap()
@@ -224,7 +231,7 @@ fn actual_menu_publishes_bounded_coverage_through_exit_then_releases_it() {
 
 #[component]
 fn DeferredClips() -> impl IntoElement {
-    install();
+    install(Default::default());
     let rows = signal(Vec::<u32>::new());
     let viewport = element_ref();
     view()

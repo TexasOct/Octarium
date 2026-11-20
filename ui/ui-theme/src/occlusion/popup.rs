@@ -119,22 +119,46 @@ impl Popup {
         );
         owner.0.try_get().is_none_or(|count| count > own)
     }
+    /// Committed popup bounds in window coordinates, not the trigger bounds.
+    pub fn positioned(&self, event: &nsh_base::MenuEvent) {
+        if let nsh_base::MenuEvent::Position(_, bounds, _) = event
+            && let Some(lease) = self.0.state.borrow().lease.as_ref()
+        {
+            lease.set_region(Some([
+                bounds.origin.x.0,
+                bounds.origin.y.0,
+                bounds.size.width.0,
+                bounds.size.height.0,
+            ]));
+        }
+    }
+
     /// FIRST lazy child, retaining the same lease through animated exit.
     pub fn guard(&self) -> impl IntoElement {
         let popup = self.clone();
+        let keyboard = use_context::<KeyboardRelease>();
         when(
             || true,
             move || {
-                let lease = Lease::new();
+                let lease = Lease::make(use_context::<CoverageObserver>(), false);
                 popup.0.state.borrow_mut().lease = Some(lease.clone());
                 lease.set(true);
                 popup.changed();
+                if let Some(keyboard) = &keyboard {
+                    (keyboard.take)();
+                }
                 let ending = popup.clone();
+                let keyboard = keyboard.clone();
                 cleanup(move || {
                     // Explicit order: release this exact lease before notifying
                     // observers. The framework's Close may run before or after it.
                     lease.set(false);
                     ending.changed();
+                    if let Some(keyboard) = &keyboard
+                        && nothing_else_covers(ending.0.owner)
+                    {
+                        (keyboard.give_back)();
+                    }
                 });
             },
         )
@@ -143,7 +167,9 @@ impl Popup {
         let opened = self.clone();
         let closed = self.clone();
         let canceled = self.clone();
+        let positioned = self.clone();
         nsh_base::menu()
+            .on_position(move |event: &nsh_base::MenuEvent| positioned.positioned(event))
             .on_open(move || opened.opened())
             .on_close(move || closed.closed())
             .on_cancel(move || canceled.canceled())

@@ -168,7 +168,7 @@ pub(super) fn run() {
     let f = Fixture::new(mtm);
     // Exercise monitor ownership/cleanup without pumping the application loop
     // or allowing external events into this synchronous fixture.
-    drop(keyboard::Keyboard::new(f.host.view()));
+    drop(keyboard::Keyboard::new(f.host.view(), |_, _| {}));
     let none = Flags::empty();
     for (code, modifiers, repeat, location, length) in [
         (123, none, false, 5, 0),

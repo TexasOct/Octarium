@@ -104,6 +104,7 @@ pub(super) fn context(
     let opened = popup.clone();
     let closed = popup.clone();
     let canceled = popup.clone();
+    let positioned = popup.clone();
     let blocked = state.clone();
     let revoke = state.clone();
     let opening = state.clone();
@@ -125,6 +126,7 @@ pub(super) fn context(
         .on_open(move || opened.opened())
         .on_close(move || closed.closed())
         .on_cancel(move || canceled.canceled())
+        .on_position(move |event: &nsh_base::MenuEvent| positioned.positioned(event))
         .disabled(move || blocked.navigation_blocked())
         .popup_style(|s| s.modern_overlay_card())
         .trigger(button)

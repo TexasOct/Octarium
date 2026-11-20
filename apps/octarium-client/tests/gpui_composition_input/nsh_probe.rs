@@ -20,14 +20,20 @@ use nsh_platform_macos::{
     objc2_foundation::{NSNotFound, NSPoint, NSRange, NSRect, NSSize, NSString},
 };
 
+use super::native::FocusGate;
+
 static ACTIONS: AtomicUsize = AtomicUsize::new(0);
 static CONFIRMS: AtomicUsize = AtomicUsize::new(0);
 static SEARCH_FOCUSES: AtomicUsize = AtomicUsize::new(0);
 static SEARCH_TEXT: Mutex<String> = Mutex::new(String::new());
+static NAME_TEXT: Mutex<String> = Mutex::new(String::new());
+static NAME_SAVES: AtomicUsize = AtomicUsize::new(0);
+static FOCUS_SECOND: AtomicUsize = AtomicUsize::new(0);
 static DISMISSES: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
     static INPUTS: RefCell<Vec<Retained<NSView>>> = const { RefCell::new(Vec::new()) };
     static EDITOR: RefCell<Option<Retained<NSTextView>>> = const { RefCell::new(None) };
+    static SECOND_EDITOR: RefCell<Option<Retained<NSTextView>>> = const { RefCell::new(None) };
 }
 static POSITIONS: OnceLock<Mutex<BTreeMap<&'static str, [f32; 4]>>> = OnceLock::new();
 fn positions() -> &'static Mutex<BTreeMap<&'static str, [f32; 4]>> {
@@ -119,17 +125,34 @@ fn assert_covered_point(name: &str) {
     );
     assert_native_hit(local, true);
 }
-struct Input(Retained<NSView>);
+struct Input(Retained<NSView>, Retained<NSTextView>);
 impl NativeComponent for Input {
     fn view(&self) -> Retained<NSView> {
         self.0.clone()
     }
     fn set_prop(&mut self, _: &str, _: Option<&serde_json::Value>) {}
+    fn command(&mut self, name: &str, _: &serde_json::Value) {
+        if name == "restoreFocus"
+            && let Some(window) = self.1.window()
+        {
+            window.makeFirstResponder(Some(&self.1));
+        }
+    }
 }
-#[component]
-fn Fixture() -> impl IntoElement {
+struct Fixture;
+
+impl nsh_core::element::Component for Fixture {
+    type Props = FocusGate;
+    type Event = NoEvent;
+
+    fn view(focus_gate: Self::Props, _: Scope<Self::Event>) -> impl IntoElement {
+        fixture(focus_gate)
+    }
+}
+
+fn fixture(focus_gate: FocusGate) -> impl IntoElement {
     octarium_ui_theme::occlusion::Occlusion::install();
-    super::presentation::install();
+    super::presentation::install(focus_gate);
     let owner = Owner::current();
     let viewport = element_ref();
     measured("slot", viewport);
@@ -161,15 +184,33 @@ fn Fixture() -> impl IntoElement {
     measured("search", search);
     let item = element_ref();
     measured("item", item);
+    let rename = element_ref();
+    measured("rename", rename);
+    let naming = signal(false);
+    let second_input = element_ref();
+    spawn(async move {
+        let mut seen = 0;
+        loop {
+            let next = FOCUS_SECOND.load(Ordering::SeqCst);
+            if next != seen {
+                seen = next;
+                second_input.command("restoreFocus", serde_json::Value::Null);
+            }
+            timer(std::time::Duration::from_millis(16)).await;
+        }
+    });
+    let popup = octarium_ui_theme::occlusion::Popup::new();
     view()
         .w_full()
         .h_full()
         .relative()
         .child(
-            octarium_ui_theme::occlusion::menu()
+            popup
+                .menu()
                 .open(move || Some(open.get()))
                 .on_open_change(move |event: &nsh_base::MenuEvent| {
                     if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                        popup.open_change(*next);
                         open.set(*next);
                     }
                 })
@@ -203,6 +244,16 @@ fn Fixture() -> impl IntoElement {
                             dialog.set(true);
                         })
                         .child(text("Show Dialog")),
+                )
+                .child(
+                    nsh_base::menu_item()
+                        .element_ref(&rename)
+                        .w(px(180.))
+                        .h(px(40.))
+                        .on_select(move || {
+                            naming.set(true);
+                        })
+                        .child(text("Rename")),
                 ),
         )
         .child(
@@ -213,6 +264,16 @@ fn Fixture() -> impl IntoElement {
                 .h(px(200.))
                 .child(slot),
         )
+        .child(octarium_ui_theme::native::present(
+            native("second-probe").element_ref(&second_input),
+            view()
+                .absolute()
+                .left(px(440.))
+                .top(px(130.))
+                .w(px(48.))
+                .h(px(80.)),
+            |native| native.w(px(48.)).h(px(80.)),
+        ))
         // A toast over the native slot: its region publishes the hole that lets
         // the press reach GPUI, and its own gesture claims the drag. It sits
         // below the menu popup so the menu probes keep their own clicks.
@@ -260,6 +321,41 @@ fn Fixture() -> impl IntoElement {
                                     .child(text("Confirm")),
                             ),
                     )
+            },
+        ))
+        .child(when(
+            move || naming.get(),
+            move || {
+                use octarium_ui_surface::naming::{NamingForm, naming_dialog};
+                let value = signal("Old 🐈".to_owned());
+                let enabled = computed(|| true);
+                let disabled = computed(|| false);
+                naming_dialog(NamingForm {
+                    value,
+                    composing: signal(false),
+                    title: Rc::new(|| "Rename".to_owned()),
+                    confirm_label: Rc::new(|| "Save".to_owned()),
+                    dismiss_label: Rc::new(|| "Cancel".to_owned()),
+                    check_label: Rc::new(String::new),
+                    status: Rc::new(|| (String::new(), octarium_ui_theme::style::ColorRole::Text)),
+                    editable: enabled,
+                    confirmable: enabled,
+                    cancellable: enabled,
+                    check_visible: disabled,
+                    check_enabled: disabled,
+                    current: Rc::new(move || naming.get_untracked()),
+                    changed: Rc::new(move |name| {
+                        *NAME_TEXT.lock().unwrap() = name.clone();
+                        value.set(name);
+                    }),
+                    confirm: Rc::new(move || {
+                        NAME_SAVES.fetch_add(1, Ordering::SeqCst);
+                        naming.set(false);
+                        trigger.focus();
+                    }),
+                    dismiss: Rc::new(move || naming.set(false)),
+                    check: Rc::new(|| {}),
+                })
             },
         ))
 }
@@ -401,22 +497,32 @@ pub fn run() {
     use g::AppContext;
     use nsh_platform_gpui::{AppOptions, AppView, Components};
     gpui_platform::application().run(|cx| {
+        cx.set_activation_policy(g::ActivationPolicy::Regular);
+        cx.activate(true);
+        let focus_gate = super::native::FocusGate::default();
         let components = Components::default();
-        components.register("probe", Rc::new(|context| {
-            let mtm = MainThreadMarker::new().unwrap();
-            let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(400., 200.));
-            let editor = NSTextView::initWithFrame(NSTextView::alloc(mtm), frame);
-            editor.setEditable(true);
-            let slot = NSView::initWithFrame(NSView::alloc(mtm), frame);
-            let layer: Retained<NSView> = Retained::into_super(Retained::into_super(editor.clone()));
-            slot.addSubview(&layer);
-            EDITOR.with_borrow_mut(|mounted| *mounted = Some(editor));
-            INPUTS.with_borrow_mut(|inputs| inputs.push(slot.clone()));
-            Box::new(super::native::Host::new(Box::new(Input(slot))).with_context(context))
-        }));
+        for (name, second) in [("probe", false), ("second-probe", true)] {
+            let gate = focus_gate.clone();
+            components.register(name, Rc::new(move |context| {
+                let mtm = MainThreadMarker::new().unwrap();
+                let size = if second { NSSize::new(48., 80.) } else { NSSize::new(400., 200.) };
+                let frame = NSRect::new(NSPoint::new(0., 0.), size);
+                let editor = NSTextView::initWithFrame(NSTextView::alloc(mtm), frame);
+                editor.setEditable(true);
+                let slot = NSView::initWithFrame(NSView::alloc(mtm), frame);
+                slot.addSubview(&editor);
+                if second {
+                    SECOND_EDITOR.with_borrow_mut(|mounted| *mounted = Some(editor.clone()));
+                } else {
+                    EDITOR.with_borrow_mut(|mounted| *mounted = Some(editor.clone()));
+                    INPUTS.with_borrow_mut(|inputs| inputs.push(slot.clone()));
+                }
+                Box::new(super::native::Host::new(Box::new(Input(slot, editor))).with_context(context).with_focus_gate(gate.clone()))
+            }));
+        }
         let h = cx.open_window(g::WindowOptions { show: true, focus: true, window_bounds: Some(g::WindowBounds::Windowed(g::Bounds::new(g::point(g::px(0.), g::px(0.)), g::size(g::px(500.), g::px(300.))))), ..Default::default() }, |w, cx| cx.new(|cx| {
             let v = AppView::new(AppOptions { components, ..Default::default() }, w, cx);
-            v.load(nsh_platform_gpui::App::Rust(nsh_platform_gpui::Root::of::<Fixture>())); v
+            v.load(nsh_platform_gpui::App::Rust(nsh_platform_gpui::Root::new::<Fixture>(move || focus_gate.clone()))); v
         })).unwrap();
         let any: g::AnyWindowHandle = h.into();
         cx.spawn(async move |cx| {
@@ -431,7 +537,7 @@ pub fn run() {
             let win = INPUTS.with_borrow(|i| i[0].window().unwrap());
             win.makeKeyAndOrderFront(None);
             settle(&any, cx, 200).await;
-            assert!(win.isVisible(), "the probe window must be visible");
+            assert!(win.isKeyWindow(), "the probe window must have keyboard focus");
             // The composer editor holds the keyboard, as after typing in it.
             let mounted = Retained::into_super(Retained::into_super(editor()));
             any.update(cx, |_, w, cx| { w.draw(cx).clear(cx); win.makeFirstResponder(Some(&mounted)); }).unwrap();
@@ -462,6 +568,74 @@ pub fn run() {
             appkit_key(&win, "y", 16);
             settle(&any, cx, 200).await;
             assert_eq!(composer_text(), "y", "typing after the menu closes must reach the composer");
+            for cycle in 1..=3 {
+                *NAME_TEXT.lock().unwrap() = String::new();
+                if !win.isKeyWindow() {
+                    any.update(cx, |_, _, cx| cx.activate(true)).unwrap();
+                    win.makeKeyAndOrderFront(None);
+                    settle(&any, cx, 150).await;
+                }
+                assert!(win.isKeyWindow(), "rename #{cycle} needs a key test window");
+                appkit_click(&win, center("trigger"));
+                settle(&any, cx, 200).await;
+                appkit_click(&win, center("rename"));
+                settle(&any, cx, 350).await;
+                assert!(!editor_has_keyboard(), "rename #{cycle} must take native keyboard focus");
+                if cycle == 2 {
+                    // Release a pending tab focus request after rename's initial
+                    // handoff, before the next key or IME event is delivered.
+                    FOCUS_SECOND.fetch_add(1, Ordering::SeqCst);
+                    settle(&any, cx, 160).await;
+                    let second = SECOND_EDITOR.with_borrow(|mounted| mounted.clone().unwrap());
+                    let current = win.firstResponder().expect("rename has a responder");
+                    let second_responder: &NSResponder = &second;
+                    assert!(!std::ptr::eq(&*current, second_responder), "the other tab stole rename's keyboard focus");
+                }
+                if cycle == 3 {
+                    let text_client = win.firstResponder().expect("rename has a text client");
+                    // Query the input handler before simulating a native focus loss.
+                    let text_rect: NSRect = unsafe {
+                        msg_send![&*text_client, firstRectForCharacterRange: NSRange::new(0, 1), actualRange: std::ptr::null_mut::<NSRange>()]
+                    };
+                    assert!(text_rect.size.height > 0., "rename must expose text bounds");
+                    let rect = win.convertRectFromScreen(text_rect);
+                    let height = win.contentView().unwrap().frame().size.height;
+                    let input_point = [
+                        (rect.origin.x + rect.size.width / 2.) as f32,
+                        (height - rect.origin.y - rect.size.height / 2.) as f32,
+                    ];
+                    assert!(win.makeFirstResponder(None));
+                    let responder: &NSResponder = &win;
+                    assert!(win.firstResponder().is_some_and(|current| std::ptr::eq(&*current, responder)), "test must leave AppKit's window as responder");
+                    appkit_click(&win, input_point);
+                    settle(&any, cx, 100).await;
+                    assert!(win.firstResponder().is_some_and(|current| !std::ptr::eq(&*current, responder)), "clicking rename must restore the GPUI text responder");
+                }
+                appkit_key(&win, "x", 7);
+                settle(&any, cx, 100).await;
+                let typed = NAME_TEXT.lock().unwrap().clone();
+                if cycle == 3 {
+                    assert_eq!(typed.replace('x', ""), "Old 🐈", "click must place the caret rather than leave the old name selected");
+                    assert_eq!(typed.matches('x').count(), 1, "click must allow typing at the new caret");
+                } else {
+                    assert_eq!(typed, "x", "rename #{cycle} must autofocus and select the old name");
+                }
+                appkit_ime(&win, "ni", "你");
+                settle(&any, cx, 100).await;
+                assert_eq!(*NAME_TEXT.lock().unwrap(), typed.replace('x', "x你"), "IME commit must reach rename #{cycle}");
+                assert_eq!(composer_text(), "y", "rename must not type into the composer");
+                appkit_key(&win, "\r", 36);
+                settle(&any, cx, 400).await;
+                assert_eq!(NAME_SAVES.load(Ordering::SeqCst), cycle, "Return must save and close rename #{cycle}");
+            }
+            // The very same host and command can take focus once there is no
+            // overlay. This also checks that the attempted host was mounted.
+            FOCUS_SECOND.fetch_add(1, Ordering::SeqCst);
+            settle(&any, cx, 160).await;
+            let second = SECOND_EDITOR.with_borrow(|mounted| mounted.clone().unwrap());
+            let second_responder: &NSResponder = &second;
+            assert!(win.firstResponder().is_some_and(|current| std::ptr::eq(&*current, second_responder)), "the other tab must be able to take keyboard focus after rename closes");
+            win.makeFirstResponder(Some(&mounted));
             // A toast over the native composer: its region publishes a hole, so
             // a real drag reaches its own gesture and dismisses it.
             let slot = positions().lock().unwrap()["slot"];
@@ -508,8 +682,9 @@ pub fn run() {
             appkit_click(&win, center("item"));
             settle(&any, cx, 200).await;
             assert_eq!(ACTIONS.load(Ordering::SeqCst), 2, "closing a dialog must not leave a stale native barrier");
+
             h.update(cx, |v, w, cx| { v.stop(); w.remove_window(); cx.quit(); }).unwrap();
-            println!("Real hidden NSH/GPUI composition: menu search takes the keyboard, the composer gets it back, and clicks reach the overlays");
+            println!("Real NSH/GPUI composition: rename handles a late second-tab restore and recovers text input on click");
         }).detach();
     });
 }
