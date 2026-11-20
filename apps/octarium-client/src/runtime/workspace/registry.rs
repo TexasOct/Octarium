@@ -1,5 +1,7 @@
 //! Registry reads and request-fenced project settings discovery.
-use octarium_api::{snapshots::ProjectAgentSettings, workspace::drafts::WorkspaceProvisioningId};
+use octarium_api::snapshots::ProjectAgentSettings;
+#[cfg(test)]
+use octarium_api::workspace::drafts::WorkspaceProvisioningId;
 use octarium_sync::PoisonExt;
 
 use crate::runtime::*;
@@ -19,9 +21,11 @@ pub(crate) struct DraftSettingsReceipt {
 pub(crate) type DraftSettingsResult = Arc<Mutex<Option<DraftSettingsReceipt>>>;
 pub(crate) type CreateWorkspaceResult = Arc<Mutex<Option<Result<WorkspaceKey, String>>>>;
 
+#[cfg(test)]
 #[derive(Default)]
 pub(in crate::runtime) struct Refreshes(Arc<Mutex<HashSet<RefreshKey>>>);
 
+#[cfg(test)]
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct RefreshKey {
     request: u64,
@@ -31,11 +35,13 @@ struct RefreshKey {
     operation: WorkspaceProvisioningId,
 }
 
+#[cfg(test)]
 pub(in crate::runtime) struct Refresh {
     active: Arc<Mutex<HashSet<RefreshKey>>>,
     key: RefreshKey,
 }
 
+#[cfg(test)]
 impl Refreshes {
     fn admit(&self, key: RefreshKey) -> Option<Refresh> {
         self.0
@@ -48,6 +54,7 @@ impl Refreshes {
     }
 }
 
+#[cfg(test)]
 impl Drop for Refresh {
     fn drop(&mut self) {
         self.active.lock_or_recover().remove(&self.key);
@@ -63,11 +70,13 @@ pub(in crate::runtime) enum Queued {
         agent: Option<String>,
         result: DraftSettingsResult,
     },
+    #[cfg(test)]
     Refresh(Refresh),
     CreateWorkspace {
         request: u64,
         service: ServiceId,
         project: octarium_domain::workspace::ProjectId,
+        title: String,
         result: CreateWorkspaceResult,
     },
 }
@@ -87,11 +96,13 @@ impl Queued {
                 request,
                 service,
                 project,
+                title,
                 result,
             } => {
-                *result.lock_or_recover() =
-                    Some(worker.create_workspace(request, &service, project));
+                let created = worker.create_workspace(request, &service, project, &title);
+                *result.lock_or_recover() = Some(created);
             }
+            #[cfg(test)]
             Self::Refresh(refresh) => {
                 worker.refresh_registry(refresh.key.request, &refresh.key.service);
                 // Keep admission through the read and publication. Dropping
@@ -133,6 +144,7 @@ impl Connection {
         request: u64,
         service: ServiceId,
         project: octarium_domain::workspace::ProjectId,
+        title: String,
     ) -> Result<CreateWorkspaceResult, String> {
         let result = Arc::new(Mutex::new(None));
         self.panes
@@ -140,6 +152,7 @@ impl Connection {
                 request,
                 service,
                 project,
+                title,
                 result: result.clone(),
             }))
             .map_err(|_| "Workspace creation mailbox busy or unavailable".to_string())?;
@@ -171,6 +184,7 @@ impl Connection {
     }
 
     /// Request a read-only registry refresh after a settled first send.
+    #[cfg(test)]
     pub(crate) fn refresh_draft_registry(
         &self,
         request: u64,
@@ -224,6 +238,7 @@ impl Worker {
         request: u64,
         service: &ServiceId,
         project: octarium_domain::workspace::ProjectId,
+        title: &str,
     ) -> Result<WorkspaceKey, String> {
         use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
@@ -241,7 +256,13 @@ impl Worker {
             .map(|row| row.title.to_lowercase())
             .collect();
         let name = (1..=used.len() + 1)
-            .map(|number| format!("Workspace {number}"))
+            .map(|number| {
+                if number == 1 {
+                    title.to_owned()
+                } else {
+                    format!("{title} {number}")
+                }
+            })
             .find(|name| !used.contains(&name.to_lowercase()))
             .expect("one more candidate than occupied names");
         let definition = WorkspaceDefinition {

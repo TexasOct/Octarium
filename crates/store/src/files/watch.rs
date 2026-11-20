@@ -1,9 +1,9 @@
 //! Native structural invalidations. The worker owns all registration I/O;
 //! consumers only drain a bounded, coalesced in-memory mailbox.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex, Weak},
     thread,
     time::{Duration, Instant},
 };
@@ -22,6 +22,8 @@ struct State {
     pending: bool,
     all: bool,
     paths: BTreeSet<PathBuf>,
+    metadata: BTreeSet<PathBuf>,
+    metadata_all: bool,
     replaced: BTreeSet<PathBuf>,
     error: Option<String>,
     ready: Option<StructureChanges>,
@@ -29,6 +31,7 @@ struct State {
     scope_pending: bool,
     entry_metadata: bool,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    subscribers: Vec<Weak<(Mutex<State>, Condvar)>>,
 }
 type Shared = Arc<(Mutex<State>, Condvar)>;
 /// A coalesced invalidation. `is_full` requests reconciliation of cached branches;
@@ -50,37 +53,105 @@ impl StructureChanges {
         self.failure.as_deref()
     }
 }
-/// Owned by one active Files tree. Drop revokes callbacks and wakes the worker;
-/// the worker then drops native subscriptions, without joining from the UI thread.
-pub struct StructureWatch {
+/// Shares native registration for the same pinned absolute root. Only live
+/// subscriptions own the root worker; the pool holds no workspace authority.
+#[derive(Default)]
+pub struct StructureWatchPool(Mutex<HashMap<PathBuf, Weak<RootWatch>>>);
+
+impl StructureWatchPool {
+    pub fn subscribe(
+        &self,
+        service: WorkspaceService,
+        entry_metadata: bool,
+    ) -> Result<StructureWatch, String> {
+        let mut roots = self.0.lock_or_recover();
+        roots.retain(|_, weak| weak.strong_count() != 0);
+        let root = roots.get(service.root()).and_then(Weak::upgrade);
+        let root = match root {
+            Some(root)
+                if !root.shared.0.lock_or_recover().exited
+                    && root.service.same_watch_root(&service) =>
+            {
+                root
+            }
+            _ => {
+                let path = service.root().to_path_buf();
+                let root = RootWatch::start(service)?;
+                roots.insert(path, Arc::downgrade(&root));
+                root
+            }
+        };
+        Ok(StructureWatch::subscribe(root, entry_metadata))
+    }
+}
+
+struct RootWatch {
+    service: WorkspaceService,
     shared: Shared,
 }
+impl RootWatch {
+    fn start(service: WorkspaceService) -> Result<Arc<Self>, String> {
+        let shared: Shared = Arc::default();
+        let worker = shared.clone();
+        let worker_service = service.clone();
+        thread::Builder::new()
+            .name("files-structure-watch".into())
+            .spawn(move || run(worker_service, worker))
+            .map_err(|error| error.to_string())?;
+        Ok(Arc::new(Self { service, shared }))
+    }
+}
+impl Drop for RootWatch {
+    fn drop(&mut self) {
+        stop(&self.shared);
+    }
+}
+
+/// One subscription's interest, metadata policy and drainable mailbox.
+pub struct StructureWatch {
+    shared: Shared,
+    root: Arc<RootWatch>,
+}
 impl StructureWatch {
-    /// Starts one background worker; no directory traversal happens on the caller.
     pub fn new(service: WorkspaceService) -> Result<Self, String> {
-        Self::start(service, false)
+        Ok(Self::subscribe(RootWatch::start(service)?, false))
     }
 
-    /// Observe changes that can affect directory entry size or modified time.
     pub fn with_entry_metadata(service: WorkspaceService) -> Result<Self, String> {
-        Self::start(service, true)
+        Ok(Self::subscribe(RootWatch::start(service)?, true))
     }
 
-    fn start(service: WorkspaceService, entry_metadata: bool) -> Result<Self, String> {
+    fn subscribe(root: Arc<RootWatch>, entry_metadata: bool) -> Self {
         let shared: Shared = Arc::new((
             Mutex::new(State {
                 desired: BTreeSet::from([PathBuf::new()]),
                 entry_metadata,
+                scope_pending: true,
                 ..Default::default()
             }),
             Condvar::new(),
         ));
-        let worker = shared.clone();
-        thread::Builder::new()
-            .name("files-structure-watch".into())
-            .spawn(move || run(service, worker))
-            .map_err(|error| error.to_string())?;
-        Ok(Self { shared })
+        {
+            let mut state = root.shared.0.lock_or_recover();
+            if state.exited {
+                publish(
+                    &shared,
+                    BTreeSet::new(),
+                    true,
+                    Some("File monitoring stopped; switch workspace to retry".into()),
+                );
+            } else {
+                state.subscribers.push(Arc::downgrade(&shared));
+                state.scope_pending = true;
+                root.shared.1.notify_one();
+            }
+        }
+        Self { shared, root }
+    }
+
+    fn notify_scope(&self) {
+        self.root.shared.0.lock_or_recover().scope_pending = true;
+        self.root.shared.1.notify_one();
     }
     /// Memory-only scope replacement. Registration and its reconciliation barrier
     /// run on the worker; collapsed subtrees never need directory registrations.
@@ -91,7 +162,8 @@ impl StructureWatch {
         if !state.stopped && state.desired != desired {
             state.desired = desired;
             state.scope_pending = true;
-            self.shared.1.notify_one();
+            drop(state);
+            self.notify_scope();
         }
     }
     /// Install a coalesced consumer wake. A result published before installation
@@ -116,11 +188,15 @@ impl StructureWatch {
 }
 impl Drop for StructureWatch {
     fn drop(&mut self) {
-        let mut state = self.shared.0.lock_or_recover();
-        state.stopped = true;
-        state.wake = None;
-        self.shared.1.notify_one();
+        stop(&self.shared);
+        self.notify_scope();
     }
+}
+fn stop(shared: &Shared) {
+    let mut state = shared.0.lock_or_recover();
+    state.stopped = true;
+    state.wake = None;
+    shared.1.notify_one();
 }
 fn signal(shared: &Shared, root: &Path, event: notify::Result<Event>) {
     let mut state = shared.0.lock_or_recover();
@@ -130,8 +206,29 @@ fn signal(shared: &Shared, root: &Path, event: notify::Result<Event>) {
     match event {
         Err(error) => state.error = Some(error.to_string().chars().take(512).collect()),
         Ok(event) => {
-            // Files replicas also expose size/mtime; the legacy structure
-            // watcher still ignores content and metadata modifications.
+            // Files replicas also expose size/mtime. Keep those invalidations
+            // separate so a shared source does not wake structure-only callers.
+            if !event.need_rescan()
+                && matches!(
+                    event.kind,
+                    EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
+                )
+            {
+                for path in event.paths {
+                    if let Ok(relative) = path.strip_prefix(root) {
+                        state
+                            .metadata
+                            .insert(relative.parent().unwrap_or(Path::new("")).to_path_buf());
+                    }
+                }
+                if state.metadata.len() > MAX_DIRS {
+                    state.metadata_all = true;
+                    state.metadata.clear();
+                }
+                state.pending = true;
+                shared.1.notify_one();
+                return;
+            }
             if !event.need_rescan()
                 && !matches!(
                     event.kind,
@@ -141,11 +238,6 @@ fn signal(shared: &Shared, root: &Path, event: notify::Result<Event>) {
                         | EventKind::Any
                         | EventKind::Other
                 )
-                && !(state.entry_metadata
-                    && matches!(
-                        event.kind,
-                        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
-                    ))
             {
                 return;
             }
@@ -305,6 +397,19 @@ impl Drop for WorkerExit {
         self.0.0.lock_or_recover().exited = true;
     }
 }
+fn subscribers(state: &mut State) -> Vec<Shared> {
+    let mut live = Vec::new();
+    state.subscribers.retain(|slot| {
+        if let Some(slot) = slot.upgrade() {
+            live.push(slot);
+            true
+        } else {
+            false
+        }
+    });
+    live
+}
+
 fn run(service: WorkspaceService, shared: Shared) {
     let _exit = WorkerExit(shared.clone());
     // At most three recovery registrations; never fall back to periodic tree scans.
@@ -314,7 +419,7 @@ fn run(service: WorkspaceService, shared: Shared) {
         }
         let callback = shared.clone();
         let root = service.root().to_path_buf();
-        let mut watched = BTreeSet::new();
+        let mut watched = BTreeSet::<PathBuf>::new();
         let result = (|| {
             if matches!(
                 RecommendedWatcher::kind(),
@@ -325,20 +430,11 @@ fn run(service: WorkspaceService, shared: Shared) {
             let mut native =
                 notify::recommended_watcher(move |event| signal(&callback, &root, event))
                     .map_err(|error| error.to_string())?;
-            let desired = shared.0.lock_or_recover().desired.clone();
-            register_scope(
-                &service,
-                &mut native,
-                &mut watched,
-                &desired,
-                &shared,
-                native_recursive(),
-            )?;
-            // Registration-before-reconciliation closes the initial scan race.
-            publish(&shared, BTreeSet::new(), true, None);
+            // Register the union before issuing each subscriber's reconciliation.
+            let mut initial = true;
             loop {
                 let mut state = shared.0.lock_or_recover();
-                while !state.pending && !state.scope_pending && !state.stopped {
+                while !initial && !state.pending && !state.scope_pending && !state.stopped {
                     state = shared.1.wait(state).unwrap();
                 }
                 if state.stopped {
@@ -347,7 +443,7 @@ fn run(service: WorkspaceService, shared: Shared) {
                 // Scope changes are admission work, not event bursts. Register
                 // promptly so the next listing has a reconciliation barrier.
                 let deadline = Instant::now()
-                    + if state.scope_pending {
+                    + if initial || state.scope_pending {
                         Duration::ZERO
                     } else {
                         DEBOUNCE
@@ -363,13 +459,28 @@ fn run(service: WorkspaceService, shared: Shared) {
                     return Ok(());
                 }
                 let mut dirs = std::mem::take(&mut state.paths);
+                let metadata = std::mem::take(&mut state.metadata);
+                let metadata_all = std::mem::take(&mut state.metadata_all);
                 let replaced = std::mem::take(&mut state.replaced);
                 let all = std::mem::take(&mut state.all);
                 state.pending = false;
                 let error = state.error.take();
                 let scope_changed = std::mem::take(&mut state.scope_pending);
-                let desired = state.desired.clone();
+                let subscribers = subscribers(&mut state);
                 drop(state);
+                let subscriptions: Vec<_> = subscribers
+                    .iter()
+                    .filter_map(|subscriber| {
+                        let mut state = subscriber.0.lock_or_recover();
+                        (!state.stopped).then(|| {
+                            (
+                                subscriber,
+                                state.desired.clone(),
+                                std::mem::take(&mut state.scope_pending),
+                            )
+                        })
+                    })
+                    .collect();
                 if let Some(error) = error {
                     return Err(error);
                 }
@@ -393,7 +504,11 @@ fn run(service: WorkspaceService, shared: Shared) {
                         dirs.insert(path);
                     }
                 }
-                if all || scope_changed || (!native_recursive() && !dirs.is_empty()) {
+                if initial || all || scope_changed || (!native_recursive() && !dirs.is_empty()) {
+                    let desired = subscriptions
+                        .iter()
+                        .flat_map(|(_, desired, _)| desired.iter().cloned())
+                        .collect();
                     let added = register_scope(
                         &service,
                         &mut native,
@@ -404,15 +519,25 @@ fn run(service: WorkspaceService, shared: Shared) {
                     )?;
                     dirs.extend(added);
                 }
-                // Only replaced directory subtrees need descendant refreshes.
-                // Atomic file saves must not reread every expanded directory.
-                dirs.extend(
-                    desired
-                        .iter()
-                        .filter(|path| replaced.iter().any(|old| path.starts_with(old)))
-                        .cloned(),
-                );
-                publish(&shared, dirs, all, None);
+                for (subscriber, desired, changed) in subscriptions {
+                    let metadata_enabled = subscriber.0.lock_or_recover().entry_metadata;
+                    let full = initial || all || changed || (metadata_enabled && metadata_all);
+                    let mut invalidated = dirs.clone();
+                    if metadata_enabled {
+                        invalidated.extend(metadata.iter().cloned());
+                    }
+                    // Only replaced subtrees need descendant refreshes. Keep
+                    // canonical paths for subscribers with lexical aliases.
+                    invalidated.extend(
+                        desired
+                            .into_iter()
+                            .filter(|path| replaced.iter().any(|old| path.starts_with(old))),
+                    );
+                    if full || !invalidated.is_empty() {
+                        publish(subscriber, invalidated, full, None);
+                    }
+                }
+                initial = false;
             }
         })();
         match result {
@@ -427,7 +552,14 @@ fn run(service: WorkspaceService, shared: Shared) {
                         "; switch workspace to retry"
                     }
                 );
-                publish(&shared, BTreeSet::new(), true, Some(failure));
+                let live = {
+                    let mut state = shared.0.lock_or_recover();
+                    state.exited = attempt == 3;
+                    subscribers(&mut state)
+                };
+                for subscriber in live {
+                    publish(&subscriber, BTreeSet::new(), true, Some(failure.clone()));
+                }
                 if attempt < 3 {
                     let state = shared.0.lock_or_recover();
                     if state.stopped {

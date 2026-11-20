@@ -60,8 +60,7 @@ pub(crate) fn navigation(
     let composing = state.composition_blocked();
     let adding_blocked = computed(move || add_unavailable || !connected.get() || composing.get());
     let (heading_add, empty_add) = (state.clone(), state.clone());
-    let create_workspace = state.clone();
-    let workspace_creation_blocked = state.workspace_creation_blocked();
+    let open_draft = state.clone();
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
     let compact = layout.compact;
     let width = layout.navigation_width;
@@ -128,6 +127,7 @@ pub(crate) fn navigation(
                                     heading_add.add_project(
                                         tr(MessageId::NavigatorAddProjectFolder),
                                         tr(MessageId::NavigatorAddProject),
+                                        overlay_open,
                                     )
                                 }),
                         ),
@@ -139,11 +139,17 @@ pub(crate) fn navigation(
                 .pb(px(dimension::SIDEBAR_ROW_INSET_Y))
                 .child(
                     style::label_action("plus")
+                        .disabled_style(|s| s.opacity(1.0))
                         .w_full()
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
-                        .disabled(move || workspace_creation_blocked.get())
+                        .disabled(move || composing.get())
+                        .selected(in_draft)
+                        .selected_style(|s| {
+                            s.bg(style::color(ColorRole::Hover))
+                                .text_color(style::color(ColorRole::Accent))
+                        })
                         .on_press(move || {
-                            if create_workspace.create_workspace(None) {
+                            if open_draft.open_draft(None) {
                                 overlay_open.set(false);
                             }
                         })
@@ -187,6 +193,7 @@ pub(crate) fn navigation(
                                     add.add_project(
                                         tr(MessageId::NavigatorAddProjectFolder),
                                         tr(MessageId::NavigatorAddProject),
+                                        overlay_open,
                                     )
                                 })
                                 .child(text(move || tr(MessageId::NavigatorAddProject))),
@@ -310,7 +317,13 @@ pub(crate) fn navigation(
                                         disclosure_revision.update(|revision| *revision += 1);
                                     }
                                     Target::NewWorkspace(project) => {
-                                        if select.create_workspace(Some(project.clone())) {
+                                        if let Some(service) = captured.service.clone()
+                                            && select.open_draft(Some((
+                                                captured.request,
+                                                service,
+                                                project.clone(),
+                                            )))
+                                        {
                                             overlay_open.set(false);
                                         }
                                     }

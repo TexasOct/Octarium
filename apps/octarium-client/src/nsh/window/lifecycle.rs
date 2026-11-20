@@ -132,8 +132,9 @@ impl ViewState {
             terminal_focus_request: signal(None),
             focused_content: signal(None),
             layout_checkpoint: Default::default(),
-            layout_ready: signal(None),
+            layout_preferences_error: signal(None),
             workspace_creation: signal_with(None, SignalEquals::Never),
+            project_registration: Rc::default(),
             leaf_owner,
             leaf_index: 0,
             routed: true,
@@ -238,6 +239,7 @@ impl ViewState {
         // Neither this channel nor EditAck below is a workspace publication.
         let created = poller.sessions().take_created();
         self.dispatch_created_sessions(created);
+        self.poll_project_registration();
         self.poll_workspace_creation();
         self.drain_session_acknowledgements();
         // Recheck deferred capacity/composition/close transitions even when

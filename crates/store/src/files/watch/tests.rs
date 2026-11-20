@@ -112,9 +112,7 @@ fn bursts_are_bounded_access_is_ignored_and_drop_revokes_callbacks() {
     assert!(state.all);
     assert!(state.paths.is_empty());
     drop(state);
-    drop(StructureWatch {
-        shared: shared.clone(),
-    });
+    stop(&shared);
     signal(
         &shared,
         Path::new("/root"),
@@ -165,13 +163,48 @@ fn drop_eventually_stops_native_worker_without_a_ui_join() {
     let service = WorkspaceService::new(dir.path()).unwrap();
     let mut watch = StructureWatch::new(service).unwrap();
     wait(&mut watch, |changes| changes.is_full());
-    let shared = watch.shared.clone();
+    let shared = watch.root.shared.clone();
     drop(watch);
     let deadline = Instant::now() + Duration::from_secs(3);
     while !shared.0.lock().unwrap().exited {
         assert!(Instant::now() < deadline, "native watcher worker leaked");
         thread::yield_now();
     }
+}
+
+#[test]
+fn same_root_subscribers_receive_independent_mail_and_release_the_last_watch() {
+    let dir = tempfile::tempdir().unwrap();
+    let another = tempfile::tempdir().unwrap();
+    let pool = StructureWatchPool::default();
+    let mut first = pool
+        .subscribe(WorkspaceService::new(dir.path()).unwrap(), false)
+        .unwrap();
+    let mut second = pool
+        .subscribe(WorkspaceService::new(dir.path()).unwrap(), true)
+        .unwrap();
+    let unrelated = pool
+        .subscribe(WorkspaceService::new(another.path()).unwrap(), false)
+        .unwrap();
+    assert!(Arc::ptr_eq(&first.root, &second.root));
+    assert!(!Arc::ptr_eq(&first.root, &unrelated.root));
+    wait(&mut first, |changes| changes.is_full());
+    wait(&mut second, |changes| changes.is_full());
+
+    let sees_root = |changes: &StructureChanges| {
+        changes.is_full() || changes.directories().any(|path| path == Path::new(""))
+    };
+    std::fs::write(dir.path().join("shared.txt"), "new").unwrap();
+    wait(&mut first, sees_root);
+    wait(&mut second, sees_root);
+
+    let root = Arc::downgrade(&first.root);
+    drop(first);
+    assert!(root.upgrade().is_some());
+    std::fs::write(dir.path().join("remaining.txt"), "new").unwrap();
+    wait(&mut second, sees_root);
+    drop(second);
+    assert!(root.upgrade().is_none());
 }
 
 #[test]

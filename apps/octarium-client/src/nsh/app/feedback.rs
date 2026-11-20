@@ -30,6 +30,8 @@ pub(super) fn install(state: &ViewState) -> Notifications {
     )));
     let errors = state.model;
     notifications.observe_error(move || errors.with(|m| m.error.clone()));
+    let layout_preferences_error = state.layout_preferences_error;
+    notifications.observe_error(move || layout_preferences_error.get());
     // Retained browser failures belong to the one window-level notification
     // owner, not to a file pane that may remount or exist in multiple leaves.
     notifications.observe_error(move || errors.with(|m| m.files.error.clone()));

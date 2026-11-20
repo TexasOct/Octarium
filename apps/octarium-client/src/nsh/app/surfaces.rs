@@ -75,32 +75,33 @@ pub(super) fn mount(
                 let syntax = syntax.clone();
                 let workspace_state = workspace_state.clone();
                 let workspace_layout = workspace_layout.clone();
+                let model = workspace_state.model;
+                let selected = computed(move || model.with(|m| m.selected.is_some()));
+                let landing =
+                    workspace_landing(workspace_state.clone(), workspace_layout.clone(), copy)
+                        .style_when(move || selected.get(), |s| s.hidden());
                 octarium_ui_surface::dock::frame_scoped(compact, move || {
-                    let state = workspace_state.clone();
-                    let layout = workspace_layout.clone();
-                    let syntax = syntax.clone();
-                    when(
-                        || true,
-                        move || {
-                            vec![
-                                workspace_tiles(
-                                    state.clone(),
-                                    layout.clone(),
-                                    native_ui_family,
-                                    file_family,
-                                    terminal_family,
-                                    copy,
-                                    syntax.clone(),
-                                )
-                                .into_element(),
-                                workspace_inspector(state.clone(), layout.clone(), copy)
-                                    .into_element(),
-                            ]
-                        },
-                    )
-                    .into_element()
+                    // Construct the retained hosts while the frame's native clip is in scope.
+                    octarium_ui_surface::window::retained_page(move || !selected.get())
+                        .flex_row()
+                        .child(workspace_tiles(
+                            workspace_state.clone(),
+                            workspace_layout.clone(),
+                            native_ui_family,
+                            file_family,
+                            terminal_family,
+                            copy,
+                            syntax.clone(),
+                        ))
+                        .child(workspace_inspector(
+                            workspace_state.clone(),
+                            workspace_layout.clone(),
+                            copy,
+                        ))
+                        .into_element()
                 })
                 .bg(workspace_fill)
+                .child(landing)
                 .into_element()
             },
         )
@@ -205,15 +206,6 @@ pub(super) fn mount(
                                     settings_open,
                                     copy,
                                 )),
-                        )
-                        .child(
-                            workspace_landing(
-                                panel_state.clone(),
-                                panel_layout.clone(),
-                                settings_open,
-                                copy,
-                            )
-                            .bg(workspace_fill),
                         )
                         // Sessions list intentionally unmounted: no column or
                         // list-data projection is part of the message window.

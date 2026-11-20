@@ -70,9 +70,10 @@ pub(crate) fn open_remote_preferences(
     let authority_control = control.clone();
     let file_control = control.clone();
     let file_backend = backend_id.clone();
-    let store = ClientPreferenceStore::remote(document_path, backend_id.clone(), seed, move || {
+    let validation_backend = backend_id.clone();
+    let store = ClientPreferenceStore::remote(document_path, backend_id, seed, move || {
         registry_control
-            .registry_snapshot()
+            .preference_registry(&validation_backend)
             .map_err(|e| e.to_string())
     })
     .map_err(|e| e.to_string())?

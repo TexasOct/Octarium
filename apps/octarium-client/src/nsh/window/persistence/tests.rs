@@ -15,42 +15,6 @@ pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
 }
 
 #[test]
-fn provisioned_navigation_waits_for_its_layout_restore_and_focus() {
-    run(|state, a, _| {
-        const REQUEST: u64 = 42;
-        *state.layout_checkpoint.borrow_mut() = Some(Rc::new(|| {}));
-        state.active().session_surface.set(true);
-        let before = state.active_selection_revision();
-        assert_eq!(state.provisioned_dock_ready(REQUEST, before), None);
-
-        state
-            .restore_dock(&a.workspace, &topology::snapshot(&Tiling::default()))
-            .unwrap();
-        let after = state.active_selection_revision();
-        assert!(before != after);
-        let mut ready = crate::nsh::window::workspace::LayoutReady {
-            request: REQUEST,
-            before,
-            after,
-            focus_pending: true,
-        };
-        state.layout_ready.set(Some(ready));
-        assert_eq!(state.provisioned_dock_ready(REQUEST, before), None);
-        ready.focus_pending = false;
-        state.layout_ready.set(Some(ready));
-        assert_eq!(state.provisioned_dock_ready(REQUEST, before), Some(true));
-        assert_eq!(
-            state.provisioned_dock_ready(REQUEST + 1, before),
-            Some(false)
-        );
-
-        let selection = state.active().selection_revision;
-        selection.update(|revision| *revision += 1);
-        assert_eq!(state.provisioned_dock_ready(REQUEST, before), Some(false));
-    });
-}
-
-#[test]
 fn desktop_round_trip_keeps_split_order_selected_and_active_leaf() {
     run(|state, a, b| {
         let capture = state

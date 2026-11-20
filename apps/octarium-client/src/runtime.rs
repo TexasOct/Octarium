@@ -45,7 +45,6 @@ mod dispatch;
 mod failure;
 pub(crate) mod files;
 mod lifecycle;
-pub(crate) mod provisioning;
 use failure::Failure;
 mod projection;
 pub(crate) mod rename;
@@ -57,8 +56,9 @@ mod tests;
 mod workspace;
 pub(crate) use session::closing::SessionCloseResult;
 use workspace::backend::BackendOwner;
-pub(crate) use workspace::registry::{
-    CreateWorkspaceResult, DraftSettingsReceipt, DraftSettingsResult,
+pub(crate) use workspace::{
+    ProjectRegistration,
+    registry::{CreateWorkspaceResult, DraftSettingsReceipt, DraftSettingsResult},
 };
 
 /// Intents on the shared bounded worker mailbox.
@@ -104,7 +104,6 @@ pub(crate) struct Latest {
     // can make the window’s nonblocking take miss, so it must wake it again.
     files_pending: bool,
     model: Option<Snapshot>,
-    draft_control: Option<(u64, ServiceId, ClientControl)>,
     /// Keys dirtied since the last `take`, bounded by the observed scope's
     /// sessions plus locally touched keys. The UI normally takes every frame;
     /// a scope replacement clears it so it cannot grow without bound across
@@ -246,12 +245,13 @@ pub(crate) struct Connection {
     /// Projection input for retained readings; the worker reprojects on change.
     locale: Arc<Mutex<SupportedLocale>>,
     panes: SyncSender<PaneIntent>,
+    #[cfg(test)]
     registry_refreshes: workspace::registry::Refreshes,
     file_creates: files::create::Owner,
     /// Project roots the user chose to register; never a selection.
-    projects: SyncSender<std::path::PathBuf>,
+    projects: SyncSender<workspace::AddProject>,
     /// Explicit "new session" presses: the workspace and the App's submission.
-    creations: SyncSender<(WorkspaceKey, u64)>,
+    creations: SyncSender<(WorkspaceKey, u64, Option<session::FirstSession>)>,
     /// Workspace-owned file buffers survive session and workspace navigation.
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
 }
@@ -282,9 +282,12 @@ pub(crate) struct TerminalBinding {
 }
 
 struct Creation {
+    request: u64,
     submission: u64,
     workspace: WorkspaceKey,
     handle: RequestHandle<CommandResult>,
+    first: Option<session::FirstSession>,
+    backend: BackendHandle,
 }
 
 struct Observation {
@@ -311,14 +314,20 @@ struct Worker {
     inbox: SessionInbox,
     pane_intents: Receiver<PaneIntent>,
     file_creates: files::create::Owner,
-    project_roots: Receiver<std::path::PathBuf>,
-    creation_intents: Receiver<(WorkspaceKey, u64)>,
+    project_roots: Receiver<workspace::AddProject>,
+    creation_intents: Receiver<(WorkspaceKey, u64, Option<session::FirstSession>)>,
     /// The one original CreateSession request; it outlives navigation.
     creation: Option<Creation>,
+    first_prompts: Vec<(
+        u64,
+        RequestHandle<CommandResult>,
+        session::FirstPromptReceipt,
+    )>,
     renames: HashMap<octarium_api::BackendId, rename::Job>,
     session_rename: Option<rename::Ticket>,
     closing_sessions: Vec<session::closing::SessionClose>,
     close_workspaces: HashMap<u64, session::closing::CloseAuthority>,
+    workspace_lanes: HashMap<WorkspaceKey, std::sync::Weak<RemoteWorkspace>>,
     // This weak handle carries no draft state or original request ownership.
     session: SessionHandle,
     draft_factory: Option<DraftFactory>,

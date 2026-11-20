@@ -13,7 +13,7 @@ use std::{
 
 use octarium_api::WorkspaceKey;
 use octarium_protocol::{FrameKind, OperationRequest};
-use octarium_store::files::{StructureWatch, WorkspaceError, WorkspaceService};
+use octarium_store::files::{WorkspaceError, WorkspaceService};
 use octarium_sync::PoisonExt;
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
@@ -256,11 +256,11 @@ impl Producer {
             .map_err(|e| e.detail)?;
         let service = WorkspaceService::for_workspace(root, self.workspace.workspace.clone())
             .map_err(|e| e.to_string())?;
-        let mut watch = if self.entry_deltas {
-            StructureWatch::with_entry_metadata(service.clone())?
-        } else {
-            StructureWatch::new(service.clone())?
-        };
+        let mut watch = self
+            .state
+            .files
+            .watches
+            .subscribe(service.clone(), self.entry_deltas)?;
         let worker = thread::current();
         watch.set_wake(Arc::new(move || worker.unpark()));
         let mut interest = Interest::new();
@@ -314,7 +314,13 @@ impl Producer {
                 }
             }
             if let Some(path) = dirty.pop_first() {
-                let admission = self.state.workspace_operation().map_err(|e| e.detail)?;
+                let Ok(admission) = self.state.workspace_operation() else {
+                    // Registry transitions briefly fence all listings. A scope
+                    // that survived (including a same-root neighbor) can resume.
+                    dirty.insert(path);
+                    thread::park_timeout(Duration::from_millis(25));
+                    continue;
+                };
                 if !self.current() {
                     break;
                 }

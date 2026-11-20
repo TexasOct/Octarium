@@ -448,9 +448,10 @@ buffers, while request/incarnation checks fence stale file actions.
 
 `octarium_ui_files::editor` owns the workspace actor; its `Document` reuses the
 existing `FileResource` load/save/conflict/recreate/close transitions. An editor
-has a separate acquired workspace lane (`RemoteWorkspace`, adapted to
+retains the workspace’s acquired lane (`Arc<RemoteWorkspace>`, adapted to
 `SourceFiles` in `ipc/files/source.rs`) so an admitted source operation outlives
-the session observation. Source IO and ordered draft writes stay off the native
+the foreground session observation. Revisiting the same workspace reuses a
+healthy lane while a retained resource still owns it. Source IO and ordered draft writes stay off the native
 thread. Drafts use the detached client's captured generation and scoped
 `FilesClientPersistence`, separate from composer storage. Startup enumerates
 retained drafts, including deleted source files, and close waits for the exact
@@ -491,7 +492,6 @@ runtime/
   dispatch.rs                  # Shared bounded mailbox routing and unsent shutdown receipts
   rename.rs, rename/tests.rs   # Project/workspace and session rename ticket and original receipts
   files.rs, files/             # Files/Git routing, editor withdrawal and file-create custody
-  provisioning.rs              # One in-memory first-send attempt (Reserve then Execute)
 nsh.rs                         # CLI/native launch; exports App and run
 nsh/
   launch.rs                    # Parse CLI plans before profile setup
@@ -584,7 +584,7 @@ close and restore are not mounted; see the
 | `app/preferences.rs` (`SettingsPanel::new`) | Starts `octarium_ui_settings::preferences::Preferences` with the store opener and fans its effective locale/font projection out; selection, custody, scheduling and the page are in `ui-settings` |
 | `app/preferences/`, `app/surfaces.rs` | AppKit font catalog and syntax resource picker adapters; Settings page, catalog and previews are owned by `ui-settings` |
 | `../preferences.rs` | App-owned worker-only preference/store bootstrap and document decoding; `open_profile_preferences` is the Settings opener. Typed IPC methods own remote registry, file identity and migration envelope adaptation |
-| `runtime/files/create/coordinator.rs`, `runtime/provisioning.rs` | Headless custody under the runtime: bounded file-create admission/receipts and the in-memory first-send attempt |
+| `runtime/files/create/coordinator.rs`, `runtime/session.rs` | Bounded file-create admission and receipts; first session creation and ordinary first-prompt delivery |
 | `ui/pages/workspace/inspector.rs::register_git`, `../ipc/git/service.rs` | Mounts the `ui-files` Git pane (both composition pins block reads) over the `GitReader` the connection attaches with `RemoteGit` as its `GitService`; no Git mutations |
 | `runtime/session/history.rs`, `runtime/session/history/navigation.rs`, `runtime/projection.rs` | Publishes the ui-sessions `HistoryPager` status/join/navigation into the NSH model; saved-history pages, viewport anchors, Follow and JumpLatest are owned by `SessionInbox`/`HistoryPager`, and rows publish through `octarium_ui_message::transcripts` |
 | `ui/pages/workspace/inspector.rs::register_subagents` | Registers the `ui-subagents` drawer page with the selected session source, visibility, composition state and locale. Inspect routes to `SessionHandle::inspect_child` through the connection. Request custody is in `ui-sessions`. |
@@ -1071,11 +1071,12 @@ image-modal, live-provider streaming or full native interaction acceptance. See 
 
 ## New workspace
 
-The sidebar registers a new workspace in the selected project. The global
-entry uses the current workspace’s project, or the first registered project
-when no workspace is selected. `window/workspace.rs` selects the exact returned
-key and waits for its observation and Dock restoration before invoking the
-normal New Session action. The resulting empty Session Tab uses the ordinary
-composer; no first Send or agent startup is required. A later workspace
-selection supersedes automatic navigation without undoing registration. The
-retained draft/first-send code is not a sidebar entry point.
+Adding a project folder registers only the project and opens the configurable
+composer with that project selected. Opening the composer from the sidebar
+creates no resources. Send captures the chosen project, session agent, model, thinking
+level, text and supported image attachments. `window/workspace.rs` registers
+and selects the new workspace, then uses normal session creation and Dock
+selection for the first Session Tab. The workspace starts with the session’s
+initial title, with a suffix if the project already uses that name. The first
+prompt is sent once through the new session; opening its tab does not depend
+on delivery confirmation.

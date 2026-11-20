@@ -6,19 +6,41 @@ pub(super) mod registry;
 #[cfg(test)]
 mod tests;
 
+use octarium_domain::workspace::ProjectId;
+
 use crate::runtime::*;
 
+pub(crate) type ProjectRegistration = Receiver<Result<ProjectId, String>>;
+
+pub(super) struct AddProject {
+    root: std::path::PathBuf,
+    request: u64,
+    service: ServiceId,
+    result: SyncSender<Result<ProjectId, String>>,
+}
+
 impl Connection {
-    /// Register `root` as a project with one first workspace. The worker
-    /// validates it with the daemon first; the result is published through the
-    /// model's registry, status and error, never as a selection.
-    pub(crate) fn add_project(&self, root: std::path::PathBuf) -> Result<(), String> {
+    /// Register only the project. Return its authoritative ID separately from
+    /// the coalesced registry publication.
+    pub(crate) fn add_project(
+        &self,
+        root: std::path::PathBuf,
+        request: u64,
+        service: ServiceId,
+    ) -> Result<ProjectRegistration, String> {
         if self.stop.load(Ordering::Acquire) {
             return Err("The connection worker has stopped".into());
         }
+        let (result, receipt) = mpsc::sync_channel(1);
         self.projects
-            .try_send(root)
-            .map_err(|_| "A project is already being added; try again shortly".into())
+            .try_send(AddProject {
+                root,
+                request,
+                service,
+                result,
+            })
+            .map_err(|_| "A project is already being added; try again shortly".to_owned())?;
+        Ok(receipt)
     }
 
     pub(crate) fn reconnect(&self) -> Result<u64, String> {
@@ -68,7 +90,8 @@ impl Connection {
 }
 
 impl Observation {
-    pub(super) fn subscribe(workspace: RemoteWorkspace) -> Result<Self, Failure> {
+    pub(super) fn subscribe(workspace: impl Into<Arc<RemoteWorkspace>>) -> Result<Self, Failure> {
+        let workspace = workspace.into();
         let backend = workspace.backend();
         let service = backend.identity();
         let sessions =
@@ -81,7 +104,7 @@ impl Observation {
             sessions,
             service,
             published_cursor: None,
-            workspace: Arc::new(workspace),
+            workspace,
         })
     }
 
@@ -151,8 +174,8 @@ impl Worker {
         key: WorkspaceKey,
         expected: Option<ProvisionedWorkspace>,
     ) -> Result<(), Failure> {
-        // A same-workspace reacquisition cannot rebind a parked close intent.
-        self.retire_close_workspace(&key);
+        // Replace the request authority, not a healthy leased lane still
+        // retained by the editor, terminal or an outstanding receipt.
         self.withdraw_files();
         self.session.withdraw();
         self.withdraw_sessions();
@@ -176,14 +199,42 @@ impl Worker {
         self.model.error = None;
         self.model.status = Status::OpeningWorkspace;
         self.publish();
+        self.workspace_lanes
+            .retain(|_, lane| lane.strong_count() > 0);
+        let retained = self
+            .workspace_lanes
+            .get(&key)
+            .and_then(std::sync::Weak::upgrade);
+        self.retire_close_workspace(&key);
         let control = self.backend.control()?;
         let expected_daemon = control.daemon_service_id()?;
-        let remote = match expected {
-            Some(expected) if expected.daemon == expected_daemon => {
-                control.open_workspace_key_at(key, &expected.daemon, &expected.project)?
+        if expected
+            .as_ref()
+            .is_some_and(|expected| expected.daemon != expected_daemon)
+        {
+            return Err("The original daemon service changed".into());
+        }
+        let remote = match retained {
+            Some(lane)
+                if lane.invalidation().is_none()
+                    && lane.daemon_service_id()? == expected_daemon =>
+            {
+                if expected
+                    .as_ref()
+                    .is_some_and(|expected| expected.project.as_path() != lane.workspace_root())
+                {
+                    return Err("Workspace destination project changed".into());
+                }
+                lane
             }
-            Some(_) => return Err("The original daemon service changed".into()),
-            None => control.open_workspace_key(key)?,
+            _ => Arc::new(match expected {
+                Some(expected) => control.open_workspace_key_at(
+                    key.clone(),
+                    &expected.daemon,
+                    &expected.project,
+                )?,
+                None => control.open_workspace_key(key.clone())?,
+            }),
         };
         let workspace_lane_daemon = remote.daemon_service_id()?;
         if workspace_lane_daemon != expected_daemon {
@@ -199,6 +250,8 @@ impl Worker {
         // identity is validated against its own snapshot, not the daemon's
         // control-lane bootstrap identity.
         let mut observation = Observation::subscribe(remote)?;
+        self.workspace_lanes
+            .insert(key.clone(), Arc::downgrade(&observation.workspace));
         self.close_workspaces.insert(
             request,
             session::closing::CloseAuthority {
@@ -395,24 +448,35 @@ impl Worker {
     /// One chosen project root per turn: register it and publish the refreshed
     /// registry. A failure is reported once and never retried.
     pub(super) fn add_projects(&mut self) -> bool {
-        let Ok(root) = self.project_roots.try_recv() else {
+        let Ok(AddProject {
+            root,
+            request,
+            service,
+            result,
+        }) = self.project_roots.try_recv()
+        else {
             return false;
         };
-        match self.add_project(&root) {
-            Ok(name) => {
-                self.model.error = None;
-                self.model.status = Status::ProjectAdded(name);
-            }
-            Err(error) => {
-                self.model.error = Some(format!("Could not add {}: {error}", root.display()));
-            }
+        if !self.current_registry(request, &service) {
+            let _ = result.try_send(Err(
+                "The project registry changed before registration".into()
+            ));
+            return false;
         }
-        true
+        let added = self
+            .add_project(&root, &service)
+            .map_err(|error| format!("Could not add {}: {error}", root.display()));
+        let changed = added.is_ok();
+        let _ = result.try_send(added);
+        changed
     }
 
-    /// Validate with the daemon, register the project, then its first
-    /// workspace named after it. The daemon owns every store write.
-    fn add_project(&mut self, root: &std::path::Path) -> Result<String, String> {
+    /// Validate and register the project without provisioning a workspace.
+    fn add_project(
+        &mut self,
+        root: &std::path::Path,
+        service: &ServiceId,
+    ) -> Result<ProjectId, String> {
         let control = self.backend.control()?;
         let validated = control
             .validate_project(root)
@@ -424,23 +488,15 @@ impl Worker {
                 validated.description.clone(),
             )
             .map_err(|error| error.to_string())?;
-        let definition = octarium_domain::workspace::WorkspaceDefinition {
-            id: octarium_domain::workspace::WorkspaceId::new(),
-            project_id: project.id.clone(),
-            name: project.display_name.clone(),
-            session_ids: Vec::new(),
-        };
-        control
-            .register_workspace_definition(&definition)
-            .map_err(|error| error.to_string())?;
         let registry = control
-            .registry_snapshot()
-            .map_err(|error| error.to_string())?;
-        let service = control
-            .daemon_service_id()
+            .registry_snapshot_at(service)
             .map_err(|error| error.to_string())?;
         self.model.registry(&service.backend, &registry);
-        Ok(project.display_name)
+        self.model.error = None;
+        if self.model.status != Status::Observing {
+            self.model.status = Status::ProjectAdded(project.display_name);
+        }
+        Ok(project.id)
     }
 }
 

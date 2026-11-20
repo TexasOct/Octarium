@@ -16,7 +16,8 @@ use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceFileId};
 use octarium_store::{
     files::{
-        FileOperationError, MAX_IMAGE_BYTES, StructureWatch, WorkspaceError, WorkspaceService,
+        FileOperationError, MAX_IMAGE_BYTES, StructureWatch, StructureWatchPool, WorkspaceError,
+        WorkspaceService,
     },
     workspaces::registry::ProjectIdExt as _,
 };
@@ -80,6 +81,7 @@ impl Drop for ImageReservation {
 #[derive(Default)]
 pub struct FileService {
     state: Arc<Mutex<State>>,
+    pub(crate) watches: StructureWatchPool,
 }
 impl FileService {
     pub fn register_origin(&self, origin: u64) {
@@ -122,7 +124,13 @@ impl FileService {
         }
     }
     pub(crate) fn scope_generation(&self, origin: u64, workspace: &WorkspaceKey) -> Option<u64> {
-        self.state.lock_or_recover().origins.get(&origin)?.scopes.get(workspace).copied()
+        self.state
+            .lock_or_recover()
+            .origins
+            .get(&origin)?
+            .scopes
+            .get(workspace)
+            .copied()
     }
 
     pub fn release_origin(&self, origin: u64) {
@@ -379,7 +387,10 @@ impl FileService {
                 }
                 // Only spawn after admission. Construction publishes a bounded
                 // worker; filesystem registration happens on that worker.
-                let native = StructureWatch::new(service).map_err(read_failure)?;
+                let native = self
+                    .watches
+                    .subscribe(service, false)
+                    .map_err(read_failure)?;
                 owner.watches.insert(
                     id,
                     Watch {

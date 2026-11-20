@@ -192,9 +192,8 @@ impl ViewState {
                     }
                 }
             }
-            if let Some(error) = local.error() {
-                state.model.update(|model| model.error = Some(error));
-            }
+            // Keep sticky writer failures separate from replaceable worker snapshots.
+            state.layout_preferences_error.set(local.error());
             if retained.active != model.selected
                 && let Err(error) = retained.capture(&local)
             {
@@ -213,7 +212,6 @@ impl ViewState {
             if binding.authority_request != model.request {
                 return;
             }
-            let before = state.active_selection_revision();
             if retained.active.as_ref() != Some(&workspace) {
                 let snapshot = retained
                     .snapshots
@@ -278,20 +276,6 @@ impl ViewState {
             {
                 retained.focus_pending = None;
             }
-            let focus_pending = retained.focus_pending.is_some();
-            let layout_ready = match state.layout_ready.get_untracked() {
-                Some(ready) if ready.request == model.request => super::workspace::LayoutReady {
-                    focus_pending,
-                    ..ready
-                },
-                _ => super::workspace::LayoutReady {
-                    request: model.request,
-                    before,
-                    after: state.active_selection_revision(),
-                    focus_pending,
-                },
-            };
-            state.layout_ready.set(Some(layout_ready));
             let Some(layout) = retained.snapshot(&state, &workspace) else {
                 return;
             };

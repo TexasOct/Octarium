@@ -81,7 +81,7 @@ fn short_workspace_metadata_keeps_even_gaps_without_stretching() {
 }
 
 fn assert_metadata_layout(captions: [&str; 4]) {
-    let [branch_caption, project, host, worktree] = captions;
+    let [branch_caption, _project, host, worktree] = captions;
     let short = captions == SHORT_METADATA;
     for width in [132.0, 244.0, 312.0] {
         for activity_view in [false, true] {

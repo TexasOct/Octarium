@@ -251,8 +251,10 @@ fn marked_text_keeps_sidebar_commands_visually_available_but_protected() {
     let assert_controls = |app: &MenuHarness, composing| {
         assert_eq!(app.styles[&settings].opacity, 1.0);
         assert_eq!(app.accessibility[&settings].state.disabled, composing);
-        // This fixture has no real registry/connection to create a workspace.
-        assert!(app.accessibility[&create_workspace].state.disabled);
+        assert_eq!(
+            app.accessibility[&create_workspace].state.disabled,
+            composing
+        );
     };
     assert_controls(&app, false);
     emit(&mut app, EditorKind::Changed, "draft候", true, 6);

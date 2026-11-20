@@ -146,6 +146,82 @@ fn shared_workspace_keeps_card_corners_and_only_the_inspector_leading_stroke() {
     assert_eq!(app.styles[&frame].border_radius, Points(shape::CARD));
 }
 
+#[component]
+fn WorkspaceLandingFixture() -> impl IntoElement {
+    nsh_core::element::set_tokens(style::tokens());
+    let state = ViewState::fixture_unavailable();
+    let copy = signal_with(
+        Rc::new(RefCell::new(octarium_i18n::I18n::new(
+            SupportedLocale::EnUs,
+        ))),
+        SignalEquals::Never,
+    );
+    state.attach_copy(copy.read_only());
+    super::feedback::install(&state);
+    let layout = Layout::new(&state, &Pane::new(&state));
+    let model = state.model;
+    let key = octarium_api::WorkspaceKey {
+        backend: octarium_api::BackendId::parse("landing-fixture").unwrap(),
+        workspace: octarium_domain::workspace::WorkspaceId::new(),
+    };
+    let settings = SettingsPanel::new(Err("isolated workspace fixture".into()));
+    view()
+        .w_full()
+        .h_full()
+        .child(
+            view()
+                .optional_label(Some("Toggle workspace selection".into()))
+                .on_press(move || {
+                    model.update(|m| m.selected = m.selected.is_none().then(|| key.clone()));
+                }),
+        )
+        .child(super::surfaces::mount(
+            state,
+            layout,
+            settings,
+            copy.read_only(),
+            None,
+        ))
+}
+
+#[test]
+fn landing_and_selected_workspace_use_the_same_inset_frame() {
+    let root = Root::new::<WorkspaceLandingFixture>(|| ());
+    let mut app = MenuHarness::new(&root, 1800.0, 900.0);
+    let title = octarium_i18n::I18n::new(SupportedLocale::EnUs).tr(
+        octarium_i18n::message::MessageId::ShellNoWorkspaceDetail,
+        &[],
+    );
+    let (&text, _) = app
+        .texts
+        .iter()
+        .find(|(id, s)| {
+            **s == title
+                && app
+                    .core
+                    .measure(**id)
+                    .is_some_and(|m| m.frame.size.width > Points::ZERO)
+        })
+        .expect("the workspace landing text is visible");
+    let content = app.parents[&text];
+    let landing = app.parents[&content];
+    let frame = app.parents[&landing];
+    let outer = &app.styles[&frame];
+    assert_eq!(outer.border_radius, Points(shape::CARD));
+    assert!(outer.overflow_hidden);
+    assert_eq!(outer.borders.widths.right, Points(dimension::BORDER));
+    let bounds = app.frames[&frame];
+    assert!(bounds.origin.x > Points::ZERO && bounds.origin.y > Points::ZERO);
+    let measure = |app: &MenuHarness| app.core.measure(landing).unwrap().frame.size.width;
+    assert!(measure(&app) > Points::ZERO);
+    app.press("Toggle workspace selection");
+    assert_eq!(measure(&app), Points::ZERO);
+    assert_eq!(app.frames[&frame], bounds);
+    app.press("Toggle workspace selection");
+    assert!(measure(&app) > Points::ZERO);
+    assert_eq!(app.frames[&frame], bounds);
+}
+
 #[test]
 fn compact_workspace_keeps_the_existing_edge_to_edge_skin() {
     let app = MenuHarness::new(&Root::new::<WorkspaceFixture>(|| ()), 500.0, 800.0);

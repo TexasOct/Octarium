@@ -281,28 +281,39 @@ impl ViewState {
     /// once the worker reports it and the workspace lists it; the request is
     /// never replayed.
     pub(crate) fn create_session(&self) {
+        self.create_session_with(None);
+    }
+
+    pub(super) fn create_session_with(
+        &self,
+        first: Option<crate::runtime::session::FirstSession>,
+    ) -> bool {
         if self.routed {
-            return self.active().create_session();
+            return self.active().create_session_with(first);
         }
         self.activate();
         if self.creating_blocked().get_untracked() {
-            return;
+            return false;
         }
         let (Some(connection), Some(workspace)) = (
             &self.connection,
             self.model.with_untracked(|model| model.selected.clone()),
         ) else {
-            return;
+            return false;
         };
         let Some(submission) = self.session_sequence.get_untracked().checked_add(1) else {
-            return;
+            return false;
         };
-        match connection.create_session(workspace, submission) {
+        match connection.create_session(workspace, submission, first) {
             Ok(()) => {
                 self.session_sequence.set(submission);
                 self.session_awaiting.set(Some(submission));
+                true
             }
-            Err(error) => self.model.update(|model| model.error = Some(error)),
+            Err(error) => {
+                self.model.update(|model| model.error = Some(error));
+                false
+            }
         }
     }
     /// New-session presses are unavailable without an observed workspace,

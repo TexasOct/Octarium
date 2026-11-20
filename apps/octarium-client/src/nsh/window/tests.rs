@@ -27,6 +27,13 @@ thread_local! {
 fn SessionRoundTrip() -> impl IntoElement {
     let (socket, client) = CONFIG.with(|slot| slot.borrow_mut().take().unwrap());
     let state = ViewState::fixture(Connection::start_isolated(socket, client).unwrap());
+    // Keep the production topology owner installed even when hydration fails.
+    let preferences = octarium_ui_settings::preferences::Preferences::start(|| {
+        Err("test: layout preferences unavailable".into())
+    })
+    .unwrap();
+    state.install_local_topology(preferences.local_state());
+    cleanup(move || drop(preferences));
     STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     let retained = state.clone();
     view()
@@ -126,7 +133,7 @@ fn emit(
 }
 
 #[test]
-fn daemon_new_workspace_opens_first_session_before_send() {
+fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py to build the real daemon");
     let directory = tempfile::tempdir().unwrap();
@@ -146,14 +153,6 @@ fn daemon_new_workspace_opens_first_session_before_send() {
     )
     .unwrap();
     assert!(daemon.pid().is_some());
-    daemon
-        .control()
-        .register_project(&root, "Composer", None)
-        .unwrap();
-    daemon
-        .control()
-        .select_project_agent(&root, "fixture")
-        .unwrap();
     CONFIG.with(|slot| *slot.borrow_mut() = Some((socket, directory.path().join("client"))));
     let mut core = Core::new(ApproxTextEngine, Size::new(Points(900.0), Points(700.0)));
     core.set_components(nsh_base::registry());
@@ -169,59 +168,104 @@ fn daemon_new_workspace_opens_first_session_before_send() {
         .unwrap();
     let mut host = None;
     let deadline = Instant::now() + Duration::from_secs(30);
+    while !run(&mut core, driver, |s| s.model.get().connected) {
+        assert!(Instant::now() < deadline, "wait for the empty registry");
+        tick(&mut core, driver, &mut host);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let project_root = root.clone();
+    let drawer = run(&mut core, driver, move |s| {
+        let drawer = signal(true);
+        s.register_project(project_root, drawer);
+        drawer
+    });
+    while !run(&mut core, driver, |s| s.page.get() == Page::LocalDraft) {
+        assert!(
+            Instant::now() < deadline,
+            "adding a project should open the draft"
+        );
+        tick(&mut core, driver, &mut host);
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Bound the failure specifically at registration → first Session Tab.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let registry = daemon.control().registry_snapshot().unwrap();
+    assert_eq!(registry.projects.len(), 1);
+    assert!(registry.workspaces.is_empty());
+    let project = registry.projects[0].id.clone();
+    run(&mut core, driver, move |s| {
+        assert!(!drawer.get());
+        assert_eq!(s.draft_project.get().unwrap().2, project);
+        assert!(s.model.get().workspaces.is_empty());
+        assert!(!s.workspace_creation_blocked().get());
+    });
+    daemon
+        .control()
+        .select_project_agent(&root, "fixture")
+        .unwrap();
+
     let mut requested = false;
+    let first_title = "首条消息创建工作区";
     let mut workspace = None;
-    let mut edited = false;
-    let mut sent = false;
+    let receipt = crate::runtime::session::FirstPromptReceipt::default();
     loop {
         tick(&mut core, driver, &mut host);
         if !requested && run(&mut core, driver, |s| !s.workspace_creation_blocked().get()) {
-            assert!(run(&mut core, driver, |s| s.create_workspace(None)));
+            let receipt = receipt.clone();
+            assert!(run(&mut core, driver, move |s| {
+                let model = s.model.get();
+                let project = model.projects.first().unwrap().id.clone();
+                assert_eq!(s.page.get(), Page::LocalDraft);
+                assert!(model.workspaces.is_empty());
+                s.create_workspace(
+                    project,
+                    crate::runtime::session::FirstSession {
+                        initial: octarium_api::commands::SessionInitialState {
+                            agent: Some("fixture".into()),
+                            name: Some(first_title.into()),
+                            ..Default::default()
+                        },
+                        text: format!("{first_title} fixture-slow"),
+                        images: Vec::new(),
+                        receipt,
+                    },
+                )
+            }));
             requested = true;
         }
         if workspace.is_none() {
-            workspace = run(&mut core, driver, |s| {
+            workspace = run(&mut core, driver, move |s| {
                 let model = s.model.get();
                 let selected = model.selected.as_ref()?;
                 let session = s.current()?;
                 assert_eq!(&session.key.workspace, selected);
                 assert_eq!(s.page.get(), Page::Workspace);
                 assert_eq!(model.sessions.len(), 1);
+                let pane = Pane::new(&s.active());
+                assert_eq!(
+                    pane.items().get(),
+                    vec![PaneItem::Session(session.key.clone())]
+                );
+                assert_eq!(session.title, first_title);
+                assert_eq!(
+                    model
+                        .workspaces
+                        .iter()
+                        .find(|row| &row.key == selected)?
+                        .title,
+                    first_title
+                );
                 Some(selected.clone())
             });
+            if workspace.is_some() {
+                assert!(
+                    receipt.lock().unwrap().is_none(),
+                    "tab must not wait for delivery"
+                );
+            }
         }
-        if workspace.is_some()
-            && !edited
-            && run(&mut core, driver, |s| {
-                s.selected_host()
-                    .and_then(|h| h.composer.permission_source())
-                    .is_some_and(|p| p.request.editable)
-            })
-        {
-            let (id, proposal) = host.as_ref().unwrap();
-            assert!(proposal.request.editable);
-            emit(
-                &mut core,
-                *id,
-                proposal,
-                EditorKind::Changed,
-                "真实 daemon 会话消息",
-            );
-            edited = true;
-        }
-        if edited
-            && !sent
-            && run(&mut core, driver, |s| {
-                s.selected_host()
-                    .is_some_and(|h| !h.composer.send_disabled())
-            })
-        {
-            run(&mut core, driver, |s| {
-                s.selected_host().unwrap().composer.send()
-            });
-            sent = true;
-        }
-        if sent
+        if *receipt.lock().unwrap() == Some(true)
+            && workspace.is_some()
             && run(&mut core, driver, |s| {
                 s.current()
                     .is_some_and(|row| format!("{:?}", row.transcript).contains("fixture response"))
@@ -231,11 +275,15 @@ fn daemon_new_workspace_opens_first_session_before_send() {
         }
         assert!(
             Instant::now() < deadline,
-            "workspace round trip stalled: requested={requested} workspace={workspace:?} edited={edited} sent={sent}; {}",
+            "workspace round trip stalled: requested={requested} workspace={workspace:?} receipt={:?}; {}",
+            *receipt.lock().unwrap(),
             run(&mut core, driver, |s| {
                 let model = s.model.get();
                 format!(
-                    "error={:?}; row={:?}; proposal={:?}; source={:?}",
+                    "status={:?}; registered={}; sessions={}; error={:?}; row={:?}; proposal={:?}; source={:?}",
+                    model.status,
+                    model.workspaces.len(),
+                    model.sessions.len(),
                     model.error,
                     s.current().map(|r| (
                         r.composer.status.clone(),

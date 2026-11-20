@@ -227,6 +227,24 @@ impl WorkspaceService {
         &self.root
     }
 
+    pub(super) fn same_watch_root(&self, other: &Self) -> bool {
+        if self.root != other.root {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            self.root_handle
+                .metadata()
+                .ok()
+                .zip(other.root_handle.metadata().ok())
+                .is_some_and(|(left, right)| same_file(&left, &right))
+        }
+        #[cfg(not(unix))]
+        {
+            same_file(&self.root_metadata, &other.root_metadata)
+        }
+    }
+
     pub fn workspace_id(&self) -> Result<WorkspaceId, IdentityError> {
         Ok(self.workspace_id.clone())
     }

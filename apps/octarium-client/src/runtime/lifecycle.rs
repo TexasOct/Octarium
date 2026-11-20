@@ -48,7 +48,7 @@ impl Connection {
         let git = GitReader::start()?;
         // Capture storage policy once; reconnecting never recaptures it. The
         // injected factory opens each scoped store lazily on the worker.
-        let draft_root = crate::runtime::provisioning::session_drafts_root(&client_directory);
+        let draft_root = client_directory.join("session-drafts-v1");
         let draft_factory = DraftFactory::new(move |key| {
             octarium_store::persistence::SessionDraftStore::new(
                 draft_root.clone(),
@@ -91,10 +91,12 @@ impl Connection {
                     project_roots,
                     creation_intents,
                     creation: None,
+                    first_prompts: Vec::new(),
                     renames: HashMap::new(),
                     session_rename: None,
                     closing_sessions: Vec::new(),
                     close_workspaces: HashMap::new(),
+                    workspace_lanes: HashMap::new(),
                     session: SessionHandle::default(),
                     draft_factory: Some(draft_factory),
                     snapshots: HashMap::new(),
@@ -123,6 +125,7 @@ impl Connection {
             sessions: Rc::new(sessions),
             locale,
             panes,
+            #[cfg(test)]
             registry_refreshes: Default::default(),
             file_creates,
             projects,
@@ -144,26 +147,6 @@ impl Connection {
 
     pub(crate) fn take(&self) -> Option<Snapshot> {
         self.latest.try_lock().ok()?.take()
-    }
-
-    pub(crate) fn draft_authority(
-        &self,
-        request: u64,
-        expected: &ServiceId,
-    ) -> Option<crate::runtime::provisioning::ProvisioningAuthority> {
-        let latest = self.latest.try_lock().ok()?;
-        let (published, service, control) = latest.draft_control.as_ref()?;
-        if *published != request
-            || service != expected
-            || self.request.load(Ordering::Acquire) != request
-            || self.stop.load(Ordering::Acquire)
-        {
-            return None;
-        }
-        Some(crate::runtime::provisioning::ProvisioningAuthority {
-            control: control.clone(),
-            service: service.clone(),
-        })
     }
 
     pub(crate) fn files_wake(&self) -> Arc<super::files::wake::FilesWake> {
@@ -194,19 +177,8 @@ impl Worker {
             let dirty = std::mem::take(&mut self.model.sessions_dirty);
             let reset = std::mem::take(&mut self.model.sessions_reset);
             let model = self.model.clone();
-            let draft_control = match (self.model.registry_service.as_ref(), self.backend.control())
-            {
-                (Some(service), Ok(control))
-                    if self.model.connected
-                        && self.model.registry_request == Some(self.model.request) =>
-                {
-                    Some((self.model.request, service.clone(), control.clone()))
-                }
-                _ => None,
-            };
             let wake = {
                 let mut latest = self.latest.lock_or_recover();
-                latest.draft_control = draft_control;
                 latest.publish(model, dirty, reset);
                 latest.files_pending |= files_changed;
                 latest.files_pending.then(|| latest.files_wake.clone())
@@ -349,6 +321,7 @@ impl Worker {
                 changed |= self.commands();
             }
             changed |= self.poll_creation();
+            changed |= self.poll_first_prompts();
             self.poll_closes();
             changed |= self.poll_workspace_rename();
             let files_changed = self.project_files() || self.model.files.error != files_error;

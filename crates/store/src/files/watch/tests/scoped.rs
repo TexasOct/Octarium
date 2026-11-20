@@ -99,8 +99,13 @@ fn ordinary_file_replacement_does_not_invalidate_unrelated_expanded_branches() {
 #[test]
 fn publication_wake_is_coalesced_and_registration_cannot_lose_ready_mail() {
     let shared: Shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
+    let dir = tempfile::tempdir().unwrap();
     let mut watch = StructureWatch {
         shared: shared.clone(),
+        root: Arc::new(RootWatch {
+            service: WorkspaceService::new(dir.path()).unwrap(),
+            shared: Arc::default(),
+        }),
     };
     let calls = Arc::new(AtomicUsize::new(0));
     publish(&shared, BTreeSet::new(), true, None);

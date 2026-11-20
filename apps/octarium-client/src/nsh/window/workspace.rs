@@ -3,6 +3,17 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
 
+use crate::runtime::session::FirstSession;
+
+pub(super) struct ProjectRegistration {
+    request: u64,
+    service: ServiceId,
+    page: Page,
+    receipt: crate::runtime::ProjectRegistration,
+    added: Option<ProjectId>,
+    drawer: Signal<bool>,
+}
+
 #[derive(Clone)]
 pub(super) enum Creation {
     Registering {
@@ -10,31 +21,16 @@ pub(super) enum Creation {
         service: ServiceId,
         project: ProjectId,
         receipt: crate::runtime::CreateWorkspaceResult,
+        first: FirstSession,
     },
     Opening {
         request: u64,
         key: WorkspaceKey,
-        dock: DockSelectionStamp,
+        first: FirstSession,
     },
 }
 
 use super::*;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::nsh) struct DockSelectionStamp {
-    focus: u64,
-    leaf: LeafId,
-    selection: u64,
-    session_surface: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct LayoutReady {
-    pub(super) request: u64,
-    pub(super) before: DockSelectionStamp,
-    pub(super) after: DockSelectionStamp,
-    pub(super) focus_pending: bool,
-}
 
 impl ViewState {
     /// App owns the selected workspace; the model supplies its current label.
@@ -86,14 +82,13 @@ impl ViewState {
     /// worker, which validates and registers it with the daemon. Cancelling
     /// the panel does nothing. `title` and `button` are the panel's localized
     /// copy.
-    pub(crate) fn add_project(&self, title: String, button: String) {
-        if self.navigation_blocked() {
+    pub(crate) fn add_project(&self, title: String, button: String, drawer: Signal<bool>) {
+        if self.navigation_blocked() || self.project_registration.borrow().is_some() {
             return;
         }
-        let Some(connection) = self.connection.clone() else {
-            return;
-        };
-        let model = self.model;
+        let state = self.clone();
+        let request = self.workspace_selection.get_untracked().request();
+        let page = self.page.get_untracked();
         spawn(async move {
             let picked = nsh_core::element::pick_paths(
                 nsh_core::file_dialog::OpenDialog::folders()
@@ -101,19 +96,93 @@ impl ViewState {
                     .button_label(button),
             )
             .await;
-            let result = match picked {
-                Ok(Some(paths)) => match paths.into_iter().next() {
-                    Some(root) => connection.add_project(root),
-                    None => Ok(()),
-                },
-                // Cancelled.
-                Ok(None) => Ok(()),
-                Err(error) => Err(format!("The folder panel failed: {error}")),
-            };
-            if let Err(error) = result {
-                model.update(|model| model.error = Some(error));
+            match picked {
+                Ok(Some(paths)) => {
+                    if let Some(root) = paths.into_iter().next()
+                        && state.workspace_selection.get_untracked().request() == request
+                        && state.page.get_untracked() == page
+                    {
+                        state.register_project(root, drawer);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => state.model.update(|model| {
+                    model.error = Some(format!("The folder panel failed: {error}"));
+                }),
             }
         });
+    }
+
+    pub(super) fn register_project(&self, root: std::path::PathBuf, drawer: Signal<bool>) {
+        let Some(connection) = &self.connection else {
+            return;
+        };
+        let request = self.workspace_selection.get_untracked().request();
+        let Some(service) = self.model.with_untracked(|model| {
+            let service = model.registry_service.as_ref()?;
+            model
+                .matches_registry(request, service)
+                .then(|| service.clone())
+        }) else {
+            return;
+        };
+        if self.navigation_blocked() || self.project_registration.borrow().is_some() {
+            return;
+        }
+        match connection.add_project(root, request, service.clone()) {
+            Ok(receipt) => {
+                self.project_registration.replace(Some(ProjectRegistration {
+                    request,
+                    service,
+                    page: self.page.get_untracked(),
+                    receipt,
+                    added: None,
+                    drawer,
+                }));
+            }
+            Err(error) => self.model.update(|model| model.error = Some(error)),
+        }
+    }
+
+    pub(super) fn poll_project_registration(&self) {
+        use std::sync::mpsc::TryRecvError;
+
+        let Some(mut pending) = self.project_registration.take() else {
+            return;
+        };
+        if self.workspace_selection.get_untracked().request() != pending.request
+            || self.page.get_untracked() != pending.page
+            || !self
+                .model
+                .with_untracked(|model| model.matches_registry(pending.request, &pending.service))
+        {
+            return;
+        }
+        if pending.added.is_none() {
+            match pending.receipt.try_recv() {
+                Ok(Ok(project)) => pending.added = Some(project),
+                Ok(Err(error)) => {
+                    self.model.update(|model| model.error = Some(error));
+                    return;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => return,
+            }
+        }
+        if let Some(project) = &pending.added
+            && self
+                .model
+                .with_untracked(|model| model.projects.iter().any(|row| &row.id == project))
+            && self.open_draft(Some((
+                pending.request,
+                pending.service.clone(),
+                project.clone(),
+            )))
+        {
+            pending.drawer.set(false);
+        } else {
+            self.project_registration.replace(Some(pending));
+        }
     }
     pub(crate) fn workspace_creation_blocked(&self) -> Memo<bool> {
         let state = self.clone();
@@ -130,42 +199,38 @@ impl ViewState {
         })
     }
 
-    /// The global entry uses the active workspace's project when available.
-    pub(crate) fn create_workspace(&self, project: Option<ProjectId>) -> bool {
-        if self.workspace_creation_blocked().get_untracked() {
+    /// Submit the captured composer configuration, never just a sidebar press.
+    pub(in crate::nsh) fn create_workspace(&self, project: ProjectId, first: FirstSession) -> bool {
+        if self.page.get_untracked() != Page::LocalDraft
+            || self.workspace_creation_blocked().get_untracked()
+        {
             return false;
         }
         let Some(connection) = &self.connection else {
             return false;
         };
-        let Some((request, service, project)) = self.model.with_untracked(|model| {
-            let project = project
-                .or_else(|| {
-                    model
-                        .workspaces
-                        .iter()
-                        .find(|row| Some(&row.key) == model.selected.as_ref())
-                        .map(|row| row.project_id.clone())
-                })
-                .or_else(|| model.projects.first().map(|row| row.id.clone()))?;
-            model.projects.iter().any(|row| row.id == project).then(|| {
-                (
-                    model.request,
-                    model.registry_service.clone().unwrap(),
-                    project,
-                )
-            })
+        let Some((request, service)) = self.model.with_untracked(|model| {
+            let service = model.registry_service.clone()?;
+            model
+                .projects
+                .iter()
+                .any(|row| row.id == project)
+                .then_some((model.request, service))
         }) else {
             return false;
         };
 
-        match connection.create_workspace(request, service.clone(), project.clone()) {
+        let Some(title) = first.initial.name.clone() else {
+            return false;
+        };
+        match connection.create_workspace(request, service.clone(), project.clone(), title) {
             Ok(receipt) => {
                 self.workspace_creation.set(Some(Creation::Registering {
                     request,
                     service,
                     project,
                     receipt,
+                    first,
                 }));
                 true
             }
@@ -183,6 +248,7 @@ impl ViewState {
                 service,
                 project,
                 receipt,
+                first,
             }) => {
                 if !self
                     .model
@@ -191,6 +257,7 @@ impl ViewState {
                     // A newer workspace selection/reconnect wins. A registered row
                     // remains in the daemon even if we no longer open it here.
                     self.workspace_creation.set(None);
+                    *first.receipt.lock_or_recover() = Some(false);
                     return;
                 }
                 let Some(result) = receipt.lock_or_recover().take() else {
@@ -198,8 +265,11 @@ impl ViewState {
                 };
                 self.workspace_creation.set(None);
                 let result = result.and_then(|key| {
-                    if self.navigation_blocked() {
-                        return Ok(());
+                    if self.page.get_untracked() != Page::LocalDraft || self.navigation_blocked() {
+                        return Err(
+                            "The workspace was created, but the composer is no longer active"
+                                .into(),
+                        );
                     }
                     let connection = self.connection.as_ref().ok_or("Connection unavailable")?;
                     if let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref() {
@@ -213,15 +283,20 @@ impl ViewState {
                     self.workspace_creation.set(Some(Creation::Opening {
                         request,
                         key,
-                        dock: self.active_selection_revision(),
+                        first: first.clone(),
                     }));
                     Ok(())
                 });
                 if let Err(error) = result {
+                    *first.receipt.lock_or_recover() = Some(false);
                     self.model.update(|model| model.error = Some(error));
                 }
             }
-            Some(Creation::Opening { request, key, dock }) => {
+            Some(Creation::Opening {
+                request,
+                key,
+                first,
+            }) => {
                 let (current, observing, opening) = self.model.with_untracked(|model| {
                     (
                         model.request == request && model.selected.as_ref() == Some(&key),
@@ -231,12 +306,13 @@ impl ViewState {
                 });
                 if !current || (!opening && !observing) {
                     self.workspace_creation.set(None);
-                } else if observing
-                    && let Some(unchanged) = self.provisioned_dock_ready(request, dock)
-                {
+                    *first.receipt.lock_or_recover() = Some(false);
+                } else if observing {
+                    // The observed workspace owns the first send. Local layout
+                    // hydration and native focus may never complete.
                     self.workspace_creation.set(None);
-                    if unchanged && !self.navigation_blocked() {
-                        self.create_session();
+                    if !self.create_session_with(Some(first.clone())) {
+                        *first.receipt.lock_or_recover() = Some(false);
                     }
                 }
             }
@@ -244,8 +320,7 @@ impl ViewState {
         }
     }
 
-    /// Open the standalone draft for retained shell fixtures.
-    #[cfg(test)]
+    /// Open the configurable composer without registering a workspace.
     pub(crate) fn open_draft(
         &self,
         project: Option<(
@@ -286,42 +361,6 @@ impl ViewState {
         }
     }
 
-    pub(in crate::nsh) fn open_provisioned_workspace(
-        &self,
-        key: octarium_api::WorkspaceKey,
-        project: &octarium_domain::workspace::ProjectId,
-        request: u64,
-        service: &ServiceId,
-    ) -> Option<u64> {
-        if self.page.get_untracked() != Page::LocalDraft
-            || self.navigation_blocked()
-            || !self.model.with_untracked(|model| {
-                model.matches_registry(request, service)
-                    && model
-                        .workspaces
-                        .iter()
-                        .any(|row| row.key == key && &row.project_id == project)
-            })
-        {
-            return None;
-        }
-        if let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref() {
-            checkpoint();
-        }
-        let mut selection = self.workspace_selection.get_untracked();
-        if selection.request() != request {
-            return None;
-        }
-        let admitted = self
-            .connection
-            .as_ref()?
-            .select_provisioned(key.clone(), request, service.clone(), project.clone())
-            .ok()?;
-        selection.record_admitted(admitted, key);
-        self.present_workspace_selection(selection);
-        Some(admitted)
-    }
-
     fn present_workspace_selection(&self, selection: WorkspaceSelection) {
         let request = selection.request();
         let selected = selection.selected().cloned();
@@ -342,40 +381,6 @@ impl ViewState {
                 model.status = Status::OpeningWorkspace;
             });
         });
-    }
-
-    pub(in crate::nsh) fn active_selection_revision(&self) -> DockSelectionStamp {
-        let owner = self.active();
-        DockSelectionStamp {
-            focus: self.topology.with_untracked(|tree| tree.focus_revision()),
-            leaf: owner.leaf_id(),
-            selection: owner.selection_revision.get_untracked(),
-            session_surface: owner.session_surface.get_untracked(),
-        }
-    }
-
-    /// Wait for topology restoration before selecting content. Only the exact
-    /// restore transition may change the captured dock selection.
-    pub(in crate::nsh) fn provisioned_dock_ready(
-        &self,
-        request: u64,
-        captured: DockSelectionStamp,
-    ) -> Option<bool> {
-        let current = self.active_selection_revision();
-        if self.layout_checkpoint.borrow().is_none() {
-            return Some(current == captured);
-        }
-        match self.layout_ready.get_untracked() {
-            Some(ready) if ready.request == request => {
-                if ready.before != captured || ready.after != current {
-                    Some(false)
-                } else {
-                    (!ready.focus_pending).then_some(true)
-                }
-            }
-            _ if current != captured => Some(false),
-            _ => None,
-        }
     }
 }
 

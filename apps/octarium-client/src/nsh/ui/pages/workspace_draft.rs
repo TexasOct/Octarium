@@ -24,15 +24,15 @@ use octarium_ui_sessions::composer::{
 };
 use octarium_ui_theme::style::{self, ModernStyled, space, typography};
 
-use crate::nsh::window::{
-    ViewState,
-    model::ProjectRow,
-    provisioning::{DraftSettingsReceipt, DraftSettingsResult},
+use crate::{
+    nsh::window::{ViewState, model::ProjectRow},
+    runtime::{DraftSettingsReceipt, DraftSettingsResult},
 };
 
 type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
 mod choices;
+mod discovery;
 mod document;
 mod first_send;
 mod page;

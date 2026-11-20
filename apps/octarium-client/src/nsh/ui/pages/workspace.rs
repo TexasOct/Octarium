@@ -14,12 +14,12 @@ use crate::nsh::{
 pub(in crate::nsh) fn workspace_landing(
     state: ViewState,
     layout: Layout,
-    settings_open: Signal<bool>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> View {
     use octarium_i18n::message::MessageId;
     let model = state.model;
     let add = state.clone();
+    let drawer = layout.navigation_overlay_open;
     let select = state.clone();
     let tr = move |id| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
     view()
@@ -30,16 +30,6 @@ pub(in crate::nsh) fn workspace_landing(
         .items_center()
         .justify_center()
         .p(px(space::XL))
-        .style_when(
-            move || {
-                settings_open.get()
-                    || model.with(|m| m.selected.is_some())
-                    || state
-                        .page
-                        .with(|page| *page != crate::nsh::window::Page::Workspace)
-            },
-            |s| s.hidden(),
-        )
         .child(
             view()
                 .flex_col()
@@ -68,6 +58,7 @@ pub(in crate::nsh) fn workspace_landing(
                             add.add_project(
                                 tr(MessageId::NavigatorAddProjectFolder),
                                 tr(MessageId::NavigatorAddProject),
+                                drawer,
                             )
                         })
                         .child(text(move || tr(MessageId::NavigatorAddProject))),
@@ -75,25 +66,21 @@ pub(in crate::nsh) fn workspace_landing(
         )
 }
 
-/// Equality-filter the shell visibility facts before they reach native ancestor
-/// styles. A draft edit publishes the model, not a new workspace appearance.
+/// Keep one inset frame for both the workspace landing and the selected workspace.
 pub(in crate::nsh) fn workspace_area(
     state: &ViewState,
     layout: &Layout,
     settings_open: Signal<bool>,
 ) -> View {
-    let model = state.model;
     let page = state.page;
-    let no_workspace = computed(move || {
-        model.with(|m| m.selected.is_none())
-            || page.with(|page| *page != crate::nsh::window::Page::Workspace)
-    });
     let gap = layout.gap;
-    octarium_ui_surface::window::retained_page(move || settings_open.get() || no_workspace.get())
-        .relative()
-        .flex_row()
-        .px(move || px(gap.get()))
-        .py(move || px(gap.get()))
+    octarium_ui_surface::window::retained_page(move || {
+        settings_open.get() || page.with(|page| *page != crate::nsh::window::Page::Workspace)
+    })
+    .relative()
+    .flex_row()
+    .px(move || px(gap.get()))
+    .py(move || px(gap.get()))
 }
 
 /// One permanent relative parent; splitting never reparents a native editor.

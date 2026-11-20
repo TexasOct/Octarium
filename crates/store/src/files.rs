@@ -25,4 +25,4 @@ pub use tree::{
     FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, TreeLoadRequest,
     TreeModelError,
 };
-pub use watch::{StructureChanges, StructureWatch};
+pub use watch::{StructureChanges, StructureWatch, StructureWatchPool};

@@ -51,10 +51,17 @@ fn first_send_checks_image_input_for_the_exact_confirmed_provider_and_model() {
         epoch: 9,
     };
     let mut target = saved_target(std::path::Path::new("/saved/root"), &backend);
-    target.agent = WorkspaceDraftAgent::Session { agent: "pi".into() };
+    target.agent = WorkspaceDraftAgent::Session {
+        agent: "codex".into(),
+    };
     target.settings.thinking = None;
     let scope = (42, service.clone());
-    let confirmed = (42, service, target.project.clone(), Some("pi".to_owned()));
+    let confirmed = (
+        42,
+        service,
+        target.project.clone(),
+        Some("codex".to_owned()),
+    );
     let model = |provider, supports_image_input| ModelOption {
         identity: ModelChoice::new(provider, "saved-model"),
         name: "Same model ID".into(),
@@ -64,8 +71,8 @@ fn first_send_checks_image_input_for_the_exact_confirmed_provider_and_model() {
         supports_image_input,
     };
     let discovery = Discovery::Ready(Rc::new(ProjectAgentSettings::new(
-        vec![AgentOption::new("pi", "Pi", true, None)],
-        "pi",
+        vec![AgentOption::new("codex", "Codex", true, None)],
+        "codex",
         SettingsSnapshot {
             models: vec![
                 model("saved-provider", false),
@@ -75,15 +82,135 @@ fn first_send_checks_image_input_for_the_exact_confirmed_provider_and_model() {
         },
     )));
     let check = |target: &WorkspaceDraftTarget, images| {
-        first_send::confirmed_pi_target(target, &scope, Some(&confirmed), &discovery, images)
+        first_send::confirmed_target(target, &scope, Some(&confirmed), &discovery, images).is_some()
     };
     assert!(check(&target, false));
     assert!(!check(&target, true));
     target.settings.model.as_mut().unwrap().provider = "image-provider".into();
     assert!(check(&target, true));
-    assert!(!first_send::confirmed_pi_target(
-        &target, &scope, None, &discovery, true
-    ));
+    assert!(first_send::confirmed_target(&target, &scope, None, &discovery, true).is_none());
+}
+
+#[test]
+fn first_session_title_is_usable_as_a_workspace_name() {
+    assert_eq!(
+        first_send::initial_title("  修复终端圆角\n\t并验证  "),
+        "修复终端圆角 并验证"
+    );
+    assert_eq!(first_send::initial_title("  "), "Untitled session");
+    let title = first_send::initial_title(&"界".repeat(100));
+    assert!(!title.is_empty());
+    assert!(title.len() <= 232);
+}
+
+#[test]
+fn settled_settings_keep_pickers_ready_on_unrelated_model_publications() {
+    use std::sync::{Arc, Mutex};
+
+    use nsh_core::element::reactive::{Runtime, create_root};
+    use octarium_api::snapshots::AgentOption;
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, verify) = create_root(|| {
+        let backend = BackendId::parse("draft-settings").unwrap();
+        let service = ServiceId {
+            backend: backend.clone(),
+            epoch: 1,
+        };
+        let project = ProjectId::from_persisted_path(std::path::Path::new("/saved/root")).unwrap();
+        let selected = signal(Some((backend.clone(), project.clone())));
+        let target = signal_with(None, SignalEquals::Never);
+        let mut current = crate::nsh::window::model::Model::connecting(42);
+        current.connected = true;
+        current.registry_request = Some(42);
+        current.registry_service = Some(service.clone());
+        current.projects.push(ProjectRow {
+            version: None,
+            id: project,
+            title: "Saved".into(),
+        });
+        let model = signal_with(current, SignalEquals::Never);
+        let discovery = signal_with(Discovery::Idle, SignalEquals::Never);
+        let confirmed = signal(None::<SettingsRequest>);
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let log = requests.clone();
+        let poll = batch(|| {
+            super::discovery::install(
+                model,
+                selected,
+                target,
+                discovery,
+                confirmed,
+                SaveFeedback {
+                    revision: signal(0),
+                    error: signal(None),
+                },
+                move |key| {
+                    let slot = Arc::new(Mutex::new(None));
+                    log.borrow_mut().push((key, slot.clone()));
+                    Ok(slot)
+                },
+            )
+        });
+        move || {
+            let reply = |index: usize| {
+                let ((request, service, project, agent), slot) = requests.borrow()[index].clone();
+                let selected = agent.clone().unwrap_or_else(|| "default-agent".into());
+                *slot.lock().unwrap() = Some(DraftSettingsReceipt {
+                    backend: service.backend.clone(),
+                    service,
+                    request,
+                    project: project.as_path().to_path_buf(),
+                    agent,
+                    result: Ok(ProjectAgentSettings::new(
+                        vec![AgentOption::new(&selected, &selected, true, None)],
+                        selected,
+                        SettingsSnapshot::default(),
+                    )),
+                });
+            };
+            assert_eq!(requests.borrow().len(), 1);
+            assert_eq!(requests.borrow()[0].0.3, None);
+            reply(0);
+            poll();
+            assert!(discovery.with(|state| matches!(state, Discovery::Ready(_))));
+            assert_eq!(confirmed.get().unwrap().3.as_deref(), Some("default-agent"));
+            assert_eq!(
+                requests.borrow().len(),
+                1,
+                "the default agent is already confirmed"
+            );
+            for i in 0..3 {
+                model.update(|model| model.error = Some(format!("unrelated {i}")));
+                target.update(|target| {
+                    target.as_mut().unwrap().settings.thinking = Some(format!("level {i}"))
+                });
+                assert!(discovery.with(|state| matches!(state, Discovery::Ready(_))));
+            }
+            assert_eq!(requests.borrow().len(), 1);
+
+            target.update(|target| {
+                target.as_mut().unwrap().agent = WorkspaceDraftAgent::Session {
+                    agent: "new-agent".into(),
+                }
+            });
+            assert!(discovery.with(|state| matches!(state, Discovery::Loading)));
+            assert_eq!(requests.borrow().len(), 2);
+            // A reconnect retires in-flight discovery, even with the same project and agent.
+            model.update(|model| model.registry_service.as_mut().unwrap().epoch += 1);
+            assert_eq!(requests.borrow().len(), 3);
+            reply(1);
+            poll();
+            assert!(discovery.with(|state| matches!(state, Discovery::Loading)));
+            reply(2);
+            poll();
+            assert!(discovery.with(|state| matches!(state, Discovery::Ready(_))));
+            assert_eq!(confirmed.get().unwrap().1.epoch, 2);
+        }
+    });
+    verify();
+    owner.dispose();
 }
 
 #[test]

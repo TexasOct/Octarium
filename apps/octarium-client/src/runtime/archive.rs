@@ -182,16 +182,15 @@ impl Worker {
         };
         let lane = archived
             .then(|| {
-                self.observation
-                    .as_ref()
-                    .map(|observation| &observation.workspace)
-                    .filter(|workspace| workspace.key() == key)
-                    .or_else(|| {
-                        self.close_workspaces
-                            .iter()
-                            .filter(|(_, owner)| &owner.workspace == key && owner.owner.is_some())
-                            .max_by_key(|(request, _)| *request)
-                            .and_then(|(_, owner)| owner.owner.as_ref())
+                self.workspace_lanes
+                    .get(key)
+                    .and_then(std::sync::Weak::upgrade)
+                    .filter(|lane| {
+                        lane.invalidation().is_none()
+                            && lane
+                                .daemon_service_id()
+                                .as_ref()
+                                .is_ok_and(|id| id == service)
                     })
             })
             .flatten();
@@ -211,6 +210,7 @@ impl Worker {
             guard.commit();
         }
         if archived {
+            self.workspace_lanes.remove(key);
             self.retire_close_workspace(key);
         }
         if archived && self.model.selected.as_ref() == Some(key) {

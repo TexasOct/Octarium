@@ -185,6 +185,32 @@ impl ClientControl {
         Ok(authority.to_api()?)
     }
 
+    /// Validate retained preferences against all registered definitions, not the
+    /// active-only navigation snapshot. Archiving does not remove definitions.
+    pub(crate) fn preference_registry(
+        &self,
+        backend: &octarium_api::BackendId,
+    ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
+        let authority = self.registry_authority()?;
+        if &authority.backend_id != backend
+            || authority.projects.iter().any(|(id, row)| id != &row.id)
+            || authority.workspaces.iter().any(|(id, row)| id != &row.id)
+        {
+            return Err(RemoteError::Closed(
+                "invalid preference registry identity".into(),
+            ));
+        }
+        Ok(octarium_api::snapshots::RegistrySnapshot {
+            version: Some(octarium_api::snapshots::RegistryVersion {
+                generation: authority.generation,
+                revision: authority.revision,
+            }),
+            projects: authority.projects.into_values().collect(),
+            workspaces: authority.workspaces.into_values().collect(),
+            workspace_naming: Default::default(),
+        })
+    }
+
     /// Mutate registry definitions before any workspace has been selected.
     /// The daemon rejects runtime and unfenced removal commands here.
     pub fn registry_command(

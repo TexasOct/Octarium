@@ -80,169 +80,31 @@ pub(crate) fn page(
         });
     }
 
-    // Project/agent discovery is queued through the same worker that owns the
-    // registry observation; no second control channel or engine RPC is made.
-    let discovery_slot: Rc<RefCell<Option<DraftSettingsResult>>> = Rc::default();
-    let requested: Rc<RefCell<Option<SettingsRequest>>> = Rc::default();
+    // Use the same worker that owns the registry observation.
     let connection = state.connection.clone();
     let has_connection = connection.is_some();
-    let model_discovery = model;
-    let discovery_signal = discovery;
-    let selected_for_discovery = selected_project;
-    let effect_slot = discovery_slot.clone();
-    let effect_requested = requested.clone();
-    effect(move || {
-        // A chooser may be used while local custody is still loading/Busy.
-        // Do not let an early settings receipt save an empty editor over the
-        // unread body; hydration will re-run discovery for the retained choice.
-        let Some((backend, project)) = selected_for_discovery.get() else {
-            return;
-        };
-        let fence = model_discovery.with(|model| {
-            if !(model.connected
-                && model.registry_request == Some(model.request)
-                && model
-                    .registry_service
-                    .as_ref()
-                    .is_some_and(|service| service.backend == backend)
-                && model.projects.iter().any(|row| row.id == project))
-            {
-                return None;
-            }
-            model
-                .registry_service
-                .clone()
-                .map(|service| (model.request, service))
-        });
-        let Some((request, service)) = fence else {
-            discovery_signal.set(Discovery::Unavailable(
-                "The selected project is not from the current registry observation".to_string(),
-            ));
-            return;
-        };
-        // Tracked: changing the agent re-runs discovery for the same project.
-        let agent = target.get().and_then(|target| match target {
-            WorkspaceDraftTarget {
-                agent: octarium_api::workspace::drafts::WorkspaceDraftAgent::Session { agent },
-                ..
-            } => Some(agent),
-            _ => None,
-        });
-        let key = (request, service.clone(), project.clone(), agent.clone());
-        if effect_requested.borrow().as_ref() == Some(&key) {
-            return;
-        }
-        let Some(connection) = connection.as_ref() else {
-            discovery_signal.set(Discovery::Unavailable(
-                "The connection worker is unavailable".to_string(),
-            ));
-            return;
-        };
-        *effect_requested.borrow_mut() = Some(key);
-        match connection.discover_draft_settings(
-            backend,
-            service,
-            request,
-            project.as_path().to_path_buf(),
-            agent,
-        ) {
-            Ok(slot) => {
-                *effect_slot.borrow_mut() = Some(slot);
-                discovery_signal.set(Discovery::Loading);
-            }
-            Err(error) => discovery_signal.set(Discovery::Unavailable(error)),
-        }
-    });
-    if has_connection {
-        let slot = discovery_slot.clone();
-        let discovery_signal = discovery;
-        set_interval(Duration::from_millis(16), move || {
-            let receipt = {
-                let borrowed = slot.borrow();
-                let Some(result) = borrowed.as_ref() else {
-                    return;
-                };
-                let Ok(guard) = result.lock() else {
-                    return;
-                };
-                let Some(receipt) = (*guard).clone() else {
-                    return;
-                };
-                receipt
-            };
-            *slot.borrow_mut() = None;
-            let connection_current = model
-                .with_untracked(|model| model.matches_registry(receipt.request, &receipt.service));
-            if !connection_current {
-                *requested.borrow_mut() = None;
-                discovery_signal.set(Discovery::Unavailable(
-                    "The selected project belongs to a stale connection".to_string(),
-                ));
-                return;
-            }
-            let Some((backend, project)) = selected_project.get_untracked() else {
-                return;
-            };
-            let agent = target.get_untracked().and_then(|target| match target {
-                WorkspaceDraftTarget {
-                    agent: octarium_api::workspace::drafts::WorkspaceDraftAgent::Session { agent },
-                    ..
-                } => Some(agent),
-                _ => None,
-            });
-            if receipt.backend != backend
-                || receipt.project != project.as_path()
-                || receipt.agent != agent
-            {
-                return;
-            }
-            let ready_now = model.with_untracked(|model| {
-                receipt_matches(
-                    &receipt,
-                    model.connected,
-                    model.request,
-                    model.registry_request,
-                    model.registry_service.as_ref(),
-                    &model.projects,
+    let poll_settings = super::discovery::install(
+        model,
+        selected_project,
+        target,
+        discovery,
+        confirmed_settings,
+        save_error,
+        move |(request, service, project, agent)| {
+            connection
+                .as_ref()
+                .ok_or_else(|| "The connection worker is unavailable".to_owned())?
+                .discover_draft_settings(
+                    service.backend.clone(),
+                    service,
+                    request,
+                    project.as_path().to_path_buf(),
+                    agent,
                 )
-            });
-            if !ready_now {
-                *requested.borrow_mut() = None;
-                discovery_signal.set(Discovery::Unavailable(
-                    "The selected project belongs to a stale connection".to_string(),
-                ));
-                return;
-            }
-            // Consume the request fence only after the receipt is accepted;
-            // a later reconnect can then re-request the same agent key.
-            *requested.borrow_mut() = None;
-            let settings = match receipt.result {
-                Ok(settings) => settings,
-                Err(error) => {
-                    discovery_signal.set(Discovery::Unavailable(error));
-                    return;
-                }
-            };
-            let next = default_target(
-                backend,
-                project.clone(),
-                target.get_untracked().as_ref(),
-                &settings,
-            );
-            if let Some(next) = next
-                && target.get_untracked().as_ref() != Some(&next)
-            {
-                target.set(Some(next));
-                edited(save_error);
-            }
-            confirmed_settings.set(Some((
-                receipt.request,
-                receipt.service,
-                project,
-                receipt.agent,
-            )));
-            discovery_signal.set(Discovery::Ready(Rc::new(settings)));
-        });
+        },
+    );
+    if has_connection {
+        set_interval(Duration::from_millis(16), poll_settings);
     }
 
     let save_from_editor = move |text| {

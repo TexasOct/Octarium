@@ -138,7 +138,7 @@ fn retained_draft_wrapper_never_competes_with_workspace_or_settings() {
 }
 
 #[test]
-fn compact_new_workspace_without_connection_keeps_navigation_open() {
+fn compact_new_workspace_opens_the_composer_without_a_connection() {
     let mut ui = MenuHarness::new(&Root::new::<DraftNavigationFixture>(|| ()), 500.0, 900.0);
     ui.press("Show navigation");
     assert!(
@@ -153,7 +153,7 @@ fn compact_new_workspace_without_connection_keeps_navigation_open() {
     );
     let label = octarium_i18n::I18n::new(SupportedLocale::EnUs)
         .tr(octarium_i18n::message::MessageId::WorkspaceDraftOpen, &[]);
-    assert!(ui.accessibility[&ui.labels[&label]].state.disabled);
+    assert!(!ui.accessibility[&ui.labels[&label]].state.disabled);
     ui.press(&label);
     assert!(
         ui.core
@@ -163,10 +163,10 @@ fn compact_new_workspace_without_connection_keeps_navigation_open() {
             .size
             .height
             .0
-            > 0.0
+            == 0.0
     );
-    assert_eq!(width(&ui, "Retained draft"), 0.0);
-    assert!(width(&ui, "Retained workspace") > 480.0);
+    assert!(width(&ui, "Retained draft") > 480.0);
+    assert_eq!(width(&ui, "Retained workspace"), 0.0);
 }
 
 #[test]

@@ -167,6 +167,24 @@ impl ScriptedControl {
                     serde_json::to_value(&artifact).unwrap()
                 }
                 octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT => registry.clone(),
+                octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY => {
+                    let definitions = |field: &str| {
+                        registry[field]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|row| (row["id"].as_str().unwrap().to_owned(), row.clone()))
+                            .collect::<serde_json::Map<_, _>>()
+                    };
+                    serde_json::json!({
+                        "backend_id": service.backend,
+                        "generation": "fixture-registry",
+                        "revision": 0,
+                        "session_epochs": {},
+                        "projects": definitions("projects"),
+                        "workspaces": definitions("workspaces"),
+                    })
+                }
                 octarium_wire::catalog::OPERATION_REGISTRY_REGISTER_PROJECT => {
                     let request: octarium_wire::catalog::WireRegisterProjectRequest =
                         serde_json::from_value(request.arguments.clone()).unwrap();
