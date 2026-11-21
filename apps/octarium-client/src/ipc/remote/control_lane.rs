@@ -38,7 +38,7 @@ impl ControlLane {
         let mut pending = self.pending_calls.lock_or_recover();
         let wakes = self.output_scopes.revoke_all_deferred(&failure.detail);
         for (id, call) in pending.drain() {
-            let _ = call.sender.send(Reply::Result(OperationResult::new(
+            call.deliver(Reply::Result(OperationResult::new(
                 id,
                 Outcome::unknown(failure.detail.clone()),
             )));

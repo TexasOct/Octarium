@@ -345,6 +345,12 @@ impl ViewState {
         }
     }
 
+    /// A draft can retain a selected key without displaying that workspace.
+    pub(crate) fn is_current_workspace(&self, key: &octarium_api::WorkspaceKey) -> bool {
+        self.page.get_untracked() == Page::Workspace
+            && self.selected_workspace.get_untracked().as_ref() == Some(key)
+    }
+
     pub(crate) fn select_workspace(&self, key: octarium_api::WorkspaceKey) {
         if self.navigation_blocked() {
             return;

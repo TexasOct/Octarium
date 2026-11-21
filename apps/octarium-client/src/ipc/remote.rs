@@ -223,12 +223,78 @@ enum Reply {
 
 struct PendingCall {
     sender: mpsc::Sender<Reply>,
+    registration: Arc<Option<thread::Thread>>,
     // Only a solicited history query may assemble a stream; timeout or lane
     // invalidation drops the partial page along with its waiter.
     history: Option<Vec<u8>>,
 }
 
+impl PendingCall {
+    fn deliver(self, reply: Reply) {
+        let _ = self.sender.send(reply);
+        if let Some(driver) = self.registration.as_ref() {
+            driver.unpark();
+        }
+    }
+}
+
 type PendingCalls = HashMap<RequestId, PendingCall>;
+
+/// An original call already written to this connection. Dropping the receipt
+/// releases local interest only: never send a cancellation or replay the call.
+#[must_use]
+pub(crate) struct RemoteReceipt<'a> {
+    client: &'a RemoteClient,
+    id: RequestId,
+    registration: Arc<Option<thread::Thread>>,
+    receiver: mpsc::Receiver<Reply>,
+    deadline: Instant,
+}
+
+impl RemoteReceipt<'_> {
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    pub(crate) fn wait<T: serde::de::DeserializeOwned>(self) -> Result<T, RemoteError> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        self.decode(
+            self.receiver
+                .recv_timeout(remaining)
+                .map_err(|_| RemoteError::Timeout)?,
+        )
+    }
+
+    /// Only the command driver polls this receipt; the shared reader never waits.
+    pub(crate) fn try_result<T: serde::de::DeserializeOwned>(
+        &self,
+    ) -> Result<Option<T>, RemoteError> {
+        match self.receiver.try_recv() {
+            Ok(reply) => self.decode(reply).map(Some),
+            Err(mpsc::TryRecvError::Empty) if Instant::now() < self.deadline => Ok(None),
+            Err(_) => Err(RemoteError::Timeout),
+        }
+    }
+
+    fn decode<T: serde::de::DeserializeOwned>(&self, reply: Reply) -> Result<T, RemoteError> {
+        match reply {
+            Reply::Result(result) => Ok(serde_json::from_value(self.client.checked_body(result)?)?),
+            Reply::History(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        }
+    }
+}
+
+impl Drop for RemoteReceipt<'_> {
+    fn drop(&mut self) {
+        let mut calls = self.client.control_lane.pending_calls.lock_or_recover();
+        if calls
+            .get(&self.id)
+            .is_some_and(|call| Arc::ptr_eq(&call.registration, &self.registration))
+        {
+            calls.remove(&self.id);
+        }
+    }
+}
 
 /// One live connection to a daemon, shared by every remote backend it serves.
 pub struct RemoteClient {
@@ -376,10 +442,7 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<T, RemoteError> {
-        match self.call_reply_at(sequence, operation, arguments)? {
-            Reply::Result(result) => Ok(serde_json::from_value(self.checked_body(result)?)?),
-            Reply::History(bytes) => Ok(serde_json::from_slice(&bytes)?),
-        }
+        self.start_call_at(sequence, operation, arguments, None)?.wait()
     }
 
     /// Send one operation and return its completed body without interpreting it.
@@ -410,12 +473,15 @@ impl RemoteClient {
         ))
     }
 
-    fn call_reply_at(
+    /// Writes the complete request on the business writer but does not wait for
+    /// its result. Use from an I/O driver, not the UI thread or shared reader.
+    pub(crate) fn start_call_at(
         &self,
         sequence: u64,
         operation: &str,
         arguments: serde_json::Value,
-    ) -> Result<Reply, RemoteError> {
+        notify: Option<thread::Thread>,
+    ) -> Result<RemoteReceipt<'_>, RemoteError> {
         if let Some(reason) = self.closed_reason() {
             return Err(RemoteError::Closed(reason));
         }
@@ -435,6 +501,7 @@ impl RemoteClient {
         };
         let frames = request_frames(&request, &self.session.limits)?;
         let (sender, receiver) = mpsc::channel();
+        let registration = Arc::new(notify);
         {
             let mut pending = self.control_lane.pending_calls.lock_or_recover();
             if pending.len() >= MAX_PENDING {
@@ -449,35 +516,25 @@ impl RemoteClient {
                 id.clone(),
                 PendingCall {
                     sender,
+                    registration: registration.clone(),
                     history: history.then(Vec::new),
                 },
             );
         }
+        let mut receipt = RemoteReceipt {
+            client: self,
+            id,
+            registration,
+            receiver,
+            deadline: Instant::now(),
+        };
+        // From registration onward, all exits release only this exact waiter.
         if let Some(reason) = self.closed_reason() {
-            self.control_lane
-                .pending_calls
-                .lock_or_recover()
-                .remove(&id);
             return Err(RemoteError::Closed(reason));
         }
-        if let Err(error) = self.send_frames(frames) {
-            self.control_lane
-                .pending_calls
-                .lock_or_recover()
-                .remove(&id);
-            return Err(error);
-        }
-        let result = match receiver.recv_timeout(CALL_TIMEOUT) {
-            Ok(result) => result,
-            Err(_) => {
-                self.control_lane
-                    .pending_calls
-                    .lock_or_recover()
-                    .remove(&id);
-                return Err(RemoteError::Timeout);
-            }
-        };
-        Ok(result)
+        self.send_frames(frames)?;
+        receipt.deadline = Instant::now() + CALL_TIMEOUT;
+        Ok(receipt)
     }
 
     fn checked_body(&self, result: OperationResult) -> Result<serde_json::Value, RemoteError> {

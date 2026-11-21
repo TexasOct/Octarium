@@ -9,8 +9,8 @@ use std::sync::{
 };
 
 use octarium_api::{
-    BackendError, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, WorkspaceKey,
-    requests::RequestQueue,
+    BackendError, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, RequestHandle,
+    WorkspaceKey,
 };
 use octarium_sync::PoisonExt;
 use octarium_wire::{
@@ -103,7 +103,10 @@ impl Recoveries {
     pub(super) fn acquire(
         &self,
         workspace: &WorkspaceKey,
-        commands: RequestQueue<QueuedCommand, CommandResult>,
+        submit: impl Fn(QueuedCommand) -> Result<RequestHandle<CommandResult>, BackendError>
+        + Send
+        + Sync
+        + 'static,
         stop: Arc<AtomicBool>,
     ) -> Result<QueueRecoveryConsumer, BackendError> {
         if workspace != &self.workspace || stop.load(Ordering::Acquire) {
@@ -154,7 +157,7 @@ impl Recoveries {
                     Registration::Failed(error) => return Err(error.clone()),
                     Registration::Withdrawn => return Err(closed()),
                 };
-                commands.submit(QueuedCommand {
+                submit(QueuedCommand {
                     command,
                     permission_grant: None,
                     recovery_grant: Some(grant),

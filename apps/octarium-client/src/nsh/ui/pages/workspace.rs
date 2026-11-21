@@ -46,7 +46,11 @@ pub(in crate::nsh) fn workspace_landing(
                         let workspace_layout = layout.clone();
                         style::label_action("folder")
                             .on_press(move || {
-                                select.select_workspace(row.get_untracked().key);
+                                let key = row.get_untracked().key;
+                                if select.is_current_workspace(&key) {
+                                    return;
+                                }
+                                select.select_workspace(key);
                                 workspace_layout.open_session(&select);
                             })
                             .child(text(move || row.get().title))

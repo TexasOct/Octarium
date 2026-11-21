@@ -21,7 +21,7 @@ use crate::ipc::{
     pty::output::fixture::OutputFixture,
 };
 
-fn bootstrap() -> WireBootstrap {
+pub(super) fn bootstrap() -> WireBootstrap {
     WireBootstrap {
         schema: WIRE_SCHEMA_VERSION,
         service: WireServiceId {

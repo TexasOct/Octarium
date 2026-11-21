@@ -56,6 +56,7 @@ use super::{
     },
 };
 
+mod commands;
 mod history;
 pub use history::{HistoryDemand, HistoryLoad, HistoryStatus};
 mod permissions;
@@ -367,13 +368,12 @@ impl Drop for RemoteWorkspace {
     }
 }
 
-/// The remote `Backend`; one bounded worker per request kind plus a bridge
-/// that republishes the daemon's revisioned subscription through the neutral
-/// `SubscriptionSource` seam.
+/// The remote `Backend` schedules commands by session and republishes daemon
+/// events independently of command receipts through the local subscription source.
 pub struct RemoteBackend {
     service: ServiceId,
     capabilities: Capabilities,
-    commands: RequestQueue<QueuedCommand, CommandResult>,
+    commands: commands::Commands,
     queries: queries::Queries,
     bootstrap: WireBootstrap,
     events: Arc<SubscriptionSource<BackendEvent>>,
@@ -411,8 +411,12 @@ impl RemoteBackend {
         let capabilities = bootstrap.capabilities.api_capabilities();
         let capacity = capabilities.request_capacity;
         let sequence = RequestSequence::new(service.clone());
-        let (commands, command_receiver) =
-            RequestQueue::bounded_with_sequence(sequence.clone(), capacity);
+        let commands = commands::Commands::start(
+            sequence.clone(),
+            capacity,
+            client.clone(),
+            WireWorkspaceKey::from(&key),
+        )?;
         let queries = queries::Queries::start(sequence, capacity, {
             let client = client.clone();
             let workspace = WireWorkspaceKey::from(&key);
@@ -428,11 +432,6 @@ impl RemoteBackend {
             stop.clone(),
         )?;
         let recovery_control = recovery::Recoveries::start(client.clone(), key.clone())?;
-        spawn_worker("octarium-client-command", {
-            let client = client.clone();
-            let workspace = workspace.clone();
-            move || command_loop(client, workspace, command_receiver)
-        })?;
         let snapshot = Arc::new(Mutex::new(snapshot));
         let events = Arc::new(SubscriptionSource::new(
             snapshot.lock_or_recover().cursor.clone(),
@@ -642,8 +641,12 @@ impl Backend for RemoteBackend {
         &self,
         workspace: &WorkspaceKey,
     ) -> Result<octarium_api::QueueRecoveryConsumer, BackendError> {
-        self.recovery_control
-            .acquire(workspace, self.commands.clone(), self.stop.clone())
+        let commands = self.commands.clone();
+        self.recovery_control.acquire(
+            workspace,
+            move |command| commands.submit(command),
+            self.stop.clone(),
+        )
     }
 
     fn command(&self, command: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
@@ -762,44 +765,6 @@ struct QueuedCommand {
     command: Command,
     permission_grant: Option<u64>,
     recovery_grant: Option<u64>,
-}
-
-fn command_loop(
-    client: Arc<RemoteClient>,
-    workspace: WireWorkspaceKey,
-    receiver: RequestReceiver<QueuedCommand, CommandResult>,
-) {
-    loop {
-        let request = match receiver.recv_timeout(WORKER_IDLE) {
-            Ok(request) => request,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-        };
-        let started = request.completion.begin_execution();
-        if !matches!(started, Ok(true)) {
-            continue;
-        }
-        let sequence = request.completion.id().sequence;
-        let result = execute_command(&client, &workspace, sequence, &request.payload);
-        let _ = request.completion.complete(result);
-    }
-}
-
-fn execute_command(
-    client: &RemoteClient,
-    workspace: &WireWorkspaceKey,
-    sequence: u64,
-    queued: &QueuedCommand,
-) -> Result<CommandResult, BackendError> {
-    let command = WireCommand::try_from(&queued.command).map_err(|error| error.to_api())?;
-    let mut payload = WireCommandRequest::new(workspace.clone(), command);
-    payload.permission_grant = queued.permission_grant;
-    payload.recovery_grant = queued.recovery_grant;
-    let arguments = serde_json::to_value(payload).map_err(encoding_failed)?;
-    let result = client
-        .call_at::<WireCommandResult>(sequence, OPERATION_COMMAND, arguments)
-        .map_err(remote_failed)?;
-    result.to_api().map_err(|error| error.to_api())
 }
 
 fn execute_query(
@@ -1236,8 +1201,11 @@ pub(crate) fn remote_failed(error: RemoteError) -> BackendError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    mod command_order;
     mod discovery;
     mod observation;
+    mod receipts;
     mod session_updates;
 
     #[test]
