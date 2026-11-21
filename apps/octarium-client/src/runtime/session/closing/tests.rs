@@ -96,7 +96,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         creation: None,
         first_prompts: Vec::new(),
         renames: HashMap::new(),
-        session_rename: None,
+        session_renames: Default::default(),
         closing_sessions: Vec::new(),
         close_workspaces: HashMap::new(),
         workspace_lanes: HashMap::new(),

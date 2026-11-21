@@ -755,7 +755,9 @@ fn pending_or_unknown_session_rename_refuses_a_duplicate_before_dispatch() {
         worker.model = model;
         let original = Ticket::pending();
         original.0.lock().unwrap().phase = phase;
-        worker.session_rename = Some(original);
+        worker
+            .session_renames
+            .insert(capture.session.clone(), original);
         let ticket = Ticket::pending();
         SessionQueued(Some((capture, "New name".into(), ticket.clone()))).dispatch(&mut worker);
         assert!(matches!(
@@ -800,10 +802,51 @@ fn pending_or_unknown_session_rename_refuses_a_duplicate_before_dispatch() {
             Phase::Failed(message) if message == "The captured session observation changed"
         ));
         assert!(
-            worker.session_rename.is_none(),
+            worker.session_renames.is_empty(),
             "a stale capture must not leave a ticket or dispatch"
         );
     }
+}
+
+#[test]
+fn unknown_session_rename_does_not_block_another_session() {
+    let (model, capture) = session_model();
+    let mut worker = session::closing::tests::worker();
+    worker.model = model;
+    let mut other = capture.session.clone();
+    other.session = octarium_domain::SessionId("unrelated".into());
+    let original = Ticket::pending();
+    original.0.lock().unwrap().phase = Phase::Unknown("lost reply".into());
+    worker.session_renames.insert(other, original);
+    let ticket = Ticket::pending();
+    SessionQueued(Some((capture, "New name".into(), ticket.clone()))).dispatch(&mut worker);
+    // Proceeds to its own lease check; no live daemon in this fixture.
+    assert_eq!(
+        ticket.phase(),
+        Phase::Failed("The captured acquired workspace is unavailable".into())
+    );
+    assert_eq!(worker.session_renames.len(), 1);
+}
+
+#[test]
+fn workspace_rename_rejects_ambiguous_rows_but_not_other_backends_names() {
+    let (mut model, capture) = model();
+    let mut other = model.workspaces[0].clone();
+    other.key.backend = BackendId::parse("other").unwrap();
+    other.title = "Elsewhere".into();
+    model.workspaces.push(other);
+    assert!(
+        capture
+            .command(true, &model.workspaces, "Elsewhere")
+            .is_ok()
+    );
+    model.workspaces.push(model.workspaces[0].clone());
+    assert!(!capture.current(true, &model.workspaces));
+    assert!(
+        capture
+            .command(true, &model.workspaces, "Elsewhere")
+            .is_err()
+    );
 }
 
 #[test]

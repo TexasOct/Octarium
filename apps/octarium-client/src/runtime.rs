@@ -46,6 +46,7 @@ mod failure;
 pub(crate) mod files;
 mod lifecycle;
 use failure::Failure;
+mod project;
 mod projection;
 pub(crate) mod rename;
 pub(crate) mod session;
@@ -324,7 +325,7 @@ struct Worker {
         session::FirstPromptReceipt,
     )>,
     renames: HashMap<octarium_api::BackendId, rename::Job>,
-    session_rename: Option<rename::Ticket>,
+    session_renames: HashMap<SessionKey, rename::Ticket>,
     closing_sessions: Vec<session::closing::SessionClose>,
     close_workspaces: HashMap<u64, session::closing::CloseAuthority>,
     workspace_lanes: HashMap<WorkspaceKey, std::sync::Weak<RemoteWorkspace>>,

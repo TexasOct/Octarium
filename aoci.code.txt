@@ -384,13 +384,14 @@ failure.rs[RO5S]: F:携带类型化的连接故障与发生阶段直到诊断发
 files.rs[AR6S]: F:路由文件、Git、终端和保留编辑器动作 | R:- | A:editor,retained_editors,files,git_intent | S:导航分离编辑器、驻留终端而非关闭；树偏好按当前根检查并先准入保存，准入非耐久。
 lifecycle.rs[RR6M]: F:启动、发布、接收并停止客户端后台连接，调度会话创建和首发结果 | R:- | A:Connection,publish_with_files_hint | S:只发布未被替代请求；Files 更新未取走时保留通知；关闭有界排空原回执而不承诺草稿持久化。
 projection.rs[AD6L]: F:将当前会话和文件观察投影为客户端快照 | R:- | A:events,project_sessions,project_files | S:相同游标只跳过重复摄取，不压掉服务重置或同修订活动；文件能力需匹配现场范围，活动进度不抹去准入拒绝。
-rename.rs[AR6L]: F:用捕获的注册表版本或已获取会话通道执行重命名 | R:- | A:rename_project,rename_workspace,rename_session,Ticket | S:原单查询限定原通道；旧注册结果不能覆盖新后端或名称修订，会话仅认原生 Applied(0)。
+rename.rs[AR6L]: F:调度对象改名命令并保管注册表及会话原请求回执 | R:code:apps/octarium-client/src/runtime/project.rs,code:apps/octarium-client/src/runtime/session/naming.rs,code:apps/octarium-client/src/runtime/workspace/controller/naming.rs | A:rename_project,rename_workspace,rename_session,Ticket | S:未知结果只查原单；会话改名按完整会话键排斥重复，有界容量内不阻塞其他会话，成功只认原生确认。
 session.rs[AR5M]: F:衔接会话邮箱、创建回执、首发投递与已退休的观察句柄 | R:code:apps/octarium-client/src/runtime/session/closing.rs,code:apps/octarium-client/src/runtime/session/history.rs | A:FirstSession,FirstPromptReceipt | S:创建回执独立发布；首发只向原后端提交一次，仅明确送达才确认成功，不重放未知结果。
 snapshot.rs[AD6M]: F:定义客户端快照、注册表行与原生页签结果 | R:- | A:Snapshot,WorkspaceRow,ProjectRow,Status,NativeTab,Outcome | S:注册表权限需连接、请求和 daemon 服务匹配，与工作区观察权限分开。
 terminal.rs[AR6M]: F:分配、复用和恢复运行时终端绑定及终端身份 | R:code:apps/octarium-client/src/runtime.rs,code:apps/octarium-client/src/ipc/pty.rs | A:create_terminal,create_agent_terminal,ensure_terminal | S:-
 tests.rs[TR4M]: F:以真实工作线程和 Unix daemon 验证归档、偏好留存、恢复和观察替换 | R:- | A:- | S:归档后的布局检查点仍可提交；恢复需显式获取且旧编辑范围不可复用。
 workspace.rs[AR6L]: F:注册独立项目并回传其 ID，处理工作区选择、重连及观察交接 | R:code:apps/octarium-client/src/ipc/control.rs | A:add_project,select,reconnect,select_provisioned | S:项目注册不供应工作区；选择先撤旧权限，再核对 daemon 与工作区身份，每次 Files 观察启用新 scope。
 archive.rs[AR6M]: F:经后台工作区或控制通道执行工作区归档查询、归档与恢复 | R:- | A:workspace_archive | S:归档只在成功后提交编辑保护并退休权限；归档选中目标发布显式退选。Busy 只允许重读注册表，不重发修改。
+project.rs[DW5T]: F:校验被捕获的项目身份、标题和注册表版本并生成项目改名命令 | R:- | A:ProjectCapture | S:目标不取自当前选择；同一身份须恰有一行。
 
 ===/<repository>/apps/octarium-client/src/runtime/files/===
 create.rs[AR6L]: F:为捕获父目录准备创建授权并保留原单查询 | R:code:apps/octarium-client/src/runtime/files/create/coordinator.rs | A:prepare_file_directory,RootTicket,inspect_file_create | S:工作区服务与 daemon 服务分别校验；导航或停止只撤回未准入工作，查回不重执行。
@@ -407,12 +408,13 @@ tests.rs[TR4L]: F:验证创建协调器容量、单次授权、原单查询与�
 tests.rs[TR4S]: F:测试生产工作线程的投影与意图出入边界 | R:code:apps/octarium-client/src/runtime/projection.rs | A:- | S:不依赖 daemon 或原生窗口
 
 ===/<repository>/apps/octarium-client/src/runtime/rename/===
-tests.rs[TR4L]: F:验证重命名回执、注册表读回与刷新收敛 | R:- | A:- | S:仅覆盖原回执的投影可替代读回；刷新按供应操作合并，不跨操作或导航复用。
+tests.rs[TR4L]: F:验证改名的目标范围、原回执、注册表读回和会话间隔离 | R:code:apps/octarium-client/src/runtime/rename.rs | A:- | S:其他后端重名不冲突；同一会话结果未知不能再次提交。
 
 ===/<repository>/apps/octarium-client/src/runtime/session/===
 closing.rs[AR6M]: F:调度工作线程拥有的会话关闭，按原请求保留和结算观察 | R:code:apps/octarium-client/src/runtime/session.rs | A:CloseAuthority,SessionClose,poll_closes | S:前台导航不能置换原关闭请求；退休观察仍可能需要结算
 history.rs[AR5S]: F:发布已保存会话历史的分页和导航观察值 | R:code:apps/octarium-client/src/runtime/session.rs | A:HistoryView,project_history | S:页所有权仍归 ui-sessions，运行时只发布观察
 lane.rs[AR6S]: F:按精确会话身份管理共享收发通道及端点代次 | R:code:apps/octarium-client/src/runtime/session/lane/detail.rs,code:apps/octarium-client/src/runtime/session/lane/command.rs | A:SessionDirectory,SessionLane | S:通道本身不握有执行器或传输权限；仅在没有外部持有者时驱逐。
+naming.rs[DB5T]: F:校验会话改标题的观察目标并构造带原始服务和打开代次的命令 | R:- | A:SessionCapture | S:只接受准确匹配的 Pi 或 Codex 观察行，不获取会话或把标题当注册表名称。
 
 ===/<repository>/apps/octarium-client/src/runtime/session/closing/===
 tests.rs[TR4L]: F:验证关闭准入、执行结果和原令牌清理 | R:- | A:- | S:执行超时与部分拆卸保持未知；清理仅可重试取消原令牌，不重试关闭。
@@ -2734,6 +2736,7 @@ lifecycle.rs[AW6M]: F:管理工作区归档与恢复、编辑保全及标签引�
 navigation.rs[AU5T]: F:为每窗切换生成带请求身份的布局检查点、兴趣撤回和恢复意图 | R:- | A:Selection,SwitchEffects,RestoreLayout | S:观察回执只可恢复仍然匹配的目标，布局取最新已提交值。
 order.rs[DU5S]: F:校验项目内拖序并生成本地显示顺序 | R:- | A:MoveWithinProject,OrderView,ApplyOrder | S:落点重新校验项目、可见成员和顺序版本，不更改后端成员关系。
 tests.rs[TW5L]: F:验证工作区新建首发、导航、拖序、布局和归档控制器产生的动作 | R:code:apps/octarium-client/src/runtime/workspace/controller.rs | A:- | S:检查旧回执不能重开标签或覆盖新目标，不代表已挂载实际窗口。
+naming.rs[DW6T]: F:校验工作区显示名、捕获目标及修订，生成注册表改名命令 | R:- | A:Capture,validate_name | S:重名限于同后端同项目；拒绝目标行重复，改显示名不移动目录。
 
 ===/<repository>/apps/octarium-daemon/src/backend/resources/===
 archive.rs[DW7M]: F:通过持久归档记录、清理票据与资源确认协调归档提交 | R:code:apps/octarium-daemon/src/backend/resources.rs | A:ArchiveJournal,ArchiveIntent,ArchiveRecord | S:先持久标记归档中，再撤权；只在专属资源清理和已接纳写入结清或移交后发布归档。重启不能采信旧代票据。

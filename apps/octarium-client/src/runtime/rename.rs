@@ -1,5 +1,4 @@
 //! Captured workspace/session rename, original request custody and non-replaying probes.
-use octarium_domain::workspace::WorkspaceNaming;
 use octarium_sync::PoisonExt;
 
 use super::*;
@@ -8,37 +7,11 @@ use crate::ipc::{RegistryCommandObservation, RegistryCommandOutcome};
 #[cfg(test)]
 pub(crate) mod tests;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Capture {
-    pub(crate) request: u64,
-    pub(crate) service: ServiceId,
-    pub(crate) workspace: WorkspaceKey,
-    pub(crate) naming: WorkspaceNaming,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ProjectCapture {
-    pub(crate) request: u64,
-    pub(crate) service: ServiceId,
-    pub(crate) project: octarium_domain::workspace::ProjectId,
-    pub(crate) title: String,
-    pub(crate) version: octarium_api::snapshots::RegistryVersion,
-}
-
-impl ProjectCapture {
-    pub(crate) fn current(
-        &self,
-        matches_registry: bool,
-        projects: &[snapshot::ProjectRow],
-    ) -> bool {
-        let mut matching = projects.iter().filter(|row| row.id == self.project);
-        matches_registry
-            && matching.next().is_some_and(|row| {
-                row.title == self.title && row.version.as_ref() == Some(&self.version)
-            })
-            && matching.next().is_none()
-    }
-}
+pub(crate) use super::{
+    project::ProjectCapture,
+    session::naming::SessionCapture,
+    workspace::controller::naming::{Capture, validate_name},
+};
 
 #[derive(Clone)]
 enum RegistryCapture {
@@ -56,42 +29,16 @@ impl RegistryCapture {
 
     fn command(&self, model: &Snapshot, name: &str) -> Result<Command, String> {
         match self {
-            Self::Workspace(capture) => {
-                let mut rows = model
-                    .workspaces
-                    .iter()
-                    .filter(|row| row.key == capture.workspace);
-                let row = rows.next().ok_or("The captured workspace is unavailable")?;
-                if rows.next().is_some() {
-                    return Err("The captured workspace identity is ambiguous".into());
-                }
-                if row.naming.as_ref() != Some(&capture.naming) {
-                    return Err("The workspace naming revision changed; reopen Rename".into());
-                }
-                validate_name(&model.workspaces, &capture.workspace, name)
-                    .map_err(|e| e.to_string())?;
-                Ok(Command::RenameWorkspace {
-                    workspace: capture.workspace.clone(),
-                    expected_revision: capture.naming.revision,
-                    name: name.into(),
-                })
-            }
-            Self::Project(capture) => {
-                if !capture.current(
-                    model.matches_registry(capture.request, &capture.service),
-                    &model.projects,
-                ) {
-                    return Err("The captured project changed; reopen Rename".into());
-                }
-                validate_registry_name(name).map_err(|e| e.to_string())?;
-                Ok(Command::RenameProject {
-                    backend: capture.service.backend.clone(),
-                    project: capture.project.clone(),
-                    expected_generation: capture.version.generation.clone(),
-                    expected_revision: capture.version.revision,
-                    name: name.into(),
-                })
-            }
+            Self::Workspace(c) => c.command(
+                model.matches_registry(c.request, &c.service),
+                &model.workspaces,
+                name,
+            ),
+            Self::Project(c) => c.rename(
+                model.matches_registry(c.request, &c.service),
+                &model.projects,
+                name,
+            ),
         }
     }
 }
@@ -468,26 +415,6 @@ impl std::fmt::Display for NameError {
     }
 }
 
-pub(crate) fn validate_name(
-    workspaces: &[snapshot::WorkspaceRow],
-    workspace: &WorkspaceKey,
-    name: &str,
-) -> Result<(), NameError> {
-    validate_registry_name(name)?;
-    let row = workspaces
-        .iter()
-        .find(|row| &row.key == workspace)
-        .ok_or(NameError::Unavailable)?;
-    if workspaces.iter().any(|other| {
-        other.key != row.key
-            && other.project_id == row.project_id
-            && other.title.to_lowercase() == name.to_lowercase()
-    }) {
-        return Err(NameError::Duplicate);
-    }
-    Ok(())
-}
-
 pub(crate) fn validate_registry_name(name: &str) -> Result<(), NameError> {
     if name.trim().is_empty()
         || name.trim() != name
@@ -497,39 +424,6 @@ pub(crate) fn validate_registry_name(name: &str) -> Result<(), NameError> {
         return Err(NameError::Invalid);
     }
     Ok(())
-}
-
-/// Captured from the current observed row, not the currently selected tab.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SessionCapture {
-    pub(crate) request: u64,
-    pub(crate) service: ServiceId,
-    pub(crate) session: SessionKey,
-    pub(crate) opening_incarnation: u64,
-    pub(crate) agent: String,
-}
-impl SessionCapture {
-    pub(crate) fn current(
-        &self,
-        request: u64,
-        scope: Option<(&ServiceId, &WorkspaceKey)>,
-        sessions: &[SessionRow],
-        settings_agent: Option<&str>,
-    ) -> bool {
-        request == self.request
-            && scope == Some((&self.service, &self.session.workspace))
-            && self.service.backend == self.session.workspace.backend
-            && sessions
-                .iter()
-                .filter(|row| row.key == self.session)
-                .count()
-                == 1
-            && sessions.iter().any(|row| {
-                row.key == self.session && row.incarnation == Some(self.opening_incarnation)
-            })
-            && matches!(self.agent.as_str(), "pi" | "codex")
-            && settings_agent == Some(self.agent.as_str())
-    }
 }
 
 fn session_current(capture: &SessionCapture, model: &Snapshot) -> bool {
@@ -565,6 +459,7 @@ impl Drop for SessionQueued {
 impl SessionQueued {
     pub(super) fn dispatch(mut self, worker: &mut Worker) {
         let (capture, name, ticket) = self.0.take().expect("queued rename consumed once");
+        let session_key = capture.session.clone();
         let admitted = (|| {
             if worker.stop.load(Ordering::Acquire)
                 || worker.request.load(Ordering::Acquire) != capture.request
@@ -572,15 +467,15 @@ impl SessionQueued {
             {
                 return Err("The captured session observation changed".to_owned());
             }
-            if worker
-                .session_rename
-                .as_ref()
-                .is_some_and(|ticket| matches!(ticket.phase(), Phase::Pending | Phase::Unknown(_)))
-            {
+            worker
+                .session_renames
+                .retain(|_, ticket| matches!(ticket.phase(), Phase::Pending | Phase::Unknown(_)));
+            if worker.session_renames.contains_key(&session_key) {
                 return Err("An original session rename is still unresolved".into());
             }
-            if name.trim().is_empty() || name.trim() != name {
-                return Err("Use a nonempty session name".into());
+
+            if worker.session_renames.len() >= MAX_UNRESOLVED_RENAMES {
+                return Err("Too many unresolved session renames".into());
             }
             let observation = worker
                 .observation
@@ -592,12 +487,7 @@ impl SessionQueued {
                 .ok_or("The captured acquired workspace is unavailable")?;
             let backend = observation.backend.clone();
             let workspace = observation.workspace.clone();
-            let command = Command::RenameSession {
-                session: capture.session,
-                name,
-                expected_service: capture.service,
-                expected_opening_incarnation: capture.opening_incarnation,
-            };
+            let command = capture.rename(name)?;
             let original = ticket.clone();
             // The acquired Backend's bounded command mailbox is the only dispatch
             // path. No registry control, Open, Create, Ensure or reacquisition.
@@ -633,7 +523,9 @@ impl SessionQueued {
             Ok(())
         })();
         match admitted {
-            Ok(()) => worker.session_rename = Some(ticket),
+            Ok(()) => {
+                worker.session_renames.insert(session_key, ticket);
+            }
             Err(error) => ticket.0.lock_or_recover().phase = Phase::Failed(error),
         }
     }

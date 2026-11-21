@@ -20,7 +20,7 @@ impl Target {
         match self {
             Self::Project(_) => validate_registry_name(value),
             Self::Workspace(capture) => validate_name(&model.workspaces, &capture.workspace, value),
-            Self::Session(_) if value.trim().is_empty() => {
+            Self::Session(_) if !SessionCapture::validate_title(value) => {
                 Err(crate::runtime::rename::NameError::Invalid)
             }
             Self::Session(_) => Ok(()),
@@ -30,12 +30,10 @@ impl Target {
         match self {
             Self::Project(capture) => project_current(capture, model),
             Self::Session(capture) => session_current(capture, model),
-            Self::Workspace(capture) => {
-                model.matches_registry(capture.request, &capture.service)
-                    && model.workspaces.iter().any(|row| {
-                        row.key == capture.workspace && row.naming.as_ref() == Some(&capture.naming)
-                    })
-            }
+            Self::Workspace(capture) => capture.current(
+                model.matches_registry(capture.request, &capture.service),
+                &model.workspaces,
+            ),
         }
     }
 }

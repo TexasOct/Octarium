@@ -9,6 +9,7 @@ use octarium_domain::workspace::ProjectId;
 pub(crate) mod creation;
 pub(crate) mod layout;
 pub(crate) mod lifecycle;
+pub(crate) mod naming;
 pub(crate) mod navigation;
 pub(crate) mod order;
 
