@@ -297,7 +297,9 @@ pub(crate) fn navigation(
                             .on_press(move || {
                                 // Rehydrate from CURRENT facts before interpreting a queued
                                 // callback, including service epoch and exact parent/key.
-                                if select.navigation_blocked() {
+                                if select.navigation_blocked()
+                                    || matches!(&captured.target, Target::Workspace(_, key) if select.is_current_workspace(key))
+                                {
                                     return;
                                 }
                                 let eligible = model.with(|model| {

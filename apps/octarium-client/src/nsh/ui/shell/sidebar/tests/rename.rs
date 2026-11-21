@@ -153,6 +153,43 @@ fn project_menu_freezes_authority_at_dialog_open_and_refuses_a_newer_revision() 
     assert_eq!(*calls.lock().unwrap(), before);
 }
 #[test]
+fn pressing_the_selected_workspace_preserves_the_window_selection() {
+    let peer = peer(|_| None);
+    let mut h = Harness::new(peer.control.clone());
+    let mut ui = ui(&mut h);
+    let original = Rc::new(std::cell::Cell::new(0));
+    let observed = original.clone();
+    run(&mut ui, move |state| {
+        observed.set(state.model.get_untracked().request)
+    });
+    ui.press("Select workspace Selected");
+    run(&mut ui, move |state| {
+        assert_eq!(state.model.get_untracked().request, original.get());
+        assert_eq!(
+            state
+                .model
+                .get_untracked()
+                .selected
+                .unwrap()
+                .workspace
+                .as_str(),
+            "selected-other"
+        );
+    });
+}
+
+#[test]
+fn clicking_a_retained_workspace_from_the_draft_still_navigates() {
+    use crate::nsh::window::Page;
+    let peer = peer(|_| None);
+    let mut h = Harness::new(peer.control.clone());
+    let mut ui = ui(&mut h);
+    run(&mut ui, |state| state.page.set(Page::LocalDraft));
+    ui.press("Select workspace Selected");
+    run(&mut ui, |state| assert_eq!(state.page.get_untracked(), Page::Workspace));
+}
+
+#[test]
 fn inactive_workspace_context_captures_exact_target_without_navigation_or_any_rpc() {
     for keyboard in [false, true] {
         let calls = Arc::new(Mutex::new(0));
