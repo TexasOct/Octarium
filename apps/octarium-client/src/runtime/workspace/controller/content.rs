@@ -55,7 +55,11 @@ impl ContentLayout {
     ) -> Result<(), String> {
         let selector = Selector::layout(self.key.clone());
         let current = store.read(&selector);
-        if current.revision != self.record.revision
+        // Auxiliary decisions update independent fields on the same record; rebase only if
+        // the dock this window restored has not changed.
+        if (current.revision != self.record.revision
+            && projection::desktop(&current.value.layout)?
+                != projection::desktop(&self.record.value.layout)?)
             || current.value.cleared
             || current.value.epoch != self.record.value.epoch
         {

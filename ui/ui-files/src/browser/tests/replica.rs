@@ -33,12 +33,25 @@ fn disclosure_and_cached_children_publish_before_the_daemon_answers() {
         updates: incoming,
         wake,
     }));
+    let (save, saved) = mpsc::channel();
     let browser = FileBrowser::subscribe(
         scope.clone(),
         "root".into(),
         move || Ok(Box::new(source.lock().unwrap().take().unwrap())),
         Arc::new(AtomicU64::new(1)),
         FileTreePreferences::default(),
+        Disclosure {
+            expanded: vec![
+                octarium_domain::workspace::WorkspaceFileId::new(std::path::Path::new(
+                    "hidden/nested",
+                ))
+                .unwrap(),
+            ],
+            save: Box::new(move |before, after| {
+                save.send((before.len(), after.len())).unwrap();
+                Ok(())
+            }),
+        },
         move || {
             let _ = published.send(());
         },
@@ -79,6 +92,7 @@ fn disclosure_and_cached_children_publish_before_the_daemon_answers() {
         cold.tree.unwrap().children[0].children[0].kind,
         TreeProjectionKind::Loading
     );
+    assert_eq!(saved.recv_timeout(timeout).unwrap(), (1, 2));
     let expanded = interests.recv_timeout(timeout).unwrap();
     let token = expanded
         .iter()
@@ -92,6 +106,7 @@ fn disclosure_and_cached_children_publish_before_the_daemon_answers() {
         .submit(intent(&scope, "src", FilesAction::Collapse))
         .unwrap();
     latest(&|v| !v.tree.as_ref().unwrap().children[0].expanded);
+    assert_eq!(saved.recv_timeout(timeout).unwrap(), (2, 1));
     assert_eq!(interests.recv_timeout(timeout).unwrap(), root);
     browser
         .submit(intent(&scope, "src", FilesAction::Expand))

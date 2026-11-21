@@ -125,10 +125,9 @@ custom drafts, search and composition state remain independent.
 
 ## Open seams
 
-- App workspace selection and Dock snapshots use `preferences::LocalStateHandle`
-  on the existing sole coordinator; layout restore is mounted. Scheduling
-  admission is not durable-save acknowledgement. Full-window exit coordination
-  remains open.
+- `preferences::LocalStateHandle` saves the active-workspace hint, not Dock snapshots.
+  The workspace presentation Store owns Dock layouts, Inspector state, file-tree
+  disclosure and project-local order. Scheduling is not durable acknowledgement.
 - `LocalStateHandle::file_tree` exposes a validated effective tree preference;
   it is absent until hydration succeeds. `save_file_tree` uses the same bounded
   worker and sole coordinator, without inventing a Settings category. Refused

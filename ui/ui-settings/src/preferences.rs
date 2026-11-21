@@ -104,11 +104,6 @@ pub enum Update {
 enum Command {
     SaveFileTree(octarium_domain::settings::file_tree::FileTreePreferences),
     SaveNavigation(octarium_store::persistence::ClientNavigation),
-    SaveWorkspace {
-        key: octarium_api::WorkspaceKey,
-        snapshot: Box<octarium_store::workspaces::dock::WorkspaceSnapshot>,
-        owned_sessions: Vec<octarium_domain::SessionId>,
-    },
     /// Appearance, preset and locale share the store's preference tuple, so every
     /// send carries the current full snapshot and its own category receipt.
     Save {
@@ -202,26 +197,6 @@ impl LocalStateHandle {
                     active_workspace: Some(key),
                 },
             ))
-            .map_err(|error| error.to_string())
-    }
-
-    pub fn save_workspace(
-        &self,
-        key: octarium_api::WorkspaceKey,
-        snapshot: octarium_store::workspaces::dock::WorkspaceSnapshot,
-        owned_sessions: Vec<octarium_domain::SessionId>,
-    ) -> Result<(), String> {
-        if key.workspace != snapshot.workspace_id {
-            return Err("layout workspace identity mismatch".into());
-        }
-        octarium_store::workspaces::dock::WorkspaceSnapshotAdapter::validate_structure(&snapshot)
-            .map_err(|error| error.to_string())?;
-        self.commands
-            .try_send(Command::SaveWorkspace {
-                key,
-                snapshot: Box::new(snapshot),
-                owned_sessions,
-            })
             .map_err(|error| error.to_string())
     }
 
@@ -500,27 +475,6 @@ impl Preferences {
                             match result {
                                 Ok(revision) => local.pending_revision = Some(revision),
                                 Err(error) => local.error = Some(error),
-                            }
-                        }
-                        Ok(Command::SaveWorkspace {
-                            key,
-                            snapshot,
-                            owned_sessions,
-                        }) => {
-                            let result = if key.backend == backend
-                                && key.workspace == snapshot.workspace_id
-                            {
-                                writer.schedule_workspace_snapshot(*snapshot, owned_sessions)
-                            } else {
-                                Err("layout backend/workspace identity mismatch".into())
-                            };
-                            let mut local = local_output.lock().unwrap_or_else(|p| p.into_inner());
-                            match result {
-                                Ok(revision) => local.pending_revision = Some(revision),
-                                Err(error) => {
-                                    local.pending_revision = None;
-                                    local.error = Some(error);
-                                }
                             }
                         }
                         Ok(Command::Save {

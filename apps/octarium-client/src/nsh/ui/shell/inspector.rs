@@ -32,7 +32,6 @@ pub(crate) fn inspector(
         state.clone(),
         copy,
     );
-    let selected = layout.auxiliary;
     Drawer {
         open: layout.inspector_open(),
         overlay: layout.inspector_overlay,
@@ -58,7 +57,7 @@ pub(crate) fn inspector(
             AuxiliaryPage::Git,
             "git-branch",
             MessageId::ShellInspectorGit,
-            computed(move || selected.get() == Some(AuxiliaryPage::Git)),
+            layout.git_visible,
         ),
         copy,
     }

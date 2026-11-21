@@ -5,13 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{
-    persistence::{
-        ClientPreferenceStore, ClientPreferences, UiMetadataStore, UiStateV3,
-        preferences::client_store::ClientStateUpdate,
-    },
-    workspaces::dock::WorkspaceSnapshot,
+use crate::persistence::{
+    ClientPreferenceStore, ClientPreferences, UiMetadataStore, UiStateV3,
+    preferences::client_store::ClientStateUpdate,
 };
+#[cfg(any(test, feature = "test-support"))]
+use crate::workspaces::dock::WorkspaceSnapshot;
 
 pub const DEFAULT_PERSISTENCE_DEBOUNCE: Duration = Duration::from_millis(300);
 pub const DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -465,6 +464,7 @@ enum ClientPreferenceCommand {
         revision: u64,
         preferences: Box<ClientPreferences>,
     },
+    #[cfg(any(test, feature = "test-support"))]
     ScheduleSnapshot {
         revision: u64,
         snapshot: Box<WorkspaceSnapshot>,
@@ -489,6 +489,7 @@ enum ClientPreferenceCommand {
 /// every encode/write/fsync/rename runs on the worker thread rather than the
 /// GPUI thread.
 pub struct ClientPreferenceCoordinator {
+    #[cfg(any(test, feature = "test-support"))]
     snapshot_registry: Option<crate::workspaces::WorkspaceRegistryAdapter>,
     logger: std::sync::Arc<std::sync::Mutex<WriterEvidence>>,
     commands: Option<Sender<ClientPreferenceCommand>>,
@@ -577,6 +578,7 @@ impl ClientFlushReceipt {
 
 impl ClientPreferenceCoordinator {
     /// Capture dormant-session admission authority before the asynchronous write.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_snapshot_registry(&mut self, registry: crate::workspaces::WorkspaceRegistryAdapter) {
         self.snapshot_registry = Some(registry);
     }
@@ -763,6 +765,7 @@ impl ClientPreferenceCoordinator {
             })
             .expect("client preference worker thread must start");
         Self {
+            #[cfg(any(test, feature = "test-support"))]
             snapshot_registry: None,
             logger,
             commands: Some(command_tx),
@@ -869,6 +872,7 @@ impl ClientPreferenceCoordinator {
 
     /// Save a workspace's neutral dock/navigator snapshot in the activated
     /// client document, retaining pending preferences and other workspaces.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn schedule_workspace_snapshot(
         &mut self,
         snapshot: WorkspaceSnapshot,
@@ -1149,6 +1153,7 @@ fn client_preference_worker(
                 update.preferences = Some(*preferences);
                 deadline = Some(Instant::now() + debounce);
             }
+            #[cfg(any(test, feature = "test-support"))]
             Some(ClientPreferenceCommand::ScheduleSnapshot {
                 revision,
                 snapshot,

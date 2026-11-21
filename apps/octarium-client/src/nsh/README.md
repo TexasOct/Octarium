@@ -111,7 +111,7 @@ WorkspaceArea now retains a flat keyed set of dock shells under one permanent
 relative parent. `ui-surface::dock::tiling` implements the pure split tree:
 monotonic live leaf and split IDs, ratio clamps, focus and structural retirement.
 The window holds the live tree and resource placements. `window/persistence/topology.rs`
-converts to and from `DesktopLayout` without changing the stored format. Absolute
+converts live tiling to and from the in-memory `DesktopLayout`. The presentation Store persists the workspace layout, not this adapter type. Absolute
 rectangles follow the actual content bounds; compact mode projects the active leaf
 without rewriting the desktop tree.
 `ui/dock/projection.rs` adapts the keyed boundaries to the [shared splitter](../../../../ui/ui-surface/src/dock/splitter.rs),

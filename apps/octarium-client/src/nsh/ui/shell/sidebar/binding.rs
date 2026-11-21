@@ -80,6 +80,14 @@ impl Binding {
     }
 
     pub(super) fn rows(&mut self, model: &Model, mode: Mode) -> Vec<Row> {
+        self.ordered_rows(model, mode, None)
+    }
+    pub(super) fn ordered_rows(
+        &mut self,
+        model: &Model,
+        mode: Mode,
+        store: Option<&octarium_store::persistence::client_store::ClientStore>,
+    ) -> Vec<Row> {
         let backend = model
             .registry_service
             .as_ref()
@@ -104,7 +112,7 @@ impl Binding {
         let mut groups = Vec::new();
         let mut shared = Vec::new();
         for project in &model.projects {
-            let children = model
+            let mut children = model
                 .workspaces
                 .iter()
                 .filter(|row| row.project_id == project.id)
@@ -136,6 +144,25 @@ impl Binding {
             } else {
                 None
             };
+            if mode == Mode::Projects
+                && diagnostic.is_none()
+                && let (Some(store), Some(backend)) = (store, &backend)
+            {
+                use octarium_store::persistence::client_store::{ProjectKey, Selector};
+                let order = store
+                    .read(&Selector::order(ProjectKey {
+                        backend: backend.clone(),
+                        project: project.id.clone(),
+                    }))
+                    .value;
+                let rank: HashMap<_, _> = order
+                    .workspaces
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| (id, i))
+                    .collect();
+                children.sort_by_key(|r| rank.get(&r.key.workspace).copied().unwrap_or(usize::MAX));
+            }
             let virtual_id = backend
                 .as_ref()
                 .map(|backend| self.project_key(&project.id, backend));

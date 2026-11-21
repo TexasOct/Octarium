@@ -254,7 +254,7 @@ discovery.rs[AU6S]: F:协调工作区草稿的代理设置发现、回执采纳�
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/===
 inspector.rs[AU4T]: F:将保留的可调宽检查栏绑定到布局状态 | R:- | A:inspector | S:打开溢出菜单不阻断，实际换页仍检查当前导航守卫。
-layout.rs[AU6M]: F:持有外壳的响应式呈现选择、暂态抽屉与宽度几何 | R:code:apps/octarium-client/src/nsh/ui/shell/layout/projection.rs | A:Layout,CompactPage,AuxiliaryPage | S:布局断点不能移交资源所有权
+layout.rs[AU6L]: F:协调窗口布局和响应式抽屉并按工作区恢复和提交检查栏选择 | R:code:apps/octarium-client/src/nsh/ui/shell/layout/projection.rs | A:Layout,CompactPage,AuxiliaryPage | S:窄窗遮罩开关不改停靠显隐，布局断点不移交资源所有权。
 material.rs[AU5S]: F:协调单一原生 BehindWindow 材质与外壳、正文的独立底色 | R:code:apps/octarium-client/src/nsh/ui/shell.rs | A:- | S:全屏、未知窗口状态或减少透明度时关闭原生材质
 menu.rs[TU3T]: F:挂载共享表面菜单的 NSH 测试入口 | R:code:apps/octarium-client/src/nsh/ui/shell/menu/tests.rs | A:- | S:-
 naming.rs[AU5M]: F:挂载重命名对话框和精确父目录的内联文件创建表单 | R:- | A:naming,inline_file_create | S:展示令牌防止隐藏后恢复时旧回调命中新表单。
@@ -278,12 +278,13 @@ tests.rs[TU4L]: F:在 NSH Core 上验证菜单键盘、指针、滚动与组合�
 tests.rs[TU4L]: F:挂载正式命名弹窗，验证命名操作及与关闭、创建和恢复的仲裁 | R:code:apps/octarium-client/src/nsh/ui/shell/naming.rs | A:- | S:原生事件模拟不代替操作系统输入验收
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/sidebar/===
-binding.rs[AU5M]: F:将注册表事实投影为项目与活动导航行 | R:- | A:Binding,rows | S:虚拟项目 ID 不授予操作权限；仅展开且有效的空项目展示创建行，活动视图不展示。
+binding.rs[AU5M]: F:按注册表身份和本地项目内顺序投影项目与活动导航行 | R:- | A:Binding,ordered_rows | S:新成员稳定追加；活动视图不采纳手动顺序，虚拟项目 ID 不授予操作权限。
 model.rs[DU5T]: F:按稳定领域标识存储侧栏展开与当前选择 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar/binding.rs | A:- | S:行顺序由绑定层供给，不从标签重建身份
 presentation.rs[AU5M]: F:呈现导航行、视图切换器与分区标题 | R:- | A:row_content,view_switcher,section_heading | S:元信息按短标题实际宽度排列并独立提示；分离 HEAD 与未知 Git 状态不同。
 summary.rs[DU5S]: F:汇总工作区活动、Git 和观察状态供侧栏显示 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar.rs | A:Activity,GitFacts,Summary | S:注册表中存在工作区不等于持有观察授权
 tests.rs[TU4S]: F:验证侧栏的重命名捕获及连接页脚的恢复和故障提示 | R:code:apps/octarium-client/src/nsh/ui/shell/sidebar.rs | A:- | S:-
 archive.rs[AU5S]: F:提供侧栏工作区归档、恢复与归档管理器 | R:- | A:can_archive,archive,manager | S:归档先保存布局再提交版本化请求；切域关闭管理器，恢复携带捕获的归档版本。
+reorder.rs[AU6M]: F:处理工作区行拖放手势并在释放时验证落点、项目及顺序修订 | R:code:apps/octarium-client/src/runtime/workspace/controller/order.rs | A:Targets | S:只对同项目可见工作区测量落点；不选择工作区、不修改后端注册表。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/sidebar/binding/===
 tests.rs[TU3T]: F:验证空项目创建行、折叠与活动导航投影 | R:- | A:- | S:折叠后仍可出现在活动视图，不改变项目展开状态。
@@ -383,7 +384,7 @@ dispatch.rs[RR5T]: F:分轮分派 Pane 命令并结清停止时未发送的工�
 failure.rs[RO5S]: F:携带类型化的连接故障与发生阶段直到诊断发布 | R:code:apps/octarium-client/src/runtime.rs,code:apps/octarium-client/src/logging/failure.rs | A:Failure | S:-
 files.rs[AR6S]: F:路由文件、Git、终端和保留编辑器动作 | R:- | A:editor,retained_editors,files,git_intent | S:导航分离编辑器、驻留终端而非关闭；树偏好按当前根检查并先准入保存，准入非耐久。
 lifecycle.rs[RR6M]: F:启动、发布、接收并停止客户端后台连接，调度会话创建和首发结果 | R:- | A:Connection,publish_with_files_hint | S:只发布未被替代请求；Files 更新未取走时保留通知；关闭有界排空原回执而不承诺草稿持久化。
-projection.rs[AD6L]: F:将当前会话和文件观察投影为客户端快照 | R:- | A:events,project_sessions,project_files | S:相同游标只跳过重复摄取，不压掉服务重置或同修订活动；文件能力需匹配现场范围，活动进度不抹去准入拒绝。
+projection.rs[AD6L]: F:生成会话及 Files 快照，并按工作区初始化与保存文件树展开状态 | R:code:ui/ui-files/src/browser/replica.rs | A:project_files,project_sessions | S:文件树提交绑定原请求与工作区代次，只写展开差集，不以可见行覆盖整树。
 rename.rs[AR6L]: F:调度对象改名命令并保管注册表及会话原请求回执 | R:code:apps/octarium-client/src/runtime/project.rs,code:apps/octarium-client/src/runtime/session/naming.rs,code:apps/octarium-client/src/runtime/workspace/controller/naming.rs | A:rename_project,rename_workspace,rename_session,Ticket | S:未知结果只查原单；会话改名按完整会话键排斥重复，有界容量内不阻塞其他会话，成功只认原生确认。
 session.rs[AR5M]: F:衔接会话邮箱、创建回执、首发投递与已退休的观察句柄 | R:code:apps/octarium-client/src/runtime/session/closing.rs,code:apps/octarium-client/src/runtime/session/history.rs | A:FirstSession,FirstPromptReceipt | S:创建回执独立发布；首发只向原后端提交一次，仅明确送达才确认成功，不重放未知结果。
 snapshot.rs[AD6M]: F:定义客户端快照、注册表行与原生页签结果 | R:- | A:Snapshot,WorkspaceRow,ProjectRow,Status,NativeTab,Outcome | S:注册表权限需连接、请求和 daemon 服务匹配，与工作区观察权限分开。
@@ -405,7 +406,7 @@ tests.rs[TR4L]: F:验证运行时邮箱与捕获权限、停止及文件创建�
 tests.rs[TR4L]: F:验证创建协调器容量、单次授权、原单查询与撤回 | R:- | A:- | S:已准入执行在界面所有者释放后仍持有获取的工作区；panic 后释放容量。
 
 ===/<repository>/apps/octarium-client/src/runtime/projection/===
-tests.rs[TR4S]: F:测试生产工作线程的投影与意图出入边界 | R:code:apps/octarium-client/src/runtime/projection.rs | A:- | S:不依赖 daemon 或原生窗口
+tests.rs[TR4M]: F:通过目录副本测试生产工作线程的文件投影、偏好与意图处理 | R:code:apps/octarium-client/src/runtime/projection.rs | A:- | S:不依赖 daemon 或原生窗口。
 
 ===/<repository>/apps/octarium-client/src/runtime/rename/===
 tests.rs[TR4L]: F:验证改名的目标范围、原回执、注册表读回和会话间隔离 | R:code:apps/octarium-client/src/runtime/rename.rs | A:- | S:其他后端重名不冲突；同一会话结果未知不能再次提交。
@@ -1902,7 +1903,7 @@ README.md[SU6M]: F:记录 Files 树、保留编辑器、Git 与 NSH 面板的所
 build.rs[XV5S]: F:从固定的 Catppuccin 资源生成渲染无关的文件图标索引 | R:- | A:- | S:Latte 与 Mocha 映射和绘图文件名必须对齐；非预期路径或缺图终止构建。
 
 ===/<repository>/ui/ui-files/src/===
-browser.rs[AU6L]: F:管理只读目录树、展开、偏好及异步列举 | R:- | A:- | S:独立列举工作者不阻塞展开；过期观察不发布，结构监视不订阅编辑器内容。
+browser.rs[AU6M]: F:管理文件树操作邮箱、观察代次和只读目录投影 | R:code:ui/ui-files/src/browser/replica.rs | A:FileBrowser,FilesIntent | S:生产入口只消费推送副本；独立列举和结构监听的测试路径不构成后备机制。
 copy.rs[LL4T]: F:把文件树的类型化文案意图映射到本地化消息键，为调用方提供共享翻译回调。 | R:code:crates/i18n/src/lib.rs | A:FilesText,FilesCopy,translate | S:数量与诊断原因使用具名类型化参数。
 editor.rs[AU6L]: F:维护独立于会话选中的工作区编辑器缓冲与文件资源 | R:- | A:- | S:原生编辑在邮箱锁下验证范围、文件、实例和可编辑性；归档准入冻结编辑，关闭前应用待处理编辑。
 git.rs[LU3T]: F:公开文件 UI 的 Git 服务端口和保留最新查询的读取工作器。 | R:code:ui/ui-files/src/git/port.rs,code:ui/ui-files/src/git/reader.rs | A:port,reader | S:入口不执行作业。
@@ -1913,7 +1914,7 @@ view.rs[LU4T]: F:汇集文件窗格的 NSH 视图和本地化反馈入口，由�
 
 ===/<repository>/ui/ui-files/src/browser/===
 tests.rs[TQ5L]: F:验证文件树排序、展开、刷新、失败和过期结果 | R:- | A:- | S:释放不等待阻塞列举；失败不当作空结果，折叠刷新不循环或重载。
-replica.rs[AU6S]: F:把推送目录副本投影为文件树并同步兴趣 | R:- | A:- | S:无文件系统 I/O；只在当前观察内发布，根刷新可重开失败副本。
+replica.rs[AU6S]: F:按观察范围将目录副本投影为树，恢复展开路径并提交用户展开变更 | R:code:ui/ui-files/src/navigator/model.rs | A:Disclosure,FileBrowser::subscribe | S:恢复不主动持久化；仅当前观察接纳的动作可提交差异，根刷新可重开失败副本。
 
 ===/<repository>/ui/ui-files/src/editor/===
 access.rs[IU5T]: F:把编辑器 I/O 操作交给源文件与草稿端口，按原请求代号返回加载、重载、保存和状态结果。 | R:code:ui/ui-files/src/editor/source.rs | A:Operation,Reply,execute | S:首次加载先查草稿，草稿读取失败不回退源文件；重载直接取源。
@@ -2734,10 +2735,10 @@ creation.rs[AW6M]: F:区分本地新建草稿、显式注册和绑定原预留�
 layout.rs[AU6S]: F:协调内容区布局意图、资源决策与布局提交 | R:- | A:LayoutIntent,LayoutFence,ApplyLayout | S:只有已接受的业务结果且原布局修订和标签代次有效才可提交；磁盘重试不能重做业务操作。
 lifecycle.rs[AW6M]: F:管理工作区归档与恢复、编辑保全及标签引用失效 | R:- | A:TabGeneration,RegistryChange,RegistryEffect | S:归档先保全编辑，再提交注册表请求；纯客户端对象的释放不产生 IPC。
 navigation.rs[AU5T]: F:为每窗切换生成带请求身份的布局检查点、兴趣撤回和恢复意图 | R:- | A:Selection,SwitchEffects,RestoreLayout | S:观察回执只可恢复仍然匹配的目标，布局取最新已提交值。
-order.rs[DU5S]: F:校验项目内拖序并生成本地显示顺序 | R:- | A:MoveWithinProject,OrderView,ApplyOrder | S:落点重新校验项目、可见成员和顺序版本，不更改后端成员关系。
+order.rs[DU5T]: F:验证项目内移动的范围、顺序版本和可见锚点 | R:- | A:MoveWithinProject,OrderView | S:只验移动意图，结果顺序由展示存储归并，不写注册表。
 tests.rs[TW5L]: F:验证工作区新建首发、导航、拖序、布局和归档控制器产生的动作 | R:code:apps/octarium-client/src/runtime/workspace/controller.rs | A:- | S:检查旧回执不能重开标签或覆盖新目标，不代表已挂载实际窗口。
 naming.rs[DW6T]: F:校验工作区显示名、捕获目标及修订，生成注册表改名命令 | R:- | A:Capture,validate_name | S:重名限于同后端同项目；拒绝目标行重复，改显示名不移动目录。
-content.rs[AP6S]: F:按窗口恢复时读到的版本协调工作区布局变更并提交展示存储 | R:code:apps/octarium-client/src/runtime/workspace/controller/content/projection.rs | A:ContentLayout | S:按本地接纳修订结清操作而非磁盘回执；过期或已清除的布局不能覆盖新版本。
+content.rs[AP6S]: F:验证窗口布局版本，将工作区的 Dock 更新提交至展示存储 | R:code:apps/octarium-client/src/runtime/workspace/controller/content/projection.rs | A:ContentLayout | S:只有 Dock 投影仍匹配才可合并独立辅助区变更；已归档代次拒绝。
 
 ===/<repository>/apps/octarium-daemon/src/backend/resources/===
 archive.rs[DW7M]: F:通过持久归档记录、清理票据与资源确认协调归档提交 | R:code:apps/octarium-daemon/src/backend/resources.rs | A:ArchiveJournal,ArchiveIntent,ArchiveRecord | S:先持久标记归档中，再撤权；只在专属资源清理和已接纳写入结清或移交后发布归档。重启不能采信旧代票据。

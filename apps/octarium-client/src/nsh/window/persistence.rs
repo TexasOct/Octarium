@@ -87,6 +87,7 @@ impl ViewState {
         local: Option<LocalStateHandle>,
         store: ClientStore,
     ) {
+        let _ = self.presentation.set(store.clone());
         if let Some(connection) = &self.connection {
             connection.install_presentation_store(store.clone());
         }
@@ -456,7 +457,7 @@ impl ViewState {
                                     .into(),
                             ),
                         };
-                        if placements_placeholder_duplicate(&destination.items, &item) {
+                        if destination.items.contains(&item) {
                             return Err("duplicate saved desktop tab".into());
                         }
                         if let PaneItem::Terminal(request) = &item {
@@ -794,7 +795,4 @@ impl ViewState {
             }
         }
     }
-}
-fn placements_placeholder_duplicate(items: &[PaneItem], item: &PaneItem) -> bool {
-    items.contains(item)
 }

@@ -276,6 +276,70 @@ fn archive_clearance_keeps_geometry_clears_all_windows_and_fences_late_layouts()
 }
 
 #[test]
+fn workspace_disclosure_and_inspector_merge_independently_and_reject_archived_epoch() {
+    let mut doc = Document::default();
+    let a = workspace("local", "a");
+    let b = workspace("local", "b");
+    let epoch = LayoutEpoch(0);
+    let choice = Patch::Inspector {
+        workspace: a.clone(),
+        epoch,
+        page: InspectorPage::Git,
+        visible: Some(false),
+    };
+    let directories = |opened, closed| Patch::Disclosure {
+        workspace: a.clone(),
+        epoch,
+        opened,
+        closed,
+    };
+    doc.reduce(directories(vec![file("src/nested"), file("src")], vec![]))
+        .unwrap();
+    doc.reduce(choice.clone()).unwrap();
+    doc.reduce(directories(vec![], vec![file("src")])).unwrap();
+    let selector = Selector::layout(a.clone());
+    let stored = read(&doc, &selector).value.layout;
+    assert_eq!(stored.expanded_directories, vec![file("src/nested")]);
+    assert_eq!(stored.inspector_page, InspectorPage::Git);
+    assert!(
+        !stored
+            .regions
+            .iter()
+            .find(|r| r.id == RegionId::Inspector)
+            .unwrap()
+            .visible
+    );
+    assert_eq!(
+        read(&doc, &Selector::layout(b)).value.layout,
+        WorkspaceLayout::default()
+    );
+    doc.reduce(Patch::Inspector {
+        workspace: a.clone(),
+        epoch,
+        page: InspectorPage::Files,
+        visible: None,
+    })
+    .unwrap();
+    assert!(
+        !read(&doc, &selector)
+            .value
+            .layout
+            .regions
+            .iter()
+            .find(|r| r.id == RegionId::Inspector)
+            .unwrap()
+            .visible
+    );
+    doc.reduce(Patch::ClearWorkspaceReferences {
+        workspace: a.clone(),
+        epoch,
+    })
+    .unwrap();
+    assert!(doc.reduce(choice).is_err());
+    assert!(doc.reduce(directories(vec![file("src")], vec![])).is_err());
+}
+
+#[test]
 fn project_order_validates_anchors_and_appends_new_members_without_reordering_survivors() {
     let mut doc = Document::default();
     let p = project("/p");

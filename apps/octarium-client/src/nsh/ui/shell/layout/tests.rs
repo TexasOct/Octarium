@@ -136,6 +136,19 @@ fn shell_installs_editable_binding_dynamically_without_global_ime_swallow() {
 }
 
 #[test]
+fn opening_narrow_overlay_does_not_reopen_closed_wide_inspector() {
+    run_checked(|| {
+        let (state, layout) = fixture(1600.);
+        layout.close_auxiliary(&state);
+        layout.size.set((1000., 900.));
+        layout.show_auxiliary(&state, AuxiliaryPage::Git);
+        assert!(layout.inspector_open().get());
+        layout.size.set((1600., 900.));
+        assert!(!layout.inspector_open().get());
+    });
+}
+
+#[test]
 fn docked_tools_selection_does_not_reopen_a_dismissed_narrow_drawer() {
     run_checked(|| {
         let (state, layout) = fixture(1000.0);

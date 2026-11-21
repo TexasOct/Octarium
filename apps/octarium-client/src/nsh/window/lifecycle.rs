@@ -131,6 +131,7 @@ impl ViewState {
             terminal_focus_blocked: signal(false),
             terminal_focus_request: signal(None),
             focused_content: signal(None),
+            presentation: Default::default(),
             layout_checkpoint: Default::default(),
             layout_preferences_error: signal(None),
             workspace_creation: signal_with(None, SignalEquals::Never),

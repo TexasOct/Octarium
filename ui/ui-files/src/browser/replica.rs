@@ -1,7 +1,17 @@
 //! Projection owner for the push-only directory source. No filesystem IO here.
+use octarium_domain::workspace::WorkspaceFileId;
+
 use super::*;
 use crate::DirectoryReplica;
 
+type SaveDisclosure =
+    Box<dyn Fn(&[WorkspaceFileId], &[WorkspaceFileId]) -> Result<(), String> + Send>;
+
+/// Initial disclosure is presentation state, not directory contents or authority.
+pub struct Disclosure {
+    pub expanded: Vec<WorkspaceFileId>,
+    pub save: SaveDisclosure,
+}
 impl FileBrowser {
     pub fn subscribe(
         scope: FilesScope,
@@ -9,6 +19,7 @@ impl FileBrowser {
         open: impl Fn() -> Result<Box<dyn DirectoryReplica>, String> + Send + 'static,
         request: Arc<AtomicU64>,
         preferences: FileTreePreferences,
+        disclosure: Disclosure,
         published: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
         let (commands, receiver) = mpsc::sync_channel::<FilesIntent>(16);
@@ -25,8 +36,11 @@ impl FileBrowser {
         let worker = thread::Builder::new()
             .name("octarium-files-projection".into())
             .spawn(move || {
-                let mut model =
-                    FilesTreeModel::new(actor_scope.workspace.workspace.clone(), root, []);
+                let mut model = FilesTreeModel::new(
+                    actor_scope.workspace.workspace.clone(),
+                    root,
+                    disclosure.expanded,
+                );
                 let wake = thread::current();
                 let start = || {
                     let mut replica = open()?;
@@ -69,8 +83,13 @@ impl FileBrowser {
                                 model.refresh_replica_root().err().map(|e| e.to_string());
                             continue;
                         }
+                        let before = model.expanded_paths();
                         intent_error =
                             apply_intent(&mut model, &actor_scope, intent, &mut ignored_reads);
+                        let after = model.expanded_paths();
+                        if intent_error.is_none() && current() && before != after {
+                            intent_error = (disclosure.save)(&before, &after).err();
+                        }
                         ignored_reads.clear(); // The pending generations define stream interest.
                     }
                     if let Some(source) = &mut replica {

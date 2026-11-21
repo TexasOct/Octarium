@@ -152,6 +152,8 @@ pub(crate) struct ViewState {
             octarium_store::workspaces::layout::LayoutFocus,
         )>,
     >,
+    pub(in crate::nsh) presentation:
+        Rc<std::cell::OnceCell<octarium_store::persistence::client_store::ClientStore>>,
     layout_checkpoint: LayoutCheckpoint,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,
     workspace_creation: Signal<Option<workspace::Creation>>,

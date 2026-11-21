@@ -1,8 +1,7 @@
 //! Read-only directory actor. The connection worker never waits for file IO.
 //!
-//! The actor lists through the injected [`WorkspaceService`] and invalidates
-//! through its [`DirectoryWatch`]; the client adapts its acquired workspace
-//! lane to both. A structure watch is not an editor content subscription.
+//! The actor projects an acquired directory replica. Its interest and tree disclosure
+//! are distinct from an editor content subscription.
 
 use std::{
     collections::VecDeque,
@@ -15,14 +14,16 @@ use std::{
 };
 
 mod replica;
-
 use octarium_api::WorkspaceKey;
 use octarium_domain::settings::file_tree::{FileTreePreferenceChange, FileTreePreferences};
 use octarium_sync::PoisonExt;
+pub use replica::Disclosure;
 
+#[cfg(test)]
+use crate::{DirectoryWatch, WorkspaceError, WorkspaceNode};
 use crate::{
-    DirectoryWatch, FilesTreeModel, FilesTreePath, TreeLoadRequest, TreeProjectionItem,
-    TreeProjectionKey, TreeProjectionModel, WorkspaceError, WorkspaceNode, WorkspaceService,
+    FilesTreeModel, FilesTreePath, TreeLoadRequest, TreeProjectionItem, TreeProjectionKey,
+    TreeProjectionModel,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -69,44 +70,6 @@ pub struct FileBrowser {
     worker: thread::Thread,
 }
 impl FileBrowser {
-    /// Start the actor for one observation. The service must belong to the
-    /// scope's workspace; its watch, if any, is admitted here, before the actor
-    /// runs, and owned by the actor from then on.
-    pub fn start(
-        scope: FilesScope,
-        root: String,
-        service: WorkspaceService,
-        request: Arc<AtomicU64>,
-    ) -> Result<Self, String> {
-        Self::start_with_preferences(
-            scope,
-            root,
-            service,
-            request,
-            FileTreePreferences::default(),
-        )
-    }
-
-    pub fn start_with_preferences(
-        scope: FilesScope,
-        root: String,
-        service: WorkspaceService,
-        request: Arc<AtomicU64>,
-        preferences: FileTreePreferences,
-    ) -> Result<Self, String> {
-        if service.workspace_id().map_err(|error| error.to_string())? != scope.workspace.workspace {
-            return Err("Files handle belongs to another workspace".into());
-        }
-        let watch = service.watch();
-        Self::spawn_with_watch(
-            scope,
-            root,
-            request,
-            move |path| service.list_dir(path.as_relative_path()),
-            watch,
-            preferences,
-        )
-    }
     #[cfg(test)]
     pub(crate) fn spawn(
         scope: FilesScope,
@@ -123,6 +86,7 @@ impl FileBrowser {
             FileTreePreferences::default(),
         )
     }
+    #[cfg(test)]
     fn spawn_with_watch(
         scope: FilesScope,
         root: String,
@@ -340,6 +304,7 @@ fn combine_errors(error: Option<String>, watch_error: &Option<String>) -> Option
         (None, watch_error) => watch_error.clone(),
     }
 }
+#[cfg(test)]
 fn invalidate_watch(
     model: &mut FilesTreeModel,
     watch: &mut Option<Box<dyn DirectoryWatch>>,

@@ -1,7 +1,7 @@
 //! Project-local order reduction. This has no daemon mutation effect.
 
-use octarium_api::{BackendId, WorkspaceKey, snapshots::RegistryVersion};
-use octarium_domain::workspace::WorkspaceDefinition;
+use octarium_api::{BackendId, WorkspaceKey};
+use octarium_domain::workspace::{ProjectId, WorkspaceId};
 
 use super::{ProjectScope, Refusal};
 
@@ -26,30 +26,13 @@ pub(crate) struct OrderView<'a> {
     pub grouping: Grouping,
     pub project: &'a ProjectScope,
     pub registry_backend: &'a BackendId,
-    pub registry_version: &'a RegistryVersion,
-    pub visible: &'a [WorkspaceDefinition],
+    pub visible: &'a [(WorkspaceId, ProjectId)],
     pub revision: u64,
-    pub ordered: &'a [WorkspaceKey],
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ApplyOrder {
-    pub intent: MoveWithinProject,
-    pub registry_version: RegistryVersion,
-    pub ordered: Vec<WorkspaceKey>,
 }
 
 impl MoveWithinProject {
-    pub(crate) fn plan(self, view: &OrderView<'_>) -> Result<ApplyOrder, Refusal> {
-        let ordered = self.reduce(view)?;
-        Ok(ApplyOrder {
-            intent: self,
-            registry_version: view.registry_version.clone(),
-            ordered,
-        })
-    }
-
-    fn reduce(&self, view: &OrderView<'_>) -> Result<Vec<WorkspaceKey>, Refusal> {
+    /// Validate at the point of drop. Only the Store computes and commits the resulting order.
+    pub(crate) fn validate(&self, view: &OrderView<'_>) -> Result<(), Refusal> {
         if view.project != &self.project || view.registry_backend != &self.project.backend {
             return Err(Refusal::WrongScope);
         }
@@ -60,53 +43,11 @@ impl MoveWithinProject {
             if key.backend != self.project.backend {
                 return Err(Refusal::WrongScope);
             }
-            match view.visible.iter().find(|row| row.id == key.workspace) {
-                Some(row) if row.project_id == self.project.project => (),
+            match view.visible.iter().find(|(id, _)| id == &key.workspace) {
+                Some((_, owner)) if owner == &self.project.project => (),
                 Some(_) => return Err(Refusal::WrongScope),
                 None => return Err(Refusal::Stale),
             }
-        }
-        let mut ordered = view.ordered.to_vec();
-        for row in view
-            .visible
-            .iter()
-            .filter(|row| row.project_id == self.project.project)
-        {
-            let key = WorkspaceKey {
-                backend: self.project.backend.clone(),
-                workspace: row.id.clone(),
-            };
-            if !ordered.contains(&key) {
-                ordered.push(key);
-            }
-        }
-        if self.before.as_ref() != Some(&self.moved) {
-            let from = ordered
-                .iter()
-                .position(|key| key == &self.moved)
-                .ok_or(Refusal::Stale)?;
-            let moved = ordered.remove(from);
-            let to = match &self.before {
-                Some(anchor) => ordered
-                    .iter()
-                    .position(|key| key == anchor)
-                    .ok_or(Refusal::Stale)?,
-                None => ordered.len(),
-            };
-            ordered.insert(to, moved);
-        }
-        Ok(ordered)
-    }
-}
-
-impl ApplyOrder {
-    /// Recheck while accepting the project-local Store CAS, not after an
-    /// asynchronous disk acknowledgement. A refusal tells the caller to refresh.
-    pub(crate) fn validate_at_commit(&self, view: &OrderView<'_>) -> Result<(), Refusal> {
-        if &self.registry_version != view.registry_version
-            || self.intent.reduce(view)? != self.ordered
-        {
-            return Err(Refusal::Stale);
         }
         Ok(())
     }

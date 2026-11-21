@@ -7,7 +7,7 @@ use octarium_api::{
 };
 use octarium_domain::{
     SessionId,
-    workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
+    workspace::{ProjectId, WorkspaceId},
 };
 
 use super::{
@@ -112,28 +112,19 @@ fn switch_receipts_are_window_local_and_exact() {
 fn reorder_revalidates_visible_anchors_and_project_before_commit() {
     let scope = project("/one");
     let other = project("/two");
-    let row = |id: &str, project: &ProjectScope| WorkspaceDefinition {
-        id: workspace(id).workspace,
-        project_id: project.project.clone(),
-        name: id.into(),
-        session_ids: vec![],
-    };
+    let row = |id: &str, project: &ProjectScope| (workspace(id).workspace, project.project.clone());
     let rows = [
         row("a", &scope),
         row("b", &scope),
         row("new", &scope),
         row("c", &other),
     ];
-    let ordered = [workspace("a"), workspace("b")];
-    let version = registry(8);
     let mut view = OrderView {
         grouping: Grouping::ByProject,
         project: &scope,
         registry_backend: &scope.backend,
-        registry_version: &version,
         visible: &rows,
         revision: 7,
-        ordered: &ordered,
     };
     let intent = |anchor| MoveWithinProject {
         project: scope.clone(),
@@ -141,24 +132,23 @@ fn reorder_revalidates_visible_anchors_and_project_before_commit() {
         before: Some(anchor),
         expected_order_revision: 7,
     };
-    assert_eq!(intent(workspace("c")).plan(&view), Err(Refusal::WrongScope));
+    assert_eq!(
+        intent(workspace("c")).validate(&view),
+        Err(Refusal::WrongScope)
+    );
     let mut foreign = workspace("a");
     foreign.backend = BackendId::parse("another").unwrap();
-    assert_eq!(intent(foreign).plan(&view), Err(Refusal::WrongScope));
-    let patch = intent(workspace("a")).plan(&view).unwrap();
-    assert_eq!(
-        patch.ordered,
-        [workspace("b"), workspace("a"), workspace("new")]
-    );
-    assert_eq!(patch.validate_at_commit(&view), Ok(()));
+    assert_eq!(intent(foreign).validate(&view), Err(Refusal::WrongScope));
+    let action = intent(workspace("a"));
+    assert_eq!(action.validate(&view), Ok(()));
     view.visible = &rows[1..];
-    assert_eq!(patch.validate_at_commit(&view), Err(Refusal::Stale));
+    assert_eq!(action.validate(&view), Err(Refusal::Stale));
     view.visible = &rows;
     view.revision += 1;
-    assert_eq!(patch.validate_at_commit(&view), Err(Refusal::Stale));
+    assert_eq!(action.validate(&view), Err(Refusal::Stale));
     view.revision -= 1;
     view.grouping = Grouping::ByStatus;
-    assert_eq!(intent(workspace("a")).plan(&view), Err(Refusal::Stale));
+    assert_eq!(intent(workspace("a")).validate(&view), Err(Refusal::Stale));
 }
 
 #[test]

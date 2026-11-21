@@ -47,7 +47,7 @@ pub(crate) struct Layout {
     pub(crate) files_visible: Memo<bool>,
     pub(crate) subagents_visible: Memo<bool>,
     pub(crate) git_visible: Memo<bool>,
-    pub(crate) auxiliary: Signal<Option<AuxiliaryPage>>,
+    docked_visible: Signal<bool>,
     last_auxiliary: Signal<AuxiliaryPage>,
     pub(crate) navigation_collapsed: Signal<bool>,
     pub(crate) navigation_overlay_open: Signal<bool>,
@@ -106,8 +106,13 @@ impl Layout {
                 !navigation_collapsed.get()
             }
         });
-        let auxiliary = signal(Some(AuxiliaryPage::Files));
+        let docked_visible = signal(true);
+        let last_auxiliary = signal(AuxiliaryPage::Files);
         let inspector_overlay_open = signal(false);
+        let auxiliary = computed(move || {
+            (docked_visible.get() || (inspector_overlay.get() && inspector_overlay_open.get()))
+                .then(|| last_auxiliary.get())
+        });
         let navigation_resize = signal(ResizeState::default());
         let inspector_resize = signal(ResizeState::default());
         let widths = computed(move || {
@@ -137,8 +142,8 @@ impl Layout {
             files_visible: computed(move || auxiliary.get() == Some(AuxiliaryPage::Files)),
             subagents_visible: computed(move || auxiliary.get() == Some(AuxiliaryPage::Subagents)),
             git_visible: computed(move || auxiliary.get() == Some(AuxiliaryPage::Git)),
-            auxiliary,
-            last_auxiliary: signal(AuxiliaryPage::Files),
+            docked_visible,
+            last_auxiliary,
             navigation_collapsed,
             navigation_overlay_open,
             compact_page,
@@ -156,6 +161,35 @@ impl Layout {
             navigation_trigger: element_ref(),
             inspector_trigger: element_ref(),
         };
+        let selected = state.model;
+        let presentation = state.presentation.clone();
+        let hydrated = layout.clone();
+        let target = computed(move || selected.with(|m| m.selected.clone()));
+        effect(move || {
+            let key = target.get();
+            let Some(store) = presentation.get() else {
+                return;
+            };
+            use octarium_store::persistence::client_store::{InspectorPage, RegionId, Selector};
+            let record = key
+                .map(|k| store.read(&Selector::layout(k)).value)
+                .unwrap_or_default();
+            let page = match record.layout.inspector_page {
+                InspectorPage::Git => AuxiliaryPage::Git,
+                InspectorPage::Subagents => AuxiliaryPage::Subagents,
+                _ => AuxiliaryPage::Files,
+            };
+            let visible = record
+                .layout
+                .regions
+                .iter()
+                .any(|r| r.id == RegionId::Inspector && r.visible);
+            batch(|| {
+                hydrated.last_auxiliary.set(page);
+                hydrated.docked_visible.set(visible);
+                hydrated.inspector_overlay_open.set(false)
+            });
+        });
         let overlay = layout.clone();
         let lease = octarium_ui_theme::occlusion::Lease::focus_only();
         effect(move || lease.set(overlay.focus_overlay_open()));
@@ -226,18 +260,63 @@ impl Layout {
         }
     }
     pub(crate) fn inspector_open(&self) -> Memo<bool> {
-        let auxiliary = self.auxiliary;
+        let visible = self.docked_visible;
         let overlay = self.inspector_overlay;
         let overlay_open = self.inspector_overlay_open;
-        computed(move || auxiliary.get().is_some() && (!overlay.get() || overlay_open.get()))
+        computed(move || {
+            if overlay.get() {
+                overlay_open.get()
+            } else {
+                visible.get()
+            }
+        })
+    }
+    fn save_auxiliary(
+        &self,
+        state: &ViewState,
+        choice: AuxiliaryPage,
+        visible: Option<bool>,
+    ) -> bool {
+        use octarium_store::persistence::client_store::{InspectorPage, Patch, Selector};
+        let Some(store) = state.presentation.get() else {
+            return true;
+        };
+        let Some(workspace) = state.model.with_untracked(|m| m.selected.clone()) else {
+            return true;
+        };
+        let epoch = store.read(&Selector::layout(workspace.clone())).value.epoch;
+        let page = match choice {
+            AuxiliaryPage::Files => InspectorPage::Files,
+            AuxiliaryPage::Git => InspectorPage::Git,
+            AuxiliaryPage::Subagents => InspectorPage::Subagents,
+        };
+        if let Err(e) = store.submit(Patch::Inspector {
+            workspace,
+            epoch,
+            page,
+            visible,
+        }) {
+            state.model.update(|m| m.error = Some(e.to_string()));
+            return false;
+        }
+        true
     }
     pub(crate) fn show_auxiliary(&self, state: &ViewState, choice: AuxiliaryPage) {
         if state.navigation_blocked() {
             return;
         }
+        if !self.save_auxiliary(
+            state,
+            choice,
+            (!self.inspector_overlay.get_untracked()).then_some(true),
+        ) {
+            return;
+        }
         self.last_auxiliary.set(choice);
         self.navigation_overlay_open.set(false);
-        self.auxiliary.set(Some(choice));
+        if !self.inspector_overlay.get_untracked() {
+            self.docked_visible.set(true)
+        }
         // Choosing a docked page must not arm a future narrow overlay.
         self.inspector_overlay_open
             .set(self.inspector_overlay.get_untracked());
@@ -250,16 +329,17 @@ impl Layout {
         if !state.navigation_blocked() {
             if self.inspector_overlay.get_untracked() {
                 self.inspector_overlay_open.set(false);
-            } else {
-                self.auxiliary.set(None);
+            } else if self.save_auxiliary(state, self.last_auxiliary.get_untracked(), Some(false)) {
+                self.docked_visible.set(false);
             }
         }
     }
     pub(crate) fn toggle_auxiliary(&self, state: &ViewState) {
-        if self.auxiliary.get_untracked().is_some()
-            && (!self.inspector_overlay.get_untracked()
-                || self.inspector_overlay_open.get_untracked())
-        {
+        if if self.inspector_overlay.get_untracked() {
+            self.inspector_overlay_open.get_untracked()
+        } else {
+            self.docked_visible.get_untracked()
+        } {
             self.close_auxiliary(state);
         } else {
             self.show_auxiliary(state, self.last_auxiliary.get_untracked());

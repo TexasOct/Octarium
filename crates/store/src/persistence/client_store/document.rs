@@ -121,6 +121,20 @@ pub enum Patch {
         epoch: LayoutEpoch,
         layout: WorkspaceLayout,
     },
+    /// Only change the Inspector's user choice, never dock geometry or tree disclosure.
+    Inspector {
+        workspace: WorkspaceKey,
+        epoch: LayoutEpoch,
+        page: super::InspectorPage,
+        visible: Option<bool>,
+    },
+    /// Relative directory changes, not an entire tree captured by a stale observer.
+    Disclosure {
+        workspace: WorkspaceKey,
+        epoch: LayoutEpoch,
+        opened: Vec<octarium_domain::workspace::WorkspaceFileId>,
+        closed: Vec<octarium_domain::workspace::WorkspaceFileId>,
+    },
     /// Clear persisted local references after the controller receives a valid lifecycle event.
     /// Checks epoch, not revision, so current geometry is kept even if another window edited it.
     ClearWorkspaceReferences {
@@ -342,6 +356,22 @@ impl Document {
                         visible,
                     } => {
                         let allowed = self.order_members(&project, &visible)?;
+                        // Active new members have no saved slot yet. Validate/reorder in one CAS;
+                        // never drop persisted invisible (including archived) siblings.
+                        if self.workspace_order.iter().any(|(other, order)| {
+                            other.backend == project.backend
+                                && other != &project
+                                && order.value.workspaces.iter().any(|id| allowed.contains(id))
+                        }) {
+                            return Err(invalid("foreign project member"));
+                        }
+                        let present: HashSet<_> = value.workspaces.iter().cloned().collect();
+                        value.workspaces.extend(
+                            visible
+                                .iter()
+                                .map(|k| k.workspace.clone())
+                                .filter(|id| !present.contains(id)),
+                        );
                         let locate = |key: &WorkspaceKey, list: &[WorkspaceId]| {
                             if key.backend != project.backend || !allowed.contains(&key.workspace) {
                                 return Err(invalid(
@@ -400,6 +430,61 @@ impl Document {
                         layout,
                     }),
                 );
+                vec![Key::Layout(workspace)]
+            }
+            Patch::Inspector {
+                ref workspace,
+                epoch,
+                ..
+            }
+            | Patch::Disclosure {
+                ref workspace,
+                epoch,
+                ..
+            } => {
+                let workspace = workspace.clone();
+                let old = self.layout.get(&workspace);
+                layout_epoch(old, epoch)?;
+                if self.cleared(&workspace) {
+                    return Err(stale_epoch());
+                }
+                let mut value = old.map(|v| v.value.clone()).unwrap_or_default();
+                let layout = &mut value.layout;
+                match patch {
+                    Patch::Inspector { page, visible, .. } => {
+                        let region = layout
+                            .regions
+                            .iter_mut()
+                            .find(|r| r.id == super::RegionId::Inspector)
+                            .ok_or_else(|| invalid("missing inspector"))?;
+                        if layout.inspector_page == page
+                            && visible.is_none_or(|v| v == region.visible)
+                        {
+                            return Ok(Vec::new());
+                        }
+                        layout.inspector_page = page;
+                        if let Some(v) = visible {
+                            region.visible = v;
+                        }
+                    }
+                    Patch::Disclosure { opened, closed, .. } => {
+                        let mut paths: std::collections::BTreeSet<_> =
+                            layout.expanded_directories.iter().cloned().collect();
+                        for path in closed {
+                            paths.remove(&path);
+                        }
+                        paths.extend(opened);
+                        let next: Vec<_> = paths.into_iter().collect();
+                        if next == layout.expanded_directories {
+                            return Ok(Vec::new());
+                        }
+                        layout.expanded_directories = next;
+                    }
+                    _ => unreachable!(),
+                }
+                value.validate()?;
+                self.layout
+                    .insert(workspace.clone(), versioned_layout(value));
                 vec![Key::Layout(workspace)]
             }
             Patch::ClearWorkspaceReferences { workspace, epoch } => {

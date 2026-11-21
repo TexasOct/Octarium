@@ -4,7 +4,10 @@ use octarium_domain::settings::file_tree::{
     FileTreePreferenceChange as Change, FileTreePreferences, FileTreeSortDirection as Direction,
     FileTreeSortField as Field,
 };
-use octarium_ui_files::{FilesTreePath, TreeProjectionKey, WorkspaceService, browser::FilesAction};
+use octarium_ui_files::{
+    DirectoryReplica, DirectoryUpdate, FilesTreePath, TreeProjectionKey,
+    browser::{Disclosure, FilesAction},
+};
 use octarium_ui_settings::preferences::{Preferences, Update};
 
 use super::*;
@@ -32,16 +35,45 @@ fn scope() -> FilesScope {
         incarnation: 1,
     }
 }
+#[derive(Default)]
+struct EmptyReplica {
+    pending: Vec<DirectoryUpdate>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+impl DirectoryReplica for EmptyReplica {
+    fn set_interest(&mut self, dirs: Vec<(std::path::PathBuf, u64)>) {
+        self.pending
+            .extend(dirs.into_iter().map(|(path, token)| DirectoryUpdate {
+                path,
+                token,
+                entries: Ok(vec![]),
+            }));
+        if let Some(w) = &self.wake {
+            w();
+        }
+    }
+    fn take_updates(&mut self) -> Result<Vec<DirectoryUpdate>, String> {
+        Ok(std::mem::take(&mut self.pending))
+    }
+    fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.wake = Some(wake);
+    }
+}
 fn actor(worker: &mut Worker) {
     let scope = scope();
     worker.model.files.scope = Some(scope.clone());
     worker.files = Some(
-        FileBrowser::start_with_preferences(
-            scope.clone(),
+        FileBrowser::subscribe(
+            scope,
             "root".into(),
-            WorkspaceService::new(scope.workspace.workspace, |_| Ok(vec![])),
+            || Ok(Box::new(EmptyReplica::default())),
             worker.request.clone(),
             FileTreePreferences::default(),
+            Disclosure {
+                expanded: vec![],
+                save: Box::new(|_, _| Ok(())),
+            },
+            || {},
         )
         .unwrap(),
     );

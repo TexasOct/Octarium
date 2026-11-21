@@ -3,6 +3,7 @@ mod archive;
 mod binding;
 mod model;
 mod presentation;
+mod reorder;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -45,9 +46,15 @@ pub(crate) fn navigation(
     let disclosure_revision = signal(0_u64);
     let mode = signal(Mode::Projects);
     let projection = binding.clone();
+    let targets = reorder::Targets::default();
+    let store = state.presentation.clone();
     let rows = computed(move || {
         disclosure_revision.get();
-        model.with(|model| projection.borrow_mut().rows(model, mode.get()))
+        model.with(|model| {
+            projection
+                .borrow_mut()
+                .ordered_rows(model, mode.get(), store.get())
+        })
     });
     let empty = computed(move || rows.get().is_empty());
     let has_projects = computed(move || model.with(|model| !model.projects.is_empty()));
@@ -346,6 +353,15 @@ pub(crate) fn navigation(
                                         .modern_secondary()
                                 },
                             ));
+                        let row_button = targets.trigger(
+                            state.clone(),
+                            row,
+                            mode,
+                            rows,
+                            disclosure_revision,
+                            trigger.clone(),
+                            row_button,
+                        );
                         let row_button = rename_menu(state.clone(), row, trigger, row_button, copy);
                         view()
                             .flex_col()
