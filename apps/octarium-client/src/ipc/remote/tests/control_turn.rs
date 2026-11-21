@@ -185,7 +185,7 @@ fn ping_write_failure_between_chunks_fences_the_remaining_batch() {
     client.control_lane.pending_calls.lock_or_recover().insert(
         original,
         PendingCall {
-            registration: Arc::new(()),
+            registration: Arc::new(None),
             sender: send,
             history: None,
         },

@@ -8,7 +8,7 @@ use octarium_wire::session::WireSessionUpdate;
 
 use super::*;
 
-fn snapshot() -> SessionSnapshot {
+pub(super) fn snapshot() -> SessionSnapshot {
     let key = SessionKey {
         workspace: WorkspaceKey {
             backend: BackendId::parse("local").unwrap(),

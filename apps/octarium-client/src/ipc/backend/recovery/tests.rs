@@ -28,10 +28,12 @@ fn scope() -> WorkspaceKey {
 }
 
 fn commands() -> (
-    RequestQueue<QueuedCommand, CommandResult>,
+    impl Fn(QueuedCommand) -> Result<RequestHandle<CommandResult>, BackendError> + Clone,
     octarium_api::requests::RequestReceiver<QueuedCommand, CommandResult>,
 ) {
-    RequestQueue::bounded(service(), NonZeroUsize::new(1).unwrap())
+    let (queue, receiver) =
+        octarium_api::requests::RequestQueue::bounded(service(), NonZeroUsize::new(1).unwrap());
+    (move |command| queue.submit(command), receiver)
 }
 
 fn grant(

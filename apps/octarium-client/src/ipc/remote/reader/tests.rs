@@ -13,7 +13,7 @@ fn history_fragments_require_a_contiguous_matching_reply() {
         id.clone(),
         PendingCall {
             sender,
-            registration: Arc::new(()),
+            registration: Arc::new(None),
             history: Some(Vec::new()),
         },
     )]));
@@ -86,7 +86,7 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
             RequestId::new("malformed-test", Epoch(1), 1),
             PendingCall {
                 sender,
-                registration: Arc::new(()),
+                registration: Arc::new(None),
                 history: None,
             },
         );

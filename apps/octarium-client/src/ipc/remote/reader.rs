@@ -8,7 +8,7 @@ mod tests;
 
 fn deliver_result(result: OperationResult, pending: &Mutex<PendingCalls>) {
     if let Some(call) = pending.lock_or_recover().remove(&result.id) {
-        let _ = call.sender.send(Reply::Result(result));
+        call.deliver(Reply::Result(result));
     }
 }
 
@@ -32,8 +32,9 @@ fn receive_history(
         if bytes.is_empty() {
             return None;
         }
-        let call = pending.remove(&id)?;
-        let _ = call.sender.send(Reply::History(call.history?));
+        let mut call = pending.remove(&id)?;
+        let bytes = call.history.take()?;
+        call.deliver(Reply::History(bytes));
     } else {
         bytes.try_reserve(fragment.bytes.len()).ok()?;
         bytes.extend_from_slice(fragment.bytes);
