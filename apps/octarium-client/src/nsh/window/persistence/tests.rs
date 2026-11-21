@@ -41,6 +41,24 @@ fn desktop_round_trip_keeps_split_order_selected_and_active_leaf() {
 }
 
 #[test]
+fn dock_snapshot_can_run_after_drag_listener_owner_is_disposed() {
+    run(|state, a, _| {
+        let capture = state
+            .capture_tab_drag(PaneItem::Session(a.clone()))
+            .unwrap();
+        state.drop_tab_at(&capture, LeafId(0), Edge::Right).unwrap();
+        let expected = state.dock_snapshot(&a.workspace);
+        let (listener, ()) = create_root(|| ());
+        // Drag publication can unmount the source row before its release listener
+        // reaches the checkpoint. The window and its retained state remain live.
+        listener.run(|| {
+            listener.dispose();
+            assert_eq!(state.dock_snapshot(&a.workspace), expected);
+        });
+    });
+}
+
+#[test]
 fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     use std::time::{Duration, Instant};
 

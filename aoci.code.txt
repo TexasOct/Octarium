@@ -303,7 +303,7 @@ focus.rs[AU6M]: F:将终端焦点一次性交给本窗当前宿主 | R:- | A:req
 lifecycle.rs[AU6M]: F:初始化窗口信号并批量接收运行时模型，处理注册、会话创建及原生编辑回执 | R:code:apps/octarium-client/src/runtime/lifecycle.rs,code:apps/octarium-client/src/nsh/window/workspace.rs | A:poll_connection | S:拒绝的模型不能压掉独立回执；Files 唤醒与计时后备共用批处理，信号值暂时取出时不允许运行观察效果。
 model.rs[DU5M]: F:将运行时快照投影为窗口输入、文件及组合器模型 | R:- | A:Model,observed_scope,matches_registry | S:观察工作区的权限与注册表请求的权限独立；水位表示处理完毕，不代表成功。
 pane.rs[AU5M]: F:组合窗口面板选中、分割与保留资源的放置逻辑 | R:code:apps/octarium-client/src/nsh/window/pane/placement.rs,code:apps/octarium-client/src/nsh/window/pane/projection.rs | A:- | S:-
-persistence.rs[AP6L]: F:将窗口内容拓扑、标签顺序和焦点经工作区控制器保存和恢复 | R:code:apps/octarium-client/src/runtime/workspace/controller/content.rs,code:apps/octarium-client/src/nsh/window/persistence/topology.rs | A:install_local_topology,reconcile_dock_tabs | S:布局来自展示存储而非旧偏好；恢复需观察及终端请求匹配，焦点确认前保留原意图。
+persistence.rs[AP6L]: F:将窗口内容拓扑、标签顺序、选中项和焦点经工作区控制器保存和恢复 | R:code:apps/octarium-client/src/runtime/workspace/controller/content.rs,code:apps/octarium-client/src/nsh/window/persistence/topology.rs,code:apps/octarium-client/src/nsh/window/pane/projection.rs | A:install_local_topology,reconcile_dock_tabs | S:布局来自展示存储而非旧偏好；拖拽提交后的快照不得依赖源标签 owner。恢复需观察及终端请求匹配，焦点确认前保留原意图。
 rename.rs[AU6M]: F:绑定窗口重命名表单到捕获目标并观察原请求 | R:- | A:Target,confirm_name,poll_name | S:隐藏等待中或未知结果的表单不取消操作；恢复分配新展示令牌，拒绝旧回调。
 selection.rs[AU6S]: F:维护工作区选择意图、准入请求与观察事实 | R:- | A:WorkspaceSelectionPort,WorkspaceSelection | S:必须同时匹配请求和目标，不能凭 A→B→A 的相同键接受旧结果；准入不授予观察或驻留。
 session.rs[AU6M]: F:为会话选择、创建结果与历史请求仲裁窗口及宿主 | R:code:apps/octarium-client/src/runtime/session.rs | A:admit_session,request_history | S:窗口只跟随已列出的匹配会话回执；选中会话页签不触发首发，也不等投递结果。历史请求与导航同序。
@@ -343,7 +343,7 @@ tests.rs[TU4S]: F:验证窗口运行时轮询的唤醒、模型去重和组合�
 ===/<repository>/apps/octarium-client/src/nsh/window/pane/===
 item.rs[DU5T]: F:定义面板中工作区文件、会话与终端的规范资源身份 | R:code:apps/octarium-client/src/nsh/window/pane/projection.rs | A:- | S:渲染归 Dock，精确身份归窗口
 placement.rs[DU6S]: F:按规范资源身份维护摆放目的地与导航命令 | R:code:apps/octarium-client/src/nsh/window/pane/projection.rs | A:Destinations | S:导航或改摆放不等同于关闭资源
-projection.rs[AU6L]: F:为某个叶面板投影选择、标签、打开动作和可关闭资源 | R:code:apps/octarium-client/src/nsh/window/pane/placement.rs,code:apps/octarium-client/src/nsh/window/closing.rs | A:Pane,items,selected,publish_navigation | S:叶内导航复用窗口的规范摆放，实际关闭仍需原资源捕获
+projection.rs[AU6L]: F:生成叶面板的逻辑标签与选中项，处理窗格导航和资源操作 | R:code:apps/octarium-client/src/nsh/window/pane/placement.rs,code:apps/octarium-client/src/nsh/window/closing.rs | A:Pane,items,selected,snapshot_tabs,publish_navigation | S:布局检查点可能在拖拽源标签卸载后运行，快照只读窗口保留的状态，不创建挂在当前回调 owner 下的 memo；实际关闭仍需原资源捕获。
 terminal.rs[DU5T]: F:定义供窗口状态和 Dock 宿主复用的终端标签投影 | R:code:apps/octarium-client/src/nsh/window/pane/projection.rs | A:Projection | S:-
 
 ===/<repository>/apps/octarium-client/src/nsh/window/pane/placement/===
@@ -353,7 +353,7 @@ tests.rs[TU4T]: F:验证资源槽位相互独立，紧凑模式只改变投影 |
 tests.rs[TU4L]: F:验证面板投影不会因无关更新重新计算，并覆盖资源导航、摆放和关闭 | R:code:apps/octarium-client/src/nsh/window/pane/projection.rs | A:- | S:-
 
 ===/<repository>/apps/octarium-client/src/nsh/window/persistence/===
-tests.rs[TP4M]: F:验证分屏次序、选中标签与终端归属的布局往返，以及拒绝不受支持的布局 | R:code:apps/octarium-client/src/nsh/window/persistence.rs | A:- | S:逻辑标签关闭后不会因默认恢复而复活。
+tests.rs[TP4M]: F:验证分屏次序、选中标签与终端归属的布局往返，覆盖拖拽监听器销毁后的快照和不受支持的布局 | R:code:apps/octarium-client/src/nsh/window/persistence.rs | A:- | S:逻辑标签关闭后不会因默认恢复而复活。
 topology.rs[IP5T]: F:在磁盘桌面快照和资源无关的 Dock 树之间转换拓扑 | R:code:apps/octarium-client/src/nsh/window/persistence.rs | A:snapshot | S:-
 
 ===/<repository>/apps/octarium-client/src/nsh/window/persistence/topology/===

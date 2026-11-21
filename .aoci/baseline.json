@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T09:55:13Z",
-  "updated_at": "2026-11-21T00:50:27Z",
+  "updated_at": "2026-11-21T01:20:13Z",
   "files": {
     ".cargo/config.toml": {
       "role": "index",
@@ -83,9 +83,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "3af3a7eee9d230e7fc0b946653fedc842d6175c4f8cdca7eba7bd4c305e25a22",
-      "size": 473846,
-      "normalized_sha256": "3af3a7eee9d230e7fc0b946653fedc842d6175c4f8cdca7eba7bd4c305e25a22"
+      "sha256": "a5e313c5adba68125fb319fcb00664cda85060ff9399b9c76b9edc91847c9399",
+      "size": 474124,
+      "normalized_sha256": "a5e313c5adba68125fb319fcb00664cda85060ff9399b9c76b9edc91847c9399"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1409,9 +1409,9 @@
     },
     "apps/octarium-client/src/nsh/window/pane/projection.rs": {
       "role": "index",
-      "sha256": "699b940937bb8ff639aaf342408f9fa7ad7963df07e1ce34a6497eccd534cbcb",
-      "size": 31065,
-      "normalized_sha256": "699b940937bb8ff639aaf342408f9fa7ad7963df07e1ce34a6497eccd534cbcb"
+      "sha256": "49f7749a53300eabd96748c71d99c9ea152c012c7c6fa47c7561b310eaef5665",
+      "size": 32347,
+      "normalized_sha256": "49f7749a53300eabd96748c71d99c9ea152c012c7c6fa47c7561b310eaef5665"
     },
     "apps/octarium-client/src/nsh/window/pane/projection/tests.rs": {
       "role": "index",
@@ -1427,15 +1427,15 @@
     },
     "apps/octarium-client/src/nsh/window/persistence.rs": {
       "role": "index",
-      "sha256": "f23a3764dde2afe28d73d8a16800a63b7680de6050db4886c3872f75b4bdc855",
-      "size": 35144,
-      "normalized_sha256": "f23a3764dde2afe28d73d8a16800a63b7680de6050db4886c3872f75b4bdc855"
+      "sha256": "f05c04ba7418dff413e9a624e8ea5b267fe0183172141d4c578d641ff4c8db70",
+      "size": 35036,
+      "normalized_sha256": "f05c04ba7418dff413e9a624e8ea5b267fe0183172141d4c578d641ff4c8db70"
     },
     "apps/octarium-client/src/nsh/window/persistence/tests.rs": {
       "role": "index",
-      "sha256": "1b6def6b1ea55c42f7348afc11d2c1bb40ce38e1a19cae7473c7dd9903298cc0",
-      "size": 12427,
-      "normalized_sha256": "1b6def6b1ea55c42f7348afc11d2c1bb40ce38e1a19cae7473c7dd9903298cc0"
+      "sha256": "653b2e608898e26e8af1ab792a507716d6b1c42193c5f18f9fb52c67559c5047",
+      "size": 13129,
+      "normalized_sha256": "653b2e608898e26e8af1ab792a507716d6b1c42193c5f18f9fb52c67559c5047"
     },
     "apps/octarium-client/src/nsh/window/persistence/tests/restart.rs": {
       "role": "observe",

@@ -1,7 +1,8 @@
 //! Leaf-local navigation with shared canonical placement and real-close custody.
 use nsh_core::prelude::*;
+use octarium_api::{SessionKey, WorkspaceKey};
 
-use super::placement::{CanonicalHost, ResourceIdentity, ResourcePlacementId};
+use super::placement::{CanonicalHost, Destinations, ResourceIdentity, ResourcePlacementId};
 pub(crate) use crate::nsh::window::pane::item::PaneItem;
 use crate::nsh::window::{
     ViewState,
@@ -40,15 +41,9 @@ impl Pane {
                 item_evaluations.set((items + 1, selected));
             }
             let selected = session.get();
-            let mut items =
+            let items =
                 destination.with(|d| d.as_ref().map(|d| d.items.clone()).unwrap_or_default());
-            if let Some(workspace) = workspace.get()
-                && let Some(key) = selected.filter(|key| key.workspace == workspace)
-                && !items.contains(&PaneItem::Session(key.clone()))
-            {
-                items.insert(0, PaneItem::Session(key));
-            }
-            items
+            Self::tab_items(items, workspace.get().as_ref(), selected)
         });
         let selected = computed(move || {
             #[cfg(test)]
@@ -69,6 +64,46 @@ impl Pane {
             evaluations,
         }
     }
+    fn tab_items(
+        mut items: Vec<PaneItem>,
+        workspace: Option<&WorkspaceKey>,
+        session: Option<SessionKey>,
+    ) -> Vec<PaneItem> {
+        if let Some(key) = session.filter(|key| Some(&key.workspace) == workspace) {
+            let item = PaneItem::Session(key);
+            if !items.contains(&item) {
+                items.insert(0, item);
+            }
+        }
+        items
+    }
+
+    /// A checkpoint can run after the source tab has unmounted during its own
+    /// drag listener. Read retained state without allocating owner-scoped memos.
+    pub(in crate::nsh::window) fn snapshot_tabs(
+        state: &ViewState,
+    ) -> (Vec<PaneItem>, Option<PaneItem>) {
+        let workspace = state.selected_workspace.get_untracked();
+        let Destinations { items, selected } = state.placements.with_untracked(|p| {
+            workspace
+                .as_ref()
+                .and_then(|workspace| {
+                    p.destinations
+                        .get(&(workspace.clone(), state.leaf_id()))
+                        .cloned()
+                })
+                .unwrap_or_default()
+        });
+        let session = state.selected.get_untracked();
+        let items = Self::tab_items(items, workspace.as_ref(), session.clone());
+        let selected = if state.session_surface.get_untracked() {
+            session.map(PaneItem::Session)
+        } else {
+            selected
+        };
+        (items, selected)
+    }
+
     pub(crate) fn items(&self) -> Memo<Vec<PaneItem>> {
         self.items
     }

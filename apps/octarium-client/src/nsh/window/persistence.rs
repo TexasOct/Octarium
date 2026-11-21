@@ -275,11 +275,8 @@ impl ViewState {
                     fill(state, second)?;
                 }
                 LayoutNode::Leaf { id, tabs, selected } => {
-                    let pane = Pane::new(&state.for_leaf(*id as usize));
-                    let items = pane.items().get_untracked();
-                    *selected = pane
-                        .selected()
-                        .get_untracked()
+                    let (items, active_tab) = Pane::snapshot_tabs(&state.for_leaf(*id as usize));
+                    *selected = active_tab
                         .and_then(|item| items.iter().position(|i| i == &item))
                         .or_else(|| (!items.is_empty()).then_some(0));
                     *tabs = items
