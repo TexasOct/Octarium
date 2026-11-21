@@ -160,7 +160,7 @@ write backend authority or bypass corrupt/foreign input. See
 
 [`persistence::client_store::ClientStore`](src/persistence/client_store.rs) opens one
 writer per client data directory and is cloned into windows and Settings. Its
-only document is `client-presentation/presentation.json` (schema 1); it takes
+only document is `client-presentation/presentation.json` (schema 2); it takes
 `presentation.lock` in that private namespace. Missing data reads as defaults.
 Corrupt, foreign, duplicate-key, or oversized data fails closed. No legacy
 state, drafts, history, or pending operations are read or rewritten.

@@ -493,7 +493,7 @@ mod disk {
         })
         .unwrap();
         let mut foreign = serde_json::to_value(&doc).unwrap();
-        foreign["schema"] = 2.into();
+        foreign["schema"] = 1.into();
         let mut duplicate = serde_json::to_value(doc).unwrap();
         let rows = duplicate["navigation"].as_array_mut().unwrap();
         rows.push(rows[0].clone());

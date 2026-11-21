@@ -36,6 +36,10 @@ pub struct LayoutRecord {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceLayout {
     pub panes: PaneTree,
+    /// Restoration intent, never a native responder handle.
+    pub active_pane: PaneId,
+    pub content_focus: Option<crate::workspaces::layout::FocusTarget>,
+    pub closed_sessions: Vec<octarium_domain::SessionId>,
     pub parked: Vec<Tab>,
     /// Order among regions on the same edge. Content itself always fills the center.
     pub regions: Vec<Region>,
@@ -84,9 +88,19 @@ pub struct Tab {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum TabContent {
-    Workspace { target: WorkspaceTabKey },
-    Preview { file: WorkspaceFileId },
-    GitDiff { file: WorkspaceFileId },
+    Workspace {
+        target: WorkspaceTabKey,
+    },
+    Preview {
+        file: WorkspaceFileId,
+    },
+    GitDiff {
+        file: WorkspaceFileId,
+    },
+    ManagedTerminal {
+        id: octarium_domain::workspace::WorkspaceTerminalId,
+        restore: octarium_domain::workspace::TerminalAgentRestore,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -133,6 +147,9 @@ impl Default for WorkspaceLayout {
                 tabs: Vec::new(),
                 selected: None,
             },
+            active_pane: PaneId(NonZeroU64::MIN),
+            content_focus: None,
+            closed_sessions: Vec::new(),
             parked: Vec::new(),
             regions: vec![
                 Region {
@@ -189,6 +206,8 @@ impl LayoutRecord {
         }
         clear(&mut self.layout.panes);
         self.layout.parked.clear();
+        self.layout.content_focus = None;
+        self.layout.closed_sessions.clear();
     }
 }
 
@@ -248,6 +267,14 @@ fn validate(layout: &WorkspaceLayout, cleared: bool) -> Result<(), BackendError>
                 stack.push((second, depth + 1));
             }
         }
+    }
+    if !panes.contains(&layout.active_pane)
+        || layout.closed_sessions.len() > octarium_domain::workspace::MAX_OPEN_TABS
+        || layout.closed_sessions.iter().collect::<HashSet<_>>().len()
+            != layout.closed_sessions.len()
+        || (cleared && (!layout.closed_sessions.is_empty() || layout.content_focus.is_some()))
+    {
+        return Err(invalid("invalid layout focus or closed session inventory"));
     }
     if (cleared && !layout.parked.is_empty())
         || layout.parked.iter().any(|tab| !tabs.insert(tab.id))

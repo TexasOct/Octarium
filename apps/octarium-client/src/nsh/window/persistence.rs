@@ -4,7 +4,6 @@ mod tests;
 mod topology;
 use std::{
     cell::RefCell,
-    collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -14,25 +13,32 @@ use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
     DecodedPanelPayload, PanelSnapshotInfo, WorkspacePanelPayload, decode_panel_payload,
 };
-use octarium_store::workspaces::{
-    dock::{WorkspaceSnapshot, encode_panel_snapshot},
-    layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode},
+use octarium_store::{
+    persistence::client_store::ClientStore,
+    workspaces::{
+        dock::encode_panel_snapshot,
+        layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode},
+    },
 };
 use octarium_ui_settings::preferences::LocalStateHandle;
 
-use crate::nsh::window::{
-    LeafId, Status, Tiling, ViewState,
-    pane::{
-        item::PaneItem,
-        placement::{Placements, ResourceIdentity, ResourcePlacementId},
-        projection::Pane,
+use crate::{
+    nsh::window::{
+        LeafId, Status, Tiling, ViewState,
+        pane::{
+            item::PaneItem,
+            placement::{Placements, ResourceIdentity, ResourcePlacementId},
+            projection::Pane,
+        },
     },
+    runtime::workspace::controller::{WorkspaceController, content::ContentLayout},
 };
 
 #[derive(Default)]
 struct Retained {
     active: Option<WorkspaceKey>,
-    snapshots: HashMap<WorkspaceKey, WorkspaceSnapshot>,
+    content: Option<ContentLayout>,
+    controller: WorkspaceController,
     saved: Option<DesktopLayout>,
     pending: Option<(DesktopLayout, Instant)>,
     startup_checked: bool,
@@ -56,20 +62,17 @@ impl Retained {
         Some(layout)
     }
 
-    fn capture(&mut self, local: &LocalStateHandle) -> Result<(), String> {
-        let Some(key) = self.active.as_ref() else {
+    fn capture(&mut self, store: &ClientStore) -> Result<(), String> {
+        let Some(_) = self.active.as_ref() else {
             return Ok(());
         };
         let Some((layout, _)) = self.pending.as_ref() else {
             return Ok(());
         };
-        let Some(snapshot) = self.snapshots.get_mut(key) else {
-            return Ok(());
-        };
-        let mut next = snapshot.clone();
-        next.desktop_layout = Some(layout.clone());
-        local.save_workspace(key.clone(), next.clone(), Vec::new())?;
-        *snapshot = next;
+        self.content
+            .as_mut()
+            .ok_or("No restored workspace layout")?
+            .commit(&mut self.controller, store, layout)?;
         self.saved = Some(layout.clone());
         self.pending = None;
         Ok(())
@@ -79,14 +82,21 @@ impl Retained {
 impl ViewState {
     /// Restore before reconciling defaults. A separate workspace tree keeps parked
     /// resources out of another workspace's split/collapse transaction.
-    pub(crate) fn install_local_topology(&self, local: LocalStateHandle) {
+    pub(crate) fn install_local_topology(
+        &self,
+        local: Option<LocalStateHandle>,
+        store: ClientStore,
+    ) {
         if let Some(connection) = &self.connection {
+            connection.install_presentation_store(store.clone());
+        }
+        if let (Some(connection), Some(local)) = (&self.connection, &local) {
             connection.install_local_preferences(local.clone());
         }
         let retained = Rc::new(RefCell::new(Retained::default()));
         let checkpoint_state = self.clone();
         let checkpoint_retained = retained.clone();
-        let checkpoint_local = local.clone();
+        let checkpoint_local = store.clone();
         *self.layout_checkpoint.borrow_mut() = Some(Rc::new(move || {
             let mut retained = checkpoint_retained.borrow_mut();
             if let Some(workspace) = retained.active.as_ref()
@@ -104,7 +114,7 @@ impl ViewState {
             }
         }));
         let closing = retained.clone();
-        let closing_local = local.clone();
+        let closing_local = store.clone();
         let final_state = self.clone();
         cleanup(move || {
             let mut retained = closing.borrow_mut();
@@ -116,62 +126,27 @@ impl ViewState {
             {
                 retained.pending = Some((layout, Instant::now()));
             }
-            let _ = retained.capture(&closing_local);
+            if let Err(error) = retained.capture(&closing_local) {
+                eprintln!("Layout checkpoint failed: {error}");
+            }
             final_state.layout_checkpoint.borrow_mut().take();
         });
         let state = self.clone();
         set_interval(Duration::from_millis(100), move || {
-            let Some(document) = local.document() else {
-                // Hydration failure must not disable ordinary logical tabs. Do not
-                // save a default layout over an unavailable preference document.
-                state.reconcile_dock_tabs();
-                return;
-            };
+            let document = local.as_ref().and_then(|local| local.document());
             if state.navigation_blocked() || !state.closes.with_untracked(|q| q.requests.is_empty())
             {
                 return;
             }
             let model = state.model.get_untracked();
             let mut retained = retained.borrow_mut();
-            if !retained.terminal_hints_loaded {
+            if !retained.terminal_hints_loaded && !model.workspaces.is_empty() {
                 if let Some(connection) = &state.connection {
-                    for backend in &document.backends {
-                        for (id, snapshot) in &backend.snapshots {
-                            if let Some(layout) = &snapshot.desktop_layout {
-                                fn terminal(
-                                    node: &LayoutNode,
-                                ) -> Option<octarium_domain::workspace::WorkspaceTerminalId>
-                                {
-                                    match node {
-                                        LayoutNode::Split { first, second, .. } => {
-                                            terminal(first).or_else(|| terminal(second))
-                                        }
-                                        LayoutNode::Leaf { tabs, .. } => {
-                                            tabs.iter().find_map(|tab| {
-                                                let PanelSnapshotInfo::Panel(value) = &tab.info
-                                                else {
-                                                    return None;
-                                                };
-                                                match decode_panel_payload(value).ok()? {
-                                                    DecodedPanelPayload::Known(
-                                                        WorkspacePanelPayload::Terminal(id),
-                                                    ) => Some(id),
-                                                    _ => None,
-                                                }
-                                            })
-                                        }
-                                    }
-                                }
-                                if let Some(terminal) = terminal(&layout.root) {
-                                    connection.restore_terminal_identity(
-                                        WorkspaceKey {
-                                            backend: backend.backend_id.clone(),
-                                            workspace: id.clone(),
-                                        },
-                                        terminal,
-                                    );
-                                }
-                            }
+                    for row in &model.workspaces {
+                        if let Some(id) =
+                            ContentLayout::read(&store, &row.key).first_plain_terminal()
+                        {
+                            connection.restore_terminal_identity(row.key.clone(), id);
                         }
                     }
                 }
@@ -180,9 +155,11 @@ impl ViewState {
             if !retained.startup_checked {
                 if model.selected.is_some() {
                     retained.startup_checked = true; // Explicit early user selection wins.
-                } else if !model.workspaces.is_empty() {
+                } else if document.is_some() && !model.workspaces.is_empty() {
                     retained.startup_checked = true;
-                    if let Some(saved) = document.active_workspace.as_ref()
+                    if let Some(saved) = document
+                        .as_ref()
+                        .and_then(|doc| doc.active_workspace.as_ref())
                         && model.workspaces.iter().any(|row| &row.key == saved)
                     {
                         let saved = saved.clone();
@@ -193,12 +170,19 @@ impl ViewState {
                 }
             }
             // Keep sticky writer failures separate from replaceable worker snapshots.
-            state.layout_preferences_error.set(local.error());
+            state.layout_preferences_error.set(
+                store
+                    .save_status()
+                    .failure
+                    .map(|failure| failure.error.to_string())
+                    .or_else(|| local.as_ref().and_then(|local| local.error())),
+            );
             if retained.active != model.selected
-                && let Err(error) = retained.capture(&local)
+                && let Err(error) = retained.capture(&store)
             {
+                // A superseded window must not retry its stale CAS forever or block navigation.
                 state.model.update(|m| m.error = Some(error));
-                return;
+                retained.pending = None;
             }
             if !matches!(model.status, Status::Observing) {
                 return;
@@ -213,54 +197,32 @@ impl ViewState {
                 return;
             }
             if retained.active.as_ref() != Some(&workspace) {
-                let snapshot = retained
-                    .snapshots
-                    .get(&workspace)
-                    .cloned()
-                    .or_else(|| {
-                        document
-                            .backends
-                            .iter()
-                            .find(|b| b.backend_id == workspace.backend)
-                            .and_then(|b| b.snapshots.get(&workspace.workspace))
-                            .cloned()
-                    })
-                    .unwrap_or_else(|| {
-                        WorkspaceSnapshot::for_workspace(
-                            workspace.workspace.clone(),
-                            binding.scope.root(),
-                        )
-                    });
-                if let Some(layout) = &snapshot.desktop_layout {
-                    if let Err(error) = state.restore_dock(&workspace, layout) {
-                        // Preserve unsupported/unknown payloads rather than silently rewriting
-                        // them.
+                let content = ContentLayout::read(&store, &workspace);
+                let layout = match content.desktop().and_then(|layout| {
+                    state.restore_dock(&workspace, &layout)?;
+                    Ok(layout)
+                }) {
+                    Ok(layout) => layout,
+                    Err(error) => {
                         state.model.update(|m| m.error = Some(error));
                         return;
                     }
-                } else {
-                    state
-                        .restore_dock(&workspace, &topology::snapshot(&Tiling::default()))
-                        .expect("empty layout");
-                }
+                };
                 retained.navigation_pending = Some(workspace.clone());
                 state.focused_content.set(None);
-                retained.focus_pending = snapshot
-                    .desktop_layout
-                    .as_ref()
-                    .and_then(|layout| layout.focus.clone())
-                    .or_else(|| {
-                        Some(LayoutFocus {
-                            leaf: state.topology.with_untracked(|tree| tree.active().0 as u32),
-                            target: FocusTarget::Pane,
-                        })
-                    });
-                retained.saved = snapshot.desktop_layout.clone();
-                retained.snapshots.insert(workspace.clone(), snapshot);
+                retained.focus_pending = Some(layout.focus.clone().unwrap_or(LayoutFocus {
+                    leaf: layout.active_leaf,
+                    target: FocusTarget::Pane,
+                }));
+                retained.saved = Some(layout);
+                retained.content = Some(content);
                 retained.active = Some(workspace.clone());
                 retained.pending = None;
             }
-            if let Some(workspace) = retained.navigation_pending.as_ref() {
+            if document.is_some()
+                && let Some(local) = &local
+                && let Some(workspace) = retained.navigation_pending.as_ref()
+            {
                 match local.save_active_workspace(workspace.clone()) {
                     Ok(()) => retained.navigation_pending = None,
                     Err(error) => state.model.update(|m| m.error = Some(error)),
@@ -291,7 +253,7 @@ impl ViewState {
                 .pending
                 .as_ref()
                 .is_some_and(|(_, since)| since.elapsed() >= Duration::from_millis(300))
-                && let Err(error) = retained.capture(&local)
+                && let Err(error) = retained.capture(&store)
             {
                 state.model.update(|m| m.error = Some(error));
             }
@@ -299,7 +261,7 @@ impl ViewState {
     }
 
     #[cfg(test)]
-    fn dock_snapshot(&self, workspace: &WorkspaceKey) -> DesktopLayout {
+    pub(super) fn dock_snapshot(&self, workspace: &WorkspaceKey) -> DesktopLayout {
         self.try_dock_snapshot(workspace)
             .expect("all retained terminal owners available")
     }
@@ -384,7 +346,11 @@ impl ViewState {
         Some(layout)
     }
 
-    fn restore_dock(&self, workspace: &WorkspaceKey, layout: &DesktopLayout) -> Result<(), String> {
+    pub(super) fn restore_dock(
+        &self,
+        workspace: &WorkspaceKey,
+        layout: &DesktopLayout,
+    ) -> Result<(), String> {
         let mut tree = topology::restore(layout)?;
         let mut placements = self.placements.get_untracked();
         placements

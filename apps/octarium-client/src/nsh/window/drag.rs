@@ -486,6 +486,11 @@ impl ViewState {
                 Pane::new(&destination).select(item.clone());
             }
         });
+        // A settled placement can be checkpointed now; previews and refused editor moves never
+        // reach here.
+        if let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref() {
+            checkpoint();
+        }
         Some(next)
     }
 }

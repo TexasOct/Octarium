@@ -36,7 +36,7 @@ ipc.rs[LN5T]: F:公开与 UI 无关的 daemon 连接、PTY、文件、恢复和�
 lib.rs[LG4T]: F:导出客户端应用、IPC 与 UI 启动所需的模块接口 | R:code:apps/octarium-client/src/ipc/ipc.rs,code:apps/octarium-client/src/nsh.rs | A:- | S:-
 logging.rs[RO5L]: F:维护客户端进程日志生命周期与有界的结构化事件分类 | R:code:apps/octarium-client/src/lib.rs | A:LoggingGuard | S:-
 main.rs[EU4T]: F:启动默认的 Octarium NSH 桌面应用 | R:code:apps/octarium-client/src/nsh.rs | A:main | S:-
-nsh.rs[AU5S]: F:注册原生 NSH 组件并衔接平台启动、daemon 配置和应用根 | R:code:apps/octarium-client/src/nsh/app.rs,code:apps/octarium-client/src/nsh/launch.rs | A:register_components,profile | S:-
+nsh.rs[AU5S]: F:注册 NSH 根与宿主组件并持有进程唯一的展示存储 | R:code:apps/octarium-client/src/nsh/app.rs | A:register_components,profile | S:启动先开单写者，退出有界等待布局落盘。
 preferences.rs[AP6S]: F:在后台打开本地或远程客户端偏好，并解码、验证导入文档 | R:code:apps/octarium-client/src/ipc/control.rs | A:load_local_preferences,open_profile_preferences,open_remote_preferences | S:只在文档缺失时导入，校验使用含归档定义的捕获后端注册表，不依赖活动导航列表。
 runtime.rs[AR6M]: F:定义客户端后台连接、命令、投影和最新快照边界 | R:- | A:Connection,Worker,PaneIntent,Latest | S:同一观察范围的脏会话键在 take 前取并集；请求、服务或工作区替换时丢弃旧键，Files 提示保留到取值。
 
@@ -150,7 +150,7 @@ window.rs[AU6S]: F:定义 NSH 窗口保留状态、显式页面目标和创建�
 ===/<repository>/apps/octarium-client/src/nsh/app/===
 bindings.rs[AU5S]: F:安装应用级键盘与窗口操作绑定，将动作交给视图状态和布局 | R:code:apps/octarium-client/src/nsh/app.rs | A:install,install_escape | S:-
 feedback.rs[AU4T]: F:安装窗口通知反馈桥接并独立订阅布局偏好错误 | R:code:apps/octarium-client/src/nsh/app.rs | A:install | S:布局写入错误不随连接模型替换而重新触发。
-preferences.rs[AU5S]: F:向 NSH 应用接入偏好与宿主字体、语法资源能力 | R:code:apps/octarium-client/src/nsh/app/preferences/fonts.rs,code:apps/octarium-client/src/nsh/app/preferences/syntax.rs | A:install | S:-
+preferences.rs[AU5S]: F:向 NSH 应用安装偏好、字体、语法资源与工作区内容布局存储 | R:code:apps/octarium-client/src/nsh/window/persistence.rs | A:install | S:展示存储失败不会启用旧布局写端。
 surfaces.rs[AU5M]: F:挂载保留的工作区、草稿与设置页面，让占位内容和工作区窗格共用一个内容外框 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace.rs,code:ui/ui-surface/src/dock.rs | A:mount | S:在外框裁剪作用域内同步构造窗格，使延迟挂载的原生终端能捕获该裁剪。
 tests.rs[TU4M]: F:验证工作区分屏和检查器边界、窄屏样式以及切换工作区选中状态时外框保持不变 | R:code:apps/octarium-client/src/nsh/app/surfaces.rs | A:- | S:-
 
@@ -302,7 +302,7 @@ focus.rs[AU6M]: F:将终端焦点一次性交给本窗当前宿主 | R:- | A:req
 lifecycle.rs[AU6M]: F:初始化窗口信号并批量接收运行时模型，处理注册、会话创建及原生编辑回执 | R:code:apps/octarium-client/src/runtime/lifecycle.rs,code:apps/octarium-client/src/nsh/window/workspace.rs | A:poll_connection | S:拒绝的模型不能压掉独立回执；Files 唤醒与计时后备共用批处理，信号值暂时取出时不允许运行观察效果。
 model.rs[DU5M]: F:将运行时快照投影为窗口输入、文件及组合器模型 | R:- | A:Model,observed_scope,matches_registry | S:观察工作区的权限与注册表请求的权限独立；水位表示处理完毕，不代表成功。
 pane.rs[AU5M]: F:组合窗口面板选中、分割与保留资源的放置逻辑 | R:code:apps/octarium-client/src/nsh/window/pane/placement.rs,code:apps/octarium-client/src/nsh/window/pane/projection.rs | A:- | S:-
-persistence.rs[AP6L]: F:恢复并保存工作区的逻辑标签、分屏拓扑和焦点，并向窗口发布写入错误 | R:code:apps/octarium-client/src/nsh/window/persistence/topology.rs | A:install_local_topology,reconcile_dock_tabs | S:只为观察到且终端绑定匹配的工作区恢复；无偏好文档时协调逻辑标签而不保存默认布局。持续写入错误走独立信号。
+persistence.rs[AP6L]: F:将窗口内容拓扑、标签顺序和焦点经工作区控制器保存和恢复 | R:code:apps/octarium-client/src/runtime/workspace/controller/content.rs,code:apps/octarium-client/src/nsh/window/persistence/topology.rs | A:install_local_topology,reconcile_dock_tabs | S:布局来自展示存储而非旧偏好；恢复需观察及终端请求匹配，焦点确认前保留原意图。
 rename.rs[AU6M]: F:绑定窗口重命名表单到捕获目标并观察原请求 | R:- | A:Target,confirm_name,poll_name | S:隐藏等待中或未知结果的表单不取消操作；恢复分配新展示令牌，拒绝旧回调。
 selection.rs[AU6S]: F:维护工作区选择意图、准入请求与观察事实 | R:- | A:WorkspaceSelectionPort,WorkspaceSelection | S:必须同时匹配请求和目标，不能凭 A→B→A 的相同键接受旧结果；准入不授予观察或驻留。
 session.rs[AU6M]: F:为会话选择、创建结果与历史请求仲裁窗口及宿主 | R:code:apps/octarium-client/src/runtime/session.rs | A:admit_session,request_history | S:窗口只跟随已列出的匹配会话回执；选中会话页签不触发首发，也不等投递结果。历史请求与导航同序。
@@ -390,7 +390,7 @@ snapshot.rs[AD6M]: F:定义客户端快照、注册表行与原生页签结果 |
 terminal.rs[AR6M]: F:分配、复用和恢复运行时终端绑定及终端身份 | R:code:apps/octarium-client/src/runtime.rs,code:apps/octarium-client/src/ipc/pty.rs | A:create_terminal,create_agent_terminal,ensure_terminal | S:-
 tests.rs[TR4M]: F:以真实工作线程和 Unix daemon 验证归档、偏好留存、恢复和观察替换 | R:- | A:- | S:归档后的布局检查点仍可提交；恢复需显式获取且旧编辑范围不可复用。
 workspace.rs[AR6L]: F:注册独立项目并回传其 ID，处理工作区选择、重连及观察交接 | R:code:apps/octarium-client/src/ipc/control.rs | A:add_project,select,reconnect,select_provisioned | S:项目注册不供应工作区；选择先撤旧权限，再核对 daemon 与工作区身份，每次 Files 观察启用新 scope。
-archive.rs[AR6M]: F:经后台工作区或控制通道执行工作区归档查询、归档与恢复 | R:- | A:workspace_archive | S:归档只在成功后提交编辑保护并退休权限；归档选中目标发布显式退选。Busy 只允许重读注册表，不重发修改。
+archive.rs[AR6M]: F:执行工作区归档查询和变更，并在确认后更新本地布局代次 | R:- | A:workspace_archive,install_presentation_store | S:归档成功清除本地标签引用，恢复只开放写入；布局失败不能把已执行操作当作未执行。
 project.rs[DW5T]: F:校验被捕获的项目身份、标题和注册表版本并生成项目改名命令 | R:- | A:ProjectCapture | S:目标不取自当前选择；同一身份须恰有一行。
 
 ===/<repository>/apps/octarium-client/src/runtime/files/===
@@ -2737,6 +2737,7 @@ navigation.rs[AU5T]: F:为每窗切换生成带请求身份的布局检查点、
 order.rs[DU5S]: F:校验项目内拖序并生成本地显示顺序 | R:- | A:MoveWithinProject,OrderView,ApplyOrder | S:落点重新校验项目、可见成员和顺序版本，不更改后端成员关系。
 tests.rs[TW5L]: F:验证工作区新建首发、导航、拖序、布局和归档控制器产生的动作 | R:code:apps/octarium-client/src/runtime/workspace/controller.rs | A:- | S:检查旧回执不能重开标签或覆盖新目标，不代表已挂载实际窗口。
 naming.rs[DW6T]: F:校验工作区显示名、捕获目标及修订，生成注册表改名命令 | R:- | A:Capture,validate_name | S:重名限于同后端同项目；拒绝目标行重复，改显示名不移动目录。
+content.rs[AP6S]: F:按窗口恢复时读到的版本协调工作区布局变更并提交展示存储 | R:code:apps/octarium-client/src/runtime/workspace/controller/content/projection.rs | A:ContentLayout | S:按本地接纳修订结清操作而非磁盘回执；过期或已清除的布局不能覆盖新版本。
 
 ===/<repository>/apps/octarium-daemon/src/backend/resources/===
 archive.rs[DW7M]: F:通过持久归档记录、清理票据与资源确认协调归档提交 | R:code:apps/octarium-daemon/src/backend/resources.rs | A:ArchiveJournal,ArchiveIntent,ArchiveRecord | S:先持久标记归档中，再撤权；只在专属资源清理和已接纳写入结清或移交后发布归档。重启不能采信旧代票据。
@@ -2761,4 +2762,7 @@ tests.rs[TP5S]: F:验证阻塞与失败写入时内存可见性、旧回执隔�
 resources.rs[IN5S]: F:转换订阅使用的目录基线、目录补丁与 Git 概览 | R:code:crates/api/src/observe/resources.rs | A:- | S:目录项路径须与其规范表示完全相同，不接受归一化别名。
 summary.rs[IN5S]: F:转换成员摘要、覆盖范围及工作区成员更新的消息结构 | R:code:crates/api/src/observe/summary.rs | A:WireMemberSummary | S:成员代次为非零，与流游标分离。
 tests.rs[TN5L]: F:验证类型化订阅消息往返、接收基线、增量与资源身份校验 | R:code:crates/wire/src/observe.rs | A:- | S:覆盖目录、工作树与会话范围不匹配，不能将旧订阅当作新观察。
+
+===/<repository>/apps/octarium-client/src/runtime/workspace/controller/content/===
+projection.rs[IU5S]: F:在工作区展示布局与原生 Dock 逻辑树之间转换稳定身份、内容焦点和标签 | R:code:crates/store/src/persistence/client_store/layout.rs | A:desktop,update | S:分屏比例用千分位表示，受管终端保留恢复意图；遇到不可识别标签报错而非静默丢弃。
 

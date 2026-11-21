@@ -31,8 +31,20 @@ pub(super) fn install(
     );
     if let Ok(preferences) = &preferences {
         crate::nsh::retain_preference_shutdown(preferences.shutdown_handle());
-        state.install_local_topology(preferences.local_state());
+    }
+    let store = crate::nsh::presentation_store();
+    if let Ok(store) = &store {
+        state.install_local_topology(
+            preferences.as_ref().ok().map(|p| p.local_state()),
+            store.clone(),
+        );
     } else {
+        if let Err(error) = store {
+            state.layout_preferences_error.set(Some(error));
+        }
+        if let (Ok(preferences), Some(connection)) = (&preferences, &state.connection) {
+            connection.install_local_preferences(preferences.local_state());
+        }
         let tabs = state.clone();
         set_interval(std::time::Duration::from_millis(100), move || {
             tabs.reconcile_dock_tabs();

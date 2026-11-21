@@ -45,8 +45,27 @@ pub(crate) fn retain_preference_shutdown(
         .push(shutdown);
 }
 
+type PresentationStore = octarium_store::persistence::client_store::ClientStore;
+static PRESENTATION: std::sync::OnceLock<Result<PresentationStore, String>> =
+    std::sync::OnceLock::new();
+fn presentation_store() -> Result<PresentationStore, String> {
+    PRESENTATION
+        .get_or_init(|| {
+            PresentationStore::open(&crate::preferences::client_directory())
+                .map_err(|e| e.to_string())
+        })
+        .clone()
+}
+
 #[cfg(target_os = "macos")]
 fn finish_preferences() {
+    if let Some(Ok(store)) = PRESENTATION.get() {
+        use octarium_store::persistence::client_store::FlushOutcome;
+        let result = store.flush(std::time::Duration::from_secs(2));
+        if !matches!(result, FlushOutcome::Durable { .. }) {
+            eprintln!("Workspace layout flush: {result:?}");
+        }
+    }
     let pending = std::mem::take(
         &mut *PREFERENCE_SHUTDOWN
             .lock()
@@ -118,6 +137,7 @@ pub fn run() -> std::process::ExitCode {
         PROFILE.set(profile).is_ok(),
         "startup profile initialized once"
     );
+    let _ = presentation_store(); // Open the process writer before mounting any window.
     platform::set_components(register_components);
     let started = std::time::Instant::now();
     let code = platform::run_app(

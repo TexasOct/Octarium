@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{LayoutEpoch, LayoutRecord, WorkspaceLayout};
 
-pub(super) const SCHEMA: u32 = 1;
+pub(super) const SCHEMA: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(transparent)]

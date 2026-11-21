@@ -159,7 +159,7 @@ terminal aliases remain unavailable until their completion/identity contracts
 are implemented; a local title patch is not a rename receipt.
 
 `window/persistence.rs` restores workspace BSP topology, logical tab order,
-per-pane selection and content focus through the existing preference coordinator.
+per-pane selection and content focus through the process-owned ClientStore and the workspace content controller. Settled tab drops and navigation checkpoint the captured layout revision. Only `client-presentation/presentation.json` stores these layouts; the preferences worker still owns Settings and the active-workspace hint. It is not a fallback source for layouts.
 Session discovery adds logical tabs without opening every background session;
 explicitly closed session tabs stay closed across restore. Runtime resource
 receipts are resolved afresh, including multiple terminal bindings. Native

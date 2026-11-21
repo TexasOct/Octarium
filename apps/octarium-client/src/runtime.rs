@@ -54,7 +54,7 @@ pub(crate) mod snapshot;
 mod terminal;
 #[cfg(test)]
 mod tests;
-mod workspace;
+pub(crate) mod workspace;
 pub(crate) use session::closing::SessionCloseResult;
 use workspace::backend::BackendOwner;
 pub(crate) use workspace::{
@@ -233,6 +233,7 @@ mod latest_tests {
 
 /// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
 pub(crate) struct Connection {
+    presentation: Arc<std::sync::OnceLock<octarium_store::persistence::client_store::ClientStore>>,
     worker_thread: Option<thread::Thread>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,
@@ -301,6 +302,7 @@ struct Observation {
 }
 
 struct Worker {
+    presentation: Arc<std::sync::OnceLock<octarium_store::persistence::client_store::ClientStore>>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,

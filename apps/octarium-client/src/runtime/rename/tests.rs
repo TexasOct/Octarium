@@ -184,6 +184,7 @@ impl Harness {
             request: worker.request.clone(),
             stop: worker.stop.clone(),
             local_preferences: worker.local_preferences.clone(),
+            presentation: worker.presentation.clone(),
             sessions: Rc::new(sessions),
             locale: worker.locale.clone(),
             panes,

@@ -305,6 +305,90 @@ fn alias_completion_cannot_capture_or_activate_a_later_locked_owner() {
     });
 }
 #[test]
+fn moved_file_returns_to_its_pane_after_store_reopen_without_replaying_editor_open() {
+    use octarium_store::persistence::client_store::{ClientStore, FlushOutcome};
+    use octarium_ui_surface::dock::tiling::Edge;
+
+    use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
+    let directory = tempfile::tempdir().unwrap();
+    run(|| {
+        let (state, editor, scope, source) = fixture();
+        state.model.update(|m| {
+            m.request = scope.request;
+            m.status = crate::nsh::window::model::Status::Observing;
+        });
+        open(&state, &editor, &scope, "sibling");
+        open(&state, &editor, &scope, "moved");
+        let target = PaneItem::File(file("moved"));
+        let capture = state
+            .capture_tab_drag(target.clone())
+            .expect("file has an editor owner");
+        let leaf = state
+            .drop_tab_at(&capture, state.leaf_id(), Edge::Right)
+            .expect("move file to a new pane");
+        let count = source.resolved.load(Ordering::SeqCst);
+        let store = ClientStore::open(directory.path()).unwrap();
+        let before = ContentLayout::read(&store, &scope.workspace);
+        let mut content = before.clone();
+        content
+            .commit(
+                &mut WorkspaceController::default(),
+                &store,
+                &state.dock_snapshot(&scope.workspace),
+            )
+            .unwrap();
+        let mut stale = before.clone();
+        assert!(
+            stale
+                .commit(
+                    &mut WorkspaceController::default(),
+                    &store,
+                    &before.desktop().unwrap()
+                )
+                .is_err()
+        );
+        let mut other = scope.workspace.clone();
+        other.workspace = octarium_domain::workspace::WorkspaceId::new();
+        let empty = ContentLayout::read(&store, &other).desktop().unwrap();
+        state.restore_dock(&other, &empty).unwrap();
+        assert!(matches!(
+            store.flush(Duration::from_secs(3)),
+            FlushOutcome::Durable { .. }
+        ));
+        drop(store);
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let reopened = loop {
+            match ClientStore::open(directory.path()) {
+                Ok(s) => break s,
+                Err(e)
+                    if e.code == octarium_api::ErrorCode::Busy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::yield_now()
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let restored = ContentLayout::read(&reopened, &scope.workspace)
+            .desktop()
+            .unwrap();
+        state.restore_dock(&scope.workspace, &restored).unwrap();
+        assert_eq!(state.topology.get().active(), leaf);
+        assert!(
+            Pane::new(&state.for_leaf(leaf.0))
+                .items()
+                .get()
+                .contains(&target)
+        );
+        assert_eq!(source.resolved.load(Ordering::SeqCst), count);
+        assert_eq!(
+            ContentLayout::read(&reopened, &other).desktop().unwrap(),
+            empty
+        );
+    });
+}
+
+#[test]
 fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
     run(|| {
         let (origin, editor, scope, source) = fixture();

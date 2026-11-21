@@ -25,6 +25,13 @@ pub(super) struct Action {
 }
 
 impl Connection {
+    pub(crate) fn install_presentation_store(
+        &self,
+        store: octarium_store::persistence::client_store::ClientStore,
+    ) {
+        let _ = self.presentation.set(store);
+    }
+
     pub(crate) fn workspace_archive(
         &self,
         request: u64,
@@ -231,6 +238,26 @@ impl Worker {
             self.model.git = Default::default();
             self.model.files = Default::default();
             self.model.status = Status::SelectWorkspace;
+        }
+        // The daemon has already confirmed the change. Fence outstanding layout captures
+        // independently of whether this workspace happened to be selected in a window.
+        if let Some(store) = self.presentation.get() {
+            use octarium_store::persistence::client_store::{Patch, Selector};
+            let epoch = store.read(&Selector::layout(key.clone())).value.epoch;
+            let patch = if archived {
+                Patch::ClearWorkspaceReferences {
+                    workspace: key.clone(),
+                    epoch,
+                }
+            } else {
+                Patch::EnableWorkspaceLayout {
+                    workspace: key.clone(),
+                    epoch,
+                }
+            };
+            store.submit(patch).map_err(|e| {
+                format!("Registry change completed; local layout update failed: {e}")
+            })?;
         }
         self.model.error = None;
         Ok(())

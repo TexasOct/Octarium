@@ -21,6 +21,8 @@ impl Connection {
         let worker_file_creates = file_creates.clone();
         let local_preferences = Arc::new(Mutex::new(None));
         let worker_preferences = local_preferences.clone();
+        let presentation = Arc::new(std::sync::OnceLock::new());
+        let worker_presentation = presentation.clone();
         let terminal = Arc::new(Mutex::new(None));
         let worker_terminal = terminal.clone();
         let terminals = Arc::new(Mutex::new(TerminalRegistry::default()));
@@ -104,6 +106,7 @@ impl Connection {
                     locale: worker_locale,
                     locale_applied: SupportedLocale::default(),
                     local_preferences: worker_preferences,
+                    presentation: worker_presentation,
                     files: None,
                     git,
                     files_incarnation: 0,
@@ -115,6 +118,7 @@ impl Connection {
         Ok(Self {
             worker_thread: Some(worker.thread().clone()),
             local_preferences,
+            presentation,
             terminal,
             terminals,
             editors,
