@@ -45,7 +45,7 @@ storage.rs[PD6S]: F:以私有目录和锁读取 daemon 注册文档，并以同�
 tests.rs[TN4L]: F:验证 daemon 注册的持久化、端点绑定、权限拒绝及多个本地注册的连接隔离 | R:code:apps/octarium-client/src/daemon.rs | A:- | S:损坏或未来版本的注册文档不会被默认目录覆盖
 
 ===/<repository>/apps/octarium-client/src/ipc/===
-backend.rs[IN7L]: F:在指定后端打开精确工作区，将远端会话流合并为本地快照 | R:code:apps/octarium-client/src/ipc/control.rs,code:apps/octarium-client/src/ipc/remote.rs | A:RemoteWorkspace,RemoteBackend | S:注册表拒绝原样返回，不继续获取工作区；会话桥不消费 Files 事件，无法合并时重新取快照而非推进游标。
+backend.rs[IN7L]: F:取得工作区，装配按会话发命令的远端后端，将工作区事件流合并入快照 | R:code:apps/octarium-client/src/ipc/backend/commands.rs,code:apps/octarium-client/src/ipc/remote.rs | A:RemoteWorkspace,RemoteBackend | S:注册表拒绝后不获取工作区；观察与命令回执独立，不能合并的事件须重新取基线。
 connect.rs[IN5T]: F:定义独立于传输载体的 daemon 业务连接契约和认证结果 | R:code:apps/octarium-client/src/ipc/backend.rs | A:BusinessConnection,BusinessConnector | S:每次连接需建立新的通道，仅在后台调用
 control.rs[IN7L]: F:在选择工作区前提供注册表、偏好校验、设置、租约与工作区创建控制 | R:code:apps/octarium-client/src/ipc/connect.rs | A:ClientControl,control_client,preference_registry,server_hostname_snapshot | S:偏好校验使用包含归档定义的注册权威，不使用活动列表；拒绝后端或定义键错配。关闭的控制通道只为同后端新操作替换，不迁移旧授权。
 dial.rs[LN5T]: F:聚合本地 daemon 拨号、进程管理和连接构造入口 | R:code:apps/octarium-client/src/ipc/dial/connector.rs,code:apps/octarium-client/src/ipc/dial/daemon.rs | A:LocalDaemon,LocalConnectionFactory | S:-
@@ -54,7 +54,7 @@ fixtures.rs[TQ4M]: F:提供可编排控制结果与本地连接的 IPC 测试夹
 framed_connection.rs[IN6S]: F:在单一客户端连接上执行握手和有界帧消息交换 | R:code:apps/octarium-client/src/ipc/remote.rs | A:Connection,open,send,receive | S:协商后的 schema 和帧上限归连接，不能按读取方自行假定
 git.rs[IN6S]: F:在已取得的 daemon 通道上运行 Git 查询，管理未发送及已发送请求的取消 | R:code:apps/octarium-client/src/ipc/git/service.rs | A:RemoteGit,RemoteGitOperation,GitCancellation | S:准备和取消状态留在内存；阻塞执行由调用方调度
 pty.rs[IN7L]: F:适配 daemon PTY 打开、附接和控制，并向终端交付输出观察句柄 | R:code:apps/octarium-client/src/ipc/pty/output.rs,code:apps/octarium-client/src/ipc/pty/terminal.rs | A:PtyOpener,RemotePty | S:释放观察句柄不等于关闭 daemon 终端；阻塞调用不在 UI 执行
-remote.rs[IN7L]: F:登记并管理工作区会话流与 NSH Files 流的远端队列 | R:code:apps/octarium-client/src/ipc/remote/subscription.rs,code:apps/octarium-client/src/ipc/files/tree.rs | A:subscribe_files | S:先注册队列再 Open，确认须匹配订阅 ID；Files 项增量与会话增量独立，后者仅在 Windowed 模式且能力允许时请求。
+remote.rs[IN7L]: F:在 daemon 连接上注册、发送和等待关联请求，建立会话及文件订阅 | R:code:apps/octarium-client/src/ipc/remote/reader.rs,code:apps/octarium-client/src/ipc/remote/subscription.rs | A:RemoteClient,RemoteReceipt,start_call_at,subscribe_files | S:写完才开始回执期限；丢弃回执只注销原登记，不取消或重发。Files 独立于窗口化会话增量。
 workspace.rs[AN7L]: F:在后台获取、发布、释放并关闭客户端工作区观察资源 | R:code:apps/octarium-client/src/ipc/control.rs,code:apps/octarium-client/src/ipc/backend.rs | A:WorkspaceClient,WorkspaceAcquireToken,WorkspaceBinding | S:重连创建新的获取代次，不能重新启用旧 token 或将旧观察绑定到新连接
 
 ===/<repository>/apps/octarium-client/src/ipc/backend/===
@@ -62,6 +62,7 @@ history.rs[LN4T]: F:表达已保存历史的加载需求和发布状态，供客
 permissions.rs[IN6M]: F:用独立 IO 工作者处理可取消的权限响应者注册、交接与释放 | R:code:apps/octarium-client/src/ipc/backend.rs | A:Permissions,Registration | S:释放和后续注册保持顺序；未验证或已取消的响应不得发布权限
 queries.rs[RN6T]: F:将工作区延迟查询与实时会话快照分到有界执行通道 | R:code:apps/octarium-client/src/ipc/backend.rs | A:Queries,start,submit | S:慢历史或发现请求不能阻塞投影快照，命令仍保留自身有序通道
 recovery.rs[IN6S]: F:申请和释放控制器生命周期内的恢复观察授权 | R:code:apps/octarium-client/src/ipc/backend.rs | A:Recoveries,Registration | S:析构清理走控制通道，不依赖可能已满的业务命令队列
+commands.rs[IN7M]: F:在同一连接上按会话调度有界命令，独立交付原请求回执 | R:code:apps/octarium-client/src/ipc/remote.rs | A:Commands | S:已写未决也计入配额。同键等原单，异键可越过；无明确会话的命令是有序屏障，不能猜准备令牌的所有者。
 
 ===/<repository>/apps/octarium-client/src/ipc/backend/permissions/===
 tests.rs[TN4L]: F:验证权限注册取消、响应者交接、连接关闭和无效回执的处理 | R:code:apps/octarium-client/src/ipc/backend/permissions.rs | A:- | S:-
@@ -123,9 +124,9 @@ scopes.rs[IN6S]: F:按工作区获取代次注册或撤销 PTY 输出观察范�
 tests.rs[TN4L]: F:以真实 Unix 监听验证 PTY 授权兑换、二进制输出、消费信用及终止 | R:code:apps/octarium-client/src/ipc/pty/output.rs | A:- | S:-
 
 ===/<repository>/apps/octarium-client/src/ipc/remote/===
-control_lane.rs[RN5T]: F:集中注销单个 IPC 控制通道拥有的订阅、资源和连接 | R:code:apps/octarium-client/src/ipc/remote.rs | A:- | S:同一物理连接的资源按共享关闭次序释放
+control_lane.rs[RN5T]: F:使同一物理连接的待决调用、订阅与输出观察一起失效 | R:code:apps/octarium-client/src/ipc/remote.rs | A:ControlLane | S:先记首次故障，清退输出所有者，给原请求投递结果未知；释放锁后才通知输出观察者。
 heartbeat.rs[RN6M]: F:采集物理链路的心跳及阻塞健康信息 | R:code:apps/octarium-client/src/ipc/remote.rs,code:apps/octarium-client/src/ipc/remote/reader.rs | A:LinkHealth,LinkHealthSnapshot | S:丢失 Pong 不使链路退出；该观察不能证明工作区在线或就绪
-reader.rs[IN6M]: F:读取远端帧，分发关联响应、历史分片和订阅事件，异常时使连接失效 | R:code:apps/octarium-client/src/ipc/remote.rs,code:apps/octarium-client/src/ipc/remote/subscription.rs | A:reader_loop,deliver_result | S:历史分片只有连续相符才合并；无效控制载荷不可留到后续 EOF 才处理
+reader.rs[IN6M]: F:读取并解码远端帧，按原请求或订阅分发结果、历史分片与事件 | R:code:apps/octarium-client/src/ipc/remote.rs,code:apps/octarium-client/src/ipc/remote/subscription.rs | A:reader_loop,deliver_result | S:唤醒命令驱动而不等待其消费。历史分片需匹配并连续；畸形控制载荷立即使连接失效。
 subscription.rs[IN6S]: F:缓存远端订阅帧，唤醒消费者并维护关闭和退订状态 | R:code:apps/octarium-client/src/ipc/remote.rs | A:wake_current_thread | S:64 帧队列合并重同步屏障，关闭为终态；显式退订和 Drop 的尽力清理均使用原通道。
 tests.rs[TN4L]: F:回归远端请求分发、订阅重同步、通道终止及连接超时边界 | R:code:apps/octarium-client/src/ipc/remote.rs | A:- | S:-
 
@@ -237,7 +238,7 @@ terminal.rs[AU6M]: F:挂载工作区内保留的原生终端和对应的输入�
 tests.rs[TU4L]: F:在真实 NSH 通知层验证过期回调、错误转移和原生输入反馈 | R:code:apps/octarium-client/src/nsh/ui/notifications.rs | A:- | S:-
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/pages/===
-workspace.rs[AU5M]: F:组成工作区占位内容、带内缩的保留页面容器与 Dock 分屏 | R:- | A:workspace_landing,workspace_area,workspace_tiles | S:分屏只改变矩形，不移动原生编辑器的父级；阅读可见性不等于输入组合期间的编辑器驻留。
+workspace.rs[AU5M]: F:组装工作区落地选择页、保留内容容器和 Dock 分屏 | R:code:apps/octarium-client/src/nsh/window/workspace.rs | A:workspace_landing,workspace_area,workspace_tiles | S:分屏不移动原生编辑器父级；从占位页选择时也不得重新打开已展示的工作区。
 workspace_draft.rs[AU5T]: F:组织草稿页面、设置发现与受窗口导航控制的保留容器 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/page.rs | A:page,draft_area | S:打开草稿不注册工作区或会话。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/pages/workspace/===
@@ -258,7 +259,7 @@ layout.rs[AU6L]: F:协调窗口布局和响应式抽屉并按工作区恢复和�
 material.rs[AU5S]: F:协调单一原生 BehindWindow 材质与外壳、正文的独立底色 | R:code:apps/octarium-client/src/nsh/ui/shell.rs | A:- | S:全屏、未知窗口状态或减少透明度时关闭原生材质
 menu.rs[TU3T]: F:挂载共享表面菜单的 NSH 测试入口 | R:code:apps/octarium-client/src/nsh/ui/shell/menu/tests.rs | A:- | S:-
 naming.rs[AU5M]: F:挂载重命名对话框和精确父目录的内联文件创建表单 | R:- | A:naming,inline_file_create | S:展示令牌防止隐藏后恢复时旧回调命中新表单。
-sidebar.rs[AU6L]: F:呈现项目和工作区导航、添加项目与新建草稿入口、行菜单和 daemon 状态 | R:code:apps/octarium-client/src/nsh/window/workspace.rs | A:navigation | S:新建工作区入口只打开草稿；排队的行操作复核服务、请求、目标及出现位置。
+sidebar.rs[AU6L]: F:呈现项目和工作区导航、行菜单、草稿入口和连接状态 | R:code:apps/octarium-client/src/nsh/window/workspace.rs | A:navigation | S:点击正在展示的工作区不做导航或关闭浮层。其他行意图须按当前服务、请求、目标及出现位置复核。
 titlebar.rs[AU5M]: F:组合原生拖动区、面包屑、布局和主题控件 | R:- | A:titlebar | S:响应式更新只写标题栏样式和高度，不覆盖交通灯偏移。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/shell/inspector/===
@@ -309,7 +310,7 @@ selection.rs[AU6S]: F:维护工作区选择意图、准入请求与观察事实 
 session.rs[AU6M]: F:为会话选择、创建结果与历史请求仲裁窗口及宿主 | R:code:apps/octarium-client/src/runtime/session.rs | A:admit_session,request_history | S:窗口只跟随已列出的匹配会话回执；选中会话页签不触发首发，也不等投递结果。历史请求与导航同序。
 tab_activity.rs[AU5S]: F:集中观察窗口中前台标签的阅读状态，并发布各标签的活动指示 | R:code:apps/octarium-client/src/nsh/window/tab_activity/ledger.rs | A:observe_tab_foreground,tab_indicator | S:窗口只用一个观察者，标签挂载不各自生成已读回执
 tests.rs[TU4L]: F:以真实 daemon 和无头窗口验证添加项目、草稿预选、工作区注册与首会话发送 | R:- | A:daemon_new_workspace_composer_creates_and_sends_in_the_first_session | S:发送前同时核对 daemon 和窗口无工作区；偏好恢复失败也不阻断首发，页签先于送达回执。
-workspace.rs[AU6L]: F:协调工作区选择、重连、项目注册后打开草稿及显式发送后的工作区和首会话创建 | R:code:apps/octarium-client/src/runtime/workspace.rs | A:select_workspace,open_draft,poll_project_registration,poll_workspace_creation | S:项目回执须匹配当前请求、页面和服务，等项目进入已接受模型才导航；首会话等目标进入观察，不等布局恢复。
+workspace.rs[AU6L]: F:协调窗口工作区选择、草稿、项目注册和首次发送时的创建 | R:code:apps/octarium-client/src/runtime/workspace.rs | A:is_current_workspace,select_workspace,open_draft,poll_workspace_creation | S:当前工作区必须同时匹配页面和选中键；草稿保留旧键不算展示。创建回执仍须匹配当前请求与服务。
 
 ===/<repository>/apps/octarium-client/src/nsh/window/closing/===
 queue.rs[DU6S]: F:按精确关闭捕获保存请求阶段，控制确认、取消、失败及结算 | R:code:apps/octarium-client/src/nsh/window/closing.rs | A:CloseCapture,ClosePhase,CloseQueue | S:仅持有相同捕获的 Pending 请求可结算，不复用其他资源回执
