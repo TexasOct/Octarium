@@ -1238,6 +1238,7 @@ mod tests {
     use super::*;
     mod discovery;
     mod observation;
+    mod receipts;
     mod session_updates;
 
     #[test]
