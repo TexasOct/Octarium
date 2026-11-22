@@ -609,6 +609,9 @@ impl HistoryPager {
                 .as_ref()
                 .is_some_and(|excerpt| excerpt.matches_detail(detail))
         {
+            if let Some(capture) = &mut session.excerpt {
+                capture.bookmark = capture.current_bookmark(detail);
+            }
             session.excerpt_source = Some(source.clone());
         }
     }
@@ -623,6 +626,36 @@ impl HistoryPager {
             return None;
         }
         self.transcripts.resolve_viewport_anchor(key, capture)
+    }
+
+    pub(super) fn resume_if_pristine(
+        &mut self,
+        key: &SessionKey,
+        capture: &CapturedViewport,
+        detail: &SessionSnapshot,
+    ) -> bool {
+        let Some(session) = self.sessions.get(key) else {
+            return false;
+        };
+        if session.navigation_sequence != 0
+            || session.viewport_sequence != 0
+            || capture.following != Some(false)
+            || capture.bookmark.is_none()
+            || capture.bookmark != capture.current_bookmark(detail)
+        {
+            return false;
+        }
+        let Some(anchor) = self.resolve_viewport_anchor(key, capture) else {
+            return false;
+        };
+        let nav = &mut self
+            .sessions
+            .get_mut(key)
+            .expect("resolved same session")
+            .navigation;
+        nav.following = false;
+        nav.anchor = Some(anchor);
+        true
     }
 
     pub(super) fn stamped_excerpt(

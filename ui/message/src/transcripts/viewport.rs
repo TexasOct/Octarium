@@ -55,6 +55,9 @@ pub struct CapturedViewport {
     /// Intent at capture. Legacy excerpts have no intent: use normal open policy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub following: Option<bool>,
+    /// Identity only; old publication stamps are never promoted to durable evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmark: Option<octarium_api::MessageKey>,
     pub rows: Vec<CapturedRow>,
     pub anchor: ProseLocation,
     pub intra: f32,
@@ -119,6 +122,40 @@ impl CapturedViewport {
             }
         }
         anchors == 1 && bytes <= MAX_BYTES
+    }
+
+    /// Walk only the admitted suffix from the service-proven latest message.
+    /// Missing links, conflicting IDs or a sibling branch never resolve a bookmark.
+    pub fn current_bookmark(&self, detail: &SessionSnapshot) -> Option<octarium_api::MessageKey> {
+        let latest = detail.read_state.latest.as_ref()?;
+        if latest.session != detail.key || latest.source_epoch == 0 {
+            return None;
+        }
+        let mut parents = HashMap::new();
+        for meta in &detail.conversation.history_entries {
+            if let Some(id) = meta.id.as_deref()
+                && parents.insert(id, meta).is_some()
+            {
+                return None;
+            }
+        }
+        let mut id = latest.entry_id.as_str();
+        for _ in 0..parents.len() {
+            let meta = parents.get(id)?;
+            if meta.canonical_kind == CanonicalEntryKind::Unknown {
+                return None;
+            }
+            if id == self.anchor.entry_id.as_ref() {
+                return (meta.canonical_kind == CanonicalEntryKind::Message).then(|| {
+                    octarium_api::MessageKey {
+                        entry_id: id.to_owned(),
+                        ..latest.clone()
+                    }
+                });
+            }
+            id = meta.parent_id.as_deref()?;
+        }
+        None
     }
 
     /// Reconfirm an excerpt against one exact detail, without trusting rows
@@ -376,6 +413,7 @@ pub(super) fn capture(
     let after = context(rows[end..].iter(), prose, &mut remaining);
     Some(CapturedViewport {
         following: Some(sample.following),
+        bookmark: None,
         rows: before
             .into_iter()
             .rev()

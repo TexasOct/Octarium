@@ -296,6 +296,20 @@ fn excerpt_on_return_and_restart(following: bool) {
     let message = serde_json::json!({"type":"message","id":"origin","parentId":null,"message":{"role":"user","content":"Last visible committed message"}});
     std::fs::write(&saved, format!("{header}\n{message}\n")).unwrap();
     let remote = control.open_workspace_key(workspace.clone()).unwrap();
+    let verify = |source: &octarium_api::snapshots::ViewportSource| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match remote.verify_viewport_source(&key, source) {
+                Ok(current) => break current,
+                Err(crate::RemoteError::Operation(error))
+                    if error.code == octarium_api::ErrorCode::Busy && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5))
+                }
+                Err(error) => panic!("read-only verification failed: {error:?}"),
+            }
+        }
+    };
     let request = remote
         .backend()
         .command(Command::OpenSessionAt {
@@ -387,7 +401,7 @@ fn excerpt_on_return_and_restart(following: bool) {
                 )
                 .unwrap();
             if let Some(entry) = viewport_cache::Cache::open(client_dir.clone()).get(&key)
-                && remote.verify_viewport_source(&key, &entry.source).unwrap()
+                && verify(&entry.source)
             {
                 return Some(entry.source.clone());
             }
@@ -411,10 +425,7 @@ fn excerpt_on_return_and_restart(following: bool) {
         });
         assert!(accepted.viewport_previews.is_empty());
         assert_eq!(accepted.service.as_ref(), Some(&proof.service));
-        assert!(
-            remote.verify_viewport_source(&key, &proof).unwrap(),
-            "publication changed across selection"
-        );
+        assert!(verify(&proof), "publication changed across selection");
         visible(connection, &accepted);
         let first = wait_model(connection, |model| {
             model.history.contains_key(&key) || model.viewport_previews.contains_key(&key)
@@ -486,7 +497,7 @@ fn excerpt_on_return_and_restart(following: bool) {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(10));
     }
-    assert!(!remote.verify_viewport_source(&key, &proof).unwrap());
+    assert!(!verify(&proof));
     let request = restarted.select(second).unwrap();
     wait_model(&restarted, |model| {
         model.request == request && model.service.is_some()
@@ -501,7 +512,14 @@ fn excerpt_on_return_and_restart(following: bool) {
     });
     assert!(first.viewport_previews.is_empty());
     assert!(first.viewport_handoffs.is_empty());
-    assert!(first.history.contains_key(&key));
+    let nav = first.history[&key].navigation;
+    assert_eq!(
+        nav.following, following,
+        "revalidated live position, without using stale preview text"
+    );
+    if !following {
+        assert_eq!(nav.anchor.unwrap().intra, 2.0);
+    }
 }
 
 fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempfile::TempDir) {

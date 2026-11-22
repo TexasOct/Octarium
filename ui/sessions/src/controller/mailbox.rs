@@ -1143,6 +1143,17 @@ impl SessionInbox {
         self.history.resolve_viewport_anchor(key, capture)
     }
 
+    /// Resolve against freshly projected rows; this never displays cached text.
+    pub fn resume_current_bookmark(
+        &mut self,
+        key: &SessionKey,
+        capture: &octarium_ui_message::transcripts::CapturedViewport,
+    ) -> bool {
+        self.reading_details
+            .get(key)
+            .is_some_and(|detail| self.history.resume_if_pristine(key, capture, detail))
+    }
+
     /// Project source- or locally-dirty rows' session views and return the
     /// exact rebuilt keys. Unchanged rows are neither rebuilt nor cloned.
     pub fn project(

@@ -2,6 +2,7 @@
 //!
 //! Page ownership lives in `octarium_ui_sessions::controller::history`; this
 //! module only translates that state into the worker publication.
+use octarium_sync::PoisonExt;
 use octarium_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
 
 use crate::runtime::*;
@@ -24,6 +25,25 @@ impl Worker {
         // authoritative membership list. Keep parked readings during acquisition.
         if observation.snapshot().is_none() {
             return false;
+        }
+        // Cold restore uses only current rows, never bytes from an unverifiable preview.
+        // Commit before publishing the first live frame; don't override a moved
+        // preview, an Inspector-only demand, or navigation on an existing reader.
+        let visible = self
+            .reading_demand
+            .lock_or_recover()
+            .as_ref()
+            .map(|demand| demand.visible_keys(self.model.request, Some(&observation.service)))
+            .unwrap_or_default();
+        for key in visible {
+            if !self.model.history.contains_key(&key)
+                && !self.viewport_handoffs.contains_key(&key)
+                && self.snapshots.contains_key(&key)
+                && self.inbox.reading_available(&key)
+                && let Some(entry) = self.viewport_cache.get(&key)
+            {
+                self.inbox.resume_current_bookmark(&key, &entry.capture);
+            }
         }
         let available = |key: &SessionKey| {
             self.snapshots.contains_key(key) && self.inbox.reading_available(key)
