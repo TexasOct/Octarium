@@ -54,6 +54,8 @@ impl SessionResource {
             self.summary.unread_activity = false;
         }
         self.runtime = RuntimeSlot {
+            // A UI snapshot is not a source of task outcome evidence.
+            task: Default::default(),
             generation: generation.unwrap_or(self.runtime.generation),
             attached: generation.is_some(),
             parent_settled: generation == Some(self.runtime.generation)

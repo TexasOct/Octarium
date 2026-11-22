@@ -376,6 +376,9 @@ impl ViewState {
             self.workspace_selection.set(selection);
             self.page.set(Page::Workspace);
             self.clear_leaf_selections();
+            if let Some(workspace) = &selected {
+                self.stage_workspace_frame(workspace);
+            }
             // Drop the old binding facts. Admission is not observation.
             self.model.update(|model| {
                 model.request = request;

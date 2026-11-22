@@ -1143,6 +1143,89 @@ impl SessionInbox {
         self.history.resolve_viewport_anchor(key, capture)
     }
 
+    /// Whether the pane must hold its first paint while a source-bound lookup is pending.
+    pub fn resume_around(
+        &mut self,
+        key: &SessionKey,
+        capture: &Arc<octarium_ui_message::transcripts::CapturedViewport>,
+        backend: &BackendHandle,
+    ) -> bool {
+        let Some(detail) = self.reading_details.get(key) else {
+            return false;
+        };
+        let Some(stamp) = self.detail_sources.get(key) else {
+            return false;
+        };
+        self.history
+            .resume_around(key, capture, detail, stamp, backend)
+    }
+    pub fn bookmark_failed(&self, key: &SessionKey) -> bool {
+        self.history.bookmark_failed(key)
+    }
+
+    pub fn bookmark_failure(
+        &self,
+        key: &SessionKey,
+    ) -> Option<octarium_ui_message::navigation::BookmarkFailure> {
+        self.history.bookmark_failure(key)
+    }
+
+    pub fn current_reading(
+        &self,
+        key: &SessionKey,
+        service: &ServiceId,
+    ) -> Option<(Arc<Vec<octarium_ui_message::rows::TranscriptRow>>, u64)> {
+        self.history.parked(key, service)
+    }
+
+    /// Resolve against freshly projected rows; this never displays cached text.
+    pub fn resume_current_bookmark(
+        &mut self,
+        key: &SessionKey,
+        capture: &octarium_ui_message::transcripts::CapturedViewport,
+    ) -> bool {
+        self.reading_details
+            .get(key)
+            .is_some_and(|detail| self.history.resume_if_pristine(key, capture, detail))
+    }
+
+    /// Detached bookmark metadata; it may describe paged prose but may never be
+    /// used to authorize a preview or mark a message read.
+    pub fn reading_marker(
+        &self,
+        key: &SessionKey,
+    ) -> Option<(
+        octarium_ui_message::transcripts::CapturedViewport,
+        &ViewportSource,
+    )> {
+        let source = self.detail_sources.get(key)?;
+        let sample = self.history.viewport(key)?;
+        let capture = self.history.excerpt(key);
+        let (anchor, intra, bookmark) = if sample.following {
+            (
+                octarium_ui_message::transcripts::ProseLocation {
+                    entry_id: "".into(),
+                    block_index: 0,
+                },
+                0.,
+                None,
+            )
+        } else {
+            let c = capture?;
+            (c.anchor.clone(), c.intra, Some(c.bookmark.clone()?))
+        };
+        Some((
+            octarium_ui_message::transcripts::CapturedViewport {
+                rows: Vec::new(),
+                anchor,
+                intra,
+                following: Some(sample.following),
+                bookmark,
+            },
+            source,
+        ))
+    }
+
     /// Project source- or locally-dirty rows' session views and return the
     /// exact rebuilt keys. Unchanged rows are neither rebuilt nor cloned.
     pub fn project(

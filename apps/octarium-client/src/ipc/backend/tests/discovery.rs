@@ -35,6 +35,17 @@ fn complete<T: Clone>(request: RequestHandle<T>) -> T {
 #[cfg(feature = "nsh")]
 #[test]
 fn unix_daemon_reports_background_permission_to_a_client_without_a_workspace_lease() {
+    background_activity(false);
+}
+
+#[cfg(feature = "nsh")]
+#[test]
+fn unix_daemon_reports_running_session_in_background_workspace_sidebar() {
+    background_activity(true);
+}
+
+#[cfg(feature = "nsh")]
+fn background_activity(streaming: bool) {
     use octarium_api::{
         commands::PromptMode,
         observe::summary::{Activity, reduce_activity},
@@ -63,6 +74,10 @@ fn unix_daemon_reports_background_permission_to_a_client_without_a_workspace_lea
             "test",
             &[
                 ("OCTARIUM_DAEMON_FIXTURE_AGENT", "1"),
+                (
+                    "OCTARIUM_DAEMON_FIXTURE_STREAM_APPEND",
+                    directory.path().join("release").to_str().unwrap(),
+                ),
                 ("HOME", directory.path().to_str().unwrap()),
             ],
         )
@@ -175,23 +190,33 @@ fn unix_daemon_reports_background_permission_to_a_client_without_a_workspace_lea
     wait_model(&|model| model.request == a && model.sessions.iter().any(|row| row.key == session));
     let b = window.select(foreground.clone()).unwrap();
     let before = wait_model(&|model| model.request == b && model.service.is_some());
+    let wanted = if streaming {
+        Activity::Active
+    } else {
+        Activity::NeedsAttention
+    };
 
     complete(
         backend
             .command(Command::Prompt {
                 session,
-                text: "Ask for permission".into(),
+                text: if streaming {
+                    "fixture-stream-append"
+                } else {
+                    "Ask for permission"
+                }
+                .into(),
                 mode: PromptMode::Prompt,
             })
             .unwrap(),
     );
     workspace.shutdown().unwrap();
-    wait_for_activity(&mut members, Activity::NeedsAttention);
+    wait_for_activity(&mut members, wanted);
     let after = wait_model(&|model| {
         model
             .member_activity
             .get(&key)
-            .is_some_and(|row| row.activity == Activity::NeedsAttention)
+            .is_some_and(|row| row.activity == wanted && row.running == 1)
     });
     assert_eq!(after.request, b);
     assert_eq!(after.selected.as_ref(), Some(&foreground));
@@ -211,11 +236,12 @@ fn unix_daemon_reports_background_permission_to_a_client_without_a_workspace_lea
             .as_ref()
             .is_none_or(|scope| scope.workspace == foreground)
     );
+    crate::nsh::assert_background_activity_row(after, &key, streaming);
     window.stop();
     drop(members);
     let mut reopened =
         Members::open(control.client(), &control.daemon_service_id().unwrap()).unwrap();
-    wait_for_activity(&mut reopened, Activity::NeedsAttention);
+    wait_for_activity(&mut reopened, wanted);
 }
 
 /// The exact detail readers share one socket and source hub, not one cursor.

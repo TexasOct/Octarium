@@ -29,6 +29,10 @@ pub enum Query {
         session: SessionKey,
         since: Option<String>,
     },
+    /// Retrieve a bounded page containing this exact committed message, never a tail fallback.
+    SessionHistoryAround {
+        target: crate::MessageKey,
+    },
     /// Bounded read-only native source view; None opens a frozen tail.
     /// `anchor` (a native entry id, tail only) starts the tail strictly before
     /// that entry, so entries the caller already holds are not re-read. It is

@@ -202,7 +202,7 @@ pub(in crate::nsh) fn workspace_tiles(
     let retained = state.clone();
     root = root.child(crate::nsh::ui::hosts::session::readings(
         retained,
-        move |hosts| {
+        move |key, hosts| {
             let placement_state = host_state.clone();
             let leaf = computed(move || {
                 hosts.with(|hosts| {
@@ -273,7 +273,7 @@ pub(in crate::nsh) fn workspace_tiles(
                         layout.clone(),
                         reading_visible,
                         hosts,
-                        true,
+                        Some(key.clone()),
                         ui_family,
                         copy,
                     )

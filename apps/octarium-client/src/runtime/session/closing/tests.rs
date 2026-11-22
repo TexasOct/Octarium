@@ -105,6 +105,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         session: SessionHandle::default(),
         draft_factory: None,
         viewport_cache: Default::default(),
+        bookmarks: Default::default(),
         viewport_handoffs: Default::default(),
         snapshots: HashMap::new(),
         retired_sessions: Vec::new(),

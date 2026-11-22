@@ -315,6 +315,7 @@ impl SessionResource {
             attached: true,
             latest: generation,
             parent_settled: false,
+            task: Default::default(),
         };
         self.conversation.session_liveness = None;
         self.conversation.subagent_status_uncertain = false;

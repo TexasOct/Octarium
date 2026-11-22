@@ -42,6 +42,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .map_err(history_authority_error)?;
         Ok(Fence {
             key: key.clone(),
+            bookmark: None,
             incarnation,
             native,
             authority: Some(authority),
@@ -50,6 +51,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn validate_page_fence(&self, fence: Option<&Fence>) -> Result<(), BackendError> {
         if let Some(fence) = fence {
             fence.validate()?;
+            if let Some(target) = &fence.bookmark {
+                self.bookmark_boundary(target)?;
+            }
             if self.page_fence(&fence.key)? != *fence {
                 return Err(BackendError::new(
                     ErrorCode::HistoryResetRequired,
@@ -64,6 +68,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: SessionKey,
         before: Option<&str>,
         anchor: Option<&str>,
+        required: Option<&octarium_api::MessageKey>,
         completion: QueryCompletion,
     ) -> Result<(), BackendError> {
         let logger = self.state.services.runtime.logger().cloned();
@@ -140,7 +145,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             })?;
         let root = project.id.as_path().to_path_buf();
         let catalog = fence.authority.clone().expect("admitted page authority");
-        let job = self
+        let mut job = self
             .state
             .history
             .pages
@@ -152,7 +157,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 std::time::Instant::now(),
             )
             .map_err(|failure| log_refusal(failure.cause, failure.error))?;
-        let fence = job.fence();
+        job.required_entry = required.map(|t| t.entry_id.clone());
+        let mut fence = job.fence();
+        fence.bookmark = required.cloned();
         let mut producer = self
             .state
             .sessions

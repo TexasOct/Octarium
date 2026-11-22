@@ -88,6 +88,8 @@ struct ProjectionSummary {
 /// is never interpreted locally and never survives a service/incarnation swap.
 struct PagedSession {
     key: SessionKey,
+    restore: BookmarkRestore,
+    around: Option<Around>,
     service: ServiceId,
     incarnation: u64,
     source_file: Option<std::path::PathBuf>,
@@ -125,6 +127,48 @@ struct PagedSession {
     summary: Option<ProjectionSummary>,
 }
 
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum RestoreEnd {
+    #[default]
+    Open,
+    Done,
+    Invalid,
+    TimedOut,
+}
+
+#[derive(Default)]
+struct BookmarkRestore {
+    end: RestoreEnd,
+    deadline: Option<Instant>,
+    retry_at: Option<Instant>,
+    delay: Option<Duration>,
+}
+impl BookmarkRestore {
+    fn backoff(&mut self, now: Instant) {
+        let delay = self
+            .delay
+            .map_or(RETRY_DELAY, |d| (d * 2).min(Duration::from_millis(600)));
+        self.retry_at = Some(now + delay);
+        self.delay = Some(delay);
+    }
+}
+
+struct Around {
+    request: RequestHandle<QueryResult>,
+    backend: BackendHandle,
+    capture: Arc<CapturedViewport>,
+}
+
+impl Drop for Around {
+    fn drop(&mut self) {
+        // Cancellation is best effort. The original backend retains custody of an
+        // already-executing read; no returned page can reach a replacement view.
+        if matches!(self.request.try_poll(), Ok(RequestPoll::Pending)) {
+            let _ = self.backend.cancel(self.request.id());
+        }
+    }
+}
+
 impl PagedSession {
     fn new(key: SessionKey, service: ServiceId, incarnation: u64, identity: u64) -> Self {
         Self {
@@ -144,6 +188,8 @@ impl PagedSession {
             stale: false,
             error: None,
             pages: 0,
+            restore: BookmarkRestore::default(),
+            around: None,
             rows: Arc::default(),
             namespace: 0,
             navigation: NavigationView::default(),
@@ -600,6 +646,25 @@ impl HistoryPager {
         source: &ViewportSource,
     ) {
         if let Some(session) = self.sessions.get_mut(key)
+            && session.pages > 0
+            && !session.stale
+            && !session.excerpt_requires_fresh_pages
+            && session.service == source.service
+            && detail.key == *key
+            && let Some(capture) = &mut session.excerpt
+            && let Some(latest) = &detail.read_state.latest
+            && latest.session == *key
+            && self
+                .transcripts
+                .proves_paged_entry(key, &capture.anchor.entry_id)
+        {
+            capture.bookmark = Some(octarium_api::MessageKey {
+                entry_id: capture.anchor.entry_id.to_string(),
+                ..latest.clone()
+            });
+            // No excerpt_source: page text is never a verified cold preview.
+        }
+        if let Some(session) = self.sessions.get_mut(key)
             && session.pages == 0
             && !session.stale
             && session.service == source.service
@@ -609,6 +674,9 @@ impl HistoryPager {
                 .as_ref()
                 .is_some_and(|excerpt| excerpt.matches_detail(detail))
         {
+            if let Some(capture) = &mut session.excerpt {
+                capture.bookmark = capture.current_bookmark(detail);
+            }
             session.excerpt_source = Some(source.clone());
         }
     }
@@ -623,6 +691,186 @@ impl HistoryPager {
             return None;
         }
         self.transcripts.resolve_viewport_anchor(key, capture)
+    }
+
+    pub(super) fn resume_if_pristine(
+        &mut self,
+        key: &SessionKey,
+        capture: &CapturedViewport,
+        detail: &SessionSnapshot,
+    ) -> bool {
+        let Some(session) = self.sessions.get(key) else {
+            return false;
+        };
+        if session.navigation_sequence != 0
+            || session.viewport_sequence != 0
+            || capture.following != Some(false)
+            || capture.bookmark.is_none()
+            || capture.bookmark != capture.current_bookmark(detail)
+        {
+            return false;
+        }
+        let Some(anchor) = self.resolve_viewport_anchor(key, capture) else {
+            return false;
+        };
+        let nav = &mut self
+            .sessions
+            .get_mut(key)
+            .expect("resolved same session")
+            .navigation;
+        nav.following = false;
+        nav.anchor = Some(anchor);
+        true
+    }
+
+    /// One total budget per visible restore. Poll the original receipt;
+    /// never convert a cache miss into a traversal of all older pages.
+    pub(super) fn resume_around(
+        &mut self,
+        key: &SessionKey,
+        capture: &Arc<CapturedViewport>,
+        detail: &SessionSnapshot,
+        stamp: &ViewportSource,
+        backend: &BackendHandle,
+    ) -> bool {
+        let Some(s) = self.sessions.get_mut(key) else {
+            return false;
+        };
+        if s.navigation_sequence != 0
+            || s.viewport_sequence != 0
+            || s.service != stamp.service
+            || s.incarnation != opening_incarnation(detail)
+        {
+            s.around = None;
+            return false;
+        }
+        if s.restore.end != RestoreEnd::Open || capture.following != Some(false) || s.pages != 0 {
+            return false;
+        }
+        let now = self.clock.now();
+        let deadline = *s
+            .restore
+            .deadline
+            .get_or_insert(now + Duration::from_secs(2));
+        let Some(target) = &capture.bookmark else {
+            s.restore.end = RestoreEnd::Invalid;
+            return false;
+        };
+        if let Some(current) = &detail.read_state.latest
+            && (current.session != *key
+                || current.session != target.session
+                || current.native_session != target.native_session
+                || current.source_epoch != target.source_epoch)
+        {
+            s.around = None;
+            s.restore.end = RestoreEnd::Invalid;
+            return false;
+        }
+        if now >= deadline {
+            s.around = None;
+            s.restore.end = RestoreEnd::TimedOut;
+            return false;
+        }
+        if detail.read_state.latest.is_none() || s.restore.retry_at.is_some_and(|due| now < due) {
+            return true;
+        }
+        if let Some(task) = s.around.take() {
+            let page = match task.request.try_poll() {
+                Ok(RequestPoll::Pending)
+                | Err(BackendError {
+                    code: ErrorCode::Busy,
+                    ..
+                }) => {
+                    s.around = Some(task);
+                    return true;
+                }
+                Ok(RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page)))) => page,
+                Ok(RequestPoll::Ready(Err(error))) if retryable(error.code) => {
+                    s.restore.backoff(now);
+                    return true;
+                }
+                _ => {
+                    s.restore.end = RestoreEnd::Invalid;
+                    return false;
+                }
+            };
+            s.restore.end = RestoreEnd::Invalid; // Commit Done only after the target block resolves.
+            let Some(meta) = page
+                .entries
+                .iter()
+                .find(|e| e.meta.id.as_deref() == Some(task.capture.anchor.entry_id.as_ref()))
+                .map(|e| e.meta.clone())
+            else {
+                return false;
+            };
+            // Validate block identity and geometry in a disposable projection
+            // before committing a cursor or mutating the published reading.
+            let mut candidate = Transcripts::with_viewport_capture();
+            candidate.project_message_window(&s.service, detail, &[], (0, 0), s.identity);
+            candidate.seed_bookmark(key, detail, &meta, s.identity.saturating_add(1));
+            candidate.project_message_window(
+                &s.service,
+                detail,
+                &page.entries,
+                (s.revision.saturating_add(1), s.identity.saturating_add(1)),
+                s.identity,
+            );
+            if candidate
+                .resolve_viewport_anchor(key, &task.capture)
+                .is_none()
+                || s.pages != 0
+                || s.install_page((*page).clone(), true).is_err()
+            {
+                return false;
+            }
+            self.transcripts
+                .seed_bookmark(key, detail, &meta, s.identity.saturating_add(1));
+            let service = s.service.clone();
+            self.project(key, &service, detail);
+            if let Some(anchor) = self.transcripts.resolve_viewport_anchor(key, &task.capture) {
+                let s = self.sessions.get_mut(key).unwrap();
+                s.navigation.following = false;
+                s.navigation.anchor = Some(anchor);
+                s.restore.end = RestoreEnd::Done;
+            }
+            return false;
+        }
+        match backend.query(Query::SessionHistoryAround {
+            target: target.clone(),
+        }) {
+            Ok(request) => {
+                s.around = Some(Around {
+                    request,
+                    backend: backend.clone(),
+                    capture: capture.clone(),
+                });
+                true
+            }
+            Err(e) if retryable(e.code) => {
+                s.restore.backoff(now);
+                true
+            }
+            Err(_) => {
+                s.restore.end = RestoreEnd::Invalid;
+                false
+            }
+        }
+    }
+
+    pub(super) fn bookmark_failed(&self, key: &SessionKey) -> bool {
+        self.bookmark_failure(key).is_some()
+    }
+
+    pub(super) fn bookmark_failure(
+        &self,
+        key: &SessionKey,
+    ) -> Option<octarium_ui_message::navigation::BookmarkFailure> {
+        use octarium_ui_message::navigation::BookmarkFailure;
+        match self.sessions.get(key)?.restore.end {
+            RestoreEnd::Invalid => Some(BookmarkFailure::Unresolved),
+            RestoreEnd::TimedOut => Some(BookmarkFailure::TimedOut),
+            _ => None,
+        }
     }
 
     pub(super) fn stamped_excerpt(
@@ -662,6 +910,8 @@ impl HistoryPager {
         }
         match intent.action {
             Navigation::JumpLatest => {
+                session.around = None;
+                session.restore.end = RestoreEnd::Done;
                 // Far navigation discards the paged prefix; the next tail
                 // request reopens the frozen window at the live boundary.
                 let previous_namespace = session.namespace;
@@ -697,6 +947,8 @@ impl HistoryPager {
                 );
             }
             Navigation::Follow(following) => {
+                session.around = None;
+                session.restore.end = RestoreEnd::Done;
                 let changed = session.navigation.following != following;
                 session.navigation.following = following;
                 if following {
@@ -791,6 +1043,8 @@ impl HistoryPager {
         self.invalidate_viewport(key);
         if let Some(session) = self.sessions.get_mut(key) {
             session.read = ReadState::Idle;
+            session.around = None;
+            session.restore = BookmarkRestore::default();
         }
     }
 

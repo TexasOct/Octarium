@@ -241,7 +241,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
                                 },
                                 join: octarium_ui_message::transcripts::HistoryJoin::NoBoundary,
                                 has_earlier: false,
-                                unresolved: false,
+                                restore_failure: None,
                                 navigation: Default::default(),
                             },
                         );
@@ -605,6 +605,68 @@ fn mounted_paging_survives_tail_append_while_measuring() {
         1,
         "prepend must not page again"
     );
+}
+
+#[test]
+fn prefetch_arriving_after_reader_reaches_hard_top_keeps_first_row() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    PAGING_REQUESTS.with(|v| v.set(0));
+    let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let go = |app: &mut MenuHarness, y| {
+        let point = point(px(0.), px(y));
+        app.scroll_offsets.insert(scroll, point);
+        app.core.set_scroll_offset(scroll, point, 0);
+        assert!(
+            app.core
+                .component_event(scroll, EventKind::Scroll, &EventPayload::Scroll(point))
+        );
+        app.settle();
+    };
+    go(&mut app, 0.);
+    go(&mut app, 300.);
+    go(&mut app, 15.);
+    let wheel = WheelEvent::new(
+        point(px(10.), px(10.)),
+        point(px(10.), px(10.)),
+        WheelDelta::Lines(point(0., -1.)),
+        Default::default(),
+    );
+    assert!(
+        app.core
+            .component_event(scroll, EventKind::Wheel, &EventPayload::Wheel(wheel))
+    );
+    app.settle();
+    assert_eq!(
+        PAGING_REQUESTS.with(Cell::get),
+        1,
+        "must prefetch before reaching zero"
+    );
+    go(&mut app, 0.);
+    let label = format!("Synthetic reading {OLDER_ROWS}");
+    let anchor_y = |app: &MenuHarness| {
+        app.texts
+            .iter()
+            .find_map(|(node, value)| {
+                (value == &label)
+                    .then(|| app.core.measure(*node))
+                    .flatten()
+                    .map(|m| m.page.y.0)
+            })
+            .expect("first old row is mounted")
+    };
+    let before = anchor_y(&app);
+    assert!(app.core.component_event(
+        app.labels["Publish older page"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    let drift = anchor_y(&app) - before;
+    assert!(drift.abs() <= 1., "hard-top anchor drifted by {drift}pt");
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
 }
 
 #[test]

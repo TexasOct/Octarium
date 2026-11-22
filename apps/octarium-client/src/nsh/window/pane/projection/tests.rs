@@ -307,6 +307,15 @@ fn mixed_axis_sessions_focus_existing_host_and_reveal_over_terminal() {
         Pane::new(&primary).open_terminal_binding(10);
         assert!(!primary.session_surface.get());
         third.select_session(a.key.clone());
+        assert_eq!(
+            state
+                .session_instances()
+                .iter()
+                .filter(|instance| instance.key == a.key)
+                .count(),
+            1,
+            "refocusing in another pane must reuse the logical reader"
+        );
         assert!(primary.is_active().get());
         assert!(primary.session_surface.get());
         assert_eq!(primary.selected.get(), Some(a.key.clone()));

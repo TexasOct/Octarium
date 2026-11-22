@@ -325,7 +325,10 @@ impl ViewState {
             }
         });
         self.host_custody.borrow_mut().push(host.clone());
-        self.hosts.update(|hosts| hosts.push(host));
+        batch(|| {
+            self.ensure_instance(key);
+            self.hosts.update(|hosts| hosts.push(host));
+        });
         true
     }
 
@@ -461,6 +464,7 @@ impl ViewState {
         });
         self.remove_session_hosts(removed);
         self.reclaim_session_hosts(HOST_SOFT_LIMIT);
+        self.collect_instances();
     }
 
     fn touch_host(&self, host: &SessionHost) {

@@ -116,6 +116,7 @@ pub(crate) struct ViewState {
     /// through `SessionPort`. The composer holds the same port.
     pub(crate) port: Option<Rc<dyn SessionPort>>,
     hosts: Signal<Vec<session_hosts::SessionHost>>,
+    instances: Signal<Vec<session::instance::SessionInstance>>,
     // Cleanup must not read signals: NSH may dispose their owner first.
     host_custody: Rc<std::cell::RefCell<Vec<session_hosts::SessionHost>>>,
     workspace_selection: Signal<WorkspaceSelection>,

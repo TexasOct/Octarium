@@ -33,6 +33,81 @@ pub(in crate::backend) struct ResidentReadSource {
 }
 
 impl<A: crate::sessions::service::RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    /// Choose an exclusive boundary a few canonical messages *after* the
+    /// bookmark. Native adapters already support exclusive reads; strict
+    /// callers also require the target in the returned page (never EOF fallback).
+    pub(in crate::backend) fn bookmark_boundary(
+        &self,
+        target: &MessageKey,
+    ) -> Result<Option<String>, BackendError> {
+        self.validate_session(&target.session)?;
+        let id = &target.session.session;
+        let changed =
+            || BackendError::new(ErrorCode::HistoryResetRequired, "bookmark source changed");
+        let missing = || BackendError::new(ErrorCode::NotFound, "bookmark not in proven branch");
+        let source = self
+            .state
+            .services
+            .reading
+            .registry
+            .sessions
+            .get(id)
+            .ok_or_else(changed)?;
+        if source.source_epoch != target.source_epoch
+            || source.native_session != target.native_session
+            || !self.resident_read_source_matches(id, source)
+        {
+            return Err(changed());
+        }
+        let body = self
+            .state
+            .sessions
+            .get(id)
+            .ok_or_else(missing)?
+            .conversation();
+        if body.history_entries.len() > 32_768
+            || body.pending_history_ids().take(32_769).count() > 32_768
+        {
+            return Err(BackendError::new(
+                ErrorCode::Oversized,
+                "bookmark ancestry exceeds lookup budget",
+            ));
+        }
+        let mut parents = HashMap::new();
+        for meta in &body.history_entries {
+            if let Some(id) = meta.id.as_deref()
+                && parents.insert(id, meta).is_some()
+            {
+                return Err(missing());
+            }
+        }
+        let pending: std::collections::HashSet<_> = body.pending_history_ids().collect();
+        let mut newer = std::collections::VecDeque::new();
+        let mut cursor = body.leaf_id.as_deref();
+        let mut visited = std::collections::HashSet::new();
+        while let Some(id) = cursor {
+            if pending.contains(id) || !visited.insert(id) {
+                return Err(missing());
+            }
+            let meta = parents.get(id).ok_or_else(missing)?;
+            use octarium_domain::session::history::CanonicalEntryKind as Kind;
+            if meta.canonical_kind == Kind::Unknown {
+                return Err(missing());
+            }
+            if meta.canonical_kind == Kind::Message {
+                if id == target.entry_id {
+                    return Ok(newer.front().map(|id: &&str| (*id).to_owned()));
+                }
+                newer.push_back(id);
+                if newer.len() > 8 {
+                    newer.pop_front();
+                }
+            }
+            cursor = meta.parent_id.as_deref();
+        }
+        Err(missing())
+    }
+
     /// A registry re-admission cannot give a retained old branch a new source.
     fn resident_read_source_matches(&self, id: &SessionId, source: &SessionReadSource) -> bool {
         let Some(resource) = self.state.sessions.get(id) else {

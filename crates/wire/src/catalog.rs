@@ -180,6 +180,9 @@ pub enum WireQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<String>,
     },
+    SessionHistoryAround {
+        target: WireMessageKey,
+    },
     SessionHistoryPage {
         session: WireSessionKey,
         before: Option<String>,
@@ -257,6 +260,9 @@ impl TryFrom<WireQuery> for Query {
                 session: session.to_api()?,
                 since,
             },
+            WireQuery::SessionHistoryAround { target } => Query::SessionHistoryAround {
+                target: target.to_api()?,
+            },
             WireQuery::SessionHistoryPage {
                 session,
                 before,
@@ -333,6 +339,9 @@ impl TryFrom<&Query> for WireQuery {
             },
             Query::Session { session } => Self::Session {
                 session: WireSessionKey::from(session),
+            },
+            Query::SessionHistoryAround { target } => Self::SessionHistoryAround {
+                target: target.into(),
             },
             Query::History { session, since } => Self::History {
                 session: WireSessionKey::from(session),

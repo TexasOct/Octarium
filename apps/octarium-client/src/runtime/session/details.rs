@@ -401,10 +401,12 @@ impl Worker {
                     control,
                     &self.viewport_cache,
                     now,
-                    self.model
-                        .sessions
-                        .iter()
-                        .any(|row| row.key == *key && !row.transcript.is_empty()),
+                    !self.bookmarks.matches_preview(key, &self.viewport_cache)
+                        || self
+                            .model
+                            .sessions
+                            .iter()
+                            .any(|row| row.key == *key && !row.transcript.is_empty()),
                 )
             {
                 // Same window size as the former aggregate reading. Reopen

@@ -7,35 +7,20 @@ use crate::nsh::window::{ViewState, session::hosts::SessionHost};
 /// native composer incarnation. The caller keys/mounts composers independently.
 pub(crate) fn readings<E: IntoElement + 'static>(
     state: ViewState,
-    row: impl Fn(Memo<Vec<SessionHost>>) -> E + 'static,
+    row: impl Fn(octarium_api::SessionKey, Memo<Vec<SessionHost>>) -> E + 'static,
 ) -> impl IntoElement {
     #[cfg(feature = "nsh-gpui")]
     let clips = crate::nsh::gpui::presentation::capture_clips();
     let listing = state.clone();
     each(
-        move || {
-            let mut keys = Vec::new();
-            for host in listing.session_hosts() {
-                if !keys.contains(&host.id.key) {
-                    keys.push(host.id.key);
-                }
-            }
-            keys
-        },
-        |key| key.clone(),
-        move |key, _| {
+        move || listing.session_instances(),
+        |instance| instance.key.clone(),
+        move |instance, _| {
             #[cfg(feature = "nsh-gpui")]
             let _clips = clips.as_ref().map(|clips| clips.enter());
-            let state = state.clone();
-            let key = key.get_untracked();
-            let hosts = computed(move || {
-                state
-                    .session_hosts()
-                    .into_iter()
-                    .filter(|host| host.id.key == key)
-                    .collect()
-            });
-            row(hosts)
+            let instance = instance.get_untracked();
+            let hosts = instance.hosts(&state);
+            row(instance.key, hosts)
         },
     )
 }

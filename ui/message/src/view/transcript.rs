@@ -845,10 +845,37 @@ pub fn transcript_with_handoff<Feedback: IntoElement>(
                     last_offset.set(event.offset);
                     return;
                 }
+                // Until the accepted revision changes this is still the old list.
+                // A scrollbar/key event during the fetch is genuine navigation;
+                // only splice compensation after the new revision is synthetic.
+                let pending = prepend.get_untracked();
+                let before_splice = pending.is_some_and(|page| {
+                    scroll_paging
+                        .as_ref()
+                        .and_then(|paging| paging.status.get_untracked())
+                        .is_some_and(|status| status.cache_revision == page.fence.cache_revision)
+                });
                 let user_moved = stable_geometry
                     && old_offset != event.offset
                     && !scroll_restoring.get()
-                    && prepend.get_untracked().is_none();
+                    && (pending.is_none() || before_splice);
+                if before_splice
+                    && old_offset.y.0 > 1.
+                    && event.offset.y.0 <= 1.
+                    && let Some(mut page) = pending
+                    && scroll_direction.get() == page.fence.direction_revision
+                    && let Some(row) = rows.with_untracked(|rows| rows.first().map(|row| row.id))
+                {
+                    // At the outer hard edge the first list row starts below the
+                    // reader's top inset. Preserve that row, not the row sampled
+                    // farther down the list when prefetch was first admitted.
+                    page.anchor = Some(paging::EdgeAnchor {
+                        row,
+                        intra: event.offset.y.0 - space::LG,
+                        scroll_y: event.offset.y.0,
+                    });
+                    prepend.set(Some(page));
+                }
                 if user_moved {
                     // Also invalidate an old top anchor for keyboard/scrollbar
                     // navigation, even when the reader later returns to that offset.
@@ -1039,13 +1066,26 @@ pub fn jump_latest(
     rows: Memo<Vec<TranscriptRow>>,
     reading: ReadingState,
     navigation: MessageNavigation,
+    restore_failure: Memo<Option<crate::navigation::BookmarkFailure>>,
     copy: ViewCopy,
 ) -> impl IntoElement {
+    let label = move || match restore_failure.get() {
+        Some(crate::navigation::BookmarkFailure::TimedOut) => {
+            MessageId::SessionRestoreTimedOutLatest
+        }
+        Some(crate::navigation::BookmarkFailure::Unresolved) => {
+            MessageId::SessionRestoreFailedLatest
+        }
+        None => MessageId::SessionJumpLatest,
+    };
     // The composer anchors this content-sized action on the shared reading
     // right edge; the transcript's final inset clears its floating hit region.
     style::label_action("arrow-down")
         .style_when(
-            move || reading.at_latest.get() || rows.get().is_empty(),
+            move || {
+                restore_failure.get().is_none()
+                    && (reading.at_latest.get() || rows.get().is_empty())
+            },
             |s| s.hidden(),
         )
         .h(px(dimension::COMPOSER_ACTION))
@@ -1054,10 +1094,7 @@ pub fn jump_latest(
         .px(px(dimension::COMPOSER_PICKER_INSET_X))
         .gap(px(dimension::COMPOSER_PICKER_GAP))
         .accessibility_label(move || {
-            Some(
-                copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionJumpLatest, &[]))
-                    .into(),
-            )
+            Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into())
         })
         .on_press(move || {
             let Some(source) = source.get_untracked() else {
@@ -1077,7 +1114,6 @@ pub fn jump_latest(
             reading.list_ref.scroll_to_end(false);
         })
         .child(
-            text(move || copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionJumpLatest, &[])))
-                .modern_secondary(),
+            text(move || copy.with(|i18n| i18n.borrow_mut().tr(label(), &[]))).modern_secondary(),
         )
 }

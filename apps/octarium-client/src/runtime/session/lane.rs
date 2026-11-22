@@ -2,8 +2,12 @@
 //! subscription and transport adapters drive the independent lane endpoints.
 //!
 //! No workspace feed, transport calls or executor are owned here.
-#![allow(dead_code, reason = "foundation; adapters land at the paired cutover")]
+#![allow(
+    dead_code,
+    reason = "member projection is wired; detail/command adapters are independent"
+)]
 
+pub(crate) mod activity;
 pub(crate) mod command;
 pub(crate) mod detail;
 #[cfg(test)]
@@ -58,6 +62,7 @@ impl<V, P, C, R> SessionDirectory<V, P, C, R> {
             .or_insert_with(|| {
                 Arc::new(SessionLane {
                     key,
+                    member: Mutex::default(),
                     generations: self.generations.clone(),
                     ingress: Mutex::new(Ingress::new(self.ingress_capacity)),
                     egress: Mutex::new(Egress::new(self.egress_capacity)),
@@ -96,6 +101,9 @@ impl<V, P, C, R> SessionDirectory<V, P, C, R> {
 
 pub(crate) struct SessionLane<V, P, C, R> {
     key: SessionKey,
+    // Only the authorized member stream writes this slot; detail and command
+    // attachment cannot manufacture, clear or grant access to sidebar facts.
+    member: Mutex<Option<octarium_api::observe::summary::MemberSummary>>,
     generations: Arc<AtomicU64>,
     ingress: Mutex<Ingress<V, P>>,
     egress: Mutex<Egress<C, R>>,

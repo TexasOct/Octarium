@@ -124,6 +124,7 @@ impl SessionResource {
                     );
                     return RoutedEvent::Rejected(EventRejection::ForeignSession);
                 }
+                self.runtime.task.observe(&session_event);
                 self.apply_observed_session_event_at(
                     session_event,
                     std::time::Instant::now(),

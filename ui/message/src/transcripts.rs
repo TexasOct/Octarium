@@ -311,6 +311,23 @@ impl Transcripts {
         }
     }
 
+    /// The dedicated around query proved this exact native ID on the current
+    /// branch. Seed only that record: siblings in an append-order page are not
+    /// ancestry. The ordinary projector walks its exact parents and marks gaps.
+    pub fn seed_bookmark(
+        &mut self,
+        key: &SessionKey,
+        detail: &SessionSnapshot,
+        entry: &octarium_domain::session::history::EntryMeta,
+        reader: u64,
+    ) {
+        let Some(projector) = self.projectors.get_mut(key) else {
+            return;
+        };
+        projector.trail = history::Trail::default();
+        projector.trail.retain_bookmark(detail, entry, reader);
+    }
+
     /// Explicit navigation/eviction permission: release historical proof and
     /// derived payloads. Reproject the currently observed stream in a fresh
     /// display namespace so stale viewport/action keys cannot alias new rows.
@@ -379,6 +396,12 @@ impl Transcripts {
         capture: &CapturedViewport,
     ) -> Option<crate::navigation::ViewportAnchor> {
         self.projectors.get(key)?.prose.resolve(capture)
+    }
+
+    pub fn proves_paged_entry(&self, key: &SessionKey, id: &str) -> bool {
+        self.projectors
+            .get(key)
+            .is_some_and(|p| p.trail.proves_entry(id))
     }
 
     /// Extract committed prose from the same projection the viewport sampled.

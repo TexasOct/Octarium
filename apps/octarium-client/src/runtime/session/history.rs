@@ -2,6 +2,7 @@
 //!
 //! Page ownership lives in `octarium_ui_sessions::controller::history`; this
 //! module only translates that state into the worker publication.
+use octarium_sync::PoisonExt;
 use octarium_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
 
 use crate::runtime::*;
@@ -11,7 +12,7 @@ pub(crate) struct HistoryView {
     pub(crate) status: crate::HistoryStatus,
     pub(crate) join: HistoryJoin,
     pub(crate) has_earlier: bool,
-    pub(crate) unresolved: bool,
+    pub(crate) restore_failure: Option<octarium_ui_message::navigation::BookmarkFailure>,
     pub(crate) navigation: NavigationView,
 }
 
@@ -24,6 +25,42 @@ impl Worker {
         // authoritative membership list. Keep parked readings during acquisition.
         if observation.snapshot().is_none() {
             return false;
+        }
+        // Cold restore uses only current rows, never bytes from an unverifiable preview.
+        // Commit before publishing the first live frame; don't override a moved
+        // preview, an Inspector-only demand, or navigation on an existing reader.
+        let visible = self
+            .reading_demand
+            .lock_or_recover()
+            .as_ref()
+            .map(|demand| demand.visible_keys(self.model.request, Some(&observation.service)))
+            .unwrap_or_default();
+        let mut locating = HashSet::new();
+        for key in visible {
+            if !self.model.history.contains_key(&key)
+                && !self.viewport_handoffs.contains_key(&key)
+                && self.snapshots.contains_key(&key)
+                && self.inbox.reading_available(&key)
+                && let Some(entry) = self
+                    .bookmarks
+                    .get(&key)
+                    .or_else(|| self.viewport_cache.get(&key))
+            {
+                if !self.inbox.resume_current_bookmark(&key, &entry.capture) {
+                    if self
+                        .inbox
+                        .resume_around(&key, &entry.capture, &observation.backend)
+                    {
+                        locating.insert(key);
+                    } else if let Some((rows, namespace)) =
+                        self.inbox.current_reading(&key, &observation.service)
+                        && let Some(row) = self.model.sessions.iter_mut().find(|row| row.key == key)
+                    {
+                        row.transcript = rows;
+                        row.reading_namespace = namespace;
+                    }
+                }
+            }
         }
         let available = |key: &SessionKey| {
             self.snapshots.contains_key(key) && self.inbox.reading_available(key)
@@ -40,7 +77,7 @@ impl Worker {
         let mut changed = previous != self.model.history.len();
         let dirtied = removed;
         for row in &mut self.model.sessions {
-            if !available(&row.key) {
+            if !available(&row.key) || locating.contains(&row.key) {
                 continue;
             }
             let paging = self.inbox.history_paging(&row.key);
@@ -51,14 +88,17 @@ impl Worker {
                     .history_join(&row.key)
                     .unwrap_or(HistoryJoin::NoBoundary),
                 has_earlier: paging.is_some_and(|paging| paging.has_older),
-                unresolved: false,
+                restore_failure: self.inbox.bookmark_failure(&row.key),
                 navigation: self.inbox.history_navigation(&row.key).unwrap_or_default(),
             };
             changed |= self.model.history.get(&row.key) != Some(&view);
             self.model.history.insert(row.key.clone(), view);
         }
         for (key, preview) in self.viewport_handoffs.drain() {
-            if available(&key)
+            // A follow-tail capture is a preview, not a request to pause
+            // at its first visible row. A legacy capture carries no intent.
+            if preview.entry.capture.following == Some(false)
+                && available(&key)
                 && let Some(anchor) = self.inbox.resolve_viewport_anchor(
                     &key,
                     &preview.entry.capture,

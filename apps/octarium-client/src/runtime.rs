@@ -321,6 +321,7 @@ struct Worker {
     /// The session intents' worker half: edits, dispatch, watermarks, rows.
     inbox: SessionInbox,
     viewport_cache: viewport_cache::Cache,
+    bookmarks: viewport_cache::Cache,
     viewport_handoffs: viewport_cache::Previews,
     pane_intents: Receiver<PaneIntent>,
     reading_demand: session::details::DemandSlot,

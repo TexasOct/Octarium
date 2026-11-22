@@ -85,6 +85,7 @@ impl Connection {
                     terminals: worker_terminals,
                     editors: worker_editors,
                     viewport_cache: viewport_cache::Cache::open(client_directory.clone()),
+                    bookmarks: viewport_cache::Cache::open_bookmarks(client_directory.clone()),
                     viewport_handoffs: Default::default(),
                     backend: BackendOwner::new(profile, client_directory),
                     actions: pending,
@@ -396,6 +397,7 @@ impl Worker {
                 self.publish_with_files_hint(files_changed);
             }
             self.viewport_cache.flush(Instant::now());
+            self.bookmarks.flush(Instant::now());
             thread::park_timeout(POLL_INTERVAL);
         }
         // Accepted draft writes outlive their observers. Cleanup never joins on the UI.
@@ -405,5 +407,6 @@ impl Worker {
         self.retire_sessions();
         self.backend.disconnect();
         self.viewport_cache.finish();
+        self.bookmarks.finish();
     }
 }

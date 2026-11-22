@@ -25,6 +25,7 @@ const TTL: Duration = octarium_api::HISTORY_RETENTION.ttl;
 #[derive(Clone)]
 pub(in crate::backend) struct Fence {
     pub key: SessionKey,
+    pub bookmark: Option<octarium_api::MessageKey>,
     pub incarnation: u64,
     pub native: NativeSessionIdentity,
     pub authority: Option<Arc<dyn octarium_agent_protocol::AgentCatalog>>,
@@ -85,6 +86,7 @@ pub(in crate::backend) struct ReadJob {
     before: Option<(u64, u64)>,
     /// Tail-only hint: native id of the oldest entry the caller already holds.
     anchor: Option<String>,
+    pub(in crate::backend) required_entry: Option<String>,
     service: ServiceId,
 }
 /// Longest anchor accepted; longer hints are ignored and the tail starts at EOF.
@@ -256,6 +258,7 @@ impl PageReaders {
             fence,
             before,
             anchor,
+            required_entry: None,
         })
     }
 }
@@ -443,7 +446,7 @@ impl ReadJob {
                     Err(
                         error @ (HistoryPageError::AnchorNotFound
                         | HistoryPageError::Catalog(AgentCatalogError::Unsupported)),
-                    ) => {
+                    ) if self.required_entry.is_none() => {
                         log("anchor_fallback", native_cause(&error), None);
                         view.source.read(None, HistoryPageLimits::default())
                     }
@@ -455,6 +458,22 @@ impl ReadJob {
                 .read(before.as_ref(), HistoryPageLimits::default()),
         }
         .map_err(|error| native_error("read", error))?;
+        if let Some(id) = &self.required_entry
+            && page
+                .entries
+                .iter()
+                .filter(|entry| entry.meta.id.as_ref() == Some(id))
+                .count()
+                != 1
+        {
+            return Err(read_error(
+                "anchor_not_found",
+                refusal(
+                    ErrorCode::NotFound,
+                    "history bookmark is not in the bounded native window",
+                ),
+            ));
+        }
         // Validate the adapter's entry count, not its byte counters.
         if page.entries.len() > HistoryPageLimits::default().max_entries() {
             return Err(read_error(
