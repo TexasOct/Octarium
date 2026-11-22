@@ -112,6 +112,16 @@ pub(in crate::nsh) fn workspace_tiles(
     let gap = computed(|| dimension::BORDER);
     let projection = tiles::projection(state.clone(), size, gap, dimension::SPLIT_PANE_MIN);
     if let Some(connection) = state.connection.clone() {
+        let model = state.model;
+        let inspector_open = layout.inspector_open();
+        let git_visible = layout.git_visible;
+        let git_connection = connection.clone();
+        effect(move || {
+            let visible = workspace_visible.get() && inspector_open.get() && git_visible.get();
+            let (request, service) =
+                model.with(|m| (m.request, visible.then(|| m.service.clone()).flatten()));
+            git_connection.set_git_demand(request, service);
+        });
         let state = state.clone();
         let inspector_page = layout.subagents_visible;
         let inspector_open = layout.inspector_open();

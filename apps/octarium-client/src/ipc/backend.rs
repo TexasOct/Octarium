@@ -154,6 +154,14 @@ impl RemoteWorkspace {
     pub fn files(&self) -> crate::RemoteFiles {
         crate::RemoteFiles::new(self.client.clone(), self.key.clone(), &self.bootstrap())
     }
+    #[cfg(feature = "nsh")]
+    pub(crate) fn observe_git_overview(
+        &self,
+    ) -> Result<super::remote::git_overview::Overview, RemoteError> {
+        self.client
+            .observe_git_overview(&self.backend.identity(), self.key.clone())
+    }
+
     /// Git work uses this acquired lane, never an unleased control connection.
     pub fn git(&self) -> crate::RemoteGit {
         crate::RemoteGit::new(self.client.clone(), self.key.clone())
@@ -880,6 +888,7 @@ fn apply_event(
 ) -> Result<Option<BackendEvent>, BackendError> {
     match event {
         WireSubscriptionEventBody::MemberObservation { .. }
+        | WireSubscriptionEventBody::GitOverviewObservation { .. }
         | WireSubscriptionEventBody::SessionDetailObservation { .. } => Err(BackendError::new(
             ErrorCode::InvalidInput,
             "typed observation on a workspace subscription",

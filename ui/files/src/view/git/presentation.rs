@@ -3,6 +3,10 @@ use status::{Group, Row};
 
 use super::*;
 
+fn overview_status(view: &GitView) -> Option<&octarium_api::git::GitStatus> {
+    view.overview.as_ref().map(|overview| &overview.status)
+}
+
 pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {
     view()
         .flex_col()
@@ -17,11 +21,11 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                 .child(
                     text(move || {
                         model.with(|m| {
-                            m.git().snapshot.as_ref().map_or_else(String::new, |s| {
-                                s.value.status.head.branch.clone().unwrap_or_else(|| {
+                            overview_status(m.git()).map_or_else(String::new, |status| {
+                                status.head.branch.clone().unwrap_or_else(|| {
                                     tr(
                                         copy,
-                                        if s.value.status.head.oid.is_some() {
+                                        if status.head.oid.is_some() {
                                             MessageId::GitDetached
                                         } else {
                                             MessageId::GitUnborn
@@ -39,10 +43,8 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                 .child(
                     text(move || {
                         model.with(|m| {
-                            m.git()
-                                .snapshot
-                                .as_ref()
-                                .and_then(|s| s.value.status.head.oid.as_ref())
+                            overview_status(m.git())
+                                .and_then(|status| status.head.oid.as_ref())
                                 .map(|oid| oid.chars().take(8).collect::<String>())
                                 .unwrap_or_default()
                         })
@@ -56,10 +58,8 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
         .children(Group::ALL.map(|group| {
             let paths = computed(move || {
                 model.with(|m| {
-                    m.git()
-                        .snapshot
-                        .as_ref()
-                        .map(|s| status::rows(&s.value.status.paths, group))
+                    overview_status(m.git())
+                        .map(|status| status::rows(&status.paths, group))
                         .unwrap_or_default()
                 })
             });

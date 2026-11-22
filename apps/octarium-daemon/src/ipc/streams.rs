@@ -17,6 +17,7 @@ use octarium_wire::{
 use crate::{backend::state::DaemonState, ipc::control::writer::Writer};
 
 mod files_tree;
+mod git_overview;
 mod members;
 mod session_detail;
 mod subscription;
@@ -105,6 +106,10 @@ impl StreamRegistry {
             }
             octarium_wire::observe::OPERATION_OBSERVE_MEMBERS => {
                 members::open(state, request, writer, self);
+                None
+            }
+            octarium_wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW => {
+                git_overview::open(state, origin, request, writer, self);
                 None
             }
             octarium_wire::files::OPERATION_FILES_TREE => {

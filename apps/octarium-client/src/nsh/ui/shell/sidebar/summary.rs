@@ -52,14 +52,13 @@ pub(super) struct GitFacts {
 impl GitFacts {
     pub(super) fn observed(model: &Model) -> Option<(&WorkspaceKey, Self)> {
         let scope = model.git.scope.as_ref()?;
-        let snapshot = model.git.snapshot.as_ref()?;
+        let overview = model.git.overview.as_ref()?;
         let service = model.registry_service.as_ref()?;
         if !model.connected
-            || model.git.error.is_some()
+            || model.git.overview_error.is_some()
             || scope.request != model.request
             || model.registry_request != Some(model.request)
             || model.selected.as_ref() != Some(&scope.workspace)
-            || snapshot.workspace != scope.workspace
             || scope.workspace.backend != service.backend
         {
             return None;
@@ -67,8 +66,8 @@ impl GitFacts {
         Some((
             &scope.workspace,
             Self {
-                branch: snapshot.value.status.head.branch.clone(),
-                worktree: snapshot.repository.worktree_root.clone(),
+                branch: overview.status.head.branch.clone(),
+                worktree: overview.repository.worktree_root.clone(),
             },
         ))
     }

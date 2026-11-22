@@ -25,7 +25,7 @@ state; a disconnected observer does not stop accepted execution.
 | [src/ipc/control.rs](src/ipc/control.rs), [writer](src/ipc/control/writer.rs), [ledger](src/ipc/control/ledger.rs) | Business connection facade, writer thread with Pong/receipt reserves, one-time payload preparation, terminal close reasons and request ledger |
 | [control/serve.rs](src/ipc/control/serve.rs), [upload](src/ipc/control/upload.rs) | Carrier-independent `FrameLane` read/route loop, chunk reassembly, ledger admission and cancellation routing |
 | [src/ipc/dispatch.rs](src/ipc/dispatch.rs), [src/ipc/dispatch/](src/ipc/dispatch/) | Named operation router split by `session`, `workspace`, `registry`, `grants`, `retained` and observer `receipts` |
-| [src/ipc/streams.rs](src/ipc/streams.rs), [src/ipc/streams/](src/ipc/streams/) | Bounded subscription table and domain streams (`subscription`, `session_detail`, `members`, `files_tree`) with resync barriers |
+| [src/ipc/streams.rs](src/ipc/streams.rs), [src/ipc/streams/](src/ipc/streams/) | Bounded subscription table and domain streams (`subscription`, `session_detail`, `members`, `git_overview`, `files_tree`) with resync barriers |
 | [src/ipc/pty_lane.rs](src/ipc/pty_lane.rs), [admission](src/ipc/pty_lane/admission.rs), [pump](src/ipc/pty_lane/pump.rs) | Dedicated PTY output Bind/token admission before one-shot grant redemption and carrier-independent `OutputLease` credit/input pump |
 
 A production module is declared beside its namesake file. Agent adapter crates

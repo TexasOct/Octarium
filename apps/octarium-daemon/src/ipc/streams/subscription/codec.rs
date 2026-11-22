@@ -104,6 +104,7 @@ pub(super) fn event_requested(
 ) -> bool {
     match body {
         WireSubscriptionEventBody::MemberObservation { .. }
+        | WireSubscriptionEventBody::GitOverviewObservation { .. }
         | WireSubscriptionEventBody::SessionDetailObservation { .. }
         | WireSubscriptionEventBody::FileDirectoryChanged { .. }
         | WireSubscriptionEventBody::FileDirectoryPatched { .. } => false,

@@ -249,6 +249,7 @@ pub(crate) struct Connection {
     locale: Arc<Mutex<SupportedLocale>>,
     panes: SyncSender<PaneIntent>,
     reading_demand: session::details::DemandSlot,
+    git_demand: files::git::DemandSlot,
     #[cfg(test)]
     registry_refreshes: workspace::registry::Refreshes,
     file_creates: files::create::Owner,
@@ -300,6 +301,7 @@ struct Observation {
     service: ServiceId,
     published_cursor: Option<octarium_api::identity::EventCursor>,
     details: session::details::Details,
+    git_overview: files::git::Observation,
     // Last field to drop: acquired transport lifetime stays on the worker.
     workspace: Arc<RemoteWorkspace>,
 }
@@ -322,6 +324,7 @@ struct Worker {
     viewport_handoffs: viewport_cache::Previews,
     pane_intents: Receiver<PaneIntent>,
     reading_demand: session::details::DemandSlot,
+    git_demand: files::git::DemandSlot,
     file_creates: files::create::Owner,
     project_roots: Receiver<workspace::AddProject>,
     creation_intents: Receiver<(WorkspaceKey, u64, Option<session::FirstSession>)>,

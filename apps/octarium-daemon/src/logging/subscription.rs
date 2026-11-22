@@ -193,6 +193,7 @@ impl UpdateKind {
             WireSubscriptionEventBody::TerminalAgentsChanged { .. } => Self::TerminalAgents,
             WireSubscriptionEventBody::QueueRecoveriesChanged => Self::QueueRecoveries,
             WireSubscriptionEventBody::MemberObservation { .. }
+            | WireSubscriptionEventBody::GitOverviewObservation { .. }
             | WireSubscriptionEventBody::SessionDetailObservation { .. }
             | WireSubscriptionEventBody::WorkspaceReleased { .. }
             | WireSubscriptionEventBody::FileDirectoryChanged { .. }

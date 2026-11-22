@@ -5105,6 +5105,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "libc",
+ "notify",
  "octarium-acp",
  "octarium-agent-protocol",
  "octarium-api",

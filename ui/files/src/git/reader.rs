@@ -10,7 +10,7 @@ use std::sync::{
     mpsc,
 };
 
-use octarium_api::{BackendError, WorkspaceKey, git::*};
+use octarium_api::{BackendError, WorkspaceKey, git::*, observe::resources::GitOverview};
 use octarium_sync::PoisonExt;
 
 use super::port::{GitCancel, GitCompletion, GitJob, GitReadJob, GitService};
@@ -42,6 +42,9 @@ pub struct GitView {
     pub generation: u64,
     pub loading: bool,
     pub error: Option<String>,
+    pub overview: Option<Arc<GitOverview>>,
+    pub overview_error: Option<String>,
+    pub overview_pending: bool,
     pub snapshot: Option<Arc<GitObservation<GitSnapshot>>>,
     pub target: Option<GitCommitTarget>,
     pub changes: Option<Arc<GitCommitChanges>>,
@@ -174,19 +177,23 @@ impl GitReader {
         self.withdraw();
         self.service = Some(service);
         self.workspace_root = Some(workspace_root);
-        self.view.scope = Some(scope.clone());
-        self.submit(GitIntent {
-            scope,
-            generation: 0,
-            action: GitAction::Observe,
-        });
+        self.view.scope = Some(scope);
     }
 
-    pub fn withdraw(&mut self) {
+    pub fn hide(&mut self) {
         if let Some(cancel) = self.active.take() {
             cancel.cancel();
         }
         self.pending.lock_or_recover().take();
+        self.view = GitView {
+            scope: self.view.scope.clone(),
+            generation: self.view.generation.saturating_add(1),
+            ..GitView::default()
+        };
+    }
+
+    pub fn withdraw(&mut self) {
+        self.hide();
         self.service = None;
         self.workspace_root = None;
         self.view = GitView::default();

@@ -223,6 +223,7 @@ impl Harness {
             locale: worker.locale.clone(),
             panes,
             reading_demand: worker.reading_demand.clone(),
+            git_demand: worker.git_demand.clone(),
             registry_refreshes: Default::default(),
             file_creates: worker.file_creates.clone(),
             projects: mpsc::sync_channel(1).0,

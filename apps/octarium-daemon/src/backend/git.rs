@@ -21,6 +21,8 @@ use octarium_wire::{
     },
 };
 
+pub(crate) mod overview;
+
 const MAX_JOBS: usize = 256;
 const MAX_ORIGIN_JOBS: usize = 16;
 const MAX_CONTROLLERS: usize = 64;
@@ -51,6 +53,7 @@ struct State {
 #[derive(Default)]
 pub struct GitService {
     state: Mutex<State>,
+    pub(crate) overviews: overview::Pool,
 }
 
 impl GitService {
@@ -180,13 +183,13 @@ impl GitService {
                     .retain(|_, job| &job.workspace != workspace || job.started);
                 state.jobs.values().any(|job| &job.workspace == workspace)
             };
-            if !running {
+            if !running && !self.overviews.has_holds(workspace) {
                 return Ok(());
             }
             if std::time::Instant::now() >= deadline {
                 return Err(WireBackendError::new(
                     WireErrorCode::DeadlineExceeded,
-                    "workspace Git jobs have not physically settled",
+                    "workspace Git reads or observations have not physically settled",
                 ));
             }
             std::thread::sleep(std::time::Duration::from_millis(2));

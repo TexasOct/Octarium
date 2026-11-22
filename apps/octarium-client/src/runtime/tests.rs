@@ -471,6 +471,154 @@ fn visible_excerpt_precedes_live_detail_on_return_and_client_restart() {
     assert!(first.history.contains_key(&key));
 }
 
+#[test]
+fn git_overview_drives_visible_clients_without_fetching_history() {
+    let (client, _daemon, key, directory) = observed_workspace_fixture();
+    let root = directory.path().join("project");
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "initial",
+    ]);
+    let ready = |client: &Connection| wait_model(client, |m| m.git.scope.is_some());
+    let a = ready(&client);
+    let other = Connection::start_isolated(
+        directory.path().join("d.sock"),
+        directory.path().join("other"),
+    )
+    .unwrap();
+    wait_model(&other, |m| m.status == Status::SelectWorkspace);
+    other.select(key.clone()).unwrap();
+    let b = ready(&other);
+    for model in [&a, &b] {
+        assert!(model.git.overview.is_none() && !model.git.overview_pending);
+        assert!(model.git.snapshot.is_none() && !model.git.loading);
+    }
+    client.set_git_demand(a.request, a.service.clone());
+    other.set_git_demand(b.request, b.service.clone());
+    let expect_branch = |client: &Connection, branch: &str| {
+        let model = wait_model(client, |m| {
+            m.git.overview_error.is_some()
+                || m.git
+                    .overview
+                    .as_ref()
+                    .is_some_and(|o| o.status.head.branch.as_deref() == Some(branch))
+        });
+        assert!(
+            model.git.overview_error.is_none(),
+            "{:?}",
+            model.git.overview_error
+        );
+        assert!(model.git.snapshot.is_none() && !model.git.loading);
+    };
+    expect_branch(&client, "main");
+    expect_branch(&other, "main");
+    git(&["switch", "-c", "next"]);
+    expect_branch(&client, "next");
+    expect_branch(&other, "next");
+    client.set_git_demand(a.request, None);
+    wait_model(&client, |m| {
+        m.git.overview.is_none() && !m.git.overview_pending
+    });
+    std::fs::write(root.join("unpushed.txt"), "worktree only").unwrap();
+    let model = wait_model(&other, |m| {
+        m.git.overview_error.is_some()
+            || m.git
+                .overview
+                .as_ref()
+                .is_some_and(|o| !o.status.paths.is_empty())
+    });
+    assert!(
+        model.git.overview_error.is_none(),
+        "{:?}",
+        model.git.overview_error
+    );
+    assert!(model.git.snapshot.is_none());
+    client.set_git_demand(a.request, a.service);
+    expect_branch(&client, "next");
+
+    // The overview did not load any commits; the explicit history action can
+    // still fetch them from the already acquired workspace.
+    other
+        .git_intent(GitIntent {
+            scope: model.git.scope.unwrap(),
+            generation: model.git.generation,
+            action: octarium_ui_files::git::reader::GitAction::Observe,
+        })
+        .unwrap();
+    let history = wait_model(&other, |m| {
+        m.git.error.is_some() || m.git.snapshot.is_some()
+    });
+    assert!(history.git.error.is_none(), "{:?}", history.git.error);
+    let snapshot = history.git.snapshot.unwrap();
+    assert_eq!(snapshot.value.log.len(), 1);
+    assert_eq!(snapshot.value.log[0].subject, "initial");
+
+    // A third connection can't attach to the pooled source by supplying the
+    // public workspace and service identities. Once authorized, its old
+    // subscription must not survive release and reacquisition of that lease.
+    let control =
+        ClientControl::connect_socket(directory.path().join("d.sock"), "git-third", "test")
+            .unwrap();
+    let lane = control.client();
+    let service = b.service.unwrap();
+    let mut denied = lane.observe_git_overview(&service, key.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match denied.poll() {
+            Err(crate::RemoteError::Operation(error)) if error.code == ErrorCode::Denied => break,
+            Ok(None) => {}
+            result => panic!("unleased overview wasn't denied: {result:?}"),
+        }
+        assert!(Instant::now() < deadline, "unleased overview wasn't denied");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(denied);
+    let wire_key = (&key).into();
+    assert_eq!(lane.acquire_workspace(&wire_key).unwrap(), service);
+    let mut old = lane.observe_git_overview(&service, key.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while old.poll().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "leased overview did not open");
+        thread::sleep(Duration::from_millis(10));
+    }
+    lane.release_workspace(&wire_key).unwrap();
+    assert_eq!(lane.acquire_workspace(&wire_key).unwrap(), service);
+    git(&["switch", "-c", "after-release"]);
+    expect_branch(&client, "after-release");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match old.poll() {
+            Err(crate::RemoteError::Closed(reason)) if reason.contains("lease ended") => break,
+            Ok(None) => {}
+            result => panic!("old Git overview survived lease replacement: {result:?}"),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "old Git overview did not terminate"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempfile::TempDir) {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");

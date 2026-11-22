@@ -23,6 +23,7 @@ pub use summary::*;
 
 pub const OPERATION_OBSERVE_MEMBERS: &str = "observe.members";
 pub const OPERATION_OBSERVE_SESSION_DETAIL: &str = "observe.session_detail";
+pub const OPERATION_OBSERVE_GIT_OVERVIEW: &str = "observe.git_overview";
 pub const OPERATION_VERIFY_VIEWPORT_SOURCE: &str = "observe.verify_viewport_source";
 
 /// Checks an already captured display source; this requests no rows or lease.

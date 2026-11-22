@@ -143,6 +143,7 @@ pub fn git_panel_localized<M: FilesModel>(
                 .get()
                 .filter(|(scope, _)| m.git().scope.as_ref() == Some(scope))
                 .map(|(_, error)| error)
+                .or_else(|| m.git().overview_error.clone())
                 .or_else(|| m.git().error.clone())
         })
     });
@@ -171,8 +172,10 @@ pub fn git_panel_localized<M: FilesModel>(
                         .flex_1(),
                 )
                 .child(
-                    style::icon_action("refresh-cw")
-                        .accessibility_label(move || Some(tr(copy, MessageId::GitRefresh).into()))
+                    style::icon_action("list")
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::GitLoadHistory).into())
+                        })
                         .disabled(move || disabled.get())
                         .on_press(move || {
                             if disabled.get_untracked() {
@@ -197,6 +200,16 @@ pub fn git_panel_localized<M: FilesModel>(
                     view()
                         .p(px(space::SM))
                         .gap(px(space::SM))
+                        .child(
+                            text(move || {
+                                if model.with(|m| m.git().overview_pending) {
+                                    tr(copy, MessageId::GitLoading)
+                                } else {
+                                    String::new()
+                                }
+                            })
+                            .modern_secondary(),
+                        )
                         .child(presentation::status(model, copy))
                         .child(
                             text(move || tr(copy, MessageId::GitLog))

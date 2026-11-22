@@ -965,7 +965,7 @@ messages! {
     GitLocalBranch,
     GitRemoteBranch,
     GitChanges,
-    GitRefresh,
+    GitLoadHistory,
     GitLoading,
     GitNotRepository,
     GitStale,

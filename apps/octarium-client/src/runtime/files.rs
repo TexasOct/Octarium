@@ -1,6 +1,7 @@
 //! Runtime adapter for the workspace file browser, editors and Git reader.
 //! File creation and original receipt recovery share this feature owner.
 pub(crate) mod create;
+pub(super) mod git;
 pub(crate) mod wake;
 
 use super::*;
@@ -51,6 +52,9 @@ impl Worker {
         {
             binding.controller.set_display_active(false);
         }
+        if let Some(observation) = &mut self.observation {
+            observation.git_overview = Default::default();
+        }
         self.git.withdraw();
         self.model.git = Default::default();
         if let Some(workspace) = &self.model.selected
@@ -68,7 +72,9 @@ impl Worker {
     }
 
     pub(super) fn submit_git_intent(&mut self, intent: GitIntent) {
-        if self.request.load(Ordering::Acquire) == intent.scope.request {
+        if self.request.load(Ordering::Acquire) == intent.scope.request
+            && self.git_is_wanted(intent.scope.request)
+        {
             self.git.submit(intent);
             self.model.git = self.git.view.clone();
         }

@@ -57,6 +57,8 @@ const CONTROL_SEQUENCE_BASE: u64 = 1 << 40;
 pub const MAX_SUBSCRIPTION_EVENTS: usize = 64;
 
 mod control_lane;
+#[cfg(feature = "nsh")]
+pub(crate) mod git_overview;
 mod heartbeat;
 #[cfg(feature = "nsh")]
 pub(crate) mod members;

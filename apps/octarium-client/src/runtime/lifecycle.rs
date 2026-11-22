@@ -47,6 +47,8 @@ impl Connection {
         let (panes, pane_intents) = mpsc::sync_channel(16);
         let reading_demand = session::details::DemandSlot::default();
         let worker_reading_demand = reading_demand.clone();
+        let git_demand = files::git::DemandSlot::default();
+        let worker_git_demand = git_demand.clone();
         let (projects, project_roots) = mpsc::sync_channel(2);
         let (creations, creation_intents) = mpsc::sync_channel(1);
         let git = GitReader::start()?;
@@ -94,6 +96,7 @@ impl Connection {
                     inbox,
                     pane_intents,
                     reading_demand: worker_reading_demand,
+                    git_demand: worker_git_demand,
                     file_creates: worker_file_creates,
                     project_roots,
                     creation_intents,
@@ -135,6 +138,7 @@ impl Connection {
             locale,
             panes,
             reading_demand,
+            git_demand,
             #[cfg(test)]
             registry_refreshes: Default::default(),
             file_creates,
@@ -331,6 +335,7 @@ impl Worker {
                     self.inbox.mark_dirty(key);
                 }
                 changed |= self.poll_details();
+                self.poll_git_overview();
                 changed |= self.add_projects();
                 changed |= self.create_sessions();
                 changed |= self.commands();

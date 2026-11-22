@@ -76,6 +76,10 @@ fn model() -> Model {
                 incarnation: 1,
             }),
             generation: 7,
+            overview: Some(Arc::new(octarium_api::observe::resources::GitOverview {
+                repository: repository.clone(),
+                status: snapshot.status.clone(),
+            })),
             snapshot: Some(Arc::new(GitObservation {
                 workspace,
                 service: ServiceId {
@@ -260,7 +264,7 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
     for label in ["Stage file", "Unstage file", "Commit…"] {
         assert!(!ui.labels.values().any(|s| s == label));
     }
-    let refresh = ui.target("Refresh Git status");
+    let refresh = ui.target("Load commit history");
     ui.press(refresh);
     INTENTS.with(|slot| {
         let intents = slot.borrow();
@@ -301,8 +305,7 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
                 m.git.error = None;
-                Arc::make_mut(m.git.snapshot.as_mut().unwrap())
-                    .value
+                Arc::make_mut(m.git.overview.as_mut().unwrap())
                     .status
                     .paths
                     .clear();

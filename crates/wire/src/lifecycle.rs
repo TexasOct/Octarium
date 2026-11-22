@@ -443,6 +443,9 @@ pub enum WireSubscriptionEventBody {
         publication: Option<std::num::NonZeroU64>,
         observation: Box<crate::observe::WireEvent>,
     },
+    GitOverviewObservation {
+        observation: Box<crate::observe::WireEvent>,
+    },
     FileDirectoryPatched {
         directory: crate::files::WireDirectoryInterest,
         change: crate::files::WireDirectoryChange,

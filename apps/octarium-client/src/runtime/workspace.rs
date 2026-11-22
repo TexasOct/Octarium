@@ -113,6 +113,7 @@ impl Observation {
             service,
             published_cursor: None,
             details: Default::default(),
+            git_overview: Default::default(),
             workspace,
         })
     }
