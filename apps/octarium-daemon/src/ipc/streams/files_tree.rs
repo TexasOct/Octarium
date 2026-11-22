@@ -310,7 +310,20 @@ impl Producer {
 
     fn produce(&self, streams: &StreamRegistry, revision: &mut u64) -> Result<(), String> {
         *self.mailbox.worker.lock_or_recover() = Some(thread::current());
-        let workspace = &self.mailbox.scope.workspace;
+        let scope = &self.mailbox.scope;
+        let workspace = &scope.workspace;
+        // Only archive/removal admission and scope registration share a guard.
+        // The producer releases it before any filesystem or writer work.
+        let _hold = {
+            let _admission = self
+                .state
+                .workspace_operation()
+                .map_err(|error| error.detail)?;
+            self.state
+                .files
+                .hold_tree(scope.origin, workspace, scope.generation)
+                .ok_or("Files workspace subscription ended")?
+        };
         if !self.current() {
             return Err("Files workspace subscription ended".into());
         }

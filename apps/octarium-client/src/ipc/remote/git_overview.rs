@@ -81,6 +81,11 @@ impl RemoteClient {
 }
 
 impl Overview {
+    #[cfg(all(test, unix))]
+    pub(in crate::ipc) fn received_revision(&self) -> u64 {
+        self.stream.received_revision()
+    }
+
     pub(crate) fn poll(&mut self) -> Result<Option<&GitOverview>, RemoteError> {
         if let Some(receipt) = &self.receipt {
             match receipt.try_result::<u64>(&self.stream.client)? {

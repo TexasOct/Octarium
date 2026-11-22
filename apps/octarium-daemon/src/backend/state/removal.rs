@@ -291,6 +291,7 @@ impl DaemonState {
                     OwnerShutdownPoll::Pending => return Err(expired()),
                 }
             }
+            self.files.drain_workspace(key, deadline)?;
             self.git.drain_workspace(key, deadline)?;
             self.pty.drain_workspace(key, deadline)?;
             self.workspaces.lock_or_recover().remove(key);

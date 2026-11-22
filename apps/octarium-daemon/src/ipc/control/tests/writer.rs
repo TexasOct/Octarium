@@ -253,6 +253,28 @@ fn writer_failure_fences_queued_control_and_business_frames() {
 }
 
 #[test]
+fn stalled_writer_backpressure_stays_on_its_own_lane() {
+    let slow = Lane::new();
+    let live = Lane::new();
+    assert!(slow.writer.try_enqueue_guarded(frame(FrameKind::Event, 0)));
+    assert_eq!(slow.next(), (FrameKind::Event, vec![0]));
+    // Hold A in a physical send; neither it nor its bounded FIFO can drain.
+    for _ in 0..WRITER_QUEUE {
+        assert!(slow.writer.try_enqueue_guarded(frame(FrameKind::Event, 1)));
+    }
+    let unsent = frame(FrameKind::Event, 2);
+    assert_eq!(
+        slow.writer.try_enqueue_guarded_or_return(unsent.clone()),
+        Err(unsent)
+    );
+    assert!(live.writer.try_enqueue_guarded(frame(FrameKind::Event, 3)));
+    assert_eq!(live.next(), (FrameKind::Event, vec![3]));
+    live.release();
+    assert!(!slow.writer.is_closed());
+    assert!(!live.writer.is_closed());
+}
+
+#[test]
 fn closing_an_idle_lane_stops_the_writer_while_producers_still_exist() {
     let mut lane = Lane::new();
     lane.writer.force_close();

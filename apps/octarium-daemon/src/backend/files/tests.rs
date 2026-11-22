@@ -14,6 +14,45 @@ fn generation(service: &FileService, origin: u64, key: &WorkspaceKey) -> u64 {
     service.state.lock().unwrap().origins[&origin].scopes[key]
 }
 #[test]
+fn files_tree_drain_waits_for_the_revoked_workspaces_own_holds() {
+    let files = FileService::default();
+    let archived = key();
+    let neighbor = WorkspaceKey {
+        workspace: WorkspaceId::parse("neighbor").unwrap(),
+        ..archived.clone()
+    };
+    files.register_origin(1);
+    files.acquire_scope(1, &archived);
+    files.acquire_scope(1, &neighbor);
+    let old_generation = generation(&files, 1, &archived);
+    let old = files.hold_tree(1, &archived, old_generation).unwrap();
+    let other = files
+        .hold_tree(1, &neighbor, generation(&files, 1, &neighbor))
+        .unwrap();
+
+    files.retire(&archived);
+    assert!(files.hold_tree(1, &archived, old_generation).is_none());
+    assert_eq!(
+        files
+            .drain_workspace(&archived, Instant::now())
+            .unwrap_err()
+            .code,
+        WireErrorCode::DeadlineExceeded
+    );
+    drop(old);
+    files.drain_workspace(&archived, Instant::now()).unwrap();
+    assert_eq!(
+        files
+            .drain_workspace(&neighbor, Instant::now())
+            .unwrap_err()
+            .code,
+        WireErrorCode::DeadlineExceeded
+    );
+    drop(other);
+    files.drain_workspace(&neighbor, Instant::now()).unwrap();
+}
+
+#[test]
 fn image_reads_reserve_their_allocation_until_the_reader_finishes() {
     let service = FileService::default();
     let workspace = key();

@@ -125,6 +125,11 @@ impl RemoteSubscription {
         self.id
     }
 
+    #[cfg(all(test, unix, feature = "nsh"))]
+    pub(in crate::ipc) fn received_revision(&self) -> u64 {
+        self.queue.received_revision()
+    }
+
     pub fn try_next(&self) -> Option<SubscriptionFrame> {
         self.queue.pop()
     }

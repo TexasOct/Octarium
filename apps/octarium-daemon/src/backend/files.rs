@@ -61,6 +61,7 @@ struct Origin {
 #[derive(Default)]
 struct State {
     origins: HashMap<u64, Origin>,
+    tree_holds: HashMap<WorkspaceKey, usize>,
     loading_images: HashMap<u64, u64>,
     #[cfg(unix)]
     loading_creates: HashMap<u64, u64>,
@@ -78,6 +79,26 @@ impl Drop for ImageReservation {
         self.state.lock_or_recover().loading_images.remove(&self.id);
     }
 }
+/// In-flight directory producer custody, independent of a revocable file scope.
+pub(crate) struct TreeHold<'a> {
+    service: &'a FileService,
+    workspace: &'a WorkspaceKey,
+}
+
+impl Drop for TreeHold<'_> {
+    fn drop(&mut self) {
+        let mut state = self.service.state.lock_or_recover();
+        let count = state
+            .tree_holds
+            .get_mut(self.workspace)
+            .expect("registered Files tree hold");
+        *count -= 1;
+        if *count == 0 {
+            state.tree_holds.remove(self.workspace);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct FileService {
     state: Arc<Mutex<State>>,
@@ -144,6 +165,48 @@ impl FileService {
         let state = self.state.lock_or_recover();
         let current = state.origins.get(&origin)?.scopes.get(workspace)?;
         (*current == generation).then(action)
+    }
+
+    /// Register under the caller's workspace admission guard, before opening a watch.
+    pub(crate) fn hold_tree<'a>(
+        &'a self,
+        origin: u64,
+        workspace: &'a WorkspaceKey,
+        generation: u64,
+    ) -> Option<TreeHold<'a>> {
+        let mut state = self.state.lock_or_recover();
+        if state.origins.get(&origin)?.scopes.get(workspace) != Some(&generation) {
+            return None;
+        }
+        *state.tree_holds.entry(workspace.clone()).or_default() += 1;
+        Some(TreeHold {
+            service: self,
+            workspace,
+        })
+    }
+
+    /// Wait for the revoked workspace's producers to drop their own watch leases.
+    /// Other workspaces may still be observing the same native root.
+    pub(crate) fn drain_workspace(
+        &self,
+        workspace: &WorkspaceKey,
+        deadline: Instant,
+    ) -> Result<(), WireBackendError> {
+        while self
+            .state
+            .lock_or_recover()
+            .tree_holds
+            .contains_key(workspace)
+        {
+            if Instant::now() >= deadline {
+                return Err(WireBackendError::new(
+                    WireErrorCode::DeadlineExceeded,
+                    "workspace Files observations have not settled",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
     }
 
     pub fn release_origin(&self, origin: u64) {

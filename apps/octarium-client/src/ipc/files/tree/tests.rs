@@ -32,6 +32,39 @@ impl Fixture {
         self.open_key(&self.key, name)
     }
 
+    #[cfg(feature = "nsh")]
+    fn register(&self, name: &str) -> octarium_api::WorkspaceKey {
+        self._daemon
+            .0
+            .as_ref()
+            .unwrap()
+            .control()
+            .register_workspace(WireWorkspaceDefinition {
+                id: name.into(),
+                project: WirePath::from_path(&self.root).unwrap(),
+                name: name.into(),
+                sessions: vec![],
+            })
+            .unwrap()
+            .workspace
+            .to_api()
+            .unwrap()
+    }
+
+    #[cfg(feature = "nsh")]
+    fn git(&self, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .current_dir(&self.root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     fn open_key(&self, key: &octarium_api::WorkspaceKey, name: &str) -> RemoteWorkspace {
         RemoteWorkspace::open_key(
             &self.socket,
@@ -181,6 +214,150 @@ fn files_tree_release_fences_old_interest_and_preserves_the_other_client() {
         thread::park_timeout(remaining);
     };
     assert!(matches!(terminal, SubscriptionFrame::Resync(event) if event.revision == 1));
+}
+
+#[cfg(feature = "nsh")]
+#[test]
+fn files_and_git_slow_consumers_lose_only_their_own_streams() {
+    use crate::ipc::remote::MAX_SUBSCRIPTION_EVENTS;
+
+    let fixture = fixture();
+    fixture.git(&["init", "-b", "main"]);
+    let a = fixture.open("slow");
+    let b = fixture.open("live");
+    let files_a = a.files();
+    let files_b = b.files();
+    let slow_files = open_root(&files_a);
+    let live_files = open_root(&files_b);
+    let mut slow_git = a.observe_git_overview().unwrap();
+    let mut live_git = b.observe_git_overview().unwrap();
+    wait_git(&mut slow_git, |view| view.status.paths.is_empty());
+    wait_git(&mut live_git, |view| view.status.paths.is_empty());
+
+    // Leave A's socket reader running, but don't drain its bounded replica
+    // queues. B must consume every update without reopening either stream.
+    for n in 1..=MAX_SUBSCRIPTION_EVENTS + 1 {
+        let name = format!("created-{n}.txt");
+        fs::write(fixture.root.join(&name), "new").unwrap();
+        let revision = n as u64 + 1;
+        assert_delta(&live_files, revision, &[&name], &[]);
+        wait_git(&mut live_git, |view| view.status.paths.len() == n);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while slow_files.received_revision() < revision || slow_git.received_revision() < revision {
+            assert!(
+                Instant::now() < deadline,
+                "slow client's reader missed revision {revision}"
+            );
+            thread::park_timeout(Duration::from_millis(10));
+        }
+    }
+    assert!(
+        matches!(slow_files.try_next(), Some(SubscriptionFrame::Resync(event))
+        if event.reason.contains("client buffer overflowed"))
+    );
+    assert!(matches!(slow_git.poll(), Err(RemoteError::Closed(reason))
+        if reason.contains("client buffer overflowed")));
+
+    drop((slow_files, slow_git));
+    let replacement = open_root(&files_a);
+    assert_eq!(replacement.received_revision(), 1);
+    let mut fresh_git = a.observe_git_overview().unwrap();
+    let count = MAX_SUBSCRIPTION_EVENTS + 1;
+    wait_git(&mut fresh_git, |view| view.status.paths.len() == count);
+    fs::write(fixture.root.join("after-reopen.txt"), "still live").unwrap();
+    assert_delta(&live_files, count as u64 + 2, &["after-reopen.txt"], &[]);
+    assert_delta(&replacement, 2, &["after-reopen.txt"], &[]);
+    wait_git(&mut live_git, |view| view.status.paths.len() == count + 1);
+    wait_git(&mut fresh_git, |view| view.status.paths.len() == count + 1);
+}
+
+#[cfg(feature = "nsh")]
+#[test]
+fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
+    use octarium_wire::registry::{
+        OPERATION_SET_WORKSPACE_ARCHIVED, OPERATION_WORKSPACE_ARCHIVES, WireSetWorkspaceArchived,
+        WireWorkspaceArchives,
+    };
+
+    let fixture = fixture();
+    fixture.git(&["init", "-b", "main"]);
+    let b_key = fixture.register("archive-neighbor");
+    let a = fixture.open("archive-owner");
+    let b = fixture.open_key(&b_key, "archive-neighbor");
+    let files_a = a.files();
+    let a_tree = open_root(&files_a);
+    let b_tree = open_root(&b.files());
+    let mut a_git = a.observe_git_overview().unwrap();
+    let mut b_git = b.observe_git_overview().unwrap();
+    wait_git(&mut a_git, |view| view.status.paths.is_empty());
+    wait_git(&mut b_git, |view| view.status.paths.is_empty());
+
+    let lane = a.archive_client();
+    let archives = || {
+        lane.call::<WireWorkspaceArchives>(
+            OPERATION_WORKSPACE_ARCHIVES,
+            serde_json::json!({"schema": WIRE_SCHEMA_VERSION}),
+        )
+        .unwrap()
+    };
+    lane.call::<()>(
+        OPERATION_SET_WORKSPACE_ARCHIVED,
+        serde_json::to_value(WireSetWorkspaceArchived {
+            schema: WIRE_SCHEMA_VERSION,
+            service: (&a.daemon_service_id().unwrap()).into(),
+            workspace: a.key().into(),
+            version: archives().version,
+            archived: true,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let archived = archives().workspaces;
+    assert_eq!(archived.len(), 1);
+    assert_eq!(archived[0].id, a.key().workspace.as_str());
+    assert!(
+        matches!(set_root(&files_a, a_tree.id(), 8), Err(RemoteError::Operation(error))
+        if error.code == octarium_api::ErrorCode::NotOpen)
+    );
+    assert!(lane.acquire_workspace(&a.key().into()).is_err());
+
+    fs::write(fixture.root.join("after-archive.txt"), "still live").unwrap();
+    assert_delta(&b_tree, 2, &["after-archive.txt"], &[]);
+    wait_git(&mut b_git, |view| {
+        view.status
+            .paths
+            .iter()
+            .any(|entry| entry.path.as_bytes() == b"after-archive.txt")
+    });
+    assert!(matches!(next_frame(&a_tree), SubscriptionFrame::Resync(event) if event.revision == 1));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match a_git.poll() {
+            Err(RemoteError::Closed(reason)) if reason.contains("lease ended") => break,
+            Ok(None) => {}
+            result => panic!("archived Git observer did not terminate: {result:?}"),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "archived Git observer did not terminate"
+        );
+        thread::park_timeout(Duration::from_millis(10));
+    }
+}
+
+#[cfg(feature = "nsh")]
+fn wait_git(
+    stream: &mut crate::ipc::remote::git_overview::Overview,
+    accepts: impl Fn(&octarium_api::observe::resources::GitOverview) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if stream.poll().unwrap().is_some_and(&accepts) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "Git overview did not advance");
+        thread::park_timeout(Duration::from_millis(20));
+    }
 }
 
 fn assert_delta(

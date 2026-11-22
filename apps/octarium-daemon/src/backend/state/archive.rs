@@ -177,6 +177,7 @@ impl DaemonState {
                 .map_err(|e| WireBackendError::from(&e))?;
             self.workspaces.lock_or_recover().remove(workspace);
         }
+        self.files.drain_workspace(workspace, deadline)?;
         self.git.drain_workspace(workspace, deadline)?;
         self.pty.drain_workspace(workspace, deadline)
     }
