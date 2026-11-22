@@ -60,23 +60,23 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --shell: #eeece7;
-  --canvas: #dad6ca; --sidebar: var(--shell); --surface: #fcfbf7;
-  --chrome: #f8f7f2; --inset: #f1efe8; --raised: #e6e3da; --hover: #ebe8df;
-  --text: #1d1e1b; --body: #3b3d38; --muted: #5f635c; --quiet: #666a63;
-  --shell-muted: #5f635c; --shell-quiet: #666a63;
-  --line: #d8d5ca; --soft-line: #e6e3d9; --input-line: #c6c3b8;
-  --window-edge: #cecbc0;
+  --shell: #f2f3f5;
+  --canvas: #d5d8de; --sidebar: var(--shell); --surface: #ffffff;
+  --chrome: #f9fafb; --inset: #f3f4f6; --raised: #e4e6ea; --hover: #ebedf0;
+  --text: #18191b; --body: #373a40; --muted: #5d6169; --quiet: #686c74;
+  --shell-muted: #5d6169; --shell-quiet: #686c74;
+  --line: #e0e2e7; --soft-line: #ecedf0; --input-line: #ced1d8;
+  --window-edge: #d5d8de;
   --accent: #0a5ca8; --accent-surface: #e8eef4; --accent-border: #a9c2d8; --focus: #0a5ca8;
   --on-accent: #ffffff; --success: #1f6a3a; --success-surface: #e7f1e8; --danger: #b03a30;
   --warning: #8a5a00;
   --danger-surface: #fbe9e6; --scrim: #00000050;
-  --message-surface: #f0ece1; --message-border: #e0dbcd;
-  --composer-surface: #fffefb;
-  --composer-border: #ccc8bc;
-  --composer-shadow: 0 .3rem 1rem rgb(40 36 24 / .05);
-  --overlay-surface: #faf9f4;
-  --workspace-shadow: 0 2rem 6rem rgb(40 36 24 / .18), 0 .35rem 1.4rem rgb(40 36 24 / .10);
+  --message-surface: #f3f4f6; --message-border: #e4e6eb;
+  --composer-surface: #ffffff;
+  --composer-border: #d5d8de;
+  --composer-shadow: 0 .3rem 1rem rgb(18 22 30 / .05);
+  --overlay-surface: #ffffff;
+  --workspace-shadow: 0 2rem 6rem rgb(18 22 30 / .16), 0 .35rem 1.4rem rgb(18 22 30 / .08);
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23636366' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9.5 6 6 6-6'/%3E%3C/svg%3E");
 }
 /* Browser simulation of GPUI's whole-window backing, not per-pane glass.
@@ -92,9 +92,9 @@
 }
 :root[data-theme="light"][data-effective-material="transparent"],
 :root[data-theme="light"][data-effective-material="blurred"] {
-  --shell: rgb(238 236 231 / var(--material-opacity));
-  --workspace-reading: rgb(252 251 247 / calc(.78 + .22 * var(--material-opacity)));
-  --surface: rgb(252 251 247 / .94);
+  --shell: rgb(242 243 245 / var(--material-opacity));
+  --workspace-reading: rgb(255 255 255 / calc(.78 + .22 * var(--material-opacity)));
+  --surface: rgb(255 255 255 / .94);
   --shell-muted: #222725; --shell-quiet: #222725;
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
