@@ -121,6 +121,21 @@ impl Cache {
         self.entries.get(key).cloned()
     }
 
+    /// An older prose excerpt may outlive its reading position (notably after
+    /// paging). Do not mount it or let its handoff override the newer bookmark.
+    pub(super) fn matches_preview(&self, key: &SessionKey, previews: &Cache) -> bool {
+        let Some(marker) = self.get(key) else {
+            return true;
+        };
+        previews.get(key).is_some_and(|entry| {
+            let m = &marker.capture;
+            let p = &entry.capture;
+            m.following == p.following
+                && (m.following == Some(true)
+                    || (m.bookmark == p.bookmark && m.anchor == p.anchor && m.intra == p.intra))
+        })
+    }
+
     fn capture(&mut self, key: &SessionKey, capture: &CapturedViewport, source: &ViewportSource) {
         if self.store.is_none()
             || self
