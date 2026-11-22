@@ -13,6 +13,7 @@ pub(in crate::runtime) struct BackendOwner {
     control: Option<ClientControl>,
     members: Option<crate::ipc::remote::members::Members>,
     next_members: Option<std::time::Instant>,
+    activity: session::lane::activity::ActivityLanes,
 }
 
 impl BackendOwner {
@@ -26,6 +27,7 @@ impl BackendOwner {
             control: None,
             members: None,
             next_members: None,
+            activity: Default::default(),
         }
     }
 
@@ -37,6 +39,7 @@ impl BackendOwner {
     pub(in crate::runtime) fn disconnect(&mut self) {
         self.members = None;
         self.next_members = None;
+        self.activity = Default::default();
         self.control = None;
     }
 
@@ -61,18 +64,13 @@ impl BackendOwner {
     pub(in crate::runtime) fn poll_member_activity(&mut self, model: &mut Snapshot) -> bool {
         use std::time::{Duration, Instant};
 
-        use octarium_api::observe::summary::reduce_activity;
         if !model.connected || model.registry_service.is_none() {
             self.members = None;
         } else if let Some(stream) = &mut self.members {
             match stream.poll() {
                 Ok(None) => return false,
                 Ok(Some(inventory)) => {
-                    let activity = inventory
-                        .workspaces
-                        .iter()
-                        .map(|row| (row.workspace.clone(), reduce_activity(Some(row))))
-                        .collect();
+                    let activity = self.activity.replace(inventory);
                     if *model.member_activity == activity {
                         return false;
                     }
@@ -97,6 +95,7 @@ impl BackendOwner {
                 }
             }
         }
+        self.activity = Default::default();
         if model.member_activity.is_empty() {
             return false;
         }

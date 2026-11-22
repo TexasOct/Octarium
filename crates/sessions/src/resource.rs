@@ -219,6 +219,7 @@ struct RuntimeSlot {
     attached: bool,
     latest: u64,
     parent_settled: bool,
+    task: task::Task,
 }
 
 impl RuntimeSlot {
@@ -451,6 +452,7 @@ mod routing;
 pub mod settings;
 pub use provenance::{BlockIdentity, TranscriptRevision};
 mod state;
+mod task;
 mod workspace;
 
 #[cfg(test)]

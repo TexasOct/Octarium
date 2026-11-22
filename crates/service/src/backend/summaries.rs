@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 
 use octarium_api::{
     Wake,
-    observe::summary::{Attention, MemberSummary, ResidentChange, ResidentSubscription, Work},
+    observe::summary::{Attention, MemberSummary, ResidentChange, ResidentSubscription},
 };
 use octarium_domain::RuntimeState;
 
@@ -38,7 +38,7 @@ impl ResidentHub {
             session: key.clone(),
             membership_epoch,
             // Runtime liveness and an idle process are not task result evidence.
-            work: Work::Unknown,
+            work: resource.member_work(),
             attention: Attention {
                 permission: !resource.permissions().is_empty(),
                 input: matches!(resource.runtime_state(), RuntimeState::WaitingForInput),

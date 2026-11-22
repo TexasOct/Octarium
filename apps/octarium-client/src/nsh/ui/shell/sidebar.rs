@@ -8,6 +8,31 @@ mod summary;
 #[cfg(test)]
 mod tests;
 
+/// Drive the same row binding as the mounted sidebar with a real daemon snapshot.
+#[cfg(test)]
+pub(crate) fn assert_background_activity_row(
+    snapshot: crate::runtime::snapshot::Snapshot,
+    key: &octarium_api::WorkspaceKey,
+    active: bool,
+) {
+    let model = snapshot.into();
+    let mut binding = binding::Binding::default();
+    for mode in [binding::Mode::Projects, binding::Mode::Activity] {
+        let rows = binding.rows(&model, mode);
+        let row = rows
+            .iter()
+            .find(|row| matches!(&row.target, binding::Target::Workspace(_, k) if k == key))
+            .expect("background workspace in sidebar");
+        assert!(!row.selected);
+        assert!(row.summary.as_ref().is_some_and(|s| s.activity
+            == if active {
+                summary::Activity::Active
+            } else {
+                summary::Activity::Attention
+            }));
+    }
+}
+
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_base::button;

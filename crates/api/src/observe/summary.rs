@@ -124,24 +124,34 @@ pub struct WorkspaceActivity {
 /// Live positive evidence outranks incomplete coverage. Only a fully covered
 /// workspace with at least one successful task and no uncertain tasks is Complete.
 pub fn reduce_activity(current: Option<&WorkspaceMembers>) -> WorkspaceActivity {
+    reduce_member_facts(
+        current.is_some_and(|w| w.coverage == Coverage::Complete),
+        current
+            .into_iter()
+            .flat_map(|w| w.members.iter().map(|m| (m.work, m.attention))),
+    )
+}
+
+/// Reduce the exact authorized inventory, including members with no live lane.
+pub fn reduce_member_facts(
+    mut complete: bool,
+    members: impl IntoIterator<Item = (Work, Attention)>,
+) -> WorkspaceActivity {
     let mut running = 0;
     let mut failed = false;
     let mut attention = false;
-    let mut complete = current.is_some_and(|value| value.coverage == Coverage::Complete);
     let mut succeeded = false;
-    if let Some(value) = current {
-        for member in &value.members {
-            attention |= member.attention.permission || member.attention.input;
-            match member.work {
-                Work::Idle => (),
-                Work::Unknown => complete = false,
-                Work::Task { evidence, .. } => match evidence {
-                    TaskEvidence::Running => running += 1,
-                    TaskEvidence::Succeeded => succeeded = true,
-                    TaskEvidence::Failed => failed = true,
-                    TaskEvidence::Interrupted | TaskEvidence::Unknown => complete = false,
-                },
-            }
+    for (work, needs) in members {
+        attention |= needs.permission || needs.input;
+        match work {
+            Work::Idle => (),
+            Work::Unknown => complete = false,
+            Work::Task { evidence, .. } => match evidence {
+                TaskEvidence::Running => running += 1,
+                TaskEvidence::Succeeded => succeeded = true,
+                TaskEvidence::Failed => failed = true,
+                TaskEvidence::Interrupted | TaskEvidence::Unknown => complete = false,
+            },
         }
     }
     let activity = if failed {

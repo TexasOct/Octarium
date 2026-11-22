@@ -13,6 +13,8 @@ mod window;
 
 #[cfg(target_os = "macos")]
 pub use app::App;
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use ui::shell::sidebar::assert_background_activity_row;
 #[cfg(target_os = "macos")]
 pub(crate) fn register_components(components: &nsh_platform_macos::Components) {
     octarium_ui_sessions::composer::macos::register(components);
