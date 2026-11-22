@@ -634,3 +634,27 @@ fn escape_from_native_search_closes_menu_and_returns_focus_without_submission() 
     assert!(!app.labels.contains_key(&state.search_label));
     assert!(state.port.0.borrow().is_empty());
 }
+
+#[test]
+fn model_trigger_hides_trailing_provider_suffix_without_altering_plain_names() {
+    assert_eq!(
+        super::model_trigger_display("Gemini 4 Hydrogen · Antigravity (local agy CLI)"),
+        "Gemini 4 Hydrogen"
+    );
+    assert_eq!(
+        super::model_trigger_display("Advertised model 0"),
+        "Advertised model 0"
+    );
+    assert_eq!(super::model_trigger_display(" · Provider"), " · Provider");
+    assert_eq!(super::model_trigger_display("Model · "), "Model · ");
+
+    let (mut app, state) = mounted();
+    let full = "Gemini 4 Hydrogen · Antigravity (local agy CLI)";
+    in_engine(&mut app, move || {
+        state.model.update(|model| {
+            model.rows[0].session_settings.model.as_mut().unwrap().value = full.into();
+        });
+    });
+    assert!(app.texts.values().any(|text| text == "Gemini 4 Hydrogen"));
+    assert!(!app.texts.values().any(|text| text == full));
+}

@@ -424,10 +424,17 @@ pub fn composer_picker(
                             .text_color(style::color(ColorRole::Muted))
                     }))
                     .child(
-                        text(value)
-                            .min_w(px(0.0))
-                            .modern_type(typography::COMPOSER_PICKER)
-                            .text_color(style::color(ColorRole::Body)),
+                        text(move || {
+                            let display = value();
+                            if model() && !loading() {
+                                model_trigger_display(&display)
+                            } else {
+                                display
+                            }
+                        })
+                        .min_w(px(0.0))
+                        .modern_type(typography::COMPOSER_PICKER)
+                        .text_color(style::color(ColorRole::Body)),
                     )
                     .child(
                         style::icon("chevron-down")
@@ -694,6 +701,18 @@ fn picker_row_ref(selected: bool, item: ElementRef) -> nsh_base::MenuItemElement
             .h(px(14.25))
             .opacity(if selected { 1.0 } else { 0.0 }),
     )
+}
+
+/// Strip a trailing `" · <provider>"` suffix from a model trigger label so
+/// the composer trigger displays only the model name while keeping advertised
+/// choice labels and search intact in the popup.
+fn model_trigger_display(value: &str) -> String {
+    match value.rsplit_once(" · ") {
+        Some((model, provider)) if !model.trim().is_empty() && !provider.trim().is_empty() => {
+            model.trim_end().to_owned()
+        }
+        _ => value.to_owned(),
+    }
 }
 
 #[cfg(test)]
