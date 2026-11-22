@@ -188,14 +188,25 @@ fn tail_append_keeps_the_measured_row_and_a_replaced_row_invalidates_it() {
 }
 
 #[test]
-fn cooldown_coalesces_only_the_same_cache_revision() {
-    let start = std::time::Instant::now();
-    let window = std::time::Duration::from_millis(250);
-    assert!(!within_cooldown(None, start, 3));
-    assert!(within_cooldown(Some((start, 3)), start + window / 2, 3));
-    assert!(!within_cooldown(Some((start, 3)), start + window, 3));
-    // An installed page advances the revision and releases the next gesture.
-    assert!(!within_cooldown(Some((start, 3)), start, 4));
+fn continuous_upward_input_stays_consumed_until_an_idle_gap_or_reversal() {
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut burst = UpwardBurst::default();
+    assert!(!burst.available());
+    burst.observe(start);
+    assert!(burst.available());
+    burst.consume_current();
+    for tick in [100, 200, 300, 400] {
+        burst.observe(start + Duration::from_millis(tick));
+        assert!(!burst.available());
+    }
+    burst.observe(start + Duration::from_millis(650));
+    assert!(burst.available());
+    burst.consume_current();
+    burst.reverse();
+    burst.observe(start + Duration::from_millis(651));
+    assert!(burst.available());
 }
 
 #[test]

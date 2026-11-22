@@ -19,6 +19,7 @@ pub(crate) struct MenuHarness {
     pub(crate) images: HashSet<NodeId>,
     drawings: HashMap<NodeId, std::sync::Arc<nsh_core::canvas::Drawing>>,
     pub(crate) vertical_scrolls: HashSet<NodeId>,
+    pub(crate) scroll_offsets: HashMap<NodeId, nsh_core::Point<Points>>,
     pub(crate) focused: Option<NodeId>,
     pub(crate) inputs: HashMap<NodeId, nsh_core::InputConfig>,
     pub(crate) modals: HashMap<NodeId, nsh_core::ModalConfig>,
@@ -54,6 +55,7 @@ impl MenuHarness {
             images: Default::default(),
             drawings: Default::default(),
             vertical_scrolls: Default::default(),
+            scroll_offsets: Default::default(),
             focused: None,
             inputs: Default::default(),
             modals: Default::default(),
@@ -224,6 +226,7 @@ impl MenuHarness {
                             px(x.0.clamp(0.0, (content.width.0 - viewport.width.0).max(0.0))),
                             px(y.0.clamp(0.0, (content.height.0 - viewport.height.0).max(0.0))),
                         );
+                        self.scroll_offsets.insert(id, offset);
                         self.core.set_scroll_offset(id, offset, 0);
                         self.core.component_event(
                             id,

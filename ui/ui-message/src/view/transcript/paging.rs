@@ -8,17 +8,14 @@ pub(super) struct EdgeAnchor {
     pub row: crate::rows::RowId,
     pub intra: f32,
     pub scroll_y: f32,
-    pub revision: u64,
-    /// JumpLatest epoch observed when the request was issued. A newer epoch,
-    /// local or published, invalidates the anchor without relying on wheel
-    /// generation counters.
-    pub latest_revision: u64,
-    /// Client-local JumpLatest epoch observed with `latest_revision`. The click
-    /// is visible here before the paused follow command round-trips.
-    pub local_jump_epoch: u64,
-    /// Latest request that adopted this anchor. A restore from an older page
-    /// must not clear an anchor that a newer in-flight request still needs.
-    pub request: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Prepend {
+    pub id: u64,
+    pub fence: DemandFence,
+    pub anchor: Option<EdgeAnchor>,
+    pub retrying_failure: bool,
 }
 
 /// The row at the measured index must still be the row the reader held when
@@ -45,19 +42,37 @@ pub(super) fn can_request(
         })
 }
 
-/// Wheel and offset callbacks can describe one gesture before the worker
-/// publishes Loading. The same cache revision inside the window is that one
-/// gesture, while a page that advances the revision is new progress and may
-/// demand immediately. Explicit retry bypasses this check at the call site.
-pub(super) fn within_cooldown(
-    previous: Option<(std::time::Instant, u64)>,
-    now: std::time::Instant,
-    revision: u64,
-) -> bool {
-    previous.is_some_and(|(stamped_at, stamped_revision)| {
-        stamped_revision == revision
-            && now.duration_since(stamped_at) < std::time::Duration::from_millis(250)
-    })
+/// NSH does not expose wheel gesture phases. Group upward input by idle
+/// gap, including ticks received during I/O. Page revisions never re-arm it.
+#[derive(Default)]
+pub(super) struct UpwardBurst {
+    last: Option<std::time::Instant>,
+    id: u64,
+    consumed: Option<u64>,
+}
+
+impl UpwardBurst {
+    pub fn observe(&mut self, now: std::time::Instant) {
+        if self
+            .last
+            .is_none_or(|last| now.duration_since(last) >= std::time::Duration::from_millis(250))
+        {
+            self.id = self.id.wrapping_add(1);
+        }
+        self.last = Some(now);
+    }
+
+    pub fn reverse(&mut self) {
+        self.last = None;
+    }
+
+    pub fn available(&self) -> bool {
+        self.last.is_some() && self.consumed != Some(self.id)
+    }
+
+    pub fn consume_current(&mut self) {
+        self.consumed = Some(self.id);
+    }
 }
 
 /// Frozen intent for one admitted history demand. Source, both history

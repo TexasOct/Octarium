@@ -196,13 +196,31 @@ fn paging_rows(namespace: u64) -> [Vec<TranscriptRow>; 3] {
 
 #[component]
 fn PagingReading() -> impl IntoElement {
+    paging_fixture(false, false)
+}
+
+#[component]
+fn ShortPagingReading() -> impl IntoElement {
+    paging_fixture(true, false)
+}
+
+#[component]
+fn FollowingReading() -> impl IntoElement {
+    paging_fixture(false, true)
+}
+
+fn paging_fixture(short: bool, following: bool) -> impl IntoElement {
     let captured = source("paging");
     let transcript_source = captured.clone();
     let [original, appended, prepended] = paging_rows(rows::next_namespace());
-    let published = signal(original);
+    let published = signal(if short {
+        original[..1].to_vec()
+    } else {
+        original
+    });
     let cache_revision = signal(1);
     let reading = ReadingState::new(element_ref());
-    reading.set_follow(captured.clone(), false);
+    reading.set_follow(captured.clone(), following);
     let copy = signal_with(
         Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
             Default::default(),
@@ -255,7 +273,11 @@ fn PagingReading() -> impl IntoElement {
             view()
                 .optional_label(Some("Publish older page".into()))
                 .on_press(move || {
-                    published.set(prepended.clone());
+                    published.set(if short {
+                        prepended[OLDER_ROWS - 1..OLDER_ROWS + 1].to_vec()
+                    } else {
+                        prepended.clone()
+                    });
                     cache_revision.set(2);
                 }),
         )
@@ -351,5 +373,121 @@ fn mounted_paging_survives_tail_append_while_measuring() {
         PAGING_REQUESTS.with(Cell::get),
         1,
         "prepend must not page again"
+    );
+}
+
+#[test]
+fn short_transcript_loads_once_per_upward_wheel_burst() {
+    use nsh_core::element::Root;
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    PAGING_REQUESTS.with(|requests| requests.set(0));
+    let mut app = MenuHarness::new(&Root::new::<ShortPagingReading>(|| ()), 900., 700.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    assert!(app.core.component_event(
+        scroll,
+        nsh_core::EventKind::Scroll,
+        &nsh_core::EventPayload::Scroll(point(px(0.), px(0.))),
+    ));
+    let wheel = |app: &mut MenuHarness| {
+        let event = WheelEvent::new(
+            point(px(10.), px(10.)),
+            point(px(10.), px(10.)),
+            WheelDelta::Lines(point(0.0, -1.0)),
+            Default::default(),
+        );
+        assert!(app.core.component_event(
+            scroll,
+            nsh_core::EventKind::Wheel,
+            &nsh_core::EventPayload::Wheel(event),
+        ));
+        app.settle();
+    };
+    wheel(&mut app);
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+    assert!(app.core.component_event(
+        app.labels["Publish older page"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    app.settle();
+    wheel(&mut app);
+    assert_eq!(
+        PAGING_REQUESTS.with(Cell::get),
+        1,
+        "same burst drained another page"
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    wheel(&mut app);
+    assert_eq!(
+        PAGING_REQUESTS.with(Cell::get),
+        2,
+        "a fresh upward gesture must work at offset zero"
+    );
+}
+
+#[test]
+fn tail_follow_survives_resize_and_append_but_not_reading_upward() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    let mut app = MenuHarness::new(&Root::new::<FollowingReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let offset = |app: &MenuHarness| app.scroll_offsets.get(&scroll).map_or(0., |p| p.y.0);
+    let end = |app: &MenuHarness| {
+        let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+        (content.height.0 - viewport.height.0).max(0.0)
+    };
+    let user_scroll = |app: &mut MenuHarness, y| {
+        let point = point(px(0.), px(y));
+        app.scroll_offsets.insert(scroll, point);
+        app.core.set_scroll_offset(scroll, point, 0);
+        assert!(
+            app.core
+                .component_event(scroll, EventKind::Scroll, &EventPayload::Scroll(point))
+        );
+    };
+    let append = |app: &mut MenuHarness| {
+        assert!(app.core.component_event(
+            app.labels["Append paging tail"],
+            EventKind::Press,
+            &EventPayload::None
+        ));
+        app.settle();
+    };
+
+    assert!(end(&app) > 400.);
+    assert!((end(&app) - offset(&app)).abs() < 1.);
+    app.core
+        .set_viewport(nsh_core::Size::new(px(900.), px(700.)));
+    app.settle();
+    let before_append = end(&app);
+    user_scroll(&mut app, before_append);
+    append(&mut app);
+    assert!(end(&app) > before_append);
+    assert!((end(&app) - offset(&app)).abs() < 1.);
+
+    let away = end(&app) - 180.;
+    let wheel = WheelEvent::new(
+        point(px(10.), px(10.)),
+        point(px(10.), px(10.)),
+        WheelDelta::Lines(point(0., -1.)),
+        Default::default(),
+    );
+    assert!(
+        app.core
+            .component_event(scroll, EventKind::Wheel, &EventPayload::Wheel(wheel))
+    );
+    user_scroll(&mut app, away);
+    assert!(app.core.component_event(
+        app.labels["Publish older page"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    assert!(
+        end(&app) - offset(&app) > 100.,
+        "new layout pulled a history reader to the tail"
     );
 }
