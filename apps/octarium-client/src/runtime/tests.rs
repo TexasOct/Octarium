@@ -258,6 +258,15 @@ fn observation_close_withdraws_model_and_keeps_selection_for_explicit_reacquire(
 
 #[test]
 fn visible_excerpt_precedes_live_detail_on_return_and_client_restart() {
+    excerpt_on_return_and_restart(false);
+}
+
+#[test]
+fn following_excerpt_does_not_pause_on_return_or_client_restart() {
+    excerpt_on_return_and_restart(true);
+}
+
+fn excerpt_on_return_and_restart(following: bool) {
     use octarium_api::commands::SessionOpenSource;
     use octarium_ui_message::navigation::{
         Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
@@ -297,11 +306,13 @@ fn visible_excerpt_precedes_live_detail_on_return_and_client_restart() {
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        match request.try_poll().unwrap() {
-            RequestPoll::Ready(result) => {
+        match request.try_poll() {
+            Ok(RequestPoll::Ready(result)) => {
                 result.unwrap();
                 break;
             }
+            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("poll: {error:?}"),
+            // Brief contention while polling the same receipt is not a new Open.
             _ => {
                 assert!(Instant::now() < deadline, "open receipt");
                 thread::sleep(Duration::from_millis(10));
@@ -336,6 +347,22 @@ fn visible_excerpt_precedes_live_detail_on_return_and_client_restart() {
                 live = next;
             }
             let row = live.sessions.iter().find(|row| row.key == key).unwrap();
+            if !following && live.history[&key].navigation.following {
+                connection
+                    .sessions()
+                    .navigate_messages(
+                        live.request,
+                        key.clone(),
+                        NavigationIntent {
+                            namespace: row.reading_namespace,
+                            sequence,
+                            action: Navigation::Follow(false),
+                        },
+                    )
+                    .unwrap();
+                thread::sleep(Duration::from_millis(20));
+                return None;
+            }
             connection
                 .sessions()
                 .navigate_messages(
@@ -351,7 +378,7 @@ fn visible_excerpt_precedes_live_detail_on_return_and_client_restart() {
                                     intra: 2.0,
                                 },
                                 visible: vec![row.transcript[0].id],
-                                following: true,
+                                following,
                             },
                             projection: PublishedProjection::new(&row.transcript),
                             measured_at: Instant::now(),
@@ -414,6 +441,12 @@ fn visible_excerpt_precedes_live_detail_on_return_and_client_restart() {
         preview.mounted.store(true, Ordering::Release);
         let live = wait_model(connection, |model| model.history.contains_key(&key));
         assert!(live.viewport_previews.is_empty());
+        assert_eq!(preview.entry.capture.following, Some(following));
+        if following {
+            assert!(live.history[&key].navigation.following);
+            assert!(!live.viewport_handoffs.contains_key(&key));
+            return;
+        }
         let handoff = &live.viewport_handoffs[&key];
         assert_eq!(handoff.since, preview.since);
         assert_eq!(handoff.anchor.intra, 2.0);

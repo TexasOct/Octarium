@@ -143,6 +143,23 @@ impl Retained {
 }
 
 impl ViewState {
+    /// Selection is not a workspace grant. Stage only the resource-neutral
+    /// split geometry; never invoke restore_dock (which can admit opens) here.
+    pub(super) fn stage_workspace_frame(&self, workspace: &WorkspaceKey) {
+        let mut tree = self
+            .presentation
+            .get()
+            .and_then(|store| ContentLayout::read(store, workspace).desktop().ok())
+            .and_then(|layout| topology::restore(&layout).ok())
+            .unwrap_or_default();
+        let count = tree.leaves().iter().map(|id| id.0 + 1).max().unwrap_or(1);
+        while self.leaves.with_untracked(Vec::len) < count {
+            self.append_leaf(LeafId(self.leaves.with_untracked(Vec::len)));
+        }
+        tree.reserve_leaf_ids(self.leaves.with_untracked(Vec::len));
+        self.topology.set(tree);
+    }
+
     /// Restore before reconciling defaults. A separate workspace tree keeps parked
     /// resources out of another workspace's split/collapse transaction.
     pub(crate) fn install_local_topology(

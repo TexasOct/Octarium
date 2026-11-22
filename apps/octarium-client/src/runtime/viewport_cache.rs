@@ -263,6 +263,7 @@ pub(crate) fn fixture_preview(key: SessionKey, service: ServiceId, since: Instan
                 publication: std::num::NonZeroU64::MIN,
             },
             capture: Arc::new(CapturedViewport {
+                following: Some(false),
                 rows: vec![CapturedRow {
                     speaker: ProseSpeaker::User,
                     blocks: vec![CapturedProse {

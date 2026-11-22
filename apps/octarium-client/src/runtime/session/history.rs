@@ -58,7 +58,10 @@ impl Worker {
             self.model.history.insert(row.key.clone(), view);
         }
         for (key, preview) in self.viewport_handoffs.drain() {
-            if available(&key)
+            // A follow-tail capture is a preview, not a request to pause
+            // at its first visible row. A legacy capture carries no intent.
+            if preview.entry.capture.following == Some(false)
+                && available(&key)
                 && let Some(anchor) = self.inbox.resolve_viewport_anchor(
                     &key,
                     &preview.entry.capture,

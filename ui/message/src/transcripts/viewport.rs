@@ -52,6 +52,9 @@ pub struct CapturedRow {
 /// A local excerpt candidate, not a daemon source proof. Contains no `RowId`.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct CapturedViewport {
+    /// Intent at capture. Legacy excerpts have no intent: use normal open policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub following: Option<bool>,
     pub rows: Vec<CapturedRow>,
     pub anchor: ProseLocation,
     pub intra: f32,
@@ -372,6 +375,7 @@ pub(super) fn capture(
     let before = context(rows[..start].iter().rev(), prose, &mut remaining);
     let after = context(rows[end..].iter(), prose, &mut remaining);
     Some(CapturedViewport {
+        following: Some(sample.following),
         rows: before
             .into_iter()
             .rev()
