@@ -8,6 +8,7 @@ use super::*;
 
 pub(crate) mod agent;
 pub(crate) mod hosts;
+pub(crate) mod instance;
 
 impl ViewState {
     /// The one monotonic sequence for client-authored navigation. A history

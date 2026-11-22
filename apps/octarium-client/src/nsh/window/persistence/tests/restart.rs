@@ -21,6 +21,15 @@ fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
             .commit(&mut WorkspaceController::default(), &store, &saved)
             .unwrap();
         state.clear_leaf_selections();
+        let _ = state.presentation.set(store.clone());
+        state.topology.set(Tiling::default());
+        state.stage_workspace_frame(&workspace);
+        assert!(state.topology.get_untracked().contains(right));
+        assert_eq!(
+            state.for_leaf(right.0).selected.get_untracked(),
+            None,
+            "frame staging must not adopt the session"
+        );
         let mut retained = Retained::default();
         retained
             .restore_observed(&state, &store, &workspace, 7)

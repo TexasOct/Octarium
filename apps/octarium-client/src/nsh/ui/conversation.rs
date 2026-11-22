@@ -54,7 +54,7 @@ pub(crate) fn conversation(
         layout,
         reading_visible,
         hosts,
-        false,
+        None,
         ui_font_family,
         copy,
     )
@@ -66,7 +66,7 @@ pub(crate) fn conversation_reading(
     layout: Layout,
     reading_visible: Memo<bool>,
     hosts: Memo<Vec<SessionHost>>,
-    mount_hosts: bool,
+    instance: Option<octarium_api::SessionKey>,
     ui_font_family: Memo<Option<String>>,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -76,8 +76,12 @@ pub(crate) fn conversation_reading(
     let available_height = signal(0.0_f32);
     let conversation_visible = layout.conversation_visible;
     let model = state.model;
-    let session_key =
-        computed(move || hosts.with(|hosts| hosts.first().map(|host| host.id.key.clone())));
+    let mount_hosts = instance.is_some();
+    let session_key = computed(move || {
+        instance
+            .clone()
+            .or_else(|| hosts.with(|hosts| hosts.first().map(|host| host.id.key.clone())))
+    });
     let session = computed(move || {
         let key = session_key.get()?;
         model.with(|model| model.sessions.iter().find(|row| row.key == key).cloned())

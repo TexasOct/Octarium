@@ -113,6 +113,7 @@ impl ViewState {
             fixture_editors: Rc::default(),
             port,
             hosts: signal(Vec::new()),
+            instances: signal(Vec::new()),
             host_custody: Rc::default(),
             workspace_selection,
             agent_selection,
