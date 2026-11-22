@@ -375,6 +375,7 @@ session-unread-activity = unread activity
 session-conversation = Session conversation
 session-jump-latest = Jump to latest
 session-restore-failed-latest = Couldn’t restore reading position · Jump to latest
+session-restore-timed-out-latest = Reading position temporarily unavailable. Reopen to retry · Jump to latest
 session-suspended = Conversation suspended while this tab is inactive
 session-timeline-row = Timeline row { $number }
 session-no-conversation = No conversation yet

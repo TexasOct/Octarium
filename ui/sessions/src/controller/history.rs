@@ -88,11 +88,7 @@ struct ProjectionSummary {
 /// is never interpreted locally and never survives a service/incarnation swap.
 struct PagedSession {
     key: SessionKey,
-    bookmark_tried: bool,
-    bookmark_deadline: Option<Instant>,
-    bookmark_retry: Option<Instant>,
-    bookmark_retried: bool,
-    bookmark_failed: bool,
+    restore: BookmarkRestore,
     around: Option<Around>,
     service: ServiceId,
     incarnation: u64,
@@ -131,10 +127,35 @@ struct PagedSession {
     summary: Option<ProjectionSummary>,
 }
 
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum RestoreEnd {
+    #[default]
+    Open,
+    Done,
+    Invalid,
+    TimedOut,
+}
+
+#[derive(Default)]
+struct BookmarkRestore {
+    end: RestoreEnd,
+    deadline: Option<Instant>,
+    retry_at: Option<Instant>,
+    delay: Option<Duration>,
+}
+impl BookmarkRestore {
+    fn backoff(&mut self, now: Instant) {
+        let delay = self
+            .delay
+            .map_or(RETRY_DELAY, |d| (d * 2).min(Duration::from_millis(600)));
+        self.retry_at = Some(now + delay);
+        self.delay = Some(delay);
+    }
+}
+
 struct Around {
     request: RequestHandle<QueryResult>,
     backend: BackendHandle,
-    started: Instant,
     capture: Arc<CapturedViewport>,
 }
 
@@ -167,11 +188,7 @@ impl PagedSession {
             stale: false,
             error: None,
             pages: 0,
-            bookmark_tried: false,
-            bookmark_deadline: None,
-            bookmark_retry: None,
-            bookmark_retried: false,
-            bookmark_failed: false,
+            restore: BookmarkRestore::default(),
             around: None,
             rows: Arc::default(),
             namespace: 0,
@@ -706,7 +723,7 @@ impl HistoryPager {
         true
     }
 
-    /// One attempt per visible reading lifetime. Poll the original receipt;
+    /// One total budget per visible restore. Poll the original receipt;
     /// never convert a cache miss into a traversal of all older pages.
     pub(super) fn resume_around(
         &mut self,
@@ -727,20 +744,37 @@ impl HistoryPager {
             s.around = None;
             return false;
         }
+        if s.restore.end != RestoreEnd::Open || capture.following != Some(false) || s.pages != 0 {
+            return false;
+        }
+        let now = self.clock.now();
+        let deadline = *s
+            .restore
+            .deadline
+            .get_or_insert(now + Duration::from_secs(2));
+        let Some(target) = &capture.bookmark else {
+            s.restore.end = RestoreEnd::Invalid;
+            return false;
+        };
+        if let Some(current) = &detail.read_state.latest
+            && (current.session != *key
+                || current.session != target.session
+                || current.native_session != target.native_session
+                || current.source_epoch != target.source_epoch)
+        {
+            s.around = None;
+            s.restore.end = RestoreEnd::Invalid;
+            return false;
+        }
+        if now >= deadline {
+            s.around = None;
+            s.restore.end = RestoreEnd::TimedOut;
+            return false;
+        }
+        if detail.read_state.latest.is_none() || s.restore.retry_at.is_some_and(|due| now < due) {
+            return true;
+        }
         if let Some(task) = s.around.take() {
-            let same_source = task
-                .capture
-                .bookmark
-                .as_ref()
-                .zip(detail.read_state.latest.as_ref())
-                .is_some_and(|(saved, current)| {
-                    saved.session == current.session
-                        && saved.native_session == current.native_session
-                        && saved.source_epoch == current.source_epoch
-                });
-            if !same_source || task.started.elapsed() > Duration::from_secs(2) {
-                return false;
-            }
             let page = match task.request.try_poll() {
                 Ok(RequestPoll::Pending)
                 | Err(BackendError {
@@ -751,16 +785,16 @@ impl HistoryPager {
                     return true;
                 }
                 Ok(RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page)))) => page,
-                Ok(RequestPoll::Ready(Err(error)))
-                    if retryable(error.code) && !s.bookmark_retried =>
-                {
-                    s.bookmark_retry = Some(Instant::now() + RETRY_DELAY);
-                    s.bookmark_retried = true;
-                    s.bookmark_tried = false;
+                Ok(RequestPoll::Ready(Err(error))) if retryable(error.code) => {
+                    s.restore.backoff(now);
                     return true;
                 }
-                _ => return false,
+                _ => {
+                    s.restore.end = RestoreEnd::Invalid;
+                    return false;
+                }
             };
+            s.restore.end = RestoreEnd::Invalid; // Commit Done only after the target block resolves.
             let Some(meta) = page
                 .entries
                 .iter()
@@ -797,33 +831,8 @@ impl HistoryPager {
                 let s = self.sessions.get_mut(key).unwrap();
                 s.navigation.following = false;
                 s.navigation.anchor = Some(anchor);
-                s.bookmark_failed = false;
+                s.restore.end = RestoreEnd::Done;
             }
-            return false;
-        }
-        if s.bookmark_tried || capture.following != Some(false) || s.pages != 0 {
-            return false;
-        }
-        let now = Instant::now();
-        let deadline = *s
-            .bookmark_deadline
-            .get_or_insert_with(|| now + Duration::from_secs(2));
-        if now < deadline
-            && (s.bookmark_retry.is_some_and(|due| now < due)
-                || capture.bookmark.is_some() && detail.read_state.latest.is_none())
-        {
-            return true;
-        }
-        s.bookmark_tried = true;
-        s.bookmark_failed = true;
-        let Some(target) = &capture.bookmark else {
-            return false;
-        };
-        if !detail.read_state.latest.as_ref().is_some_and(|current| {
-            current.session == target.session
-                && current.source_epoch == target.source_epoch
-                && current.native_session == target.native_session
-        }) {
             return false;
         }
         match backend.query(Query::SessionHistoryAround {
@@ -833,25 +842,35 @@ impl HistoryPager {
                 s.around = Some(Around {
                     request,
                     backend: backend.clone(),
-                    started: Instant::now(),
                     capture: capture.clone(),
                 });
                 true
             }
-            Err(e) if retryable(e.code) && !s.bookmark_retried && now < deadline => {
-                s.bookmark_tried = false;
-                s.bookmark_retried = true;
-                s.bookmark_retry = Some(now + RETRY_DELAY);
+            Err(e) if retryable(e.code) => {
+                s.restore.backoff(now);
                 true
             }
-            Err(_) => false,
+            Err(_) => {
+                s.restore.end = RestoreEnd::Invalid;
+                false
+            }
         }
     }
 
     pub(super) fn bookmark_failed(&self, key: &SessionKey) -> bool {
-        self.sessions
-            .get(key)
-            .is_some_and(|s| s.bookmark_failed && s.around.is_none())
+        self.bookmark_failure(key).is_some()
+    }
+
+    pub(super) fn bookmark_failure(
+        &self,
+        key: &SessionKey,
+    ) -> Option<octarium_ui_message::navigation::BookmarkFailure> {
+        use octarium_ui_message::navigation::BookmarkFailure;
+        match self.sessions.get(key)?.restore.end {
+            RestoreEnd::Invalid => Some(BookmarkFailure::Unresolved),
+            RestoreEnd::TimedOut => Some(BookmarkFailure::TimedOut),
+            _ => None,
+        }
     }
 
     pub(super) fn stamped_excerpt(
@@ -891,6 +910,8 @@ impl HistoryPager {
         }
         match intent.action {
             Navigation::JumpLatest => {
+                session.around = None;
+                session.restore.end = RestoreEnd::Done;
                 // Far navigation discards the paged prefix; the next tail
                 // request reopens the frozen window at the live boundary.
                 let previous_namespace = session.namespace;
@@ -926,7 +947,8 @@ impl HistoryPager {
                 );
             }
             Navigation::Follow(following) => {
-                session.bookmark_failed = false;
+                session.around = None;
+                session.restore.end = RestoreEnd::Done;
                 let changed = session.navigation.following != following;
                 session.navigation.following = following;
                 if following {
@@ -1022,6 +1044,7 @@ impl HistoryPager {
         if let Some(session) = self.sessions.get_mut(key) {
             session.read = ReadState::Idle;
             session.around = None;
+            session.restore = BookmarkRestore::default();
         }
     }
 

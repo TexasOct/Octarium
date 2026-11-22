@@ -1163,6 +1163,13 @@ impl SessionInbox {
         self.history.bookmark_failed(key)
     }
 
+    pub fn bookmark_failure(
+        &self,
+        key: &SessionKey,
+    ) -> Option<octarium_ui_message::navigation::BookmarkFailure> {
+        self.history.bookmark_failure(key)
+    }
+
     pub fn current_reading(
         &self,
         key: &SessionKey,

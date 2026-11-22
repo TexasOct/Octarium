@@ -488,10 +488,10 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         assert!(first.viewport_previews.is_empty());
         let reading = &first.history[&key];
         assert!(
-            !reading.navigation.following && !reading.unresolved,
-            "deep position missed: {:?}, unresolved={}, rows={} ",
+            !reading.navigation.following && reading.restore_failure.is_none(),
+            "deep position missed: {:?}, failure={:?}, rows={} ",
             reading.navigation,
-            reading.unresolved,
+            reading.restore_failure,
             first
                 .sessions
                 .iter()
@@ -514,23 +514,37 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
             .bookmark
             .clone()
             .expect("durable capture");
-        let lookup = |target| {
-            let request = remote
-                .backend()
-                .query(octarium_api::Query::SessionHistoryAround { target })
-                .unwrap();
-            let deadline = Instant::now() + Duration::from_secs(5);
+        // This probe bypasses the production pager to check strict hit/miss
+        // semantics. Transient registry contention is neither a hit nor a miss.
+        let lookup = |target: octarium_api::MessageKey| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut pending = None;
             loop {
-                match request.try_poll() {
-                    Ok(RequestPoll::Ready(result)) => break result,
-                    Err(error) if error.code != octarium_api::ErrorCode::Busy => {
-                        panic!("{error:?}")
-                    }
-                    _ => {
-                        assert!(Instant::now() < deadline);
-                        thread::sleep(Duration::from_millis(5));
+                assert!(Instant::now() < deadline, "strict lookup deadline");
+                if pending.is_none() {
+                    match remote
+                        .backend()
+                        .query(octarium_api::Query::SessionHistoryAround {
+                            target: target.clone(),
+                        }) {
+                        Ok(request) => pending = Some(request),
+                        Err(e) if e.code == octarium_api::ErrorCode::Busy => (),
+                        Err(e) => break Err(e),
                     }
                 }
+                if let Some(request) = &pending {
+                    match request.try_poll() {
+                        Ok(RequestPoll::Ready(Err(e)))
+                            if e.code == octarium_api::ErrorCode::Busy =>
+                        {
+                            pending = None
+                        }
+                        Ok(RequestPoll::Ready(result)) => break result,
+                        Err(e) if e.code != octarium_api::ErrorCode::Busy => panic!("{e:?}"),
+                        _ => (), // Retain the original pending/contended receipt.
+                    }
+                }
+                thread::sleep(Duration::from_millis(25));
             }
         };
         let octarium_api::QueryResult::SessionHistoryPage(page) = lookup(target.clone()).unwrap()

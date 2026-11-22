@@ -241,7 +241,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
                                 },
                                 join: octarium_ui_message::transcripts::HistoryJoin::NoBoundary,
                                 has_earlier: false,
-                                unresolved: false,
+                                restore_failure: None,
                                 navigation: Default::default(),
                             },
                         );

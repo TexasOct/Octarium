@@ -313,6 +313,10 @@ fn install_clock(pager: &mut HistoryPager) -> Arc<AtomicU64> {
     ticks
 }
 
+// Keep these at the real pager/Backend seam: admission failure and terminal
+// Busy on an accepted receipt are different cases.
+mod bookmark_retry;
+
 #[test]
 fn inventory_is_valid_and_uses_the_reviewed_levels() {
     assert!(octarium_logging::validate_inventory(inventory()).is_ok());

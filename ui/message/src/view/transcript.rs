@@ -1066,14 +1066,26 @@ pub fn jump_latest(
     rows: Memo<Vec<TranscriptRow>>,
     reading: ReadingState,
     navigation: MessageNavigation,
-    restore_failed: Memo<bool>,
+    restore_failure: Memo<Option<crate::navigation::BookmarkFailure>>,
     copy: ViewCopy,
 ) -> impl IntoElement {
+    let label = move || match restore_failure.get() {
+        Some(crate::navigation::BookmarkFailure::TimedOut) => {
+            MessageId::SessionRestoreTimedOutLatest
+        }
+        Some(crate::navigation::BookmarkFailure::Unresolved) => {
+            MessageId::SessionRestoreFailedLatest
+        }
+        None => MessageId::SessionJumpLatest,
+    };
     // The composer anchors this content-sized action on the shared reading
     // right edge; the transcript's final inset clears its floating hit region.
     style::label_action("arrow-down")
         .style_when(
-            move || !restore_failed.get() && (reading.at_latest.get() || rows.get().is_empty()),
+            move || {
+                restore_failure.get().is_none()
+                    && (reading.at_latest.get() || rows.get().is_empty())
+            },
             |s| s.hidden(),
         )
         .h(px(dimension::COMPOSER_ACTION))
@@ -1082,10 +1094,7 @@ pub fn jump_latest(
         .px(px(dimension::COMPOSER_PICKER_INSET_X))
         .gap(px(dimension::COMPOSER_PICKER_GAP))
         .accessibility_label(move || {
-            Some(
-                copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionJumpLatest, &[]))
-                    .into(),
-            )
+            Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into())
         })
         .on_press(move || {
             let Some(source) = source.get_untracked() else {
@@ -1105,18 +1114,6 @@ pub fn jump_latest(
             reading.list_ref.scroll_to_end(false);
         })
         .child(
-            text(move || {
-                copy.with(|i18n| {
-                    i18n.borrow_mut().tr(
-                        if restore_failed.get() {
-                            MessageId::SessionRestoreFailedLatest
-                        } else {
-                            MessageId::SessionJumpLatest
-                        },
-                        &[],
-                    )
-                })
-            })
-            .modern_secondary(),
+            text(move || copy.with(|i18n| i18n.borrow_mut().tr(label(), &[]))).modern_secondary(),
         )
 }

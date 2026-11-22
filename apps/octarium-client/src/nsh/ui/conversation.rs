@@ -575,9 +575,10 @@ pub(crate) fn conversation_reading(
                             reading,
                             message_navigation.clone(),
                             computed(move || {
-                                session_key.get().is_some_and(|key| {
-                                    model
-                                        .with(|m| m.history.get(&key).is_some_and(|v| v.unresolved))
+                                session_key.get().and_then(|key| {
+                                    model.with(|m| {
+                                        m.history.get(&key).and_then(|v| v.restore_failure)
+                                    })
                                 })
                             }),
                             copy,

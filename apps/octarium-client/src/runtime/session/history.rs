@@ -12,7 +12,7 @@ pub(crate) struct HistoryView {
     pub(crate) status: crate::HistoryStatus,
     pub(crate) join: HistoryJoin,
     pub(crate) has_earlier: bool,
-    pub(crate) unresolved: bool,
+    pub(crate) restore_failure: Option<octarium_ui_message::navigation::BookmarkFailure>,
     pub(crate) navigation: NavigationView,
 }
 
@@ -88,7 +88,7 @@ impl Worker {
                     .history_join(&row.key)
                     .unwrap_or(HistoryJoin::NoBoundary),
                 has_earlier: paging.is_some_and(|paging| paging.has_older),
-                unresolved: self.inbox.bookmark_failed(&row.key),
+                restore_failure: self.inbox.bookmark_failure(&row.key),
                 navigation: self.inbox.history_navigation(&row.key).unwrap_or_default(),
             };
             changed |= self.model.history.get(&row.key) != Some(&view);

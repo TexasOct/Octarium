@@ -351,6 +351,7 @@ session-unread-activity = 有未读活动
 session-conversation = 会话对话
 session-jump-latest = 跳到最新
 session-restore-failed-latest = 无法恢复上次阅读位置 · 跳到最新
+session-restore-timed-out-latest = 暂时无法定位，重新打开会话可重试 · 跳到最新
 session-suspended = 此标签页未激活，对话已暂停显示
 session-timeline-row = 时间线第 { $number } 行
 session-no-conversation = 暂无对话
