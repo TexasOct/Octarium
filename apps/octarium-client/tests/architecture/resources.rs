@@ -23,7 +23,7 @@ fn icon_file_name(variant: &str) -> String {
 }
 
 // Exercise the real registry even when the optional UI crate is disabled.
-#[path = "../../../../ui/ui-theme/src/icons.rs"]
+#[path = "../../../../ui/theme/src/icons.rs"]
 mod product_icons;
 
 fn workspace_sources() -> Vec<PathBuf> {
@@ -77,7 +77,7 @@ fn style_icon_names_have_product_drawings() {
     }
     assert!(
         missing.is_empty(),
-        "register Tabler artwork in ui/ui-theme/src/icons.rs for: {missing:?}"
+        "register Tabler artwork in ui/theme/src/icons.rs for: {missing:?}"
     );
 }
 
@@ -97,6 +97,6 @@ fn ui_crates_render_the_product_icon_family() {
     }
     assert!(
         missing.is_empty(),
-        "register Tabler artwork in ui/ui-theme/src/icons.rs for: {missing:?}"
+        "register Tabler artwork in ui/theme/src/icons.rs for: {missing:?}"
     );
 }
