@@ -109,12 +109,9 @@ pub fn source_editor(
                         if let Some(focus) = &focus {
                             (focus.focused)();
                         }
-                    } else if native.name.as_ref() == "send"
-                        && occlusion.is_some_and(|o| o.blocked())
-                    {
-                        return;
-                    } else if let Some(observation) =
-                        decode_event(native.name.as_ref(), &native.data)
+                    } else if !(native.name.as_ref() == "send"
+                        && occlusion.is_some_and(|o| o.blocked()))
+                        && let Some(observation) = decode_event(native.name.as_ref(), &native.data)
                     {
                         event(observation);
                     }

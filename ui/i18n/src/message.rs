@@ -395,6 +395,7 @@ messages! {
     SessionConversation,
     SessionReadingLoading,
     SessionJumpLatest,
+    SessionRestoreFailedLatest,
     SessionHistoryOlder,
     SessionHistoryLoading,
     SessionHistoryFailed,

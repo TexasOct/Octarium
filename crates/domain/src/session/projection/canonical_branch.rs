@@ -5,6 +5,17 @@ use std::collections::{HashMap, HashSet};
 use super::ConversationSnapshot;
 use crate::session::history::CanonicalEntryKind;
 
+impl super::ConversationState {
+    /// Pending observations are not native-branch proof. Borrow only IDs;
+    /// a bookmark lookup must not clone the conversation or pending bodies.
+    pub fn pending_history_ids(&self) -> impl Iterator<Item = &str> {
+        self.pending_appended_entries
+            .iter()
+            .chain(&self.pending_history_updates)
+            .filter_map(|entry| entry.meta.id.as_deref())
+    }
+}
+
 impl ConversationSnapshot {
     /// Reconstruct the confirmed current branch as native message entry IDs.
     ///

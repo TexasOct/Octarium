@@ -95,6 +95,22 @@ impl Trail {
             });
     }
 
+    pub(super) fn retain_bookmark(
+        &mut self,
+        snapshot: &SessionSnapshot,
+        meta: &octarium_domain::session::history::EntryMeta,
+        reader: u64,
+    ) {
+        self.retain_observed(snapshot, &[], reader);
+        if let Some(id) = &meta.id {
+            self.links.push((id.clone(), meta.parent_id.clone()));
+        }
+    }
+
+    pub(super) fn proves_entry(&self, id: &str) -> bool {
+        self.links.iter().any(|(key, _)| key == id)
+    }
+
     pub(super) fn has_verified(&self) -> bool {
         !self.links.is_empty()
     }

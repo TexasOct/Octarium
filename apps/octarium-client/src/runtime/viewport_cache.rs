@@ -54,11 +54,30 @@ impl Excerpt {
         hex_digest(&bytes)
     }
 
-    fn valid(&self) -> bool {
+    fn valid(&self, marker: bool) -> bool {
         self.key.workspace.backend == self.source.service.backend
-            && self.capture.valid_excerpt()
+            && if marker {
+                valid_marker(&self.key, &self.capture)
+            } else {
+                self.capture.valid_excerpt()
+            }
             && self.checksum == self.checksum()
     }
+}
+
+fn valid_marker(key: &SessionKey, c: &CapturedViewport) -> bool {
+    c.rows.is_empty()
+        && c.intra.is_finite()
+        && c.intra >= 0.
+        && (c.following == Some(true)
+            || c.following == Some(false)
+                && c.bookmark.as_ref().is_some_and(|m| {
+                    &m.session == key
+                        && m.source_epoch > 0
+                        && !m.entry_id.is_empty()
+                        && m.entry_id.len() <= 1024
+                        && m.entry_id == c.anchor.entry_id.as_ref()
+                }))
 }
 
 type Entries = HashMap<SessionKey, Arc<Excerpt>>;
@@ -67,6 +86,7 @@ type Entries = HashMap<SessionKey, Arc<Excerpt>>;
 pub(super) struct Cache {
     store: Option<Arc<PrivateBlobStore>>,
     entries: Entries,
+    markers: bool,
     pending: Entries,
     writing: Option<Receiver<Option<Entries>>>,
     flush_at: Option<Instant>,
@@ -74,11 +94,25 @@ pub(super) struct Cache {
 
 impl Cache {
     pub(super) fn open(root: PathBuf) -> Self {
-        let store = PrivateBlobStore::new(root.join("transcript-cache-v1"), BUDGET);
+        Self::open_document(root, false)
+    }
+    pub(super) fn open_bookmarks(root: PathBuf) -> Self {
+        Self::open_document(root, true)
+    }
+    fn open_document(root: PathBuf, markers: bool) -> Self {
+        let store = PrivateBlobStore::new(
+            root.join(if markers {
+                "session-bookmarks-v1"
+            } else {
+                "transcript-cache-v1"
+            }),
+            BUDGET,
+        );
         let bytes = store.load().ok().flatten();
         Self {
             store: Some(Arc::new(store)),
-            entries: decode(bytes.as_deref()),
+            markers,
+            entries: decode(bytes.as_deref(), markers),
             ..Self::default()
         }
     }
@@ -93,7 +127,11 @@ impl Cache {
                 .entries
                 .get(key)
                 .is_some_and(|entry| entry.source == *source && *entry.capture == *capture)
-            || !capture.valid_excerpt()
+            || !(if self.markers {
+                valid_marker(key, capture)
+            } else {
+                capture.valid_excerpt()
+            })
         {
             return;
         }
@@ -145,13 +183,14 @@ impl Cache {
             return;
         };
         let batch = self.pending.clone();
+        let markers = self.markers;
         let (done, result) = mpsc::sync_channel(1);
         if thread::Builder::new()
             .name("octarium-viewport-cache".into())
             .spawn(move || {
                 let ok = store
                     .replace(|bytes| {
-                        let mut entries = decode(bytes);
+                        let mut entries = decode(bytes, markers);
                         for (key, entry) in &batch {
                             if entries.get(key).is_none_or(|old| old.saved <= entry.saved) {
                                 entries.insert(key.clone(), entry.clone());
@@ -191,7 +230,7 @@ impl Cache {
     }
 }
 
-fn decode(bytes: Option<&[u8]>) -> HashMap<SessionKey, Arc<Excerpt>> {
+fn decode(bytes: Option<&[u8]>, markers: bool) -> HashMap<SessionKey, Arc<Excerpt>> {
     let Some(bytes) = bytes else {
         return HashMap::new();
     };
@@ -202,7 +241,7 @@ fn decode(bytes: Option<&[u8]>) -> HashMap<SessionKey, Arc<Excerpt>> {
         return HashMap::new();
     }
     let mut entries = HashMap::new();
-    for entry in rows.into_iter().filter(Excerpt::valid) {
+    for entry in rows.into_iter().filter(|e| e.valid(markers)) {
         if entries.insert(entry.key.clone(), Arc::new(entry)).is_some() {
             return HashMap::new();
         }
@@ -287,7 +326,15 @@ pub(crate) fn fixture_preview(key: SessionKey, service: ServiceId, since: Instan
 impl Worker {
     pub(super) fn remember_viewports(&mut self, keys: impl IntoIterator<Item = SessionKey>) {
         for key in keys {
-            if let Some((capture, source)) = self.inbox.stamped_viewport(&key) {
+            if !self.inbox.bookmark_failed(&key)
+                && let Some((marker, source)) = self.inbox.reading_marker(&key)
+            {
+                self.bookmarks.capture(&key, &marker, source);
+            }
+            // A passive sample of the fallback tail must not erase the old bookmark.
+            if !self.inbox.bookmark_failed(&key)
+                && let Some((capture, source)) = self.inbox.stamped_viewport(&key)
+            {
                 self.viewport_cache.capture(&key, capture, source);
             }
         }

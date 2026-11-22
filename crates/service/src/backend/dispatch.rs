@@ -486,12 +486,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )),
             Query::DiscoverSessions { workspace } => self.discover_sessions(workspace),
             Query::History { session, since } => self.session_history(session, since),
-            Query::PreviewSessionHistory { .. } | Query::SessionHistoryPage { .. } => {
-                Err(BackendError::new(
-                    ErrorCode::InvalidInput,
-                    "preview requires its original admitted completion",
-                ))
-            }
+            Query::SessionHistoryAround { .. }
+            | Query::PreviewSessionHistory { .. }
+            | Query::SessionHistoryPage { .. } => Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "preview requires its original admitted completion",
+            )),
             Query::Settings { session } => self.session_settings(session),
             Query::CheckWorkspaceArchive => {
                 if !self.state.sessions.opening.retirement_ready()?

@@ -35,14 +35,31 @@ impl Worker {
             .as_ref()
             .map(|demand| demand.visible_keys(self.model.request, Some(&observation.service)))
             .unwrap_or_default();
+        let mut locating = HashSet::new();
         for key in visible {
             if !self.model.history.contains_key(&key)
                 && !self.viewport_handoffs.contains_key(&key)
                 && self.snapshots.contains_key(&key)
                 && self.inbox.reading_available(&key)
-                && let Some(entry) = self.viewport_cache.get(&key)
+                && let Some(entry) = self
+                    .bookmarks
+                    .get(&key)
+                    .or_else(|| self.viewport_cache.get(&key))
             {
-                self.inbox.resume_current_bookmark(&key, &entry.capture);
+                if !self.inbox.resume_current_bookmark(&key, &entry.capture) {
+                    if self
+                        .inbox
+                        .resume_around(&key, &entry.capture, &observation.backend)
+                    {
+                        locating.insert(key);
+                    } else if let Some((rows, namespace)) =
+                        self.inbox.current_reading(&key, &observation.service)
+                        && let Some(row) = self.model.sessions.iter_mut().find(|row| row.key == key)
+                    {
+                        row.transcript = rows;
+                        row.reading_namespace = namespace;
+                    }
+                }
             }
         }
         let available = |key: &SessionKey| {
@@ -60,7 +77,7 @@ impl Worker {
         let mut changed = previous != self.model.history.len();
         let dirtied = removed;
         for row in &mut self.model.sessions {
-            if !available(&row.key) {
+            if !available(&row.key) || locating.contains(&row.key) {
                 continue;
             }
             let paging = self.inbox.history_paging(&row.key);
@@ -71,7 +88,7 @@ impl Worker {
                     .history_join(&row.key)
                     .unwrap_or(HistoryJoin::NoBoundary),
                 has_earlier: paging.is_some_and(|paging| paging.has_older),
-                unresolved: false,
+                unresolved: self.inbox.bookmark_failed(&row.key),
                 navigation: self.inbox.history_navigation(&row.key).unwrap_or_default(),
             };
             changed |= self.model.history.get(&row.key) != Some(&view);

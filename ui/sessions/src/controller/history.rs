@@ -88,6 +88,12 @@ struct ProjectionSummary {
 /// is never interpreted locally and never survives a service/incarnation swap.
 struct PagedSession {
     key: SessionKey,
+    bookmark_tried: bool,
+    bookmark_deadline: Option<Instant>,
+    bookmark_retry: Option<Instant>,
+    bookmark_retried: bool,
+    bookmark_failed: bool,
+    around: Option<Around>,
     service: ServiceId,
     incarnation: u64,
     source_file: Option<std::path::PathBuf>,
@@ -125,6 +131,23 @@ struct PagedSession {
     summary: Option<ProjectionSummary>,
 }
 
+struct Around {
+    request: RequestHandle<QueryResult>,
+    backend: BackendHandle,
+    started: Instant,
+    capture: Arc<CapturedViewport>,
+}
+
+impl Drop for Around {
+    fn drop(&mut self) {
+        // Cancellation is best effort. The original backend retains custody of an
+        // already-executing read; no returned page can reach a replacement view.
+        if matches!(self.request.try_poll(), Ok(RequestPoll::Pending)) {
+            let _ = self.backend.cancel(self.request.id());
+        }
+    }
+}
+
 impl PagedSession {
     fn new(key: SessionKey, service: ServiceId, incarnation: u64, identity: u64) -> Self {
         Self {
@@ -144,6 +167,12 @@ impl PagedSession {
             stale: false,
             error: None,
             pages: 0,
+            bookmark_tried: false,
+            bookmark_deadline: None,
+            bookmark_retry: None,
+            bookmark_retried: false,
+            bookmark_failed: false,
+            around: None,
             rows: Arc::default(),
             namespace: 0,
             navigation: NavigationView::default(),
@@ -600,6 +629,25 @@ impl HistoryPager {
         source: &ViewportSource,
     ) {
         if let Some(session) = self.sessions.get_mut(key)
+            && session.pages > 0
+            && !session.stale
+            && !session.excerpt_requires_fresh_pages
+            && session.service == source.service
+            && detail.key == *key
+            && let Some(capture) = &mut session.excerpt
+            && let Some(latest) = &detail.read_state.latest
+            && latest.session == *key
+            && self
+                .transcripts
+                .proves_paged_entry(key, &capture.anchor.entry_id)
+        {
+            capture.bookmark = Some(octarium_api::MessageKey {
+                entry_id: capture.anchor.entry_id.to_string(),
+                ..latest.clone()
+            });
+            // No excerpt_source: page text is never a verified cold preview.
+        }
+        if let Some(session) = self.sessions.get_mut(key)
             && session.pages == 0
             && !session.stale
             && session.service == source.service
@@ -656,6 +704,154 @@ impl HistoryPager {
         nav.following = false;
         nav.anchor = Some(anchor);
         true
+    }
+
+    /// One attempt per visible reading lifetime. Poll the original receipt;
+    /// never convert a cache miss into a traversal of all older pages.
+    pub(super) fn resume_around(
+        &mut self,
+        key: &SessionKey,
+        capture: &Arc<CapturedViewport>,
+        detail: &SessionSnapshot,
+        stamp: &ViewportSource,
+        backend: &BackendHandle,
+    ) -> bool {
+        let Some(s) = self.sessions.get_mut(key) else {
+            return false;
+        };
+        if s.navigation_sequence != 0
+            || s.viewport_sequence != 0
+            || s.service != stamp.service
+            || s.incarnation != opening_incarnation(detail)
+        {
+            s.around = None;
+            return false;
+        }
+        if let Some(task) = s.around.take() {
+            let same_source = task
+                .capture
+                .bookmark
+                .as_ref()
+                .zip(detail.read_state.latest.as_ref())
+                .is_some_and(|(saved, current)| {
+                    saved.session == current.session
+                        && saved.native_session == current.native_session
+                        && saved.source_epoch == current.source_epoch
+                });
+            if !same_source || task.started.elapsed() > Duration::from_secs(2) {
+                return false;
+            }
+            let page = match task.request.try_poll() {
+                Ok(RequestPoll::Pending)
+                | Err(BackendError {
+                    code: ErrorCode::Busy,
+                    ..
+                }) => {
+                    s.around = Some(task);
+                    return true;
+                }
+                Ok(RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page)))) => page,
+                Ok(RequestPoll::Ready(Err(error)))
+                    if retryable(error.code) && !s.bookmark_retried =>
+                {
+                    s.bookmark_retry = Some(Instant::now() + RETRY_DELAY);
+                    s.bookmark_retried = true;
+                    s.bookmark_tried = false;
+                    return true;
+                }
+                _ => return false,
+            };
+            let Some(meta) = page
+                .entries
+                .iter()
+                .find(|e| e.meta.id.as_deref() == Some(task.capture.anchor.entry_id.as_ref()))
+                .map(|e| e.meta.clone())
+            else {
+                return false;
+            };
+            // Validate block identity and geometry in a disposable projection
+            // before committing a cursor or mutating the published reading.
+            let mut candidate = Transcripts::with_viewport_capture();
+            candidate.project_message_window(&s.service, detail, &[], (0, 0), s.identity);
+            candidate.seed_bookmark(key, detail, &meta, s.identity.saturating_add(1));
+            candidate.project_message_window(
+                &s.service,
+                detail,
+                &page.entries,
+                (s.revision.saturating_add(1), s.identity.saturating_add(1)),
+                s.identity,
+            );
+            if candidate
+                .resolve_viewport_anchor(key, &task.capture)
+                .is_none()
+                || s.pages != 0
+                || s.install_page((*page).clone(), true).is_err()
+            {
+                return false;
+            }
+            self.transcripts
+                .seed_bookmark(key, detail, &meta, s.identity.saturating_add(1));
+            let service = s.service.clone();
+            self.project(key, &service, detail);
+            if let Some(anchor) = self.transcripts.resolve_viewport_anchor(key, &task.capture) {
+                let s = self.sessions.get_mut(key).unwrap();
+                s.navigation.following = false;
+                s.navigation.anchor = Some(anchor);
+                s.bookmark_failed = false;
+            }
+            return false;
+        }
+        if s.bookmark_tried || capture.following != Some(false) || s.pages != 0 {
+            return false;
+        }
+        let now = Instant::now();
+        let deadline = *s
+            .bookmark_deadline
+            .get_or_insert_with(|| now + Duration::from_secs(2));
+        if now < deadline
+            && (s.bookmark_retry.is_some_and(|due| now < due)
+                || capture.bookmark.is_some() && detail.read_state.latest.is_none())
+        {
+            return true;
+        }
+        s.bookmark_tried = true;
+        s.bookmark_failed = true;
+        let Some(target) = &capture.bookmark else {
+            return false;
+        };
+        if !detail.read_state.latest.as_ref().is_some_and(|current| {
+            current.session == target.session
+                && current.source_epoch == target.source_epoch
+                && current.native_session == target.native_session
+        }) {
+            return false;
+        }
+        match backend.query(Query::SessionHistoryAround {
+            target: target.clone(),
+        }) {
+            Ok(request) => {
+                s.around = Some(Around {
+                    request,
+                    backend: backend.clone(),
+                    started: Instant::now(),
+                    capture: capture.clone(),
+                });
+                true
+            }
+            Err(e) if retryable(e.code) && !s.bookmark_retried && now < deadline => {
+                s.bookmark_tried = false;
+                s.bookmark_retried = true;
+                s.bookmark_retry = Some(now + RETRY_DELAY);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub(super) fn bookmark_failed(&self, key: &SessionKey) -> bool {
+        self.sessions
+            .get(key)
+            .is_some_and(|s| s.bookmark_failed && s.around.is_none())
     }
 
     pub(super) fn stamped_excerpt(
@@ -730,6 +926,7 @@ impl HistoryPager {
                 );
             }
             Navigation::Follow(following) => {
+                session.bookmark_failed = false;
                 let changed = session.navigation.following != following;
                 session.navigation.following = following;
                 if following {
@@ -824,6 +1021,7 @@ impl HistoryPager {
         self.invalidate_viewport(key);
         if let Some(session) = self.sessions.get_mut(key) {
             session.read = ReadState::Idle;
+            session.around = None;
         }
     }
 

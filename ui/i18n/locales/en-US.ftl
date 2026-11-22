@@ -374,6 +374,7 @@ session-extension-belongs-expires = This request belongs to this session. { $exp
 session-unread-activity = unread activity
 session-conversation = Session conversation
 session-jump-latest = Jump to latest
+session-restore-failed-latest = Couldn’t restore reading position · Jump to latest
 session-suspended = Conversation suspended while this tab is inactive
 session-timeline-row = Timeline row { $number }
 session-no-conversation = No conversation yet

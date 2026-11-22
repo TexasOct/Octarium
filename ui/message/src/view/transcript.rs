@@ -1066,13 +1066,14 @@ pub fn jump_latest(
     rows: Memo<Vec<TranscriptRow>>,
     reading: ReadingState,
     navigation: MessageNavigation,
+    restore_failed: Memo<bool>,
     copy: ViewCopy,
 ) -> impl IntoElement {
     // The composer anchors this content-sized action on the shared reading
     // right edge; the transcript's final inset clears its floating hit region.
     style::label_action("arrow-down")
         .style_when(
-            move || reading.at_latest.get() || rows.get().is_empty(),
+            move || !restore_failed.get() && (reading.at_latest.get() || rows.get().is_empty()),
             |s| s.hidden(),
         )
         .h(px(dimension::COMPOSER_ACTION))
@@ -1104,7 +1105,18 @@ pub fn jump_latest(
             reading.list_ref.scroll_to_end(false);
         })
         .child(
-            text(move || copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionJumpLatest, &[])))
-                .modern_secondary(),
+            text(move || {
+                copy.with(|i18n| {
+                    i18n.borrow_mut().tr(
+                        if restore_failed.get() {
+                            MessageId::SessionRestoreFailedLatest
+                        } else {
+                            MessageId::SessionJumpLatest
+                        },
+                        &[],
+                    )
+                })
+            })
+            .modern_secondary(),
         )
 }

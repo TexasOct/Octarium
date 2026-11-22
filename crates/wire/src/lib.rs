@@ -49,7 +49,7 @@ use error::{WireBackendError, WireErrorCode};
 /// history metadata; schema 17 added field-level conversation patches with an exact
 /// timeline tail anchor. Earlier peers are refused rather than receiving
 /// unnamed fields. Keep the paired client/daemon upgrade explicit.
-pub const MIN_WIRE_SCHEMA_VERSION: u32 = 25;
+pub const MIN_WIRE_SCHEMA_VERSION: u32 = 26;
 
 /// Highest payload schema this build can decode.
 ///
@@ -67,7 +67,8 @@ pub const MIN_WIRE_SCHEMA_VERSION: u32 = 25;
 /// Version 15 adds explicit windowed subscriptions and history coverage.
 /// Version 14 adds bounded read-only history page queries/results.
 /// Version 13 separates settings, slash inventory and history event payloads.
-pub const WIRE_SCHEMA_VERSION: u32 = 25;
+/// v26 adds the strict source-bound SessionHistoryAround query.
+pub const WIRE_SCHEMA_VERSION: u32 = 26;
 
 /// Whether this build accepts `schema` as a payload schema.
 pub const fn schema_is_supported(schema: u32) -> bool {
@@ -134,14 +135,14 @@ mod tests {
 
     #[test]
     fn schema_window_refuses_older_peers() {
-        assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (25, 25));
-        for previous in [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] {
+        assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (26, 26));
+        for previous in [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25] {
             assert_eq!(
                 check_schema(previous).unwrap_err().code,
                 WireErrorCode::Unsupported
             );
         }
-        assert!(check_schema(25).is_ok());
+        assert!(check_schema(26).is_ok());
     }
 
     #[test]

@@ -258,15 +258,20 @@ fn observation_close_withdraws_model_and_keeps_selection_for_explicit_reacquire(
 
 #[test]
 fn visible_excerpt_precedes_live_detail_on_return_and_client_restart() {
-    excerpt_on_return_and_restart(false);
+    excerpt_on_return_and_restart(false, false);
 }
 
 #[test]
 fn following_excerpt_does_not_pause_on_return_or_client_restart() {
-    excerpt_on_return_and_restart(true);
+    excerpt_on_return_and_restart(true, false);
 }
 
-fn excerpt_on_return_and_restart(following: bool) {
+#[test]
+fn saved_pi_bookmark_outside_the_tail_survives_daemon_restart() {
+    excerpt_on_return_and_restart(false, true);
+}
+
+fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
     use octarium_api::commands::SessionOpenSource;
     use octarium_ui_message::navigation::{
         Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
@@ -314,7 +319,7 @@ fn excerpt_on_return_and_restart(following: bool) {
         .backend()
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: SessionOpenSource::SavedFile(saved),
+            source: SessionOpenSource::SavedFile(saved.clone()),
             workspace_root: root.clone(),
         })
         .unwrap();
@@ -401,6 +406,7 @@ fn excerpt_on_return_and_restart(following: bool) {
                 )
                 .unwrap();
             if let Some(entry) = viewport_cache::Cache::open(client_dir.clone()).get(&key)
+                && (following || entry.capture.bookmark.is_some())
                 && verify(&entry.source)
             {
                 return Some(entry.source.clone());
@@ -413,6 +419,142 @@ fn excerpt_on_return_and_restart(following: bool) {
             None
         })
         .unwrap();
+    if deep_restart {
+        connection.stop();
+        drop(connection);
+        drop(remote);
+        drop(daemon);
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&saved)
+            .unwrap();
+        let mut parent = "origin".to_owned();
+        for i in 1..=360 {
+            let id = format!("msg-{i}");
+            writeln!(file, "{}", serde_json::json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("Later message {i}")}})).unwrap();
+            parent = id;
+        }
+        drop(file);
+        let socket = directory.path().join("d.sock");
+        let new_daemon = DaemonGuard(Some(
+            LocalDaemon::start(
+                std::env::var_os("OCTARIUM_TEST_DAEMON").unwrap(),
+                &socket,
+                directory.path().join("data"),
+                None,
+                "worker-test",
+                "test",
+            )
+            .unwrap(),
+        ));
+        let new_remote = new_daemon
+            .0
+            .as_ref()
+            .unwrap()
+            .control()
+            .open_workspace_key(workspace.clone())
+            .unwrap();
+        let open = new_remote
+            .backend()
+            .command(Command::OpenSessionAt {
+                session: key.clone(),
+                source: SessionOpenSource::SavedFile(saved),
+                workspace_root: root,
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match open.try_poll() {
+                Ok(RequestPoll::Ready(result)) => {
+                    result.unwrap();
+                    break;
+                }
+                Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("{error:?}"),
+                _ => {
+                    assert!(Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+        let restarted = Connection::start_isolated(socket, client_dir).unwrap();
+        wait_model(&restarted, |m| m.connected);
+        let request = restarted.select(workspace.clone()).unwrap();
+        let ready = wait_model(&restarted, |m| {
+            m.request == request && m.sessions.iter().any(|row| row.key == key)
+        });
+        visible(&restarted, &ready);
+        let first = wait_model(&restarted, |m| m.history.contains_key(&key));
+        assert!(first.viewport_previews.is_empty());
+        let reading = &first.history[&key];
+        assert!(
+            !reading.navigation.following && !reading.unresolved,
+            "deep position missed: {:?}, unresolved={}, rows={} ",
+            reading.navigation,
+            reading.unresolved,
+            first
+                .sessions
+                .iter()
+                .find(|r| r.key == key)
+                .unwrap()
+                .transcript
+                .len()
+        );
+        let anchor = reading.navigation.anchor.expect("resolved a fresh row");
+        assert_eq!(anchor.intra, 2.0);
+        let row = first.sessions.iter().find(|r| r.key == key).unwrap();
+        assert!(row.transcript.iter().any(|r| r.id == anchor.row));
+        return;
+    }
+    if !following {
+        let target = viewport_cache::Cache::open(client_dir.clone())
+            .get(&key)
+            .unwrap()
+            .capture
+            .bookmark
+            .clone()
+            .expect("durable capture");
+        let lookup = |target| {
+            let request = remote
+                .backend()
+                .query(octarium_api::Query::SessionHistoryAround { target })
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match request.try_poll() {
+                    Ok(RequestPoll::Ready(result)) => break result,
+                    Err(error) if error.code != octarium_api::ErrorCode::Busy => {
+                        panic!("{error:?}")
+                    }
+                    _ => {
+                        assert!(Instant::now() < deadline);
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            }
+        };
+        let octarium_api::QueryResult::SessionHistoryPage(page) = lookup(target.clone()).unwrap()
+        else {
+            panic!("expected page")
+        };
+        assert!(
+            page.entries
+                .iter()
+                .any(|e| e.meta.id.as_ref() == Some(&target.entry_id))
+        );
+        let mut missing = target.clone();
+        missing.entry_id = "nonexistent".into();
+        assert_eq!(
+            lookup(missing).unwrap_err().code,
+            octarium_api::ErrorCode::NotFound
+        );
+        let mut stale = target;
+        stale.source_epoch += 1;
+        assert_eq!(
+            lookup(stale).unwrap_err().code,
+            octarium_api::ErrorCode::HistoryResetRequired
+        );
+    }
     let other = connection.select(second.clone()).unwrap();
     wait_model(&connection, |model| {
         model.request == other && model.service.is_some()
@@ -490,9 +632,13 @@ fn excerpt_on_return_and_restart(following: bool) {
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if let RequestPoll::Ready(result) = rename.try_poll().unwrap() {
-            result.unwrap();
-            break;
+        match rename.try_poll() {
+            Ok(RequestPoll::Ready(result)) => {
+                result.unwrap();
+                break;
+            }
+            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("poll: {error:?}"),
+            _ => (),
         }
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(10));

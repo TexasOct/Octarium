@@ -34,6 +34,7 @@ fn setup() -> (ServiceId, Fence) {
             epoch: 1,
         },
         Fence {
+            bookmark: None,
             key: SessionKey {
                 workspace: WorkspaceKey {
                     backend,
