@@ -39,9 +39,7 @@ pub struct RemoteFiles {
     create_file: bool,
     create_directory: bool,
     #[cfg(feature = "nsh")]
-    tree_stream: bool,
-    #[cfg(feature = "nsh")]
-    tree_delta: bool,
+    directory_patches: bool,
 }
 impl RemoteFiles {
     pub(crate) fn new(
@@ -59,17 +57,18 @@ impl RemoteFiles {
                 .iter()
                 .any(|feature| feature == octarium_wire::files::create::FEATURE_FILE_CREATE),
             #[cfg(feature = "nsh")]
-            tree_stream: bootstrap
-                .capabilities
-                .features
-                .iter()
-                .any(|f| f == octarium_wire::files::FEATURE_FILES_TREE_STREAM),
-            #[cfg(feature = "nsh")]
-            tree_delta: bootstrap
-                .capabilities
-                .features
-                .iter()
-                .any(|f| f == octarium_wire::files::FEATURE_FILES_TREE_DELTA),
+            directory_patches: [
+                octarium_wire::files::FEATURE_FILES_TREE_STREAM,
+                octarium_wire::files::FEATURE_FILES_TREE_DELTA,
+            ]
+            .iter()
+            .all(|required| {
+                bootstrap
+                    .capabilities
+                    .features
+                    .iter()
+                    .any(|f| f == *required)
+            }),
             create_directory: bootstrap
                 .capabilities
                 .features

@@ -11,7 +11,7 @@ use octarium_wire::{
 
 use crate::{
     backend::state::DaemonState,
-    ipc::dispatch::{completed, failed},
+    ipc::outcome::{completed, failed},
 };
 
 pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {

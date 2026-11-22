@@ -13,7 +13,7 @@ use octarium_wire::{
 };
 
 use super::{
-    super::subscription::{backend_event_requested, event_requested, wire_event},
+    super::codec::{backend_event_requested, event_requested, wire_event},
     SubscriptionPatchState,
 };
 

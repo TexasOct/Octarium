@@ -1,15 +1,10 @@
 //! The connection loop: accept one lane, read frames, route requests and own
 //! the terminal close reason.
 //!
-//! Writes never happen on this thread; they go through `connection::writer`.
+//! Writes never happen on this thread; they go through `control::writer`.
 use std::{
-    collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        mpsc,
-    },
+    sync::{Arc, atomic::Ordering},
     thread,
     time::Duration,
 };
@@ -23,21 +18,17 @@ use octarium_transport::{FrameLane, Session, TransportError};
 use octarium_wire::{
     catalog::{OPERATION_COMMAND, OPERATION_QUERY},
     error::{WireBackendError, WireErrorCode},
-    lifecycle::{OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE},
 };
 
 use super::{
     ATTACH_WAITERS, MAX_ATTACH_WAITERS, NEXT_ORIGIN,
-    subscription::{Subscriptions, subscribe, unsubscribe},
+    ledger::{ATTACH_TIMEOUT, Admission, WorkKind},
     upload,
-    writer::{CloseReason, PriorityFrames, WRITER_QUEUE, Writer, writer_loop},
+    writer::{CloseReason, Writer},
 };
 use crate::{
     backend::state::DaemonState,
-    ipc::{
-        dispatch,
-        ledger::{ATTACH_TIMEOUT, Admission, WorkKind},
-    },
+    ipc::{dispatch, outcome, streams::StreamRegistry},
 };
 
 /// Serve one completed handshake until the peer closes the lane.
@@ -62,39 +53,14 @@ fn serve_inner(
         writer: writer_lane,
         cancel: shutdown_lane,
     } = lane;
-    let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(WRITER_QUEUE);
-    let closed = Arc::new(AtomicBool::new(false));
-    let shutdown = Arc::new(Mutex::new(Some(shutdown_lane)));
-    let queued_bytes = Arc::new(AtomicUsize::new(0));
-    let priority = Arc::new(PriorityFrames::default());
-    let writer = Writer {
-        sender,
-        priority: priority.clone(),
-        channel: ChannelId::CONTROL,
-        limits: session.limits,
-        closed: closed.clone(),
-        shutdown: shutdown.clone(),
-        queued_bytes: queued_bytes.clone(),
-        next_transfer: Arc::new(AtomicU64::new(1)),
-    };
-    thread::Builder::new()
-        .name("octarium-daemon-writer".to_owned())
-        .spawn(move || {
-            writer_loop(
-                writer_lane,
-                receiver,
-                closed,
-                shutdown,
-                queued_bytes,
-                priority,
-            )
-        })
-        .inspect_err(|_| {
-            writer.close(CloseReason::WriteTransport);
-        })
-        .context("spawning the connection writer")?;
+    let writer = Writer::spawn(
+        writer_lane,
+        shutdown_lane,
+        ChannelId::CONTROL,
+        session.limits,
+    )?;
     *owned = true;
-    let subscriptions: Subscriptions = Arc::new(Mutex::new(HashMap::new()));
+    let streams = StreamRegistry::new();
 
     state.register_close_owner(origin);
     state.files.register_origin(origin);
@@ -130,7 +96,7 @@ fn serve_inner(
                         request,
                         &writer,
                         &session.limits,
-                        &subscriptions,
+                        &streams,
                         &mut chunks,
                     );
                 }
@@ -144,7 +110,7 @@ fn serve_inner(
                             request,
                             &writer,
                             &session.limits,
-                            &subscriptions,
+                            &streams,
                             &mut chunks,
                         );
                     }
@@ -160,11 +126,7 @@ fn serve_inner(
     })();
 
     state.release_origin(origin);
-    if let Ok(mut subscriptions) = subscriptions.lock() {
-        for (_, handle) in subscriptions.drain() {
-            handle.stop.store(true, Ordering::Release);
-        }
-    }
+    streams.shutdown();
     writer.close(if served.is_ok() {
         CloseReason::EndOfStream
     } else {
@@ -179,36 +141,12 @@ fn route_request(
     request: OperationRequest,
     writer: &Writer,
     limits: &Limits,
-    subscriptions: &Subscriptions,
+    streams: &StreamRegistry,
     chunks: &mut ChunkAssembler,
 ) {
     upload::discard_cancelled_upload(&request, chunks);
-    match request.name.as_str() {
-        OPERATION_SUBSCRIBE => subscribe(state, origin, request, writer, limits, subscriptions),
-        OPERATION_UNSUBSCRIBE => {
-            if request.id.backend != state.info().backend_id
-                || request.id.epoch != state.info().epoch
-            {
-                return writer.send_failed(
-                    request.id,
-                    WireBackendError::new(
-                        WireErrorCode::StaleEpoch,
-                        "unsubscribe names a different daemon service",
-                    ),
-                );
-            }
-            unsubscribe(request, writer, subscriptions);
-        }
-        octarium_wire::observe::OPERATION_OBSERVE_SESSION_DETAIL => {
-            super::session_detail::open(state, origin, request, writer, subscriptions)
-        }
-        octarium_wire::observe::OPERATION_OBSERVE_MEMBERS => {
-            super::member_summaries::open(state, request, writer, subscriptions)
-        }
-        octarium_wire::files::OPERATION_FILES_TREE => {
-            super::files_tree::route(state, origin, request, writer, subscriptions)
-        }
-        _ => admit(state, origin, request, writer.clone()),
+    if let Some(request) = streams.route(state, origin, request, writer, limits) {
+        admit(state, origin, request, writer.clone());
     }
 }
 
@@ -225,7 +163,7 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
     if id.backend != state.info().backend_id || id.epoch != state.info().epoch {
         writer.send_result(OperationResult::new(
             id,
-            dispatch::failed(WireBackendError::new(
+            outcome::failed(WireBackendError::new(
                 WireErrorCode::StaleEpoch,
                 "this request names another backend or daemon epoch; reconnect before retrying",
             )),
@@ -240,9 +178,9 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
                 Ok(grant) => Outcome::completed(
                     serde_json::to_value(grant).expect("output grant serializes"),
                 ),
-                Err(error) => dispatch::failed(error),
+                Err(error) => outcome::failed(error),
             },
-            Err(_) => dispatch::failed(WireBackendError::invalid("invalid PTY output attach")),
+            Err(_) => outcome::failed(WireBackendError::invalid("invalid PTY output attach")),
         };
         // The original response is the only serialization of this secret.
         writer.send_receipt(OperationResult::new(id, outcome));
@@ -323,8 +261,8 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
         Admission::Fresh if verify_viewport => {
             // The check is bounded metadata only. Never retain or replay a
             // positive result after the authorities used to issue it change.
-            super::session_detail::verify_viewport(state, origin, request, &writer);
-            let unavailable = dispatch::failed(WireBackendError::new(
+            StreamRegistry::verify_viewport(state, origin, request, &writer);
+            let unavailable = outcome::failed(WireBackendError::new(
                 WireErrorCode::ResultNotRetained,
                 "viewport verification is not replayable",
             ));
@@ -348,7 +286,7 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
                 })) {
                     Ok(Ok(page)) => {
                         job_writer.send_history_page(&job_id, &page);
-                        let unavailable = dispatch::failed(WireBackendError::new(
+                        let unavailable = outcome::failed(WireBackendError::new(
                             WireErrorCode::ResultNotRetained,
                             "history pages are delivered only to the original query",
                         ));

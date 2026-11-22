@@ -659,7 +659,6 @@ impl RemoteClient {
     pub(crate) fn subscribe_files(
         self: &Arc<Self>,
         workspace: WireWorkspaceKey,
-        entry_deltas: bool,
     ) -> Result<RemoteSubscription, RemoteError> {
         use octarium_wire::files::{
             OPERATION_FILES_TREE, WireFilesTreeAction, WireFilesTreeRequest,
@@ -683,7 +682,7 @@ impl RemoteClient {
                 subscription: id,
                 action: WireFilesTreeAction::Open {
                     workspace,
-                    entry_deltas,
+                    entry_deltas: true,
                 },
             })?,
         )?;

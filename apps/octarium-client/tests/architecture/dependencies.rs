@@ -133,7 +133,7 @@ fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
         }
     }
     let daemon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../octarium-daemon/src/ipc");
-    for relative in ["connection/serve.rs", "pty_output.rs"] {
+    for relative in ["control/serve.rs", "pty_lane/pump.rs"] {
         let path = daemon.join(relative);
         let words = tokens(&source(&path));
         for forbidden in ["UnixTransport", "UnixStream", "try_clone", "connect_unix"] {
@@ -149,14 +149,16 @@ fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
 #[test]
 fn daemon_pty_driver_does_not_own_connection_admission() {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../octarium-daemon/src/ipc/pty_output.rs");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../octarium-daemon/src/ipc/pty_lane/pump.rs");
     let words = tokens(&source(&path));
     for forbidden in [
         "Bind",
         "credential",
         "OutputGrant",
         "authorize",
+        "auth",
         "security",
+        "admission",
         "output_admission",
         "redeem",
     ] {

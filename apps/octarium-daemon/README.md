@@ -20,13 +20,13 @@ state; a disconnected observer does not stop accepted execution.
 | [src/backend/state/provisioning/execution.rs](src/backend/state/provisioning/execution.rs) | Retained original execution, internal workspace interest and durable historical native ACK on the existing executor |
 | [src/backend/git.rs](src/backend/git.rs) | Daemon-owned Git controllers, origin-scoped jobs and cancellation |
 | [src/backend/pty.rs](src/backend/pty.rs), [foreground](src/backend/pty/foreground.rs) | Physical PTYs, bounded output replay, process cleanup, managed native adapters and ordinary-shell foreground agent identity |
-| [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Authentication, framing, request ledger, subscriptions and typed operation dispatch |
-| [src/ipc/connection.rs](src/ipc/connection.rs), [writer](src/ipc/connection/writer.rs) | Connection facade, writer thread with independent Pong and small control-receipt reserves, one-time payload preparation and terminal close reasons |
-| [connection/serve.rs](src/ipc/connection/serve.rs) | Carrier-independent `FrameLane` read/route loop, ledger admission and replay, request cancellation routing; adapter supplies independent reader/writer/cancel handles |
-| [src/ipc/output_admission.rs](src/ipc/output_admission.rs) | Local output Bind decoding, token authentication before one-shot grant redemption, refusal response and cancellation; no output pumping |
-| [src/ipc/pty_output.rs](src/ipc/pty_output.rs) | Carrier-independent pump over `FrameLane` and an already authorized `OutputLease`; credit/input/Gap/End semantics, no token or Bind admission |
-| [connection/subscription.rs](src/ipc/connection/subscription.rs) | Subscribe/unsubscribe, bounded event polling, resync barriers and resource filters |
-| [connection/upload.rs](src/ipc/connection/upload.rs) | Chunk reassembly, upload expiry and upload cancellation |
+| [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Local auth, control lane, request ledger, domain streams, PTY binary lane and typed dispatch |
+| [src/ipc/auth.rs](src/ipc/auth.rs), [outcome](src/ipc/outcome.rs) | Owner-only `0600` token lifecycle/authorization and shared wire outcome constructors |
+| [src/ipc/control.rs](src/ipc/control.rs), [writer](src/ipc/control/writer.rs), [ledger](src/ipc/control/ledger.rs) | Business connection facade, writer thread with Pong/receipt reserves, one-time payload preparation, terminal close reasons and request ledger |
+| [control/serve.rs](src/ipc/control/serve.rs), [upload](src/ipc/control/upload.rs) | Carrier-independent `FrameLane` read/route loop, chunk reassembly, ledger admission and cancellation routing |
+| [src/ipc/dispatch.rs](src/ipc/dispatch.rs), [src/ipc/dispatch/](src/ipc/dispatch/) | Named operation router split by `session`, `workspace`, `registry`, `grants`, `retained` and observer `receipts` |
+| [src/ipc/streams.rs](src/ipc/streams.rs), [src/ipc/streams/](src/ipc/streams/) | Bounded subscription table and domain streams (`subscription`, `session_detail`, `members`, `files_tree`) with resync barriers |
+| [src/ipc/pty_lane.rs](src/ipc/pty_lane.rs), [admission](src/ipc/pty_lane/admission.rs), [pump](src/ipc/pty_lane/pump.rs) | Dedicated PTY output Bind/token admission before one-shot grant redemption and carrier-independent `OutputLease` credit/input pump |
 
 A production module is declared beside its namesake file. Agent adapter crates
 provide mechanisms, not product registrations; the redundant `builtin-agents`

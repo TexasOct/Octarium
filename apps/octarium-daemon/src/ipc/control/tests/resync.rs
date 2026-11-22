@@ -2,7 +2,7 @@ use std::{
     num::NonZeroUsize,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread,
@@ -13,7 +13,7 @@ use octarium_api::{
     BackendId, ServiceId,
     events::{BackendEvent, EventHub},
 };
-use octarium_protocol::{ChannelId, FrameKind, Limits};
+use octarium_protocol::{FrameKind, Limits};
 use octarium_transport::TransportError;
 use octarium_wire::{
     ids::WireWorkspaceKey,
@@ -21,27 +21,16 @@ use octarium_wire::{
 };
 
 use super::{
-    super::{
-        subscription::{ResyncDelivery, poll_subscription, retry_resync, wait_for_resync},
-        writer::{CloseReason, PriorityFrames, Writer, close_lane},
-    },
+    super::writer::{CloseReason, Writer, close_lane_for_test},
     decoded,
 };
+use crate::ipc::streams::{ResyncDelivery, poll_subscription, retry_resync, wait_for_resync};
 
 #[test]
 fn cancelled_resync_is_not_a_subscription_delivery_failure() {
     let (sender, _receiver) = mpsc::sync_channel(1);
     sender.send(vec![0]).unwrap();
-    let writer = Writer {
-        sender,
-        priority: Arc::new(PriorityFrames::default()),
-        channel: ChannelId::CONTROL,
-        limits: Limits::default(),
-        closed: Arc::new(AtomicBool::new(false)),
-        shutdown: Arc::new(Mutex::new(None)),
-        queued_bytes: Arc::new(AtomicUsize::new(1)),
-        next_transfer: Arc::new(AtomicU64::new(1)),
-    };
+    let writer = Writer::for_test_with_queued_bytes(sender, Limits::default(), 1);
     let stop = AtomicBool::new(true);
     let delivery = wait_for_resync(&writer, 9, 2, "test overflow", &stop);
     if delivery == ResyncDelivery::Failed {
@@ -60,19 +49,24 @@ fn cancelled_resync_is_not_a_subscription_delivery_failure() {
 fn a_lane_terminal_transition_can_only_be_owned_once() {
     let closed = AtomicBool::new(false);
     let shutdown = Mutex::new(None);
-    assert!(close_lane(
+    assert!(close_lane_for_test(
         &closed,
         &shutdown,
         CloseReason::WriteTransport,
         Some(&TransportError::Timeout)
     ));
-    assert!(!close_lane(
+    assert!(!close_lane_for_test(
         &closed,
         &shutdown,
         CloseReason::EndOfStream,
         None
     ));
-    assert!(!close_lane(&closed, &shutdown, CloseReason::Protocol, None));
+    assert!(!close_lane_for_test(
+        &closed,
+        &shutdown,
+        CloseReason::Protocol,
+        None
+    ));
 }
 
 #[test]
@@ -93,16 +87,7 @@ fn sticky_hub_overflow_sends_one_barrier_and_releases_the_listener() {
     }
 
     let (sender, receiver) = mpsc::sync_channel(16);
-    let writer = Writer {
-        sender,
-        priority: Arc::new(PriorityFrames::default()),
-        channel: ChannelId::CONTROL,
-        limits: Limits::default(),
-        closed: Arc::new(AtomicBool::new(false)),
-        shutdown: Arc::new(Mutex::new(None)),
-        queued_bytes: Arc::new(AtomicUsize::new(0)),
-        next_transfer: Arc::new(AtomicU64::new(1)),
-    };
+    let writer = Writer::for_test(sender, Limits::default());
     let stop = Arc::new(AtomicBool::new(false));
     let (finished, completion) = mpsc::channel();
     let poller = {

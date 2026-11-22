@@ -1057,8 +1057,8 @@ pub fn answer(
         }
     })();
     match result {
-        Ok(value) => crate::ipc::dispatch::completed(&value),
-        Err(error) => crate::ipc::dispatch::failed(error),
+        Ok(value) => crate::ipc::outcome::completed(&value),
+        Err(error) => crate::ipc::outcome::failed(error),
     }
 }
 fn schema(value: u32) -> Result<(), WireBackendError> {

@@ -14,8 +14,8 @@ use octarium_ui_files::{DirectoryReplica, DirectoryUpdate, WorkspaceError, Works
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     files::{
-        MAX_FILE_WATCH_DIRECTORIES, OPERATION_FILES_TREE, WireDirectoryChange,
-        WireDirectoryInterest, WireFileFailure, WireFilesTreeAction, WireFilesTreeRequest,
+        MAX_FILE_WATCH_DIRECTORIES, OPERATION_FILES_TREE, WireDirectoryInterest, WireFileFailure,
+        WireFilesTreeAction, WireFilesTreeRequest,
     },
     ids::WirePath,
     lifecycle::WireSubscriptionEventBody,
@@ -36,9 +36,9 @@ type Interest = Vec<(PathBuf, u64)>;
 
 impl RemoteFiles {
     pub(crate) fn directory_replica(self) -> Result<Box<dyn DirectoryReplica>, String> {
-        if !self.tree_stream {
+        if !self.directory_patches {
             return Err(
-                "This daemon does not support Files subscriptions; update the daemon".into(),
+                "This daemon does not support Files directory patches; update the daemon".into(),
             );
         }
         WORKERS
@@ -162,7 +162,7 @@ fn run(files: &RemoteFiles, shared: &Mutex<State>) -> Result<(), String> {
     }
     let stream = files
         .client
-        .subscribe_files(files.workspace().into(), files.tree_delta)
+        .subscribe_files(files.workspace().into())
         .map_err(|e| e.to_string())?;
     stream.wake_current_thread();
     let mut revision = 0;
@@ -214,24 +214,10 @@ fn run(files: &RemoteFiles, shared: &Mutex<State>) -> Result<(), String> {
             match frame {
                 SubscriptionFrame::Event(event) if event.revision == revision + 1 => {
                     revision = event.revision;
-                    let (directory, change) = match event.event {
-                        WireSubscriptionEventBody::FileDirectoryPatched { directory, change }
-                            if files.tree_delta =>
-                        {
-                            (directory, change)
-                        }
-                        WireSubscriptionEventBody::FileDirectoryChanged { update }
-                            if !files.tree_delta =>
-                        {
-                            (
-                                update.directory,
-                                WireDirectoryChange::Snapshot {
-                                    entries: update.entries,
-                                    delta_base: false,
-                                },
-                            )
-                        }
-                        _ => return Err("Unexpected Files subscription event".into()),
+                    let WireSubscriptionEventBody::FileDirectoryPatched { directory, change } =
+                        event.event
+                    else {
+                        return Err("Unexpected Files subscription event".into());
                     };
                     let path = directory
                         .path

@@ -28,34 +28,39 @@ use octarium_wire::{
     lifecycle::WireSubscriptionEvent,
 };
 
-use crate::ipc::dispatch;
+use crate::ipc::outcome;
 
 /// Frames queued for one client before a slow consumer is told to resync.
+#[cfg(not(test))]
+const WRITER_QUEUE: usize = 512;
+#[cfg(test)]
 pub(super) const WRITER_QUEUE: usize = 512;
 /// Bytes queued for one client; a slow consumer cannot pin hundreds of large
 /// result or event frames even when the slot count is still available.
+#[cfg(not(test))]
+const WRITER_QUEUE_BYTES: usize = 8 * 1024 * 1024;
+#[cfg(test)]
 pub(super) const WRITER_QUEUE_BYTES: usize = 8 * 1024 * 1024;
-/// How long a subscription poller waits between empty polls.
 /// How long a terminal result may wait for room in the writer queue before the
 /// daemon closes the lane instead of pinning an executor thread indefinitely.
-pub(super) const RESULT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const RESULT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(2);
 
 type FrameSender = mpsc::SyncSender<Vec<u8>>;
 #[derive(Clone)]
-pub(super) struct Writer {
-    pub(super) sender: FrameSender,
-    pub(super) priority: Arc<PriorityFrames>,
-    pub(super) channel: ChannelId,
-    pub(super) limits: Limits,
-    pub(super) closed: Arc<AtomicBool>,
-    pub(super) shutdown: Arc<Mutex<Option<Box<dyn Transport>>>>,
-    pub(super) queued_bytes: Arc<AtomicUsize>,
-    pub(super) next_transfer: Arc<AtomicU64>,
+pub(crate) struct Writer {
+    sender: FrameSender,
+    priority: Arc<PriorityFrames>,
+    channel: ChannelId,
+    limits: Limits,
+    closed: Arc<AtomicBool>,
+    shutdown: Arc<Mutex<Option<Box<dyn Transport>>>>,
+    queued_bytes: Arc<AtomicUsize>,
+    next_transfer: Arc<AtomicU64>,
 }
 
 /// Keep the serialized object when it needs chunking instead of serializing
 /// the same full snapshot again after discovering the frame limit.
-pub(super) enum PreparedPayload {
+pub(crate) enum PreparedPayload {
     Frame(Vec<u8>),
     Chunked(Vec<u8>),
 }
@@ -120,7 +125,7 @@ impl std::io::Write for HistoryStream<'_> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum CloseReason {
+pub(crate) enum CloseReason {
     PeerStoppedReading,
     SerializeResult,
     EncodeResult,
@@ -152,13 +157,167 @@ impl CloseReason {
     }
 }
 impl Writer {
-    pub(super) fn send_result(&self, result: OperationResult) {
+    /// Start the dedicated writer thread for one control lane.
+    pub(super) fn spawn(
+        writer_lane: Box<dyn Transport>,
+        shutdown_lane: Box<dyn Transport>,
+        channel: ChannelId,
+        limits: Limits,
+    ) -> anyhow::Result<Self> {
+        let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(WRITER_QUEUE);
+        let closed = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::new(Mutex::new(Some(shutdown_lane)));
+        let queued_bytes = Arc::new(AtomicUsize::new(0));
+        let priority = Arc::new(PriorityFrames::default());
+        let writer = Self {
+            sender,
+            priority: priority.clone(),
+            channel,
+            limits,
+            closed: closed.clone(),
+            shutdown: shutdown.clone(),
+            queued_bytes: queued_bytes.clone(),
+            next_transfer: Arc::new(AtomicU64::new(1)),
+        };
+        thread::Builder::new()
+            .name("octarium-daemon-writer".to_owned())
+            .spawn(move || {
+                writer_loop(
+                    writer_lane,
+                    receiver,
+                    closed,
+                    shutdown,
+                    queued_bytes,
+                    priority,
+                );
+            })
+            .map_err(|error| {
+                writer.close(CloseReason::WriteTransport);
+                anyhow::Error::new(error).context("spawning the connection writer")
+            })?;
+        Ok(writer)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(sender: FrameSender, limits: Limits) -> Self {
+        Self::for_test_with_queued_bytes(sender, limits, 0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_with_queued_bytes(
+        sender: FrameSender,
+        limits: Limits,
+        queued_bytes: usize,
+    ) -> Self {
+        Self {
+            sender,
+            priority: Arc::new(PriorityFrames::default()),
+            channel: ChannelId::CONTROL,
+            limits,
+            closed: Arc::new(AtomicBool::new(false)),
+            shutdown: Arc::new(Mutex::new(None)),
+            queued_bytes: Arc::new(AtomicUsize::new(queued_bytes)),
+            next_transfer: Arc::new(AtomicU64::new(1)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn spawn_test_lane(
+        lane: Box<dyn Transport>,
+        limits: Limits,
+        on_exit: mpsc::Sender<()>,
+    ) -> (Self, thread::JoinHandle<()>) {
+        let (sender, receiver) = mpsc::sync_channel(WRITER_QUEUE);
+        let writer = Self::for_test(sender, limits);
+        let join = writer.spawn_test_loop(lane, receiver, on_exit);
+        (writer, join)
+    }
+
+    #[cfg(test)]
+    pub(super) fn spawn_test_loop(
+        &self,
+        lane: Box<dyn Transport>,
+        receiver: mpsc::Receiver<Vec<u8>>,
+        on_exit: mpsc::Sender<()>,
+    ) -> thread::JoinHandle<()> {
+        let closed = self.closed.clone();
+        let shutdown = self.shutdown.clone();
+        let bytes = self.queued_bytes.clone();
+        let priority = self.priority.clone();
+        thread::spawn(move || {
+            writer_loop(lane, receiver, closed, shutdown, bytes, priority);
+            let _ = on_exit.send(());
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn channel(&self) -> ChannelId {
+        self.channel
+    }
+
+    #[cfg(test)]
+    pub(super) fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    #[cfg(test)]
+    pub(super) fn next_transfer(&self) -> u64 {
+        self.next_transfer.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(super) fn try_send_raw(&self, frame: Vec<u8>) -> Result<(), mpsc::TrySendError<Vec<u8>>> {
+        self.sender.try_send(frame)
+    }
+
+    #[cfg(test)]
+    pub(super) fn wake_test_sender(&self) {
+        let _ = self.sender.try_send(Vec::new());
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_test_loop_with_pong(
+        lane: Box<dyn Transport>,
+        receiver: mpsc::Receiver<Vec<u8>>,
+        queued_bytes: Arc<AtomicUsize>,
+        pong: Vec<u8>,
+    ) -> bool {
+        let priority = Arc::new(PriorityFrames::default());
+        assert!(priority.pongs.push(pong).is_ok());
+        let closed = Arc::new(AtomicBool::new(false));
+        writer_loop(
+            lane,
+            receiver,
+            closed.clone(),
+            Arc::new(Mutex::new(None)),
+            queued_bytes,
+            priority,
+        );
+        closed.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(super) fn queued_bytes(&self) -> usize {
+        self.queued_bytes.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(super) fn queued_bytes_handle(&self) -> Arc<AtomicUsize> {
+        self.queued_bytes.clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn force_close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn send_result(&self, result: OperationResult) {
         self.deliver_result(result);
     }
 
     /// Whether the original result was queued, rather than an Oversized
     /// replacement. Subscription ownership is committed only after this succeeds.
-    pub(super) fn deliver_result(&self, result: OperationResult) -> bool {
+    pub(crate) fn deliver_result(&self, result: OperationResult) -> bool {
         let id = result.id.clone();
         self.deliver_prepared_result(id, self.prepare_payload(FrameKind::Result, result))
     }
@@ -214,7 +373,7 @@ impl Writer {
 
     /// Encode a bounded completion before entering authority locks. Guarded
     /// metadata replies must never queue a partial result or wait under a lock.
-    pub(super) fn prepare_metadata_result(
+    pub(crate) fn prepare_metadata_result(
         &self,
         id: RequestId,
         body: bool,
@@ -234,7 +393,7 @@ impl Writer {
         }
     }
 
-    pub(super) fn deliver_completed<T: serde::Serialize>(&self, id: RequestId, body: T) -> bool {
+    pub(crate) fn deliver_completed<T: serde::Serialize>(&self, id: RequestId, body: T) -> bool {
         let result = CompletedResult {
             id: id.clone(),
             outcome: CompletedOutcome::Completed { body },
@@ -305,7 +464,7 @@ impl Writer {
 
     /// Serialize once and release the owned wire snapshot before allocating a
     /// complete frame or waiting for any chunk to enter the writer queue.
-    pub(super) fn prepare_payload<T: serde::Serialize>(
+    pub(crate) fn prepare_payload<T: serde::Serialize>(
         &self,
         kind: FrameKind,
         payload: T,
@@ -347,21 +506,38 @@ impl Writer {
 
     /// A single nonblocking enqueue under source guards. The caller handles
     /// delivery failure after dropping those guards; no transport teardown here.
-    pub(super) fn try_enqueue_guarded(&self, frame: Vec<u8>) -> bool {
+    pub(crate) fn try_enqueue_guarded(&self, frame: Vec<u8>) -> bool {
+        self.try_enqueue_guarded_or_return(frame).is_ok()
+    }
+
+    /// Return an unsent frame so callers can retry off-lock and recheck custody.
+    pub(crate) fn try_enqueue_guarded_or_return(&self, frame: Vec<u8>) -> Result<(), Vec<u8>> {
         if self.is_closed() {
-            return false;
+            return Err(frame);
         }
         let length = frame.len();
         let reserved = self.queued_bytes.fetch_add(length, Ordering::AcqRel) + length;
-        if reserved <= WRITER_QUEUE_BYTES && self.sender.try_send(frame).is_ok() {
-            return true;
+        let result = if reserved <= WRITER_QUEUE_BYTES {
+            self.sender.try_send(frame).map_err(|error| match error {
+                std::sync::mpsc::TrySendError::Full(frame)
+                | std::sync::mpsc::TrySendError::Disconnected(frame) => frame,
+            })
+        } else {
+            Err(frame)
+        };
+        if result.is_err() {
+            self.queued_bytes.fetch_sub(length, Ordering::AcqRel);
         }
-        self.queued_bytes.fetch_sub(length, Ordering::AcqRel);
-        false
+        result
     }
 
     /// Encode and queue one frame, waiting for a bounded writer-queue slot.
-    pub(super) fn enqueue(&self, frame: Vec<u8>, timeout: Duration) -> bool {
+    #[cfg(test)]
+    pub(super) fn enqueue_for_test(&self, frame: Vec<u8>, timeout: Duration) -> bool {
+        self.enqueue(frame, timeout)
+    }
+
+    fn enqueue(&self, frame: Vec<u8>, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         let mut pending = frame;
         loop {
@@ -433,15 +609,15 @@ impl Writer {
         Ok(())
     }
 
-    pub(super) fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
 
-    pub(super) fn send_failed(&self, id: octarium_protocol::RequestId, error: WireBackendError) {
-        self.send_result(OperationResult::new(id, dispatch::failed(error)));
+    pub(crate) fn send_failed(&self, id: octarium_protocol::RequestId, error: WireBackendError) {
+        self.send_result(OperationResult::new(id, outcome::failed(error)));
     }
 
-    pub(super) fn try_frame<T: serde::Serialize>(&self, kind: FrameKind, payload: &T) -> bool {
+    pub(crate) fn try_frame<T: serde::Serialize>(&self, kind: FrameKind, payload: &T) -> bool {
         if self.closed.load(Ordering::Acquire) {
             return false;
         }
@@ -457,7 +633,7 @@ impl Writer {
     /// Send one incremental event, fragmenting it when it exceeds the frame
     /// limit. A false result means the event was not queued and the caller must
     /// publish a resync barrier instead of silently losing it.
-    pub(super) fn send_event(&self, event: WireSubscriptionEvent) -> bool {
+    pub(crate) fn send_event(&self, event: WireSubscriptionEvent) -> bool {
         if self.closed.load(Ordering::Acquire) {
             return false;
         }
@@ -476,7 +652,7 @@ impl Writer {
 
     /// Serialize off-lock, then let the observer fence each nonblocking enqueue.
     /// On failure it sends a stream-local barrier to discard any partial transfer.
-    pub(super) fn send_guarded_event(
+    pub(crate) fn send_guarded_event(
         &self,
         event: WireSubscriptionEvent,
         mut enqueue: impl FnMut(Vec<u8>) -> Result<(), WireBackendError>,
@@ -485,7 +661,7 @@ impl Writer {
         let oversized = || {
             WireBackendError::new(
                 WireErrorCode::Oversized,
-                "detail event exceeds negotiated limits",
+                "subscription event exceeds negotiated limits",
             )
         };
         match self
@@ -512,13 +688,13 @@ impl Writer {
     /// Close both directions. A result that could not be delivered leaves the
     /// operation's outcome unknown to the peer; the client discovers that from
     /// the closed lane and must reconcile instead of receiving a made-up result.
-    pub(super) fn close(&self, reason: CloseReason) {
+    pub(crate) fn close(&self, reason: CloseReason) {
         self.close_with(reason, None);
     }
 
     /// Close on behalf of a caller that holds the transport error which caused
     /// the transition, so the durable log keeps the original cause.
-    pub(super) fn close_with(&self, reason: CloseReason, error: Option<&TransportError>) -> bool {
+    pub(crate) fn close_with(&self, reason: CloseReason, error: Option<&TransportError>) -> bool {
         close_lane(&self.closed, &self.shutdown, reason, error)
     }
 }
@@ -542,23 +718,38 @@ struct QueuedFrames {
 }
 
 #[derive(Default)]
-pub(super) struct FrameReserve<const SLOTS: usize, const BYTES: usize, const MAX_FRAME: usize>(
+struct FrameReserve<const SLOTS: usize, const BYTES: usize, const MAX_FRAME: usize>(
     Mutex<QueuedFrames>,
 );
 
-pub(super) type PongQueue = FrameReserve<PONG_SLOTS, PONG_BYTES, PONG_BYTES>;
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct TestPongQueue(PongQueue);
+
+#[cfg(test)]
+impl TestPongQueue {
+    pub(super) fn push(&self, frame: Vec<u8>) -> std::result::Result<(), Vec<u8>> {
+        self.0.push(frame)
+    }
+
+    pub(super) fn pop(&self) -> Option<Vec<u8>> {
+        self.0.pop()
+    }
+}
+
+type PongQueue = FrameReserve<PONG_SLOTS, PONG_BYTES, PONG_BYTES>;
 type ReceiptQueue = FrameReserve<RECEIPT_SLOTS, RECEIPT_BYTES, RECEIPT_FRAME_BYTES>;
 
 #[derive(Default)]
-pub(super) struct PriorityFrames {
-    pub(super) pongs: PongQueue,
+struct PriorityFrames {
+    pongs: PongQueue,
     receipts: ReceiptQueue,
 }
 
 impl<const SLOTS: usize, const BYTES: usize, const MAX_FRAME: usize>
     FrameReserve<SLOTS, BYTES, MAX_FRAME>
 {
-    pub(super) fn push(&self, frame: Vec<u8>) -> std::result::Result<(), Vec<u8>> {
+    fn push(&self, frame: Vec<u8>) -> std::result::Result<(), Vec<u8>> {
         if frame.len() > MAX_FRAME {
             return Err(frame);
         }
@@ -571,7 +762,7 @@ impl<const SLOTS: usize, const BYTES: usize, const MAX_FRAME: usize>
         Ok(())
     }
 
-    pub(super) fn pop(&self) -> Option<Vec<u8>> {
+    fn pop(&self) -> Option<Vec<u8>> {
         let mut queue = self.0.lock_or_recover();
         let frame = queue.frames.pop_front()?;
         queue.bytes -= frame.len();
@@ -579,7 +770,7 @@ impl<const SLOTS: usize, const BYTES: usize, const MAX_FRAME: usize>
     }
 }
 
-pub(super) fn writer_loop(
+fn writer_loop(
     mut lane: Box<dyn Transport>,
     receiver: mpsc::Receiver<Vec<u8>>,
     closed: Arc<AtomicBool>,
@@ -653,7 +844,7 @@ pub(super) fn writer_loop(
     }
 }
 
-pub(super) fn close_lane(
+fn close_lane(
     closed: &AtomicBool,
     shutdown: &Mutex<Option<Box<dyn Transport>>>,
     reason: CloseReason,
@@ -671,4 +862,14 @@ pub(super) fn close_lane(
         let _ = lane.shutdown();
     }
     true
+}
+
+#[cfg(test)]
+pub(super) fn close_lane_for_test(
+    closed: &AtomicBool,
+    shutdown: &Mutex<Option<Box<dyn Transport>>>,
+    reason: CloseReason,
+    error: Option<&TransportError>,
+) -> bool {
+    close_lane(closed, shutdown, reason, error)
 }

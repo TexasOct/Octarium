@@ -35,6 +35,36 @@ fn workspace() -> WorkspaceKey {
     }
 }
 
+#[cfg(feature = "nsh")]
+#[test]
+fn files_tree_refuses_missing_capabilities_before_opening_a_stream() {
+    use octarium_wire::files::{FEATURE_FILES_TREE_DELTA, FEATURE_FILES_TREE_STREAM};
+
+    let workspace = workspace();
+    let artifact = WireClientImport {
+        schema: WIRE_SCHEMA_VERSION,
+        backend: octarium_wire::ids::WireBackendId::from_api(&workspace.backend),
+        format: octarium_wire::registry::CLIENT_IMPORT_FORMAT.into(),
+        bytes: vec![],
+    };
+    let peer = ScriptedControl::new(
+        artifact,
+        serde_json::json!({"projects": [], "workspaces": [], "workspace_naming": {}}),
+    );
+    for features in [
+        vec![],
+        vec![FEATURE_FILES_TREE_STREAM],
+        vec![FEATURE_FILES_TREE_DELTA],
+    ] {
+        let mut bootstrap = peer.control.bootstrap().clone();
+        bootstrap.capabilities.features = features.into_iter().map(str::to_owned).collect();
+        let files = RemoteFiles::new(peer.control.client().clone(), workspace.clone(), &bootstrap);
+        assert!(
+            matches!(files.directory_replica(), Err(detail) if detail.contains("does not support Files directory patches"))
+        );
+    }
+}
+
 #[test]
 fn persisted_file_identity_decodes_relative_and_absolute_paths() {
     let directory = tempfile::tempdir().unwrap();

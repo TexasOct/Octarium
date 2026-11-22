@@ -39,7 +39,7 @@ fn snapshot_reply() -> WireSubscribeReply {
 
 fn roundtrip<T: Serialize>(body: T, chunked: bool) {
     let id = RequestId::new("test", Epoch(u128::MAX), 1);
-    let expected = OperationResult::new(id.clone(), dispatch::completed(&body));
+    let expected = OperationResult::new(id.clone(), outcome::completed(&body));
     let (writer, receiver) = writer(Limits::default());
     let reader = receive_payload(
         &writer,
@@ -52,7 +52,7 @@ fn roundtrip<T: Serialize>(body: T, chunked: bool) {
     let received: OperationResult = deserialize(&bytes).expect("the public result envelope");
     assert_eq!(received, expected, "object-key order is not wire meaning");
     assert_eq!(was_chunked, chunked);
-    assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
+    assert_eq!(writer.queued_bytes(), 0);
     assert!(!writer.is_closed());
 }
 
@@ -97,10 +97,7 @@ impl Drop for QueuePayload {
 fn typed_replies_serialize_once_and_drop_the_dto_before_a_queue_wait() {
     for length in [16, MAX_CONTROL_FRAME as usize + 1] {
         let (writer, receiver) = writer(Limits::default());
-        writer
-            .sender
-            .try_send(Vec::new())
-            .expect("fill the only slot");
+        writer.try_send_raw(Vec::new()).expect("fill the only slot");
         let dropped = Arc::new(AtomicBool::new(false));
         let calls = Arc::new(AtomicUsize::new(0));
         let reader_dropped = dropped.clone();
@@ -133,7 +130,7 @@ fn typed_replies_serialize_once_and_drop_the_dto_before_a_queue_wait() {
         assert_eq!(was_chunked, length > MAX_CONTROL_FRAME as usize);
         assert!(dropped.load(Ordering::Acquire));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
-        assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
+        assert_eq!(writer.queued_bytes(), 0);
     }
 }
 
@@ -157,7 +154,7 @@ fn a_typed_serialization_failure_reports_encode_failed_without_committing() {
     let frame = receiver
         .try_recv()
         .expect("an explicit serialization failure");
-    let (_, result): (_, OperationResult) = decode(&frame, &writer.limits).expect("failure");
+    let (_, result): (_, OperationResult) = decode(&frame, &writer.limits()).expect("failure");
     assert_eq!(result.id, id);
     let Outcome::Failed { error } = result.outcome else {
         panic!("a serialization failure must not report completion")
@@ -169,7 +166,7 @@ fn a_typed_serialization_failure_reports_encode_failed_without_committing() {
     );
     assert!(receiver.try_recv().is_err(), "no partial result");
     assert!(!writer.is_closed());
-    assert_eq!(writer.next_transfer.load(Ordering::Relaxed), 1);
+    assert_eq!(writer.next_transfer(), 1);
 }
 
 #[test]
@@ -190,7 +187,7 @@ fn an_oversized_typed_reply_keeps_the_original_uncommitted() {
     assert_eq!(error.code, "oversized");
     assert!(receiver.try_recv().is_err(), "no partial chunks");
     assert!(!writer.is_closed());
-    assert_eq!(writer.next_transfer.load(Ordering::Relaxed), 1);
+    assert_eq!(writer.next_transfer(), 1);
 }
 
 #[test]
@@ -210,6 +207,6 @@ fn disconnected_writers_reject_typed_replies_and_release_the_dto() {
     ));
     assert!(dropped.get());
     assert_eq!(calls.get(), 1);
-    assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
+    assert_eq!(writer.queued_bytes(), 0);
     assert!(writer.is_closed());
 }

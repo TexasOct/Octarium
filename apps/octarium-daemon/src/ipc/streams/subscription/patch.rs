@@ -8,7 +8,7 @@ use octarium_api::{
 };
 use octarium_wire::{error::WireBackendError, lifecycle::WireSubscriptionEventBody};
 
-use super::subscription::wire_event;
+use super::codec::wire_event;
 
 #[derive(Default)]
 pub(super) struct SubscriptionPatchState {

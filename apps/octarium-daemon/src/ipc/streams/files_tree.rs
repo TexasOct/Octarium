@@ -1,5 +1,5 @@
 //! The daemon owns both enumeration and the native change feed. This worker
-//! sends directory replacements, never a hint requiring a second client read.
+//! sends directory baselines and patches, never a hint requiring a second client read.
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use octarium_api::WorkspaceKey;
@@ -26,20 +26,50 @@ use octarium_wire::{
     lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
 };
 
-use super::{
-    subscription::{MAX_SUBSCRIPTIONS, SubscriptionHandle, Subscriptions},
-    writer::{CloseReason, Writer},
+use super::StreamRegistry;
+use crate::{
+    backend::state::DaemonState,
+    ipc::control::writer::{CloseReason, PreparedPayload, Writer},
 };
-use crate::backend::state::DaemonState;
 
 type Interest = BTreeMap<PathBuf, WireDirectoryInterest>;
+const QUEUE_WAIT: Duration = Duration::from_millis(20);
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct InterestMailbox {
+    scope: Arc<Scope>,
     pending: Arc<Mutex<Option<Interest>>>,
     worker: Arc<Mutex<Option<thread::Thread>>>,
 }
+
+struct Scope {
+    origin: u64,
+    workspace: WorkspaceKey,
+    generation: u64,
+}
+
+impl Scope {
+    fn with_current<T>(
+        &self,
+        state: &DaemonState,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, WireBackendError> {
+        state
+            .files
+            .with_current_scope(self.origin, &self.workspace, self.generation, action)
+            .ok_or_else(|| WireBackendError::new(WireErrorCode::NotOpen, "Files scope has ended"))
+    }
+}
+
 impl InterestMailbox {
+    fn new(scope: Scope) -> Self {
+        Self {
+            scope: Arc::new(scope),
+            pending: Arc::default(),
+            worker: Arc::default(),
+        }
+    }
+
     pub(super) fn wake(&self) {
         if let Some(worker) = self.worker.lock_or_recover().as_ref() {
             worker.unpark();
@@ -56,7 +86,7 @@ pub(super) fn route(
     origin: u64,
     request: OperationRequest,
     writer: &Writer,
-    subscriptions: &Subscriptions,
+    streams: &StreamRegistry,
 ) {
     let id = request.id;
     if id.backend != state.info().backend_id || id.epoch != state.info().epoch {
@@ -87,15 +117,15 @@ pub(super) fn route(
     match payload.action {
         WireFilesTreeAction::SetInterest { directories } => {
             let result = parse_interest(directories).and_then(|interest| {
-                let subscriptions = subscriptions.lock_or_recover();
-                let mailbox = subscriptions
-                    .get(&subscription)
-                    .and_then(|handle| handle.files.as_ref())
+                streams
+                    .with_files_mailbox(subscription, |mailbox| {
+                        mailbox
+                            .scope
+                            .with_current(state, || mailbox.replace(interest))
+                    })
                     .ok_or_else(|| {
                         WireBackendError::new(WireErrorCode::NotOpen, "Files stream is closed")
-                    })?;
-                mailbox.replace(interest);
-                Ok(())
+                    })?
             });
             match result {
                 Ok(()) => {
@@ -122,54 +152,41 @@ pub(super) fn route(
                     WireBackendError::new(WireErrorCode::NotOpen, "Files scope has ended"),
                 );
             };
-            let mailbox = InterestMailbox::default();
+            let mailbox = InterestMailbox::new(Scope {
+                origin,
+                workspace,
+                generation,
+            });
             let stop = Arc::new(AtomicBool::new(false));
+            if streams
+                .reserve_files(subscription, stop.clone(), mailbox.clone())
+                .is_err()
             {
-                let mut streams = subscriptions.lock_or_recover();
-                if streams.contains_key(&subscription) || streams.len() >= MAX_SUBSCRIPTIONS {
-                    return writer.send_failed(
-                        id,
-                        WireBackendError::new(
-                            WireErrorCode::Backpressure,
-                            "Files subscription slot unavailable",
-                        ),
-                    );
-                }
-                streams.insert(
-                    subscription,
-                    SubscriptionHandle {
-                        stop: stop.clone(),
-                        files: Some(mailbox.clone()),
-                        members: false,
-                    },
+                return writer.send_failed(
+                    id,
+                    WireBackendError::new(
+                        WireErrorCode::Backpressure,
+                        "Files subscription slot unavailable",
+                    ),
                 );
             }
             let worker = Producer {
                 state: state.clone(),
-                origin,
-                workspace,
-                generation,
                 subscription,
                 entry_deltas,
                 mailbox,
                 writer: writer.clone(),
                 stop: stop.clone(),
             };
-            let streams = subscriptions.clone();
+            let slots = streams.clone();
             if let Err(error) = thread::Builder::new()
                 .name("daemon-files-replica".into())
                 .spawn(move || {
-                    worker.run();
-                    let mut streams = streams.lock_or_recover();
-                    if streams
-                        .get(&subscription)
-                        .is_some_and(|handle| Arc::ptr_eq(&handle.stop, &stop))
-                    {
-                        streams.remove(&subscription);
-                    }
+                    worker.run(&slots);
+                    slots.remove_if_same(subscription, &stop);
                 })
             {
-                subscriptions.lock_or_recover().remove(&subscription);
+                streams.remove(subscription);
                 return writer.send_failed(
                     id,
                     WireBackendError::new(WireErrorCode::WorkerFailed, error.to_string()),
@@ -211,9 +228,6 @@ fn parse_interest(directories: Vec<WireDirectoryInterest>) -> Result<Interest, W
 
 struct Producer {
     state: Arc<DaemonState>,
-    origin: u64,
-    workspace: WorkspaceKey,
-    generation: u64,
     subscription: u64,
     entry_deltas: bool,
     mailbox: InterestMailbox,
@@ -224,38 +238,87 @@ impl Producer {
     fn current(&self) -> bool {
         !self.stop.load(Ordering::Acquire)
             && !self.writer.is_closed()
-            && self
-                .state
-                .files
-                .scope_generation(self.origin, &self.workspace)
-                == Some(self.generation)
+            && self.mailbox.scope.with_current(&self.state, || ()).is_ok()
     }
 
-    fn run(self) {
+    fn with_subscription<T>(
+        &self,
+        streams: &StreamRegistry,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, WireBackendError> {
+        streams
+            .with_matching(self.subscription, &self.stop, action)
+            .ok_or_else(|| WireBackendError::new(WireErrorCode::NotOpen, "Files stream is closed"))
+    }
+
+    fn enqueue(
+        &self,
+        streams: &StreamRegistry,
+        mut frame: Vec<u8>,
+        terminal: bool,
+    ) -> Result<(), WireBackendError> {
+        let deadline = Instant::now() + QUEUE_WAIT;
+        loop {
+            // Keep the subscription slot current even for a terminal barrier.
+            // Event fragments additionally require the original workspace scope.
+            frame = match self.with_subscription(streams, || {
+                let queue = || self.writer.try_enqueue_guarded_or_return(frame);
+                if terminal {
+                    Ok(queue())
+                } else {
+                    self.mailbox.scope.with_current(&self.state, queue)
+                }
+            })?? {
+                Ok(()) => return Ok(()),
+                Err(unsent) => unsent,
+            };
+            if self.writer.is_closed() || Instant::now() >= deadline {
+                return Err(WireBackendError::new(
+                    WireErrorCode::Backpressure,
+                    "Files frame could not be queued",
+                ));
+            }
+            // Wait off-lock; recheck both guards before retrying this fragment.
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn run(self, streams: &StreamRegistry) {
         let mut revision = 0;
-        if let Err(reason) = self.produce(&mut revision)
-            && !self.stop.load(Ordering::Acquire)
-            && !self.writer.is_closed()
-            && !self.writer.try_frame(
+        if let Err(reason) = self.produce(streams, &mut revision) {
+            // Discard any partial transfer without requiring a live workspace
+            // scope or targeting a replacement subscription's ID.
+            let prepared = self.writer.prepare_payload(
                 FrameKind::Resync,
-                &WireResync {
+                WireResync {
                     subscription: self.subscription,
                     revision,
                     reason,
                 },
-            )
-        {
-            self.writer.close(CloseReason::SubscriptionLoss);
+            );
+            let lost = match prepared {
+                Ok(PreparedPayload::Frame(frame)) => self
+                    .enqueue(streams, frame, true)
+                    .is_err_and(|error| error.code == WireErrorCode::Backpressure),
+                _ => self.with_subscription(streams, || ()).is_ok(),
+            };
+            if lost {
+                self.writer.close(CloseReason::SubscriptionLoss);
+            }
         }
     }
 
-    fn produce(&self, revision: &mut u64) -> Result<(), String> {
+    fn produce(&self, streams: &StreamRegistry, revision: &mut u64) -> Result<(), String> {
         *self.mailbox.worker.lock_or_recover() = Some(thread::current());
+        let workspace = &self.mailbox.scope.workspace;
+        if !self.current() {
+            return Err("Files workspace subscription ended".into());
+        }
         let root = self
             .state
-            .file_workspace_root(&self.workspace)
+            .file_workspace_root(workspace)
             .map_err(|e| e.detail)?;
-        let service = WorkspaceService::for_workspace(root, self.workspace.workspace.clone())
+        let service = WorkspaceService::for_workspace(root, workspace.workspace.clone())
             .map_err(|e| e.to_string())?;
         let mut watch = self
             .state
@@ -268,7 +331,8 @@ impl Producer {
         let mut sent = BTreeMap::<PathBuf, SentDirectory>::new();
         let mut dirty = BTreeSet::new();
         while self.current() {
-            if let Some(next) = self.mailbox.pending.lock_or_recover().take() {
+            let next = self.mailbox.pending.lock_or_recover().take();
+            if let Some(next) = next {
                 dirty.retain(|path| next.contains_key(path));
                 sent.retain(|path, _| next.get(path) == interest.get(path));
                 dirty.extend(
@@ -359,14 +423,18 @@ impl Producer {
                         update: WireFileDirectoryUpdate { directory, entries },
                     }
                 };
-                *revision += 1;
-                if !self.writer.send_event(WireSubscriptionEvent {
-                    subscription: self.subscription,
-                    revision: *revision,
-                    event,
-                }) {
-                    return Err("Files stream could not deliver a directory update".into());
-                }
+                let next_revision = revision.checked_add(1).ok_or("Files revision exhausted")?;
+                self.writer
+                    .send_guarded_event(
+                        WireSubscriptionEvent {
+                            subscription: self.subscription,
+                            revision: next_revision,
+                            event,
+                        },
+                        |frame| self.enqueue(streams, frame, false),
+                    )
+                    .map_err(|error| error.detail)?;
+                *revision = next_revision;
                 sent.insert(
                     path,
                     SentDirectory {

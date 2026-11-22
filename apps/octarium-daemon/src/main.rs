@@ -28,7 +28,7 @@ use backend::{
     host::{Host, lock::StoreLock},
     state::DaemonState,
 };
-use ipc::{connection, security};
+use ipc::{auth, control};
 use octarium_bootstrap::LocalPaths;
 use octarium_host::{RuntimeDependencies, StartupConfig};
 use octarium_logging::LoggingGuard;
@@ -96,7 +96,7 @@ fn serve(path: PathBuf) -> Result<()> {
     if let Some(parent) = path.parent() {
         ensure_private_dir(parent).inspect_err(|_| logging::start_failed("socket_directory"))?;
     }
-    let expected_token = security::load_or_create(&path)
+    let expected_token = auth::load_or_create(&path)
         .with_context(|| format!("publishing the user token beside {}", path.display()))
         .inspect_err(|_| logging::start_failed("token"))?;
     let acceptor = UnixAcceptor::bind(&path)
@@ -164,17 +164,7 @@ fn serve(path: PathBuf) -> Result<()> {
             if octarium_protocol::FrameHeader::decode(&first)
                 .is_ok_and(|header| header.kind == octarium_protocol::FrameKind::OutputBind)
             {
-                let result = match ipc::output_admission::accept(
-                    &mut lane,
-                    &first,
-                    &expected_token,
-                    &state.outputs,
-                ) {
-                    Ok(Some(lease)) => ipc::pty_output::serve(lane, lease, state),
-                    Ok(None) => return,
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = result {
+                if let Err(error) = ipc::pty_lane::serve(lane, &first, &expected_token, state) {
                     logging::connection_failed(
                         logging::Lane::PtyOutput,
                         "output",
@@ -195,7 +185,7 @@ fn serve(path: PathBuf) -> Result<()> {
                 ),
                 |hello| {
                     hello.check().and_then(|()| {
-                        security::authorize(&expected_token, hello.credential.as_deref())
+                        auth::authorize(&expected_token, hello.credential.as_deref())
                     })
                 },
             ) {
@@ -208,7 +198,7 @@ fn serve(path: PathBuf) -> Result<()> {
                 }
             };
             logging::client_connected(logging::Lane::Business);
-            if let Err(error) = connection::serve(lane, session, state) {
+            if let Err(error) = control::serve(lane, session, state) {
                 // The connection owner records its first typed terminal reason.
                 eprintln!("connection ended: {error:#}");
             }

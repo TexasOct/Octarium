@@ -16,7 +16,7 @@ use std::{
 use octarium_protocol::{Refusal, RefusalReason};
 
 /// Read the token the daemon published, creating it on first start.
-pub fn load_or_create(socket: &Path) -> std::io::Result<String> {
+pub(crate) fn load_or_create(socket: &Path) -> std::io::Result<String> {
     match octarium_bootstrap::read_token(socket) {
         Ok(token) => Ok(token),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => create(socket),
@@ -67,7 +67,7 @@ fn create(socket: &Path) -> std::io::Result<String> {
 
 /// Accept exactly the token this daemon published. The refusal text is
 /// actionable but never echoes either secret.
-pub fn authorize(expected: &str, presented: Option<&str>) -> Result<(), Refusal> {
+pub(crate) fn authorize(expected: &str, presented: Option<&str>) -> Result<(), Refusal> {
     let Some(presented) = presented else {
         return Err(Refusal {
             reason: RefusalReason::Unauthorized,

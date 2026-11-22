@@ -133,6 +133,19 @@ impl FileService {
             .copied()
     }
 
+    /// Admit a short, non-I/O action against an existing Files scope only.
+    pub(crate) fn with_current_scope<T>(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+        generation: u64,
+        action: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let state = self.state.lock_or_recover();
+        let current = state.origins.get(&origin)?.scopes.get(workspace)?;
+        (*current == generation).then(action)
+    }
+
     pub fn release_origin(&self, origin: u64) {
         self.state.lock_or_recover().origins.remove(&origin);
     }
@@ -576,7 +589,7 @@ pub fn answer(
     origin: u64,
     request: &octarium_protocol::OperationRequest,
 ) -> octarium_protocol::Outcome {
-    use crate::ipc::dispatch::{completed, failed};
+    use crate::ipc::outcome::{completed, failed};
     let payload: WireFileAccess = match serde_json::from_value(request.arguments.clone()) {
         Ok(p) => p,
         Err(e) => return failed(WireBackendError::invalid(format!("file request: {e}"))),

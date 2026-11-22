@@ -13,7 +13,7 @@ mod tests;
 
 /// Authenticate before redeeming the one-shot grant. A refusal is written and
 /// the lane cancelled here, including when writing the refusal itself fails.
-pub(crate) fn accept(
+pub(super) fn accept(
     lane: &mut FrameLane,
     first: &[u8],
     expected: &str,
@@ -43,7 +43,7 @@ fn authorize(
         return Err(OutputErrorCode::InvalidMessage);
     };
     let credential = std::str::from_utf8(&credential).map_err(|_| OutputErrorCode::Unauthorized)?;
-    super::security::authorize(expected, Some(credential))
+    crate::ipc::auth::authorize(expected, Some(credential))
         .map_err(|_| OutputErrorCode::Unauthorized)?;
     outputs.redeem(&grant)
 }

@@ -9,7 +9,7 @@ use octarium_wire::{
 
 use crate::{
     backend::state::DaemonState,
-    ipc::dispatch::{completed, failed},
+    ipc::outcome::{completed, failed},
 };
 
 pub(crate) fn answer_execution(state: &DaemonState, request: &OperationRequest) -> Outcome {

@@ -4,8 +4,8 @@ use std::{
     num::NonZeroUsize,
     path::Path,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread,
@@ -21,8 +21,7 @@ use octarium_api::{
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_logging::{LoggingGuard, LoggingOptions};
 use octarium_protocol::{
-    ChannelId, Epoch, FrameHeader, FrameKind, HEADER_BYTES, Limits, OperationResult, Outcome,
-    RequestId,
+    Epoch, FrameHeader, FrameKind, HEADER_BYTES, Limits, OperationResult, Outcome, RequestId,
 };
 use octarium_wire::{
     ids::{WireSessionKey, WireWorkspaceKey},
@@ -35,13 +34,13 @@ use octarium_wire::{
 use serde_json::Value;
 
 use super::{
-    super::{
-        subscription_patch::SubscriptionPatchState,
-        writer::{CloseReason, PriorityFrames, Writer},
-    },
-    Subscriptions, poll_subscription_updates, resync_or_close, start_subscription,
+    super::StreamRegistry, patch::SubscriptionPatchState, poll_subscription_updates,
+    resync::resync_or_close, start_subscription,
 };
-use crate::logging::subscription::{ResyncReason, SubscriptionLog};
+use crate::{
+    ipc::control::writer::{CloseReason, Writer},
+    logging::subscription::{ResyncReason, SubscriptionLog},
+};
 
 fn start(directory: &Path) -> LoggingGuard {
     octarium_logging::start(
@@ -92,16 +91,7 @@ fn workspace() -> WorkspaceKey {
 }
 
 fn writer(sender: mpsc::SyncSender<Vec<u8>>) -> Writer {
-    Writer {
-        sender,
-        priority: Arc::new(PriorityFrames::default()),
-        channel: ChannelId::CONTROL,
-        limits: Limits::default(),
-        closed: Arc::new(AtomicBool::new(false)),
-        shutdown: Arc::new(Mutex::new(None)),
-        queued_bytes: Arc::new(AtomicUsize::new(0)),
-        next_transfer: Arc::new(AtomicU64::new(1)),
-    }
+    Writer::for_test(sender, Limits::default())
 }
 
 fn decoded(bytes: &[u8]) -> (FrameKind, Vec<u8>) {
@@ -211,7 +201,7 @@ fn control_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_r
         vec![Arc::new(target.clone()), Arc::new(session("unrelated"))],
         retained_wake.clone(),
     );
-    let subscriptions = Subscriptions::default();
+    let subscriptions = StreamRegistry::new();
     let (sender, receiver) = mpsc::sync_channel(16);
     let writer = writer(sender);
     start_subscription(
@@ -273,13 +263,7 @@ fn control_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_r
             .try_into()
             .unwrap();
     assert_eq!(update.apply(&baseline).unwrap(), expected);
-    subscriptions
-        .lock()
-        .unwrap()
-        .remove(&9)
-        .unwrap()
-        .stop
-        .store(true, Ordering::Release);
+    subscriptions.shutdown();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while Arc::strong_count(&retained_wake) != 1 {
         assert!(
@@ -300,7 +284,7 @@ fn failed_control_bootstrap_registers_no_poller_and_releases_the_listener() {
     let retained_wake = Arc::new(());
     let (hub, subscribed) = bootstrap(vec![Arc::new(target.clone())], retained_wake.clone());
     assert_eq!(Arc::strong_count(&retained_wake), 2);
-    let subscriptions = Subscriptions::default();
+    let subscriptions = StreamRegistry::new();
     let (sender, receiver) = mpsc::sync_channel(1);
     let writer = writer(sender);
     drop(receiver);
@@ -313,7 +297,7 @@ fn failed_control_bootstrap_registers_no_poller_and_releases_the_listener() {
         &Limits::default(),
         &subscriptions,
     );
-    assert!(subscriptions.lock().unwrap().is_empty());
+    assert!(subscriptions.is_empty());
     assert_eq!(
         Arc::strong_count(&retained_wake),
         1,

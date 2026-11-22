@@ -37,7 +37,7 @@ use super::{
     git::GitService,
     pty::{AgentLaunch, PtyService},
 };
-use crate::ipc::ledger::Ledger;
+use crate::ipc::control::ledger::Ledger;
 
 mod archive;
 mod provisioning;

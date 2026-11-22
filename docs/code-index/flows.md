@@ -115,7 +115,7 @@ Markdown/Mermaid preview 由 Files 请求并交给 [Text renderer](../../ui/ui-t
 ## 终端输出：Unix当前链与跨平台计划
 
 当前Unix：daemon [PTY owner](../../apps/octarium-daemon/src/backend/pty.rs) →
-[独立二进制output lane](../../apps/octarium-daemon/src/ipc/pty_output.rs) →
+[独立二进制output lane](../../apps/octarium-daemon/src/ipc/pty_lane/pump.rs) →
 client [有界inbox／异步credit](../../apps/octarium-client/src/ipc/pty/output.rs) →
 [VT runtime](../../ui/ui-terminal/src/controller/runtime.rs) → retained native terminal host。
 `pty.output.attach` 经控制RPC取得一次性grant；`Consumed`只确认实际VT应用字节。

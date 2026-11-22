@@ -17,7 +17,6 @@ use octarium_api::{
 };
 use octarium_protocol::{FrameKind, OperationRequest};
 use octarium_store::workspaces::WorkspaceRegistryAdapter;
-use octarium_sync::PoisonExt;
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
     lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
@@ -27,11 +26,11 @@ use octarium_wire::{
     session::{WireSessionSnapshot, WireSessionUpdate},
 };
 
-use super::{
-    subscription::{MAX_SUBSCRIPTIONS, SubscriptionHandle, Subscriptions},
-    writer::{CloseReason, Writer},
+use super::StreamRegistry;
+use crate::{
+    backend::state::DaemonState,
+    ipc::control::writer::{CloseReason, Writer},
 };
-use crate::backend::state::DaemonState;
 
 const POLL: Duration = Duration::from_millis(15);
 
@@ -99,7 +98,7 @@ pub(super) fn open(
     origin: u64,
     request: OperationRequest,
     writer: &Writer,
-    subscriptions: &Subscriptions,
+    streams: &StreamRegistry,
 ) {
     let id = request.id;
     if id.backend != state.info().backend_id || id.epoch != state.info().epoch {
@@ -172,28 +171,17 @@ pub(super) fn open(
     };
     let subscription = open.stream.subscription.0.get();
     let stop = Arc::new(AtomicBool::new(false));
-    {
-        let mut slots = subscriptions.lock_or_recover();
-        if slots.len() >= MAX_SUBSCRIPTIONS || slots.contains_key(&subscription) {
-            return writer.send_failed(
-                id,
-                WireBackendError::new(
-                    WireErrorCode::Backpressure,
-                    "session detail slot unavailable",
-                ),
-            );
-        }
-        slots.insert(
-            subscription,
-            SubscriptionHandle {
-                stop: stop.clone(),
-                files: None,
-                members: false,
-            },
+    if streams.reserve(subscription, stop.clone()).is_err() {
+        return writer.send_failed(
+            id,
+            WireBackendError::new(
+                WireErrorCode::Backpressure,
+                "session detail slot unavailable",
+            ),
         );
     }
     let (start, accepted) = mpsc::channel();
-    let slots = Arc::downgrade(subscriptions);
+    let slots = streams.downgrade();
     let worker_writer = writer.clone();
     let state = state.clone();
     let spawned = thread::Builder::new()
@@ -211,17 +199,11 @@ pub(super) fn open(
                 .run(feed);
             }
             if let Some(slots) = slots.upgrade() {
-                let mut slots = slots.lock_or_recover();
-                if slots
-                    .get(&subscription)
-                    .is_some_and(|slot| Arc::ptr_eq(&slot.stop, &stop))
-                {
-                    slots.remove(&subscription);
-                }
+                slots.remove_if_same(subscription, &stop);
             }
         });
     if spawned.is_err() {
-        subscriptions.lock_or_recover().remove(&subscription);
+        streams.remove(subscription);
         return writer.send_failed(
             id,
             WireBackendError::new(

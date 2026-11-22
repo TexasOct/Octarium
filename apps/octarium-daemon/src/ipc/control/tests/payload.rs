@@ -1,8 +1,8 @@
 use std::{
     cell::Cell,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver},
     },
     thread,
@@ -21,8 +21,8 @@ use octarium_wire::{
 use serde::{Serialize, Serializer};
 use serde_json::json;
 
-use super::super::writer::{PreparedPayload, PriorityFrames, Writer};
-use crate::ipc::dispatch;
+use super::super::writer::{PreparedPayload, Writer};
+use crate::ipc::outcome;
 
 mod completed;
 
@@ -30,19 +30,7 @@ const MAX_CONTROL_FRAME: u32 = Limits::CEILING.max_control_frame;
 
 fn writer(limits: Limits) -> (Writer, Receiver<Vec<u8>>) {
     let (sender, receiver) = mpsc::sync_channel(1);
-    (
-        Writer {
-            sender,
-            priority: Arc::new(PriorityFrames::default()),
-            channel: ChannelId::CONTROL,
-            limits,
-            closed: Arc::new(AtomicBool::new(false)),
-            shutdown: Arc::new(Mutex::new(None)),
-            queued_bytes: Arc::new(AtomicUsize::new(0)),
-            next_transfer: Arc::new(AtomicU64::new(1)),
-        },
-        receiver,
-    )
+    (Writer::for_test(sender, limits), receiver)
 }
 
 fn result(length: usize) -> OperationResult {
@@ -134,11 +122,11 @@ fn preparation_releases_owned_payloads_before_delivery_including_on_errors() {
 #[test]
 fn closed_writers_reject_events_without_allocating_a_transfer_or_queuing_frames() {
     let (writer, receiver) = writer(Limits::default());
-    writer.closed.store(true, Ordering::Release);
+    writer.force_close();
     assert!(!writer.send_event(event(MAX_CONTROL_FRAME as usize + 1)));
     assert!(receiver.try_recv().is_err());
-    assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
-    assert_eq!(writer.next_transfer.load(Ordering::Relaxed), 1);
+    assert_eq!(writer.queued_bytes(), 0);
+    assert_eq!(writer.next_transfer(), 1);
 }
 
 impl<T: Serialize> Serialize for Counted<'_, T> {
@@ -171,7 +159,7 @@ fn assert_serialized_once<T: Serialize>(kind: FrameKind, payload: &T, chunked: b
             assert!(!chunked);
             assert_eq!(
                 frame,
-                encode_payload(kind, writer.channel, &expected, &writer.limits)
+                encode_payload(kind, writer.channel(), &expected, &writer.limits())
                     .expect("reference frame")
             );
         }
@@ -204,8 +192,8 @@ fn receive_payload(
     kind: FrameKind,
     target: ChunkTarget,
 ) -> thread::JoinHandle<(Vec<u8>, bool)> {
-    let queued_bytes = writer.queued_bytes.clone();
-    let limits = writer.limits;
+    let queued_bytes = writer.queued_bytes_handle();
+    let limits = writer.limits();
     thread::spawn(move || {
         let mut assembler = ChunkAssembler::new(1, CHUNK_REASSEMBLY_TIMEOUT);
         let mut expected_index = 0;
@@ -257,8 +245,8 @@ fn results_roundtrip_through_a_bounded_writer_queue_including_chunked_results() 
         let (bytes, chunked) = reader.join().expect("reader");
         assert_eq!(bytes, expected);
         assert_eq!(chunked, length > MAX_CONTROL_FRAME as usize);
-        assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
-        assert!(!writer.closed.load(Ordering::Acquire));
+        assert_eq!(writer.queued_bytes(), 0);
+        assert!(!writer.is_closed());
     }
 }
 
@@ -313,7 +301,7 @@ fn history_page_stream_exceeds_the_generic_object_limit() {
     let expected = serde_json::to_vec(&reply).unwrap();
     assert!(expected.len() > limits.max_chunked_bytes as usize);
     let (writer, receiver) = writer(limits);
-    let accounting = writer.queued_bytes.clone();
+    let accounting = writer.queued_bytes_handle();
     let sequence = id.sequence;
     let read = thread::spawn(move || {
         let mut data = Vec::new();
@@ -334,7 +322,7 @@ fn history_page_stream_exceeds_the_generic_object_limit() {
     writer.send_history_page(&id, &reply);
     assert_eq!(read.join().unwrap(), expected);
     assert!(!writer.is_closed());
-    assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
+    assert_eq!(writer.queued_bytes(), 0);
 }
 
 #[test]
@@ -355,8 +343,8 @@ fn workspace_sized_result_above_the_former_64_mib_ceiling_is_delivered() {
     assert_eq!(bytes.len(), REPORTED_BYTES);
     let received: OperationResult = deserialize(&bytes).expect("the original completed result");
     assert!(matches!(received.outcome, Outcome::Completed { .. }));
-    assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
-    assert!(!writer.closed.load(Ordering::Acquire));
+    assert_eq!(writer.queued_bytes(), 0);
+    assert!(!writer.is_closed());
 }
 
 #[test]
@@ -375,8 +363,8 @@ fn events_roundtrip_through_a_bounded_writer_queue_including_chunked_events() {
         let (bytes, chunked) = reader.join().expect("reader");
         assert_eq!(bytes, expected);
         assert_eq!(chunked, length > MAX_CONTROL_FRAME as usize);
-        assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
-        assert!(!writer.closed.load(Ordering::Acquire));
+        assert_eq!(writer.queued_bytes(), 0);
+        assert!(!writer.is_closed());
     }
 }
 
@@ -399,8 +387,8 @@ fn an_oversized_result_still_reports_failure_instead_of_committing_the_original(
     };
     assert_eq!(error.code, "oversized");
     assert!(receiver.try_recv().is_err(), "no partial fragments");
-    assert_eq!(writer.next_transfer.load(Ordering::Relaxed), 1);
-    assert!(!writer.closed.load(Ordering::Acquire));
+    assert_eq!(writer.next_transfer(), 1);
+    assert!(!writer.is_closed());
 }
 
 #[test]
@@ -426,7 +414,7 @@ fn an_oversized_event_is_rejected_without_queuing_partial_fragments() {
     let (writer, receiver) = writer(limits);
     assert!(!writer.send_event(event(MAX_CONTROL_FRAME as usize + 1)));
     assert!(receiver.try_recv().is_err());
-    assert_eq!(writer.queued_bytes.load(Ordering::Acquire), 0);
-    assert_eq!(writer.next_transfer.load(Ordering::Relaxed), 1);
-    assert!(!writer.closed.load(Ordering::Acquire));
+    assert_eq!(writer.queued_bytes(), 0);
+    assert_eq!(writer.next_transfer(), 1);
+    assert!(!writer.is_closed());
 }

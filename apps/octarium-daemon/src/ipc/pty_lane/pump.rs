@@ -31,7 +31,7 @@ struct Progress {
     input_result: Option<(u64, InputResult)>,
 }
 
-pub(crate) fn serve(
+pub(super) fn serve(
     lane: FrameLane,
     lease: Arc<OutputLease>,
     state: Arc<DaemonState>,

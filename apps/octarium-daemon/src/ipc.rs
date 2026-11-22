@@ -1,7 +1,8 @@
-//! Authenticated connection lifecycle, request correlation and dispatch.
-pub(crate) mod connection;
+//! Authenticated daemon IPC: local token auth, business control lane,
+//! named operation dispatch, domain observation streams and PTY binary output.
+pub(crate) mod auth;
+pub(crate) mod control;
 pub(crate) mod dispatch;
-pub(crate) mod ledger;
-pub(crate) mod output_admission;
-pub(crate) mod pty_output;
-pub(crate) mod security;
+pub(crate) mod outcome;
+pub(crate) mod pty_lane;
+pub(crate) mod streams;

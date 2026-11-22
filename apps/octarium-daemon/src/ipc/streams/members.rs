@@ -19,7 +19,6 @@ use octarium_api::{
 };
 use octarium_protocol::{FrameKind, OperationRequest, OperationResult};
 use octarium_store::workspaces::{RegistryAccess, WorkspaceRegistryAdapter};
-use octarium_sync::PoisonExt;
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
     lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
@@ -28,11 +27,14 @@ use octarium_wire::{
     },
 };
 
-use super::{
-    subscription::{MAX_SUBSCRIPTIONS, SubscriptionHandle, Subscriptions},
-    writer::{CloseReason, Writer},
+use super::StreamRegistry;
+use crate::{
+    backend::state::DaemonState,
+    ipc::{
+        control::writer::{CloseReason, Writer},
+        outcome,
+    },
 };
-use crate::{backend::state::DaemonState, ipc::dispatch};
 
 const POLL: Duration = Duration::from_millis(100);
 const MAX_ROWS: usize = 4096;
@@ -41,7 +43,7 @@ pub(super) fn open(
     state: &Arc<DaemonState>,
     request: OperationRequest,
     writer: &Writer,
-    subscriptions: &Subscriptions,
+    streams: &StreamRegistry,
 ) {
     let id = request.id;
     let open = match serde_json::from_value::<WireControl>(request.arguments)
@@ -78,27 +80,13 @@ pub(super) fn open(
     }
     let subscription = open.stream.subscription.0.get();
     let stop = Arc::new(AtomicBool::new(false));
-    {
-        let mut slots = subscriptions.lock_or_recover();
-        if slots.contains_key(&subscription)
-            || slots.len() >= MAX_SUBSCRIPTIONS
-            || slots.values().any(|slot| slot.members)
-        {
-            return writer.send_failed(
-                id,
-                WireBackendError::new(
-                    WireErrorCode::Backpressure,
-                    "member observation slot unavailable",
-                ),
-            );
-        }
-        slots.insert(
-            subscription,
-            SubscriptionHandle {
-                stop: stop.clone(),
-                files: None,
-                members: true,
-            },
+    if streams.reserve_members(subscription, stop.clone()).is_err() {
+        return writer.send_failed(
+            id,
+            WireBackendError::new(
+                WireErrorCode::Backpressure,
+                "member observation slot unavailable",
+            ),
         );
     }
     let (start, accepted) = std::sync::mpsc::channel();
@@ -107,30 +95,24 @@ pub(super) fn open(
         .spawn({
             let state = state.clone();
             let writer = writer.clone();
-            let slots = Arc::downgrade(subscriptions);
+            let slots = streams.downgrade();
             move || {
                 if accepted.recv().is_ok() {
                     run(&state, &open, &writer, &stop);
                 }
                 if let Some(slots) = slots.upgrade() {
-                    let mut slots = slots.lock_or_recover();
-                    if slots
-                        .get(&subscription)
-                        .is_some_and(|slot| Arc::ptr_eq(&slot.stop, &stop))
-                    {
-                        slots.remove(&subscription);
-                    }
+                    slots.remove_if_same(subscription, &stop);
                 }
             }
         });
     if result.is_err() {
-        subscriptions.lock_or_recover().remove(&subscription);
+        streams.remove(subscription);
         return writer.send_failed(
             id,
             WireBackendError::new(WireErrorCode::WorkerFailed, "cannot start member observer"),
         );
     }
-    if writer.deliver_result(OperationResult::new(id, dispatch::completed(&subscription))) {
+    if writer.deliver_result(OperationResult::new(id, outcome::completed(&subscription))) {
         let _ = start.send(());
     }
 }
