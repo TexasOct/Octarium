@@ -250,8 +250,8 @@ inspector.rs[AU5S]: F:挂载工作区检查栏的 Files、Subagents 和 Git 页�
 ===/<repository>/apps/octarium-client/src/nsh/ui/pages/workspace_draft/===
 choices.rs[AU5S]: F:为工作区草稿输入器装配 agent、模型、思考选项和附件读入 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/page.rs | A:ChoiceState | S:-
 document.rs[DU5T]: F:组装草稿正文和上下文，并核对保存回执与当前编辑的一致性 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/page.rs | A:receipt_matches,content,SaveFeedback | S:-
-first_send.rs[AU6M]: F:校验草稿首发配置并为发送按钮和快捷键提供同一个首发动作，依据回执清理草稿 | R:code:apps/octarium-client/src/nsh/window/workspace.rs | A:actions | S:仅在确认送达、草稿未变、无组字且原生重置成功时清理。
-page.rs[AU6M]: F:组装保留的无会话键草稿、选择器、附件及共享首发控件 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/discovery.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs | A:page | S:侧栏项目提示仅消费一次；设置发现复用注册观察工作线程。
+first_send.rs[AU6M]: F:校验草稿首发配置并为发送按钮和快捷键提供同一个首发动作，依据回执清理草稿 | R:code:apps/octarium-client/src/nsh/window/workspace.rs | A:actions | S:组字期间点击发送先提交未确认组字再执行首发；仅在确认送达、草稿未变、无组字且原生重置成功时清理。
+page.rs[AU6M]: F:组装保留的无会话键草稿、选择器、附件、共享编辑句柄及首发控件 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/discovery.rs,code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs | A:page | S:侧栏项目提示仅消费一次；设置发现复用注册观察工作线程。
 target.rs[DU5S]: F:派生草稿的项目目标、按项目重定向并提供 agent 标签 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/choices.rs | A:choose_project,retarget,default_target | S:-
 tests.rs[TU4M]: F:验证草稿重定向、图片载荷、标题归一化及选择器设置请求生命周期 | R:- | A:- | S:同模型 ID 的其他供应商不继承图片能力；无关发布不重启设置读取。
 discovery.rs[AU6S]: F:协调工作区草稿的代理设置发现、回执采纳和默认目标初始化 | R:code:apps/octarium-client/src/nsh/ui/pages/workspace_draft/target.rs | A:install | S:消费回执不释放请求键；无关模型发布不清空已就绪选项。切换注册权威时丢弃旧回执；仅当回执代理与默认目标一致才省略二次读取。
@@ -1564,7 +1564,7 @@ tests.rs[TN4L]: F:用真实 Unix daemon 验证目录推送、撤权、Files 与 
 tests.rs[TU4L]: F:用挂载会话页验证缓存正文换为实时阅读、输入区稳定、锚点交接及分页围栏 | R:code:apps/octarium-client/src/nsh/ui/conversation.rs | A:- | S:前插保留阅读锚而不连翻；短正文继续取页需要新一轮向上滚动。测试不证明原生滚动或缓存命中率。
 
 ===/<repository>/apps/octarium-client/src/nsh/ui/pages/workspace_draft/page/===
-image_picker.rs[AU5S]: F:通过原生多选器异步加载草稿图片 | R:- | A:action | S:单次最多十六张；按当前合并结果校验，离页后返回也不能接收旧选择结果。
+image_picker.rs[AU5S]: F:通过原生多选器异步加载草稿图片 | R:- | A:action | S:单次最多十六张且组字不禁用选图；按当前合并结果校验，离页后返回也不能接收旧选择结果。
 
 ===/<repository>/assets/===
 README.md[SV4T]: F:说明共享图标与语法资源的构建及交付位置 | R:- | A:- | S:内置资源编译入包；用户导入语法保存在应用数据目录。
@@ -2173,8 +2173,8 @@ Cargo.toml[FL4T]: F:声明 Fluent、本地化时间与领域依赖 | R:- | A:- |
 README.md[SL5T]: F:导航类型化文案与 Fluent 目录维护 | R:code:ui/i18n/src/catalog.rs | A:- | S:接收已解析语言，不翻译生产者原文
 
 ===/<repository>/ui/i18n/locales/===
-en-US.ftl[FL5L]: F:提供应用英文 Fluent 文案，包括会话阅读、文件与 Git 检查器 | R:code:ui/i18n/src/message.rs | A:- | S:首轮加载、加载较早页和缓存拼接缺口是不同状态；超限差异不显示截断补丁。
-zh-CN.ftl[FL5L]: F:提供应用简体中文 Fluent 文案，包括历史读取、Git 和文件操作反馈 | R:code:ui/i18n/src/message.rs | A:- | S:保留查询计数和阈值等命名参数；区分过期目标、缺少根路径与不能无损复制的路径。
+en-US.ftl[FL5L]: F:提供应用英文 Fluent 文案，包括会话阅读、文件与 Git 检查器 | R:code:ui/i18n/src/message.rs | A:- | S:首轮加载、加载较早页和缓存拼接缺口是不同状态；超限差异不显示截断补丁；输入区快捷键提示保留 $shortcut 参数。
+zh-CN.ftl[FL5L]: F:提供应用简体中文 Fluent 文案，包括历史读取、Git、文件反馈与输入提示 | R:code:ui/i18n/src/message.rs | A:- | S:保留查询计数、阈值与 $shortcut 等命名参数；区分过期目标、缺少根路径与不能无损复制的路径。
 
 ===/<repository>/ui/i18n/src/===
 catalog.rs[LL6S]: F:嵌入并渲染双语目录，错误或空白时逐级回退 | R:code:ui/i18n/locales/en-US.ftl,code:ui/i18n/locales/zh-CN.ftl | A:- | S:共享解析资源不共享实例缓存；插值不添加隔离字符
@@ -2210,7 +2210,7 @@ rows.rs[DU6L]: F:把活动分组转为不可变阅读行并复用相等的记录
 skill.rs[DU5S]: F:把用户记录的技能调用作为普通文字并入显示正文 | R:code:ui/message/src/presentation.rs | A:- | S:不改图片或原始提示，不把前缀解析成 Markdown
 tool_summary.rs[DU5T]: F:从适配器事实派生剥离控制字符的有界工具摘要 | R:code:ui/message/src/presentation.rs | A:- | S:不按工具名称猜类别
 transcripts.rs[AU7L]: F:按会话和读代次维护行投影，衔接已证历史与实时后缀，并可选索引已提交原文 | R:code:ui/message/src/transcripts/viewport.rs,code:ui/message/src/presentation.rs | A:Transcripts,with_viewport_capture | S:拼接证据缺失保留缺口；样本须命中精确发布及连续可见范围。流尾变化复用原文索引，来源变化须复核。
-view.rs[AU6L]: F:提供父子阅读的共享行、组、复制及原生渲染 | R:code:ui/message/src/view/reply.rs,code:ui/message/src/rows.rs | A:- | S:复制重验原文及当前所有者；折叠保留已访问组
+view.rs[AU6L]: F:提供父子阅读的共享行、组内虚拟滚动、复制及原生渲染 | R:code:ui/message/src/view/reply.rs,code:ui/message/src/rows.rs | A:- | S:复制重验原文及当前所有者；折叠保留已访问组，展开组在父视口内使用虚拟滚动承载子项。
 window.rs[DU6L]: F:管理有界阅读窗口、固定条目、替代读取器和最新视区 | R:code:ui/message/src/transcripts.rs | A:- | S:不做 I/O；按精确条目身份维系阅读位置
 work_time.rs[LU3T]: F:将工作时长格式化为毫秒、秒或时分秒 | R:code:ui/message/src/view/header/activity.rs | A:- | S:不足一分钟的秒数向下截取十分位
 
@@ -2290,14 +2290,14 @@ lib.rs[LU4T]: F:导出工作区会话控制器及输入协议 | R:code:ui/sessio
 row.rs[DU5S]: F:提供无执行句柄的会话读取行 | R:code:ui/sessions/src/controller/mailbox.rs | A:- | S:撤回不丢已读内容，但关闭动作投影
 
 ===/<repository>/ui/sessions/src/composer/===
-binding.rs[DU6L]: F:关联编辑器来源、原生提案、绑定采纳与发送手势 | R:code:ui/sessions/src/composer/protocol.rs | A:Binding,Proposal,matches_send | S:发送手势需匹配已采纳请求、编辑权威和正文；待采纳提案不能替代该证明。
+binding.rs[DU6L]: F:关联编辑器来源、原生提案、绑定采纳与发送手势 | R:code:ui/sessions/src/composer/protocol.rs | A:Binding,Proposal,matches_send | S:发送手势需匹配已采纳请求、编辑权威和正文；待采纳提案不能替代该证明，owns_adopted_source 在标记文本期间仍认可当前可编辑绑定。
 completion.rs[AU6M]: F:按当前查询和会话绑定管理代理斜杠菜单及插入事务 | R:code:ui/sessions/src/composer/completion/query.rs | A:- | S:禁用、过期或插入在途不采纳新选项
 edits.rs[DU6M]: F:保管本地文本编辑 FIFO 和原工作线程回执 | R:code:ui/sessions/src/composer/port.rs | A:- | S:仅合并未发送的同源编辑；回执与投影追平后才能退役
-local_draft.rs[AU5S]: F:维护无会话键草稿的原生编辑器、恢复、附件及首发手势 | R:code:ui/sessions/src/composer/binding.rs | A:LocalDraftEditor,source | S:发送手势必须关联当前已采纳来源；首发的业务准入留给客户端。
-macos.rs[IU6L]: F:挂载 AppKit 编辑器并转发提案回读、组字、测量、粘贴及配置的发送按键 | R:code:ui/sessions/src/composer/protocol.rs | A:native_host,register | S:按键需由当前原生响应者接收；组字和遮挡不派发，匹配的重复键消费但不发送。标记文本期间暂存提案。
+local_draft.rs[AU5M]: F:维护无会话键草稿的原生编辑器、恢复、附件及组字期间首发就绪检查 | R:code:ui/sessions/src/composer/binding.rs | A:LocalDraftEditor,source | S:发送手势必须关联当前已采纳来源；ready_for_send 与 has_sendable_text 容许激活组字快照，首发业务准入留给客户端。
+macos.rs[IU6L]: F:挂载 AppKit 编辑器并转发提案回读、组字、测量、粘贴及配置的发送按键 | R:code:ui/sessions/src/composer/protocol.rs | A:native_host,register | S:按键需由当前原生响应者接收；遮挡不派发，发送键和 commitComposition 会先提交激活的标记文本再发送，匹配的重复键消费但不发送；标记文本期间暂存提案。
 port.rs[IU5T]: F:声明会话侧输入区意图准入端口 | R:code:ui/sessions/src/controller/mailbox.rs | A:- | S:端口成功与版本都不证明应用或送达
 protocol.rs[DU5S]: F:定义提案、UTF-16 选区与原生观察的类型化载荷 | R:code:ui/sessions/src/composer/binding.rs | A:- | S:测量没有编辑权限，粘贴携带原提案与快照
-state.rs[AU7L]: F:协调输入源绑定、编辑顺序、组字和发送意图 | R:code:ui/sessions/src/composer/edits.rs,code:ui/sessions/src/composer/binding.rs | A:Composer,send,send_disabled | S:快捷键校验已采纳编辑来源后调用普通发送；实际发送仍等精确持久草稿及原生清除。
+state.rs[AU7L]: F:协调输入源绑定、编辑顺序、组字和发送意图 | R:code:ui/sessions/src/composer/edits.rs,code:ui/sessions/src/composer/binding.rs | A:Composer,send,send_disabled | S:发送与附件添加不再因 IME 组字禁用；快捷键校验已采纳编辑来源后调用普通发送，实际发送仍等精确持久草稿及原生清除。
 view.rs[LU5S]: F:汇集保留式输入区呈现与选项，提供发送提示及去重反馈 | R:code:ui/sessions/src/composer/view/panel.rs | A:ComposerOptions,ComposerShortcuts,ComposerFeedback | S:提示从应用生效键表派生，不改变原生编辑器生命周期。
 
 ===/<repository>/ui/sessions/src/composer/binding/===
@@ -2320,12 +2320,12 @@ tests.rs[TQ4T]: F:核对原生事件名称、Unicode 载荷及发布顺序 | R:c
 tests.rs[TQ5L]: F:验证绑定、草稿水位、组字、发送与测量相互隔离 | R:code:ui/sessions/src/composer/state.rs | A:- | S:处理水位不能代替编辑回执
 
 ===/<repository>/ui/sessions/src/composer/view/===
-attachments.rs[AU6L]: F:派发来源隔离的粘贴并呈现按出现项标识的附件 | R:code:ui/sessions/src/composer/protocol.rs | A:- | S:文件优先于图片；重复项独立移除
+attachments.rs[AU6L]: F:派发来源隔离的粘贴并呈现按出现项标识的附件 | R:code:ui/sessions/src/composer/protocol.rs | A:- | S:文件优先于图片；重复项独立移除；添加附件按钮不因组字禁用。
 completion.rs[AU5M]: F:呈现有界补全菜单、当前选择及命令预览 | R:code:ui/sessions/src/composer/completion.rs | A:- | S:激活时读最新菜单授权，关注项只在裁切时揭示
 controls.rs[AU5T]: F:挂载独立滚动的连接及权限操作区 | R:code:ui/sessions/src/composer/view/permissions.rs | A:- | S:无操作时不占位
-draft_panel.rs[AU5S]: F:把保留原生编辑器和附件接到非会话草稿页 | R:code:ui/sessions/src/composer/local_draft.rs | A:- | S:设置和发送由调用者控制
+draft_panel.rs[AU5S]: F:把保留原生编辑器和附件接到非会话草稿页并支持外传编辑器句柄 | R:code:ui/sessions/src/composer/local_draft.rs | A:draft_panel,draft_panel_with_ref | S:设置和发送由调用者控制。
 layout.rs[DU4T]: F:共享输入区宽度、整项换行和文本高度规则 | R:code:ui/sessions/src/composer/view/panel.rs | A:- | S:文本最少一行
-panel.rs[AU6M]: F:挂载保留式会话输入区，复用点击发送与键盘动作，并分配控件和文本高度 | R:code:ui/sessions/src/composer/state.rs | A:panel | S:发送和停止独立门控；等待状态不展示发送键位。
+panel.rs[AU6M]: F:挂载保留式会话输入区，复用点击发送与键盘动作，并分配控件和文本高度 | R:code:ui/sessions/src/composer/state.rs | A:panel | S:发送和停止独立门控；点击发送先发 commitComposition 提交组字；页脚快捷键提示基于生效键表渲染，等待状态不展示发送键位。
 permissions.rs[AU5M]: F:将真实权限请求呈现为显式选择按钮 | R:code:ui/sessions/src/controller/permissions.rs | A:- | S:取消排在允许动作之前
 probes.rs[LO4T]: F:统计测试中的关键视图属性回调次数 | R:code:ui/sessions/src/composer/view/panel.rs | A:- | S:计数不证明动作被采纳
 queue.rs[AU6M]: F:呈现后端队列的精确出现项及显式处理动作 | R:code:ui/sessions/src/controller/mailbox.rs | A:- | S:一般回执进度静默；不重写本地输入区草稿
@@ -2756,7 +2756,7 @@ icons.rs[DU5M]: F:将语义图标名称映射到嵌入的可着色 SVG | R:code:
 lib.rs[LU3T]: F:公开主题角色、字体、图标、原生接缝及遮挡模块 | R:code:ui/theme/src/design.rs | A:- | S:-
 native.rs[IU4T]: F:注入原生呈现和裁切策略，缺省沿用宿主视图 | R:code:ui/theme/src/lib.rs | A:- | S:没有运行时和输入所有权
 occlusion.rs[AU6M]: F:按窗口管理覆盖租约、遮挡区域和原生焦点托管 | R:code:ui/theme/src/occlusion/popup.rs | A:- | S:未测到菜单几何也能先接管焦点，但不发布全窗遮罩；最后覆盖释放后才交还焦点。
-style.rs[AU6L]: F:将 Modern 角色及通用控件配方映射到 NSH 样式 | R:code:ui/theme/src/design.rs | A:- | S:可用性可同步常态与禁用外观；样式本身不授命令权限。
+style.rs[AU6L]: F:将 Modern 角色及通用控件配方映射到 NSH 样式 | R:code:ui/theme/src/design.rs | A:- | S:可用性可同步常态与禁用外观，样式不授命令权限；按钮与选择器配方不取焦点也不绘制选中框，仅拖拽分隔条保留单线高亮。
 
 ===/<repository>/ui/theme/src/design/===
 tests.rs[TQ5S]: F:验证角色、图标、材料、密度和尺寸约束 | R:code:ui/theme/src/design.rs | A:- | S:-
