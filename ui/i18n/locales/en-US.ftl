@@ -524,7 +524,8 @@ composer-delivery-refused = Delivery refused. Draft retained. { $reason }
 composer-draft-receipt-unreadable = Original local draft receipt unreadable; retaining its observer and immutable transaction. { $reason }
 session-expand-details = Expand { $title }
 session-collapse-details = Collapse { $title }
-session-explicit-send-hint = Enter for a new line · Click Send to submit
+session-explicit-send-hint = Enter for a new line · Send to submit
+session-shortcut-send-hint = Enter for a new line · { $shortcut } to send
 
 ## Workspace
 
@@ -1077,7 +1078,8 @@ session-queue-refused = Queue action refused: { $reason }. No automatic replay.
 session-queue-edit-recovery = Edit takes the selected message out of the queue and appends its exact contents and images to your existing draft. Other queued messages remain queued.
 session-queue-send-now-unavailable = Priority does not interrupt active work. Sending an arbitrary queued item immediately is not supported. Continue queue runs only a paused head under confirmed settings.
 session-queue-image-count = Images: { $count }
-session-queue-submit-hint = Enter for a new line · Click Add message to queue to enqueue without interrupting active work
+session-queue-submit-hint = Enter for a new line · Queue without interrupting active work
+session-shortcut-queue-hint = Enter for a new line · { $shortcut } to queue without interrupting active work
 
 session-queue-legacy-proof = An older import record has ambiguous ownership. Returned work is retained; no additional import or acknowledgment.
 session-stop-returned-work-saved = Returned queue items were saved to your draft.

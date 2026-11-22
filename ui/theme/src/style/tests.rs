@@ -3,7 +3,10 @@ mod scroll;
 
 use std::collections::HashMap;
 
-use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, element::Root};
+use nsh_core::{
+    ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle,
+    element::{Root, StyleRefinement},
+};
 
 use super::*;
 
@@ -79,6 +82,13 @@ fn StateFixture() -> impl IntoElement {
                     ..Default::default()
                 }),
         )
+        .child(menu_trigger().label("Menu trigger").child(text("Model")))
+        .child(
+            resize_grip()
+                .h(px(dimension::BORDER))
+                .label("Resize divider")
+                .bg(color(ColorRole::SoftBorder)),
+        )
 }
 #[test]
 fn resolved_combined_states_keep_preview_surfaces_and_one_disclosure_host() {
@@ -114,7 +124,7 @@ fn resolved_combined_states_keep_preview_surfaces_and_one_disclosure_host() {
     }
     assert_eq!(expanded.len(), 1);
     assert_eq!(expanded[0].1, AccessibilityRole::Button);
-    assert_eq!(expanded[0].2, Some(true));
+    assert_eq!(expanded[0].2, Some(false));
     assert_eq!(
         styles[&labels["Close tab"]].border_radius,
         Points(shape::TAB_CLOSE)
@@ -249,7 +259,7 @@ fn composition_gate_changes_accessibility_without_dimming_available_controls() {
 }
 
 #[test]
-fn control_rings_distinguish_pointer_focus_from_keyboard_focus() {
+fn buttons_and_selectors_never_draw_focus_outlines_or_take_focus_stops() {
     use nsh_core::{platform::InputModality, tailwind::state::FOCUSED};
 
     let mut core = Core::new(
@@ -259,12 +269,15 @@ fn control_rings_distinguish_pointer_focus_from_keyboard_focus() {
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<StateFixture>(|| ()));
     let mut labels = HashMap::new();
+    let mut focusable = HashMap::new();
     let mut styles = HashMap::new();
     for item in core.commit().unwrap().items {
         match item {
             MountItem::ViewProps { id, props } => {
                 if let Some(label) = props.accessibility.label {
-                    labels.insert(label.to_string(), id);
+                    let key = label.to_string();
+                    focusable.insert(id, props.focusable);
+                    labels.insert(key, id);
                 }
             }
             MountItem::ViewStyle { id, style } => {
@@ -282,6 +295,7 @@ fn control_rings_distinguish_pointer_focus_from_keyboard_focus() {
     };
     for label in [
         "Disclosure",
+        "Menu trigger",
         "Selected tab",
         "Close tab",
         "Selected file",
@@ -291,23 +305,20 @@ fn control_rings_distinguish_pointer_focus_from_keyboard_focus() {
         "Label action",
     ] {
         let id = labels[label];
+        if matches!(label, "Disclosure" | "Menu trigger" | "Selected file") {
+            assert_eq!(focusable[&id], Some(false), "not focusable: {label}");
+        }
         let fill = styles[&id].background_color;
-        core.set_input_modality(InputModality::Pointer);
-        core.set_states(id, FOCUSED);
-        collect_styles(&mut core, &mut styles);
-        assert!(!styles[&id].outline.is_visible(), "pointer focus: {label}");
-        assert_eq!(styles[&id].background_color, fill);
-
-        core.set_input_modality(InputModality::Keyboard);
-        collect_styles(&mut core, &mut styles);
-        assert!(styles[&id].outline.is_visible(), "keyboard focus: {label}");
-        assert_eq!(styles[&id].background_color, fill);
-
-        core.set_states(id, 0);
-        // NSH holds a blur without an incoming focus until the next frame.
-        core.run_frame(std::time::Instant::now());
-        collect_styles(&mut core, &mut styles);
-        assert!(!styles[&id].outline.is_visible(), "blur: {label}");
+        for modality in [InputModality::Pointer, InputModality::Keyboard] {
+            core.set_input_modality(modality);
+            core.set_states(id, FOCUSED);
+            collect_styles(&mut core, &mut styles);
+            assert!(
+                !styles[&id].outline.is_visible(),
+                "no focus outline ({modality:?}): {label}"
+            );
+            assert_eq!(styles[&id].background_color, fill);
+        }
     }
 }
 
@@ -372,7 +383,7 @@ fn files_content_geometry_and_combined_states_preserve_selection_focus_and_disab
         for label in ["Idle file", "Selected file", "Disabled file"] {
             core.set_states(labels[label], states);
         }
-        for item in core.commit().unwrap().items {
+        for item in core.commit().into_iter().flat_map(|b| b.items) {
             if let MountItem::ViewStyle { id, style } = item {
                 styles.insert(id, *style);
             }
@@ -550,16 +561,58 @@ fn card_recipes_use_one_surface_border_and_silhouette() {
 }
 
 #[test]
-fn focus_feedback_is_an_outline_not_a_layout_changing_border() {
-    let runtime = nsh_core::element::reactive::Runtime::default();
-    let _entered = runtime.enter();
-    assert_eq!(
-        focus_ring(StyleRefinement::default()),
-        StyleRefinement::default()
-            .outline(px(dimension::FOCUS_RING))
-            .outline_color(color(ColorRole::Focus))
-            .outline_offset(px(dimension::FOCUS_RING))
+fn dock_resize_grip_highlights_as_a_single_line_without_an_outline_box() {
+    use nsh_core::{
+        platform::InputModality,
+        tailwind::state::{FOCUSED, HOVERED, PRESSED},
+    };
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(900.0)),
     );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<StateFixture>(|| ()));
+    let mut grip = None;
+    let mut styles = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props }
+                if props.accessibility.label.as_deref() == Some("Resize divider") =>
+            {
+                grip = Some(id);
+            }
+            MountItem::ViewStyle { id, style } => {
+                styles.insert(id, *style);
+            }
+            _ => {}
+        }
+    }
+    let grip = grip.unwrap();
+    let rest_bg = styles[&grip].background_color;
+    assert!(!styles[&grip].outline.is_visible());
+
+    for (modality, states) in [
+        (InputModality::Pointer, FOCUSED),
+        (InputModality::Pointer, HOVERED),
+        (InputModality::Pointer, PRESSED),
+        (InputModality::Keyboard, FOCUSED),
+    ] {
+        core.set_input_modality(modality);
+        core.set_states(grip, states);
+        for item in core.commit().into_iter().flat_map(|batch| batch.items) {
+            if let MountItem::ViewStyle { id, style } = item {
+                styles.insert(id, *style);
+            }
+        }
+        let s = &styles[&grip];
+        assert!(!s.outline.is_visible(), "no outline box on {states:?}");
+        if modality == InputModality::Pointer && states == FOCUSED {
+            assert_eq!(s.background_color, rest_bg);
+        } else {
+            assert_ne!(s.background_color, rest_bg);
+        }
+    }
 }
 
 #[test]

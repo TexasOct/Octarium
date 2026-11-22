@@ -571,6 +571,8 @@ messages! {
     SessionExpandDetails,
     SessionCollapseDetails,
     SessionExplicitSendHint,
+    SessionShortcutSendHint,
+    SessionShortcutQueueHint,
 
     // Workspace
     WorkspaceLoading,

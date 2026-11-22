@@ -364,7 +364,7 @@ fn root_refresh_button_stays_borderless_and_keeps_keyboard_feedback_in_both_them
         ui.core.set_input_modality(InputModality::Keyboard);
         ui.commit();
         assert_eq!(ui.styles[&root].background_color, Default::default());
-        assert!(ui.styles[&root].outline.is_visible());
+        assert!(!ui.styles[&root].outline.is_visible());
         ui.update(|model| model.update(|model| model.composing = true));
         assert!(ui.accessibility[&root].state.disabled);
         assert_eq!(

@@ -42,13 +42,33 @@ pub fn source_editor(
     options: ComposerOptions,
     test_id: &'static str,
 ) -> impl IntoElement {
+    source_editor_inner(source, height, options, test_id, None)
+}
+
+pub(super) fn source_editor_with_ref(
+    source: SourceEditor,
+    height: Memo<f32>,
+    options: ComposerOptions,
+    test_id: &'static str,
+    handle: ElementRef,
+) -> impl IntoElement {
+    source_editor_inner(source, height, options, test_id, Some(handle))
+}
+
+fn source_editor_inner(
+    source: SourceEditor,
+    height: Memo<f32>,
+    options: ComposerOptions,
+    test_id: &'static str,
+    handle: Option<ElementRef>,
+) -> impl IntoElement {
     let ComposerOptions {
         ui_font_family,
         focus,
     } = options;
     let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
     let shortcuts = use_context::<super::ComposerShortcuts>();
-    let native_ref = element_ref();
+    let native_ref = handle.unwrap_or_else(element_ref);
     if let Some(focus) = &focus {
         (focus.register)(native_ref);
         set_interval(std::time::Duration::from_millis(100), move || {

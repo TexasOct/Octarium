@@ -9,7 +9,7 @@ use octarium_ui_theme::design::breakpoint::SHORT_HEIGHT;
 use super::{
     ComposerOptions, SourceEditor, Translations, composer_attachment_tile,
     composer_attachment_tray, composer_picker_group, composer_surface, composer_textarea_height,
-    composer_toolbar, source_editor,
+    composer_toolbar, source_editor::source_editor_with_ref,
 };
 use crate::{composer::protocol::EditorMeasure, controller::AttachmentView};
 
@@ -42,6 +42,24 @@ pub fn draft_panel(
     model_picker: impl IntoElement,
     thinking_picker: impl IntoElement,
     send_actions: impl IntoElement,
+) -> impl IntoElement {
+    draft_panel_with_ref(
+        panel,
+        model_picker,
+        thinking_picker,
+        send_actions,
+        element_ref(),
+    )
+}
+
+/// Mount the local draft panel with a caller-owned editor element handle so
+/// Send can commit active IME composition before creating the workspace.
+pub fn draft_panel_with_ref(
+    panel: DraftComposerPanel,
+    model_picker: impl IntoElement,
+    thinking_picker: impl IntoElement,
+    send_actions: impl IntoElement,
+    editor_ref: ElementRef,
 ) -> impl IntoElement {
     let DraftComposerPanel {
         source,
@@ -107,11 +125,12 @@ pub fn draft_panel(
                     },
                 )),
         )
-        .child(source_editor(
+        .child(source_editor_with_ref(
             source,
             editor_height,
             options,
             "workspace-draft-editor",
+            editor_ref,
         ))
         .child(
             composer_toolbar()

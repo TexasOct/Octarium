@@ -239,7 +239,12 @@ impl<M: ComposerModel> Composer<M> {
             current,
             editor_value,
             has_committed_text: computed(move || {
-                !composing.get() && editor_value.with(|text| !text.trim().is_empty())
+                editor_value.with(|text| !text.trim().is_empty())
+                    || current.with(|current| {
+                        current.as_ref().is_some_and(|row| {
+                            !row.composer.images.is_empty() || !row.composer.files.is_empty()
+                        })
+                    })
             }),
             edits,
             applied_edits: signal(Vec::new()),
@@ -585,7 +590,16 @@ impl<M: ComposerModel> Composer<M> {
         self.adopted_source()
     }
 
-    /// A presentation-only distinction: local ordinary edits still block every
+    /// Attachment addition stays available during IME composition as long as the
+    /// current adopted draft is editable and no other handoff is pending.
+    pub fn attachment_add_source(&self) -> Option<Proposal> {
+        if self.handoff_pending_for_attachment() {
+            return None;
+        }
+        self.adopted_source_ignoring_marked()
+    }
+
+    /// Presentation-only distinction: local ordinary edits still block every
     /// command until exact ACK/model settlement, but are not an unavailable
     /// source. Never use this predicate as command authority.
     pub fn ordinary_edit_sync(&self) -> bool {
@@ -604,6 +618,33 @@ impl<M: ComposerModel> Composer<M> {
                     .edits
                     .with(|edits| super::edits::ordinary_edits_pending(edits, &proposal.source))
         })
+    }
+
+    /// Presentation-only: ordinary edits (with or without IME) keep the
+    /// paperclip visually active until exact ACK/model settlement.
+    pub fn ordinary_edit_transient_for_add(&self) -> bool {
+        if self.awaiting_submission.with(Option::is_some)
+            || self
+                .completion
+                .with(|completion| completion.insertion.is_some())
+            || !self.binding_acks.with(Vec::is_empty)
+        {
+            return false;
+        }
+        let ordinary_pending = self
+            .adopted_source_ignoring_marked()
+            .is_some_and(|proposal| {
+                proposal.request.editable
+                    && self
+                        .edits
+                        .with(|edits| super::edits::ordinary_edits_pending(edits, &proposal.source))
+            });
+        ordinary_pending
+            && self.current.with(|current| {
+                current
+                    .as_ref()
+                    .is_some_and(|row| row.composer.editable && row.composer.removable)
+            })
     }
 
     /// Presentation-only: the user's own ordinary edits are the only reason the
@@ -625,6 +666,14 @@ impl<M: ComposerModel> Composer<M> {
     }
 
     fn adopted_source(&self) -> Option<Proposal> {
+        self.adopted_source_inner(true)
+    }
+
+    fn adopted_source_ignoring_marked(&self) -> Option<Proposal> {
+        self.adopted_source_inner(false)
+    }
+
+    fn adopted_source_inner(&self, require_unmarked: bool) -> Option<Proposal> {
         let proposal = self.editor_proposal()?;
         let valid = self.current.with(|current| {
             let Some(current) = current.as_ref() else {
@@ -647,7 +696,13 @@ impl<M: ComposerModel> Composer<M> {
                     && adopted.generation == current.generation
                     && adopted.incarnation == current.incarnation
                     && proposal.observed_context == Some((adopted.generation, adopted.incarnation))
-                    && self.binding.with(|binding| binding.ready(&proposal.source))
+                    && self.binding.with(|binding| {
+                        if require_unmarked {
+                            binding.ready(&proposal.source)
+                        } else {
+                            binding.owns_adopted_source(&proposal.source)
+                        }
+                    })
             })
         });
         valid.then_some(proposal)
@@ -946,6 +1001,22 @@ impl<M: ComposerModel> Composer<M> {
         })
     }
 
+    fn handoff_pending_for_attachment(&self) -> bool {
+        let desired = self.desired_source();
+        self.binding.with(|binding| {
+            self.completion.with(|completion| {
+                self.edits.with(|edits| {
+                    self.binding_acks.with(|acks| {
+                        super::edits::coordination_pending(completion, edits, acks)
+                            || desired
+                                .as_ref()
+                                .is_none_or(|source| !binding.owns_adopted_source(source))
+                    })
+                })
+            })
+        })
+    }
+
     pub fn queue_disabled(
         &self,
         target: &crate::controller::StopTarget,
@@ -1042,6 +1113,16 @@ impl<M: ComposerModel> Composer<M> {
             })
     }
 
+    pub fn attachment_add_disabled(&self) -> bool {
+        self.attachment_add_source()
+            .is_none_or(|proposal| !proposal.request.editable)
+            || self.current.with(|current| {
+                current
+                    .as_ref()
+                    .is_none_or(|row| !row.composer.removable || !row.composer.editable)
+            })
+    }
+
     pub fn attachment_paste_current(&self, paste: &super::protocol::AttachmentPaste) -> bool {
         self.permission_source().as_ref() == Some(&paste.proposal)
             && self.binding.with(|binding| {
@@ -1058,7 +1139,7 @@ impl<M: ComposerModel> Composer<M> {
         source: &Proposal,
         sources: Vec<AttachmentSource>,
     ) -> Result<(), String> {
-        if self.attachment_remove_disabled() || self.permission_source().as_ref() != Some(source) {
+        if self.attachment_add_disabled() || self.attachment_add_source().as_ref() != Some(source) {
             return Err(
                 "Attachment source changed or is not editable; add again to the current draft"
                     .into(),
@@ -1126,10 +1207,9 @@ impl<M: ComposerModel> Composer<M> {
     }
 
     pub fn send_disabled(&self) -> bool {
-        // Marked text is not committed. Local committed text, not the worker's
-        // edit/disk watermark, determines whether we can accept a click.
-        self.composing.get()
-            || self.deferred_send.with(Option::is_some)
+        // Content in the editor (committed or active IME) or attached files/images
+        // enables Send whenever the delivery context and editable source are ready.
+        self.deferred_send.with(Option::is_some)
             || self.awaiting_submission.with(Option::is_some)
             || self.local_agent_switch_pending()
             || !self.current.with(|current| {

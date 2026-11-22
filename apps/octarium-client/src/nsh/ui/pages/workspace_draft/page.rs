@@ -136,10 +136,10 @@ pub(crate) fn page(
     };
     let picking_images = signal(false);
     let sending = signal(false);
+    let editor_ref = nsh_core::element::element_ref();
     let (add_attachment, add_attachment_disabled) = image_picker::action(
         image_picker::Input {
             page,
-            composing,
             picking_images,
             sending,
             body,
@@ -153,6 +153,7 @@ pub(crate) fn page(
         copy,
         first_send::Input {
             editor,
+            editor_ref,
             body,
             entries,
             target,
@@ -327,7 +328,7 @@ pub(crate) fn page(
                         )),
                 )
                 .child(
-                    draft_panel(
+                    draft_panel_with_ref(
                         DraftComposerPanel {
                             source,
                             measurement: editor.measurement(),
@@ -362,6 +363,7 @@ pub(crate) fn page(
                                         move || thinking_choices(discovery, &choice_state()),
                                     ),
                         first_send,
+                        editor_ref,
                     ),
                 )
                 .child(

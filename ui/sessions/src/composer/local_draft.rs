@@ -97,6 +97,42 @@ impl LocalDraftEditor {
         installed
     }
 
+    /// True when either the committed draft `body` or the adopted editable
+    /// IME snapshot currently holds non-whitespace text.
+    pub fn has_sendable_text(self, body: &str) -> bool {
+        if !body.trim().is_empty() {
+            return true;
+        }
+        self.owner.with(|owner| {
+            let owner = owner.borrow();
+            owner.binding.owns_adopted_source(&owner.source)
+                && owner.binding.latest_adopted_snapshot().is_some_and(
+                    |(source, snapshot, editable)| {
+                        editable
+                            && source == owner.source
+                            && !owner.binding.ready(&owner.source)
+                            && !snapshot.text.trim().is_empty()
+                    },
+                )
+        })
+    }
+
+    /// The current editable native snapshot must match the caller's body,
+    /// or own the adopted editable source while composing in an IME.
+    pub fn ready_for_send(self, text: &str) -> bool {
+        self.owner.with(|owner| {
+            let owner = owner.borrow();
+            owner.binding.owns_adopted_source(&owner.source)
+                && owner.binding.latest_adopted_snapshot().is_some_and(
+                    |(source, snapshot, editable)| {
+                        editable
+                            && source == owner.source
+                            && (!owner.binding.ready(&owner.source) || snapshot.text == text)
+                    },
+                )
+        })
+    }
+
     /// The current editable native snapshot must match the caller's body.
     /// The client combines this with its own first-send admission checks.
     pub fn ready_for_text(self, text: &str) -> bool {

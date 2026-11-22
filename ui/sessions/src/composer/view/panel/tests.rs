@@ -88,15 +88,43 @@ fn actual_font_minimum_replaces_bootstrap_and_can_grow_then_shrink() {
 #[test]
 fn explicit_send_hint_has_truthful_bilingual_copy() {
     use octarium_domain::settings::locale::SupportedLocale;
-    use octarium_i18n::{I18n, message::MessageId};
+    use octarium_i18n::{
+        I18n,
+        message::{MessageId, UiValue},
+    };
     for (locale, newline, submit) in [
-        (SupportedLocale::EnUs, "Enter for a new line", "Click Send"),
-        (SupportedLocale::ZhCn, "Enter 换行", "点击发送"),
+        (
+            SupportedLocale::EnUs,
+            "Enter for a new line",
+            "Send to submit",
+        ),
+        (SupportedLocale::ZhCn, "Enter 换行", "发送提交"),
     ] {
         let hint = I18n::new(locale).tr(MessageId::SessionExplicitSendHint, &[]);
         assert!(hint.contains(newline), "{hint}");
         assert!(hint.contains(submit), "{hint}");
-        assert!(!hint.contains("modern-composer-"), "{hint}");
+        assert!(!hint.contains("Click"), "{hint}");
+        assert!(!hint.contains("点击"), "{hint}");
+    }
+    for (locale, send_hint, queue_hint) in [
+        (
+            SupportedLocale::EnUs,
+            "Enter for a new line · ⌘ Enter to send",
+            "Enter for a new line · ⌘ Enter to queue without interrupting active work",
+        ),
+        (
+            SupportedLocale::ZhCn,
+            "Enter 换行 · ⌘ Enter 发送",
+            "Enter 换行 · ⌘ Enter 加入队列，不中断当前工作",
+        ),
+    ] {
+        let mut i18n = I18n::new(locale);
+        let arg = [("shortcut", UiValue::Text("⌘ Enter".into()))];
+        assert_eq!(i18n.tr(MessageId::SessionShortcutSendHint, &arg), send_hint);
+        assert_eq!(
+            i18n.tr(MessageId::SessionShortcutQueueHint, &arg),
+            queue_hint
+        );
     }
 }
 

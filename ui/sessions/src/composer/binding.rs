@@ -379,7 +379,6 @@ impl Binding {
     /// A pending props update does not revoke an already observed editable owner.
     pub fn owns_editable_source(&self, source: &Source, authority: u64) -> bool {
         self.quarantine.is_none()
-            && !self.marked
             && self.adopted.as_ref().is_some_and(|(adopted, snapshot)| {
                 &adopted.source == source
                     && adopted.authority_request == authority
@@ -387,13 +386,17 @@ impl Binding {
             })
     }
 
-    /// Ready requires an observed current transaction, never merely scheduled props.
-    pub fn ready(&self, source: &Source) -> bool {
+    /// Adopted ownership independent of transient IME composition state.
+    pub fn owns_adopted_source(&self, source: &Source) -> bool {
         self.quarantine.is_none()
-            && !self.marked
             && self.adopted.as_ref().is_some_and(|(adopted, _)| {
                 &adopted.source == source && self.proposal.as_ref() == Some(adopted)
             })
+    }
+
+    /// Ready requires an observed current transaction, never merely scheduled props.
+    pub fn ready(&self, source: &Source) -> bool {
+        !self.marked && self.owns_adopted_source(source)
     }
 
     pub fn retire_completion(&mut self, request: u64) {

@@ -330,10 +330,32 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                     .is_none_or(|s| s.background_color.is_transparent())
             );
             press(&mut core, &mut m, group);
-            let headers = (2..=5)
-                .map(|n| m.header(&format!("item {n}")))
-                .collect::<Vec<_>>();
-            for &header in &headers {
+            let group_scroll = *m
+                .vertical_scrolls
+                .iter()
+                .find(|&&id| m.within(id, group_surface))
+                .expect("group scroll container");
+            let scroll_group = |core: &mut Core<ApproxTextEngine>, m: &mut Mounted, y: f32| {
+                core.set_scroll_offset(
+                    group_scroll,
+                    nsh_core::Point::new(Points(0.0), Points(y.max(0.0))),
+                    0,
+                );
+                core.component_event(
+                    group_scroll,
+                    nsh_core::EventKind::Scroll,
+                    &nsh_core::EventPayload::Scroll(nsh_core::Point::new(
+                        Points(0.0),
+                        Points(y.max(0.0)),
+                    )),
+                );
+                m.collect(core);
+            };
+            let header_titles = ["item 2", "item 3", "item 4", "item 5"];
+            let mut cursor_y = 0.0_f32;
+            for (index, title) in header_titles.iter().enumerate() {
+                scroll_group(&mut core, &mut m, cursor_y);
+                let header = m.header(title);
                 assert_eq!(
                     m.expanded[&header],
                     Some(false),
@@ -346,8 +368,13 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                         .is_none_or(|s| s.background_color.is_transparent())
                 );
                 press(&mut core, &mut m, header);
+                let header_y = (m.origin(header).1 - m.origin(group_scroll).1).max(0.0);
+                cursor_y = header_y;
+                scroll_group(&mut core, &mut m, cursor_y);
+                let header = m.header(title);
+                let surface = m.surface(header);
                 assert_eq!(m.expanded[&header], Some(true));
-                assert!(m.focusable[&header]);
+                assert!(!m.focusable[&header]);
                 let s = &m.styles[&surface];
                 assert_eq!(s.background_color, color(ColorRole::Inset, dark));
                 assert_eq!(
@@ -360,7 +387,7 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                 assert_eq!(s.border_radius.0, style::shape::CODE);
                 assert_eq!(
                     divider_count(&m, surface),
-                    if header == headers[0] { 2 } else { 1 },
+                    if index == 0 { 2 } else { 1 },
                     "one header/body divider plus one between payload blocks"
                 );
                 assert!(!s.overflow_hidden, "focus ring must not be clipped");
@@ -381,6 +408,31 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                     }
                 }
             }
+            // Inspect tail items while scrolled near the end of the virtualized group.
+            assert_type(&m, "thinking paragraph", typography::TOOL_COMMAND);
+            assert_type(&m, "quoted thought", typography::TOOL_COMMAND);
+            assert_type(&m, "thought heading", typography::TOOL);
+            let code = assert_type(&m, "code_start_", typography::TOOL_COMMAND);
+            assert!(
+                m.scrolls.iter().any(|&id| m.within(code, id)),
+                "code still has local scroll owner"
+            );
+            let code_scroll = *m.scrolls.iter().find(|&&id| m.within(code, id)).unwrap();
+            assert!(m.origin(code_scroll).0 + m.frames[&code_scroll].size.width.0 <= width + 0.2);
+            assert_type(&m, "ANSI failure", typography::TOOL_COMMAND);
+            assert_type(&m, "ordinary group prose", typography::BODY);
+            if !child {
+                let terminal_copy = m.copies(m.surface(m.header("item 5")))[0];
+                press(&mut core, &mut m, terminal_copy);
+                assert_eq!(
+                    clipboard.text().as_deref(),
+                    Some("\u{1b}[31mANSI failure\u{1b}[0m\nlast terminal line"),
+                    "ANSI source is copied intact, not only visible text"
+                );
+            }
+            // Scroll back to the top item to verify failure diagnostics, copy and retention.
+            scroll_group(&mut core, &mut m, 0.0);
+            let first_header = m.header("item 2");
             assert!(
                 m.labels.keys().any(|s| s.contains("failure diagnostic")),
                 "failure facts stay in AX"
@@ -389,7 +441,7 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                 .texts
                 .iter()
                 .find(|(id, text)| {
-                    text.text.starts_with("failure diagnostic") && m.within(**id, headers[0])
+                    text.text.starts_with("failure diagnostic") && m.within(**id, first_header)
                 })
                 .unwrap()
                 .0;
@@ -397,27 +449,19 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                 m.frames[&diagnostic].size.width.0 > 0.0,
                 "failure stays visible"
             );
-            let mut retained = HashSet::from([group, group_surface]);
-            for prefix in [
-                "unbroken_output_",
-                "{\n",
-                "thinking paragraph",
-                "quoted thought",
-                "code_start_",
-                "ANSI failure",
-            ] {
-                let id = assert_type(&m, prefix, typography::TOOL_COMMAND);
-                retained.insert(id);
+            let mut retained =
+                HashSet::from([group, group_surface, first_header, m.surface(first_header)]);
+            for prefix in ["unbroken_output_", "{\n"] {
+                retained.insert(assert_type(&m, prefix, typography::TOOL_COMMAND));
             }
-            retained.insert(assert_type(&m, "thought heading", typography::TOOL));
-            assert_type(&m, "ordinary group prose", typography::BODY);
             let output = m.text("unbroken_output_");
             assert_eq!(m.texts[&output].text.to_string(), raw_output());
-            let surface = m.surface(headers[0]);
+            let surface = m.surface(first_header);
             let output_x = m.origin(output).0;
             assert!((output_x - m.origin(surface).0 - dimension::BORDER - space::SM).abs() < 0.2);
             assert!(
-                m.origin(output).1 >= m.origin(headers[0]).1 + m.frames[&headers[0]].size.height.0
+                m.origin(output).1
+                    >= m.origin(first_header).1 + m.frames[&first_header].size.height.0
             );
             let output_label = *m
                 .texts
@@ -429,20 +473,11 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                 assert_eq!(span.style.font_size.0, typography::SECONDARY.size);
                 assert_eq!(span.style.line_height.0, typography::SECONDARY.line_height);
             }
-            let label_surface = m.surface(headers[0]);
-            assert!(m.within(output_label, label_surface));
+            assert!(m.within(output_label, surface));
             assert!(
                 m.origin(m.text("Input")).1 > m.origin(output).1,
                 "Output remains before Input"
             );
-            let code = m.text("code_start_");
-            assert!(
-                m.scrolls.iter().any(|&id| m.within(code, id)),
-                "code still has local scroll owner"
-            );
-            let code_scroll = *m.scrolls.iter().find(|&&id| m.within(code, id)).unwrap();
-            assert!(m.origin(code_scroll).0 + m.frames[&code_scroll].size.width.0 <= width + 0.2);
-            retained.insert(code_scroll);
             let copies = m.copies(surface);
             assert_eq!(copies.len(), if child { 0 } else { 2 });
             if !child {
@@ -460,27 +495,19 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                     Some("{\"input\":42}"),
                     "copy raw JSON, not readable projection"
                 );
-                let terminal_copy = m.copies(m.surface(headers[3]))[0];
-                press(&mut core, &mut m, terminal_copy);
-                assert_eq!(
-                    clipboard.text().as_deref(),
-                    Some("\u{1b}[31mANSI failure\u{1b}[0m\nlast terminal line"),
-                    "ANSI source is copied intact, not only visible text"
-                );
-            }
-            for &header in &headers {
-                retained.insert(header);
-                retained.insert(m.surface(header));
             }
             m.retired.clear();
-            press(&mut core, &mut m, headers[0]);
+            press(&mut core, &mut m, first_header);
             assert!(m.styles[&surface].background_color.is_transparent());
+            // Collapsing item 2 brings item 3 into the viewport without touching its disclosure
+            // state.
+            let second_header = m.header("item 3");
             assert_eq!(
-                m.expanded[&headers[1]],
+                m.expanded[&second_header],
                 Some(true),
                 "independent child expansion"
             );
-            press(&mut core, &mut m, headers[0]);
+            press(&mut core, &mut m, first_header);
             press(&mut core, &mut m, group);
             press(&mut core, &mut m, group);
             core.set_viewport(nsh_core::Size::new(
@@ -492,10 +519,9 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                 retained.is_disjoint(&m.retired),
                 "no payload/disclosure/copy remount on collapse or resize"
             );
-            for &header in &headers {
+            for title in ["item 2"] {
+                let header = m.header(title);
                 assert_eq!(m.expanded[&header], Some(true));
-            }
-            for &header in &headers {
                 let surface = m.surface(header);
                 assert!(
                     m.origin(surface).0 + m.frames[&surface].size.width.0
@@ -503,9 +529,9 @@ fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_c
                 );
             }
             core.set_input_modality(nsh_core::platform::InputModality::Keyboard);
-            core.set_states(headers[0], nsh_core::tailwind::state::FOCUSED);
+            core.set_states(first_header, nsh_core::tailwind::state::FOCUSED);
             m.collect(&mut core);
-            assert!(m.styles[&headers[0]].outline.is_visible());
+            assert!(!m.styles[&first_header].outline.is_visible());
             if !child {
                 let copy = *copies
                     .iter()

@@ -499,10 +499,6 @@ fn read_button() -> nsh_base::ButtonElement {
         .text_color(style::color(style::ColorRole::Text))
         .hover(|s| s.bg(style::color(style::ColorRole::Hover)))
         .active(|s| s.bg(style::color(style::ColorRole::Raised)))
-        .focus(|s| {
-            s.border(px(dimension::BORDER))
-                .border_color(style::color(style::ColorRole::Focus))
-        })
         .disabled_style(|s| s.text_color(style::color(style::ColorRole::Quiet)))
         .selected_style(|s| s.bg(style::color(style::ColorRole::Raised)))
 }

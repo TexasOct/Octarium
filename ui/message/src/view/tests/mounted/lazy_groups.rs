@@ -61,20 +61,52 @@ fn NonGroup() -> impl IntoElement {
 }
 
 #[test]
-fn restored_open_group_and_non_group_children_mount_immediately() {
-    for root in [Root::new::<OpenGroup>(|| ()), Root::new::<NonGroup>(|| ())] {
-        let mut core = Core::new(
-            ApproxTextEngine,
-            nsh_core::Size::new(Points(640.0), Points(500.0)),
-        );
-        core.set_components(nsh_base::registry());
-        core.set_content_culling(false);
-        core.mount_root(&root);
-        let mut state = Mount::default();
-        state.collect(&mut core);
-        assert!(state.texts.contains_key("child-0"));
-        assert!(state.texts.contains_key("child-99"));
-    }
+fn restored_open_group_virtualizes_children_and_non_group_children_mount_immediately() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(640.0), Points(500.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.mount_root(&Root::new::<OpenGroup>(|| ()));
+    let mut state = Mount::default();
+    state.collect(&mut core);
+    assert!(state.texts.contains_key("child-0"));
+    assert!(
+        !state.texts.contains_key("child-99"),
+        "offscreen group children must stay virtualized on initial open"
+    );
+
+    let (&scroll, &content) = state
+        .vertical_scrolls
+        .iter()
+        .max_by(|a, b| a.1.height.0.total_cmp(&b.1.height.0))
+        .expect("group scroll container");
+    let frame_height = state.frames[&scroll].size.height.0;
+    let bottom = (content.height.0 - frame_height).max(0.0);
+    core.set_scroll_offset(scroll, nsh_core::Point::new(Points(0.0), Points(bottom)), 0);
+    core.component_event(
+        scroll,
+        nsh_core::EventKind::Scroll,
+        &nsh_core::EventPayload::Scroll(nsh_core::Point::new(Points(0.0), Points(bottom))),
+    );
+    state.collect(&mut core);
+    assert!(
+        state.texts.contains_key("child-99"),
+        "scrolling the group scroll view materializes tail children"
+    );
+
+    let mut non_group_core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(640.0), Points(500.0)),
+    );
+    non_group_core.set_components(nsh_base::registry());
+    non_group_core.set_content_culling(false);
+    non_group_core.mount_root(&Root::new::<NonGroup>(|| ()));
+    let mut non_group = Mount::default();
+    non_group.collect(&mut non_group_core);
+    assert!(non_group.texts.contains_key("child-0"));
+    assert!(non_group.texts.contains_key("child-99"));
 }
 
 fn mount(root: Root) -> Core<ApproxTextEngine> {

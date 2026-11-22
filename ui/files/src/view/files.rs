@@ -464,7 +464,6 @@ fn tree_row<M: FilesModel>(
                         AccessibilityRole::Text
                     }
                 })
-                .focusable(move || directory.get() || file.get())
                 .accessibility_state(move || nsh_core::AccessibilityState {
                     selected: selected.get(),
                     expanded: directory.get().then(|| row.get().1.expanded),

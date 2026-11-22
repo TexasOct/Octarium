@@ -138,7 +138,6 @@ pub(super) fn header(
             style::row()
                 .role(AccessibilityRole::Button)
                 .accessible(true)
-                .focusable(true)
                 .h(auto())
                 .min_h(px(dimension::TOOL_ROW_MIN))
                 .px(px(dimension::TOOL_ROW_INSET_X))

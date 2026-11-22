@@ -31,7 +31,6 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                 .gap(px(space::MD))
                 .py(px(space::XS))
                 .rounded(px(shape::CONTROL))
-                .focus_visible(|s| s.border_color(style::color(ColorRole::Accent)))
                 .border(px(dimension::BORDER))
                 .border_color(AdaptiveColor::TRANSPARENT)
                 .disabled_style(|s| s.opacity(octarium_ui_theme::design::state::DISABLED_OPACITY))

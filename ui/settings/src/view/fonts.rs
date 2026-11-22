@@ -200,7 +200,6 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .modern_value_field()
                                         .hover(|s| s.border_color(style::color(ColorRole::Muted)))
                                         .active(|s| s.bg(style::color(ColorRole::Inset)))
-                                        .focus(|s| s.border_color(style::color(ColorRole::Focus)))
                                         .style_when(
                                             move || expanded.get(),
                                             |s| {

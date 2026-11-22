@@ -292,7 +292,6 @@ impl State {
     fn send_key_down(&self, event: &NSEvent) -> bool {
         if self.occluded.get()
             || self.view.isHiddenOrHasHiddenAncestor()
-            || self.view.hasMarkedText()
             || !self.view.window().is_some_and(|window| {
                 window
                     .firstResponder()
@@ -313,6 +312,10 @@ impl State {
             || self.quarantine.borrow().is_some()
         {
             return true;
+        }
+        if self.view.hasMarkedText() {
+            self.view.unmarkText();
+            self.view.didChangeText();
         }
         if let Some(proposal) = self.adopted.borrow().clone() {
             let gesture = EditorEvent {
@@ -781,6 +784,13 @@ impl NativeComponent for Host {
         Retained::from(&*self.scroller as &NSView)
     }
     fn command(&mut self, name: &str, _args: &serde_json::Value) {
+        if name == "commitComposition" {
+            if self.state.view.hasMarkedText() {
+                self.state.view.unmarkText();
+                self.state.view.didChangeText();
+            }
+            return;
+        }
         if !matches!(name, "restoreFocus" | "observeFocus") {
             return;
         }

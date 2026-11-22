@@ -9,7 +9,7 @@ mod preset;
 
 use nsh_core::{
     AccessibilityRole,
-    element::{ImageSrc, StyleRefinement, Svg, Tokens, svg},
+    element::{ImageSrc, Svg, Tokens, svg},
     prelude::*,
 };
 pub use preset::{RoleColor, install_preset};
@@ -205,12 +205,10 @@ pub fn row() -> View {
     control_feedback(row_frame())
 }
 
-/// A selector's menu trigger: the row's frame and feedback, but its ring shows
-/// only for the keyboard. A press focuses the trigger so the popup can hand the
-/// focus back when it closes; that pointer focus must not read as a selection
-/// border on a chip that only opens a list.
+/// A selector's menu trigger: the row's frame and feedback without taking
+/// focus or drawing a selection outline box around the chip.
 pub fn menu_trigger() -> View {
-    feedback(row_frame()).focus_visible(focus_ring)
+    feedback(row_frame()).focusable(false)
 }
 
 /// The row's geometry and type, without its feedback states.
@@ -422,7 +420,6 @@ fn icon_action_size(name: &str, icon_size: f32) -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::Text))
         })
         .active(|style| style.bg(color(ColorRole::Raised)))
-        .focus_visible(focus_ring)
         .selected_style(|style| {
             style
                 .bg(color(ColorRole::Raised))
@@ -436,11 +433,11 @@ fn icon_action_size(name: &str, icon_size: f32) -> nsh_base::ButtonElement {
 /// single View press host. Unlike ButtonElement this does not replace the
 /// caller's accessibility state with a selected-only state.
 /// The caller supplies the localized name, expanded value, disabled guard and
-/// press; the native Button role owns keyboard activation on this same host.
+/// press.
 pub fn disclosure_action(name: &str) -> View {
-    control_feedback(view())
+    feedback(view())
         .role(AccessibilityRole::Button)
-        .focusable(true)
+        .focusable(false)
         .flex_row()
         .items_center()
         .justify_center()
@@ -463,13 +460,13 @@ pub fn resize_target() -> View {
         .disabled_style(|style| style.opacity(disabled_opacity()))
 }
 
-/// Dock splitters decorate the entire divider, unlike the short drawer grip.
+/// Dock splitters decorate only the divider line itself (never an outline box).
 pub fn resize_grip() -> View {
     resize_target()
         .w(px(dimension::RESIZE_HANDLE))
-        .hover(|style| style.bg(color(ColorRole::Hover)))
+        .hover(|style| style.bg(color(ColorRole::Border)))
         .active(|style| style.bg(color(ColorRole::Accent)))
-        .focus(focus_ring)
+        .focus_visible(|style| style.bg(color(ColorRole::Focus)))
 }
 
 /// One semantic menu-item host, with the preview's trailing check slot.
@@ -531,7 +528,6 @@ pub fn selectable_card() -> nsh_base::ButtonElement {
         .modern_type(typography::UI)
         .hover(|s| s.bg(color(ColorRole::Hover)))
         .active(|s| s.bg(color(ColorRole::Raised)))
-        .focus_visible(focus_ring)
         .selected_style(|s| {
             s.bg(color(ColorRole::Selection))
                 .text_color(color(ColorRole::Accent))
@@ -558,7 +554,6 @@ pub fn label_action(name: &str) -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::Text))
         })
         .active(|style| style.bg(color(ColorRole::Raised)))
-        .focus_visible(focus_ring)
         .selected_style(|style| {
             style
                 .bg(color(ColorRole::Raised))
@@ -599,11 +594,10 @@ pub fn empty_state(name: &str, title: &str, detail: &str) -> View {
 /// Preserve the legacy `View` signatures while completing their state skins.
 /// Native press/disabled semantics remain with the caller's control root.
 fn control_feedback(base: View) -> View {
-    feedback(base).focus_visible(focus_ring)
+    feedback(base).focusable(false)
 }
 
-/// The shared pointer and disabled states, without a focus treatment: the
-/// caller decides whether the focus ring follows the keyboard only.
+/// The shared pointer and disabled states, without a focus outline box.
 fn feedback(base: View) -> View {
     base.hover(|style| {
         style
@@ -617,14 +611,6 @@ fn feedback(base: View) -> View {
             .text_color(color(ColorRole::Text))
     })
     .disabled_style(|style| style.opacity(disabled_opacity()))
-}
-
-/// An outline never changes the target's layout in the focus state.
-fn focus_ring(style: StyleRefinement) -> StyleRefinement {
-    style
-        .outline(px(dimension::FOCUS_RING))
-        .outline_color(color(ColorRole::Focus))
-        .outline_offset(px(dimension::FOCUS_RING))
 }
 
 /// State-complete native press target; callers own names, values and commands.
@@ -643,7 +629,6 @@ fn quiet_button() -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::Text))
         })
         .active(|style| style.bg(color(ColorRole::Raised)))
-        .focus_visible(focus_ring)
         .disabled_style(|style| style.opacity(disabled_opacity()))
 }
 
@@ -661,7 +646,6 @@ pub fn tab() -> nsh_base::ButtonElement {
         .bg(AdaptiveColor::TRANSPARENT)
         .font_weight(weight::REGULAR)
         .active(|style| style.bg(color(ColorRole::Raised)))
-        .focus_visible(focus_ring)
         .disabled_style(|style| style.opacity(disabled_opacity()))
         .role(AccessibilityRole::Tab)
         .min_w(px(0.0))

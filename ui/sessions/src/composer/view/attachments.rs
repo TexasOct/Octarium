@@ -200,10 +200,6 @@ pub fn composer_attachment_tile(
                 .h_full()
                 .rounded(px(style::shape::INPUT))
                 .bg(style::color(ColorRole::Inset))
-                .focus_visible(|s| {
-                    s.outline(px(dimension::FOCUS_RING))
-                        .outline_color(style::color(ColorRole::Focus))
-                })
                 .accessibility_label(move || Some(metadata.get().into()))
                 .on_press(move || open.set(true))
                 .child(dynamic(move || {
@@ -255,7 +251,6 @@ pub fn composer_attachment_tile(
                         .group_hover(|s| s.opacity(1.0))
                         .hover(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(1.0))
                         .active(|s| s.bg(AdaptiveColor::TRANSPARENT).opacity(0.75))
-                        .focus_visible(|s| s.opacity(1.0))
                         .disabled_style(|s| s.opacity(0.0))
                         .accessibility_label(move || {
                             Some(
@@ -373,10 +368,10 @@ pub(super) fn add_button(
 pub(super) fn add<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
     let busy = signal(false);
     let gate = state.clone();
-    let disabled = computed(move || busy.get() || gate.attachment_remove_disabled());
+    let disabled = computed(move || busy.get() || gate.attachment_add_disabled());
     let skin = state.clone();
     let unavailable = computed(move || {
-        busy.get() || (skin.attachment_remove_disabled() && !skin.ordinary_edit_transient())
+        busy.get() || (skin.attachment_add_disabled() && !skin.ordinary_edit_transient_for_add())
     });
     let notify = use_context::<super::ComposerFeedback>();
     add_button(copy, MessageId::ComposerAttachmentAdd, unavailable)
@@ -386,7 +381,7 @@ pub(super) fn add<M: ComposerModel>(state: Composer<M>, copy: Translations) -> i
             disabled.get()
         })
         .on_press(move || {
-            let Some(source) = state.permission_source() else {
+            let Some(source) = state.attachment_add_source() else {
                 return;
             };
             let request = state.model().with(|model| model.request());

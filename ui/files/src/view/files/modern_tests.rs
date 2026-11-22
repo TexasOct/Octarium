@@ -268,8 +268,8 @@ fn whole_panel_has_one_14pt_indent_per_depth_basename_and_continuous_guides() {
                 if props.accessibility.label.as_deref() == Some("Refresh directory octarium") {
                     assert_eq!(
                         props.focusable,
-                        Some(true),
-                        "refresh is keyboard reachable, not hover-only"
+                        Some(false),
+                        "refresh action avoids focus highlight stops"
                     );
                     refresh_triggers += 1;
                 }

@@ -94,7 +94,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                                 .w_full()
                                 .modern_value_field()
                                 .hover(|s| s.border_color(style::color(ColorRole::Muted)))
-                                .focus(|s| s.border_color(style::color(ColorRole::Focus)))
                                 .style_when(
                                     move || expanded.get(),
                                     |s| {

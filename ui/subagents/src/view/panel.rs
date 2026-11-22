@@ -404,7 +404,6 @@ impl Panel {
                     .px(px(0.0))
                     .justify_center()
                     .role(AccessibilityRole::Button)
-                    .focusable(true)
                     .disabled(move || composing.get())
                     .accessibility_state(move || nsh_core::AccessibilityState {
                         expanded: Some(expanded.get()),
@@ -447,7 +446,6 @@ impl Panel {
                     .py(px(dimension::AGENT_ROW_INSET_Y))
                     .gap(px(dimension::AGENT_TITLE_GAP))
                     .role(AccessibilityRole::Button)
-                    .focusable(true)
                     .disabled(move || composing.get())
                     .accessibility_state(move || nsh_core::AccessibilityState {
                         selected: selected.get(),
@@ -503,7 +501,6 @@ impl Panel {
                     .py(px(dimension::AGENT_FACT_INSET_Y))
                     .modern_type(typography::AGENT_META)
                     .role(AccessibilityRole::Button)
-                    .focusable(true)
                     .disabled(move || composing.get())
                     .label(move || tr(copy, MessageId::SubagentsObservation))
                     .accessibility_state(move || nsh_core::AccessibilityState {

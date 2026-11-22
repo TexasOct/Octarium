@@ -699,7 +699,6 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
                 .w_full()
                 .modern_value_field()
                 .hover(|s| s.border_color(style::color(ColorRole::Muted)))
-                .focus(|s| s.border_color(style::color(ColorRole::Focus)))
                 .style_when(
                     move || expanded.get(),
                     |s| {
@@ -801,7 +800,6 @@ fn action_buttons(
             style::label_action("refresh-cw")
                 .modern_value_field()
                 .hover(|s| s.border_color(style::color(ColorRole::Muted)))
-                .focus(|s| s.border_color(style::color(ColorRole::Focus)))
                 .accessibility_label(move || Some(copy.text(T::SettingsSyntaxReload).into()))
                 .disabled(move || composing.get() || reload_busy.get().is_busy())
                 .on_press(move || {
@@ -832,7 +830,6 @@ fn action_buttons(
                     .bg(style::color(ColorRole::Selection))
                     .border_color(style::color(ColorRole::SelectionBorder))
                     .hover(|s| s.border_color(style::color(ColorRole::Accent)))
-                    .focus(|s| s.border_color(style::color(ColorRole::Focus)))
                     .accessibility_label(move || Some(copy.text(T::SettingsSyntaxImport).into()))
                     .disabled(move || composing.get() || import_busy.get().is_busy())
                     .on_press(move || {

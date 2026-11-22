@@ -19,7 +19,7 @@ mod selectors;
 mod source_editor;
 
 pub use attachments::{composer_attachment_tile, composer_attachment_tray};
-pub use draft_panel::{DraftAttachment, DraftComposerPanel, draft_panel};
+pub use draft_panel::{DraftAttachment, DraftComposerPanel, draft_panel, draft_panel_with_ref};
 pub use layout::{
     composer_column, composer_picker_group, composer_surface, composer_textarea_height,
     composer_toolbar,

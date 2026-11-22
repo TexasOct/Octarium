@@ -7,7 +7,8 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typogra
 use super::source_editor::native_textarea_height;
 use super::{
     SourceEditor, SourceEditorEvent, composer_column, composer_surface,
-    composer_textarea_height as textarea_height, composer_toolbar, source_editor,
+    composer_textarea_height as textarea_height, composer_toolbar,
+    source_editor::source_editor_with_ref,
 };
 use crate::composer::state::{Composer, ComposerModel};
 
@@ -120,6 +121,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
             shelf_height.get() + attachment_height.get() + footer_height.get(),
         )
     });
+    let editor_ref = element_ref();
     let editor = composer_surface()
         .child(
             view()
@@ -129,7 +131,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .on_layout(move |bounds: &Bounds<Points>| record_height(attachment_height, bounds))
                 .child(super::attachments::tray(attachments, copy)),
         )
-        .child(source_editor(
+        .child(source_editor_with_ref(
             SourceEditor {
                 proposal: std::rc::Rc::new(move || proposal.editor_proposal()),
                 completion: std::rc::Rc::new(move || completion_policy.completion_policy()),
@@ -146,6 +148,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
             textarea,
             options,
             "session-composer",
+            editor_ref,
         ))
         .child(
             composer_toolbar()
@@ -171,7 +174,10 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                             super::probes::send();
                             send_disabled.get()
                         })
-                        .on_press(move || send.send()),
+                        .on_press(move || {
+                            editor_ref.command("commitComposition", serde_json::Value::Null);
+                            send.send();
+                        }),
                 ),
         );
     let shortcuts = use_context::<super::ComposerShortcuts>();
@@ -196,7 +202,8 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .on_layout(move |bounds: &Bounds<Points>| record_height(footer_height, bounds))
                 .child(
                     text(move || {
-                        let message = match delivery_hint
+                        let shortcut = shortcuts.and_then(super::ComposerShortcuts::hint);
+                        match delivery_hint
                             .current()
                             .get()
                             .and_then(|row| row.composer.mode)
@@ -204,19 +211,23 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                             Some(
                                 octarium_api::commands::PromptMode::Steer
                                 | octarium_api::commands::PromptMode::FollowUp,
-                            ) => MessageId::SessionQueueSubmitHint,
-                            Some(octarium_api::commands::PromptMode::Prompt) => {
-                                MessageId::SessionExplicitSendHint
-                            }
-                            None => MessageId::SessionWaitForTurnHint,
-                        };
-                        let label = super::tr(copy, message, &[]);
-                        if message != MessageId::SessionWaitForTurnHint
-                            && let Some(hint) = shortcuts.and_then(super::ComposerShortcuts::hint)
-                        {
-                            format!("{label} · {hint}")
-                        } else {
-                            label
+                            ) => match shortcut {
+                                Some(hint) => super::tr(
+                                    copy,
+                                    MessageId::SessionShortcutQueueHint,
+                                    &[("shortcut", octarium_i18n::message::UiValue::Text(hint))],
+                                ),
+                                None => super::tr(copy, MessageId::SessionQueueSubmitHint, &[]),
+                            },
+                            Some(octarium_api::commands::PromptMode::Prompt) => match shortcut {
+                                Some(hint) => super::tr(
+                                    copy,
+                                    MessageId::SessionShortcutSendHint,
+                                    &[("shortcut", octarium_i18n::message::UiValue::Text(hint))],
+                                ),
+                                None => super::tr(copy, MessageId::SessionExplicitSendHint, &[]),
+                            },
+                            None => super::tr(copy, MessageId::SessionWaitForTurnHint, &[]),
                         }
                     })
                     .modern_type(typography::COMPOSER_HINT)

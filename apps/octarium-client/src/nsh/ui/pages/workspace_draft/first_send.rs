@@ -19,6 +19,7 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(super) struct Input {
     pub editor: LocalDraftEditor,
+    pub editor_ref: nsh_core::element::ElementRef,
     pub body: Signal<String>,
     pub entries: Signal<Vec<DraftAttachment>>,
     pub target: Signal<Option<WorkspaceDraftTarget>>,
@@ -171,16 +172,17 @@ pub(super) fn actions(
     let can_send = computed(move || {
         page.get() == Page::LocalDraft
             && !occlusion.is_some_and(Occlusion::blocked)
-            && !composing.get()
             && !input.sending.get()
             && !input.picking_images.get()
             && !blocked.get()
             && !input.save.error.with(Option::is_some)
-            && !(input.body.with(|body| body.trim().is_empty())
+            && !(input
+                .body
+                .with(|body| !input.editor.has_sendable_text(body))
                 && input.entries.with(Vec::is_empty))
             && !unsupported_attachment()
             && ready().is_some()
-            && input.body.with(|body| input.editor.ready_for_text(body))
+            && input.body.with(|body| input.editor.ready_for_send(body))
     });
     let send: Rc<dyn Fn()> = Rc::new(move || {
         if !can_send.get_untracked() {
@@ -227,6 +229,20 @@ pub(super) fn actions(
             input.sending.set(true);
         }
     });
+    let pending_send = signal(false);
+    {
+        let send = send.clone();
+        effect(move || {
+            if page.get() != Page::LocalDraft {
+                pending_send.set(false);
+                return;
+            }
+            if pending_send.get() && !composing.get() {
+                pending_send.set(false);
+                send();
+            }
+        });
+    }
     let press = send.clone();
     let shortcuts = use_context::<octarium_ui_sessions::composer::view::ComposerShortcuts>();
     let toolbar = view()
@@ -267,7 +283,18 @@ pub(super) fn actions(
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::WorkspaceDraftSendAccessibility).into())
                         })
-                        .on_press(move || press()),
+                        .on_press(move || {
+                            if composing.get_untracked() {
+                                if can_send.get_untracked() {
+                                    pending_send.set(true);
+                                    input
+                                        .editor_ref
+                                        .command("commitComposition", serde_json::Value::Null);
+                                }
+                            } else {
+                                press();
+                            }
+                        }),
                 ),
         );
     (toolbar, send)

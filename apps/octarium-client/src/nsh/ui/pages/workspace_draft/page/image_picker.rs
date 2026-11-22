@@ -16,7 +16,6 @@ use crate::nsh::{ui::notifications::Notifications, window::Page};
 #[derive(Clone, Copy)]
 pub(super) struct Input {
     pub page: Signal<Page>,
-    pub composing: Signal<bool>,
     pub picking_images: Signal<bool>,
     pub sending: Signal<bool>,
     pub body: Signal<String>,
@@ -37,7 +36,6 @@ pub(super) fn action(
     });
     let disabled = computed(move || {
         input.page.get() != Page::LocalDraft
-            || input.composing.get()
             || input.picking_images.get()
             || input.sending.get()
             || occlusion.is_some_and(Occlusion::blocked)

@@ -497,7 +497,8 @@ composer-delivery-refused = 投递被拒绝。草稿已保留。{ $reason }
 composer-draft-receipt-unreadable = 原始本地草稿回执无法读取；保留其观察者与不可变事务。{ $reason }
 session-expand-details = 展开{ $title }
 session-collapse-details = 收起{ $title }
-session-explicit-send-hint = Enter 换行 · 点击发送提交
+session-explicit-send-hint = Enter 换行 · 发送提交
+session-shortcut-send-hint = Enter 换行 · { $shortcut } 发送
 
 ## Workspace
 
@@ -1041,7 +1042,8 @@ session-queue-refused = 队列操作被拒绝：{ $reason }。不会自动重发
 session-queue-edit-recovery = 编辑会将所选消息移出队列，将其原文和图片追加到现有草稿。其他排队消息仍保留在队列中。
 session-queue-send-now-unavailable = 优先发送不会中断当前工作。暂不支持立即发送任意排队项。“继续队列”仅在设置已确认时执行暂停的队首。
 session-queue-image-count = 图片：{ $count }
-session-queue-submit-hint = Enter 换行 · 点击“添加消息到队列”排队，不中断当前工作
+session-queue-submit-hint = Enter 换行 · 加入队列，不中断当前工作
+session-shortcut-queue-hint = Enter 换行 · { $shortcut } 加入队列，不中断当前工作
 
 session-queue-legacy-proof = 较早的导入记录归属不明确。取回的内容仍被保留，不会再次导入或确认。
 session-stop-returned-work-saved = 取回的排队内容已保存到草稿。

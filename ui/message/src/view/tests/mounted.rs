@@ -101,6 +101,7 @@ struct Mount {
     texts: HashMap<String, NodeId>,
     focusable: HashMap<NodeId, bool>,
     reply_copy_nodes: std::collections::HashSet<NodeId>,
+    vertical_scrolls: HashMap<NodeId, nsh_core::Size<Points>>,
 }
 impl Mount {
     fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
@@ -116,6 +117,16 @@ impl Mount {
                     MountItem::Insert { parent, child, .. } => {
                         self.parents.insert(child, parent);
                     }
+                    MountItem::ScrollConfig {
+                        id,
+                        horizontal: false,
+                        ..
+                    } => {
+                        self.vertical_scrolls.entry(id).or_default();
+                    }
+                    MountItem::ScrollContent { id, size } => {
+                        self.vertical_scrolls.insert(id, size);
+                    }
                     MountItem::ViewProps { id, props } => {
                         // Native Button installs on_press; NSH's documented default is
                         // focusable=None => press targets are keyboard stops.
@@ -129,6 +140,16 @@ impl Mount {
                     }
                     MountItem::Text { id, text, .. } => {
                         self.texts.insert(text.text.to_string(), id);
+                    }
+                    MountItem::Delete { id } => {
+                        self.frames.remove(&id);
+                        self.styles.remove(&id);
+                        self.parents.remove(&id);
+                        self.focusable.remove(&id);
+                        self.reply_copy_nodes.remove(&id);
+                        self.vertical_scrolls.remove(&id);
+                        self.labels.retain(|_, node| *node != id);
+                        self.texts.retain(|_, node| *node != id);
                     }
                     _ => {}
                 }
@@ -213,7 +234,7 @@ fn actual_timestamp_and_missing_time_keep_metadata_geometry() {
             core.set_states(copy, nsh_core::tailwind::state::FOCUSED);
             mount.collect(&mut core);
             assert_opacity(&mount, 1.0, "keyboard focus");
-            assert!(mount.focusable[&copy] && mount.styles[&copy].outline.is_visible());
+            assert!(mount.focusable[&copy] && !mount.styles[&copy].outline.is_visible());
             core.set_states(copy, 0);
             // NSH coalesces blur/focus reports until the next display frame.
             core.run_frame(std::time::Instant::now());
@@ -379,8 +400,8 @@ fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy
             );
             assert_eq!(mount.frames, before, "focus must not change geometry");
             assert!(
-                mount.styles[&copy].outline.is_visible(),
-                "native keyboard focus ring"
+                !mount.styles[&copy].outline.is_visible(),
+                "buttons avoid focus outline rings"
             );
             assert!(core.component_event(
                 copy,

@@ -281,7 +281,6 @@ fn action() -> nsh_base::ButtonElement {
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
         .hover(|style| style.bg(move || theme().accent))
-        .focus(|style| style.border_color(move || theme().ring))
         .active(|style| style.opacity(0.7))
 }
 

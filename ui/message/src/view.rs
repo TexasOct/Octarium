@@ -203,8 +203,10 @@ fn standard_message(
     // it. Once visited, keep those owners across collapse (selection, local
     // scroll and independent child disclosure are not reconstructible here).
     let visited = std::cell::Cell::new(false);
+    let is_group = row.with(|row| row.group);
+    let children_rows = computed(move || row.with(|row| row.children.clone()));
     let mount_children = computed(move || {
-        if !row.with(|row| row.group) || open.get() {
+        if !is_group || open.get() {
             visited.set(true);
         }
         visited.get()
@@ -334,21 +336,61 @@ fn standard_message(
                         .child(when(
                             move || mount_children.get(),
                             move || {
-                                each(
-                                    move || row.with(|row| row.children.clone()),
-                                    |child| child.id,
-                                    move |child, _| {
-                                        row_in_context(
-                                            child,
-                                            disclosures,
-                                            current,
-                                            replies,
-                                            style_kind,
-                                            copy,
-                                            child_grouped,
-                                        )
-                                    },
-                                )
+                                if is_group {
+                                    virtual_list(
+                                        move || children_rows.with(Vec::len),
+                                        move |position| {
+                                            let bound = computed(move || {
+                                                children_rows.with(|rows| {
+                                                    rows.get(position.index()).cloned()
+                                                })
+                                            });
+                                            each(
+                                                move || bound.get().into_iter().collect::<Vec<_>>(),
+                                                |child| child.id,
+                                                move |child, _| {
+                                                    row_in_context(
+                                                        child,
+                                                        disclosures,
+                                                        current,
+                                                        replies,
+                                                        style_kind,
+                                                        copy,
+                                                        child_grouped,
+                                                    )
+                                                },
+                                            )
+                                        },
+                                    )
+                                    .keys(move || {
+                                        children_rows.with(|rows| {
+                                            rows.iter().map(|child| child.id).collect::<Vec<_>>()
+                                        })
+                                    })
+                                    .viewport(ListViewport::Parent)
+                                    .estimated_item_size(px(dimension::TOOL_ROW_MIN))
+                                    .row_gap(px(space::XS))
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .into_element()
+                                } else {
+                                    each(
+                                        move || children_rows.get(),
+                                        |child| child.id,
+                                        move |child, _| {
+                                            row_in_context(
+                                                child,
+                                                disclosures,
+                                                current,
+                                                replies,
+                                                style_kind,
+                                                copy,
+                                                child_grouped,
+                                            )
+                                        },
+                                    )
+                                    .into_element()
+                                }
                             },
                         )),
                 );

@@ -345,7 +345,7 @@ fn subagent_notice_mounted_compact_keyboard_focus_and_exact_copy_in_both_themes_
         m.collect(&mut core);
         let header = m.header("Attention required");
         assert_eq!(m.expanded[&header], Some(false));
-        assert!(m.focusable[&header]);
+        assert!(!m.focusable[&header]);
         assert!(m.frames[&header].size.height.0 < 90.0);
         assert!(
             m.labels
@@ -360,7 +360,7 @@ fn subagent_notice_mounted_compact_keyboard_focus_and_exact_copy_in_both_themes_
         core.set_input_modality(nsh_core::platform::InputModality::Keyboard);
         core.set_states(header, nsh_core::tailwind::state::FOCUSED);
         m.collect(&mut core);
-        assert!(m.styles[&header].outline.is_visible());
+        assert!(!m.styles[&header].outline.is_visible());
         press(&mut core, &mut m, header);
         assert_eq!(m.expanded[&header], Some(true));
         let surface = m.surface(header);

@@ -129,7 +129,7 @@ fn send_accepts_committed_text_without_waiting_for_ack_or_disk() {
     panel.editor(&composer, EditorKind::Changed, " \n", false, 2);
     assert!(panel.disabled(label));
     panel.editor(&composer, EditorKind::Changed, "中文", true, 2);
-    assert!(panel.disabled(label));
+    assert!(!panel.disabled(label));
     panel.editor(&composer, EditorKind::Changed, "中文", false, 2);
     assert!(!panel.disabled(label));
     let c = composer.clone();
@@ -182,8 +182,8 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
     assert!(!panel.disabled(MessageId::SessionSendAccessibility));
     assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
     panel.editor(&composer, EditorKind::Changed, "unsent draft候", true, 13);
-    assert!(panel.disabled(MessageId::SessionSendAccessibility));
-    assert!(panel.disabled(MessageId::ComposerAttachmentAdd));
+    assert!(!panel.disabled(MessageId::SessionSendAccessibility));
+    assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
     super::super::super::probes::take();
     for (text, head) in [
         ("unsent draft候选", 14),
@@ -199,8 +199,8 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
         (0, 0),
         "stable marked-input controls recomputed: {counts:?}"
     );
-    assert!(panel.disabled(MessageId::SessionSendAccessibility));
-    assert!(panel.disabled(MessageId::ComposerAttachmentAdd));
+    assert!(!panel.disabled(MessageId::SessionSendAccessibility));
+    assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));
     panel.editor(&composer, EditorKind::Changed, "unsent draft", false, 12);
     assert!(
         !panel.disabled(MessageId::SessionSendAccessibility),

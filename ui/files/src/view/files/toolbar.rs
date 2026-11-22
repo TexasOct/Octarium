@@ -10,7 +10,6 @@ use super::*;
 fn tool() -> nsh_core::element::View {
     let clear = nsh_core::element::AdaptiveColor::TRANSPARENT;
     style::menu_trigger()
-        .focusable(true)
         .role(AccessibilityRole::Button)
         .justify_center()
         .w(px(24.0))

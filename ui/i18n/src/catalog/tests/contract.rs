@@ -202,6 +202,7 @@ fn fixture(name: &str, number: i64) -> Option<UiValue> {
         "coverage" => Some(UiValue::Text("coverage".into())),
         "turn" => Some(UiValue::Text("turn".into())),
         "type" => Some(UiValue::Text("image/png".into())),
+        "shortcut" => Some(UiValue::Text("⌘ Enter".into())),
         _ => None,
     }
 }

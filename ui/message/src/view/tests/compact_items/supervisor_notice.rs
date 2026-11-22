@@ -266,7 +266,7 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
         m.collect(&mut core);
         let header = m.header("Subagent decision request");
         assert_eq!(m.expanded[&header], Some(false));
-        assert!(m.focusable[&header]);
+        assert!(!m.focusable[&header]);
         assert!(m.labels.keys().any(|s| s.contains("Reply requested")));
         assert!(
             !m.labels
@@ -278,7 +278,7 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
         core.set_input_modality(nsh_core::platform::InputModality::Keyboard);
         core.set_states(header, nsh_core::tailwind::state::FOCUSED);
         m.collect(&mut core);
-        assert!(m.styles[&header].outline.is_visible());
+        assert!(!m.styles[&header].outline.is_visible());
         // Semantic Press is what the native keyboard/AX activation dispatches;
         // this does not attest OS key routing or native AX.
         press(&mut core, &mut m, header);

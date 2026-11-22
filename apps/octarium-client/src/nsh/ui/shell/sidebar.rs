@@ -299,11 +299,6 @@ pub(crate) fn navigation(
                                     .text_color(style::color(ColorRole::Text))
                             })
                             .active(|s| s.bg(style::color(ColorRole::Raised)))
-                            .focus_visible(|s| {
-                                s.outline(px(dimension::BORDER))
-                                    .outline_color(style::color(ColorRole::Focus))
-                                    .outline_offset(px(0.0))
-                            })
                             // Admission remains guarded without dimming navigation facts.
                             .disabled_style(|s| s.opacity(1.0))
                             .selected(move || !in_draft() && row.get().selected)

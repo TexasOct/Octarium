@@ -19,7 +19,8 @@ use octarium_ui_sessions::composer::{
     local_draft::LocalDraftEditor,
     view::{
         ComposerOptions, ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch,
-        DraftAttachment, DraftComposerPanel, composer_column, composer_picker, draft_panel,
+        DraftAttachment, DraftComposerPanel, composer_column, composer_picker,
+        draft_panel_with_ref,
     },
 };
 use octarium_ui_theme::style::{self, ModernStyled, space, typography};
