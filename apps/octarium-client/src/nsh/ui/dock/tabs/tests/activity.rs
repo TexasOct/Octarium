@@ -56,7 +56,6 @@ fn ActivityFixture() -> impl IntoElement {
                     completion: None,
                     unread: false,
                     last_activity: None,
-                    preview: None,
                 },
             );
         }

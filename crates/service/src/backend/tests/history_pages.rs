@@ -186,6 +186,56 @@ fn with_held_history_registry(h: &mut Harness, run: impl FnOnce(&mut Harness)) {
 }
 
 #[test]
+fn removing_resource_revokes_viewport_stamp_without_republishing() {
+    let mut h = harness();
+    let key = h.session_key("viewport-custody-removal");
+    let (path, _) = h.saved_fixture(&key.session.0);
+    bind_pi_file_backend(&mut h, &key, &path);
+    let registry = h.worker.state.services.registry.clone();
+    let epoch = registry.try_active_member_epoch(&key).unwrap().unwrap();
+
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let detail = h.backend.session_detail(&key, epoch, None).unwrap();
+    let source = octarium_api::snapshots::ViewportSource {
+        service: h.backend.identity(),
+        publication: detail.publication,
+    };
+    assert!(
+        h.backend
+            .with_viewport_source(&key, epoch, &source, &mut || {})
+            .unwrap()
+    );
+
+    // Keep both the old publication and the removed resource alive.
+    let _removed = h.worker.state.sessions.remove(&key.session).unwrap();
+    assert_eq!(registry.try_active_member_epoch(&key).unwrap(), Some(epoch));
+    assert_eq!(
+        h.backend
+            .session_detail(&key, epoch, None)
+            .unwrap()
+            .publication,
+        source.publication
+    );
+    assert!(
+        !h.backend
+            .with_viewport_source(&key, epoch, &source, &mut || {
+                panic!("removed resource must not authorize the old stamp");
+            })
+            .unwrap()
+    );
+}
+
+#[test]
 fn history_registry_distinguishes_contention_from_changed_ownership() {
     let mut h = harness();
     let id = "pi-history-registry-busy-canary";
@@ -295,9 +345,24 @@ fn history_registry_distinguishes_contention_from_changed_ownership() {
     assert!(older.next_older.is_none());
 
     // Rebind the exact same native identity under a new membership epoch. The
-    // old cursor still names a live reader, but must not authorize another page.
+    // old cursor and viewport publication no longer name authorized facts.
     let registry = h.worker.state.services.registry.clone();
     let binding = registry.session_binding(&key.session).unwrap();
+    let old_epoch = registry.try_active_member_epoch(&key).unwrap().unwrap();
+    let detail = h.backend.session_detail(&key, old_epoch, None).unwrap();
+    let source = octarium_api::snapshots::ViewportSource {
+        service: h.backend.identity(),
+        publication: detail.publication,
+    };
+    let mut called = false;
+    assert!(
+        h.backend
+            .with_viewport_source(&key, old_epoch, &source, &mut || {
+                called = true;
+            })
+            .unwrap()
+    );
+    assert!(called);
     let (mut definition, _) = registry.registered(&key.workspace.workspace).unwrap();
     definition.session_ids.retain(|id| id != &key.session);
     registry.update_workspace(definition).unwrap();
@@ -307,6 +372,15 @@ fn history_registry_distinguishes_contention_from_changed_ownership() {
             vec![(binding.session_id, binding.agent, binding.native)],
         )
         .unwrap();
+    let new_epoch = registry.try_active_member_epoch(&key).unwrap().unwrap();
+    assert_ne!(new_epoch, old_epoch);
+    assert!(
+        !h.backend
+            .with_viewport_source(&key, new_epoch, &source, &mut || {
+                panic!("rebound membership cannot verify the old publication");
+            })
+            .unwrap()
+    );
     let stale = query(&h, Some(cursor.clone()));
     h.worker.inner.run_once();
     run_jobs(&mut h);

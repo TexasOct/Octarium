@@ -2059,6 +2059,13 @@ impl Presentation {
         self.stream_revision = Some(revision.stream.retain());
     }
 
+    /// Counters can repeat across detail baselines. Reconcile the new source
+    /// with existing display atoms instead of treating equal counters as proof.
+    pub(crate) fn refresh_detail_source(&mut self) {
+        self.source_revision = None;
+        self.stream_source_revision = None;
+    }
+
     pub fn update_read(
         &mut self,
         conversation: TranscriptRead<'_>,

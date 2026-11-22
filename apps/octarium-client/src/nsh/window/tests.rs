@@ -36,6 +36,17 @@ fn SessionRoundTrip() -> impl IntoElement {
     state.install_local_topology(Some(preferences.local_state()), store);
     cleanup(move || drop(preferences));
     STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
+    let reader = state.clone();
+    effect(move || {
+        let request = reader.model.with(|m| m.request);
+        let service = reader.model.with(|m| m.service.clone());
+        let keys = reader.selected.get().into_iter().collect();
+        reader
+            .connection
+            .as_ref()
+            .unwrap()
+            .set_reading_demand(request, service, keys, None);
+    });
     let retained = state.clone();
     view()
         .child(view().w(px(20.0)).h(px(20.0)).on_press(|| {

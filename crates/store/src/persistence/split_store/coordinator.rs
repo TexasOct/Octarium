@@ -452,6 +452,10 @@ enum ClientPreferenceCommand {
         revision: u64,
         preferences: octarium_domain::settings::file_tree::FileTreePreferences,
     },
+    ScheduleShortcutPatch {
+        revision: u64,
+        patch: octarium_domain::settings::shortcuts::ShortcutPatch,
+    },
     ScheduleFonts {
         revision: u64,
         fonts: octarium_domain::settings::fonts::FontPreferences,
@@ -831,6 +835,23 @@ impl ClientPreferenceCoordinator {
         Ok(revision)
     }
 
+    pub fn schedule_shortcut_patch(
+        &mut self,
+        patch: octarium_domain::settings::shortcuts::ShortcutPatch,
+    ) -> Result<u64, String> {
+        let revision = self.next_revision;
+        let next = revision
+            .checked_add(1)
+            .ok_or("Client shortcut revision exhausted")?;
+        self.commands
+            .as_ref()
+            .ok_or("Client preference worker has shut down")?
+            .send(ClientPreferenceCommand::ScheduleShortcutPatch { revision, patch })
+            .map_err(|_| "Client preference worker is unavailable")?;
+        self.next_revision = next;
+        Ok(revision)
+    }
+
     pub fn schedule_fonts(
         &mut self,
         fonts: octarium_domain::settings::fonts::FontPreferences,
@@ -1125,6 +1146,13 @@ fn client_preference_worker(
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.file_tree = Some(preferences);
+                deadline = Some(Instant::now() + debounce);
+            }
+            Some(ClientPreferenceCommand::ScheduleShortcutPatch { revision, patch }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update.shortcuts.extend(patch);
                 deadline = Some(Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleFonts { revision, fonts }) => {

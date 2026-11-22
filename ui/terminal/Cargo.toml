@@ -10,7 +10,7 @@ alacritty_terminal.workspace = true
 octarium-api.workspace       = true
 octarium-domain.workspace    = true
 octarium-logging.workspace   = true
-octarium-sync.workspace    = true
+octarium-sync.workspace      = true
 
 # The terminal leaf (`view`), localized shell projections and its AppKit grid.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -24,9 +24,9 @@ serde.workspace              = true
 serde_json.workspace         = true
 
 [[test]]
-name = "window_reentry"
-path = "tests/window_reentry.rs"
 harness = false
+name    = "window_reentry"
+path    = "tests/window_reentry.rs"
 
 [dev-dependencies]
 serde_json.workspace = true

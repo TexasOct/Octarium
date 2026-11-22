@@ -88,6 +88,8 @@ pub struct ClientStateV4 {
     #[serde(default)]
     pub fonts: octarium_domain::settings::fonts::FontPreferences,
     #[serde(default)]
+    pub shortcuts: octarium_domain::settings::shortcuts::ShortcutPreferences,
+    #[serde(default)]
     pub materials: octarium_domain::settings::material::MaterialPreferences,
     #[serde(default)]
     pub file_tree: octarium_domain::settings::file_tree::FileTreePreferences,
@@ -107,6 +109,7 @@ impl ClientStateV4 {
             locale_override: None,
             syntax_themes: SyntaxThemePreferences::default(),
             fonts: Default::default(),
+            shortcuts: Default::default(),
             materials: Default::default(),
             file_tree: Default::default(),
             active_workspace: None,
@@ -146,6 +149,9 @@ impl ClientStateV4 {
         if !self.fonts.is_valid() {
             return Err(ClientStateError::InvalidFont);
         }
+        self.shortcuts
+            .validate(octarium_domain::settings::shortcuts::Platform::current())
+            .map_err(|_| ClientStateError::InvalidShortcuts)?;
         let mut seen = HashSet::new();
         for entry in &self.backends {
             if !seen.insert(entry.backend_id.clone()) {
@@ -266,6 +272,7 @@ pub enum ClientStateError {
     InvalidLocale,
     InvalidSyntaxTheme,
     InvalidFont,
+    InvalidShortcuts,
     FileLanguageWithoutWorkspace,
     TooManyBackends,
     DuplicateBackend,

@@ -17,9 +17,10 @@ pub(in crate::view) enum Section {
     SyntaxDark,
     Resources,
     Language,
+    Shortcuts,
 }
 impl Section {
-    pub(in crate::view) const ALL: [Self; 11] = [
+    pub(in crate::view) const ALL: [Self; 12] = [
         Self::Theme,
         Self::Accent,
         Self::Material,
@@ -31,6 +32,7 @@ impl Section {
         Self::SyntaxDark,
         Self::Resources,
         Self::Language,
+        Self::Shortcuts,
     ];
     pub(in crate::view) fn id(self) -> &'static str {
         match self {
@@ -45,6 +47,7 @@ impl Section {
             Self::SyntaxDark => "settings-syntax-dark",
             Self::Resources => "settings-resources",
             Self::Language => "settings-language",
+            Self::Shortcuts => "settings-shortcuts",
         }
     }
     pub(in crate::view) fn page(self) -> Page {
@@ -53,6 +56,7 @@ impl Section {
             Self::UnifiedFont | Self::UiFont | Self::FileFont | Self::TerminalFont => Page::Fonts,
             Self::SyntaxLight | Self::SyntaxDark | Self::Resources => Page::Syntax,
             Self::Language => Page::Language,
+            Self::Shortcuts => Page::Shortcuts,
         }
     }
     pub(in crate::view) fn caption(self) -> T {
@@ -68,6 +72,7 @@ impl Section {
             Self::SyntaxDark => T::SyntaxDarkTheme,
             Self::Resources => T::SettingsSyntaxResources,
             Self::Language => T::LocaleAccessibility,
+            Self::Shortcuts => T::SettingsShortcuts,
         }
     }
     pub(in crate::view) fn first(page: Page) -> Self {
@@ -99,7 +104,7 @@ pub(in crate::view) struct Document {
     /// An explicit directory activation, including repeated activation of the
     /// same section. The shell uses this only to dismiss its compact drawer.
     pub(in crate::view) requests: Signal<u64>,
-    anchors: Signal<[Option<f32>; 11]>,
+    anchors: Signal<[Option<f32>; Section::ALL.len()]>,
     geometry: Signal<Geometry>,
     requested: Signal<Option<Section>>,
     pinned: Signal<Option<Destination>>,
@@ -113,7 +118,7 @@ impl Document {
         Self {
             active: signal(Section::Theme),
             requests: signal(0),
-            anchors: signal([None; 11]),
+            anchors: signal([None; Section::ALL.len()]),
             geometry: signal(Geometry::default()),
             requested: signal(None),
             pinned: signal(None),
@@ -242,9 +247,14 @@ impl Document {
     }
 }
 
-fn section_at(anchors: &[Option<f32>; 11], offset: f32, height: f32, content: f32) -> Section {
+fn section_at(
+    anchors: &[Option<f32>; Section::ALL.len()],
+    offset: f32,
+    height: f32,
+    content: f32,
+) -> Section {
     if content > height && offset + height >= content - 1.0 {
-        return Section::Language;
+        return Section::Shortcuts;
     }
     Section::ALL
         .into_iter()
@@ -268,7 +278,7 @@ mod tests {
         }
         assert_eq!(
             section_at(&anchors, 900.0, 400.0, 1300.0),
-            Section::Language
+            Section::Shortcuts
         );
     }
 }

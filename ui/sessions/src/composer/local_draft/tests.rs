@@ -51,6 +51,7 @@ fn Fixture() -> impl IntoElement {
                 move |marked| composition.borrow_mut().push(Effect::Composing(marked)),
                 move |reason| error.borrow_mut().push(Effect::Error(reason)),
                 move |paste| effects.borrow_mut().push(Effect::Paste(paste.files)),
+                || {},
             ),
             computed(move || {
                 editor

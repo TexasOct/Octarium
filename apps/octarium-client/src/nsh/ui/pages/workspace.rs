@@ -70,21 +70,29 @@ pub(in crate::nsh) fn workspace_landing(
         )
 }
 
+pub(in crate::nsh) fn workspace_visible(
+    state: &ViewState,
+    settings_open: Signal<bool>,
+) -> Memo<bool> {
+    let page = state.page;
+    computed(move || {
+        !settings_open.get() && page.with(|page| *page == crate::nsh::window::Page::Workspace)
+    })
+}
+
 /// Keep one inset frame for both the workspace landing and the selected workspace.
 pub(in crate::nsh) fn workspace_area(
     state: &ViewState,
     layout: &Layout,
     settings_open: Signal<bool>,
 ) -> View {
-    let page = state.page;
+    let visible = workspace_visible(state, settings_open);
     let gap = layout.gap;
-    octarium_ui_surface::window::retained_page(move || {
-        settings_open.get() || page.with(|page| *page != crate::nsh::window::Page::Workspace)
-    })
-    .relative()
-    .flex_row()
-    .px(move || px(gap.get()))
-    .py(move || px(gap.get()))
+    octarium_ui_surface::window::retained_page(move || !visible.get())
+        .relative()
+        .flex_row()
+        .px(move || px(gap.get()))
+        .py(move || px(gap.get()))
 }
 
 /// One permanent relative parent; splitting never reparents a native editor.
@@ -92,16 +100,65 @@ pub(in crate::nsh) fn workspace_tiles(
     state: ViewState,
     layout: Layout,
     ui_family: Memo<Option<String>>,
-    file_family: Memo<String>,
-    terminal_family: Memo<String>,
+    workspace_visible: Memo<bool>,
+    content_fonts: (Memo<String>, Memo<String>),
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     syntax: Option<octarium_ui_syntax::service::SyntaxService>,
 ) -> impl IntoElement {
     use crate::nsh::ui::dock::projection as tiles;
+    let (file_family, terminal_family) = content_fonts;
     let size = signal((0.0, 0.0));
     // Internal seams reserve only the divider stroke, not the shell's outer inset.
     let gap = computed(|| dimension::BORDER);
     let projection = tiles::projection(state.clone(), size, gap, dimension::SPLIT_PANE_MIN);
+    if let Some(connection) = state.connection.clone() {
+        let state = state.clone();
+        let inspector_page = layout.subagents_visible;
+        let inspector_open = layout.inspector_open();
+        let inspector_session = state.active_session();
+        let scope = computed(move || {
+            state
+                .model
+                .with(|m| (m.request, m.service.clone(), m.selected.clone()))
+        });
+        let wanted = computed(move || {
+            let (request, service, workspace) = scope.get();
+            let visible: std::collections::HashSet<_> =
+                if workspace_visible.get() && service.is_some() && workspace.is_some() {
+                    state.topology.with(|topology| {
+                        projection.with(|p| {
+                            p.leaves
+                                .iter()
+                                .filter_map(|(leaf, _)| {
+                                    if !topology.contains(*leaf) {
+                                        return None;
+                                    }
+                                    let owner = state.for_leaf(leaf.0);
+                                    let key = owner
+                                        .session_surface
+                                        .get()
+                                        .then(|| owner.selected.get())
+                                        .flatten()?;
+                                    (Some(&key.workspace) == workspace.as_ref()).then_some(key)
+                                })
+                                .collect()
+                        })
+                    })
+                } else {
+                    Default::default()
+                };
+            let inspector =
+                (workspace_visible.get() && inspector_open.get() && inspector_page.get())
+                    .then(|| inspector_session.get())
+                    .flatten()
+                    .filter(|key| Some(&key.workspace) == workspace.as_ref());
+            (request, service, visible, inspector)
+        });
+        effect(move || {
+            let (request, service, visible, inspector) = wanted.get();
+            connection.set_reading_demand(request, service, visible, inspector);
+        });
+    }
     let card_layout = layout.clone();
     let drag_root = element_ref();
     let mut root = view()
@@ -159,7 +216,8 @@ pub(in crate::nsh) fn workspace_tiles(
                     return false;
                 };
                 let owner = reading_state.for_leaf(leaf.0);
-                rect.get().is_some()
+                workspace_visible.get()
+                    && rect.get().is_some()
                     && owner.session_surface.get()
                     && owner.selected_host().is_some_and(|selected| {
                         hosts.with(|hosts| hosts.iter().any(|host| host.id == selected.id))

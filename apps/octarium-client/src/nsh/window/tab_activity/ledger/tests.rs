@@ -103,6 +103,17 @@ fn answer(snapshot: &mut SessionSnapshot) {
     snapshot.conversation.timeline_sequences = vec![Some(1), Some(2)];
 }
 
+/// Mirror the producer boundary: classify the full state, then give the tab
+/// only the compact fact. The tab must never reconstruct it from a window.
+fn tab_from_producer(snapshot: &SessionSnapshot) -> NativeTab {
+    let mut state = ConversationState::default();
+    state.replace_observation(snapshot.conversation.clone());
+    let mut projected = snapshot.windowed(0);
+    projected.conversation.work_completion =
+        octarium_domain::session::projection::WorkCompletion::observe(&state, &snapshot.runtime);
+    NativeTab::from_snapshot(&projected)
+}
+
 #[test]
 fn success_persists_until_read_and_duplicate_publications_do_not_relight() {
     let key = key("a");
@@ -220,7 +231,7 @@ fn native_live_pi_completion_needs_no_message_id_and_survives_history_replay() {
         "idle is not completion"
     );
     answer(&mut snapshot);
-    let facts = NativeTab::from_snapshot(&snapshot);
+    let facts = tab_from_producer(&snapshot);
     assert_eq!(
         facts.completion,
         Some(("work:123456789".into(), Outcome::Success))
@@ -228,30 +239,27 @@ fn native_live_pi_completion_needs_no_message_id_and_survives_history_replay() {
     snapshot.summary.name = Some("renamed".into());
     snapshot.revision += 1;
     snapshot.conversation.timeline_sequences = vec![None, None];
-    assert_eq!(
-        NativeTab::from_snapshot(&snapshot).completion,
-        facts.completion
-    );
+    assert_eq!(tab_from_producer(&snapshot).completion, facts.completion);
     snapshot.conversation.phase = ConversationPhase::Streaming;
-    assert!(NativeTab::from_snapshot(&snapshot).completion.is_none());
+    assert!(tab_from_producer(&snapshot).completion.is_none());
 }
 #[test]
 fn abort_and_wait_are_not_success_and_failed_settlement_is_error() {
     let mut snapshot = snapshot();
     answer(&mut snapshot);
     snapshot.runtime = RuntimeState::WaitingForInput;
-    assert!(NativeTab::from_snapshot(&snapshot).completion.is_none());
+    assert!(tab_from_producer(&snapshot).completion.is_none());
     snapshot.runtime = RuntimeState::Idle;
     snapshot.conversation.phase = ConversationPhase::Failed;
     assert_eq!(
-        NativeTab::from_snapshot(&snapshot).completion.unwrap().1,
+        tab_from_producer(&snapshot).completion.unwrap().1,
         Outcome::Error
     );
     let TimelineItem::Message(message) = &mut snapshot.conversation.timeline[0] else {
         unreachable!()
     };
     message.stop_reason = Some("aborted".into());
-    assert!(NativeTab::from_snapshot(&snapshot).completion.is_none());
+    assert!(tab_from_producer(&snapshot).completion.is_none());
 }
 #[test]
 fn terminal_wait_unknown_and_interrupt_never_imply_success() {
@@ -298,32 +306,10 @@ fn terminal_read_does_not_relight_on_rename_or_revision() {
 }
 
 #[test]
-fn paused_list_projects_no_preview_but_preserves_tab_activity_facts() {
+fn tab_activity_preserves_known_timestamp_and_unknown_state() {
     let mut snapshot = snapshot();
     snapshot.summary.last_activity = 0;
     assert_eq!(NativeTab::from_snapshot(&snapshot).last_activity, None);
     snapshot.summary.last_activity = 42;
-    snapshot.conversation.phase = ConversationPhase::Settled;
-    snapshot.conversation.timeline = vec![TimelineItem::Message(NormalizedMessage::new(
-        MessageRole::Assistant,
-        vec![ContentBlock::Text(format!(
-            "  alpha\n beta {}  ",
-            "é".repeat(170)
-        ))],
-        serde_json::Value::Null,
-    ))];
-    snapshot.conversation.timeline_sequences = vec![Some(1)];
-    let facts = NativeTab::from_snapshot(&snapshot);
-    assert_eq!(facts.last_activity, Some(42));
-    assert_eq!(
-        facts.preview, None,
-        "the paused list does not extract message text"
-    );
-}
-
-#[test]
-fn paused_list_does_not_extract_preview_from_a_retained_answer() {
-    let mut snapshot = snapshot();
-    answer(&mut snapshot);
-    assert_eq!(NativeTab::from_snapshot(&snapshot).preview.as_deref(), None);
+    assert_eq!(NativeTab::from_snapshot(&snapshot).last_activity, Some(42));
 }

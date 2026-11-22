@@ -466,6 +466,7 @@ fn ScrollMemory() -> impl IntoElement {
                 transcript(
                     captured.clone(),
                     TranscriptContext {
+                        active: None,
                         source,
                         rows,
                         reading,

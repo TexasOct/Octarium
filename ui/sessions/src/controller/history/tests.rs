@@ -297,6 +297,46 @@ fn full_window_does_not_consume_an_unretained_page() {
 }
 
 #[test]
+fn parking_and_opening_epoch_changes_keep_the_reading_but_drop_pending_io() {
+    let (service, key) = identity();
+    let mut pager = HistoryPager::default();
+    let mut snapshot = paging_snapshot(&key);
+    snapshot.summary.session_file = Some("first.jsonl".into());
+    let (_, namespace) = pager.project(&key, &service, &snapshot).unwrap();
+    let session = pager.sessions.get_mut(&key).unwrap();
+    session.read = ReadState::Waiting {
+        due: pager.clock.now(),
+        generation: 1,
+        tail: true,
+    };
+    pager.park(&key);
+    assert!(matches!(pager.sessions[&key].read, ReadState::Idle));
+    assert_eq!(pager.parked(&key, &service).unwrap().1, namespace);
+
+    snapshot.opening = Some(octarium_api::snapshots::OpeningSnapshot {
+        incarnation: 2,
+        history_loading: false,
+        history_error: None,
+        source_revision: 0,
+    });
+    pager.fence_source(&snapshot);
+    pager.fence_read(&snapshot);
+    assert_eq!(pager.sessions[&key].incarnation, 2);
+    assert_eq!(
+        pager.project(&key, &service, &snapshot).unwrap().1,
+        namespace
+    );
+
+    snapshot.summary.session_file = Some("replacement.jsonl".into());
+    pager.fence_source(&snapshot);
+    assert!(pager.parked(&key, &service).is_none());
+    assert_ne!(
+        pager.project(&key, &service, &snapshot).unwrap().1,
+        namespace
+    );
+}
+
+#[test]
 fn locale_reaches_the_saved_history_projector() {
     let mut pager = HistoryPager::default();
     let locale = octarium_domain::settings::locale::SupportedLocale::ZhCn;

@@ -17,7 +17,7 @@ use octarium_wire::lifecycle::{WireSubscriptionEventBody, WireSubscriptionMode};
 
 const TARGET: &str = "octarium::daemon::subscription";
 const UPDATE_LOG_INTERVAL: Duration = Duration::from_secs(1);
-const MODE_LABELS: &[&str] = &["metadata", "windowed", "full"];
+const MODE_LABELS: &[&str] = &["metadata", "workspace_control", "full"];
 const UPDATE_KIND_LABELS: &[&str] = &[
     "session_changed",
     "session_updated",
@@ -134,7 +134,7 @@ pub(crate) static INVENTORY: &[&EventSpec] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SubscriptionMode {
     Metadata,
-    Windowed,
+    WorkspaceControl,
     Full,
 }
 
@@ -142,7 +142,7 @@ impl SubscriptionMode {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Metadata => "metadata",
-            Self::Windowed => "windowed",
+            Self::WorkspaceControl => "workspace_control",
             Self::Full => "full",
         }
     }
@@ -152,7 +152,7 @@ impl From<WireSubscriptionMode> for SubscriptionMode {
     fn from(mode: WireSubscriptionMode) -> Self {
         match mode {
             WireSubscriptionMode::Metadata => Self::Metadata,
-            WireSubscriptionMode::Windowed => Self::Windowed,
+            WireSubscriptionMode::WorkspaceControl => Self::WorkspaceControl,
             WireSubscriptionMode::Full => Self::Full,
         }
     }
@@ -192,7 +192,11 @@ impl UpdateKind {
             WireSubscriptionEventBody::RegistryChanged { .. } => Self::Registry,
             WireSubscriptionEventBody::TerminalAgentsChanged { .. } => Self::TerminalAgents,
             WireSubscriptionEventBody::QueueRecoveriesChanged => Self::QueueRecoveries,
-            WireSubscriptionEventBody::WorkspaceReleased { .. } | WireSubscriptionEventBody::FileDirectoryChanged { .. } | WireSubscriptionEventBody::FileDirectoryPatched { .. } => Self::Other,
+            WireSubscriptionEventBody::MemberObservation { .. }
+            | WireSubscriptionEventBody::SessionDetailObservation { .. }
+            | WireSubscriptionEventBody::WorkspaceReleased { .. }
+            | WireSubscriptionEventBody::FileDirectoryChanged { .. }
+            | WireSubscriptionEventBody::FileDirectoryPatched { .. } => Self::Other,
             WireSubscriptionEventBody::SessionChanged { .. } => Self::SessionChanged,
             WireSubscriptionEventBody::SessionUpdated { .. } => Self::SessionUpdated,
             WireSubscriptionEventBody::SessionReleased { .. } => Self::SessionReleased,
@@ -205,7 +209,6 @@ impl UpdateKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ResyncReason {
     PollFailed,
-    WindowUnrepresentable,
     UpdateUnrepresentable,
     DeliveryLost,
     HubLagged,
@@ -215,7 +218,6 @@ impl ResyncReason {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::PollFailed => "poll_failed",
-            Self::WindowUnrepresentable => "window_unrepresentable",
             Self::UpdateUnrepresentable => "update_unrepresentable",
             Self::DeliveryLost => "delivery_lost",
             Self::HubLagged => "hub_lagged",

@@ -12,14 +12,15 @@ use std::{
 
 use octarium_api::{
     BackendError, BackendHandle, ErrorCode, Query, QueryResult, RequestHandle, RequestPoll,
-    ServiceId, SessionHistoryPage, SessionKey, snapshots::SessionSnapshot,
+    ServiceId, SessionHistoryPage, SessionKey,
+    snapshots::{SessionSnapshot, ViewportSource},
 };
 use octarium_domain::session::history::SessionEntry;
 use octarium_logging::Logger;
 use octarium_ui_message::{
-    navigation::{Navigation, NavigationIntent, NavigationView},
+    navigation::{Navigation, NavigationIntent, NavigationView, ViewportSample},
     rows::TranscriptRow,
-    transcripts::{HistoryJoin, Transcripts},
+    transcripts::{CapturedViewport, HistoryJoin, Transcripts},
     window::{AdmissionError, checked_entries},
 };
 
@@ -89,6 +90,7 @@ struct PagedSession {
     key: SessionKey,
     service: ServiceId,
     incarnation: u64,
+    source_file: Option<std::path::PathBuf>,
     identity: u64,
     entries: Vec<SessionEntry>,
     view: Option<String>,
@@ -106,9 +108,16 @@ struct PagedSession {
     /// remains valid across a JumpLatest splice before reprojection finishes.
     namespace: u64,
     navigation: NavigationView,
-    /// Last accepted UI navigation sequence. `NavigationView.latest_revision`
-    /// is reserved for the JumpLatest epoch consumed by the transcript.
+    viewport: Option<ViewportSample>,
+    excerpt: Option<CapturedViewport>,
+    excerpt_source: Option<ViewportSource>,
+    viewport_ready: bool,
+    /// A fresh detail baseline does not revalidate an older paged prefix.
+    excerpt_requires_fresh_pages: bool,
+    /// An explicit action fences older samples. A measurement cannot advance
+    /// the command watermark, even when it arrives ahead of the next command.
     navigation_sequence: u64,
+    viewport_sequence: u64,
     /// A JumpLatest cleared the prefix but the projector has not republished
     /// the replacement namespace yet. Viewport intents in this window carry
     /// row ids from the discarded source and must not pin the new tail.
@@ -122,6 +131,7 @@ impl PagedSession {
             key,
             service,
             incarnation,
+            source_file: None,
             identity,
             entries: Vec::new(),
             view: None,
@@ -137,7 +147,13 @@ impl PagedSession {
             rows: Arc::default(),
             namespace: 0,
             navigation: NavigationView::default(),
+            viewport: None,
+            excerpt: None,
+            excerpt_source: None,
+            viewport_ready: false,
+            excerpt_requires_fresh_pages: false,
             navigation_sequence: 0,
+            viewport_sequence: 0,
             jump_pending: false,
             summary: None,
         }
@@ -147,7 +163,7 @@ impl PagedSession {
         if self.pages == 0 {
             self.tail_available
         } else {
-            self.next_older.is_some()
+            self.next_older.is_some() || (self.stale && self.tail_available)
         }
     }
 
@@ -224,9 +240,24 @@ impl PagedSession {
         self.view = Some(page.view);
         self.pages = self.pages.saturating_add(1);
         self.revision = self.revision.saturating_add(1);
+        self.invalidate_viewport();
+        if tail {
+            self.excerpt_requires_fresh_pages = false;
+        }
         self.next_older = page.next_older;
         self.stale = false;
         Ok(())
+    }
+
+    fn clear_measurement(&mut self) {
+        self.viewport = None;
+        self.excerpt = None;
+        self.excerpt_source = None;
+    }
+
+    fn invalidate_viewport(&mut self) {
+        self.clear_measurement();
+        self.viewport_ready = false;
     }
 
     #[cfg(test)]
@@ -249,13 +280,24 @@ pub struct PagingView {
 }
 
 /// Controller-owned paging state, one lane per observed session.
-#[derive(Default)]
 pub(super) struct HistoryPager {
     sessions: HashMap<SessionKey, PagedSession>,
     transcripts: Transcripts,
     next_identity: u64,
     logger: Option<Logger>,
     clock: Clock,
+}
+
+impl Default for HistoryPager {
+    fn default() -> Self {
+        Self {
+            sessions: HashMap::new(),
+            transcripts: Transcripts::with_viewport_capture(),
+            next_identity: 0,
+            logger: None,
+            clock: Clock::default(),
+        }
+    }
 }
 
 impl HistoryPager {
@@ -540,6 +582,59 @@ impl HistoryPager {
         self.sessions.get(key).map(|session| session.navigation)
     }
 
+    pub(super) fn viewport(&self, key: &SessionKey) -> Option<&ViewportSample> {
+        self.sessions.get(key)?.viewport.as_ref()
+    }
+
+    pub(super) fn excerpt(&self, key: &SessionKey) -> Option<&CapturedViewport> {
+        let session = self.sessions.get(key)?;
+        (!session.stale)
+            .then_some(session.excerpt.as_ref())
+            .flatten()
+    }
+
+    pub(super) fn bind_excerpt_source(
+        &mut self,
+        key: &SessionKey,
+        detail: &SessionSnapshot,
+        source: &ViewportSource,
+    ) {
+        if let Some(session) = self.sessions.get_mut(key)
+            && session.pages == 0
+            && !session.stale
+            && session.service == source.service
+            && detail.key == *key
+            && session
+                .excerpt
+                .as_ref()
+                .is_some_and(|excerpt| excerpt.matches_detail(detail))
+        {
+            session.excerpt_source = Some(source.clone());
+        }
+    }
+
+    pub(super) fn resolve_viewport_anchor(
+        &self,
+        key: &SessionKey,
+        capture: &CapturedViewport,
+    ) -> Option<octarium_ui_message::navigation::ViewportAnchor> {
+        let session = self.sessions.get(key)?;
+        if session.pages != 0 || session.stale {
+            return None;
+        }
+        self.transcripts.resolve_viewport_anchor(key, capture)
+    }
+
+    pub(super) fn stamped_excerpt(
+        &self,
+        key: &SessionKey,
+    ) -> Option<(&CapturedViewport, &ViewportSource)> {
+        Some((
+            self.excerpt(key)?,
+            self.sessions.get(key)?.excerpt_source.as_ref()?,
+        ))
+    }
+
     /// Apply one fenced viewport/follow/jump request. Returns false for stale,
     /// foreign-namespace or unknown-row intents, which are not errors.
     pub(super) fn navigate(
@@ -556,12 +651,15 @@ impl HistoryPager {
         // Follow and JumpLatest are lane-level modes, not row references:
         // they stay valid across a JumpLatest namespace splice. Only Viewport
         // needs the published source identity and a live row set.
-        if let Navigation::Viewport { .. } = intent.action
-            && (session.jump_pending || intent.namespace != session.namespace)
+        if let Navigation::Viewport { projection, .. } = &intent.action
+            && (intent.sequence <= session.viewport_sequence
+                || !session.viewport_ready
+                || session.jump_pending
+                || intent.namespace != session.namespace
+                || !projection.matches(&session.rows))
         {
             return Ok(false);
         }
-        session.navigation_sequence = intent.sequence;
         match intent.action {
             Navigation::JumpLatest => {
                 // Far navigation discards the paged prefix; the next tail
@@ -579,6 +677,8 @@ impl HistoryPager {
                 session.revision = session.revision.saturating_add(1);
                 session.join = HistoryJoin::NoBoundary;
                 session.jump_pending = true;
+                session.excerpt_requires_fresh_pages = false;
+                session.invalidate_viewport();
                 session.navigation = NavigationView {
                     anchor: None,
                     following: true,
@@ -603,6 +703,7 @@ impl HistoryPager {
                     session.navigation.anchor = None;
                 }
                 if changed {
+                    session.clear_measurement();
                     logging::follow_changed(
                         self.logger.as_ref(),
                         &session.service,
@@ -613,31 +714,29 @@ impl HistoryPager {
                     );
                 }
             }
-            Navigation::Viewport { anchor, visible } => {
-                if !anchor.intra.is_finite() || !session.rows.iter().any(|row| row.id == anchor.row)
+            Navigation::Viewport {
+                sample, projection, ..
+            } => {
+                if sample.following != session.navigation.following
+                    || !self.transcripts.accepts_viewport(key, &projection, &sample)
                 {
                     return Ok(false);
                 }
-                if visible.len() > 128 {
-                    return Err(BackendError::new(
-                        ErrorCode::Backpressure,
-                        "viewport exceeds the visible-row allowance",
-                    ));
+                // A retained page can still be shown after the page authority
+                // is lost. It cannot contribute text to a new capture.
+                session.excerpt_source = None;
+                session.excerpt = (!session.stale && !session.excerpt_requires_fresh_pages)
+                    .then(|| self.transcripts.capture_viewport(key, &projection, &sample))
+                    .flatten();
+                if !sample.following {
+                    session.navigation.anchor = Some(sample.anchor);
                 }
-                let mut visible = visible;
-                if visible.iter().any(|row| {
-                    row.namespace() != intent.namespace
-                        || !session.rows.iter().any(|current| current.id == *row)
-                }) {
-                    return Ok(false);
-                }
-                if !visible.contains(&anchor.row) {
-                    visible.push(anchor.row);
-                }
-                session.navigation.anchor = Some(anchor);
-                session.navigation.following = false;
+                session.viewport = Some(sample);
+                session.viewport_sequence = intent.sequence;
+                return Ok(true);
             }
         }
+        session.navigation_sequence = intent.sequence;
         Ok(true)
     }
 
@@ -672,6 +771,74 @@ impl HistoryPager {
         }
     }
 
+    pub(super) fn invalidate_viewport(&mut self, key: &SessionKey) {
+        if let Some(session) = self.sessions.get_mut(key) {
+            session.invalidate_viewport();
+        }
+    }
+
+    pub(super) fn refresh_detail_source(&mut self, key: &SessionKey) {
+        if let Some(session) = self.sessions.get_mut(key) {
+            session.invalidate_viewport();
+            // Keep ordinary paging and the parked display unchanged. An
+            // excerpt must wait for a proven tail reopen or release of the prefix.
+            session.excerpt_requires_fresh_pages = session.pages > 0;
+        }
+        self.transcripts.refresh_detail_source(key);
+    }
+
+    pub(super) fn park(&mut self, key: &SessionKey) {
+        self.invalidate_viewport(key);
+        if let Some(session) = self.sessions.get_mut(key) {
+            session.read = ReadState::Idle;
+        }
+    }
+
+    pub(super) fn forget(&mut self, key: &SessionKey) {
+        self.sessions.remove(key);
+        self.transcripts.remove(key);
+    }
+
+    pub(super) fn parked(
+        &self,
+        key: &SessionKey,
+        service: &ServiceId,
+    ) -> Option<(Arc<Vec<TranscriptRow>>, u64)> {
+        let session = self.sessions.get(key)?;
+        (session.service == *service && session.namespace != 0)
+            .then(|| (session.rows.clone(), session.namespace))
+    }
+
+    /// A first file announcement is not proof of source replacement.
+    pub(super) fn fence_source(&mut self, snapshot: &SessionSnapshot) {
+        let previous = self
+            .sessions
+            .get(&snapshot.key)
+            .and_then(|session| session.source_file.as_ref());
+        if previous
+            .zip(snapshot.summary.session_file.as_ref())
+            .is_some_and(|(old, new)| old != new)
+        {
+            self.forget(&snapshot.key);
+        }
+    }
+
+    /// An opening epoch fences I/O even when it is still the same reading.
+    pub(super) fn fence_read(&mut self, snapshot: &SessionSnapshot) {
+        let Some(session) = self.sessions.get_mut(&snapshot.key) else {
+            return;
+        };
+        let incarnation = opening_incarnation(snapshot);
+        if session.incarnation != incarnation {
+            session.incarnation = incarnation;
+            session.invalidate_viewport();
+            session.read = ReadState::Idle;
+            session.view = None;
+            session.next_older = None;
+            session.stale = session.pages > 0;
+        }
+    }
+
     /// Project the bounded saved-history prefix with the current live snapshot.
     pub(super) fn project(
         &mut self,
@@ -693,6 +860,9 @@ impl HistoryPager {
         let session = self.sessions.get_mut(key)?;
         if session.service != *service {
             return None;
+        }
+        if let Some(file) = &snapshot.summary.session_file {
+            session.source_file = Some(file.clone());
         }
         session.update_tail(snapshot);
         let previous_summary = session.summary;
@@ -721,9 +891,11 @@ impl HistoryPager {
             // A replacement reading source invalidates row-indexed anchors.
             // Preserve the requested follow mode across the splice.
             session.navigation.anchor = None;
+            session.clear_measurement();
         }
         session.namespace = namespace;
         session.jump_pending = false;
+        session.viewport_ready = true;
         let summary = ProjectionSummary {
             namespace,
             pages: session.pages,

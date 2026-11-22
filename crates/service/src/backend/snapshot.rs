@@ -149,7 +149,13 @@ pub fn session_snapshot(
         editor_text,
         revision: resource.transcript_revision().sources,
         transcript: resource.transcript_revision().snapshot(),
-        conversation: resource.conversation().into(),
+        conversation: {
+            use octarium_domain::session::projection::{ConversationSnapshot, WorkCompletion};
+            let state = resource.conversation();
+            let mut snapshot = ConversationSnapshot::from(state);
+            snapshot.work_completion = WorkCompletion::observe(state, resource.runtime_state());
+            snapshot
+        },
         settings: settings_snapshot(resource, key, service),
         runtime: resource.runtime_state().clone(),
         queue: Vec::new(),

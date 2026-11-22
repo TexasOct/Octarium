@@ -393,7 +393,7 @@ fn rename_menu(
 ) -> impl IntoElement {
     let guarded = state.clone();
     let archive_state = state.clone();
-    nsh_base::context_menu()
+    octarium_ui_theme::occlusion::context_menu(|_| {})
         .disabled(move || {
             !row_can_rename(&guarded, &row.get()) && !archive::can_archive(&guarded, &row.get())
         })

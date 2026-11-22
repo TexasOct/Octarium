@@ -150,12 +150,12 @@ impl Commands {
     }
 }
 
-fn start<'a>(
-    client: &'a RemoteClient,
+fn start(
+    client: &RemoteClient,
     workspace: &WireWorkspaceKey,
     sequence: u64,
     queued: &QueuedCommand,
-) -> Result<RemoteReceipt<'a>, BackendError> {
+) -> Result<RemoteReceipt, BackendError> {
     let command = WireCommand::try_from(&queued.command).map_err(|error| error.to_api())?;
     let mut payload = WireCommandRequest::new(workspace.clone(), command);
     payload.permission_grant = queued.permission_grant;
@@ -177,11 +177,11 @@ fn run(
     slots: &Mutex<Slots>,
 ) {
     let mut waiting = VecDeque::<(Key, Request)>::new();
-    let mut active = HashMap::<Key, (RemoteReceipt<'_>, Completion<CommandResult>)>::new();
+    let mut active = HashMap::<Key, (RemoteReceipt, Completion<CommandResult>)>::new();
     let mut disconnected = false;
     loop {
         active.retain(|key, (receipt, completion)| {
-            let result = match receipt.try_result::<WireCommandResult>() {
+            let result = match receipt.try_result::<WireCommandResult>(client) {
                 Ok(None) => return true,
                 Ok(Some(result)) => result.to_api().map_err(|e| e.to_api()),
                 Err(error) => Err(remote_failed(error)),

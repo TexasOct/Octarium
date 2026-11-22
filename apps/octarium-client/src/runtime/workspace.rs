@@ -89,6 +89,10 @@ impl Connection {
         // A single latest-intent slot coalesces rapid selections. Publish the fence
         // under the same lock, so rejection cannot roll back an already seen intent.
         *pending = Some(action(next));
+        drop(pending);
+        if let Some(worker) = &self.worker_thread {
+            worker.unpark();
+        }
         Ok(next)
     }
 }
@@ -108,6 +112,7 @@ impl Observation {
             sessions,
             service,
             published_cursor: None,
+            details: Default::default(),
             workspace,
         })
     }

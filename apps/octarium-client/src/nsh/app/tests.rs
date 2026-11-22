@@ -1,5 +1,6 @@
 //! The workspace has one rounded clip; internal panes and the inspector share it.
 mod composer_updates;
+mod detail_visibility;
 mod draft_navigation;
 mod settings_navigation;
 use nsh_core::{Points, element::Root};
@@ -37,8 +38,11 @@ fn WorkspaceFixture() -> impl IntoElement {
         state.clone(),
         layout.clone(),
         computed(|| Some("monospace".to_owned())),
-        computed(|| "monospace".to_owned()),
-        computed(|| "monospace".to_owned()),
+        computed(|| true),
+        (
+            computed(|| "monospace".to_owned()),
+            computed(|| "monospace".to_owned()),
+        ),
         copy.read_only(),
         None,
     );
@@ -69,18 +73,21 @@ fn WorkspaceFixture() -> impl IntoElement {
                 }),
         )
         .child(
-            octarium_ui_surface::dock::frame(narrow)
-                .optional_label(Some("Workspace frame".into()))
-                .child(tiles)
-                .child(
-                    inspector::inspector(state, layout, copy.read_only())
-                        .optional_label(Some("Inspector region".into())),
-                ),
+            super::surfaces::style_workspace_frame(
+                octarium_ui_surface::dock::frame(narrow),
+                narrow,
+            )
+            .optional_label(Some("Workspace frame".into()))
+            .child(tiles)
+            .child(
+                inspector::inspector(state, layout, copy.read_only())
+                    .optional_label(Some("Inspector region".into())),
+            ),
         )
 }
 
 #[test]
-fn shared_workspace_keeps_card_corners_and_only_the_inspector_leading_stroke() {
+fn shared_workspace_keeps_card_corners_and_shadows_only_the_outer_frame() {
     let mut app = MenuHarness::new(&Root::new::<WorkspaceFixture>(|| ()), 1800.0, 900.0);
     let frame = app.labels["Workspace frame"];
     let inspector = app.labels["Inspector region"];
@@ -88,7 +95,7 @@ fn shared_workspace_keeps_card_corners_and_only_the_inspector_leading_stroke() {
     assert_eq!(outer.border_radius, Points(shape::CARD));
     assert!(outer.overflow_hidden);
     for side in 0..4 {
-        assert_eq!(outer.borders.width(side), Points(dimension::BORDER));
+        assert_eq!(outer.borders.width(side), Points::ZERO);
     }
     assert_eq!(app.parents[&inspector], frame);
     let inner = &app.styles[&inspector];
@@ -209,7 +216,15 @@ fn landing_and_selected_workspace_use_the_same_inset_frame() {
     let outer = &app.styles[&frame];
     assert_eq!(outer.border_radius, Points(shape::CARD));
     assert!(outer.overflow_hidden);
-    assert_eq!(outer.borders.widths.right, Points(dimension::BORDER));
+    for side in 0..4 {
+        assert_eq!(outer.borders.width(side), Points::ZERO);
+    }
+    let shadows = &outer
+        .effects
+        .as_ref()
+        .expect("workspace shadow")
+        .box_shadows;
+    assert_eq!(shadows.len(), 1);
     let bounds = app.frames[&frame];
     assert!(bounds.origin.x > Points::ZERO && bounds.origin.y > Points::ZERO);
     let measure = |app: &MenuHarness| app.core.measure(landing).unwrap().frame.size.width;
@@ -228,6 +243,12 @@ fn compact_workspace_keeps_the_existing_edge_to_edge_skin() {
     let outer = &app.styles[&app.labels["Workspace frame"]];
     assert_eq!(outer.border_radius, Points::ZERO);
     assert!(outer.overflow_hidden);
+    assert!(
+        outer
+            .effects
+            .as_ref()
+            .is_none_or(|effects| effects.box_shadows.is_empty())
+    );
     for side in 0..4 {
         assert_eq!(outer.borders.width(side), Points::ZERO);
     }

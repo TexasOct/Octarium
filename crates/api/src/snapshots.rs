@@ -5,7 +5,10 @@ mod registry;
 mod session;
 mod settings;
 
-pub use backend::{BackendSnapshot, ReleaseProgress, SnapshotSubscription};
+pub use backend::{
+    BackendSnapshot, ReleaseProgress, SessionDetailSubscription, SnapshotSubscription,
+    ViewportSource,
+};
 pub use controls::{
     SettingAction, SettingChoice, SettingConnection, SettingControl, SettingsControls,
 };

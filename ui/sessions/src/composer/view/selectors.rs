@@ -372,16 +372,18 @@ pub fn composer_picker(
     let thinking = move || kind() == ComposerPickerKind::Thinking;
     let model = move || kind() == ComposerPickerKind::Model;
     let open = signal(false);
+    let opening = signal(0_u64);
     view().min_w(px(0.0)).gap(px(space::XXS)).child(
         picker_menu(thinking)
             .open(move || Some(open.get() && !loading()))
             .on_open_change(move |event: &nsh_base::MenuEvent| {
                 if let nsh_base::MenuEvent::OpenChange(value, _) = event {
-                    open.set(*value && !loading());
-                    if !*value {
-                        // The next open starts from an empty field, as a menu's search does.
+                    let next = *value && !loading();
+                    if next && !open.get_untracked() {
                         picker_search.clear();
+                        opening.update(|n| *n = n.wrapping_add(1));
                     }
+                    open.set(next);
                 }
             })
             .trigger(
@@ -429,15 +431,19 @@ pub fn composer_picker(
                     )
                     .child(
                         style::icon("chevron-down")
-                            .style_when(move || loading(), |s| s.hidden())
+                            .style_when(loading, |s| s.hidden())
                             .w(px(dimension::COMPOSER_PICKER_ICON))
                             .h(px(dimension::COMPOSER_PICKER_ICON)),
                     ),
             )
-            .child(when(
-                move || open.get(),
-                move || {
-                    let search = (model()).then(|| ModelSearch::new(picker_search));
+            .child(each(
+                move || vec![opening.get()],
+                |opening| *opening,
+                // Keep the current results visible for the exit, but recapture
+                // the inventory and reset search on every accepted reopen.
+                move |_, _| {
+                    let active = move || open.get() && !loading();
+                    let search = (model()).then(|| ModelSearch::new(picker_search, active));
                     let filter = (model()).then_some(picker_search);
                     let thinking_footer = thinking();
                     let choices = inventory();

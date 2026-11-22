@@ -154,6 +154,77 @@ fn fonts_default_on_old_documents_and_coalesce_without_erasing_other_preferences
 }
 
 #[test]
+fn shortcut_patches_coalesce_reset_and_preserve_unrelated_preferences() {
+    use octarium_domain::settings::shortcuts::{Platform, Shortcut, ShortcutOverride};
+
+    use crate::persistence::ClientPreferenceCoordinator;
+    let dir = tempdir().unwrap();
+    let (store, _, client_path, _) = activated(dir.path());
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&client_path).unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("shortcuts");
+    fs::write(&client_path, serde_json::to_vec(&json).unwrap()).unwrap();
+    let platform = Platform::current();
+    let default = if platform == Platform::MacOs {
+        "cmd-enter"
+    } else {
+        "ctrl-enter"
+    };
+    assert_eq!(
+        store
+            .load_shortcuts()
+            .unwrap()
+            .stroke(Shortcut::ComposerSend, platform),
+        Some(default)
+    );
+    let mut writer = ClientPreferenceCoordinator::new(store.clone());
+    writer
+        .schedule_shortcut_patch([(Shortcut::ComposerSend, Some(ShortcutOverride::Unbound))].into())
+        .unwrap();
+    writer
+        .schedule_shortcut_patch(
+            [(Shortcut::ToggleInspector, Some(ShortcutOverride::Unbound))].into(),
+        )
+        .unwrap();
+    writer
+        .schedule(ClientPreferences::new(
+            AppearancePreference::Dark,
+            ThemePreset::Violet,
+            None,
+        ))
+        .unwrap();
+    writer.flush(Duration::from_secs(2)).unwrap();
+    let saved = store.load_shortcuts().unwrap();
+    assert_eq!(saved.stroke(Shortcut::ComposerSend, platform), None);
+    assert_eq!(saved.stroke(Shortcut::ToggleInspector, platform), None);
+    writer
+        .schedule_shortcut_patch([(Shortcut::ComposerSend, None)].into())
+        .unwrap();
+    writer.shutdown(Duration::from_secs(2)).unwrap();
+    let saved = store.load_shortcuts().unwrap();
+    assert_eq!(
+        saved.stroke(Shortcut::ComposerSend, platform),
+        Some(default)
+    );
+    assert_eq!(saved.stroke(Shortcut::ToggleInspector, platform), None);
+    assert_eq!(store.load().unwrap().appearance, AppearancePreference::Dark);
+    let before = fs::read(&client_path).unwrap();
+    assert_eq!(
+        store.apply_shortcut_patch(
+            [(
+                Shortcut::ComposerSend,
+                Some(ShortcutOverride::Bound("enter".into()))
+            )]
+            .into()
+        ),
+        Err(ClientPreferenceError::Client(
+            crate::persistence::ClientStateError::InvalidShortcuts
+        ))
+    );
+    assert_eq!(fs::read(client_path).unwrap(), before);
+}
+
+#[test]
 fn invalid_font_patch_preserves_the_activated_document() {
     use octarium_domain::settings::fonts::FontPreferences;
     let dir = tempdir().unwrap();

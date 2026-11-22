@@ -25,21 +25,22 @@ impl Worker {
         if observation.snapshot().is_none() {
             return false;
         }
+        let available = |key: &SessionKey| {
+            self.snapshots.contains_key(key) && self.inbox.reading_available(key)
+        };
         let previous = self.model.history.len();
         let removed: Vec<_> = self
             .model
             .history
             .keys()
-            .filter(|key| !self.snapshots.contains_key(*key))
+            .filter(|key| !available(key))
             .cloned()
             .collect();
-        self.model
-            .history
-            .retain(|key, _| self.snapshots.contains_key(key));
+        self.model.history.retain(|key, _| available(key));
         let mut changed = previous != self.model.history.len();
         let dirtied = removed;
         for row in &mut self.model.sessions {
-            if !self.snapshots.contains_key(&row.key) {
+            if !available(&row.key) {
                 continue;
             }
             let paging = self.inbox.history_paging(&row.key);
@@ -55,6 +56,24 @@ impl Worker {
             };
             changed |= self.model.history.get(&row.key) != Some(&view);
             self.model.history.insert(row.key.clone(), view);
+        }
+        for (key, preview) in self.viewport_handoffs.drain() {
+            if available(&key)
+                && let Some(anchor) = self.inbox.resolve_viewport_anchor(
+                    &key,
+                    &preview.entry.capture,
+                    &preview.entry.source,
+                )
+            {
+                self.model.viewport_handoffs.insert(
+                    key,
+                    viewport_cache::Handoff {
+                        since: preview.since,
+                        anchor,
+                    },
+                );
+                changed = true;
+            }
         }
         self.model.sessions_dirty.extend(dirtied);
         changed

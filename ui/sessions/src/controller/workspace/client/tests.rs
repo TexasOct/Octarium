@@ -60,6 +60,7 @@ fn dormant_session_removal_updates_membership_without_a_diagnostic_or_stream_res
             ..cursor.clone()
         },
         value: BackendEvent::SessionRemoved(foreign),
+        viewport_publication: None,
     };
     assert!(
         state

@@ -1,4 +1,5 @@
 use nsh_core::prelude::*;
+use octarium_domain::settings::shortcuts::{Platform, Shortcut};
 use octarium_ui_settings::view::panel::SettingsPanel;
 use octarium_ui_theme::occlusion::Occlusion;
 
@@ -23,6 +24,7 @@ pub(super) fn install_escape(state: &ViewState, layout: &Layout) {
                     // clear IME/owner pins. Consume that Escape, as NSH 0.4 did;
                     // never let it also cancel a focused editor/terminal action.
                     pass_through: false,
+                    ..Default::default()
                 },
                 move |_| layout.dismiss_overlay(&state),
             );
@@ -38,6 +40,7 @@ pub(super) fn install(
 ) {
     let settings_open = settings.is_open();
     bind_settings_navigation(settings, layout);
+    install_shortcuts(state, layout, settings, occlusion);
     let settings_lease = octarium_ui_theme::occlusion::Lease::new();
     effect(move || settings_lease.set(settings_open.get()));
     let focus_state = state.clone();
@@ -70,8 +73,7 @@ pub(super) fn install(
                 "mod+w",
                 nsh_core::element::KeyOptions {
                     when: nsh_core::keymap::When::Always,
-                    repeat: false,
-                    pass_through: false,
+                    ..Default::default()
                 },
                 move |_| {
                     let pane = Pane::new(&state.active());
@@ -79,6 +81,65 @@ pub(super) fn install(
                         pane.close(&item);
                     } else {
                         pane.close_leaf();
+                    }
+                },
+            );
+        }
+    });
+}
+
+fn install_shortcuts(
+    state: &ViewState,
+    layout: &Layout,
+    settings: &SettingsPanel,
+    occlusion: Occlusion,
+) {
+    let keys = settings.shortcuts();
+    let settings_open = settings.is_open();
+    let composing = state.composition_blocked();
+    let state = state.clone();
+    let layout = layout.clone();
+    effect(move || {
+        if settings_open.get()
+            || composing.get()
+            || occlusion.blocked()
+            || state.navigation_blocked()
+        {
+            return;
+        }
+        let keys = keys.get();
+        for action in [
+            Shortcut::OpenSettings,
+            Shortcut::ToggleSidebar,
+            Shortcut::ToggleInspector,
+        ] {
+            let Some(stroke) = keys.stroke(action, Platform::current()) else {
+                continue;
+            };
+            let stroke = stroke.replace('-', "+");
+            let state = state.clone();
+            let layout = layout.clone();
+            nsh_core::element::on_key_with(
+                &stroke,
+                nsh_core::element::KeyOptions {
+                    when: nsh_core::keymap::When::Always,
+                    repeat: false,
+                    pass_through: false,
+                    ..Default::default()
+                },
+                move |_| {
+                    if settings_open.get_untracked()
+                        || composing.get_untracked()
+                        || occlusion.blocked()
+                        || state.navigation_blocked()
+                    {
+                        return;
+                    }
+                    match action {
+                        Shortcut::OpenSettings => settings_open.set(true),
+                        Shortcut::ToggleSidebar => layout.toggle_navigation(&state),
+                        Shortcut::ToggleInspector => layout.toggle_auxiliary(&state),
+                        _ => unreachable!(),
                     }
                 },
             );

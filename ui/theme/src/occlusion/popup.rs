@@ -121,9 +121,14 @@ impl Popup {
     }
     /// Committed popup bounds in window coordinates, not the trigger bounds.
     pub fn positioned(&self, event: &nsh_base::MenuEvent) {
-        if let nsh_base::MenuEvent::Position(_, bounds, _) = event
-            && let Some(lease) = self.0.state.borrow().lease.as_ref()
-        {
+        if let nsh_base::MenuEvent::Position(_, bounds, _) = event {
+            self.set_bounds(bounds);
+        }
+    }
+
+    /// Records committed popup bounds from hosts that emit a different event type.
+    pub fn set_bounds(&self, bounds: &Bounds<Points>) {
+        if let Some(lease) = self.0.state.borrow().lease.as_ref() {
             lease.set_region(Some([
                 bounds.origin.x.0,
                 bounds.origin.y.0,
@@ -168,8 +173,7 @@ impl Popup {
         let closed = self.clone();
         let canceled = self.clone();
         let positioned = self.clone();
-        nsh_base::menu()
-            .on_position(move |event: &nsh_base::MenuEvent| positioned.positioned(event))
+        super::menu_motion::menu(move |event| positioned.positioned(event))
             .on_open(move || opened.opened())
             .on_close(move || closed.closed())
             .on_cancel(move || canceled.canceled())

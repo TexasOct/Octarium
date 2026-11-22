@@ -36,6 +36,7 @@ pub(super) struct Feedback {
     pub(super) appearance: CategoryFeedback,
     pub(super) preset: CategoryFeedback,
     pub(super) fonts: CategoryFeedback,
+    pub(super) shortcuts: CategoryFeedback,
     pub(super) materials: CategoryFeedback,
     pub(super) locale: CategoryFeedback,
     pub(super) syntax_light: CategoryFeedback,
@@ -54,6 +55,7 @@ impl Feedback {
             appearance: selection.feedback(Category::Appearance),
             preset: selection.feedback(Category::Preset),
             fonts: selection.feedback(Category::Fonts),
+            shortcuts: selection.feedback(Category::Shortcuts),
             materials: selection.feedback(Category::Materials),
             locale: selection.feedback(Category::Locale),
             syntax_light: selection.feedback(Category::SyntaxLight),
@@ -68,6 +70,7 @@ impl Feedback {
                 &self.appearance,
                 &self.preset,
                 &self.fonts,
+                &self.shortcuts,
                 &self.materials,
                 &self.locale,
                 &self.syntax_light,
@@ -152,6 +155,7 @@ impl SettingsPanel {
                     all.appearance.error.clone(),
                     all.preset.error.clone(),
                     all.fonts.error.clone(),
+                    all.shortcuts.error.clone(),
                     all.materials.error.clone(),
                     all.locale.error.clone(),
                     all.syntax_light.error.clone(),
@@ -163,6 +167,7 @@ impl SettingsPanel {
                 (&all.appearance, T::SettingsAppearance),
                 (&all.preset, T::SettingsThemeColors),
                 (&all.fonts, T::SettingsFonts),
+                (&all.shortcuts, T::SettingsShortcuts),
                 (&all.materials, T::SettingsMaterial),
                 (&all.locale, T::LocaleAccessibility),
                 (&all.syntax_light, T::SyntaxLightTheme),
@@ -332,6 +337,11 @@ impl SettingsPanel {
     }
     /// Live accent preset for the shell style owner. Reading this memo subscribes
     /// the caller to the persisted choice.
+    pub fn shortcuts(&self) -> Memo<octarium_domain::settings::shortcuts::ShortcutPreferences> {
+        let feedback = self.feedback;
+        computed(move || feedback.get().preferences.shortcuts.clone())
+    }
+
     pub fn theme_preset(&self) -> Memo<ThemePreset> {
         let feedback = self.feedback;
         computed(move || feedback.get().preferences.theme_preset)
@@ -437,6 +447,15 @@ impl SettingsPanel {
                 .map(str::to_owned)
         })
     }
+    pub(super) fn choose_shortcuts(
+        &self,
+        patch: octarium_domain::settings::shortcuts::ShortcutPatch,
+    ) {
+        self.selection
+            .with(|selection| selection.select_shortcuts(patch, self.worker.as_deref()));
+        self.publish();
+    }
+
     pub(super) fn choose_font(&self, target: FontTarget, family: Option<String>) {
         self.selection.with(|selection| {
             selection.select_font(target, family, self.worker.as_deref());
@@ -548,6 +567,12 @@ impl SettingsPanel {
                 self.choose_syntax_theme(true, None);
             }
             Page::Language => self.choose_locale(LocalePreference::System),
+            Page::Shortcuts => self.choose_shortcuts(
+                octarium_domain::settings::shortcuts::Shortcut::EDITABLE
+                    .iter()
+                    .map(|&action| (action, None))
+                    .collect(),
+            ),
         }
     }
     #[cfg(test)]

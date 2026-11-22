@@ -86,6 +86,70 @@ impl RemoteWorkspace {
             .map_err(|error| RemoteError::Closed(error.to_string()))
     }
 
+    /// Subscribe on the original workspace lane without opening the session.
+    pub fn observe_session_detail(
+        &self,
+        key: octarium_api::SessionKey,
+        timeline_limit: std::num::NonZeroU64,
+    ) -> Result<super::remote::session_detail::SessionDetail, RemoteError> {
+        if key.workspace != self.key {
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::Denied,
+                "session does not belong to this workspace",
+            )));
+        }
+        self.client
+            .observe_session_detail(&self.backend.identity(), key, timeline_limit)
+    }
+
+    /// Revalidate a display-only proof on the original leased connection.
+    /// This does not open a reading, acquire a lease or fetch history.
+    pub fn verify_viewport_source(
+        &self,
+        key: &octarium_api::SessionKey,
+        source: &octarium_api::snapshots::ViewportSource,
+    ) -> Result<bool, RemoteError> {
+        let Some(receipt) = self.start_viewport_verification(key, source)? else {
+            return Ok(false);
+        };
+        receipt.wait(&self.client)
+    }
+
+    pub(crate) fn start_viewport_verification(
+        &self,
+        key: &octarium_api::SessionKey,
+        source: &octarium_api::snapshots::ViewportSource,
+    ) -> Result<Option<super::remote::RemoteReceipt>, RemoteError> {
+        if self.retired || key.workspace != self.key || source.service != self.backend.identity() {
+            return Ok(None);
+        }
+        let check = octarium_wire::observe::WireVerifyViewportSource {
+            session: key.into(),
+            service: (&source.service).into(),
+            publication: source.publication,
+        };
+        let request = self.client.reserve_request()?;
+        self.client
+            .start_call_at(
+                request.sequence,
+                octarium_wire::observe::OPERATION_VERIFY_VIEWPORT_SOURCE,
+                serde_json::to_value(check)?,
+                Some(thread::current()),
+            )
+            .map(Some)
+    }
+
+    pub(crate) fn poll_viewport_verification(
+        &self,
+        receipt: &super::remote::RemoteReceipt,
+    ) -> Result<Option<bool>, RemoteError> {
+        receipt.try_result(&self.client)
+    }
+
+    pub(crate) fn viewport_connection_live(&self) -> bool {
+        !self.retired && self.client.closed_reason().is_none()
+    }
+
     /// Filesystem work is evaluated by the daemon on this acquired lane.
     pub fn files(&self) -> crate::RemoteFiles {
         crate::RemoteFiles::new(self.client.clone(), self.key.clone(), &self.bootstrap())
@@ -232,14 +296,15 @@ impl RemoteWorkspace {
     ) -> Result<Self, RemoteError> {
         let wire_key = WireWorkspaceKey::from(&key);
         let service = client.acquire_workspace(&wire_key)?;
-        let (reply, subscription) =
-            match client.subscribe_windowed(&wire_key, all_subscription_resources(&wire_key)) {
-                Ok(subscribed) => subscribed,
-                Err(error) => {
-                    let _ = client.release_workspace(&wire_key);
-                    return Err(error);
-                }
-            };
+        let (reply, subscription) = match client
+            .subscribe_workspace_control(&wire_key, all_subscription_resources(&wire_key))
+        {
+            Ok(subscribed) => subscribed,
+            Err(error) => {
+                let _ = client.release_workspace(&wire_key);
+                return Err(error);
+            }
+        };
         let snapshot = match reply.result {
             WireSubscribeResult::MetadataSnapshot { .. } => {
                 let _ = client.release_workspace(&wire_key);
@@ -492,6 +557,20 @@ impl RemoteBackend {
         })
     }
 
+    /// Stop the event bridge and wait for its subscription to unwind before a
+    /// workspace retirement asks the daemon to stop the backing worker. The
+    /// subscription drop performs the unsubscribe, so retiring first would
+    /// leave the daemon waiting for an observer that this process still owns.
+    fn shutdown(&self) {
+        self.output_scope.revoke("workspace observation stopped");
+        self.stop.store(true, Ordering::Release);
+        if let Some(bridge) = self.bridge.lock_or_recover().take() {
+            let _ = bridge.join();
+        }
+        self.permissions.revoke();
+        let _ = self.events.close();
+    }
+
     pub fn bootstrap(&self) -> &WireBootstrap {
         &self.bootstrap
     }
@@ -525,22 +604,6 @@ impl RemoteBackend {
     fn typed_request_id(&self, kind: &str) -> String {
         let sequence = self.next_typed_request.fetch_add(1, Ordering::Relaxed) + 1;
         format!("octarium-client-{}-{kind}-{sequence}", std::process::id())
-    }
-}
-
-impl RemoteBackend {
-    /// Stop the event bridge and wait for its subscription to unwind before a
-    /// workspace retirement asks the daemon to stop the backing worker. The
-    /// subscription drop performs the unsubscribe, so retiring first would
-    /// leave the daemon waiting for an observer that this process still owns.
-    fn shutdown(&self) {
-        self.output_scope.revoke("workspace observation stopped");
-        self.stop.store(true, Ordering::Release);
-        if let Some(bridge) = self.bridge.lock_or_recover().take() {
-            let _ = bridge.join();
-        }
-        self.permissions.revoke();
-        let _ = self.events.close();
     }
 }
 
@@ -816,6 +879,11 @@ fn apply_event(
     event: WireSubscriptionEventBody,
 ) -> Result<Option<BackendEvent>, BackendError> {
     match event {
+        WireSubscriptionEventBody::MemberObservation { .. }
+        | WireSubscriptionEventBody::SessionDetailObservation { .. } => Err(BackendError::new(
+            ErrorCode::InvalidInput,
+            "typed observation on a workspace subscription",
+        )),
         WireSubscriptionEventBody::SessionMetadataChanged { .. } => Err(BackendError::new(
             ErrorCode::InvalidInput,
             "metadata cannot replace canonical session state",
@@ -834,7 +902,8 @@ fn apply_event(
             Ok(Some(BackendEvent::TerminalAgentsChanged(agents)))
         }
         WireSubscriptionEventBody::QueueRecoveriesChanged => Ok(None),
-        WireSubscriptionEventBody::FileDirectoryChanged { .. } | WireSubscriptionEventBody::FileDirectoryPatched { .. } => Err(BackendError::new(
+        WireSubscriptionEventBody::FileDirectoryChanged { .. }
+        | WireSubscriptionEventBody::FileDirectoryPatched { .. } => Err(BackendError::new(
             ErrorCode::InvalidInput,
             "Files event on a backend subscription",
         )),
@@ -1075,7 +1144,8 @@ fn refresh_snapshot_locked(
     subscription: &mut Option<RemoteSubscription>,
     minimum_revision: u64,
 ) -> Result<EventWakes, BackendError> {
-    let subscribe = || client.subscribe_windowed(workspace, all_subscription_resources(workspace));
+    let subscribe =
+        || client.subscribe_workspace_control(workspace, all_subscription_resources(workspace));
     let (reply, fresh_subscription) = match subscribe() {
         Err(RemoteError::Operation(error)) if error.code == ErrorCode::Backpressure => {
             // At the subscription cap the old observer occupies the slot the

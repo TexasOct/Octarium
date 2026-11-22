@@ -220,6 +220,7 @@ impl Mounted {
                 phase,
                 timestamp,
                 activated: None,
+                modifiers: Default::default(),
                 points: vec![TouchPoint {
                     id: 7,
                     target: canvas,
@@ -232,6 +233,13 @@ impl Mounted {
                     location: point(px(x), px(y)),
                     changed: true,
                     pointer_type: PointerType::Mouse,
+                    pressure: if matches!(phase, TouchPhase::Start | TouchPhase::Move) {
+                        0.5
+                    } else {
+                        0.0
+                    },
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
                 }],
             })),
         );

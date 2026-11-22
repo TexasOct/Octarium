@@ -59,15 +59,23 @@ fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
     assert_eq!(summary.daemon, "remote-host");
     assert_eq!(binding.rows(&model, Mode::Projects).len(), 1);
 
-    model.selected = Some(observed.key.clone());
+    model.selected = Some(primary.key.clone());
     model.status = Status::Observing;
     model.service = model.registry_service.clone();
+    std::sync::Arc::make_mut(&mut model.member_activity).insert(
+        observed.key.clone(),
+        octarium_api::observe::summary::WorkspaceActivity {
+            activity: octarium_api::observe::summary::Activity::NeedsAttention,
+            running: 0,
+        },
+    );
     let rows = binding.rows(&model, Mode::Activity);
     assert_eq!(
         rows[0].target,
         Target::Workspace(observed.project_id, observed.key)
     );
-    assert_eq!(rows[0].activity(), Activity::Quiet);
+    assert!(!rows[0].selected);
+    assert_eq!(rows[0].activity(), Activity::Attention);
     assert_eq!(rows[1].activity(), Activity::Unobserved);
     assert!(rows.iter().all(|row| row.section_start));
 }

@@ -9,8 +9,10 @@
 //! reassembly, and `writer` owns everything that reaches the transport.
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 
-mod serve;
 mod files_tree;
+mod member_summaries;
+mod serve;
+mod session_detail;
 mod subscription;
 mod subscription_patch;
 mod upload;

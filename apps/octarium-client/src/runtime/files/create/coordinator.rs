@@ -415,7 +415,11 @@ impl PreparationTicket {
         self.confirm_kind(name, FileCreateKind::File)
     }
 
-    pub(crate) fn confirm_kind(&self, name: String, kind: FileCreateKind) -> Result<(), BackendError> {
+    pub(crate) fn confirm_kind(
+        &self,
+        name: String,
+        kind: FileCreateKind,
+    ) -> Result<(), BackendError> {
         // One bounded message, no hidden queue of arbitrary-size GUI strings.
         if name.len() > 255 {
             return Err(error(

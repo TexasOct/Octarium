@@ -452,5 +452,28 @@ fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
         WireChange::SessionDetail(Box::new(good)),
     )))
     .unwrap();
-    assert_eq!(rx.value(), Some(&Baseline::SessionDetail(Box::new(after))));
+    assert_eq!(
+        rx.value(),
+        Some(&Baseline::SessionDetail(Box::new(after.clone())))
+    );
+
+    rx.invalidate(ResyncReason::Overflow).unwrap();
+    let late = change(
+        &open,
+        WireChange::SessionDetail(Box::new(
+            WireSessionUpdate::between(&before, &after, 0).unwrap(),
+        )),
+    );
+    assert!(rx.receive(late.clone()).is_err());
+    assert!(rx.value().is_none());
+
+    let mut reopened = open;
+    reopened.request.sequence += 1;
+    reopened.stream.subscription = SubscriptionId(nz(42));
+    reopened.stream.interest_generation = InterestGeneration(nz(42));
+    let mut rx = Receiver::new(reopened.clone()).unwrap();
+    let current = Baseline::SessionDetail(Box::new(after));
+    rx.receive(baseline(&reopened, &current)).unwrap();
+    assert!(rx.receive(late).is_err());
+    assert_eq!(rx.value(), Some(&current));
 }

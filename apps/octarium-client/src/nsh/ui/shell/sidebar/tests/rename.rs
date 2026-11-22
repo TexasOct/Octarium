@@ -186,7 +186,9 @@ fn clicking_a_retained_workspace_from_the_draft_still_navigates() {
     let mut ui = ui(&mut h);
     run(&mut ui, |state| state.page.set(Page::LocalDraft));
     ui.press("Select workspace Selected");
-    run(&mut ui, |state| assert_eq!(state.page.get_untracked(), Page::Workspace));
+    run(&mut ui, |state| {
+        assert_eq!(state.page.get_untracked(), Page::Workspace)
+    });
 }
 
 #[test]

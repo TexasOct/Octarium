@@ -294,7 +294,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             workspace: self.state.services.workspace.clone(),
             session: id.clone(),
         };
+        self.inner.summaries.withdraw(&key)?;
         self.inner.hub.publish(|snapshot| {
+            snapshot.detail_sources.remove(&key);
             snapshot.sessions.retain(|session| session.key != key);
             BackendEvent::SessionRemoved(key)
         })?;

@@ -211,6 +211,7 @@ impl Mounted {
             phase,
             timestamp: self.timestamp,
             activated: None,
+            modifiers: Default::default(),
             points: vec![TouchPoint {
                 id: 7,
                 target,
@@ -223,6 +224,13 @@ impl Mounted {
                 location: Point::new(Points(10.0), Points(10.0)),
                 changed: true,
                 pointer_type: PointerType::Mouse,
+                pressure: if matches!(phase, TouchPhase::Start | TouchPhase::Move) {
+                    0.5
+                } else {
+                    0.0
+                },
+                tilt_x: 0.0,
+                tilt_y: 0.0,
             }],
         };
         // Root touch dispatch deliberately returns false after negotiating the

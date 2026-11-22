@@ -125,9 +125,17 @@ impl CapturedFileDirectory {
         self.prepare_kind(operation, name, FileCreateKind::File)
     }
 
-    pub(crate) fn prepare_kind(self, operation: FileOperationId, name: String, kind: FileCreateKind) -> Result<PreparedFileCreate, RemoteError> {
+    pub(crate) fn prepare_kind(
+        self,
+        operation: FileOperationId,
+        name: String,
+        kind: FileCreateKind,
+    ) -> Result<PreparedFileCreate, RemoteError> {
         if kind == FileCreateKind::Directory && !self.create_directory {
-            return Err(RemoteError::Operation(octarium_api::BackendError::new(octarium_api::ErrorCode::Unsupported, "The daemon does not support folder creation")));
+            return Err(RemoteError::Operation(octarium_api::BackendError::new(
+                octarium_api::ErrorCode::Unsupported,
+                "The daemon does not support folder creation",
+            )));
         }
         let (_, workspace) = self.scope.to_api()?;
         let intent = FileOperationIntent {

@@ -59,6 +59,9 @@ pub(crate) struct Model {
     /// Control bootstrap authority for registry navigation, not observation IO.
     pub(crate) registry_service: Option<octarium_api::ServiceId>,
     pub(crate) registry_request: Option<u64>,
+    pub(crate) member_activity: std::sync::Arc<
+        std::collections::HashMap<WorkspaceKey, octarium_api::observe::summary::WorkspaceActivity>,
+    >,
     pub(crate) registry_version: Option<octarium_api::snapshots::RegistryVersion>,
     pub(crate) archive: crate::runtime::archive::ArchiveView,
     pub(crate) status: Status,
@@ -81,6 +84,8 @@ pub(crate) struct Model {
     /// retained row and tab is stale regardless of its revision.
     pub(crate) sessions_reset: bool,
     pub(crate) history: std::collections::HashMap<octarium_api::SessionKey, HistoryView>,
+    pub(crate) viewport_previews: crate::runtime::viewport_cache::Previews,
+    pub(crate) viewport_handoffs: crate::runtime::viewport_cache::Handoffs,
     pub(crate) session_tabs: std::collections::HashMap<octarium_api::SessionKey, NativeTab>,
     /// The App submission whose CreateSession request is still open.
     pub(crate) creating: Option<u64>,
@@ -119,6 +124,7 @@ impl From<Snapshot> for Model {
             service,
             registry_service,
             registry_request,
+            member_activity,
             registry_version,
             archive,
             status,
@@ -134,6 +140,8 @@ impl From<Snapshot> for Model {
             sessions_dirty,
             sessions_reset,
             history,
+            viewport_previews,
+            viewport_handoffs,
             session_tabs,
             creating,
             created,
@@ -146,6 +154,7 @@ impl From<Snapshot> for Model {
             service,
             registry_service,
             registry_request,
+            member_activity,
             registry_version,
             archive,
             status: status.into(),
@@ -161,6 +170,8 @@ impl From<Snapshot> for Model {
             sessions_dirty,
             sessions_reset,
             history,
+            viewport_previews,
+            viewport_handoffs,
             session_tabs,
             creating,
             created,

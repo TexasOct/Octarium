@@ -14,7 +14,7 @@ use octarium_wire::{
 
 use super::{
     super::subscription::{backend_event_requested, event_requested, wire_event},
-    OBSERVER_TIMELINE_ITEMS, SubscriptionPatchState,
+    SubscriptionPatchState,
 };
 
 fn snapshot() -> SessionSnapshot {
@@ -59,18 +59,6 @@ fn snapshot() -> SessionSnapshot {
     }
 }
 
-fn windowed(snapshot: &BackendSnapshot) -> SubscriptionPatchState {
-    let sessions = snapshot
-        .sessions
-        .iter()
-        .map(|session| {
-            octarium_wire::session::WireSessionSnapshot::windowed(session, OBSERVER_TIMELINE_ITEMS)
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
-    SubscriptionPatchState::windowed(snapshot.cursor.revision, &sessions).unwrap()
-}
-
 fn backend(session: SessionSnapshot) -> BackendSnapshot {
     BackendSnapshot {
         cursor: EventCursor {
@@ -85,103 +73,6 @@ fn backend(session: SessionSnapshot) -> BackendSnapshot {
         terminal_agents: vec![],
         queue_recoveries: vec![],
     }
-}
-
-#[test]
-fn windowed_bootstrap_reuses_reply_values_but_preserves_wire_validation() {
-    let mut before = snapshot();
-    before.summary.first_message = Some(Arc::from("大".repeat(1024)));
-    let reply =
-        octarium_wire::session::WireSessionSnapshot::windowed(&before, OBSERVER_TIMELINE_ITEMS)
-            .unwrap();
-    let expected: SessionSnapshot = reply.clone().try_into().unwrap();
-    let state = SubscriptionPatchState::windowed(42, std::slice::from_ref(&reply)).unwrap();
-    assert_eq!(state.revision(), 42);
-    assert_eq!(state.sessions[&before.key].as_ref(), &expected);
-    assert!(expected.summary.first_message.as_deref().unwrap().len() <= 1024);
-    assert!(before.summary.first_message.as_deref().unwrap().len() > 1024);
-    let decoded_reply: SessionSnapshot = reply.clone().try_into().unwrap();
-    assert_eq!(
-        decoded_reply, expected,
-        "building a baseline leaves the reply unchanged"
-    );
-
-    let mut invalid = reply;
-    invalid.extension_request_version = Some(0);
-    assert!(
-        SubscriptionPatchState::windowed(42, &[invalid]).is_err(),
-        "reuse must not bypass observer validation"
-    );
-    let empty = SubscriptionPatchState::windowed(42, &[]).unwrap();
-    assert!(empty.sessions.is_empty());
-    assert!(empty.windowed);
-}
-
-#[test]
-fn stream_delta_uses_the_delivered_windowed_baseline_only_when_enabled() {
-    use octarium_domain::session::{
-        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-        projection::StreamingMessage,
-        provenance::StreamEpoch,
-    };
-    let mut before = snapshot();
-    let mut message =
-        NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
-    message.observation_sequence = Some(11);
-    let mut draft = StreamingMessage {
-        message: Some(message),
-        ..Default::default()
-    };
-    draft
-        .blocks
-        .insert(2, ContentBlock::Text("雪".repeat(1024)));
-    before.conversation.streaming = Some(draft);
-    before.transcript.active = Some(StreamEpoch {
-        epoch: 12,
-        generation: before.generation,
-        producer_message_id: None,
-        role: MessageRole::Assistant,
-        tool_call_id: None,
-        tool_name: None,
-        is_error: false,
-    });
-    let seed = backend(before);
-    let mut negotiated = windowed(&seed);
-    let legacy = windowed(&seed);
-    negotiated.enable_stream_delta();
-    let baseline = negotiated.sessions.values().next().unwrap().clone();
-    let mut next = (*baseline).clone();
-    next.transcript.stream += 1;
-    next.conversation
-        .streaming
-        .as_mut()
-        .unwrap()
-        .apply_delta(MessageDelta::Text {
-            index: 2,
-            delta: "🦀".into(),
-        });
-    let event = BackendEvent::SessionChanged(Arc::new(next.clone()));
-    let WireSubscriptionEventBody::SessionUpdated { update: old } =
-        legacy.encode_at(&event, 13).unwrap()
-    else {
-        panic!("legacy patch")
-    };
-    let WireSubscriptionEventBody::SessionUpdated { update: delta } =
-        negotiated.encode_at(&event, 13).unwrap()
-    else {
-        panic!("delta patch")
-    };
-    assert!(old.stream_delta.is_none());
-    assert!(delta.matches_delivery(10, 13));
-    assert_eq!(delta.stream_delta.as_ref().unwrap().ops[0].suffix, "🦀");
-    assert_eq!(delta.apply(&baseline).unwrap(), next);
-    assert_eq!(
-        negotiated.revision(),
-        10,
-        "encoding does not advance the baseline"
-    );
-    negotiated.commit(event, 13);
-    assert_eq!(negotiated.revision(), 13);
 }
 
 #[test]
@@ -255,128 +146,39 @@ fn removing_or_releasing_a_baseline_requires_a_new_full_session() {
 }
 
 #[test]
-fn windowed_scalar_updates_do_not_expand_the_delivered_history_baseline() {
-    use octarium_domain::{
-        TimelineItem,
-        session::message::{ContentBlock, MessageRole, NormalizedMessage},
-    };
-    let mut before = snapshot();
-    before.conversation.timeline = (0..400)
-        .map(|index| {
-            let mut message = NormalizedMessage::new(
-                MessageRole::User,
-                vec![ContentBlock::Text("payload".repeat(100))],
-                serde_json::Value::Null,
-            );
-            message.source_entry_id = Some(format!("entry-{index}"));
-            TimelineItem::Message(message)
-        })
-        .collect();
-    let initial = backend(before.clone());
-    let mut state = windowed(&initial);
-    let baseline: SessionSnapshot =
-        octarium_wire::session::WireSessionSnapshot::windowed(&before, OBSERVER_TIMELINE_ITEMS)
-            .unwrap()
-            .try_into()
-            .unwrap();
-    assert_eq!(baseline.conversation.timeline.len(), 300);
-    assert_eq!(baseline.reading_window.unwrap().timeline_start, 100);
-    assert_eq!(
-        baseline.conversation.timeline,
-        before.conversation.timeline[100..]
-    );
+fn workspace_controls_strip_body_before_diffing_and_preserve_completion() {
+    use octarium_domain::session::projection::{StreamingMessage, WorkCompletion};
+    use octarium_wire::session::WireSessionSnapshot;
+
+    let before = snapshot();
     let mut after = before.clone();
-    after.settings.context = 2;
-    let prepared = state
-        .prepare(BackendEvent::SessionChanged(Arc::new(after)))
-        .unwrap();
+    after.conversation.streaming = Some(StreamingMessage::default());
+    after.transcript.stream = 11;
+    after.conversation.work_completion = Some(WorkCompletion {
+        duration: std::time::Duration::from_secs(9),
+        failed: false,
+    });
+    after.summary.unread_activity = true;
+    after.revision += 1;
+    let state = SubscriptionPatchState::workspace_control(&backend(before.clone()));
+    let prepared = state.prepare(BackendEvent::SessionChanged(Arc::new(after.clone())));
     let WireSubscriptionEventBody::SessionUpdated { update } = state.encode(&prepared).unwrap()
     else {
-        panic!("patch")
+        panic!("expected patch")
     };
-    assert_eq!(update.base_revision, 10);
-    assert!(update.conversation.is_none() && update.transcript.is_none());
-    assert!(update.settings.is_some());
-    let applied = update.apply(&baseline).unwrap();
-    assert_eq!(applied.reading_window, baseline.reading_window);
-    assert_eq!(
-        applied.conversation.timeline,
-        baseline.conversation.timeline
-    );
-    assert_eq!(applied.settings.context, 2);
-    state.commit(prepared, 14);
-    assert_eq!(state.revision(), 14);
-}
-
-#[test]
-fn windowed_updates_slide_at_300_items_without_dropping_large_payloads() {
-    use octarium_domain::{
-        TimelineItem,
-        session::message::{ContentBlock, MessageRole, NormalizedMessage},
-    };
-    use octarium_wire::{conversation::WireTimelinePatch, session::WireSessionSnapshot};
-
-    let mut before = snapshot();
-    before.conversation.timeline = (0..300)
-        .map(|index| {
-            let mut message = NormalizedMessage::new(
-                MessageRole::User,
-                vec![ContentBlock::Text(format!("message-{index}"))],
-                serde_json::Value::Null,
-            );
-            message.source_entry_id = Some(format!("entry-{index}"));
-            TimelineItem::Message(message)
-        })
-        .collect();
-    let mut state = windowed(&backend(before.clone()));
-    let baseline: SessionSnapshot = WireSessionSnapshot::windowed(&before, OBSERVER_TIMELINE_ITEMS)
+    let initial: SessionSnapshot = WireSessionSnapshot::try_from(&before.workspace_control())
         .unwrap()
         .try_into()
         .unwrap();
-    assert_eq!(baseline.conversation.timeline.len(), 300);
-    assert_eq!(baseline.reading_window.unwrap().timeline_start, 0);
-
-    let mut after = before.clone();
-    let mut large = NormalizedMessage::new(
-        MessageRole::Assistant,
-        vec![ContentBlock::Text("x".repeat(128 * 1024))],
-        serde_json::json!({"raw": "y".repeat(128 * 1024)}),
-    );
-    large.source_entry_id = Some("entry-300".into());
-    after
-        .conversation
-        .timeline
-        .push(TimelineItem::Message(large));
-    after.revision += 1;
-    let prepared = state
-        .prepare(BackendEvent::SessionChanged(Arc::new(after.clone())))
-        .unwrap();
-    let WireSubscriptionEventBody::SessionUpdated { update } = state.encode(&prepared).unwrap()
-    else {
-        panic!("patch")
-    };
-    assert!(matches!(
-        update.conversation.as_ref().unwrap().timeline,
-        WireTimelinePatch::Replace { .. }
-    ));
-    let applied = update.apply(&baseline).unwrap();
-    assert_eq!(applied.conversation.timeline.len(), 300);
-    assert_eq!(applied.reading_window.unwrap().timeline_start, 1);
+    let merged = update.apply(&initial).unwrap();
+    assert_eq!(merged, after.workspace_control());
     assert_eq!(
-        applied.conversation.timeline,
-        after.conversation.timeline[1..]
+        merged.conversation.work_completion,
+        after.conversation.work_completion
     );
-    assert_eq!(
-        state.sessions[&before.key].conversation.timeline, baseline.conversation.timeline,
-        "preparing an update does not commit its baseline"
-    );
-    state.commit(prepared, 11);
-    assert_eq!(state.sessions[&before.key].as_ref(), &applied);
-    assert_eq!(
-        after.conversation.timeline.len(),
-        301,
-        "the source is not evicted"
-    );
+    assert!(merged.summary.unread_activity);
+    assert!(merged.conversation.streaming.is_none());
+    assert_eq!(merged.transcript, Default::default());
 }
 
 #[test]

@@ -24,10 +24,15 @@ impl SessionsState {
     }
 
     pub(in crate::backend) fn insert(&mut self, id: SessionId, resource: SessionResource) {
+        // Revoke before replacing the owner, not after the next publication.
+        if let Some(previous) = self.sessions.get_mut(&id) {
+            previous.revoke_viewport_custody();
+        }
         self.sessions.insert(id, resource);
     }
 
     pub(in crate::backend) fn remove(&mut self, id: &SessionId) -> Option<SessionResource> {
+        self.sessions.get_mut(id)?.revoke_viewport_custody();
         self.sessions.remove(id)
     }
 

@@ -404,6 +404,7 @@ fn full_command_queue_keeps_latest_explicit_intent_and_rejects_stale_success() {
             theme_preset: document.theme_preset,
             locale_override: document.locale_override,
             fonts: document.fonts,
+            shortcuts: document.shortcuts,
             materials: document.materials,
             syntax: document.syntax_themes,
         }),

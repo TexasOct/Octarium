@@ -35,6 +35,9 @@ pub fn App() -> impl IntoElement {
     let layout = Layout::new(&state, &pane);
     bindings::install_escape(&state, &layout);
     let (settings, copy, syntax) = preferences::install(&state, local_ready);
+    provide_context(octarium_ui_sessions::composer::view::ComposerShortcuts(
+        settings.shortcuts(),
+    ));
     bindings::install(&state, &layout, &settings, occlusion);
     let overlays = state.clone();
     surfaces::mount(state, layout, settings, copy, syntax)

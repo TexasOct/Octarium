@@ -104,7 +104,7 @@ fn subscription_context_is_stable_per_service_workspace_and_request() {
     let workspace = workspace();
     let cases = [
         (service.clone(), 7, 9, SubscriptionMode::Full),
-        (service.clone(), 7, 9, SubscriptionMode::Windowed),
+        (service.clone(), 7, 9, SubscriptionMode::WorkspaceControl),
         (
             ServiceId {
                 epoch: 20,
@@ -393,18 +393,21 @@ fn bounded_label_sets_cover_every_enum_variant() {
     assert_eq!(
         [
             SubscriptionMode::Metadata,
-            SubscriptionMode::Windowed,
+            SubscriptionMode::WorkspaceControl,
             SubscriptionMode::Full
         ]
         .map(SubscriptionMode::label),
-        ["metadata", "windowed", "full"]
+        ["metadata", "workspace_control", "full"]
     );
     for mode in [
         WireSubscriptionMode::Metadata,
-        WireSubscriptionMode::Windowed,
+        WireSubscriptionMode::WorkspaceControl,
         WireSubscriptionMode::Full,
     ] {
-        assert!(["metadata", "windowed", "full"].contains(&SubscriptionMode::from(mode).label()));
+        assert!(
+            ["metadata", "workspace_control", "full"]
+                .contains(&SubscriptionMode::from(mode).label())
+        );
     }
     assert_eq!(
         [
@@ -434,7 +437,6 @@ fn bounded_label_sets_cover_every_enum_variant() {
     assert_eq!(
         [
             ResyncReason::PollFailed,
-            ResyncReason::WindowUnrepresentable,
             ResyncReason::UpdateUnrepresentable,
             ResyncReason::DeliveryLost,
             ResyncReason::HubLagged,
@@ -442,7 +444,6 @@ fn bounded_label_sets_cover_every_enum_variant() {
         .map(ResyncReason::label),
         [
             "poll_failed",
-            "window_unrepresentable",
             "update_unrepresentable",
             "delivery_lost",
             "hub_lagged",

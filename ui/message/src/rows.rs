@@ -42,6 +42,10 @@ pub fn next_namespace() -> u64 {
 pub struct RowId(u64, DisplayKey);
 
 impl RowId {
+    pub(crate) fn new(namespace: u64, key: DisplayKey) -> Self {
+        Self(namespace, key)
+    }
+
     pub fn namespace(self) -> u64 {
         self.0
     }
@@ -319,7 +323,7 @@ fn native_row(
     started: Option<Instant>,
 ) -> TranscriptRow {
     let mut native = RowRecord {
-        id: RowId(namespace, row.key),
+        id: RowId::new(namespace, row.key),
         presentation: RowPresentation::Notice,
         activity_visual: ActivityVisual::Other,
         alert: None,

@@ -85,10 +85,14 @@ impl Harness {
         Self::with_root(&Root::new::<Fixture>(|| ()))
     }
     fn with_root(root: &Root) -> Self {
+        Self::with_motion(root, false)
+    }
+    fn with_motion(root: &Root, reduce_motion: bool) -> Self {
         let mut core = Core::new(ApproxTextEngine, Size::new(Points(600.0), Points(400.0)));
         core.set_environment(Environment {
             os: nsh_core::platform::Os::MacOs,
             idiom: nsh_core::platform::Idiom::Desktop,
+            reduce_motion,
             ..Default::default()
         });
         core.set_components(nsh_base::registry());

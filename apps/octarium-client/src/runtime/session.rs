@@ -1,6 +1,7 @@
 //! Session mailbox wiring, creation receipts and retired observer custody.
 
 pub(crate) mod closing;
+pub(super) mod details;
 pub(crate) mod history;
 pub(crate) mod lane;
 pub(crate) mod naming;
@@ -49,13 +50,22 @@ impl Connection {
 impl Worker {
     pub(super) fn withdraw_sessions(&mut self) {
         self.file_creates.withdraw();
+        self.model.viewport_previews.clear();
+        self.model.viewport_handoffs.clear();
+        self.viewport_handoffs.clear();
+        self.inbox.clear_detail_readings();
         if let Some(observation) = &mut self.observation {
+            observation.details.clear();
             observation.sessions.withdraw_workspace_observation();
         }
     }
 
     pub(super) fn retire_sessions(&mut self) {
         self.file_creates.withdraw();
+        self.model.viewport_previews.clear();
+        self.model.viewport_handoffs.clear();
+        self.viewport_handoffs.clear();
+        self.inbox.clear_detail_readings();
         if let Some(mut observation) = self.observation.take() {
             observation.sessions.withdraw_workspace_observation();
             if observation.sessions.has_permission_receipts() || observation.sessions.has_custody()
@@ -108,18 +118,39 @@ impl Worker {
             Some(observation) => (Some(&observation.backend), Some(&mut observation.sessions)),
             None => (None, None),
         };
-        let outcome = self.inbox.dispatch(
+        let request = self.request.load(Ordering::Acquire);
+        let outcome = self.inbox.dispatch_with_visible_viewports(
             &mut self.session,
             Admission {
-                request: self.request.load(Ordering::Acquire),
+                request,
                 published: self.model.request,
                 backend,
                 owner,
                 snapshots: &self.snapshots,
                 project: &project,
             },
+            |key, measured_at| {
+                self.reading_demand
+                    .lock_or_recover()
+                    .as_ref()
+                    .is_some_and(|demand| {
+                        demand.viewport_visible(
+                            request,
+                            self.model.service.as_ref(),
+                            key,
+                            measured_at,
+                        )
+                    })
+            },
         );
         changed |= self.adopt(outcome);
+        let visible = self
+            .reading_demand
+            .lock_or_recover()
+            .as_ref()
+            .map(|demand| demand.visible_keys(request, self.model.service.as_ref()))
+            .unwrap_or_default();
+        self.remember_viewports(visible);
         changed
     }
 

@@ -15,10 +15,10 @@ use nsh_platform_macos::{
         sel,
     },
     objc2_app_kit::{
-        NSAutoresizingMaskOptions, NSColor, NSFont, NSFontAttributeName,
-        NSForegroundColorAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
-        NSPasteboard, NSScrollView, NSTextDelegate, NSTextInputClient, NSTextView,
-        NSTextViewDelegate, NSValidatedUserInterfaceItem, NSView,
+        NSAutoresizingMaskOptions, NSColor, NSEvent, NSEventModifierFlags, NSFont,
+        NSFontAttributeName, NSForegroundColorAttributeName, NSMutableParagraphStyle,
+        NSParagraphStyleAttributeName, NSPasteboard, NSResponder, NSScrollView, NSTextDelegate,
+        NSTextInputClient, NSTextView, NSTextViewDelegate, NSValidatedUserInterfaceItem, NSView,
     },
     objc2_foundation::{
         NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
@@ -59,10 +59,35 @@ struct State {
     pending: RefCell<Option<Proposal>>,
     pending_family: RefCell<Option<Option<String>>>,
     completion: RefCell<Option<CompletionPolicy>>,
+    send_shortcut: RefCell<Option<String>>,
+    occluded: Cell<bool>,
     applying: Cell<bool>,
     marked: Cell<bool>,
     measured: Cell<Option<EditorMeasure>>,
     measuring: Cell<bool>,
+}
+
+fn matches_stroke(stroke: &str, event: &NSEvent) -> bool {
+    let Some((modifiers, key)) = stroke.rsplit_once('-') else {
+        return false;
+    };
+    let flags = event.modifierFlags();
+    let matching = [
+        ("cmd", NSEventModifierFlags::Command),
+        ("ctrl", NSEventModifierFlags::Control),
+        ("alt", NSEventModifierFlags::Option),
+        ("shift", NSEventModifierFlags::Shift),
+    ]
+    .into_iter()
+    .all(|(name, flag)| flags.contains(flag) == modifiers.split('-').any(|m| m == name));
+    matching
+        && if key == "enter" {
+            matches!(event.keyCode(), 36 | 76)
+        } else {
+            event
+                .charactersIgnoringModifiers()
+                .is_some_and(|chars| chars.to_string().eq_ignore_ascii_case(key))
+        }
 }
 
 /// Shared by the retained host and the offscreen AppKit layout probe.
@@ -260,6 +285,47 @@ impl State {
         };
         if let Ok(data) = serde_json::to_value(event) {
             self.context.emit("attachmentPaste", data);
+        }
+        true
+    }
+
+    fn send_key_down(&self, event: &NSEvent) -> bool {
+        if self.occluded.get()
+            || self.view.isHiddenOrHasHiddenAncestor()
+            || self.view.hasMarkedText()
+            || !self.view.window().is_some_and(|window| {
+                window
+                    .firstResponder()
+                    .is_some_and(|responder| std::ptr::eq(&*responder, &*self.view as &NSResponder))
+            })
+            || !self
+                .send_shortcut
+                .borrow()
+                .as_deref()
+                .is_some_and(|stroke| matches_stroke(stroke, event))
+        {
+            return false;
+        }
+        if event.isARepeat()
+            || self.applying.get()
+            || !self.view.isEditable()
+            || self.pending.borrow().is_some()
+            || self.quarantine.borrow().is_some()
+        {
+            return true;
+        }
+        if let Some(proposal) = self.adopted.borrow().clone() {
+            let gesture = EditorEvent {
+                kind: EventKind::Changed,
+                request_id: Some(proposal.request.request_id),
+                source: Some(proposal.source),
+                authority_request: Some(proposal.authority_request),
+                current: self.snapshot(),
+                marked: false,
+            };
+            if let Ok(data) = serde_json::to_value(gesture) {
+                self.context.emit("send", data);
+            }
         }
         true
     }
@@ -499,6 +565,14 @@ define_class!(
                 state.publish_measure();
             }
         }
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            let state = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade);
+            if !state.is_some_and(|state| state.send_key_down(event)) {
+                unsafe { let _: () = msg_send![super(self), keyDown: event]; }
+            }
+        }
+
         #[unsafe(method(paste:))]
         fn paste(&self, sender: Option<&AnyObject>) {
             if !self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade).is_some_and(|state| state.attachment_paste()) {
@@ -679,6 +753,8 @@ impl Host {
             pending: RefCell::new(None),
             pending_family: RefCell::new(None),
             completion: RefCell::new(None),
+            send_shortcut: RefCell::new(None),
+            occluded: Cell::new(false),
             applying: Cell::new(false),
             marked: Cell::new(false),
             measured: Cell::new(None),
@@ -737,6 +813,15 @@ impl NativeComponent for Host {
             self.state.view.setTextColor(Some(&color));
             self.state.view.setInsertionPointColor(Some(&color));
             self.state.refresh_typing_attributes();
+        }
+        if name == "sendShortcut" {
+            *self.state.send_shortcut.borrow_mut() =
+                value.and_then(|v| v.as_str()).map(str::to_owned);
+        }
+        if name == "occluded" {
+            self.state
+                .occluded
+                .set(value.and_then(|v| v.as_bool()).unwrap_or(false));
         }
         if name == "completion" {
             *self.state.completion.borrow_mut() = value

@@ -8,6 +8,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{
@@ -51,6 +52,7 @@ struct Original {
     reading_retired: bool,
     /// Snapshot revision already searched for a correlated reply.
     observed_revision: Option<u64>,
+    observe_until: Instant,
 }
 
 pub(super) struct Inspections {
@@ -257,6 +259,7 @@ impl Inspections {
             received_current: false,
             reading_retired: false,
             observed_revision: None,
+            observe_until: Instant::now() + Duration::from_secs(30),
         });
         Ok(())
     }
@@ -265,25 +268,31 @@ impl Inspections {
         &mut self,
         connection: u64,
         service: Option<&ServiceId>,
-        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+        aggregate: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+        details: &HashMap<SessionKey, Arc<SessionSnapshot>>,
     ) -> bool {
         let mut changed = false;
         for original in &mut self.originals {
-            let Some(snapshot) = snapshots.get(&original.scope.lease.session) else {
-                continue;
+            let key = &original.scope.lease.session;
+            let capture = |snapshot| {
+                service.and_then(|service| InspectionScope::capture(connection, service, snapshot))
             };
-            let valid = service
-                .and_then(|service| InspectionScope::capture(connection, service, snapshot))
+            let detail = details
+                .get(key)
+                .filter(|snapshot| capture(snapshot) == Some(original.scope.clone()));
+            let valid = aggregate
+                .get(key)
+                .and_then(|snapshot| capture(snapshot))
                 .as_ref()
                 == Some(&original.scope)
-                && contains(snapshot, &original.request.target);
+                && detail.is_none_or(|snapshot| contains(snapshot, &original.request.target));
             if original.adoptable && !valid {
                 original.adoptable = false;
                 changed = true;
             }
-            if !original.adoptable {
+            let Some(snapshot) = detail.filter(|_| original.adoptable) else {
                 continue;
-            }
+            };
             // A snapshot carries one revision for all of its observations, so an
             // unchanged revision cannot hold a newly correlated reply. This keeps
             // idle ticks free of reply lookup, adoption and history replay.
@@ -428,17 +437,45 @@ impl SessionHandle {
             .unwrap_or_default()
     }
 
+    /// Keep an original inspection observable for a bounded interval even if its drawer closes.
+    pub fn inspection_demands(
+        &self,
+        request: u64,
+        service: &ServiceId,
+        now: Instant,
+    ) -> HashSet<SessionKey> {
+        self.with_inspections(|owner| {
+            owner
+                .originals
+                .iter()
+                .filter(|original| {
+                    original.adoptable
+                        && !original.reading_retired
+                        && !original.received_current
+                        && original.handle.is_some()
+                        && !original.blocked
+                        && now < original.observe_until
+                        && original.scope.connection == request
+                        && original.scope.lease.service == *service
+                })
+                .map(|original| original.scope.lease.session.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     /// Poll original receipts, then adopt correlated replies from accepted
     /// snapshots. Withdrawn originals still settle their receipts.
     pub fn poll_inspections(
         &mut self,
         connection: u64,
         service: Option<&ServiceId>,
-        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+        aggregate: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+        details: &HashMap<SessionKey, Arc<SessionSnapshot>>,
     ) -> bool {
         self.with_inspections(|owner| {
             let ticked = owner.tick();
-            ticked | owner.reconcile(connection, service, snapshots)
+            ticked | owner.reconcile(connection, service, aggregate, details)
         })
         .unwrap_or(false)
     }

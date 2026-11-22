@@ -154,7 +154,9 @@ fn collapse_while_reading_and_queued_refresh_fence_old_result_without_stalling_o
     actor
         .submit(intent(&s, "dir", FilesAction::Collapse))
         .unwrap();
-    await_view(&actor, |v| !v.tree.as_ref().unwrap().children[0].expanded && v.loading.is_none());
+    await_view(&actor, |v| {
+        !v.tree.as_ref().unwrap().children[0].expanded && v.loading.is_none()
+    });
     actor
         .submit(intent(&s, "dir", FilesAction::Expand))
         .unwrap();

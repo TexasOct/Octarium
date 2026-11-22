@@ -20,10 +20,38 @@ pub(crate) struct Inner {
     pub(super) identity: ServiceIdentity,
     pub(super) requests: RequestQueue<Command, CommandResult>,
     pub(super) query_queue: RequestQueue<Query, QueryResult>,
-    pub(super) hub: EventHub<BackendSnapshot, BackendEvent>,
+    pub(super) hub: EventHub<Published, BackendEvent>,
+    pub(super) summaries: summaries::ResidentHub,
     pub(super) command_completions: Mutex<HashMap<RequestId, CommandCompletion>>,
     pub(super) query_completions: Mutex<HashMap<RequestId, QueryCompletion>>,
     pub(super) admission: Mutex<lifecycle::Admission>,
+}
+
+/// Host-only stamps commit with session rows under the hub publication lock.
+#[derive(Clone)]
+pub(super) struct Published {
+    pub(super) snapshot: BackendSnapshot,
+    pub(super) detail_sources: HashMap<SessionKey, DetailSource>,
+}
+
+#[derive(Clone)]
+pub(super) struct DetailSource {
+    pub(super) membership: u64,
+    pub(super) publication: std::num::NonZeroU64,
+    pub(super) custody: Option<octarium_sessions::resource::ViewportCustody>,
+}
+
+impl std::ops::Deref for Published {
+    type Target = BackendSnapshot;
+    fn deref(&self) -> &Self::Target {
+        &self.snapshot
+    }
+}
+
+impl std::ops::DerefMut for Published {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.snapshot
+    }
 }
 
 /// The local backend handle. Cloneable through [`LocalBackend::handle`].
@@ -208,6 +236,12 @@ impl Backend for LocalBackend {
         self.inner.identity.service.clone()
     }
 
+    fn resident_summaries(
+        &self,
+        wake: Option<octarium_api::Wake>,
+    ) -> Result<octarium_api::observe::summary::ResidentSubscription, BackendError> {
+        self.inner.summaries.subscribe(wake)
+    }
     fn capabilities(&self) -> Capabilities {
         self.inner.identity.capabilities.clone()
     }
@@ -292,6 +326,90 @@ impl Backend for LocalBackend {
         Ok(handle)
     }
 
+    fn session_detail(
+        &self,
+        session: &SessionKey,
+        membership_epoch: u64,
+        wake: Option<octarium_api::events::Wake>,
+    ) -> Result<octarium_api::snapshots::SessionDetailSubscription, BackendError> {
+        let admission = self
+            .inner
+            .admission
+            .try_lock()
+            .map_err(lifecycle::lock_error)?;
+        admission.require_active()?;
+        let key = session.clone();
+        let bootstrap = self.inner.hub.snapshot_subscribe_filtered(
+            NonZeroUsize::new(SUBSCRIPTION_CAPACITY).unwrap(),
+            wake,
+            move |event| match event {
+                BackendEvent::SessionChanged(snapshot) => snapshot.key == key,
+                BackendEvent::SessionReleased(lease) => lease.session == key,
+                BackendEvent::SessionRemoved(removed) => *removed == key,
+                BackendEvent::WorkspaceReleased(workspace) => *workspace == key.workspace,
+                _ => false,
+            },
+            |published| {
+                let row = published.sessions.iter().find(|row| row.key == *session);
+                match row {
+                    None => Err(BackendError::new(
+                        ErrorCode::NotOpen,
+                        "session detail is not retained",
+                    )),
+                    Some(row)
+                        if let Some(source) = published.detail_sources.get(session)
+                            && source.membership == membership_epoch =>
+                    {
+                        Ok((row.clone(), source.publication))
+                    }
+                    // A durable agent switch can commit before the worker republishes.
+                    Some(_) => Err(BackendError::new(
+                        ErrorCode::Busy,
+                        "session detail membership is not yet projected",
+                    )),
+                }
+            },
+        )?;
+        let (snapshot, publication) = bootstrap.snapshot?;
+        Ok(octarium_api::snapshots::SessionDetailSubscription {
+            snapshot,
+            publication,
+            cursor: bootstrap.cursor,
+            subscription: bootstrap.subscription,
+        })
+    }
+
+    fn with_viewport_source(
+        &self,
+        session: &SessionKey,
+        membership_epoch: u64,
+        source: &octarium_api::snapshots::ViewportSource,
+        validated: &mut dyn FnMut(),
+    ) -> Result<bool, BackendError> {
+        if source.service != self.inner.identity.service {
+            return Ok(false);
+        }
+        let admission = self
+            .inner
+            .admission
+            .try_lock()
+            .map_err(lifecycle::lock_error)?;
+        admission.require_active()?;
+        self.inner.hub.read_projected(|published| {
+            published
+                .detail_sources
+                .get(session)
+                .is_some_and(|current| {
+                    current.membership == membership_epoch
+                        && current.publication == source.publication
+                        && current
+                            .custody
+                            .as_ref()
+                            .is_some_and(|custody| custody.with_current(validated))
+                })
+        })
+    }
+
     fn snapshot_subscribe(
         &self,
         _resources: Vec<ResourceKey>,
@@ -307,7 +425,7 @@ impl Backend for LocalBackend {
             .inner
             .hub
             .snapshot_subscribe(NonZeroUsize::new(SUBSCRIPTION_CAPACITY).unwrap(), wake)?;
-        let mut snapshot = bootstrap.snapshot;
+        let mut snapshot = bootstrap.snapshot.snapshot;
         // The hub captures state, cursor and listener under one lock. Its
         // generic state does not update this embedded cursor during publish.
         snapshot.cursor = bootstrap.cursor;

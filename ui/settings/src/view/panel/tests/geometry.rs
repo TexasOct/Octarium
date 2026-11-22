@@ -24,6 +24,7 @@ fn GeometryFixture() -> impl IntoElement {
         Page::Appearance => view().flex_col().child(panel.appearance()),
         Page::Fonts => view().child(super::super::super::fonts::category(panel)),
         Page::Language => view().child(super::super::super::locale::category(panel)),
+        Page::Shortcuts => view().child(super::super::super::shortcuts::category(panel)),
         Page::Syntax => unreachable!("syntax has its own catalog geometry suite"),
     };
     view().flex_col().w_full().child(content)

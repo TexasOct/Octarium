@@ -28,6 +28,7 @@ pub const ATTACH_TIMEOUT: Duration = Duration::from_secs(120);
 pub enum WorkKind {
     Query,
     HistoryPage,
+    ViewportVerification,
     Command,
     Control,
 }
@@ -103,7 +104,7 @@ impl Ledger {
             Some(Entry::TransientCompleted) => return Admission::TransientCompleted,
             Some(Entry::Completed { value, .. }) => return Admission::Completed(value.clone()),
             Some(Entry::Pending {
-                kind: WorkKind::HistoryPage,
+                kind: WorkKind::HistoryPage | WorkKind::ViewportVerification,
                 ..
             }) => return Admission::HistoryInProgress,
             Some(Entry::Pending { waiters, .. }) => {

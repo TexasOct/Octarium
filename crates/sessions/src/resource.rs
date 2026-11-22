@@ -366,6 +366,34 @@ impl HistorySource {
     }
 }
 
+/// Revocable cache custody, separate from the native history read fence.
+#[derive(Clone, Debug, Default)]
+pub struct ViewportCustody(std::sync::Arc<std::sync::Mutex<bool>>);
+
+impl ViewportCustody {
+    pub fn same_source(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub fn with_current(&self, validated: &mut dyn FnMut()) -> bool {
+        let Ok(revoked) = self.0.try_lock() else {
+            return false;
+        };
+        if *revoked {
+            return false;
+        }
+        validated();
+        true
+    }
+
+    fn revoke(&self) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+    }
+}
+
 /// All retained state for one open Pi session.
 #[derive(Debug)]
 pub struct SessionResource {
@@ -374,6 +402,7 @@ pub struct SessionResource {
     retained_owner: RetainedOwner,
     /// History-source identity; rotates on source changes, not on ownership.
     history_source: HistorySource,
+    viewport_custody: Option<ViewportCustody>,
     pub settings: settings::SessionSettings,
     summary: SessionSummary,
     native_session_id: Option<SessionId>,

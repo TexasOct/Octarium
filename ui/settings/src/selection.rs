@@ -49,6 +49,8 @@ pub struct Selection {
     preset: Custody,
     locale: Custody,
     fonts: Custody,
+    shortcuts: Custody,
+    shortcut_patch: octarium_domain::settings::shortcuts::ShortcutPatch,
     materials: Custody,
     syntax_light: Custody,
     syntax_dark: Custody,
@@ -61,6 +63,7 @@ impl Selection {
             Category::Preset => &mut self.preset,
             Category::Locale => &mut self.locale,
             Category::Fonts => &mut self.fonts,
+            Category::Shortcuts => &mut self.shortcuts,
             Category::Materials => &mut self.materials,
             Category::SyntaxLight => &mut self.syntax_light,
             Category::SyntaxDark => &mut self.syntax_dark,
@@ -73,6 +76,7 @@ impl Selection {
             Category::Preset => &self.preset,
             Category::Locale => &self.locale,
             Category::Fonts => &self.fonts,
+            Category::Shortcuts => &self.shortcuts,
             Category::Materials => &self.materials,
             Category::SyntaxLight => &self.syntax_light,
             Category::SyntaxDark => &self.syntax_dark,
@@ -146,19 +150,30 @@ impl Selection {
         self.submit(SettingsIntent::SyntaxTheme { dark, id }, worker);
     }
 
+    pub fn select_shortcuts(
+        &mut self,
+        patch: octarium_domain::settings::shortcuts::ShortcutPatch,
+        worker: Option<&Preferences>,
+    ) {
+        self.submit(SettingsIntent::Shortcuts(patch), worker);
+    }
+
     fn submit(&mut self, intent: SettingsIntent, worker: Option<&Preferences>) {
         let category = category_of(&intent);
         let Some(submission) = self.checked(category).submission.checked_add(1) else {
             self.fail(category, "Preference submission sequence exhausted".into());
             return;
         };
-        if self.state.select(intent).is_none() {
+        let Some(change) = self.state.select(intent) else {
             if !self.state.is_closing()
                 && let Some(refusal) = refusal(category)
             {
                 self.fail(category, refusal.into());
             }
             return;
+        };
+        if let SettingsIntent::Shortcuts(patch) = change.intent {
+            self.shortcut_patch.extend(patch);
         }
         let custody = self.custody(category);
         custody.submission = submission;
@@ -182,6 +197,9 @@ impl Selection {
                 }
                 Category::Materials => {
                     worker.save_materials(submission, self.state.preferences().materials)
+                }
+                Category::Shortcuts => {
+                    worker.save_shortcuts(submission, self.shortcut_patch.clone())
                 }
                 Category::Fonts => {
                     worker.save_fonts(submission, self.state.preferences().fonts.clone())
@@ -356,6 +374,7 @@ fn category_of(intent: &SettingsIntent) -> Category {
         | SettingsIntent::MaterialIntensity(_)
         | SettingsIntent::ResetMaterials => Category::Materials,
         SettingsIntent::Font(..) | SettingsIntent::ResetFonts => Category::Fonts,
+        SettingsIntent::Shortcuts(_) => Category::Shortcuts,
         SettingsIntent::Locale(_) => Category::Locale,
         SettingsIntent::SyntaxTheme { dark: true, .. } => Category::SyntaxDark,
         SettingsIntent::SyntaxTheme { dark: false, .. } => Category::SyntaxLight,
@@ -372,6 +391,7 @@ fn refusal(category: Category) -> Option<&'static str> {
         Category::SyntaxLight | Category::SyntaxDark => {
             Some("A theme ID must be at most 4096 bytes without control characters.")
         }
+        Category::Shortcuts => Some("Invalid or conflicting shortcut"),
         Category::Appearance | Category::Preset | Category::Locale | Category::Materials => None,
     }
 }

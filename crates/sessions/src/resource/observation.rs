@@ -41,8 +41,10 @@ impl SessionResource {
                 "observed generation regressed",
             ));
         }
-        // Validation is complete: only an actually different source rotates.
-        // A rejected observation above left the marker untouched.
+        // Adoption is not independently verified native history, even when
+        // the locator and revision happen to repeat. The native read marker
+        // still rotates only for an actual file change.
+        self.revoke_viewport_custody();
         if snapshot.summary.session_file != self.summary.session_file {
             self.history_source = super::HistorySource::allocate();
         }

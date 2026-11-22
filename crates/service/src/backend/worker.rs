@@ -768,11 +768,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let Some(resource) = self.state.sessions.get_mut(&id) else {
                 continue;
             };
+            let native_changed = native_session_id
+                .as_ref()
+                .is_some_and(|native| resource.native_session_id() != Some(native));
             if let Some(native) = native_session_id {
                 resource.adopt_native_session_id(native);
             }
             match (resource.runtime_generation(), service_generation) {
-                (Some(current), Some(live)) if current == live => {}
+                (Some(current), Some(live)) if current == live => {
+                    if native_changed {
+                        changed.push(id.clone());
+                    }
+                }
                 (_, Some(live)) => {
                     // History admission/recovery belongs to one runtime lease.
                     // Clear the former generation before bootstrap can coalesce.

@@ -247,7 +247,7 @@ fn directory_clicks_scroll_and_manual_scroll_updates_the_selected_anchor() {
         );
     }
     ui.manual_scroll(f32::MAX);
-    assert_eq!(ui.active(), Section::Language);
+    assert_eq!(ui.active(), Section::Shortcuts);
     ui.press("Appearance · Theme");
     assert_eq!(ui.active(), Section::Theme);
     assert_eq!(

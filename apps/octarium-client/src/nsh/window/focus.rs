@@ -7,7 +7,7 @@ use octarium_store::workspaces::layout::{FocusTarget, LayoutFocus};
 use octarium_ui_terminal::focus::{Handoff, PopupStatus};
 use octarium_ui_theme::occlusion::{ExitState, Occlusion, PopupExit};
 
-use crate::nsh::window::{
+use super::{
     Page, ViewState,
     pane::{item::PaneItem, placement::ResourcePlacementId, projection::Pane},
 };

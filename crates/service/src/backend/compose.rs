@@ -43,7 +43,13 @@ impl LocalBackend {
             registry: registry.snapshot(),
             sessions: Vec::new(),
         };
-        let hub = EventHub::new(service.clone(), initial_snapshot);
+        let hub = EventHub::new(
+            service.clone(),
+            handle::Published {
+                snapshot: initial_snapshot,
+                detail_sources: HashMap::new(),
+            },
+        );
         let (terminal_ingress, terminal_rx) = terminal::channel();
         let (reserved_ingress, reserved_rx) = provisioning::channel();
         let inner = Arc::new(Inner {
@@ -58,6 +64,7 @@ impl LocalBackend {
                 service: service.clone(),
                 capabilities: config.capabilities,
             },
+            summaries: summaries::ResidentHub::new(service.clone()),
             requests,
             query_queue,
             hub,

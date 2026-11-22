@@ -22,16 +22,18 @@ pub(super) enum Page {
     Fonts,
     Syntax,
     Language,
+    Shortcuts,
 }
 impl Page {
     const INTERFACE: [Self; 3] = [Self::Appearance, Self::Fonts, Self::Syntax];
-    const PREFERENCES: [Self; 1] = [Self::Language];
+    const PREFERENCES: [Self; 2] = [Self::Language, Self::Shortcuts];
     pub(super) fn caption(self) -> T {
         match self {
             Self::Appearance => T::SettingsAppearance,
             Self::Fonts => T::SettingsFonts,
             Self::Syntax => T::SettingsCodeHighlighting,
             Self::Language => T::LocaleAccessibility,
+            Self::Shortcuts => T::SettingsShortcuts,
         }
     }
 }
@@ -229,6 +231,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                         Page::Fonts => "case-sensitive",
                         Page::Syntax => "code",
                         Page::Language => "globe",
+                        Page::Shortcuts => "keyboard",
                     }))
                     .child(text(move || copy.text(item.caption())).min_w(px(0.0))),
             );
@@ -436,6 +439,11 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     &panel,
                     Section::Language,
                     super::locale::category(panel.clone()),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::Shortcuts,
+                    super::shortcuts::category(panel.clone()),
                 ))
                 .child(
                     view()

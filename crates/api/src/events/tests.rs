@@ -369,10 +369,17 @@ fn queue_stats_do_not_count_explicit_resync_as_overflow_or_acquire_the_hub() {
 }
 
 #[test]
-fn a_filtered_listener_never_lags_on_rejected_events() {
+fn a_projected_listener_filters_from_the_atomic_capture() {
     let hub = hub();
-    let subscription = hub.snapshot_subscribe(capacity(1), None).unwrap();
-    subscription.subscription.set_filter(|value| *value == 7);
+    let subscription = hub
+        .snapshot_subscribe_filtered(
+            capacity(1),
+            None,
+            |value| *value == 7,
+            |snapshot| snapshot.entries.len(),
+        )
+        .unwrap();
+    assert_eq!(subscription.snapshot, 1);
     for _ in 0..100 {
         hub.publish(|snapshot| {
             snapshot.entries.push("unrelated");

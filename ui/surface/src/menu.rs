@@ -39,6 +39,7 @@ pub fn panel_menu_for_popup(
     let unavailable = computed(unavailable);
     let open = signal(false);
     let content_height = signal(None::<f32>);
+    let opening = signal(0_u64);
     let blocked = Rc::new(blocked);
     let opening_blocked = blocked.clone();
     let trigger_blocked = blocked.clone();
@@ -54,6 +55,9 @@ pub fn panel_menu_for_popup(
         .on_open_change(move |event: &nsh_base::MenuEvent| {
             if let nsh_base::MenuEvent::OpenChange(next, _) = event {
                 let next = *next && !unavailable.get_untracked() && !opening_blocked();
+                if next && !open.get_untracked() {
+                    opening.update(|n| *n = n.wrapping_add(1));
+                }
                 popup.open_change(next);
                 open.set(next);
             }
@@ -101,10 +105,12 @@ pub fn panel_menu_for_popup(
                     },
                 ),
         )
-        .child(when(
-            move || open.get(),
-            // Capture commands on each opening, never at header construction.
-            move || {
+        .child(each(
+            move || vec![opening.get()],
+            |opening| *opening,
+            // The popup owns the rows through exit. A rapid reopen still
+            // rebuilds them with fresh command targets.
+            move |_, _| {
                 view()
                     .flex_col()
                     .flex_none()

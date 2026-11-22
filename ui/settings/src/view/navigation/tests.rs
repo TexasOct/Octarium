@@ -18,7 +18,13 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
         .collect::<Vec<_>>();
     assert_eq!(
         pages,
-        [Page::Appearance, Page::Fonts, Page::Syntax, Page::Language]
+        [
+            Page::Appearance,
+            Page::Fonts,
+            Page::Syntax,
+            Page::Language,
+            Page::Shortcuts
+        ]
     );
     assert_eq!(
         pages.into_iter().map(Page::caption).collect::<Vec<_>>(),
@@ -27,6 +33,7 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
             T::SettingsFonts,
             T::SettingsCodeHighlighting,
             T::LocaleAccessibility,
+            T::SettingsShortcuts,
         ]
     );
 }

@@ -47,17 +47,6 @@ pub(crate) fn pair(
     (client.expect("a client"), server)
 }
 
-pub(crate) fn pair_with_stream_delta(
-    script: impl FnOnce(UnixTransport, Session) + Send + 'static,
-) -> (Arc<RemoteClient>, thread::JoinHandle<()>) {
-    let (client, server) = bootstrap_pair(
-        WIRE_SCHEMA_VERSION,
-        &[octarium_wire::session::FEATURE_STREAM_DELTA],
-        script,
-    );
-    (client.expect("a client"), server)
-}
-
 fn bootstrap_pair(
     schema: u32,
     features: &'static [&'static str],

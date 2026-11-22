@@ -8,9 +8,12 @@ mod tests;
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_message::view::transcript::{
-    HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation, ReadingState,
-    TranscriptContext, admitted_source, jump_latest, transcript,
+use octarium_ui_message::{
+    navigation::PublishedProjection,
+    view::transcript::{
+        HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation, ReadingState,
+        TranscriptContext, admitted_source, captured_reading, jump_latest, transcript_with_handoff,
+    },
 };
 use octarium_ui_sessions::{composer::view::panel, history_feedback::history_feedback};
 use octarium_ui_theme::style::{self, ModernStyled};
@@ -99,7 +102,47 @@ pub(crate) fn conversation_reading(
             (row.key.clone(), None, Some(row.reading_namespace))
         })
     });
-    let admitted = admitted_source(source, reading_visible);
+    let live = state.connection.is_some();
+    let reading_active = computed(move || {
+        reading_visible.get()
+            && (!live
+                || session_key.get().is_some_and(|key| {
+                    model.with(|model| model.service.is_some() && model.history.contains_key(&key))
+                }))
+    });
+    let admitted = admitted_source(source, reading_active);
+    // A selected composer can be ready before its exact detail baseline. An
+    // already mounted (parked) transcript continues to own the reading space.
+    let waiting_for_detail = computed(move || {
+        live && reading_visible.get() && session.get().is_some() && admitted.get().is_none()
+    });
+    let preview_connection = state.connection.clone();
+    let preview = computed(move || {
+        if !waiting_for_detail.get() {
+            return None;
+        }
+        let key = session_key.get()?;
+        model.with(|model| {
+            model
+                .viewport_previews
+                .get(&key)
+                .filter(|preview| {
+                    model.service.as_ref() == Some(&preview.entry.source.service)
+                        && preview_connection.as_ref().is_some_and(|connection| {
+                            connection.preview_is_current(model.request, &key, preview)
+                        })
+                })
+                .cloned()
+        })
+    });
+    // Only the pane that actually mounted this preview can transfer its anchor.
+    let shown = signal(None);
+    let preview_moved = signal(false);
+    effect(move || {
+        if !reading_visible.get() {
+            shown.set(None);
+        }
+    });
     let history_key = source;
     let history_status = computed(move || {
         history_key.get().and_then(|source| {
@@ -121,9 +164,18 @@ pub(crate) fn conversation_reading(
             model.with(|model| model.history.get(&source.0).map(|view| view.navigation))
         })
     });
+    let projection = computed(move || {
+        session.with(|session| {
+            session
+                .as_ref()
+                .map(|row| PublishedProjection::new(&row.transcript))
+        })
+    });
     let navigating = state.clone();
-    let message_navigation = MessageNavigation::new(navigation_view, move |action| {
-        if let Some(source) = history_key.get_untracked() {
+    let message_navigation = MessageNavigation::new(navigation_view, projection, move |action| {
+        if reading_active.get_untracked()
+            && let Some(source) = history_key.get_untracked()
+        {
             navigating.navigate_messages(&source, action);
         }
     });
@@ -149,7 +201,10 @@ pub(crate) fn conversation_reading(
         // A history request carries its dispatch generation: the worker must
         // not enqueue a demand admitted under an older publication.
         request: std::rc::Rc::new(move |generation: u64| {
-            let Some(source) = history_key.get_untracked() else {
+            let Some(source) = history_key
+                .get_untracked()
+                .filter(|_| reading_active.get_untracked())
+            else {
                 return Err(octarium_api::ErrorCode::StaleGeneration);
             };
             let status = history_status.get_untracked();
@@ -321,6 +376,59 @@ pub(crate) fn conversation_reading(
         ))
         .child(each(
             move || {
+                (waiting_for_detail.get() && !opening.get() && preview.get().is_none())
+                    .then_some(())
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            },
+            |()| (),
+            move |_, _| {
+                view()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text(move || {
+                            copy.with(|i18n| {
+                                i18n.borrow_mut().tr(MessageId::SessionReadingLoading, &[])
+                            })
+                        })
+                        .modern_secondary(),
+                    )
+            },
+        ))
+        .child(each(
+            move || {
+                preview
+                    .get()
+                    .filter(|_| !opening.get())
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            },
+            |preview| preview.since,
+            move |preview, _| {
+                let preview = preview.get_untracked();
+                let since = preview.since;
+                let key = session_key
+                    .get_untracked()
+                    .expect("visible preview has a session");
+                preview_moved.set(false);
+                captured_reading(
+                    preview.entry.capture.clone(),
+                    inset,
+                    move || {
+                        shown.set(Some((key.clone(), since)));
+                        preview
+                            .mounted
+                            .store(true, std::sync::atomic::Ordering::Release);
+                    },
+                    move || preview_moved.set(true),
+                )
+            },
+        ))
+        .child(each(
+            move || {
                 admitted
                     .get()
                     .filter(|_| !opening.get())
@@ -361,20 +469,40 @@ pub(crate) fn conversation_reading(
                         leaf.open_file_link(&link_source.0.workspace, target, link_feedback.clone())
                     }),
                 });
-                view().flex_col().flex_1().min_h(px(0.0)).child(transcript(
-                    captured.get_untracked(),
-                    TranscriptContext {
-                        source,
-                        rows,
-                        reading,
-                        paging: Some(paging.clone()),
-                        message_navigation: Some(transcript_navigation.clone()),
-                        inset,
-                        copy,
-                        probe: None,
-                    },
-                    history_feedback,
-                ))
+                let captured = captured.get_untracked();
+                let handoff = shown
+                    .get_untracked()
+                    .filter(|_| !preview_moved.get_untracked())
+                    .and_then(|(key, since)| {
+                        model.with_untracked(|model| {
+                            let handoff = model.viewport_handoffs.get(&captured.0)?;
+                            (key == captured.0
+                                && handoff.since == since
+                                && Some(handoff.anchor.row.namespace()) == captured.2)
+                                .then_some(handoff.anchor)
+                        })
+                    });
+                shown.set(None);
+                view()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(transcript_with_handoff(
+                        captured,
+                        TranscriptContext {
+                            source,
+                            rows,
+                            reading,
+                            active: Some(reading_active),
+                            paging: Some(paging.clone()),
+                            message_navigation: Some(transcript_navigation.clone()),
+                            inset,
+                            copy,
+                            probe: None,
+                        },
+                        handoff,
+                        history_feedback,
+                    ))
             },
         ));
     root.child(each(
@@ -435,7 +563,15 @@ pub(crate) fn conversation_reading(
                 .px(move || px(inset.get()))
                 .child(panel(
                     host.composer.clone(),
-                    jump_latest(source, rows, reading, message_navigation.clone(), copy),
+                    view()
+                        .style_when(move || !reading_active.get(), |style| style.hidden())
+                        .child(jump_latest(
+                            source,
+                            rows,
+                            reading,
+                            message_navigation.clone(),
+                            copy,
+                        )),
                     available_height,
                     short,
                     copy,

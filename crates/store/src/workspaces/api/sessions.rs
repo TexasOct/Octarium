@@ -32,6 +32,126 @@ pub struct SessionReadRegistry {
 }
 
 impl WorkspaceRegistryAdapter {
+    /// Current membership in an active workspace, without waiting for a writer.
+    pub fn try_active_member_epoch(&self, key: &SessionKey) -> Result<Option<u64>, BackendError> {
+        self.with_active_member_epoch(key, |epoch| epoch)
+    }
+
+    /// Validate and commit a nonwaiting effect while the membership read is held.
+    pub fn with_active_member_epoch<T>(
+        &self,
+        key: &SessionKey,
+        run: impl FnOnce(Option<u64>) -> T,
+    ) -> Result<T, BackendError> {
+        let state = self.state.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => {
+                BackendError::new(ErrorCode::Busy, "registry ownership is contended")
+            }
+            std::sync::TryLockError::Poisoned(_) => {
+                BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
+            }
+        })?;
+        let state = &state.state;
+        let workspace = &key.workspace.workspace;
+        if key.workspace.backend != self.backend_key.backend_id
+            || state.archived_workspaces.contains(workspace)
+            || !state
+                .workspaces
+                .get(workspace)
+                .is_some_and(|row| row.session_ids.contains(&key.session))
+        {
+            return Ok(run(None));
+        }
+        Ok(run(state
+            .session_epochs
+            .get(&key.session)
+            .copied()
+            .filter(|epoch| *epoch != 0)))
+    }
+
+    /// Active membership and epochs from the same committed registry read.
+    /// No runtime or history load is needed, even for a dormant member.
+    pub fn try_member_inventory(
+        &self,
+        limit: usize,
+    ) -> Result<super::RegistryAccess<octarium_api::observe::summary::Inventory>, BackendError>
+    {
+        use octarium_api::observe::summary::{
+            Attention, Coverage, Inventory, MemberSummary, Work, WorkspaceMembers,
+        };
+        let state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Ok(super::RegistryAccess::WouldBlock);
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "registry ownership is poisoned",
+                ));
+            }
+        };
+        let mut remaining = limit;
+        let mut workspaces = Vec::new();
+        for row in state
+            .state
+            .workspaces
+            .values()
+            .filter(|row| !state.state.archived_workspaces.contains(&row.id))
+        {
+            remaining = remaining
+                .checked_sub(1 + row.session_ids.len())
+                .ok_or_else(|| {
+                    BackendError::new(
+                        ErrorCode::Oversized,
+                        "member inventory exceeds its observation budget",
+                    )
+                })?;
+            let workspace = WorkspaceKey {
+                backend: self.backend_key.backend_id.clone(),
+                workspace: row.id.clone(),
+            };
+            let mut members = Vec::new();
+            for id in &row.session_ids {
+                let Some(epoch) = state
+                    .state
+                    .session_epochs
+                    .get(id)
+                    .copied()
+                    .and_then(std::num::NonZeroU64::new)
+                else {
+                    continue;
+                };
+                let session = SessionKey {
+                    workspace: workspace.clone(),
+                    session: id.clone(),
+                };
+                if octarium_api::observe::summary::validate_member(&workspace, &session).is_err() {
+                    continue;
+                }
+                members.push(MemberSummary {
+                    session,
+                    membership_epoch: epoch,
+                    work: Work::Unknown,
+                    attention: Attention {
+                        permission: false,
+                        input: false,
+                    },
+                });
+            }
+            workspaces.push(WorkspaceMembers {
+                workspace,
+                coverage: if members.len() == row.session_ids.len() {
+                    Coverage::Complete
+                } else {
+                    Coverage::Partial
+                },
+                members,
+            });
+        }
+        Ok(super::RegistryAccess::Ready(Inventory { workspaces }))
+    }
+
     pub fn project_agent(&self, project: &ProjectId, legacy: &str) -> Result<String, BackendError> {
         let state = self
             .state
@@ -50,6 +170,7 @@ impl WorkspaceRegistryAdapter {
             .cloned()
             .unwrap_or_else(|| legacy.into()))
     }
+
     pub fn set_project_agent(
         &self,
         project: &ProjectId,

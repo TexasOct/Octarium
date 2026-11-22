@@ -408,68 +408,71 @@ pub(super) fn context<M: FilesModel>(
     let positioned = popup.clone();
     let armed = menus.armed;
     let occlusion = use_context::<Occlusion>();
-    nsh_base::context_menu()
-        .open(move || Some(is_open()))
-        .disabled(move || model.with(|m| !m.connected() || m.files_composing()))
-        .on_open_change(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
-                // One shared context owner cannot transfer a live/animating
-                // lease to another row. Leave the original untouched; a fresh
-                // opening is admitted only after its own close and release.
-                let same_row = opening.captured.with_untracked(|target| {
-                    target.as_ref().is_some_and(|target| {
-                        (&target.scope, &target.key) == (&opening_identity.0, &opening_identity.1)
-                    })
-                });
-                if opening.open.get_untracked() && !same_row {
-                    return;
-                }
-                let next = *next
-                    && !model.with_untracked(|m| !m.connected() || m.files_composing())
-                    && (opening.open.get_untracked()
-                        || !occlusion.is_some_and(|owner| owner.blocked()));
-                if next {
-                    let (scope, item, _, _) = row.get_untracked();
-                    opening
-                        .captured
-                        .set(Some(ResourceTarget::new(scope, &item)));
-                }
-                armed.set(false);
-                opening.witness.set(None);
-                opening.popup.open_change(next);
-                opening.open.set(next);
+    octarium_ui_theme::occlusion::context_menu(move |event| {
+        if let nsh_base::ContextMenuEvents::Position(_, bounds, _) = event {
+            positioned.set_bounds(bounds);
+        }
+    })
+    .open(move || Some(is_open()))
+    .disabled(move || model.with(|m| !m.connected() || m.files_composing()))
+    .on_open_change(move |event: &nsh_base::ContextMenuEvents| {
+        if let nsh_base::ContextMenuEvents::OpenChange(next, _) = event {
+            // One shared context owner cannot transfer a live/animating
+            // lease to another row. Leave the original untouched; a fresh
+            // opening is admitted only after its own close and release.
+            let same_row = opening.captured.with_untracked(|target| {
+                target.as_ref().is_some_and(|target| {
+                    (&target.scope, &target.key) == (&opening_identity.0, &opening_identity.1)
+                })
+            });
+            if opening.open.get_untracked() && !same_row {
+                return;
             }
-        })
-        .on_open(move || {
-            opened.opened();
-            armed.set(true);
-        })
-        .on_close(move || {
+            let next = *next
+                && !model.with_untracked(|m| !m.connected() || m.files_composing())
+                && (opening.open.get_untracked()
+                    || !occlusion.is_some_and(|owner| owner.blocked()));
+            if next {
+                let (scope, item, _, _) = row.get_untracked();
+                opening
+                    .captured
+                    .set(Some(ResourceTarget::new(scope, &item)));
+            }
             armed.set(false);
-            closed.closed();
-        })
-        .on_cancel(move || canceled.canceled())
-        .on_position(move |event: &nsh_base::MenuEvent| positioned.positioned(event))
-        .popup_style(|s| s.modern_overlay_card().p(px(space::XS)))
-        .trigger(view().element_ref(&trigger_ref).child(trigger))
-        .child(popup.guard())
-        .child(dynamic(move || {
-            view().flex_col().flex_none().children(untracked(|| {
-                inventory(
-                    model,
-                    menus.captured.get_untracked(),
-                    Actions {
-                        submit: submit.clone(),
-                        open_file: open_file.clone(),
-                        create: create.clone(),
-                    },
-                    &menus,
-                    trigger_ref,
-                    refused,
-                    copy,
-                )
-            }))
+            opening.witness.set(None);
+            opening.popup.open_change(next);
+            opening.open.set(next);
+        }
+    })
+    .on_open(move || {
+        opened.opened();
+        armed.set(true);
+    })
+    .on_close(move || {
+        armed.set(false);
+        closed.closed();
+    })
+    .on_cancel(move || canceled.canceled())
+    .popup_style(|s| s.modern_overlay_card().p(px(space::XS)))
+    .trigger(view().element_ref(&trigger_ref).child(trigger))
+    .child(popup.guard())
+    .child(dynamic(move || {
+        view().flex_col().flex_none().children(untracked(|| {
+            inventory(
+                model,
+                menus.captured.get_untracked(),
+                Actions {
+                    submit: submit.clone(),
+                    open_file: open_file.clone(),
+                    create: create.clone(),
+                },
+                &menus,
+                trigger_ref,
+                refused,
+                copy,
+            )
         }))
+    }))
 }
 
 #[cfg(test)]

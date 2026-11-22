@@ -3,7 +3,9 @@
 mod tests;
 mod topology;
 use std::{
+    borrow::Cow,
     cell::RefCell,
+    collections::HashSet,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -22,21 +24,50 @@ use octarium_store::{
 };
 use octarium_ui_settings::preferences::LocalStateHandle;
 
-use crate::{
-    nsh::window::{
-        LeafId, Status, Tiling, ViewState,
-        pane::{
-            item::PaneItem,
-            placement::{Placements, ResourceIdentity, ResourcePlacementId},
-            projection::Pane,
-        },
+use super::{
+    LeafId, Status, Tiling, ViewState,
+    model::Model,
+    pane::{
+        item::PaneItem,
+        placement::{Placements, ResourceIdentity, ResourcePlacementId},
+        projection::Pane,
     },
-    runtime::workspace::controller::{WorkspaceController, content::ContentLayout},
 };
+use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
+
+type DockReceipt<'a> = (&'a SessionKey, Option<u64>, Option<u64>, u64, LeafId);
+
+fn dock_receipts<'a>(
+    placements: &'a Placements,
+    workspace: &WorkspaceKey,
+    model: &Model,
+) -> HashSet<DockReceipt<'a>> {
+    placements
+        .resources
+        .iter()
+        .filter_map(|(resource, leaf)| match &resource.identity {
+            ResourceIdentity::Session {
+                authority_request,
+                key,
+                service,
+                incarnation,
+                generation,
+                revision,
+            } if &resource.workspace == workspace
+                && *authority_request == model.request
+                && service == &model.service =>
+            {
+                Some((key, *incarnation, *generation, *revision, *leaf))
+            }
+            _ => None,
+        })
+        .collect()
+}
 
 #[derive(Default)]
 struct Retained {
     active: Option<WorkspaceKey>,
+    authority_request: Option<u64>,
     content: Option<ContentLayout>,
     controller: WorkspaceController,
     saved: Option<DesktopLayout>,
@@ -47,6 +78,38 @@ struct Retained {
     navigation_pending: Option<WorkspaceKey>,
 }
 impl Retained {
+    fn restore_observed(
+        &mut self,
+        state: &ViewState,
+        store: &ClientStore,
+        workspace: &WorkspaceKey,
+        request: u64,
+    ) -> Result<(), String> {
+        if self.active.as_ref() == Some(workspace) && self.authority_request == Some(request) {
+            return Ok(());
+        }
+        if let Err(error) = self.capture(store) {
+            // A stale layout CAS must not block workspace navigation.
+            state.model.update(|m| m.error = Some(error));
+            self.pending = None;
+        }
+        let content = ContentLayout::read(store, workspace);
+        let layout = content.desktop()?;
+        state.restore_dock(workspace, &layout)?;
+        self.navigation_pending = Some(workspace.clone());
+        state.focused_content.set(None);
+        self.focus_pending = Some(layout.focus.clone().unwrap_or(LayoutFocus {
+            leaf: layout.active_leaf,
+            target: FocusTarget::Pane,
+        }));
+        self.saved = Some(layout);
+        self.content = Some(content);
+        self.active = Some(workspace.clone());
+        self.authority_request = Some(request);
+        self.pending = None;
+        Ok(())
+    }
+
     fn snapshot(&self, state: &ViewState, workspace: &WorkspaceKey) -> Option<DesktopLayout> {
         let mut layout = state.try_dock_snapshot(workspace)?;
         // Mounting a native target and its focus acknowledgement are asynchronous.
@@ -131,7 +194,43 @@ impl ViewState {
                 eprintln!("Layout checkpoint failed: {error}");
             }
             final_state.layout_checkpoint.borrow_mut().take();
+            final_state.restore_observed_layout.borrow_mut().take();
         });
+        let restoring = retained.clone();
+        let restore_store = store.clone();
+        // The accepted model already carries its terminal authority. Restore in
+        // that frame so selected leaves can request detail before the save tick.
+        *self.restore_observed_layout.borrow_mut() = Some(Rc::new(move |state| {
+            if state.navigation_blocked() || !state.closes.with_untracked(|q| q.requests.is_empty())
+            {
+                return;
+            }
+            let Some((workspace, request)) = state.model.with_untracked(|model| {
+                let workspace = model.selected.as_ref()?;
+                (matches!(model.status, Status::Observing)
+                    && state
+                        .connection
+                        .as_ref()
+                        .and_then(|c| c.terminal())
+                        .is_some_and(|binding| binding.authority_request == model.request))
+                .then(|| (workspace.clone(), model.request))
+            }) else {
+                return;
+            };
+            let mut retained = restoring.borrow_mut();
+            if retained.active.as_ref() == Some(&workspace)
+                && retained.authority_request == Some(request)
+            {
+                return;
+            }
+            let result = retained.restore_observed(state, &restore_store, &workspace, request);
+            drop(retained);
+            if let Err(error) = result {
+                state.model.update(|m| m.error = Some(error));
+                return;
+            }
+            state.reconcile_dock_tabs();
+        }));
         let state = self.clone();
         set_interval(Duration::from_millis(100), move || {
             let document = local.as_ref().and_then(|local| local.document());
@@ -139,36 +238,47 @@ impl ViewState {
             {
                 return;
             }
-            let model = state.model.get_untracked();
             let mut retained = retained.borrow_mut();
-            if !retained.terminal_hints_loaded && !model.workspaces.is_empty() {
-                if let Some(connection) = &state.connection {
-                    for row in &model.workspaces {
-                        if let Some(id) =
-                            ContentLayout::read(&store, &row.key).first_plain_terminal()
-                        {
-                            connection.restore_terminal_identity(row.key.clone(), id);
+            let (selected, observing, request, startup_selection) =
+                state.model.with_untracked(|model| {
+                    if !retained.terminal_hints_loaded && !model.workspaces.is_empty() {
+                        if let Some(connection) = &state.connection {
+                            for row in &model.workspaces {
+                                if let Some(id) =
+                                    ContentLayout::read(&store, &row.key).first_plain_terminal()
+                                {
+                                    connection.restore_terminal_identity(row.key.clone(), id);
+                                }
+                            }
+                        }
+                        retained.terminal_hints_loaded = true;
+                    }
+                    let mut startup_selection = None;
+                    if !retained.startup_checked {
+                        if model.selected.is_some() {
+                            retained.startup_checked = true; // Explicit early user selection wins.
+                        } else if document.is_some() && !model.workspaces.is_empty() {
+                            retained.startup_checked = true;
+                            startup_selection = document
+                                .as_ref()
+                                .and_then(|doc| doc.active_workspace.as_ref())
+                                .filter(|saved| {
+                                    model.workspaces.iter().any(|row| &row.key == *saved)
+                                })
+                                .cloned();
                         }
                     }
-                }
-                retained.terminal_hints_loaded = true;
-            }
-            if !retained.startup_checked {
-                if model.selected.is_some() {
-                    retained.startup_checked = true; // Explicit early user selection wins.
-                } else if document.is_some() && !model.workspaces.is_empty() {
-                    retained.startup_checked = true;
-                    if let Some(saved) = document
-                        .as_ref()
-                        .and_then(|doc| doc.active_workspace.as_ref())
-                        && model.workspaces.iter().any(|row| &row.key == saved)
-                    {
-                        let saved = saved.clone();
-                        drop(retained);
-                        state.select_workspace(saved);
-                        return;
-                    }
-                }
+                    (
+                        model.selected.clone(),
+                        matches!(model.status, Status::Observing),
+                        model.request,
+                        startup_selection,
+                    )
+                });
+            if let Some(saved) = startup_selection {
+                drop(retained);
+                state.select_workspace(saved);
+                return;
             }
             // Keep sticky writer failures separate from replaceable worker snapshots.
             state.layout_preferences_error.set(
@@ -178,47 +288,28 @@ impl ViewState {
                     .map(|failure| failure.error.to_string())
                     .or_else(|| local.as_ref().and_then(|local| local.error())),
             );
-            if retained.active != model.selected
+            if retained.active != selected
                 && let Err(error) = retained.capture(&store)
             {
                 // A superseded window must not retry its stale CAS forever or block navigation.
                 state.model.update(|m| m.error = Some(error));
                 retained.pending = None;
             }
-            if !matches!(model.status, Status::Observing) {
+            if !observing {
                 return;
             }
-            let Some(workspace) = model.selected.clone() else {
+            let Some(workspace) = selected else {
                 return;
             };
             let Some(binding) = state.connection.as_ref().and_then(|c| c.terminal()) else {
                 return;
             };
-            if binding.authority_request != model.request {
+            if binding.authority_request != request {
                 return;
             }
-            if retained.active.as_ref() != Some(&workspace) {
-                let content = ContentLayout::read(&store, &workspace);
-                let layout = match content.desktop().and_then(|layout| {
-                    state.restore_dock(&workspace, &layout)?;
-                    Ok(layout)
-                }) {
-                    Ok(layout) => layout,
-                    Err(error) => {
-                        state.model.update(|m| m.error = Some(error));
-                        return;
-                    }
-                };
-                retained.navigation_pending = Some(workspace.clone());
-                state.focused_content.set(None);
-                retained.focus_pending = Some(layout.focus.clone().unwrap_or(LayoutFocus {
-                    leaf: layout.active_leaf,
-                    target: FocusTarget::Pane,
-                }));
-                retained.saved = Some(layout);
-                retained.content = Some(content);
-                retained.active = Some(workspace.clone());
-                retained.pending = None;
+            if let Err(error) = retained.restore_observed(&state, &store, &workspace, request) {
+                state.model.update(|m| m.error = Some(error));
+                return;
             }
             if document.is_some()
                 && let Some(local) = &local
@@ -559,9 +650,15 @@ impl ViewState {
                     .as_ref()
                     .and_then(|c| c.retained_terminal(request))
             {
-                binding
-                    .controller
-                    .launch_once(binding.request, binding.scope, binding.opener)?;
+                if let Err(error) =
+                    binding
+                        .controller
+                        .launch_once(binding.request, binding.scope, binding.opener)
+                {
+                    // The logical dock has already been restored. A terminal
+                    // launch failure must not replay it or delay session demand.
+                    self.model.update(|m| m.error = Some(error));
+                }
             }
         }
         Ok(())
@@ -617,33 +714,56 @@ impl ViewState {
         if self.navigation_blocked() || !self.closes.with_untracked(|q| q.requests.is_empty()) {
             return;
         }
-        let model = self.model.get_untracked();
-        if !matches!(model.status, Status::Observing) {
-            return;
+        self.model.with_untracked(|model| {
+            if matches!(model.status, Status::Observing)
+                && let Some(workspace) = model.selected.as_ref()
+            {
+                self.reconcile_observed_dock_tabs(model, workspace);
+            }
+        });
+    }
+
+    fn reconcile_observed_dock_tabs(&self, model: &Model, workspace: &WorkspaceKey) {
+        let (active, leaves) = self
+            .topology
+            .with_untracked(|tree| (tree.active(), tree.leaves()));
+        let next = self.placements.with_untracked(|current| {
+            self.stage_dock_placements(model, workspace, active, &leaves, current)
+        });
+        if let Some(next) = next {
+            batch(|| {
+                self.placements.set(next);
+                self.restore_leaf_selections(workspace);
+            });
         }
-        let Some(workspace) = model.selected.clone() else {
-            return;
-        };
-        let mut next = self.placements.get_untracked();
-        let tree = self.topology.get_untracked();
+        self.restore_selected_hosts(model, workspace, leaves);
+    }
+
+    fn stage_dock_placements(
+        &self,
+        model: &Model,
+        workspace: &WorkspaceKey,
+        active: LeafId,
+        leaves: &[LeafId],
+        current: &Placements,
+    ) -> Option<Placements> {
+        let mut next = Cow::Borrowed(current);
         let mut changed = false;
         // A fresh daemon has no retained SessionRows. Absence is not deletion:
         // reopen saved logical identities so the service restores the durable
         // native binding, then let ordinary observation supply row authority.
         if let (Some(connection), Some(service)) = (&self.connection, &model.service) {
             for ((key, leaf), tabs) in &next.destinations {
-                if key != &workspace || !tree.contains(*leaf) {
+                if key != workspace || !leaves.contains(leaf) {
                     continue;
                 }
                 for item in &tabs.items {
                     let PaneItem::Session(session) = item else {
                         continue;
                     };
-                    if session.workspace != workspace
+                    if &session.workspace != workspace
                         || model.sessions.iter().any(|row| &row.key == session)
-                        || self.closed_tabs.with_untracked(|closed| {
-                            closed.contains(&(workspace.clone(), item.clone()))
-                        })
+                        || self.dock_session_closed(workspace, session)
                     {
                         continue;
                     }
@@ -657,11 +777,15 @@ impl ViewState {
                 }
             }
         }
+        // Use borrowed identity keys on the steady path. If this pass changes
+        // placement, use the staged map for subsequent exact lookups instead.
+        let mut current_receipts = None;
         for row in &model.sessions {
-            let item = PaneItem::Session(row.key.clone());
+            let is_tab =
+                |item: &PaneItem| matches!(item, PaneItem::Session(key) if key == &row.key);
             // Only the adapter's exact-source verdict can remove a stale tab.
             // NotOpen, a missing snapshot, disconnect and read failures cannot.
-            if row.key.workspace == workspace
+            if &row.key.workspace == workspace
                 && model.service.is_some()
                 && row.incarnation.is_some()
                 && row.generation.is_none()
@@ -678,85 +802,106 @@ impl ViewState {
                     .any(|host| host.id.key == row.key && host.composer.retention_pending())
                 && row.history_error.as_ref().is_some_and(|error| {
                     error.code == octarium_api::ErrorCode::SourceMissing
-                        && error.resource.as_deref()
-                            == Some(&octarium_api::identity::ResourceKey::Session(
-                                row.key.clone(),
-                            ))
+                        && matches!(error.resource.as_deref(),
+                            Some(octarium_api::identity::ResourceKey::Session(key)) if key == &row.key)
                 })
             {
-                for ((key, _), tabs) in &mut next.destinations {
-                    if key != &workspace {
-                        continue;
-                    }
-                    let before = tabs.items.len();
-                    tabs.items.retain(|known| known != &item);
-                    changed |= before != tabs.items.len();
-                    if tabs.selected.as_ref() == Some(&item) {
-                        tabs.selected = tabs.items.first().cloned();
-                    }
-                }
-                next.resources.retain(|resource, _| !matches!(&resource.identity, ResourceIdentity::Session { key, .. } if key == &row.key));
-                self.closed_tabs.update(|closed| {
-                    if !closed.contains(&(workspace.clone(), item.clone())) {
-                        closed.push((workspace.clone(), item.clone()));
-                    }
+                let matches_resource = |resource: &ResourcePlacementId| {
+                    matches!(&resource.identity, ResourceIdentity::Session { key, .. } if key == &row.key)
+                };
+                let has_tab = next.destinations.iter().any(|((key, _), tabs)| {
+                    key == workspace && (tabs.items.iter().any(is_tab) || tabs.selected.as_ref().is_some_and(is_tab))
                 });
+                if has_tab || next.resources.keys().any(matches_resource) {
+                    let next = next.to_mut();
+                    for ((key, _), tabs) in &mut next.destinations {
+                        if key != workspace {
+                            continue;
+                        }
+                        let before = tabs.items.len();
+                        tabs.items.retain(|known| !is_tab(known));
+                        changed |= before != tabs.items.len();
+                        if tabs.selected.as_ref().is_some_and(is_tab) {
+                            tabs.selected = tabs.items.first().cloned();
+                        }
+                    }
+                    next.resources.retain(|resource, _| !matches_resource(resource));
+                }
+                if !self.dock_session_closed(workspace, &row.key) {
+                    self.closed_tabs.update(|closed| {
+                        closed.push((workspace.clone(), PaneItem::Session(row.key.clone())));
+                    });
+                }
                 self.close_session_host(&row.key, row.incarnation);
                 continue;
             }
-            if self
-                .closed_tabs
-                .with_untracked(|closed| closed.contains(&(workspace.clone(), item.clone())))
-            {
+            if self.dock_session_closed(workspace, &row.key) {
                 continue;
             }
-            let leaf = next
-                .destinations
-                .iter()
-                .find_map(|((key, leaf), d)| {
-                    (key == &workspace && tree.contains(*leaf) && d.items.contains(&item))
-                        .then_some(*leaf)
-                })
-                .unwrap_or(tree.active());
-            let tabs = next
-                .destinations
-                .entry((workspace.clone(), leaf))
-                .or_default();
-            if !tabs.items.contains(&item) {
-                tabs.items.push(item.clone());
-                changed = true;
-            }
-            if tabs.selected.is_none() {
-                tabs.selected = Some(item);
-                changed = true;
-            }
-            let resource = ResourcePlacementId {
-                workspace: workspace.clone(),
-                identity: ResourceIdentity::Session {
-                    authority_request: model.request,
-                    key: row.key.clone(),
-                    service: model.service.clone(),
-                    incarnation: row.incarnation,
-                    generation: row.generation,
-                    revision: row.revision,
-                },
-            };
-            if next.resources.get(&resource) != Some(&leaf) {
-                next.place_resource(resource, leaf);
-                changed = true;
-            }
-        }
-        if changed {
-            batch(|| {
-                self.placements.set(next);
-                self.restore_leaf_selections(&workspace);
+            let located = next.destinations.iter().find_map(|((key, leaf), tabs)| {
+                (key == workspace && leaves.contains(leaf) && tabs.items.iter().any(is_tab))
+                    .then_some((*leaf, tabs.selected.is_none()))
             });
+            let leaf = located.map_or(active, |(leaf, _)| leaf);
+            let exact_in_current = matches!(next, Cow::Borrowed(_))
+                && current_receipts
+                    .get_or_insert_with(|| dock_receipts(current, workspace, model))
+                    .contains(&(
+                        &row.key,
+                        row.incarnation,
+                        row.generation,
+                        row.revision,
+                        leaf,
+                    ));
+            if located.is_none_or(|(_, needs_selection)| needs_selection) {
+                let tabs = next
+                    .to_mut()
+                    .destinations
+                    .entry((workspace.clone(), leaf))
+                    .or_default();
+                if !tabs.items.iter().any(is_tab) {
+                    tabs.items.push(PaneItem::Session(row.key.clone()));
+                    changed = true;
+                }
+                if tabs.selected.is_none() {
+                    tabs.selected = Some(PaneItem::Session(row.key.clone()));
+                    changed = true;
+                }
+            }
+            if !exact_in_current {
+                let resource = ResourcePlacementId {
+                    workspace: workspace.clone(),
+                    identity: ResourceIdentity::Session {
+                        authority_request: model.request,
+                        key: row.key.clone(),
+                        service: model.service.clone(),
+                        incarnation: row.incarnation,
+                        generation: row.generation,
+                        revision: row.revision,
+                    },
+                };
+                if next.resources.get(&resource) != Some(&leaf) {
+                    next.to_mut().place_resource(resource, leaf);
+                    changed = true;
+                }
+            }
         }
-        // Only the selected session of each visible pane needs a native host.
-        // Background tabs remain logical and do not send OpenSession.
-        for id in tree.leaves() {
+        changed.then(|| next.into_owned())
+    }
+
+    fn dock_session_closed(&self, workspace: &WorkspaceKey, session: &SessionKey) -> bool {
+        self.closed_tabs.with_untracked(|closed| {
+            closed.iter().any(|(key, item)| {
+                key == workspace && matches!(item, PaneItem::Session(known) if known == session)
+            })
+        })
+    }
+
+    fn restore_selected_hosts(&self, model: &Model, workspace: &WorkspaceKey, leaves: Vec<LeafId>) {
+        // Only selected sessions need native hosts; background tabs stay logical.
+        for id in leaves {
             let owner = self.for_leaf(id.0);
-            match Pane::new(&owner).selected().get_untracked() {
+            match Pane::snapshot_selection(&owner) {
                 Some(PaneItem::Session(key))
                     if model.sessions.iter().any(|row| row.key == key)
                         && owner.selected_host().is_none() =>
@@ -766,9 +911,9 @@ impl ViewState {
                     self.topology.update(|tree| tree.focus(active));
                 }
                 Some(PaneItem::File(file)) => {
-                    if let Some(editor) = owner.file_editor(&workspace) {
+                    if let Some(editor) = owner.file_editor(workspace) {
                         let view = editor.view();
-                        let placed = self.placements.with_untracked(|p| p.resources.iter().any(|(r, leaf)| r.workspace == workspace && *leaf == id && matches!(&r.identity, ResourceIdentity::File { file: known, incarnation } if known == &file && view.documents.iter().any(|d| d.file == file && d.incarnation == *incarnation))));
+                        let placed = self.placements.with_untracked(|p| p.resources.iter().any(|(r, leaf)| &r.workspace == workspace && *leaf == id && matches!(&r.identity, ResourceIdentity::File { file: known, incarnation } if known == &file && view.documents.iter().any(|d| d.file == file && d.incarnation == *incarnation))));
                         if !placed && let Some(scope) = view.scope {
                             owner.restore_selected_file(scope, file);
                         }
@@ -777,14 +922,14 @@ impl ViewState {
                 Some(PaneItem::Terminal(request)) => {
                     let placed = self.placements.with_untracked(|p| {
                         p.resources.iter().any(|(r, leaf)| {
-                            r.workspace == workspace
+                            &r.workspace == workspace
                                 && *leaf == id
                                 && matches!(r.identity, ResourceIdentity::Terminal { binding_request } if binding_request == request)
                         })
                     });
                     if !placed {
                         let active = self.topology.with_untracked(|tree| tree.active());
-                        Pane::new(&owner).open(PaneItem::Terminal(request));
+                        owner.restore_pane_item(PaneItem::Terminal(request));
                         self.topology.update(|tree| tree.focus(active));
                     }
                 }

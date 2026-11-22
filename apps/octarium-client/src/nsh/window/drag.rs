@@ -6,7 +6,7 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_ui_files::editor::{ActivationTicket, Editor, EditorAction, EditorIntent};
 use octarium_ui_surface::dock::tiling::{Edge, LeafId, Tiling};
 
-use crate::nsh::window::{
+use super::{
     ViewState,
     closing::queue::CloseQueue,
     pane::{

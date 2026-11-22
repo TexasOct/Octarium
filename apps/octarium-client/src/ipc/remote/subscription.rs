@@ -38,7 +38,9 @@ impl SubscriptionQueue {
 
     pub(super) fn push(&self, frame: SubscriptionFrame) {
         self.push_frame(frame);
-        if let Some(worker) = self.wake.lock_or_recover().as_ref() { worker.unpark(); }
+        if let Some(worker) = self.wake.lock_or_recover().as_ref() {
+            worker.unpark();
+        }
     }
 
     fn push_frame(&self, frame: SubscriptionFrame) {
@@ -95,6 +97,11 @@ impl SubscriptionQueue {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn received_revision(&self) -> u64 {
+        self.state.lock_or_recover().last_event_revision
+    }
+
     pub(super) fn pop(&self) -> Option<SubscriptionFrame> {
         let mut state = self.state.lock_or_recover();
         let frame = state.frames.pop_front();
@@ -136,10 +143,8 @@ impl RemoteSubscription {
             .remove(&self.id);
         self.client.unsubscribe(self.id)
     }
-}
 
-impl Drop for RemoteSubscription {
-    fn drop(&mut self) {
+    pub(super) fn stop(&self) {
         if self.stopped.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -154,5 +159,11 @@ impl Drop for RemoteSubscription {
             OPERATION_UNSUBSCRIBE,
             serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "subscription": self.id }),
         );
+    }
+}
+
+impl Drop for RemoteSubscription {
+    fn drop(&mut self) {
+        self.stop();
     }
 }

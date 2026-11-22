@@ -20,6 +20,32 @@ use crate::{
     sessions::{resource::SessionResource, service::RuntimeAdapter},
 };
 
+// Preserve the proof across read-index refreshes and unrelated control
+// publications, but never across a replay or a change to canonical evidence.
+fn same_viewport_publication(
+    before: &octarium_api::snapshots::SessionSnapshot,
+    next: &octarium_api::snapshots::SessionSnapshot,
+) -> bool {
+    let a = &before.conversation;
+    let b = &next.conversation;
+    before.summary == next.summary
+        && before.generation == next.generation
+        && before.opening == next.opening
+        && before.revision == next.revision
+        && before.transcript == next.transcript
+        && a.timeline == b.timeline
+        && a.timeline_sequences == b.timeline_sequences
+        && a.history_entries == b.history_entries
+        && a.hidden_history_entries == b.hidden_history_entries
+        && a.hidden_live_messages == b.hidden_live_messages
+        && a.last_entry_id == b.last_entry_id
+        && a.leaf_id == b.leaf_id
+        && a.pending_appended_entries.is_empty()
+        && b.pending_appended_entries.is_empty()
+        && a.pending_history_updates.is_empty()
+        && b.pending_history_updates.is_empty()
+}
+
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// True when the session is retained by this backend.
     pub(in crate::backend) fn is_open(&self, id: &SessionId) -> bool {
@@ -308,6 +334,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let Some(resource) = self.state.sessions.get(id) else {
             return Ok(());
         };
+        let membership_epoch = self
+            .state
+            .services
+            .reading
+            .residents
+            .get(id)
+            .filter(|resident| resident.owner.same_owner(&resource.retained_owner()))
+            .and_then(|resident| resident.membership_epoch);
+        self.inner
+            .summaries
+            .update(&key, resource, membership_epoch)?;
         let mut snapshot = crate::backend::session_snapshot(
             resource,
             &key,
@@ -317,21 +354,58 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.state.interaction.editor_text.snapshot(id),
             !self.session_preparations(&key).is_empty(),
         );
+        let custody = resource.viewport_custody();
         snapshot.queue = self.projected_queue(&key);
         snapshot.input_capabilities = self.input_capabilities(id);
         snapshot.read_state = self.session_read_state(id, &snapshot.conversation);
         self.decorate_agent_settings(id, &mut snapshot.settings);
         let snapshot = std::sync::Arc::new(snapshot);
-        self.inner.hub.publish(|state| {
-            match state
+        self.inner.hub.publish_with_viewport(|state, revision| {
+            let index = state
                 .sessions
-                .iter_mut()
-                .find(|existing| existing.key.session == *id)
-            {
-                Some(slot) => *slot = snapshot.clone(),
-                None => state.sessions.push(snapshot.clone()),
+                .iter()
+                .position(|existing| existing.key == key);
+            let publication = membership_epoch.map(|membership| {
+                // Read-index/control refreshes are distinct from a new history
+                // publication. A Full replay advances the resource's source
+                // revision, even if the resulting text is identical.
+                let publication = state
+                    .detail_sources
+                    .get(&key)
+                    .filter(|before| {
+                        before.membership == membership
+                            && before
+                                .custody
+                                .as_ref()
+                                .zip(custody.as_ref())
+                                .is_some_and(|(before, now)| before.same_source(now))
+                            && index.is_some_and(|i| {
+                                same_viewport_publication(&state.sessions[i], &snapshot)
+                            })
+                    })
+                    .map_or_else(
+                        || std::num::NonZeroU64::new(revision).expect("committed revision"),
+                        |before| before.publication,
+                    );
+                state.detail_sources.insert(
+                    key.clone(),
+                    crate::backend::handle::DetailSource {
+                        membership,
+                        custody,
+                        publication,
+                    },
+                );
+                publication
+            });
+            if publication.is_none() {
+                state.detail_sources.remove(&key);
             }
-            BackendEvent::SessionChanged(snapshot.clone())
+            if let Some(index) = index {
+                state.sessions[index] = snapshot.clone();
+            } else {
+                state.sessions.push(snapshot.clone());
+            }
+            (BackendEvent::SessionChanged(snapshot.clone()), publication)
         })?;
         Ok(())
     }

@@ -5,10 +5,9 @@ name              = "octarium-client"
 version.workspace = true
 
 [features]
-default = ["nsh", "scroll-memory"]
+default       = ["nsh", "scroll-memory"]
 scroll-memory = ["nsh"]
 # Same NSH app, experimental GPUI Fast desktop host; default host stays AppKit.
-nsh-gpui = ["nsh", "dep:nsh-platform-gpui", "dep:block2"]
 nsh = [
     "dep:nsh-base",
     "dep:nsh-core",
@@ -27,6 +26,7 @@ nsh = [
     "dep:octarium-ui-text",
     "dep:octarium-ui-theme",
 ]
+nsh-gpui = ["nsh", "dep:nsh-platform-gpui", "dep:block2"]
 
 [[bin]]
 name              = "octarium-ui"
@@ -52,6 +52,7 @@ octarium-bootstrap.workspace      = true
 octarium-daemon-manager.workspace = true
 octarium-domain.workspace         = true
 octarium-i18n                     = { workspace = true, optional = true }
+octarium-logging.workspace        = true
 octarium-paths.workspace          = true
 octarium-protocol.workspace       = true
 octarium-store                    = { workspace = true, optional = true }
@@ -68,11 +69,10 @@ octarium-ui-terminal              = { workspace = true, optional = true }
 octarium-ui-text                  = { workspace = true, optional = true }
 octarium-ui-theme                 = { workspace = true, default-features = false, optional = true }
 octarium-wire.workspace           = true
-octarium-logging.workspace        = true
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = { version = "0.6.2", optional = true }
+block2             = { version = "0.6.2", optional = true }
 nsh-platform-macos = { workspace = true, optional = true }
 # Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
 nsh-platform-gpui = { workspace = true, optional = true, features = ["runtime-shaders"] }
@@ -82,30 +82,32 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
 
 
 [[test]]
-name = "gpui_native_edit"
-path = "tests/gpui_native_edit/main.rs"
-harness = false
+harness           = false
+name              = "gpui_native_edit"
+path              = "tests/gpui_native_edit/main.rs"
 required-features = ["nsh-gpui"]
 
 [[test]]
-name = "gpui_native_navigation"
-path = "tests/gpui_native_navigation/main.rs"
-harness = false
+harness           = false
+name              = "gpui_native_navigation"
+path              = "tests/gpui_native_navigation/main.rs"
 required-features = ["nsh-gpui"]
 
 [[test]]
-name = "gpui_composition_input"
-path = "tests/gpui_composition_input/main.rs"
-harness = false
+harness           = false
+name              = "gpui_composition_input"
+path              = "tests/gpui_composition_input/main.rs"
 required-features = ["nsh-gpui"]
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # Real, hidden GPUI composition regression; use the already locked runtime.
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", default-features = false, features = ["runtime_shaders"] }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.16", default-features = false, features = [
+    "runtime_shaders",
+] }
 
 [dev-dependencies]
 octarium-ui-message = { workspace = true, features = ["test-support"] }
 # Provider-free interaction probe: real engine queue/commit, no native runner.
-nsh-engine = { version = "=0.5.1", default-features = false }
+nsh-engine         = { version = "=0.6.1", default-features = false }
 octarium-store     = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

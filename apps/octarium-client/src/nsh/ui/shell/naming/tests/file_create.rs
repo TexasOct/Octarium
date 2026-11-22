@@ -126,7 +126,11 @@ fn until(ui: &mut MenuHarness, h: &mut MountedHarness, predicate: impl Fn(&MenuH
     }
 }
 fn ready(ui: &mut MenuHarness, h: &mut MountedHarness) {
-    until(ui, h, |ui| ui.texts.values().any(|text| text.contains("original directory is captured")));
+    until(ui, h, |ui| {
+        ui.texts
+            .values()
+            .any(|text| text.contains("original directory is captured"))
+    });
 }
 fn submit(ui: &mut MenuHarness) {
     let input = *ui.inputs.keys().next().unwrap();

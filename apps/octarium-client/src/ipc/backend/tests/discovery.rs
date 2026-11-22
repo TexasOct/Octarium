@@ -32,15 +32,448 @@ fn complete<T: Clone>(request: RequestHandle<T>) -> T {
     }
 }
 
+#[cfg(feature = "nsh")]
 #[test]
-fn unix_daemon_negotiates_stream_delta_and_sends_only_the_append() {
+fn unix_daemon_reports_background_permission_to_a_client_without_a_workspace_lease() {
+    use octarium_api::{
+        commands::PromptMode,
+        observe::summary::{Activity, reduce_activity},
+    };
+    use octarium_wire::catalog::{
+        OPERATION_COMMAND, WireCommand, WireCommandRequest, WireCommandResult,
+    };
+
+    use crate::ipc::remote::members::Members;
+
+    let directory = tempfile::Builder::new()
+        .prefix("members-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = directory.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let socket = directory.path().join("d.sock");
+    let daemon = Daemon(Some(
+        LocalDaemon::start_with_environment(
+            std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
+            &socket,
+            directory.path().join("data"),
+            None,
+            "summary-client",
+            "test",
+            &[
+                ("OCTARIUM_DAEMON_FIXTURE_AGENT", "1"),
+                ("HOME", directory.path().to_str().unwrap()),
+            ],
+        )
+        .unwrap(),
+    ));
+    let control = daemon.0.as_ref().unwrap().control();
+    control.register_project(&root, "Summary", None).unwrap();
+    control.select_project_agent(&root, "fixture").unwrap();
+    let definition = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "members-a".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "A".into(),
+            sessions: vec![],
+        })
+        .unwrap();
+    let key = definition.workspace.to_api().unwrap();
+    let foreground = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "members-b".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "B".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let mut members =
+        Members::open(control.client(), &control.daemon_service_id().unwrap()).unwrap();
+    let wait_for_activity = |members: &mut Members, wanted| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(inventory) = members.poll().expect("live member subscription")
+                && let Some(row) = inventory.workspaces.iter().find(|row| row.workspace == key)
+                && reduce_activity(Some(row)).activity == wanted
+            {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "missing {wanted:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait_for_activity(&mut members, Activity::Idle);
+
+    // A different connection owns all business operations. The summary
+    // client neither acquires a workspace nor subscribes to its detail.
+    let workspace = RemoteWorkspace::open_key(
+        &socket,
+        key.clone(),
+        ClientIdentity {
+            name: "execution-client".into(),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    let backend = workspace.backend();
+    let CommandResult::SessionCreated(session) = complete(
+        backend
+            .command(Command::CreateSession {
+                workspace: key.clone(),
+            })
+            .unwrap(),
+    ) else {
+        panic!("session created");
+    };
+    complete(
+        backend
+            .command(Command::OpenSession {
+                session: session.clone(),
+            })
+            .unwrap(),
+    );
+    let command = WireCommand::try_from(&Command::SetSessionTitle {
+        session: session.clone(),
+        name: Some("unauthorized".into()),
+    })
+    .unwrap();
+    let result = control.client().call::<WireCommandResult>(
+        OPERATION_COMMAND,
+        serde_json::to_value(WireCommandRequest::new(definition.workspace, command)).unwrap(),
+    );
+    assert!(
+        matches!(result, Err(RemoteError::Operation(error)) if error.code == ErrorCode::Denied)
+    );
+
+    // Exercise the production runtime too: switch away from A while it has a
+    // live session, then raise the permission request from the separate client.
+    let window =
+        crate::runtime::Connection::start_isolated(socket, directory.path().join("client"))
+            .unwrap();
+    let wait_model = |predicate: &dyn Fn(&crate::runtime::snapshot::Snapshot) -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(model) = window.take() {
+                assert!(model.error.is_none(), "worker failed: {:?}", model.error);
+                if predicate(&model) {
+                    return model;
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing runtime snapshot"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait_model(&|model| model.connected && model.workspaces.iter().any(|row| row.key == key));
+    let a = window.select(key.clone()).unwrap();
+    wait_model(&|model| model.request == a && model.sessions.iter().any(|row| row.key == session));
+    let b = window.select(foreground.clone()).unwrap();
+    let before = wait_model(&|model| model.request == b && model.service.is_some());
+
+    complete(
+        backend
+            .command(Command::Prompt {
+                session,
+                text: "Ask for permission".into(),
+                mode: PromptMode::Prompt,
+            })
+            .unwrap(),
+    );
+    workspace.shutdown().unwrap();
+    wait_for_activity(&mut members, Activity::NeedsAttention);
+    let after = wait_model(&|model| {
+        model
+            .member_activity
+            .get(&key)
+            .is_some_and(|row| row.activity == Activity::NeedsAttention)
+    });
+    assert_eq!(after.request, b);
+    assert_eq!(after.selected.as_ref(), Some(&foreground));
+    assert_eq!(after.service, before.service);
+    assert!(after.sessions.is_empty());
+    assert!(
+        after
+            .files
+            .scope
+            .as_ref()
+            .is_none_or(|scope| scope.workspace == foreground)
+    );
+    assert!(
+        after
+            .git
+            .scope
+            .as_ref()
+            .is_none_or(|scope| scope.workspace == foreground)
+    );
+    window.stop();
+    drop(members);
+    let mut reopened =
+        Members::open(control.client(), &control.daemon_service_id().unwrap()).unwrap();
+    wait_for_activity(&mut reopened, Activity::NeedsAttention);
+}
+
+/// The exact detail readers share one socket and source hub, not one cursor.
+#[test]
+fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
+    use std::{num::NonZeroU64, time::Instant};
+
+    use octarium_api::observe::{CloseReason, ResyncReason, Status};
+
+    fn wait_for(detail: &mut crate::ipc::SessionDetail, wanted: Option<&str>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(view) = detail.poll().expect("live session detail") {
+                assert_eq!(view.summary.id, view.key.session);
+                assert!(view.conversation.timeline.len() <= 3);
+                if view.summary.name.as_deref() == wanted {
+                    return;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "missing detail {wanted:?}, status {:?}",
+                detail.status()
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    let directory = tempfile::Builder::new()
+        .prefix("detail-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = directory.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let socket = directory.path().join("d.sock");
+    let daemon = Daemon(Some(
+        LocalDaemon::start_with_environment(
+            std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
+            &socket,
+            directory.path().join("data"),
+            None,
+            "session-detail",
+            "test",
+            &[
+                ("OCTARIUM_DAEMON_FIXTURE_AGENT", "1"),
+                ("HOME", directory.path().to_str().unwrap()),
+            ],
+        )
+        .unwrap(),
+    ));
+    let control = daemon.0.as_ref().unwrap().control();
+    control.register_project(&root, "Detail", None).unwrap();
+    control.select_project_agent(&root, "fixture").unwrap();
+    let definition = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "detail".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "Detail".into(),
+            sessions: vec![],
+        })
+        .unwrap();
+    let workspace = RemoteWorkspace::open_key(
+        &socket,
+        definition.workspace.to_api().unwrap(),
+        ClientIdentity {
+            name: "detail-client".into(),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    let backend = workspace.backend();
+    let create = || {
+        let CommandResult::SessionCreated(key) = complete(
+            backend
+                .command(Command::CreateSession {
+                    workspace: workspace.key().clone(),
+                })
+                .unwrap(),
+        ) else {
+            panic!("create retained session");
+        };
+        key
+    };
+    let a_key = create();
+    let b_key = create();
+    let limit = NonZeroU64::new(3).unwrap();
+    let rename = |key: &octarium_api::SessionKey, name: &str| {
+        complete(
+            backend
+                .command(Command::SetSessionTitle {
+                    session: key.clone(),
+                    name: Some(name.into()),
+                })
+                .unwrap(),
+        );
+    };
+    rename(&a_key, "a-start");
+    rename(&b_key, "b-start");
+
+    let lane = control.client();
+    let mut unleased = lane
+        .observe_session_detail(&backend.identity(), a_key.clone(), limit)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match unleased.poll() {
+            Err(RemoteError::Operation(error)) if error.code == ErrorCode::Denied => break,
+            Ok(None) => {}
+            other => panic!("unleased detail was not denied: {other:?}"),
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(2));
+    }
+
+    let service = lane.acquire_workspace(&definition.workspace).unwrap();
+    // This lane has no workspace body subscription. The command lane above
+    // is separate, so its legacy stream cannot supply these views.
+    let mut a = lane
+        .observe_session_detail(&service, a_key.clone(), limit)
+        .unwrap();
+    let mut b = lane
+        .observe_session_detail(&service, b_key.clone(), limit)
+        .unwrap();
+    wait_for(&mut a, Some("a-start"));
+    wait_for(&mut b, Some("b-start"));
+    let a_original = a.id().clone();
+    let b_original = b.id().clone();
+    let b_status = b.status();
+    let original_a_source = a.viewport_source().expect("detail baseline has a stamp");
+    assert!(
+        workspace
+            .verify_viewport_source(&a_key, &original_a_source)
+            .unwrap()
+    );
+    assert!(
+        !workspace
+            .verify_viewport_source(&b_key, &original_a_source)
+            .unwrap()
+    );
+
+    // Wait for each A frame to reach its client queue, but do not drain it.
+    // This overflows only A on the client, not the daemon source or B.
+    let updates = crate::ipc::remote::MAX_SUBSCRIPTION_EVENTS + 1;
+    for i in 0..updates {
+        let previous = a.received_revision();
+        rename(&a_key, &format!("a-{i}"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while a.received_revision() <= previous {
+            assert!(Instant::now() < deadline, "A frame did not reach its queue");
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(b.poll().unwrap().is_none(), "A must not publish on B");
+        if i % 8 == 0 || i + 1 == updates {
+            let name = format!("b-{i}");
+            rename(&b_key, &name);
+            wait_for(&mut b, Some(&name));
+        }
+    }
+    assert!(a.poll().unwrap().is_none());
+    assert_eq!(a.status(), Status::ResyncRequired(ResyncReason::Overflow));
+    assert_eq!(b.id(), &b_original);
+    assert_ne!(b.status(), b_status);
+    drop(a);
+    let mut a = lane
+        .observe_session_detail(&service, a_key.clone(), limit)
+        .unwrap();
+    assert_ne!(a.id(), &a_original);
+    wait_for(&mut a, Some(&format!("a-{}", updates - 1)));
+    rename(&b_key, "b-still-live");
+    wait_for(&mut b, Some("b-still-live"));
+    assert_eq!(b.id(), &b_original);
+    let latest_a_source = a.viewport_source().unwrap();
+    let latest_b_source = b.viewport_source().unwrap();
+    assert_ne!(latest_a_source, original_a_source);
+    assert!(
+        !workspace
+            .verify_viewport_source(&a_key, &original_a_source)
+            .unwrap()
+    );
+    let check = |key: &octarium_api::SessionKey,
+                 source: &octarium_api::snapshots::ViewportSource| {
+        serde_json::to_value(octarium_wire::observe::WireVerifyViewportSource {
+            session: key.into(),
+            service: (&source.service).into(),
+            publication: source.publication,
+        })
+        .unwrap()
+    };
+    let operation = octarium_wire::observe::OPERATION_VERIFY_VIEWPORT_SOURCE;
+    let request = lane.reserve_request().unwrap();
+    let args = check(&a_key, &latest_a_source);
+    assert!(
+        lane.call_at::<bool>(request.sequence, operation, args.clone())
+            .unwrap()
+    );
+    lane.release_workspace(&definition.workspace).unwrap();
+    assert!(
+        matches!(lane.call_at::<bool>(request.sequence, operation, args.clone()),
+        Err(RemoteError::Operation(error)) if error.code == ErrorCode::Unsupported)
+    );
+    assert!(matches!(lane.call::<bool>(operation, args),
+        Err(RemoteError::Operation(error)) if error.code == ErrorCode::Denied));
+    // Reacquiring the same retained service must not revive the old grants.
+    assert_eq!(
+        lane.acquire_workspace(&definition.workspace).unwrap(),
+        service
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !matches!(a.status(), Status::Closed(CloseReason::Revoked)) {
+        a.poll().unwrap();
+        assert!(
+            Instant::now() < deadline,
+            "old grant survived reacquisition: {:?}",
+            a.status()
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(a.viewport_source().is_none());
+    drop((a, b));
+    lane.release_workspace(&definition.workspace).unwrap();
+    // A new client can check a stamp before opening any detail stream.
+    let reopened = RemoteWorkspace::open_key(
+        &socket,
+        workspace.key().clone(),
+        ClientIdentity {
+            name: "detail-reopened".into(),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    assert!(
+        reopened
+            .verify_viewport_source(&a_key, &latest_a_source)
+            .unwrap()
+    );
+    rename(&a_key, "changed-without-a-detail-observer");
+    assert!(
+        !reopened
+            .verify_viewport_source(&a_key, &latest_a_source)
+            .unwrap()
+    );
+    assert!(
+        reopened
+            .verify_viewport_source(&b_key, &latest_b_source)
+            .unwrap()
+    );
+    reopened.shutdown().unwrap();
+    workspace.shutdown().unwrap();
+}
+
+#[test]
+fn unix_daemon_sends_streaming_body_only_to_the_detail_observer() {
     use std::time::Instant;
 
     use octarium_api::commands::PromptMode;
     use octarium_domain::session::{message::ContentBlock, projection::StreamingBlock};
-    use octarium_wire::lifecycle::{WireSubscribeResult, WireSubscriptionEventBody};
-
-    use crate::ipc::remote::SubscriptionFrame;
+    use octarium_wire::lifecycle::WireSubscribeResult;
 
     let directory = tempfile::Builder::new()
         .prefix("delta-")
@@ -62,7 +495,6 @@ fn unix_daemon_negotiates_stream_delta_and_sends_only_the_append() {
             "test",
             &[
                 ("OCTARIUM_DAEMON_FIXTURE_AGENT", "1"),
-                ("OCTARIUM_EXPERIMENTAL_STREAM_DELTA", "1"),
                 (
                     "OCTARIUM_DAEMON_FIXTURE_STREAM_APPEND",
                     release.to_str().unwrap(),
@@ -109,23 +541,9 @@ fn unix_daemon_negotiates_stream_delta_and_sends_only_the_append() {
             })
             .unwrap(),
     );
-    let (initial, subscription) = workspace
-        .client
-        .subscribe_windowed(
-            &definition.workspace,
-            all_subscription_resources(&definition.workspace),
-        )
+    let mut detail = workspace
+        .observe_session_detail(key.clone(), std::num::NonZeroU64::new(300).unwrap())
         .unwrap();
-    let WireSubscribeResult::Snapshot { snapshot } = initial.result else {
-        panic!("windowed snapshot")
-    };
-    let initial = snapshot.to_api().unwrap();
-    let mut cursor = initial.cursor.revision;
-    let mut baseline = initial
-        .sessions
-        .iter()
-        .find(|row| row.key == key)
-        .map(|row| (**row).clone());
     complete(
         backend
             .command(Command::Prompt {
@@ -137,84 +555,50 @@ fn unix_daemon_negotiates_stream_delta_and_sends_only_the_append() {
     );
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut released = false;
+    let expected = ContentBlock::Text(format!("{}🦀", "雪".repeat(1024)));
     loop {
-        assert!(
-            Instant::now() < deadline,
-            "daemon did not send the expected append"
-        );
-        let Some(frame) = subscription.try_next() else {
-            thread::sleep(Duration::from_millis(2));
-            continue;
-        };
-        let SubscriptionFrame::Event(event) = frame else {
-            panic!("unexpected subscription interruption")
-        };
-        match event.event {
-            WireSubscriptionEventBody::SessionChanged { session }
-                if session.key.to_api().unwrap() == key =>
-            {
-                baseline = Some((*session).try_into().unwrap());
-            }
-            WireSubscriptionEventBody::SessionUpdated { update }
-                if update.key.to_api().unwrap() == key =>
-            {
-                assert!(update.matches_delivery(cursor, event.revision));
-                if let Some(delta) = &update.stream_delta {
-                    assert!(released);
-                    assert_eq!(delta.ops.len(), 1);
-                    assert_eq!(delta.ops[0].offset_bytes, "雪".len() * 1024);
-                    assert_eq!(delta.ops[0].suffix, "🦀");
-                    let json = serde_json::to_value(&update).unwrap();
-                    assert!(json["conversation"]["fields"].get("streaming").is_none());
-                    let merged = update.apply(baseline.as_ref().unwrap()).unwrap();
-                    let block = merged
-                        .conversation
-                        .streaming
-                        .unwrap()
-                        .blocks
-                        .get(&0)
-                        .unwrap()
-                        .to_content_block();
-                    let expected = ContentBlock::Text(format!("{}🦀", "雪".repeat(1024)));
-                    assert_eq!(block, expected);
-                    // The acquired workspace has its own negotiated subscription.
-                    // Exercise its production cache, not only the raw test observer.
-                    loop {
-                        let observed = backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
-                        if observed
-                            .sessions
-                            .iter()
-                            .filter(|row| row.key == key)
-                            .any(|row| {
-                                row.conversation
-                                    .streaming
-                                    .as_ref()
-                                    .and_then(|draft| draft.blocks.get(&0))
-                                    .is_some_and(|block| block.matches_content(&expected))
-                            })
-                        {
-                            break;
-                        }
-                        assert!(
-                            Instant::now() < deadline,
-                            "workspace cache did not apply the append"
-                        );
-                        thread::sleep(Duration::from_millis(2));
-                    }
-                    break;
-                }
-                baseline = Some(update.apply(baseline.as_ref().unwrap()).unwrap());
-            }
-            _ => {}
+        let observed = backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
+        if let Some(row) = observed.sessions.iter().find(|row| row.key == key) {
+            assert!(row.conversation.timeline.is_empty());
+            assert!(row.conversation.streaming.is_none());
+            assert_eq!(row.transcript, Default::default());
+            assert!(row.reading_window.is_none());
         }
-        cursor = event.revision;
-        if !released && baseline.as_ref().and_then(|row| row.conversation.streaming.as_ref())
-            .and_then(|draft| draft.blocks.get(&0))
-            .is_some_and(|block| matches!(block, StreamingBlock::Text(text) if text.len() == "雪".len() * 1024))
+        if let Some(view) = detail.poll().unwrap()
+            && let Some(StreamingBlock::Text(text)) = view
+                .conversation
+                .streaming
+                .as_ref()
+                .and_then(|draft| draft.blocks.get(&0))
         {
-            std::fs::write(&release, b"append").unwrap();
-            released = true;
+            if released && StreamingBlock::Text(text.clone()).matches_content(&expected) {
+                assert!(observed.sessions.iter().any(|row| row.key == key));
+                break;
+            }
+            if !released && text.len() == "雪".len() * 1024 {
+                // Bootstrap a new control stream while the daemon holds live
+                // text, not just before the session has produced any output.
+                let (reply, _fresh) = workspace
+                    .client
+                    .subscribe_workspace_control(
+                        &definition.workspace,
+                        all_subscription_resources(&definition.workspace),
+                    )
+                    .unwrap();
+                let WireSubscribeResult::Snapshot { snapshot } = reply.result else {
+                    panic!("expected a workspace control baseline");
+                };
+                let fresh = snapshot.to_api().unwrap();
+                let row = fresh.sessions.iter().find(|row| row.key == key).unwrap();
+                assert!(row.conversation.timeline.is_empty());
+                assert!(row.conversation.streaming.is_none());
+                assert_eq!(row.transcript, Default::default());
+                std::fs::write(&release, b"append").unwrap();
+                released = true;
+            }
         }
+        assert!(Instant::now() < deadline, "missing streamed detail body");
+        thread::sleep(Duration::from_millis(2));
     }
 }
 

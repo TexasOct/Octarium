@@ -25,7 +25,12 @@ impl ViewState {
             }
         });
     }
-    pub(crate) fn tab_indicator(&self, workspace: &WorkspaceKey, item: &PaneItem) -> Indicator {
+
+    pub(in crate::nsh) fn tab_indicator(
+        &self,
+        workspace: &WorkspaceKey,
+        item: &PaneItem,
+    ) -> Indicator {
         self.tab_activity
             .with(|ledger| ledger.indicator(&(workspace.clone(), item.clone())))
     }

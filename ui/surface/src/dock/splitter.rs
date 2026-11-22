@@ -80,7 +80,7 @@ pub fn splitter(
                         // editor's caret/selection keys in that gap.
                         when: nsh_core::keymap::When::NotEditing,
                         repeat: true,
-                        pass_through: false,
+                        ..Default::default()
                     },
                     move |_| step(delta),
                 );

@@ -13,7 +13,7 @@ use octarium_domain::{
 };
 use tempfile::tempdir;
 
-use super::WorkspaceRegistryAdapter;
+use super::{RegistryAccess, WorkspaceRegistryAdapter};
 use crate::persistence::{DraftStore, SplitStorePaths, UiMetadataStore};
 
 fn backend_id() -> BackendId {
@@ -722,6 +722,16 @@ fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
         .unwrap();
     let session = SessionId::new("sess-archive");
     adapter.assign_session(&workspace, session.clone()).unwrap();
+    let RegistryAccess::Ready(inventory) = adapter.try_member_inventory(2).unwrap() else {
+        panic!("expected inventory")
+    };
+    let member = &inventory.workspaces[0].members[0];
+    assert_eq!(&member.session.session, &session);
+    assert_eq!(
+        Some(member.membership_epoch.get()),
+        adapter.session_membership_epoch(&session).unwrap()
+    );
+    assert!(adapter.try_member_inventory(1).is_err());
     let before = adapter.snapshot();
     let version = before.version.unwrap();
     let definition = before.workspaces[0].clone();
@@ -736,6 +746,10 @@ fn workspace_archive_survives_reopen_and_restores_the_same_membership() {
     assert_eq!(archive.2, vec![definition.clone()]);
     assert!(adapter.snapshot().workspaces.is_empty());
     assert!(adapter.snapshot().workspace_naming.is_empty());
+    let RegistryAccess::Ready(inventory) = adapter.try_member_inventory(2).unwrap() else {
+        panic!("expected inventory")
+    };
+    assert!(inventory.workspaces.is_empty());
     assert!(adapter.try_registered(&workspace).unwrap().is_none());
     assert_eq!(
         adapter

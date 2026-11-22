@@ -21,15 +21,19 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError},
     },
+    time::Instant,
 };
 
 use octarium_api::{
-    BackendHandle, ErrorCode, ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot,
+    BackendHandle, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
+    snapshots::{SessionSnapshot, ViewportSource},
 };
 use octarium_domain::{session::DraftMode, workspace::ProjectId};
 use octarium_logging::Logger;
 use octarium_sync::PoisonExt;
-use octarium_ui_message::navigation::{Navigation, NavigationIntent};
+use octarium_ui_message::navigation::{
+    MAX_VIEWPORT_ROWS, Navigation, NavigationIntent, ViewportSample,
+};
 use octarium_ui_subagents::view_model::InspectionIntent;
 
 use super::{
@@ -49,6 +53,9 @@ use crate::{
 const COMMANDS: usize = 16;
 /// Success acknowledgments the UI may leave undrained before edits wait.
 const ACKS: usize = 64;
+/// Passive samples are lossy and cannot consume business command capacity.
+const VIEWPORTS: usize = 128;
+type PendingViewports = Arc<Mutex<HashMap<SessionKey, (u64, NavigationIntent)>>>;
 
 #[cfg(test)]
 mod tests;
@@ -139,6 +146,7 @@ pub struct SessionInboxInit {
     created: Arc<Mutex<Vec<CreatedSession>>>,
     composing: CompositionPins,
     commands: Receiver<Command>,
+    viewports: PendingViewports,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
     logger: Option<Logger>,
 }
@@ -164,12 +172,15 @@ impl SessionInboxInit {
             created: self.created,
             composing: self.composing,
             commands: self.commands,
+            viewports: self.viewports,
             watermarks: Watermarks::default(),
             dirty: HashSet::new(),
             all_dirty: false,
             restored: HashMap::new(),
             restore_queued: self.restore_queued,
             history: HistoryPager::default().with_logger(self.logger),
+            reading_details: HashMap::new(),
+            detail_sources: HashMap::new(),
         }
     }
 }
@@ -182,6 +193,7 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
     let created = Arc::new(Mutex::new(Vec::new()));
     let composing = CompositionPins::default();
     let (commands, received) = mpsc::sync_channel(COMMANDS);
+    let viewports = PendingViewports::default();
     let restore_queued = Arc::new(Mutex::new(HashMap::new()));
     (
         SessionMailbox {
@@ -192,6 +204,7 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
             created: created.clone(),
             composing: composing.clone(),
             commands,
+            viewports: viewports.clone(),
             restore_queued: restore_queued.clone(),
         },
         SessionInboxInit {
@@ -200,6 +213,7 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
             created,
             composing,
             commands: received,
+            viewports,
             restore_queued,
             logger: None,
         },
@@ -216,6 +230,7 @@ pub struct SessionMailbox {
     created: Arc<Mutex<Vec<CreatedSession>>>,
     composing: CompositionPins,
     commands: SyncSender<Command>,
+    viewports: PendingViewports,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
 }
 
@@ -279,13 +294,31 @@ impl SessionMailbox {
             })
     }
 
-    /// One namespaced viewport/follow/jump request for a published reading.
+    /// Explicit follow/jump requests enter the command FIFO; viewport samples
+    /// only replace a pending measurement for the same reading.
     pub fn navigate_messages(
         &self,
         request: u64,
         key: SessionKey,
         intent: NavigationIntent,
     ) -> Result<(), String> {
+        if let Navigation::Viewport { sample, .. } = &intent.action {
+            if !self.closed.load(Ordering::Acquire)
+                && !sample.visible.is_empty()
+                && sample.visible.len() <= MAX_VIEWPORT_ROWS
+                && let Ok(mut pending) = self.viewports.try_lock()
+            {
+                if let Some((old_request, old)) = pending.get_mut(&key) {
+                    if (request, intent.sequence) > (*old_request, old.sequence) {
+                        *old_request = request;
+                        *old = intent;
+                    }
+                } else if pending.len() < VIEWPORTS {
+                    pending.insert(key, (request, intent));
+                }
+            }
+            return Ok(());
+        }
         self.commands
             .try_send(Command::NavigateMessages(request, key, intent))
             .map_err(|_| "Message navigation mailbox is full or closed".into())
@@ -497,6 +530,7 @@ pub struct SessionInbox {
     created: Arc<Mutex<Vec<CreatedSession>>>,
     composing: CompositionPins,
     commands: Receiver<Command>,
+    viewports: PendingViewports,
     watermarks: Watermarks,
     /// Local edits, ACKs and receipts that changed a row's controller views
     /// since the last projection. Source keys arrive through `Projection`.
@@ -507,9 +541,105 @@ pub struct SessionInbox {
     restored: HashMap<SessionKey, ServiceId>,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
     history: super::history::HistoryPager,
+    // Aggregate snapshots authorize commands, but never supply reading or inspection evidence.
+    reading_details: HashMap<SessionKey, Arc<SessionSnapshot>>,
+    detail_sources: HashMap<SessionKey, ViewportSource>,
 }
 
 impl SessionInbox {
+    pub fn update_detail_reading(
+        &mut self,
+        key: SessionKey,
+        detail: Option<Arc<SessionSnapshot>>,
+    ) -> bool {
+        self.update_detail_with_viewport_source(key, detail, None)
+    }
+
+    /// Install a stamp only with the admitted detail snapshot it names.
+    pub fn update_detail_with_viewport_source(
+        &mut self,
+        key: SessionKey,
+        detail: Option<Arc<SessionSnapshot>>,
+        source: Option<ViewportSource>,
+    ) -> bool {
+        let readings = &mut self.reading_details;
+        let changed = match detail {
+            Some(detail) if detail.key == key => {
+                if readings
+                    .get(&key)
+                    .is_some_and(|old| Arc::ptr_eq(old, &detail))
+                    && self.detail_sources.get(&key) == source.as_ref()
+                {
+                    return false;
+                }
+                self.history.fence_source(&detail);
+                self.history.fence_read(&detail);
+                if let Some(previous) = readings.get(&key) {
+                    if previous.generation != detail.generation
+                        || previous.summary.session_file != detail.summary.session_file
+                        || previous.opening.as_ref().map(|opening| opening.incarnation)
+                            != detail.opening.as_ref().map(|opening| opening.incarnation)
+                    {
+                        self.history.refresh_detail_source(&key);
+                    } else if previous.transcript.sources != detail.transcript.sources
+                        || previous.reading_window != detail.reading_window
+                    {
+                        self.history.invalidate_viewport(&key);
+                    }
+                } else {
+                    self.history.refresh_detail_source(&key);
+                }
+                if let Some(source) = source {
+                    self.detail_sources.insert(key.clone(), source);
+                } else {
+                    self.detail_sources.remove(&key);
+                }
+                readings.insert(key.clone(), detail);
+                true
+            }
+            Some(_) => false,
+            None => {
+                self.viewports.lock_or_recover().remove(&key);
+                self.history.park(&key);
+                self.detail_sources.remove(&key);
+                readings.remove(&key).is_some()
+            }
+        };
+        if changed {
+            self.dirty.insert(key);
+        }
+        changed
+    }
+
+    /// Revoke both live input and the former display identity for a removed source.
+    pub fn forget_detail_reading(&mut self, key: &SessionKey) {
+        self.update_detail_reading(key.clone(), None);
+        self.history.forget(key);
+        self.dirty.insert(key.clone());
+    }
+
+    pub fn clear_detail_readings(&mut self) {
+        self.viewports.lock_or_recover().clear();
+        self.detail_sources.clear();
+        self.dirty
+            .extend(self.reading_details.drain().map(|(key, _)| key));
+        self.history.retain(&HashSet::new());
+    }
+
+    pub fn poll_inspections(
+        &self,
+        session: &mut SessionHandle,
+        request: u64,
+        service: Option<&ServiceId>,
+        aggregate: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+    ) -> bool {
+        session.poll_inspections(request, service, aggregate, &self.reading_details)
+    }
+
+    pub fn reading_available(&self, key: &SessionKey) -> bool {
+        self.reading_details.contains_key(key)
+    }
+
     /// A retained native editor holds this session’s draft.
     pub fn composing(&self, key: &SessionKey) -> bool {
         self.composing
@@ -595,12 +725,22 @@ impl SessionInbox {
 
     /// Dispatch up to one frame's admitted intents against the current
     /// observation.
-    pub fn dispatch(
+    pub fn dispatch(&mut self, session: &mut SessionHandle, admission: Admission<'_>) -> Outcome {
+        self.dispatch_with_visible_viewports(session, admission, |_, _| false)
+    }
+
+    /// Inspector detail demand can outlive a visible transcript. It is not
+    /// permission to accept a pending measurement after that surface hides.
+    pub fn dispatch_with_visible_viewports(
         &mut self,
         session: &mut SessionHandle,
         mut admission: Admission<'_>,
+        visible: impl Fn(&SessionKey, Instant) -> bool,
     ) -> Outcome {
         let mut outcome = Outcome::default();
+        // Cut the sample batch before draining the FIFO. Earlier pauses land
+        // first; a newer jump in this pass fences the sample by sequence.
+        let viewports = std::mem::take(&mut *self.viewports.lock_or_recover());
         for _ in 0..COMMANDS {
             let command = match self.commands.try_recv() {
                 Ok(command) => command,
@@ -680,9 +820,10 @@ impl SessionInbox {
             };
             self.apply_into(session, &mut outcome);
             let snapshots = admission.snapshots;
+            let readings = &self.reading_details;
             match command {
                 Command::LoadOlder(request, key, intent, reload_tail) => {
-                    let Some(snapshot) = snapshots.get(&key) else {
+                    let Some(snapshot) = readings.get(&key) else {
                         continue;
                     };
                     let service = backend.identity();
@@ -706,7 +847,7 @@ impl SessionInbox {
                     self.dirty.insert(key);
                 }
                 Command::NavigateMessages(_, key, intent) => {
-                    let Some(snapshot) = snapshots.get(&key) else {
+                    let Some(snapshot) = readings.get(&key) else {
                         continue;
                     };
                     let service = backend.identity();
@@ -833,9 +974,9 @@ impl SessionInbox {
                 Command::InspectChild(_, intent) => {
                     let feedback = intent.clone();
                     let key = intent.scope.lease.session.clone();
-                    let result = snapshots
+                    let result = readings
                         .get(&key)
-                        .ok_or_else(|| "Inspection session is no longer observed".to_owned())
+                        .ok_or_else(|| "Inspection detail is not currently observed".to_owned())
                         .and_then(|snapshot| {
                             session.inspect_child(backend, request, snapshot, intent)
                         });
@@ -874,6 +1015,23 @@ impl SessionInbox {
                 }
             }
         }
+        if admission.request == admission.published && admission.backend.is_some() {
+            for (key, (request, intent)) in viewports {
+                if request == admission.request
+                    && self.reading_details.contains_key(&key)
+                    && matches!(&intent.action, Navigation::Viewport { measured_at, .. } if visible(&key, *measured_at))
+                {
+                    // A passive sample never opens a reader, authorizes I/O,
+                    // changes the published follow mode or generates feedback.
+                    if matches!(self.history.navigate(&key, intent), Ok(true))
+                        && let Some(detail) = self.reading_details.get(&key)
+                        && let Some(source) = self.detail_sources.get(&key)
+                    {
+                        self.history.bind_excerpt_source(&key, detail, source);
+                    }
+                }
+            }
+        }
         // Navigation above may have canceled a waiting retry, and a command
         // pass is the only clock tick history paging has. Admit due retries
         // last so a JumpLatest in this pass always wins.
@@ -881,7 +1039,7 @@ impl SessionInbox {
             admission.request,
             admission.published,
             admission.backend,
-            admission.snapshots,
+            &self.reading_details,
         );
         if !retried.is_empty() {
             self.dirty.extend(retried);
@@ -945,6 +1103,46 @@ impl SessionInbox {
         self.history.navigation(key)
     }
 
+    /// Last accepted visible range for this reading, including while following.
+    /// This sample contains projection identities; it is not a saved bookmark.
+    pub fn history_viewport(&self, key: &SessionKey) -> Option<&ViewportSample> {
+        self.history.viewport(key)
+    }
+
+    /// Last measured, locally verified prose candidate. It is not a source
+    /// proof for another observation and must not be used as reading authority.
+    pub fn captured_viewport(
+        &self,
+        key: &SessionKey,
+    ) -> Option<&octarium_ui_message::transcripts::CapturedViewport> {
+        self.history.excerpt(key)
+    }
+
+    /// A captured excerpt bound to an exact detail publication. Reuse still
+    /// requires a fresh daemon verification; this is not reading authority.
+    pub fn stamped_viewport(
+        &self,
+        key: &SessionKey,
+    ) -> Option<(
+        &octarium_ui_message::transcripts::CapturedViewport,
+        &ViewportSource,
+    )> {
+        let (excerpt, stamp) = self.history.stamped_excerpt(key)?;
+        (self.detail_sources.get(key) == Some(stamp)).then_some((excerpt, stamp))
+    }
+
+    pub fn resolve_viewport_anchor(
+        &self,
+        key: &SessionKey,
+        capture: &octarium_ui_message::transcripts::CapturedViewport,
+        source: &ViewportSource,
+    ) -> Option<octarium_ui_message::navigation::ViewportAnchor> {
+        if self.detail_sources.get(key) != Some(source) {
+            return None;
+        }
+        self.history.resolve_viewport_anchor(key, capture)
+    }
+
     /// Project source- or locally-dirty rows' session views and return the
     /// exact rebuilt keys. Unchanged rows are neither rebuilt nor cloned.
     pub fn project(
@@ -997,9 +1195,17 @@ impl SessionInbox {
                 continue;
             };
             let project_id = project(&snapshot.key.workspace);
-            let inspection = session.inspection_view(request, service, snapshot);
-            if row.subagents.inspection != inspection {
-                row.subagents.inspection = inspection;
+            let subagents = self
+                .reading_details
+                .get(&row.key)
+                .map(|detail| {
+                    let mut view = octarium_ui_subagents::view_model::project(detail);
+                    view.inspection = session.inspection_view(request, service, detail);
+                    view
+                })
+                .unwrap_or_default();
+            if row.subagents != subagents {
+                row.subagents = subagents;
             }
             let composer = session.composer_view(snapshot, service);
             if row.composer != composer {
@@ -1033,10 +1239,18 @@ impl SessionInbox {
             if row.recovery_status != recovery_status {
                 row.recovery_status = recovery_status;
             }
-            if let (Some(service), Some(snapshot)) = (service, snapshots.get(&row.key))
+            self.history.fence_source(snapshot);
+            let reading = self.reading_details.get(&row.key);
+            if let (Some(service), Some(snapshot)) = (service, reading)
                 && let Some((transcript, namespace)) =
                     self.history.project(&row.key, service, snapshot)
             {
+                row.transcript = transcript;
+                row.reading_namespace = namespace;
+            } else {
+                let (transcript, namespace) = service
+                    .and_then(|service| self.history.parked(&row.key, service))
+                    .unwrap_or_default();
                 row.transcript = transcript;
                 row.reading_namespace = namespace;
             }

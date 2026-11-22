@@ -118,7 +118,7 @@ fn a_slow_session_preserves_its_fifo_without_blocking_events_or_another_session(
         );
     });
     let (initial, subscription) = client
-        .subscribe_windowed(&workspace(), all_subscription_resources(&workspace()))
+        .subscribe_workspace_control(&workspace(), all_subscription_resources(&workspace()))
         .unwrap();
     let WireSubscribeResult::Snapshot { snapshot } = initial.result else {
         panic!("missing snapshot");

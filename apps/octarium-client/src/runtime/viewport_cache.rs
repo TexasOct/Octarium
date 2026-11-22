@@ -1,0 +1,293 @@
+//! Private display-only excerpts. The cache never supplies a session reading.
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use octarium_api::snapshots::ViewportSource;
+use octarium_store::persistence::{PrivateBlobStore, hex_digest};
+use octarium_ui_message::transcripts::CapturedViewport;
+use serde::{Deserialize, Serialize};
+
+use super::*;
+
+pub(crate) type Previews = HashMap<SessionKey, Preview>;
+pub(crate) type Handoffs = HashMap<SessionKey, Handoff>;
+
+#[derive(Clone)]
+pub(crate) struct Preview {
+    pub(crate) entry: Arc<Excerpt>,
+    pub(crate) since: Instant,
+    pub(crate) verified_at: Instant,
+    pub(crate) mounted: Arc<AtomicBool>,
+}
+
+impl PartialEq for Preview {
+    fn eq(&self, other: &Self) -> bool {
+        self.since == other.since && Arc::ptr_eq(&self.mounted, &other.mounted)
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct Handoff {
+    pub(crate) since: Instant,
+    pub(crate) anchor: octarium_ui_message::navigation::ViewportAnchor,
+}
+
+const BUDGET: usize = 4 * 1024 * 1024;
+const MAX_ENTRIES: usize = 64;
+const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Excerpt {
+    key: SessionKey,
+    pub(crate) source: ViewportSource,
+    pub(crate) capture: Arc<CapturedViewport>,
+    saved: u64,
+    checksum: String,
+}
+
+impl Excerpt {
+    fn checksum(&self) -> String {
+        let bytes = serde_json::to_vec(&(&self.key, &self.source, &self.capture, self.saved))
+            .expect("excerpt serializes");
+        hex_digest(&bytes)
+    }
+
+    fn valid(&self) -> bool {
+        self.key.workspace.backend == self.source.service.backend
+            && self.capture.valid_excerpt()
+            && self.checksum == self.checksum()
+    }
+}
+
+type Entries = HashMap<SessionKey, Arc<Excerpt>>;
+
+#[derive(Default)]
+pub(super) struct Cache {
+    store: Option<Arc<PrivateBlobStore>>,
+    entries: Entries,
+    pending: Entries,
+    writing: Option<Receiver<Option<Entries>>>,
+    flush_at: Option<Instant>,
+}
+
+impl Cache {
+    pub(super) fn open(root: PathBuf) -> Self {
+        let store = PrivateBlobStore::new(root.join("transcript-cache-v1"), BUDGET);
+        let bytes = store.load().ok().flatten();
+        Self {
+            store: Some(Arc::new(store)),
+            entries: decode(bytes.as_deref()),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn get(&self, key: &SessionKey) -> Option<Arc<Excerpt>> {
+        self.entries.get(key).cloned()
+    }
+
+    fn capture(&mut self, key: &SessionKey, capture: &CapturedViewport, source: &ViewportSource) {
+        if self.store.is_none()
+            || self
+                .entries
+                .get(key)
+                .is_some_and(|entry| entry.source == *source && *entry.capture == *capture)
+            || !capture.valid_excerpt()
+        {
+            return;
+        }
+        let saved = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let mut excerpt = Excerpt {
+            key: key.clone(),
+            source: source.clone(),
+            capture: Arc::new(capture.clone()),
+            saved: u64::try_from(saved).unwrap_or(u64::MAX),
+            checksum: String::new(),
+        };
+        excerpt.checksum = excerpt.checksum();
+        let entry = Arc::new(excerpt);
+        self.entries.insert(key.clone(), entry.clone());
+        self.pending.insert(key.clone(), entry);
+        trim_memory(&mut self.entries);
+        trim_memory(&mut self.pending);
+        self.flush_at
+            .get_or_insert_with(|| Instant::now() + FLUSH_INTERVAL);
+    }
+
+    pub(super) fn flush(&mut self, now: Instant) {
+        if let Some(writing) = &self.writing {
+            match writing.try_recv() {
+                Ok(Some(batch)) => {
+                    self.pending.retain(|key, entry| {
+                        !batch
+                            .get(key)
+                            .is_some_and(|written| Arc::ptr_eq(entry, written))
+                    });
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                _ => {}
+            }
+            self.writing = None;
+        }
+        if self.pending.is_empty() {
+            self.flush_at = None;
+            return;
+        }
+        if self.flush_at.is_some_and(|at| now < at) {
+            return;
+        }
+        self.flush_at = Some(now + FLUSH_INTERVAL);
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let batch = self.pending.clone();
+        let (done, result) = mpsc::sync_channel(1);
+        if thread::Builder::new()
+            .name("octarium-viewport-cache".into())
+            .spawn(move || {
+                let ok = store
+                    .replace(|bytes| {
+                        let mut entries = decode(bytes);
+                        for (key, entry) in &batch {
+                            if entries.get(key).is_none_or(|old| old.saved <= entry.saved) {
+                                entries.insert(key.clone(), entry.clone());
+                            }
+                        }
+                        trim(&mut entries)
+                    })
+                    .is_ok();
+                let _ = done.send(ok.then_some(batch));
+            })
+            .is_ok()
+        {
+            self.writing = Some(result);
+        }
+    }
+
+    pub(super) fn finish(&mut self) {
+        // Best effort on shutdown, off the UI and with a bounded wait even
+        // when the filesystem stalls. This cache is never a durability gate.
+        if let Some(writing) = &self.writing {
+            match writing.recv_timeout(Duration::from_millis(100)) {
+                Ok(Some(batch)) => self.pending.retain(|key, entry| {
+                    !batch
+                        .get(key)
+                        .is_some_and(|written| Arc::ptr_eq(entry, written))
+                }),
+                Err(mpsc::RecvTimeoutError::Timeout) => return,
+                _ => {}
+            }
+            self.writing = None;
+        }
+        self.flush_at = None;
+        self.flush(Instant::now());
+        if let Some(writing) = &self.writing {
+            let _ = writing.recv_timeout(Duration::from_millis(100));
+        }
+    }
+}
+
+fn decode(bytes: Option<&[u8]>) -> HashMap<SessionKey, Arc<Excerpt>> {
+    let Some(bytes) = bytes else {
+        return HashMap::new();
+    };
+    let Ok(rows) = serde_json::from_slice::<Vec<Excerpt>>(bytes) else {
+        return HashMap::new();
+    };
+    if rows.len() > MAX_ENTRIES {
+        return HashMap::new();
+    }
+    let mut entries = HashMap::new();
+    for entry in rows.into_iter().filter(Excerpt::valid) {
+        if entries.insert(entry.key.clone(), Arc::new(entry)).is_some() {
+            return HashMap::new();
+        }
+    }
+    entries
+}
+
+fn trim_memory(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) {
+    let mut ordered: Vec<_> = entries.values().cloned().collect();
+    ordered.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.saved));
+    let mut bytes = 0usize;
+    entries.clear();
+    for entry in ordered.into_iter().take(MAX_ENTRIES) {
+        bytes += entry.capture.payload_bytes() + entry.key.session.0.len() + 256;
+        if bytes > BUDGET {
+            break;
+        }
+        entries.insert(entry.key.clone(), entry);
+    }
+}
+
+/// Evict least-recently captured, with an aggregate bound on the actual UTF-8
+/// JSON file (including escaping, keys and checksums).
+fn trim(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) -> Vec<u8> {
+    let mut sorted: Vec<_> = entries.values().cloned().collect();
+    sorted.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.saved));
+    let mut bytes = vec![b'['];
+    entries.clear();
+    for entry in sorted.into_iter().take(MAX_ENTRIES) {
+        let encoded = serde_json::to_vec(&entry).expect("excerpt serializes");
+        if bytes.len() + encoded.len() + 2 > BUDGET {
+            break;
+        }
+        if bytes.len() > 1 {
+            bytes.push(b',');
+        }
+        bytes.extend(encoded);
+        entries.insert(entry.key.clone(), entry);
+    }
+    bytes.push(b']');
+    bytes
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_preview(key: SessionKey, service: ServiceId, since: Instant) -> Preview {
+    use octarium_ui_message::transcripts::{
+        CapturedProse, CapturedRow, ProseLocation, ProseSpeaker,
+    };
+    let anchor = ProseLocation {
+        entry_id: "cached-entry".into(),
+        block_index: 0,
+    };
+    Preview {
+        entry: Arc::new(Excerpt {
+            key,
+            source: ViewportSource {
+                service,
+                publication: std::num::NonZeroU64::MIN,
+            },
+            capture: Arc::new(CapturedViewport {
+                rows: vec![CapturedRow {
+                    speaker: ProseSpeaker::User,
+                    blocks: vec![CapturedProse {
+                        location: anchor.clone(),
+                        text: "Verified cached prose".into(),
+                    }],
+                }],
+                anchor,
+                intra: 0.0,
+            }),
+            saved: 0,
+            checksum: String::new(),
+        }),
+        since,
+        verified_at: Instant::now(),
+        mounted: Default::default(),
+    }
+}
+
+impl Worker {
+    pub(super) fn remember_viewports(&mut self, keys: impl IntoIterator<Item = SessionKey>) {
+        for key in keys {
+            if let Some((capture, source)) = self.inbox.stamped_viewport(&key) {
+                self.viewport_cache.capture(&key, capture, source);
+            }
+        }
+    }
+}

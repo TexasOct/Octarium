@@ -733,7 +733,7 @@ fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> WireRetainedOut
                     },
                 }
             }
-            WorkKind::Control => WireRetainedOutcome::Unknown {
+            WorkKind::Control | WorkKind::ViewportVerification => WireRetainedOutcome::Unknown {
                 reason: "control operations retain only their direct reply".to_owned(),
             },
         },
@@ -741,7 +741,9 @@ fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> WireRetainedOut
             let code = WireErrorCode::from_name(&error.code).unwrap_or(WireErrorCode::Rejected);
             let error = WireBackendError::new(code, error.message);
             match kind {
-                WorkKind::HistoryPage if code == WireErrorCode::ResultNotRetained => {
+                WorkKind::HistoryPage | WorkKind::ViewportVerification
+                    if code == WireErrorCode::ResultNotRetained =>
+                {
                     WireRetainedOutcome::TransientCompleted
                 }
                 WorkKind::Query | WorkKind::HistoryPage => WireRetainedOutcome::Query {
@@ -750,16 +752,18 @@ fn retained_outcome(kind: WorkKind, value: serde_json::Value) -> WireRetainedOut
                 WorkKind::Command => WireRetainedOutcome::Command {
                     result: WireCommandOutcome::Failed { error },
                 },
-                WorkKind::Control => WireRetainedOutcome::Unknown {
-                    reason: error.detail,
-                },
+                WorkKind::Control | WorkKind::ViewportVerification => {
+                    WireRetainedOutcome::Unknown {
+                        reason: error.detail,
+                    }
+                }
             }
         }
         Outcome::Cancelled => WireRetainedOutcome::Cancelled {
             work: match kind {
                 WorkKind::Query | WorkKind::HistoryPage => WireOutcomeKind::Query,
                 WorkKind::Command => WireOutcomeKind::Command,
-                WorkKind::Control => WireOutcomeKind::Control,
+                WorkKind::Control | WorkKind::ViewportVerification => WireOutcomeKind::Control,
             },
         },
         Outcome::Unknown { reason } => WireRetainedOutcome::Unknown { reason },

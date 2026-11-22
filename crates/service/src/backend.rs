@@ -88,6 +88,7 @@ mod session;
 mod snapshot;
 mod state;
 mod subagents;
+mod summaries;
 mod terminal;
 mod worker;
 

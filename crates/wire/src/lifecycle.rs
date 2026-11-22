@@ -329,8 +329,8 @@ pub enum WireSubscriptionResource {
 pub enum WireSubscriptionMode {
     #[default]
     Full,
-    /// Complete control facts and an explicitly bounded historical reading.
-    Windowed,
+    /// Workspace control facts only; reading requires an exact session detail stream.
+    WorkspaceControl,
     Metadata,
 }
 
@@ -344,8 +344,6 @@ pub struct WireSubscribeRequest {
     pub resources: Vec<WireSubscriptionResource>,
     #[serde(default)]
     pub mode: WireSubscriptionMode,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stream_delta: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -436,6 +434,15 @@ pub struct WireSubscriptionEvent {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireSubscriptionEventBody {
+    MemberObservation {
+        observation: Box<crate::observe::WireEvent>,
+    },
+    SessionDetailObservation {
+        // Present on baseline/change only. The bootstrap cursor can be newer
+        // than this exact session row's publication.
+        publication: Option<std::num::NonZeroU64>,
+        observation: Box<crate::observe::WireEvent>,
+    },
     FileDirectoryPatched {
         directory: crate::files::WireDirectoryInterest,
         change: crate::files::WireDirectoryChange,

@@ -140,6 +140,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                     SourceEditorEvent::Measure(measure) => events.editor_measure(measure),
                     SourceEditorEvent::Editor(event) => events.editor_event(&event),
                     SourceEditorEvent::Completion(event) => events.completion_key(&event),
+                    SourceEditorEvent::Send(gesture) => events.send_from_editor(&gesture),
                 }),
             },
             textarea,
@@ -173,6 +174,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                         .on_press(move || send.send()),
                 ),
         );
+    let shortcuts = use_context::<super::ComposerShortcuts>();
     composer_column()
         .child(reading_controls)
         .child(reading_action)
@@ -194,24 +196,28 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .on_layout(move |bounds: &Bounds<Points>| record_height(footer_height, bounds))
                 .child(
                     text(move || {
-                        super::tr(
-                            copy,
-                            match delivery_hint
-                                .current()
-                                .get()
-                                .and_then(|row| row.composer.mode)
-                            {
-                                Some(
-                                    octarium_api::commands::PromptMode::Steer
-                                    | octarium_api::commands::PromptMode::FollowUp,
-                                ) => MessageId::SessionQueueSubmitHint,
-                                Some(octarium_api::commands::PromptMode::Prompt) => {
-                                    MessageId::SessionExplicitSendHint
-                                }
-                                None => MessageId::SessionWaitForTurnHint,
-                            },
-                            &[],
-                        )
+                        let message = match delivery_hint
+                            .current()
+                            .get()
+                            .and_then(|row| row.composer.mode)
+                        {
+                            Some(
+                                octarium_api::commands::PromptMode::Steer
+                                | octarium_api::commands::PromptMode::FollowUp,
+                            ) => MessageId::SessionQueueSubmitHint,
+                            Some(octarium_api::commands::PromptMode::Prompt) => {
+                                MessageId::SessionExplicitSendHint
+                            }
+                            None => MessageId::SessionWaitForTurnHint,
+                        };
+                        let label = super::tr(copy, message, &[]);
+                        if message != MessageId::SessionWaitForTurnHint
+                            && let Some(hint) = shortcuts.and_then(super::ComposerShortcuts::hint)
+                        {
+                            format!("{label} · {hint}")
+                        } else {
+                            label
+                        }
                     })
                     .modern_type(typography::COMPOSER_HINT)
                     .text_color(style::color(ColorRole::Quiet))

@@ -4,16 +4,19 @@
 //! owners across snapshots; a changed service or opening incarnation gets a
 //! fresh namespace, so its rows never inherit the old source's disclosures.
 mod history;
+mod viewport;
 use std::{collections::HashMap, sync::Arc};
 
 pub use history::HistoryJoin;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
+pub use viewport::{CapturedProse, CapturedRow, CapturedViewport, ProseLocation, ProseSpeaker};
 
 use crate::{
     domain::settings::locale::SupportedLocale,
     groups::ActivityGroups,
-    input::{TranscriptRead, TranscriptRevision},
+    input::{StoredRevision, TranscriptRead, TranscriptRevision},
     locale::SessionLocale,
+    navigation::{PublishedProjection, ViewportSample},
     presentation::Presentation,
     rows::{self, TranscriptRow},
 };
@@ -29,6 +32,9 @@ struct Projector {
     dirty: bool,
     trail: history::Trail,
     entry_ids: HashMap<rows::RowId, Vec<String>>,
+    prose: viewport::ProseIndex,
+    committed_entries: viewport::CommittedEntries,
+    prose_revision: Option<StoredRevision>,
 }
 
 impl Projector {
@@ -43,6 +49,9 @@ impl Projector {
             dirty: false,
             trail: history::Trail::default(),
             entry_ids: HashMap::new(),
+            prose: viewport::ProseIndex::default(),
+            committed_entries: viewport::CommittedEntries::default(),
+            prose_revision: None,
         }
     }
 }
@@ -50,6 +59,7 @@ impl Projector {
 pub struct Transcripts {
     projectors: HashMap<SessionKey, Projector>,
     locale: SessionLocale,
+    capture_viewports: bool,
 }
 
 impl Default for Transcripts {
@@ -57,11 +67,21 @@ impl Default for Transcripts {
         Self {
             projectors: HashMap::new(),
             locale: SessionLocale::new(SupportedLocale::default()),
+            capture_viewports: false,
         }
     }
 }
 
 impl Transcripts {
+    /// Opt in to keeping lightweight capture provenance. Readers that do
+    /// not consume excerpts need not index or compare committed prose.
+    pub fn with_viewport_capture() -> Self {
+        Self {
+            capture_viewports: true,
+            ..Self::default()
+        }
+    }
+
     pub fn clear(&mut self) {
         self.projectors.clear();
     }
@@ -204,14 +224,24 @@ impl Transcripts {
                     _ => None,
                 })
                 .collect::<std::collections::HashSet<_>>();
+            let mut replaced = std::collections::HashSet::new();
             prefix.timeline.retain(|item| match item {
                 octarium_domain::TimelineItem::Message(message)
-                | octarium_domain::TimelineItem::HistoryMessage(message) => message
-                    .source_entry_id
-                    .as_deref()
-                    .is_none_or(|id| !recent_ids.contains(id)),
+                | octarium_domain::TimelineItem::HistoryMessage(message) => {
+                    message.source_entry_id.as_deref().is_none_or(|id| {
+                        if recent_ids.contains(id) {
+                            replaced.insert(id.to_owned());
+                            false
+                        } else {
+                            true
+                        }
+                    })
+                }
                 _ => true,
             });
+            prefix
+                .history_entries
+                .retain(|meta| meta.id.as_ref().is_none_or(|id| !replaced.contains(id)));
             joined = HistoryJoin::Retained;
             gap = true;
         }
@@ -295,6 +325,9 @@ impl Transcripts {
             projector.groups = ActivityGroups::default();
             projector.rows = Arc::default();
             projector.entry_ids.clear();
+            projector.prose = viewport::ProseIndex::default();
+            projector.committed_entries.clear();
+            projector.prose_revision = None;
             projector.dirty = true;
         }
     }
@@ -313,6 +346,55 @@ impl Transcripts {
             .filter(|id| seen.insert(id.as_str()))
             .cloned()
             .collect()
+    }
+
+    /// A fresh detail baseline can reuse counters from a former stream. Force
+    /// source reconciliation and a new publication without rekeying the display.
+    pub fn refresh_detail_source(&mut self, key: &SessionKey) {
+        if let Some(projector) = self.projectors.get_mut(key) {
+            projector.presentation.refresh_detail_source();
+            projector.prose = viewport::ProseIndex::default();
+            projector.committed_entries.clear();
+            projector.prose_revision = None;
+            projector.dirty = true;
+        }
+    }
+
+    /// Check the exact published projection and the sample's contiguous range.
+    pub fn accepts_viewport(
+        &self,
+        key: &SessionKey,
+        measured: &PublishedProjection,
+        sample: &ViewportSample,
+    ) -> bool {
+        self.projectors.get(key).is_some_and(|projector| {
+            measured.matches(&projector.rows)
+                && viewport::measured_range(&projector.rows, &projector.prose, sample).is_some()
+        })
+    }
+
+    pub fn resolve_viewport_anchor(
+        &self,
+        key: &SessionKey,
+        capture: &CapturedViewport,
+    ) -> Option<crate::navigation::ViewportAnchor> {
+        self.projectors.get(key)?.prose.resolve(capture)
+    }
+
+    /// Extract committed prose from the same projection the viewport sampled.
+    /// The caller still owns measurement, visibility, and navigation sequence
+    /// admission. Local correspondence grants no reading or command authority.
+    pub fn capture_viewport(
+        &self,
+        key: &SessionKey,
+        measured: &PublishedProjection,
+        sample: &ViewportSample,
+    ) -> Option<CapturedViewport> {
+        let projector = self.projectors.get(key)?;
+        if !measured.matches(&projector.rows) {
+            return None;
+        }
+        viewport::capture(&projector.rows, &projector.prose, sample)
     }
 
     fn projector(
@@ -340,9 +422,12 @@ impl Transcripts {
         read: TranscriptRead<'_>,
         identity: Option<u64>,
     ) -> Arc<Vec<TranscriptRow>> {
+        let capture_viewports = self.capture_viewports;
         let projector = self.projector(service, snapshot, identity);
         let observed = projector.presentation.update_read(read, |_, _| true);
-        if observed || projector.dirty {
+        let rebuild = observed || projector.dirty;
+        let old_rows = (capture_viewports && rebuild).then(|| projector.rows.clone());
+        if rebuild {
             // Use the original action-chain owner, not native-side adjacency
             // heuristics. The UI alone owns open state and measured geometry.
             projector.dirty = false;
@@ -394,6 +479,40 @@ impl Transcripts {
             }
             projector.entry_ids.clear();
             collect(&projector.rows, &by_source, &mut projector.entry_ids);
+        }
+        if capture_viewports {
+            let changed_source = !projector
+                .prose_revision
+                .as_ref()
+                .is_some_and(|revision| read.sources.matches(revision));
+            if changed_source {
+                projector.committed_entries = viewport::committed(
+                    read,
+                    snapshot
+                        .conversation
+                        .pending_appended_entries
+                        .iter()
+                        .chain(&snapshot.conversation.pending_history_updates),
+                );
+                projector.prose_revision = Some(read.sources.retain());
+                if !rebuild {
+                    // Even identical display records can have new provenance.
+                    projector.rows = Arc::new(projector.rows.as_ref().clone());
+                }
+            }
+            if changed_source || rebuild {
+                projector.prose.rebuild(
+                    &projector.groups,
+                    read,
+                    &projector.committed_entries,
+                    &projector.rows,
+                    if changed_source {
+                        None
+                    } else {
+                        old_rows.as_deref().map(Vec::as_slice)
+                    },
+                );
+            }
         }
         projector.rows.clone()
     }

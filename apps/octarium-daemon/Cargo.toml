@@ -34,6 +34,6 @@ serde_json.workspace               = true
 vte.workspace                      = true
 
 [dev-dependencies]
-alacritty_terminal.workspace = true
+alacritty_terminal.workspace    = true
 octarium-test-support.workspace = true
-tempfile.workspace           = true
+tempfile.workspace              = true

@@ -21,10 +21,7 @@ use octarium_ui_surface::dock::tiling::LeafId;
 use octarium_ui_text::markdown::FileTarget;
 use octarium_ui_theme::design::FeedbackLevel;
 
-use crate::nsh::window::{
-    ViewState,
-    pane::{item::PaneItem, projection::Pane},
-};
+use crate::nsh::window::{ViewState, pane::item::PaneItem};
 
 pub(super) struct Navigation {
     origin: LeafId,
@@ -143,8 +140,8 @@ impl ViewState {
         }
         // Pure custody admission occurs BEFORE even a prepare command. This
         // checks all same-workspace editor source owners, not its global RECT.
-        if Pane::new(self)
-            .plan_navigation(PaneItem::File(file.clone()))
+        if self
+            .plan_pane_navigation(PaneItem::File(file.clone()))
             .is_none()
         {
             return Err(UiText::message(MessageId::ShellFilesUnavailable));
@@ -172,8 +169,8 @@ impl ViewState {
         Ok(())
     }
     pub(crate) fn select_file(&self, file: WorkspaceFileId) {
-        if Pane::new(self)
-            .plan_navigation(PaneItem::File(file.clone()))
+        if self
+            .plan_pane_navigation(PaneItem::File(file.clone()))
             .is_none()
         {
             return;
@@ -245,8 +242,8 @@ impl ViewState {
             nav.origin
         };
         let owner = self.for_leaf(target.0);
-        if Pane::new(&owner)
-            .plan_navigation(PaneItem::File(opened.file.clone()))
+        if owner
+            .plan_pane_navigation(PaneItem::File(opened.file.clone()))
             .is_none()
         {
             return false;
@@ -331,8 +328,8 @@ impl ViewState {
                             })
                         {
                             let owner = self.for_leaf(target.0);
-                            if let Some(plan) = Pane::new(&owner)
-                                .plan_navigation(PaneItem::File(opened.file.clone()))
+                            if let Some(plan) =
+                                owner.plan_pane_navigation(PaneItem::File(opened.file.clone()))
                             {
                                 if nav.restoring {
                                     nsh_core::prelude::batch(|| {
@@ -341,7 +338,7 @@ impl ViewState {
                                     });
                                 } else {
                                     nsh_core::prelude::batch(|| {
-                                        Pane::new(&owner).publish_navigation(plan);
+                                        owner.publish_pane_navigation(plan);
                                         if let Some(line) = nav.line {
                                             self.file_line_jump.set(Some(DocumentLineJump {
                                                 key: DocumentKey {

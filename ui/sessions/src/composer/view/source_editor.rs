@@ -22,6 +22,7 @@ pub enum SourceEditorEvent {
     Measure(EditorMeasure),
     AttachmentPaste(Box<AttachmentPaste>),
     Completion(CompletionEvent),
+    Send(EditorEvent),
 }
 
 /// The source owner supplies immutable proposals and receives their exact native
@@ -46,6 +47,7 @@ pub fn source_editor(
         focus,
     } = options;
     let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
+    let shortcuts = use_context::<super::ComposerShortcuts>();
     let native_ref = element_ref();
     if let Some(focus) = &focus {
         (focus.register)(native_ref);
@@ -76,6 +78,17 @@ pub fn source_editor(
                         .and_then(|proposal| serde_json::to_value(proposal).ok())
                         .unwrap_or(serde_json::Value::Null)
                 })
+                .prop("sendShortcut", move || {
+                    serde_json::json!(shortcuts.and_then(|keys| {
+                        keys.0
+                            .get()
+                            .stroke(
+                                octarium_domain::settings::shortcuts::Shortcut::ComposerSend,
+                                octarium_domain::settings::shortcuts::Platform::current(),
+                            )
+                            .map(str::to_owned)
+                    }))
+                })
                 .prop("completion", move || {
                     completion()
                         .and_then(|policy| serde_json::to_value(policy).ok())
@@ -96,6 +109,10 @@ pub fn source_editor(
                         if let Some(focus) = &focus {
                             (focus.focused)();
                         }
+                    } else if native.name.as_ref() == "send"
+                        && occlusion.is_some_and(|o| o.blocked())
+                    {
+                        return;
                     } else if let Some(observation) =
                         decode_event(native.name.as_ref(), &native.data)
                     {
@@ -117,6 +134,9 @@ pub fn source_editor(
 
 fn decode_event(name: &str, data: &serde_json::Value) -> Option<SourceEditorEvent> {
     match name {
+        "send" => serde_json::from_value(data.clone())
+            .ok()
+            .map(SourceEditorEvent::Send),
         "editor" => serde_json::from_value(data.clone())
             .ok()
             .map(SourceEditorEvent::Editor),

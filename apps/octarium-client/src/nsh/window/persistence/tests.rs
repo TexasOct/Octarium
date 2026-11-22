@@ -331,6 +331,107 @@ fn defaults_are_logical_ordered_and_do_not_reopen_closed_tabs() {
 }
 
 #[test]
+fn repeated_dock_reconciliation_does_not_construct_pane_projections() {
+    run(|state, a, _| {
+        let capture = state
+            .capture_tab_drag(PaneItem::Session(a.clone()))
+            .unwrap();
+        let terminal_leaf = state.drop_tab_at(&capture, LeafId(0), Edge::Left).unwrap();
+        state.model.update(|m| m.status = Status::Observing);
+        state.topology.update(|tree| tree.focus(LeafId(0)));
+        state.for_leaf(terminal_leaf.0).session_surface.set(false);
+        let item = PaneItem::Terminal(7);
+        let workspace = a.workspace;
+        state.placements.update(|p| {
+            let destination = p
+                .destinations
+                .entry((workspace.clone(), terminal_leaf))
+                .or_default();
+            destination.items.push(item.clone());
+            destination.selected = Some(item.clone());
+        });
+        let resource = ResourcePlacementId {
+            workspace: workspace.clone(),
+            identity: ResourceIdentity::Terminal { binding_request: 7 },
+        };
+        assert!(
+            !state
+                .placements
+                .with_untracked(|p| p.resources.contains_key(&resource))
+        );
+
+        let (owner, ()) = create_root(|| ());
+        let before = Pane::constructions();
+        owner.run(|| {
+            for _ in 0..1_000 {
+                state.reconcile_dock_tabs();
+            }
+        });
+        owner.dispose();
+
+        state.placements.with_untracked(|p| {
+            assert_eq!(p.resources.get(&resource), Some(&terminal_leaf));
+            let destination = &p.destinations[&(workspace, terminal_leaf)];
+            assert_eq!(destination.selected.as_ref(), Some(&item));
+            assert_eq!(
+                destination.items.iter().filter(|tab| *tab == &item).count(),
+                1
+            );
+        });
+        assert_eq!(
+            state.topology.with_untracked(|tree| tree.active()),
+            LeafId(0)
+        );
+        assert_eq!(Pane::constructions() - before, 0);
+    });
+}
+
+#[test]
+fn stable_dock_reconciliation_preserves_placements_until_a_receipt_changes() {
+    run(|state, a, _| {
+        state.model.update(|m| m.status = Status::Observing);
+        state.reconcile_dock_tabs();
+        let selected = Pane::snapshot_selection(&state);
+        state.placements.with_untracked(|before| {
+            for _ in 0..1_000 {
+                state.reconcile_dock_tabs();
+            }
+            assert!(
+                state
+                    .placements
+                    .with_untracked(|after| std::ptr::eq(before, after))
+            );
+        });
+
+        let request = state.model.with_untracked(|m| m.request);
+        state.model.update(|m| {
+            m.sessions
+                .iter_mut()
+                .find(|row| row.key == a)
+                .unwrap()
+                .revision = 2;
+        });
+        state.reconcile_dock_tabs();
+        state.placements.with_untracked(|p| {
+            let receipt = |revision| ResourcePlacementId {
+                workspace: a.workspace.clone(),
+                identity: ResourceIdentity::Session {
+                    authority_request: request,
+                    key: a.clone(),
+                    service: None,
+                    incarnation: Some(1),
+                    generation: Some(1),
+                    revision,
+                },
+            };
+            assert!(!p.resources.contains_key(&receipt(1)));
+            assert_eq!(p.resources.get(&receipt(2)), Some(&LeafId(0)));
+        });
+        assert_eq!(Pane::snapshot_selection(&state), selected);
+    });
+}
+
+#[test]
 fn unsupported_saved_payload_does_not_mutate_live_dock() {
     run(|state, a, _| {
         let before = state.dock_snapshot(&a.workspace);

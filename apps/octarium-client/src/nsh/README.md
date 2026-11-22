@@ -11,10 +11,8 @@ feature parity or native acceptance.
 
 ## Inactive Sessions-list surface (2026-11-17)
 
-The additional `ui/conversations.rs` Sessions navigator is intentionally not
-compiled or mounted: its module declaration is commented out in `ui.rs`. Its
-column, sidebar entry, list projection and message-preview extraction are
-disconnected. Compact navigation goes directly between the workspace drawer
+There is no separate Sessions navigator or message-preview projection.
+Compact navigation goes directly between the workspace drawer
 and the existing Dock/session surface, preserving retained bodies and IME pins.
 This does not disable message reading, tab activity, drafts or host management.
 List summaries, Index/Focus subscriptions and automatic read-cursor UI wiring
@@ -44,7 +42,7 @@ composition is distinct from native input, accessibility and visual acceptance.
 
 ## Run
 
-macOS is the first compiled target. NSH uses crates.io `0.5.1` through the root
+macOS is the first compiled target. NSH uses crates.io `0.6.1` through the root
 `[workspace.dependencies]`; client and `ui-text` inherit the same dependency
 source and versions. The normal workspace lockfile records exact resolutions.
 The earlier git revision is historical validation evidence, not the current source. The default `nsh` feature does not enable GPUI;
@@ -76,8 +74,8 @@ of commands.
 ## Opt-in GPUI Fast validation host
 
 The macOS-only `nsh-gpui` feature adds `octarium-ui-gpui`, using this same App,
-NSH layout, theme and behavior owners through `nsh-platform-gpui` 0.5.1 (locked
-GPUI Fast 0.1.15). Default `octarium-ui` remains AppKit. This is not the retired
+NSH layout, theme and behavior owners through `nsh-platform-gpui` 0.6.1 (locked
+`gpui-fast` 0.1.17 and `gpui-fast-platform` 0.1.16). Default `octarium-ui` remains AppKit. This is not the retired
 GPUI rollback application. See the [build/run and validation limits](../../README.md#experimental-gpui-fast-host-macos).
 
 [`gpui.rs`](gpui.rs) owns launch/profile and custom-component registration;

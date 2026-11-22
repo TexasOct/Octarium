@@ -291,6 +291,42 @@ fn assert_replace(before: &ConversationSnapshot, after: &ConversationSnapshot) {
 }
 
 #[test]
+fn work_completion_survives_a_bodyless_window_and_can_be_cleared_by_patch() {
+    use octarium_domain::{RuntimeState, session::projection::WorkCompletion};
+    let duration = Duration::new(2, 123_456);
+    let mut state = ConversationState::default();
+    state.timeline = vec![
+        timeline_item("answer", "body sentinel", 1),
+        TimelineItem::WorkDuration(duration),
+    ];
+    state.phase = ConversationPhase::Settled;
+    let evidence = WorkCompletion::observe(&state, &RuntimeState::Idle).unwrap();
+    assert_eq!(evidence.duration, duration);
+    assert!(!evidence.failed);
+    let TimelineItem::Message(message) = &mut state.timeline[0] else {
+        panic!("answer")
+    };
+    message.stop_reason = Some("aborted".into());
+    assert_eq!(WorkCompletion::observe(&state, &RuntimeState::Idle), None);
+
+    let mut observed = ConversationSnapshot::from(&state);
+    observed.work_completion = Some(evidence);
+    let window = session_snapshot(observed).windowed(0);
+    let wire =
+        crate::conversation::WireConversationSnapshot::try_from(&window.conversation).unwrap();
+    let payload = serde_json::to_string(&wire).unwrap();
+    assert!(!payload.contains("body sentinel"));
+    let decoded = ConversationSnapshot::try_from(
+        serde_json::from_str::<crate::conversation::WireConversationSnapshot>(&payload).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(decoded.work_completion, Some(evidence));
+    let mut after = decoded.clone();
+    after.work_completion = None;
+    encoded_roundtrip(&decoded, &after);
+}
+
+#[test]
 fn timeline_appends_only_the_exact_delivered_tail() {
     let before = timeline_snapshot();
     let mut after = before.clone();

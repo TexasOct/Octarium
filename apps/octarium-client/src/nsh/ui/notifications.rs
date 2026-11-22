@@ -47,13 +47,7 @@ impl Notifications {
             }
         });
     }
-    /// At most three transient messages mount at once; bursts wait FIFO instead
-    /// of losing their only visible diagnostic. Custody remains with the owner.
-    /// Messages stay authored text so the host renders them in the current locale.
-    #[cfg(test)]
-    pub(crate) fn publish(self, message: UiText) {
-        self.publish_at(message, FeedbackLevel::Info);
-    }
+
     pub(crate) fn publish_at(self, message: UiText, level: FeedbackLevel) {
         if message.is_empty() {
             return;
@@ -71,6 +65,15 @@ impl Notifications {
             .with(|pending| pending.borrow_mut().push_back((message, level)));
         self.flush_pending();
     }
+
+    /// At most three transient messages mount at once; bursts wait FIFO instead
+    /// of losing their only visible diagnostic. Custody remains with the owner.
+    /// Messages stay authored text so the host renders them in the current locale.
+    #[cfg(test)]
+    pub(crate) fn publish(self, message: UiText) {
+        self.publish_at(message, FeedbackLevel::Info);
+    }
+
     fn flush_pending(self) -> bool {
         let mut changed = false;
         let mut revision = self.revision.get_untracked();
@@ -109,6 +112,7 @@ impl Notifications {
         }
         changed
     }
+
     /// Deduplicate by binding + exact failure, never by its human-readable text.
     /// Recovery is not timed out, swipe-dismissed or refused by the transient cap.
     pub(crate) fn terminal_input(self, binding: u64, recovery: TerminalInputRecovery) {
@@ -180,6 +184,7 @@ impl Notifications {
             }
         });
     }
+
     fn dismiss(self, id: ToastId) {
         if self
             .manager
@@ -188,6 +193,7 @@ impl Notifications {
             self.revision.update(|r| *r = r.wrapping_add(1));
         }
     }
+
     pub(crate) fn host(self, copy: ReadSignal<Rc<RefCell<I18n>>>) -> impl IntoElement {
         let manager = self.manager;
         notifications::host(

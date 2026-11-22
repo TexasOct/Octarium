@@ -24,6 +24,7 @@ impl ViewState {
     ) {
         self.copy.set(Some(copy));
     }
+
     /// Renders authored composer text for a native editor request.
     pub(crate) fn render_reading_text(&self) -> Option<ReadingRenderer> {
         self.copy.get().map(|copy| {
@@ -32,6 +33,7 @@ impl ViewState {
             }) as Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>
         })
     }
+
     pub(crate) fn navigation_blocked(&self) -> bool {
         self.file_composing.get()
             || self.file_activating.get()
@@ -41,16 +43,19 @@ impl ViewState {
                 .hosts
                 .with(|hosts| hosts.iter().any(|host| host.composer.composing().get()))
     }
+
     pub(crate) fn composition_blocked(&self) -> Memo<bool> {
         let state = self.clone();
         computed(move || state.navigation_blocked())
     }
+
     pub(crate) fn new(local_ready: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         let state =
             Self::with_connection(|| Connection::start(crate::nsh::ui::profile(), local_ready));
         state.observe_tab_foreground();
         state
     }
+
     fn with_connection(start: impl FnOnce() -> std::io::Result<Connection>) -> Self {
         let model = signal(Model::connecting(1));
         let selected_workspace = computed(move || model.with(|model| model.selected.clone()));
@@ -133,6 +138,7 @@ impl ViewState {
             focused_content: signal(None),
             presentation: Default::default(),
             layout_checkpoint: Default::default(),
+            restore_observed_layout: Default::default(),
             layout_preferences_error: signal(None),
             workspace_creation: signal_with(None, SignalEquals::Never),
             project_registration: Rc::default(),
@@ -180,14 +186,7 @@ impl ViewState {
         cleanup(move || releasing.cleanup_session_hosts());
         state
     }
-    #[cfg(test)]
-    pub(in crate::nsh) fn fixture_unavailable() -> Self {
-        Self::with_connection(|| Err(std::io::Error::other("test: no connection")))
-    }
-    #[cfg(test)]
-    pub(in crate::nsh) fn fixture(connection: Connection) -> Self {
-        Self::with_connection(|| Ok(connection))
-    }
+
     /// One frame: composer submissions, then the published model, then
     /// created-session navigation, then EditAck retirement. The order is the
     /// composer's FIFO contract; see `Composer::{submit_pending, retire_applied}`.
@@ -247,12 +246,16 @@ impl ViewState {
         // this frame carries no new worker publication.
         self.reconcile_session_hosts();
     }
+
     /// Accepted worker publication, shared with in-memory lifecycle regressions.
     /// The poller performs the workspace/request acceptance check before entry.
     pub(super) fn publish_accepted_model(&self, mut next: Model) {
         // Only the file editor can change Files Tree’s composition state.
         next.files_composing = self.file_composing.get_untracked();
         self.model.set(next);
+        if let Some(restore) = self.restore_observed_layout.borrow().as_ref() {
+            restore(self);
+        }
         // Borrow the accepted publication for follow-up instead of cloning the
         // whole model. Signal reads retain this snapshot across nested writes.
         self.model.with_untracked(|next| {
@@ -275,5 +278,15 @@ impl ViewState {
                 }
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(in crate::nsh) fn fixture_unavailable() -> Self {
+        Self::with_connection(|| Err(std::io::Error::other("test: no connection")))
+    }
+
+    #[cfg(test)]
+    pub(in crate::nsh) fn fixture(connection: Connection) -> Self {
+        Self::with_connection(|| Ok(connection))
     }
 }

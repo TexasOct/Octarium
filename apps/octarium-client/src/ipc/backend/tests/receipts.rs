@@ -29,7 +29,7 @@ fn held_original_receipt_allows_another_command_to_complete_on_the_same_socket()
     assert!(matches!(b, WireCommandResult::Applied { revision: 2 }));
     release.send(()).unwrap();
     assert!(matches!(
-        a.wait().unwrap(),
+        a.wait(&client).unwrap(),
         WireCommandResult::Applied { revision: 1 }
     ));
     peer.join().unwrap();

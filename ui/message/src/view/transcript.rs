@@ -1,5 +1,7 @@
 //! Retained transcript rendering, scroll position and saved-history demand.
 mod paging;
+mod preview;
+pub use preview::captured_reading;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -14,7 +16,10 @@ use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
 pub use self::state::admitted_source;
 use self::state::{retire_disclosures, set_follow};
 use crate::{
-    navigation::{Navigation, NavigationView, ViewportAnchor},
+    navigation::{
+        MAX_VIEWPORT_ROWS, Navigation, NavigationView, PublishedProjection, ViewportAnchor,
+        ViewportSample,
+    },
     rows::TranscriptRow,
     view::{Disclosures, Reading, RowStyle, ViewCopy},
 };
@@ -66,6 +71,7 @@ pub struct PagingFeedback {
 #[derive(Clone)]
 pub struct MessageNavigation {
     state: Memo<Option<NavigationView>>,
+    projection: Memo<Option<PublishedProjection>>,
     generation: Signal<u64>,
     // JumpLatest advances this before issuing its command and scroll.
     local_jump: Signal<u64>,
@@ -73,9 +79,14 @@ pub struct MessageNavigation {
 }
 
 impl MessageNavigation {
-    pub fn new(state: Memo<Option<NavigationView>>, send: impl Fn(Navigation) + 'static) -> Self {
+    pub fn new(
+        state: Memo<Option<NavigationView>>,
+        projection: Memo<Option<PublishedProjection>>,
+        send: impl Fn(Navigation) + 'static,
+    ) -> Self {
         Self {
             state,
+            projection,
             generation: signal(0),
             local_jump: signal(0),
             send: Rc::new(send),
@@ -149,6 +160,8 @@ pub struct TranscriptContext {
     pub source: Memo<Option<ReadingSource>>,
     pub rows: Memo<Vec<TranscriptRow>>,
     pub reading: ReadingState,
+    /// Pause automatic scroll and paging while a mounted reading is parked.
+    pub active: Option<Memo<bool>>,
     pub paging: Option<HistoryPaging>,
     pub message_navigation: Option<MessageNavigation>,
     pub inset: Memo<f32>,
@@ -163,16 +176,28 @@ pub fn transcript<Feedback: IntoElement>(
     context: TranscriptContext,
     feedback: impl FnOnce(PagingFeedback) -> Feedback,
 ) -> impl IntoElement {
+    transcript_with_handoff(captured, context, None, feedback)
+}
+
+/// Restore a verified preview anchor once, only in the newly admitted reading.
+pub fn transcript_with_handoff<Feedback: IntoElement>(
+    captured: ReadingSource,
+    context: TranscriptContext,
+    handoff: Option<ViewportAnchor>,
+    feedback: impl FnOnce(PagingFeedback) -> Feedback,
+) -> impl IntoElement {
     let TranscriptContext {
         source,
         rows,
         reading,
+        active,
         paging,
         message_navigation,
         inset,
         copy,
         probe,
     } = context;
+    let active = active.unwrap_or_else(|| computed(|| true));
     let ReadingState {
         disclosures,
         intents,
@@ -202,7 +227,11 @@ pub fn transcript<Feedback: IntoElement>(
         .as_ref()
         .and_then(|navigation| navigation.state.get_untracked())
     {
-        set_follow(intents, captured.clone(), saved.following);
+        set_follow(
+            intents,
+            captured.clone(),
+            saved.following && handoff.is_none(),
+        );
     }
     // New sources follow initially; returning to a paused source never silently
     // resumes. These are intents only, not a claim of restored reading geometry.
@@ -235,7 +264,8 @@ pub fn transcript<Feedback: IntoElement>(
             return;
         };
         let status = paging.status.get();
-        if source.get().as_ref() != Some(&restore_source)
+        if !active.get()
+            || source.get().as_ref() != Some(&restore_source)
             || paging.request_generation.get() != page.fence.request
             || restore_navigation
                 .as_ref()
@@ -313,6 +343,9 @@ pub fn transcript<Feedback: IntoElement>(
     let restore_attempt = signal(0_u64);
     let restore_user_generation = navigation.get_untracked();
     effect(move || {
+        if !active.get() {
+            return;
+        }
         let _ = restore_attempt.get();
         let Some(saved) = saved_navigation
             .as_ref()
@@ -342,7 +375,7 @@ pub fn transcript<Feedback: IntoElement>(
             spawn(async move {
                 let _ = list_ref.measure_scroll_position().await;
                 restoring.set(false);
-                if source.get_untracked().as_ref() != Some(&source_id) {
+                if !active.get_untracked() || source.get_untracked().as_ref() != Some(&source_id) {
                     return;
                 }
                 if navigation.get_untracked() != generation {
@@ -378,7 +411,32 @@ pub fn transcript<Feedback: IntoElement>(
                 if prepend.get_untracked().is_some() {
                     // The cache-revision effect owns this splice; its measured
                     // edge anchor is newer than the debounced navigation report.
+                } else if !jump
+                    && let Some(anchor) = handoff
+                    && let Some(index) =
+                        rows.with_untracked(|rows| rows.iter().position(|row| row.id == anchor.row))
+                {
+                    set_follow(intents, source_id, false);
+                    restoring.set(true);
+                    list_ref.scroll_to_index(
+                        index as u32,
+                        percentage(0.0),
+                        px(-anchor.intra),
+                        false,
+                    );
+                    latest_revision.set(saved.latest_revision);
+                    restored.set(true);
+                    // Programmatic relocation is not input to the pager.
+                    let _ = list_ref.measure_scroll_position().await;
+                    restoring.set(false);
+                    if navigation.get_untracked() == generation
+                        && active.get_untracked()
+                        && let Some(navigation) = &saved_navigation
+                    {
+                        (navigation.send)(Navigation::Follow(false));
+                    }
                 } else if jump || saved.following {
+                    set_follow(intents, source_id, true);
                     list_ref.scroll_to_end(false);
                     latest_revision.set(saved.latest_revision);
                     restored.set(true);
@@ -405,65 +463,104 @@ pub fn transcript<Feedback: IntoElement>(
     let reporting = std::rc::Rc::new(std::cell::Cell::new(false));
     let report_navigation = message_navigation.clone();
     let report_source = captured.clone();
-    let report_viewport: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
-        if protocol_controls_scroll || follow.get_untracked() || reporting.replace(true) {
+    let report_viewport = Rc::new(move || {
+        if !active.get_untracked()
+            || protocol_controls_scroll
+            || report_navigation.is_none()
+            || reporting.replace(true)
+        {
             return;
         }
         let reporting = reporting.clone();
         let report_navigation = report_navigation.clone();
         let report_source = report_source.clone();
-        let generation = navigation.get_untracked();
-        let current_keys =
-            rows.with_untracked(|rows| rows.iter().map(|row| row.id).collect::<Vec<_>>());
         reading_owner.run(|| {
             spawn(async move {
-                nsh_core::element::timer(std::time::Duration::from_millis(100)).await;
-                if navigation.get_untracked() != generation
-                    || source.get_untracked().as_ref() != Some(&report_source)
-                {
-                    reporting.set(false);
-                    return;
-                }
-                let before = last_offset.get_untracked();
-                let position = list_ref.measure_scroll_position().await;
-                reporting.set(false);
-                if follow.get_untracked()
-                    || source.get_untracked().as_ref() != Some(&report_source)
-                    || navigation.get_untracked() != generation
-                    || last_offset.get_untracked() != before
-                    || !rows.with_untracked(|rows| rows.iter().map(|row| row.id).eq(current_keys))
-                {
-                    return;
-                }
-                let Some(position) = position else { return };
-                let Some((row, visible)) = rows.with_untracked(|rows| {
-                    let row = rows.get(position.index as usize)?.id;
-                    let visible = viewable
-                        .get_untracked()
-                        .map(|(start, end)| {
+                loop {
+                    nsh_core::element::timer(std::time::Duration::from_millis(100)).await;
+                    let Some((start, end)) = viewable.get_untracked().filter(|_| {
+                        active.get_untracked()
+                            && source.get_untracked().as_ref() == Some(&report_source)
+                    }) else {
+                        reporting.set(false);
+                        return;
+                    };
+                    let Some(report_navigation) = report_navigation.as_ref() else {
+                        reporting.set(false);
+                        return;
+                    };
+                    let Some(projection) = report_navigation.projection.get_untracked() else {
+                        reporting.set(false);
+                        return;
+                    };
+                    let generation = navigation.get_untracked();
+                    let jump = report_navigation.local_jump.get_untracked();
+                    let following = follow.get_untracked();
+                    let before = last_offset.get_untracked();
+                    let shape = last_shape.get_untracked();
+                    let current_keys = rows
+                        .with_untracked(|rows| rows.iter().map(|row| row.id).collect::<Vec<_>>());
+                    let measured_at = std::time::Instant::now();
+                    let position = list_ref.measure_scroll_position().await;
+                    if !active.get_untracked()
+                        || source.get_untracked().as_ref() != Some(&report_source)
+                    {
+                        reporting.set(false);
+                        return;
+                    }
+                    if report_navigation.projection.get_untracked().as_ref() != Some(&projection)
+                        || report_navigation.local_jump.get_untracked() != jump
+                        || follow.get_untracked() != following
+                        || navigation.get_untracked() != generation
+                        || last_offset.get_untracked() != before
+                        || last_shape.get_untracked() != shape
+                        || viewable.get_untracked() != Some((start, end))
+                        || !rows.with_untracked(|rows| {
                             rows.iter()
-                                .skip(start)
-                                .take(end.saturating_sub(start).saturating_add(1))
                                 .map(|row| row.id)
-                                .collect::<Vec<_>>()
+                                .eq(current_keys.iter().copied())
                         })
-                        .unwrap_or_else(|| vec![row]);
-                    Some((row, visible))
-                }) else {
+                    {
+                        // The in-flight measurement coalesced the newer scroll
+                        // or projection notification. Measure that state instead.
+                        continue;
+                    }
+                    reporting.set(false);
+                    let Some(position) = position else { return };
+                    let Some(&row) = current_keys.get(position.index as usize) else {
+                        return;
+                    };
+                    let Some(visible) = current_keys.get(start..=end) else {
+                        return;
+                    };
+                    if visible.len() <= MAX_VIEWPORT_ROWS {
+                        (report_navigation.send)(Navigation::Viewport {
+                            sample: ViewportSample {
+                                anchor: ViewportAnchor {
+                                    row,
+                                    intra: position.offset.0,
+                                },
+                                visible: visible.to_vec(),
+                                following,
+                            },
+                            projection,
+                            measured_at,
+                        });
+                    }
                     return;
-                };
-                if let Some(navigation) = report_navigation {
-                    (navigation.send)(Navigation::Viewport {
-                        anchor: ViewportAnchor {
-                            row,
-                            intra: position.offset.0,
-                        },
-                        visible,
-                    });
                 }
             })
         });
     });
+    if let Some(navigation) = &message_navigation {
+        let projection = navigation.projection;
+        let report = report_viewport.clone();
+        effect(move || {
+            if active.get() && projection.get().is_some() && viewable.get().is_some() {
+                report();
+            }
+        });
+    }
     let demand_source = captured.clone();
     let demand_paging = scroll_paging.clone();
     let demand_navigation = message_navigation.clone();
@@ -498,7 +595,7 @@ pub fn transcript<Feedback: IntoElement>(
             }
     });
     let request: std::rc::Rc<dyn Fn(bool)> = std::rc::Rc::new(move |explicit_retry| {
-        if prepend.get_untracked().is_some() {
+        if !active.get_untracked() || prepend.get_untracked().is_some() {
             return;
         }
         // One measurement per source: overlapping wheel and offset callbacks,
@@ -579,6 +676,9 @@ pub fn transcript<Feedback: IntoElement>(
                 // boundary. The current optional status is read once per check
                 // so its fences and eligibility come from one observation.
                 let still_wanted = || {
+                    if !active.get_untracked() {
+                        return false;
+                    }
                     let status = paging.status.get_untracked();
                     paging::demand_accepted(
                         admission,
@@ -694,7 +794,10 @@ pub fn transcript<Feedback: IntoElement>(
         .focusable(true)
         .element_ref(&transcript_ref)
         .on_wheel(move |event: &WheelEvent| {
-            if protocol_controls_scroll || source.get_untracked().as_ref() != Some(&wheel_source) {
+            if protocol_controls_scroll
+                || !active.get_untracked()
+                || source.get_untracked().as_ref() != Some(&wheel_source)
+            {
                 return;
             }
             let delta = event.delta.xy().1;
@@ -703,6 +806,9 @@ pub fn transcript<Feedback: IntoElement>(
                 wheel_direction.set(wheel_direction.get().wrapping_add(1));
                 wheel_burst.borrow_mut().reverse();
             } else if delta < 0.0 {
+                if handoff.is_some() {
+                    navigation.update(|generation| *generation = generation.wrapping_add(1));
+                }
                 // Wheel intent is available even when the first movement also
                 // changes the list's measured extent. Do not pause an underflow
                 // reader that can't actually move unless a page is admitted.
@@ -735,6 +841,10 @@ pub fn transcript<Feedback: IntoElement>(
                 let stable_geometry = last_shape.get_untracked() == Some(shape);
                 last_shape.set(Some(shape));
                 let old_offset = last_offset.get_untracked();
+                if !active.get_untracked() {
+                    last_offset.set(event.offset);
+                    return;
+                }
                 let user_moved = stable_geometry
                     && old_offset != event.offset
                     && !scroll_restoring.get()
@@ -816,7 +926,8 @@ pub fn transcript<Feedback: IntoElement>(
                 .min_w(px(0.0))
                 .on_layout(move |bounds: &Bounds<Points>| {
                     dispatch_scroll(layout_probe.as_deref(), bounds, || {
-                        if source.get_untracked().as_ref() == Some(&layout_source)
+                        if active.get_untracked()
+                            && source.get_untracked().as_ref() == Some(&layout_source)
                             && follow.get_untracked()
                             && prepend.get_untracked().is_none()
                         {

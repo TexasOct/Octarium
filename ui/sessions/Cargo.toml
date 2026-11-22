@@ -5,13 +5,13 @@ name              = "octarium-ui-sessions"
 version.workspace = true
 
 [[test]]
-name = "composer_metrics"
-path = "tests/composer_metrics.rs"
 harness = false
+name    = "composer_metrics"
+path    = "tests/composer_metrics.rs"
 
 [dependencies]
 base64.workspace                = true
-image = { version = "=0.25.10", default-features = false, features = ["png"] }
+image                           = { version = "=0.25.10", default-features = false, features = ["png"] }
 nsh-core.workspace              = true
 octarium-api.workspace          = true
 octarium-domain.workspace       = true

@@ -21,7 +21,7 @@ fn InspectorFixture() -> impl IntoElement {
 
 #[test]
 fn inspector_git_uses_the_shared_custom_menu_and_shows_the_active_page() {
-    let mut app = MenuHarness::new(&Root::new::<InspectorFixture>(|| ()), 1440.0, 600.0);
+    let mut app = MenuHarness::without_motion(&Root::new::<InspectorFixture>(|| ()), 1440.0, 600.0);
     app.press("Panel options");
     assert!(app.has_menu());
     let items = app.menu_items();

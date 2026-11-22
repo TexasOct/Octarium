@@ -88,7 +88,7 @@ fn exercise_failure(close_link: bool, oversized: bool) {
         let refresh = request(&mut lane, &session);
         assert_eq!(refresh.name.as_str(), OPERATION_SUBSCRIBE);
         assert_eq!(
-            refresh.arguments["mode"], "windowed",
+            refresh.arguments["mode"], "workspace_control",
             "resync must not request full history"
         );
         let replacement = refresh.arguments["subscription"].as_u64().unwrap();

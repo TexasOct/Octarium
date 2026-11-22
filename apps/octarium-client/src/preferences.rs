@@ -27,6 +27,7 @@ pub(crate) fn load_local_preferences(
             theme_preset: document.theme_preset,
             locale_override: document.locale_override,
             fonts: document.fonts,
+            shortcuts: document.shortcuts,
             materials: document.materials,
             syntax: document.syntax_themes,
         }

@@ -6,6 +6,7 @@ mod file_operations;
 pub mod instrumentation;
 mod metadata;
 mod preferences;
+mod private_blob;
 mod private_directory;
 mod split_store;
 mod state;
@@ -24,6 +25,7 @@ pub use preferences::{
     CapturedClientWorkspaceRemoval, ClientNavigation, ClientPreferenceError, ClientPreferenceStore,
     ClientPreferences, ClientRemovalFailure, ClientWorkspaceRemoval, FileLanguagePatch,
 };
+pub use private_blob::PrivateBlobStore;
 pub use split_store::{
     activation::{
         ACTIVATION_FILE_NAME, ACTIVATION_VERSION, ActivationError, ActivationV1,

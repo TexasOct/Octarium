@@ -84,6 +84,21 @@ pub struct ComposerFocus {
     pub focused: Rc<dyn Fn()>,
 }
 
+/// Live client keymap shared by the two retained composer surfaces.
+#[derive(Clone, Copy)]
+pub struct ComposerShortcuts(
+    pub nsh_core::prelude::Memo<octarium_domain::settings::shortcuts::ShortcutPreferences>,
+);
+
+impl ComposerShortcuts {
+    pub fn hint(self) -> Option<String> {
+        use octarium_domain::settings::shortcuts::{Platform, Shortcut};
+        self.0
+            .get()
+            .hint(Shortcut::ComposerSend, Platform::current())
+    }
+}
+
 /// App-owned presentation handles for the retained editor. Grouping them does
 /// not create a new focus owner or change the native editor's lifetime.
 #[derive(Clone)]

@@ -90,6 +90,116 @@ fn missing_boundary_duplicates_and_cycles_never_infer_another_branch() {
 }
 
 #[test]
+fn excerpt_resolves_page_rows_and_the_recent_suffix_against_the_joined_timeline() {
+    use octarium_domain::session::history::CanonicalEntryKind;
+
+    use crate::navigation::{ViewportAnchor, ViewportSample};
+
+    let (service, mut snapshot) = window();
+    snapshot.conversation.history_entries[0].canonical_kind = CanonicalEntryKind::Message;
+    let entries = vec![
+        entry("older-1", None, "one"),
+        entry("older-2", Some("older-1"), "two"),
+    ];
+    let mut owner = Transcripts::with_viewport_capture();
+    let (rows, join) = owner.project_paged(&service, &snapshot, &entries, 1);
+    assert_eq!(join, HistoryJoin::Joined { missing: false });
+    let viewport = ViewportSample {
+        anchor: ViewportAnchor {
+            row: rows[1].id,
+            intra: 4.0,
+        },
+        visible: vec![rows[1].id, rows[2].id],
+        following: false,
+    };
+    let capture = owner
+        .capture_viewport(
+            &snapshot.key,
+            &crate::navigation::PublishedProjection::new(&rows),
+            &viewport,
+        )
+        .unwrap();
+    assert_eq!(capture.anchor.entry_id.as_ref(), "older-2");
+    let prose = capture
+        .rows
+        .iter()
+        .map(|row| row.blocks[0].text.as_ref())
+        .collect::<Vec<_>>();
+    assert_eq!(prose, ["one", "two", "unchanged message 0"]);
+}
+
+#[test]
+fn a_retained_prefix_drops_only_the_metadata_for_rows_replaced_by_the_suffix() {
+    use octarium_domain::session::history::CanonicalEntryKind;
+
+    use crate::navigation::{ViewportAnchor, ViewportSample};
+
+    let (service, mut snapshot) = window();
+    let entries = vec![
+        entry("older-1", None, "verified older text"),
+        entry("older-2", Some("older-1"), "previous text"),
+    ];
+    let mut owner = Transcripts::with_viewport_capture();
+    owner.project_paged_window(&service, &snapshot, &entries, 1, 7);
+
+    // The new suffix overlaps the retained prefix, but there is no metadata
+    // for its first row, so the paging reader cannot prove a new ancestry join.
+    snapshot.transcript.sources += 1;
+    snapshot.conversation.history_entries.clear();
+    let TimelineItem::HistoryMessage(first) = &mut snapshot.conversation.timeline[0] else {
+        unreachable!()
+    };
+    first.source_entry_id = Some("unproven-boundary".into());
+    let replacement = entry("older-2", Some("older-1"), "current text");
+    let SessionEntryKind::Message(message) = replacement.kind else {
+        unreachable!()
+    };
+    snapshot.conversation.timeline[1] = TimelineItem::HistoryMessage(message);
+    let mut meta = replacement.meta;
+    meta.canonical_kind = CanonicalEntryKind::Message;
+    snapshot.conversation.history_entries.push(meta.clone());
+    let (rows, join) = owner.project_paged_window(&service, &snapshot, &entries, 1, 7);
+    assert_eq!(join, HistoryJoin::Retained);
+    let last = rows.last().unwrap().id;
+    let sample = ViewportSample {
+        anchor: ViewportAnchor {
+            row: last,
+            intra: 5.0,
+        },
+        visible: vec![last],
+        following: true,
+    };
+    let captured = owner
+        .capture_viewport(
+            &snapshot.key,
+            &crate::navigation::PublishedProjection::new(&rows),
+            &sample,
+        )
+        .unwrap();
+    assert_eq!(captured.anchor.entry_id.as_ref(), "older-2");
+    assert_eq!(
+        captured.rows[0].blocks[0].text.as_ref(),
+        "verified older text"
+    );
+    assert_eq!(captured.rows[1].blocks[0].text.as_ref(), "current text");
+
+    // Actual duplicates in the live suffix remain ambiguous after the splice.
+    snapshot.transcript.sources += 1;
+    snapshot.conversation.history_entries.push(meta);
+    let (rows, _) = owner.project_paged_window(&service, &snapshot, &entries, 1, 7);
+    assert_eq!(rows.last().unwrap().id, last);
+    assert!(
+        owner
+            .capture_viewport(
+                &snapshot.key,
+                &crate::navigation::PublishedProjection::new(&rows),
+                &sample
+            )
+            .is_none()
+    );
+}
+
+#[test]
 fn prepending_pages_keeps_canonical_ids_and_unchanged_projection_is_shared() {
     let (service, snapshot) = window();
     let mut owner = Transcripts::default();

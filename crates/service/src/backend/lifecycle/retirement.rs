@@ -188,6 +188,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state.history.pages = Default::default();
         admission.retired = true;
         drop(admission);
+        self.inner.summaries.close()?;
         self.inner.hub.close()?;
         Ok(true)
     }

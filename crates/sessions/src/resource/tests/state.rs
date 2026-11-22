@@ -359,6 +359,31 @@ fn session_file_changes_rotate_history_source_but_not_retained_owner() {
 }
 
 #[test]
+fn viewport_custody_is_revoked_before_file_or_native_aba_can_republish() {
+    for native in [false, true] {
+        let mut resource = resource("session-1");
+        let update = |value: &str, resource: &mut SessionResource| {
+            if native {
+                resource.adopt_native_session_id(SessionId::new(value));
+            } else {
+                resource.set_session_file(Some(PathBuf::from(value)));
+            }
+        };
+        let initial = resource.viewport_custody().unwrap();
+        update("a", &mut resource);
+        assert!(!initial.with_current(&mut || panic!("old locator still verifies")));
+        resource.attach_runtime(1).unwrap();
+        let first = resource.viewport_custody().unwrap();
+        update("a", &mut resource);
+        assert!(first.with_current(&mut || {}));
+        update("b", &mut resource);
+        update("a", &mut resource);
+        assert!(!first.with_current(&mut || panic!("old publication still verifies")));
+        assert!(resource.viewport_custody().is_none());
+    }
+}
+
+#[test]
 fn title_activity_and_runtime_changes_keep_history_source() {
     let mut resource = resource("session-1");
     let source = resource.history_source();
@@ -380,8 +405,11 @@ fn observation_rotates_history_source_only_for_a_changed_file() {
     let mut resource = resource("session-1");
     let source = resource.history_source();
 
+    let custody = resource.viewport_custody().unwrap();
     resource.adopt_observation(observation(None)).unwrap();
     assert!(resource.history_source().same_source(&source));
+    assert!(!custody.with_current(&mut || panic!("adopted observation reused old custody")));
+    assert!(resource.viewport_custody().is_none());
 
     resource
         .adopt_observation(observation(Some("/sessions/a.jsonl")))

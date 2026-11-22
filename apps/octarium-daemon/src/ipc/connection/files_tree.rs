@@ -140,6 +140,7 @@ pub(super) fn route(
                     SubscriptionHandle {
                         stop: stop.clone(),
                         files: Some(mailbox.clone()),
+                        members: false,
                     },
                 );
             }

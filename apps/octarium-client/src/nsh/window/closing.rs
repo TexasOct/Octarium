@@ -9,16 +9,14 @@ use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
 use octarium_ui_terminal::controller::TerminalState;
 use queue::CloseCapture;
 
-use crate::{
-    nsh::window::{
-        ViewState,
-        pane::{
-            placement::{ResourceIdentity, ResourcePlacementId},
-            projection::Pane,
-        },
+use super::{
+    ViewState,
+    pane::{
+        placement::{ResourceIdentity, ResourcePlacementId},
+        projection::Pane,
     },
-    runtime::{SessionCloseResult, TerminalBinding},
 };
+use crate::runtime::{SessionCloseResult, TerminalBinding};
 
 pub(super) type Jobs = Rc<RefCell<Vec<Job>>>;
 pub(super) struct Job {

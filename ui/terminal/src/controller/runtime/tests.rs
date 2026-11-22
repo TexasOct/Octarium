@@ -83,12 +83,21 @@ fn metadata_updates_rename_clear_and_replace_without_dirtying_the_emulator() {
     }
     agent.resume_observed = true;
     agent.resume_locator = Some("native-locator".into());
-    events.state.observe_agent(Some(agent.clone()), &terminal).unwrap();
+    events
+        .state
+        .observe_agent(Some(agent.clone()), &terminal)
+        .unwrap();
     events.state.observe_agent(None, &terminal).unwrap();
     assert!(events.state.agent.lock().unwrap().is_none());
-    assert_eq!(*events.state.resume_selection.lock().unwrap(), Some(Some("native-locator".into())));
+    assert_eq!(
+        *events.state.resume_selection.lock().unwrap(),
+        Some(Some("native-locator".into()))
+    );
     agent.resume_locator = None;
-    events.state.observe_agent(Some(agent.clone()), &terminal).unwrap();
+    events
+        .state
+        .observe_agent(Some(agent.clone()), &terminal)
+        .unwrap();
     assert_eq!(*events.state.resume_selection.lock().unwrap(), Some(None));
     agent.run.generation += 1;
     agent.kind = TerminalAgentKind::Codex;

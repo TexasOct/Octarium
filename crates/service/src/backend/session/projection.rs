@@ -642,6 +642,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             return true;
         }
+        let mut history_source_rotated = false;
         if current && kind == "get_state" && response.success {
             let typed_file = match &response.payload {
                 ResponsePayload::Selection(Ok(snapshot)) => {
@@ -739,6 +740,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     (!before.same_source(&after)).then_some(after)
                 })
             };
+            history_source_rotated = rotated.is_some();
             if receipt_matched
                 && let Some(source) = rotated
                 && let Some(scope) = self.state.history.preview_receipt_scopes.get_mut(id)
@@ -935,7 +937,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     // A newer notification overtook this read. Keep the newest
                     // observation and ask again under the original deadline.
                     let _ = self.send_settings_read(id, SessionIntent::ReadSelection);
-                    return false;
+                    return history_source_rotated;
                 }
                 let levels_included = selection.settings.is_some();
                 let resource = self.state.sessions.get_mut(id).expect("retained");

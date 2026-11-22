@@ -256,6 +256,221 @@ fn observation_close_withdraws_model_and_keeps_selection_for_explicit_reacquire(
     connection.stop();
 }
 
+#[test]
+fn visible_excerpt_precedes_live_detail_on_return_and_client_restart() {
+    use octarium_api::commands::SessionOpenSource;
+    use octarium_ui_message::navigation::{
+        Navigation, NavigationIntent, PublishedProjection, ViewportAnchor, ViewportSample,
+    };
+
+    let (connection, daemon, workspace, directory) = observed_workspace_fixture();
+    wait_model(&connection, |model| model.service.is_some());
+    let control = daemon.0.as_ref().unwrap().control();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let key = SessionKey {
+        workspace: workspace.clone(),
+        session: octarium_domain::SessionId::new("cached-reading"),
+    };
+    let second = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "worker-other".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "Other".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let saved = root.join("session.jsonl");
+    let header = serde_json::json!({"type":"session","version":3,"id":key.session.0,"cwd":root});
+    let message = serde_json::json!({"type":"message","id":"origin","parentId":null,"message":{"role":"user","content":"Last visible committed message"}});
+    std::fs::write(&saved, format!("{header}\n{message}\n")).unwrap();
+    let remote = control.open_workspace_key(workspace.clone()).unwrap();
+    let request = remote
+        .backend()
+        .command(Command::OpenSessionAt {
+            session: key.clone(),
+            source: SessionOpenSource::SavedFile(saved),
+            workspace_root: root.clone(),
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match request.try_poll().unwrap() {
+            RequestPoll::Ready(result) => {
+                result.unwrap();
+                break;
+            }
+            _ => {
+                assert!(Instant::now() < deadline, "open receipt");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+    let control_model = wait_model(&connection, |model| {
+        model.sessions.iter().any(|row| row.key == key)
+    });
+    let visible = |connection: &Connection, model: &Snapshot| {
+        connection.set_reading_demand(
+            model.request,
+            model.service.clone(),
+            HashSet::from([key.clone()]),
+            None,
+        );
+    };
+    visible(&connection, &control_model);
+    let mut live = wait_model(&connection, |model| {
+        model
+            .sessions
+            .iter()
+            .any(|row| row.key == key && !row.transcript.is_empty())
+    });
+    let client_dir = directory.path().join("client");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // The saved-open read index can publish again after the first nonempty
+    // detail. Model a fresh measurement, not a retry of an invalidated proof.
+    let proof = (1..)
+        .find_map(|sequence| {
+            if let Some(next) = connection.take() {
+                live = next;
+            }
+            let row = live.sessions.iter().find(|row| row.key == key).unwrap();
+            connection
+                .sessions()
+                .navigate_messages(
+                    live.request,
+                    key.clone(),
+                    NavigationIntent {
+                        namespace: row.reading_namespace,
+                        sequence,
+                        action: Navigation::Viewport {
+                            sample: ViewportSample {
+                                anchor: ViewportAnchor {
+                                    row: row.transcript[0].id,
+                                    intra: 2.0,
+                                },
+                                visible: vec![row.transcript[0].id],
+                                following: true,
+                            },
+                            projection: PublishedProjection::new(&row.transcript),
+                            measured_at: Instant::now(),
+                        },
+                    },
+                )
+                .unwrap();
+            if let Some(entry) = viewport_cache::Cache::open(client_dir.clone()).get(&key)
+                && remote.verify_viewport_source(&key, &entry.source).unwrap()
+            {
+                return Some(entry.source.clone());
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no current committed viewport was saved"
+            );
+            thread::sleep(Duration::from_millis(20));
+            None
+        })
+        .unwrap();
+    let other = connection.select(second.clone()).unwrap();
+    wait_model(&connection, |model| {
+        model.request == other && model.service.is_some()
+    });
+
+    let check_return = |connection: &Connection| {
+        let request = connection.select(workspace.clone()).unwrap();
+        let accepted = wait_model(connection, |model| {
+            model.request == request && model.service.is_some()
+        });
+        assert!(accepted.viewport_previews.is_empty());
+        assert_eq!(accepted.service.as_ref(), Some(&proof.service));
+        assert!(
+            remote.verify_viewport_source(&key, &proof).unwrap(),
+            "publication changed across selection"
+        );
+        visible(connection, &accepted);
+        let first = wait_model(connection, |model| {
+            model.history.contains_key(&key) || model.viewport_previews.contains_key(&key)
+        });
+        assert!(
+            !first.history.contains_key(&key),
+            "live detail won before a verified preview"
+        );
+        let preview = &first.viewport_previews[&key];
+        assert_eq!(
+            preview.entry.capture.rows[0].blocks[0].text.as_ref(),
+            "Last visible committed message"
+        );
+        assert!(
+            first
+                .sessions
+                .iter()
+                .find(|row| row.key == key)
+                .unwrap()
+                .transcript
+                .is_empty()
+        );
+        assert!(connection.preview_is_current(first.request, &key, preview));
+        preview.mounted.store(true, Ordering::Release);
+        let live = wait_model(connection, |model| model.history.contains_key(&key));
+        assert!(live.viewport_previews.is_empty());
+        let handoff = &live.viewport_handoffs[&key];
+        assert_eq!(handoff.since, preview.since);
+        assert_eq!(handoff.anchor.intra, 2.0);
+        assert_eq!(
+            handoff.anchor.row,
+            live.sessions
+                .iter()
+                .find(|row| row.key == key)
+                .unwrap()
+                .transcript[0]
+                .id
+        );
+    };
+    check_return(&connection);
+    connection.stop();
+    drop(connection);
+    let restarted =
+        Connection::start_isolated(directory.path().join("d.sock"), client_dir).unwrap();
+    wait_model(&restarted, |model| model.status == Status::SelectWorkspace);
+    check_return(&restarted);
+
+    // A changed daemon publication must not expose the old cached text, even
+    // though the workspace, session, client directory and history still exist.
+    let rename = remote
+        .backend()
+        .command(Command::SetSessionTitle {
+            session: key.clone(),
+            name: Some("New title after capture".into()),
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let RequestPoll::Ready(result) = rename.try_poll().unwrap() {
+            result.unwrap();
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!remote.verify_viewport_source(&key, &proof).unwrap());
+    let request = restarted.select(second).unwrap();
+    wait_model(&restarted, |model| {
+        model.request == request && model.service.is_some()
+    });
+    let request = restarted.select(workspace.clone()).unwrap();
+    let accepted = wait_model(&restarted, |model| {
+        model.request == request && model.service.is_some()
+    });
+    visible(&restarted, &accepted);
+    let first = wait_model(&restarted, |model| {
+        model.viewport_previews.contains_key(&key) || model.history.contains_key(&key)
+    });
+    assert!(first.viewport_previews.is_empty());
+    assert!(first.viewport_handoffs.is_empty());
+    assert!(first.history.contains_key(&key));
+}
+
 fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempfile::TempDir) {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");

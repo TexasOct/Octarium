@@ -84,7 +84,7 @@ fn Fixture() -> impl IntoElement {
         ))
 }
 fn ui() -> MenuHarness {
-    MenuHarness::new(&Root::new::<Fixture>(|| ()), 1600.0, 1000.0)
+    MenuHarness::without_motion(&Root::new::<Fixture>(|| ()), 1600.0, 1000.0)
 }
 fn run(ui: &mut MenuHarness, action: impl FnOnce(ViewState) + 'static) {
     // Framework handlers catch panics; return assertions to the Rust test.

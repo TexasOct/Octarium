@@ -198,7 +198,6 @@ fn test_client_with_cancel(
         session,
         next_sequence: AtomicU64::new(0),
         next_subscription: AtomicU64::new(0),
-        stream_delta: AtomicBool::new(false),
         control_lane: Arc::new(ControlLane::default()),
     }
 }

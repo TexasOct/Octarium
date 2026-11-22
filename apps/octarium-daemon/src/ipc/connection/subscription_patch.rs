@@ -10,17 +10,12 @@ use octarium_wire::{error::WireBackendError, lifecycle::WireSubscriptionEventBod
 
 use super::subscription::wire_event;
 
-/// Observation policy owned by the daemon's windowed subscription: a
-/// contiguous timeline suffix, never a byte truncation.
-pub(super) const OBSERVER_TIMELINE_ITEMS: usize = 300;
-
 #[derive(Default)]
 pub(super) struct SubscriptionPatchState {
     revision: u64,
     sessions: HashMap<SessionKey, Arc<SessionSnapshot>>,
     metadata: bool,
-    windowed: bool,
-    stream_delta: bool,
+    control_only: bool,
 }
 #[cfg(test)]
 mod tests;
@@ -30,8 +25,7 @@ impl SubscriptionPatchState {
         Self {
             revision: snapshot.cursor.revision,
             metadata: false,
-            windowed: false,
-            stream_delta: false,
+            control_only: false,
             sessions: snapshot
                 .sessions
                 .iter()
@@ -43,41 +37,30 @@ impl SubscriptionPatchState {
         Self {
             revision,
             metadata: true,
-            windowed: false,
-            stream_delta: false,
+            control_only: false,
             sessions: HashMap::new(),
         }
     }
-    /// Reuse the reply's already-windowed DTOs. Decoding is still required:
-    /// wire conversion normalizes previews/times and validates observer state.
-    /// No full backend history is retained by this subscription.
-    pub(super) fn windowed(
-        revision: u64,
-        sessions: &[octarium_wire::session::WireSessionSnapshot],
-    ) -> Result<Self, WireBackendError> {
-        let mut state = Self {
-            revision,
-            windowed: true,
+    pub(super) fn workspace_control(snapshot: &BackendSnapshot) -> Self {
+        Self {
+            revision: snapshot.cursor.revision,
+            control_only: true,
+            sessions: snapshot
+                .sessions
+                .iter()
+                .map(|session| (session.key.clone(), Arc::new(session.workspace_control())))
+                .collect(),
             ..Self::default()
-        };
-        for session in sessions {
-            let view: SessionSnapshot = session.clone().try_into()?;
-            state.sessions.insert(view.key.clone(), Arc::new(view));
         }
-        Ok(state)
     }
 
-    pub(super) fn prepare(&self, event: BackendEvent) -> Result<BackendEvent, WireBackendError> {
-        if self.windowed
+    pub(super) fn prepare(&self, event: BackendEvent) -> BackendEvent {
+        if self.control_only
             && let BackendEvent::SessionChanged(session) = event
         {
-            let view = octarium_wire::session::WireSessionSnapshot::windowed(
-                &session,
-                OBSERVER_TIMELINE_ITEMS,
-            )?;
-            return Ok(BackendEvent::SessionChanged(Arc::new(view.try_into()?)));
+            return BackendEvent::SessionChanged(Arc::new(session.workspace_control()));
         }
-        Ok(event)
+        event
     }
 
     /// Omitted metadata-mode events must not advance the delivered baseline.
@@ -95,22 +78,9 @@ impl SubscriptionPatchState {
     pub(super) const fn revision(&self) -> u64 {
         self.revision
     }
-    pub(super) fn enable_stream_delta(&mut self) {
-        self.stream_delta = self.windowed;
-    }
-
-    #[cfg(test)]
     pub(super) fn encode(
         &self,
         event: &BackendEvent,
-    ) -> Result<WireSubscriptionEventBody, WireBackendError> {
-        self.encode_at(event, self.revision.saturating_add(1))
-    }
-
-    pub(super) fn encode_at(
-        &self,
-        event: &BackendEvent,
-        revision: u64,
     ) -> Result<WireSubscriptionEventBody, WireBackendError> {
         if self.metadata {
             return match event {
@@ -131,14 +101,11 @@ impl SubscriptionPatchState {
             && let Some(before) = self.sessions.get(&next.key)
         {
             return Ok(WireSubscriptionEventBody::SessionUpdated {
-                update: Box::new(
-                    octarium_wire::session::WireSessionUpdate::between_with_stream_delta(
-                        before,
-                        next,
-                        self.revision,
-                        self.stream_delta.then_some(revision),
-                    )?,
-                ),
+                update: Box::new(octarium_wire::session::WireSessionUpdate::between(
+                    before,
+                    next,
+                    self.revision,
+                )?),
             });
         }
         wire_event(event.clone())

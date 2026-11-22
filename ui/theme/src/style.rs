@@ -316,7 +316,7 @@ pub fn settings_nav() -> nsh_base::ButtonElement {
 /// Settings selectors share popup geometry and focus/selection treatment.
 /// The feature still supplies its catalog, value and all event ownership.
 pub fn settings_select() -> nsh_base::SelectElement {
-    nsh_base::select()
+    crate::occlusion::animated_select()
         .w(px(dimension::SETTINGS_FONT_SELECT))
         .max_w(percentage(1.0))
         .min_w(px(0.0))

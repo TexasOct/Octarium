@@ -1,7 +1,7 @@
 # ui-text — original-source text on NSH
 
 `octarium-ui-text` retains immutable source requests and prepares selectable native
-rich text. It inherits crates.io `nsh-core` and `nsh-base` `0.5.1` from the root
+rich text. It inherits crates.io `nsh-core` and `nsh-base` from the root
 `[workspace.dependencies]`, sharing one dependency source with the client.
 Base's `highlight` feature supplies native syntax highlighting. There is no GPUI feature, compatibility renderer or
 plain-text replacement for Markdown.

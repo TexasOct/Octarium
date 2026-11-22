@@ -2,7 +2,7 @@ use octarium_api::{BackendId, SessionKey, WorkspaceKey};
 use octarium_domain::{
     SessionId, TimelineItem,
     session::{
-        history::EntryMeta,
+        history::{CanonicalEntryKind, EntryMeta, SessionEntry, SessionEntryKind},
         message::{ContentBlock, MessageRole, NormalizedMessage},
         projection::ConversationState,
     },
@@ -90,6 +90,7 @@ fn large_retained_payloads_are_not_byte_truncated_and_metadata_stays_scoped() {
         .conversation
         .hidden_history_entries
         .push(serde_json::json!({"hidden": "c".repeat(4 * 1024 * 1024)}));
+    source.conversation.history_entries[1].canonical_kind = CanonicalEntryKind::Message;
     let encoded = WireSessionSnapshot::windowed(&source, 300).unwrap();
     assert!(serde_json::to_vec(&encoded).unwrap().len() > 4 * 1024 * 1024);
     let view: SessionSnapshot = encoded.try_into().unwrap();
@@ -106,6 +107,14 @@ fn large_retained_payloads_are_not_byte_truncated_and_metadata_stays_scoped() {
         vec![Some(10), Some(11)]
     );
     assert_eq!(view.conversation.history_entries.len(), 2);
+    assert_eq!(
+        view.conversation.history_entries[0].canonical_kind,
+        CanonicalEntryKind::Unknown
+    );
+    assert_eq!(
+        view.conversation.history_entries[1].canonical_kind,
+        CanonicalEntryKind::Message
+    );
     assert!(
         view.conversation
             .history_entries
@@ -119,6 +128,37 @@ fn large_retained_payloads_are_not_byte_truncated_and_metadata_stays_scoped() {
     assert!(
         !source.conversation.history_entries[1].raw.is_null(),
         "source is not evicted or mutated"
+    );
+}
+
+#[test]
+fn a_reading_window_does_not_promote_pending_replacements_to_confirmed_prose() {
+    let mut source = snapshot();
+    let TimelineItem::Message(message) = message("entry", "saved".into()) else {
+        unreachable!()
+    };
+    let mut meta = EntryMeta::without_raw(Some("entry".into()), None, None);
+    meta.canonical_kind = CanonicalEntryKind::Message;
+    source.conversation.history_entries.push(meta.clone());
+    source
+        .conversation
+        .timeline
+        .push(TimelineItem::HistoryMessage(message.clone()));
+    source
+        .conversation
+        .pending_history_updates
+        .push(SessionEntry {
+            meta,
+            kind: SessionEntryKind::Message(message),
+        });
+    let view: SessionSnapshot = WireSessionSnapshot::windowed(&source, 1)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert!(view.conversation.pending_history_updates.is_empty());
+    assert_eq!(
+        view.conversation.history_entries[0].canonical_kind,
+        CanonicalEntryKind::Unknown
     );
 }
 

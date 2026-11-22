@@ -2,7 +2,9 @@
 use nsh_core::prelude::*;
 use octarium_api::{SessionKey, WorkspaceKey};
 
-use super::placement::{CanonicalHost, Destinations, ResourceIdentity, ResourcePlacementId};
+use super::placement::{
+    CanonicalHost, Destinations, Placements, ResourceIdentity, ResourcePlacementId,
+};
 pub(crate) use crate::nsh::window::pane::item::PaneItem;
 use crate::nsh::window::{
     ViewState,
@@ -16,8 +18,20 @@ pub(crate) struct Pane {
     #[cfg(test)]
     evaluations: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
 }
+#[cfg(test)]
+thread_local! {
+    static PANE_CONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Pane {
+    #[cfg(test)]
+    pub(in crate::nsh::window) fn constructions() -> usize {
+        PANE_CONSTRUCTIONS.get()
+    }
+
     pub(crate) fn new(state: &ViewState) -> Self {
+        #[cfg(test)]
+        PANE_CONSTRUCTIONS.set(PANE_CONSTRUCTIONS.get() + 1);
         let placements = state.placements;
         let workspace = state.selected_workspace;
         let id = state.leaf_id();
@@ -102,6 +116,19 @@ impl Pane {
             selected
         };
         (items, selected)
+    }
+
+    /// Read the selection for reconciliation without creating memos or cloning the tab list.
+    pub(in crate::nsh::window) fn snapshot_selection(state: &ViewState) -> Option<PaneItem> {
+        if state.session_surface.get_untracked() {
+            return state.selected.get_untracked().map(PaneItem::Session);
+        }
+        let workspace = state.selected_workspace.get_untracked()?;
+        state.placements.with_untracked(|p| {
+            p.destinations
+                .get(&(workspace, state.leaf_id()))
+                .and_then(|d| d.selected.clone())
+        })
     }
 
     pub(crate) fn items(&self) -> Memo<Vec<PaneItem>> {
@@ -223,30 +250,43 @@ impl Pane {
                     && model.request == binding.authority_request
             })
     }
-    /// Reconcile retained placement without launching or requesting focus.
+    #[cfg(test)]
     pub(crate) fn open(&self, item: PaneItem) {
-        if let Some(next) = self.plan_navigation(item) {
-            self.publish_navigation(next);
+        self.state.restore_pane_item(item);
+    }
+    pub(crate) fn publish_navigation(&self, next: Placements) {
+        self.state.publish_pane_navigation(next);
+    }
+    pub(crate) fn plan_navigation(&self, item: PaneItem) -> Option<Placements> {
+        self.state.plan_pane_navigation(item)
+    }
+}
+
+impl ViewState {
+    /// Reconcile retained placement without launching or requesting native focus.
+    pub(in crate::nsh::window) fn restore_pane_item(&self, item: PaneItem) {
+        if let Some(next) = self.plan_pane_navigation(item) {
+            self.publish_pane_navigation(next);
         }
     }
-    pub(crate) fn publish_navigation(&self, next: crate::nsh::window::pane::placement::Placements) {
+    pub(in crate::nsh::window) fn publish_pane_navigation(&self, next: Placements) {
         batch(|| {
-            self.state.placements.set(next);
-            self.state.activate();
-            self.state.session_surface.set(false);
+            self.placements.set(next);
+            self.activate();
+            self.session_surface.set(false);
         });
     }
     /// Pure preflight/plan. No editor command or placement mutation precedes it.
-    pub(crate) fn plan_navigation(
+    pub(in crate::nsh::window) fn plan_pane_navigation(
         &self,
         item: PaneItem,
-    ) -> Option<crate::nsh::window::pane::placement::Placements> {
-        if self.state.navigation_blocked() || self.state.leaf_close_locked() {
+    ) -> Option<Placements> {
+        if self.navigation_blocked() || self.leaf_close_locked() {
             return None;
         }
-        let workspace = self.state.model.with_untracked(|m| m.selected.clone())?;
-        let id = self.state.leaf_id();
-        if !self.state.topology.with_untracked(|t| t.contains(id)) {
+        let workspace = self.model.with_untracked(|m| m.selected.clone())?;
+        let id = self.leaf_id();
+        if !self.topology.with_untracked(|t| t.contains(id)) {
             return None;
         }
         let host = match item {
@@ -269,7 +309,7 @@ impl Pane {
             _ => host.contains_resource(identity),
         };
         // Plan the complete workspace-local transfer before changing anything.
-        let mut next = self.state.placements.get_untracked();
+        let mut next = self.placements.get_untracked();
         let mut origins = Vec::new();
         for ((known_workspace, leaf), known) in &next.destinations {
             if known_workspace == &workspace && known.items.iter().any(moves_item) {
@@ -283,8 +323,8 @@ impl Pane {
         }
         if origins
             .iter()
-            .any(|leaf| self.state.for_leaf(leaf.0).leaf_close_locked())
-            || self.state.closes.with_untracked(|q| {
+            .any(|leaf| self.for_leaf(leaf.0).leaf_close_locked())
+            || self.closes.with_untracked(|q| {
                 q.requests.iter().any(|r| {
                     r.capture.background.iter().any(|resource| {
                         resource.workspace == workspace && moves_resource(&resource.identity)
@@ -299,11 +339,9 @@ impl Pane {
             return None;
         }
         let resource =
-            self.state
-                .model
+            self.model
                 .with_untracked(|m| match &item {
                     PaneItem::File(file) => self
-                        .state
                         .file_editor(&workspace)?
                         .view()
                         .documents
@@ -376,6 +414,9 @@ impl Pane {
         known.selected = Some(item);
         Some(next)
     }
+}
+
+impl Pane {
     /// An unopened restored file has no native owner or dirty buffer to close.
     /// Known native custody must never be downgraded to this logical-only path.
     fn close_unopened_file(&self, item: &PaneItem) -> bool {

@@ -13,7 +13,7 @@ pub(crate) mod fixtures;
 mod framed_connection;
 mod git;
 mod pty;
-mod remote;
+pub(crate) mod remote;
 mod workspace;
 
 pub use backend::{HistoryDemand, HistoryLoad, HistoryStatus, RemoteBackend, RemoteWorkspace};
@@ -37,7 +37,7 @@ pub use pty::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,
     MAX_SUBSCRIPTION_EVENTS, RemoteClient, RemoteError, RemoteSubscription, SubscriptionFrame,
-    hello,
+    hello, session_detail::SessionDetail,
 };
 pub use workspace::{
     OwnerAdmissionToken, OwnerShutdownPoll, WorkspaceAcquirePoll, WorkspaceAcquireToken,

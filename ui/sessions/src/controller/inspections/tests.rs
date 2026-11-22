@@ -73,9 +73,10 @@ fn inherited_baseline_is_not_received_current_and_retired_reply_cannot_rebuild_r
         received_current: false,
         reading_retired: false,
         observed_revision: None,
+        observe_until: Instant::now() + Duration::from_secs(30),
     });
     let mut snapshots = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
-    owner.reconcile(3, Some(&service), &snapshots);
+    owner.reconcile(3, Some(&service), &snapshots, &snapshots);
     assert!(
         !owner.originals[0].received_current,
         "baseline is not this request's reply"
@@ -88,7 +89,15 @@ fn inherited_baseline_is_not_received_current_and_retired_reply_cannot_rebuild_r
         .inspections
         .push_back(inspection.as_ref().clone());
     snapshots.insert(snapshot.key.clone(), Arc::new(snapshot.clone()));
-    assert!(owner.reconcile(3, Some(&service), &snapshots));
+    // Even a matching reply on the aggregate cannot settle an inspection.
+    assert!(!owner.reconcile(3, Some(&service), &snapshots, &HashMap::new()));
+    assert!(!owner.originals[0].received_current);
+    let mut wrong_lease = snapshot.clone();
+    wrong_lease.generation = Some(999);
+    let stale = HashMap::from([(snapshot.key.clone(), Arc::new(wrong_lease))]);
+    assert!(!owner.reconcile(3, Some(&service), &snapshots, &stale));
+    assert!(!owner.originals[0].received_current);
+    assert!(owner.reconcile(3, Some(&service), &snapshots, &snapshots));
     assert!(owner.originals[0].received_current);
     assert!(!owner.originals[0].reader.reading().unwrap().last_good);
     owner.originals[0].reading_retired = true;
@@ -96,7 +105,7 @@ fn inherited_baseline_is_not_received_current_and_retired_reply_cannot_rebuild_r
     owner.originals[0].received_current = false;
     snapshot.revision += 1;
     snapshots.insert(snapshot.key.clone(), Arc::new(snapshot));
-    owner.reconcile(3, Some(&service), &snapshots);
+    owner.reconcile(3, Some(&service), &snapshots, &snapshots);
     assert!(owner.originals[0].reader.reading().is_none());
     assert!(!owner.originals[0].received_current);
 }
@@ -166,7 +175,7 @@ fn locale_before_first_submit_is_inherited_by_new_and_refresh_readers() {
             source: "correlated fixture".into(),
         });
     let snapshots = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
-    owner.reconcile(3, Some(&backend.service), &snapshots);
+    owner.reconcile(3, Some(&backend.service), &snapshots, &snapshots);
     assert!(owner.originals[0].received_current);
     let before = owner.originals[0].reader.reading().unwrap();
     owner
@@ -218,6 +227,7 @@ fn withdrawal_revokes_adoption_but_keeps_unsettled_originals() {
         received_current: false,
         reading_retired: false,
         observed_revision: None,
+        observe_until: Instant::now() + Duration::from_secs(30),
     });
     owner.errors.insert(
         snapshot.key.clone(),

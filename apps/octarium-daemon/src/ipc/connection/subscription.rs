@@ -31,7 +31,7 @@ use octarium_wire::{
 };
 
 use super::{
-    subscription_patch::{OBSERVER_TIMELINE_ITEMS, SubscriptionPatchState},
+    subscription_patch::SubscriptionPatchState,
     writer::{CloseReason, RESULT_DELIVERY_TIMEOUT, Writer},
 };
 use crate::{
@@ -50,11 +50,14 @@ mod logging_tests;
 pub(super) struct SubscriptionHandle {
     pub(super) stop: Arc<AtomicBool>,
     pub(super) files: Option<super::files_tree::InterestMailbox>,
+    pub(super) members: bool,
 }
 impl Drop for SubscriptionHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(files) = &self.files { files.wake(); }
+        if let Some(files) = &self.files {
+            files.wake();
+        }
     }
 }
 
@@ -206,7 +209,7 @@ fn start_subscription(
             sessions: {
                 let mut encoded = Vec::with_capacity(snapshot.sessions.len());
                 for session in &snapshot.sessions {
-                    if payload.mode == WireSubscriptionMode::Windowed
+                    if payload.mode == WireSubscriptionMode::WorkspaceControl
                         && !backend_event_requested(
                             &payload.resources,
                             &BackendEvent::SessionChanged(session.clone()),
@@ -214,10 +217,10 @@ fn start_subscription(
                     {
                         continue;
                     }
-                    let encoded_session = if payload.mode == WireSubscriptionMode::Windowed {
-                        octarium_wire::session::WireSessionSnapshot::windowed(
-                            session,
-                            OBSERVER_TIMELINE_ITEMS,
+                    let encoded_session = if payload.mode == WireSubscriptionMode::WorkspaceControl
+                    {
+                        octarium_wire::session::WireSessionSnapshot::try_from(
+                            &session.workspace_control(),
                         )
                     } else {
                         octarium_wire::session::WireSessionSnapshot::try_from(session.as_ref())
@@ -230,16 +233,8 @@ fn start_subscription(
                 encoded
             },
         };
-        let updates = if payload.mode == WireSubscriptionMode::Windowed {
-            match SubscriptionPatchState::windowed(snapshot.revision, &snapshot.sessions) {
-                Ok(mut state) => {
-                    if payload.stream_delta && crate::backend::host::stream_delta_enabled() {
-                        state.enable_stream_delta();
-                    }
-                    state
-                }
-                Err(error) => return writer.send_failed(id, error),
-            }
+        let updates = if payload.mode == WireSubscriptionMode::WorkspaceControl {
+            SubscriptionPatchState::workspace_control(&subscribed.snapshot)
         } else {
             SubscriptionPatchState::new(&subscribed.snapshot)
         };
@@ -253,7 +248,7 @@ fn start_subscription(
     let mode = SubscriptionMode::from(payload.mode);
     let revision = snapshot.cursor.revision;
     // Report the sessions actually encoded in the reply, not every backend
-    // session the filters removed from a metadata or windowed snapshot.
+    // session the filters removed from a metadata or workspace control snapshot.
     let session_count = match &result {
         WireSubscribeResult::MetadataSnapshot { snapshot } => snapshot.sessions.len(),
         WireSubscribeResult::Snapshot { snapshot } => snapshot.sessions.len(),
@@ -283,7 +278,11 @@ fn start_subscription(
     let stop = Arc::new(AtomicBool::new(false));
     subscriptions.lock_or_recover().insert(
         payload.subscription,
-        SubscriptionHandle { stop: stop.clone(), files: None },
+        SubscriptionHandle {
+            stop: stop.clone(),
+            files: None,
+            members: false,
+        },
     );
     let poller_writer = writer.clone();
     let poller_limits = *limits;
@@ -412,25 +411,11 @@ fn poll_subscription_updates(
             }
             SubscriptionPoll::Event(mut event) => {
                 let revision = event.cursor.revision;
-                event.value = match updates.prepare(event.value) {
-                    Ok(value) => value,
-                    Err(_) => {
-                        resync_or_close(
-                            &writer,
-                            id,
-                            last_delivered,
-                            ResyncReason::WindowUnrepresentable,
-                            "reading window cannot be represented",
-                            &stop,
-                            &observer,
-                        );
-                        return;
-                    }
-                };
+                event.value = updates.prepare(event.value);
                 if !updates.observes(&event.value) {
                     continue;
                 }
-                let body = match updates.encode_at(&event.value, revision) {
+                let body = match updates.encode(&event.value) {
                     Ok(body) => body,
                     Err(_) => {
                         // Never patch across an unrepresentable state.
@@ -607,7 +592,10 @@ pub(super) fn event_requested(
     body: &WireSubscriptionEventBody,
 ) -> bool {
     match body {
-        WireSubscriptionEventBody::FileDirectoryChanged { .. } | WireSubscriptionEventBody::FileDirectoryPatched { .. } => false,
+        WireSubscriptionEventBody::MemberObservation { .. }
+        | WireSubscriptionEventBody::SessionDetailObservation { .. }
+        | WireSubscriptionEventBody::FileDirectoryChanged { .. }
+        | WireSubscriptionEventBody::FileDirectoryPatched { .. } => false,
         WireSubscriptionEventBody::RegistryChanged { .. } => {
             resources.contains(&WireSubscriptionResource::Registry)
         }

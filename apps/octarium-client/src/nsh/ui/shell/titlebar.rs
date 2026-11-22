@@ -89,6 +89,13 @@ pub(crate) fn titlebar(
 ) -> impl IntoElement {
     let settings_open = settings.is_open();
     let settings_title = settings.title();
+    let keys = settings.shortcuts();
+    let key_hint = move |action, label: String| {
+        use octarium_domain::settings::shortcuts::Platform;
+        keys.get()
+            .hint(action, Platform::current())
+            .map_or_else(|| label.clone(), |key| format!("{label} · {key}"))
+    };
     let dark = settings.is_dark();
     let workspace = state.workspace();
     let compact = layout.compact;
@@ -136,25 +143,42 @@ pub(crate) fn titlebar(
                 .pl(px(dimension::BREADCRUMB_INSET_LEFT))
                 .gap(px(dimension::BREADCRUMB_GAP))
                 .child(
-                    style::disclosure_action("panel-left-open")
-                        .disabled_style(|s| s.opacity(1.0))
-                        .element_ref(&navigation_trigger)
-                        .disabled(move || blocked.get())
-                        .accessibility_state(move || AccessibilityState {
-                            expanded: Some(navigation_visible.get()),
-                            ..AccessibilityState::default()
-                        })
-                        .optional_label(move || {
-                            Some(
-                                tr(if navigation_visible.get() {
-                                    MessageId::ShellHideSidebar
-                                } else {
-                                    MessageId::ShellShowSidebar
+                    view()
+                        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
+                            text(move || {
+                                key_hint(
+                                    octarium_domain::settings::shortcuts::Shortcut::ToggleSidebar,
+                                    tr(if navigation_visible.get() {
+                                        MessageId::ShellHideSidebar
+                                    } else {
+                                        MessageId::ShellShowSidebar
+                                    }),
+                                )
+                            })
+                            .modern_secondary()
+                            .into_element(),
+                        ))
+                        .child(
+                            style::disclosure_action("panel-left-open")
+                                .disabled_style(|s| s.opacity(1.0))
+                                .element_ref(&navigation_trigger)
+                                .disabled(move || blocked.get())
+                                .accessibility_state(move || AccessibilityState {
+                                    expanded: Some(navigation_visible.get()),
+                                    ..AccessibilityState::default()
                                 })
-                                .into(),
-                            )
-                        })
-                        .on_press(move || navigation.toggle_navigation(&navigate)),
+                                .optional_label(move || {
+                                    Some(
+                                        tr(if navigation_visible.get() {
+                                            MessageId::ShellHideSidebar
+                                        } else {
+                                            MessageId::ShellShowSidebar
+                                        })
+                                        .into(),
+                                    )
+                                })
+                                .on_press(move || navigation.toggle_navigation(&navigate)),
+                        ),
                 )
                 .child(
                     title_label(move || {
@@ -216,26 +240,44 @@ pub(crate) fn titlebar(
                         }),
                 )
                 .child(
-                    style::disclosure_action("panel-right-open")
-                        .disabled_style(|s| s.opacity(1.0))
-                        .element_ref(&inspector_trigger)
-                        .accessibility_state(move || AccessibilityState {
-                            expanded: Some(inspector_open.get()),
-                            ..AccessibilityState::default()
-                        })
+                    view()
                         .style_when(move || settings_open.get(), |s| s.hidden())
-                        .disabled(move || blocked.get())
-                        .optional_label(move || {
-                            Some(
-                                tr(if inspector_open.get() {
-                                    MessageId::ShellHideInspector
-                                } else {
-                                    MessageId::ShellShowInspector
+                        .tooltip(octarium_ui_theme::occlusion::TooltipContent(
+                            text(move || {
+                                key_hint(
+                                    octarium_domain::settings::shortcuts::Shortcut::ToggleInspector,
+                                    tr(if inspector_open.get() {
+                                        MessageId::ShellHideInspector
+                                    } else {
+                                        MessageId::ShellShowInspector
+                                    }),
+                                )
+                            })
+                            .modern_secondary()
+                            .into_element(),
+                        ))
+                        .child(
+                            style::disclosure_action("panel-right-open")
+                                .disabled_style(|s| s.opacity(1.0))
+                                .element_ref(&inspector_trigger)
+                                .accessibility_state(move || AccessibilityState {
+                                    expanded: Some(inspector_open.get()),
+                                    ..AccessibilityState::default()
                                 })
-                                .into(),
-                            )
-                        })
-                        .on_press(move || layout.toggle_auxiliary(&state)),
+                                .style_when(move || settings_open.get(), |s| s.hidden())
+                                .disabled(move || blocked.get())
+                                .optional_label(move || {
+                                    Some(
+                                        tr(if inspector_open.get() {
+                                            MessageId::ShellHideInspector
+                                        } else {
+                                            MessageId::ShellShowInspector
+                                        })
+                                        .into(),
+                                    )
+                                })
+                                .on_press(move || layout.toggle_auxiliary(&state)),
+                        ),
                 ),
         )
 }

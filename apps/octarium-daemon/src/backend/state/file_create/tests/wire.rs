@@ -277,9 +277,16 @@ fn typed_directory_has_a_durable_result_and_missing_inspection_is_not_execution(
     assert!(!dir.path().join("project/folder").exists());
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        assert!(matches!(reply.value, WireFileCreateValue::Original {
-            record: Some(WireFileOperationRecord { status: WireFileOperationStatus::Completed { .. }, .. }), ..
-        }));
+        assert!(matches!(
+            reply.value,
+            WireFileCreateValue::Original {
+                record: Some(WireFileOperationRecord {
+                    status: WireFileOperationStatus::Completed { .. },
+                    ..
+                }),
+                ..
+            }
+        ));
         assert!(dir.path().join("project/folder").is_dir());
     }
     intent.key.operation = FileOperationId::generate().unwrap().as_str().into();

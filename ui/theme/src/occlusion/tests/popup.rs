@@ -78,8 +78,6 @@ fn PopupFixture() -> impl IntoElement {
                 popup
                     .menu()
                     .open(move || Some(open.get()))
-                    .popup_class("transition-opacity duration-200")
-                    .popup_ending_class("opacity-0")
                     .child(nsh_base::menu_item().child(text("Action")))
             },
         ))
@@ -99,10 +97,14 @@ fn matching_close_waits_for_animated_lease_release_and_reopen_revokes_old_witnes
         "uncommitted opening cannot arm a handoff"
     );
     app.press("open");
+    clock.advance_to(clock.now() + Duration::from_millis(180));
+    app.settle();
+    clock.advance_to(clock.now() + Duration::from_millis(180));
+    app.settle();
     app.press("capture");
     assert_eq!(app.exit, "exit:waiting");
     app.press("close");
-    clock.advance_to(clock.now() + Duration::from_millis(100));
+    clock.advance_to(clock.now() + Duration::from_millis(50));
     app.settle();
     assert_eq!(app.exit, "exit:waiting");
     assert!(app.blocked);
@@ -121,6 +123,18 @@ fn matching_close_waits_for_animated_lease_release_and_reopen_revokes_old_witnes
     );
     assert_eq!(app.leases, 1);
 }
+#[test]
+fn reduced_motion_releases_the_popup_without_waiting_for_an_exit() {
+    let root = Root::new::<PopupFixture>(|| ());
+    let mut app = Harness::with_motion(&root, true);
+    app.press("open");
+    app.press("capture");
+    assert_eq!(app.exit, "exit:waiting");
+    app.press("close");
+    assert_eq!(app.exit, "exit:released");
+    assert!(!app.blocked);
+}
+
 #[test]
 fn cancellation_transient_foreign_acquisition_and_owner_loss_never_release_a_command() {
     for command in ["cancel", "transient overlay", "unmount"] {

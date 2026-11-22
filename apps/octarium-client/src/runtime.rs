@@ -54,6 +54,7 @@ pub(crate) mod snapshot;
 mod terminal;
 #[cfg(test)]
 mod tests;
+pub(crate) mod viewport_cache;
 pub(crate) mod workspace;
 pub(crate) use session::closing::SessionCloseResult;
 use workspace::backend::BackendOwner;
@@ -247,6 +248,7 @@ pub(crate) struct Connection {
     /// Projection input for retained readings; the worker reprojects on change.
     locale: Arc<Mutex<SupportedLocale>>,
     panes: SyncSender<PaneIntent>,
+    reading_demand: session::details::DemandSlot,
     #[cfg(test)]
     registry_refreshes: workspace::registry::Refreshes,
     file_creates: files::create::Owner,
@@ -297,6 +299,7 @@ struct Observation {
     sessions: SessionController,
     service: ServiceId,
     published_cursor: Option<octarium_api::identity::EventCursor>,
+    details: session::details::Details,
     // Last field to drop: acquired transport lifetime stays on the worker.
     workspace: Arc<RemoteWorkspace>,
 }
@@ -315,7 +318,10 @@ struct Worker {
     model: Snapshot,
     /// The session intents' worker half: edits, dispatch, watermarks, rows.
     inbox: SessionInbox,
+    viewport_cache: viewport_cache::Cache,
+    viewport_handoffs: viewport_cache::Previews,
     pane_intents: Receiver<PaneIntent>,
+    reading_demand: session::details::DemandSlot,
     file_creates: files::create::Owner,
     project_roots: Receiver<workspace::AddProject>,
     creation_intents: Receiver<(WorkspaceKey, u64, Option<session::FirstSession>)>,

@@ -18,7 +18,8 @@ use std::{
 };
 
 use octarium_domain::settings::{
-    fonts::FontPreferences, material::MaterialPreferences, syntax::SyntaxThemePatch,
+    fonts::FontPreferences, material::MaterialPreferences, shortcuts::ShortcutPatch,
+    syntax::SyntaxThemePatch,
 };
 use octarium_store::persistence::{
     ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceStore, ClientPreferences,
@@ -42,10 +43,11 @@ pub enum Category {
     Materials,
     SyntaxLight,
     SyntaxDark,
+    Shortcuts,
 }
 
 impl Category {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Appearance,
         Self::Preset,
         Self::Locale,
@@ -53,6 +55,7 @@ impl Category {
         Self::Materials,
         Self::SyntaxLight,
         Self::SyntaxDark,
+        Self::Shortcuts,
     ];
 
     const fn index(self) -> usize {
@@ -64,6 +67,7 @@ impl Category {
             Self::SyntaxLight => 4,
             Self::SyntaxDark => 5,
             Self::Materials => 6,
+            Self::Shortcuts => 7,
         }
     }
 }
@@ -114,6 +118,10 @@ enum Command {
     SaveMaterials {
         submission: u64,
         materials: MaterialPreferences,
+    },
+    SaveShortcuts {
+        submission: u64,
+        patch: ShortcutPatch,
     },
     SaveFonts {
         submission: u64,
@@ -437,6 +445,7 @@ impl Preferences {
                     theme_preset: document.theme_preset,
                     locale_override: document.locale_override,
                     fonts: document.fonts,
+                    shortcuts: document.shortcuts,
                     materials: document.materials,
                     syntax: document.syntax_themes,
                 }));
@@ -501,6 +510,12 @@ impl Preferences {
                                     submission,
                                     error,
                                 }),
+                            }
+                        }
+                        Ok(Command::SaveShortcuts { submission, patch }) => {
+                            match writer.schedule_shortcut_patch(patch) {
+                                Ok(revision) => pending[Category::Shortcuts.index()] = Some((revision, submission)),
+                                Err(error) => publish(Update::Rejected { category: Category::Shortcuts, submission, error }),
                             }
                         }
                         Ok(Command::SaveFonts { submission, fonts }) => {
@@ -732,6 +747,12 @@ impl Preferences {
             })
             .map_err(|e| e.to_string())
     }
+    pub fn save_shortcuts(&self, submission: u64, patch: ShortcutPatch) -> Result<(), String> {
+        self.commands
+            .try_send(Command::SaveShortcuts { submission, patch })
+            .map_err(|error| error.to_string())
+    }
+
     pub fn save_fonts(&self, submission: u64, fonts: FontPreferences) -> Result<(), String> {
         self.commands
             .try_send(Command::SaveFonts { submission, fonts })

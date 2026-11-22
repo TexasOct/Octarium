@@ -6,9 +6,11 @@
 //! in, and the hint formatting. A renderer adapter installs these as its own key
 //! bindings; widgets keep their own text/PTY input semantics.
 //!
-//! User overrides are not stored yet. When they arrive they extend this module
-//! (the default table stays the fallback) instead of creating a second keymap
-//! owner in a UI crate.
+//! Persist only overrides; missing commands resolve through the default table.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 /// Which platform's stroke column applies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,8 +30,12 @@ impl Platform {
 }
 
 /// Stable command identity used by keymap installation, hints and policy tests.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Shortcut {
+    ComposerSend,
+    ToggleSidebar,
+    ToggleInspector,
     OpenSettings,
     OpenWorkspaceSearch,
     NewAgent,
@@ -59,7 +65,31 @@ struct KeySet {
     context: Option<&'static str>,
 }
 
-const KEYS: [(Shortcut, KeySet); 10] = [
+const KEYS: [(Shortcut, KeySet); 13] = [
+    (
+        Shortcut::ComposerSend,
+        KeySet {
+            mac: &["cmd-enter"],
+            other: &["ctrl-enter"],
+            context: Some("Composer"),
+        },
+    ),
+    (
+        Shortcut::ToggleSidebar,
+        KeySet {
+            mac: &["cmd-shift-b"],
+            other: &["ctrl-shift-b"],
+            context: None,
+        },
+    ),
+    (
+        Shortcut::ToggleInspector,
+        KeySet {
+            mac: &["cmd-shift-i"],
+            other: &["ctrl-shift-i"],
+            context: None,
+        },
+    ),
     (
         Shortcut::OpenSettings,
         KeySet {
@@ -147,7 +177,18 @@ const KEYS: [(Shortcut, KeySet); 10] = [
 ];
 
 impl Shortcut {
+    /// Only commands currently exposed by the desktop client.
+    pub const EDITABLE: &'static [Self] = &[
+        Self::ComposerSend,
+        Self::ToggleSidebar,
+        Self::ToggleInspector,
+        Self::OpenSettings,
+    ];
+
     pub const ALL: &'static [Self] = &[
+        Self::ComposerSend,
+        Self::ToggleSidebar,
+        Self::ToggleInspector,
         Self::OpenSettings,
         Self::OpenWorkspaceSearch,
         Self::NewAgent,
@@ -187,19 +228,127 @@ impl Shortcut {
     }
 
     pub fn hint_for(self, platform: Platform) -> String {
-        self.keystrokes(platform)[0]
-            .split('-')
-            .map(|part| match part {
-                "cmd" if platform == Platform::MacOs => "⌘".to_owned(),
-                "cmd" => "Super".to_owned(),
-                "ctrl" => "Ctrl".to_owned(),
-                "shift" => "Shift".to_owned(),
-                "alt" => "Alt".to_owned(),
-                key => key.to_uppercase(),
-            })
-            .collect::<Vec<String>>()
-            .join(" ")
+        format_hint(self.keystrokes(platform)[0], platform)
     }
+}
+
+fn format_hint(stroke: &str, platform: Platform) -> String {
+    stroke
+        .split('-')
+        .map(|part| match part {
+            "cmd" if platform == Platform::MacOs => "⌘".to_owned(),
+            "cmd" => "Super".to_owned(),
+            "shift" if platform == Platform::MacOs => "⇧".to_owned(),
+            "alt" if platform == Platform::MacOs => "⌥".to_owned(),
+            "ctrl" if platform == Platform::MacOs => "⌃".to_owned(),
+            "ctrl" => "Ctrl".to_owned(),
+            "shift" => "Shift".to_owned(),
+            "alt" => "Alt".to_owned(),
+            "enter" => "Enter".to_owned(),
+            key => key.to_uppercase(),
+        })
+        .collect::<Vec<String>>()
+        .join(" ")
+}
+
+/// Missing override follows the default; an explicit `Unbound` disables it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShortcutOverride {
+    Bound(String),
+    Unbound,
+}
+
+/// `None` restores the default for one action, never clears another action.
+pub type ShortcutPatch = BTreeMap<Shortcut, Option<ShortcutOverride>>;
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ShortcutPreferences(BTreeMap<Shortcut, ShortcutOverride>);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShortcutError {
+    Unsupported,
+    Reserved,
+    Conflict(Shortcut),
+}
+
+impl ShortcutPreferences {
+    pub fn apply(&mut self, patch: &ShortcutPatch) {
+        for (&action, value) in patch {
+            if let Some(value) = value {
+                self.0.insert(action, value.clone());
+            } else {
+                self.0.remove(&action);
+            }
+        }
+    }
+
+    pub fn override_for(&self, action: Shortcut) -> Option<&ShortcutOverride> {
+        self.0.get(&action)
+    }
+
+    pub fn stroke(&self, action: Shortcut, platform: Platform) -> Option<&str> {
+        match self.override_for(action) {
+            Some(ShortcutOverride::Bound(stroke)) => Some(stroke),
+            Some(ShortcutOverride::Unbound) => None,
+            None => action.keystrokes(platform).first().copied(),
+        }
+    }
+
+    pub fn hint(&self, action: Shortcut, platform: Platform) -> Option<String> {
+        self.stroke(action, platform)
+            .map(|stroke| format_hint(stroke, platform))
+    }
+
+    pub fn validate(&self, platform: Platform) -> Result<(), ShortcutError> {
+        for (&action, value) in &self.0 {
+            if !Shortcut::EDITABLE.contains(&action) {
+                return Err(ShortcutError::Unsupported);
+            }
+            let ShortcutOverride::Bound(stroke) = value else {
+                continue;
+            };
+            validate_stroke(stroke, platform)?;
+            if let Some(other) = Shortcut::EDITABLE
+                .iter()
+                .copied()
+                .find(|&other| action != other && self.stroke(other, platform) == Some(stroke))
+            {
+                return Err(ShortcutError::Conflict(other));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_stroke(stroke: &str, platform: Platform) -> Result<(), ShortcutError> {
+    let Some((modifiers, key)) = stroke.rsplit_once('-') else {
+        return Err(ShortcutError::Unsupported);
+    };
+    // Keep unmodified/ordinary Ctrl input with the text view or terminal.
+    let primary = match platform {
+        Platform::MacOs => "cmd",
+        Platform::Other => "ctrl",
+    };
+    if !matches!(
+        modifiers.strip_prefix(primary),
+        Some("" | "-shift" | "-alt" | "-alt-shift")
+    ) || !(matches!(key, "enter" | ",") || matches!(key.as_bytes(), [b'a'..=b'z' | b'0'..=b'9']))
+    {
+        return Err(ShortcutError::Unsupported);
+    }
+    if (modifiers == primary
+        && matches!(
+            key,
+            "a" | "c" | "f" | "h" | "m" | "q" | "v" | "w" | "x" | "z" | "`" | "0"
+        ))
+        || (modifiers.ends_with("-shift") && matches!(key, "z" | "3" | "4" | "5"))
+        || (modifiers.ends_with("-alt") && matches!(key, "esc" | "h" | "m" | "w"))
+    {
+        return Err(ShortcutError::Reserved);
+    }
+    Ok(())
 }
 
 /// The declared global or context-scoped command that owns `keystroke` while
@@ -257,7 +406,7 @@ mod tests {
             Shortcut::OpenWorkspaceSearch.hint_for(Platform::Other),
             "Ctrl K"
         );
-        assert_eq!(Shortcut::NewTerminal.hint_for(Platform::MacOs), "⌘ Shift T");
+        assert_eq!(Shortcut::NewTerminal.hint_for(Platform::MacOs), "⌘ ⇧ T");
         assert_eq!(Shortcut::TerminalCopy.hint_for(Platform::MacOs), "⌘ C");
         assert_eq!(
             Shortcut::TerminalCopy.hint_for(Platform::Other),

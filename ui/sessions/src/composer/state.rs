@@ -1164,6 +1164,15 @@ impl<M: ComposerModel> Composer<M> {
             })
     }
 
+    pub(super) fn send_from_editor(&self, gesture: &super::protocol::EditorEvent) {
+        if self
+            .binding
+            .with_untracked(|binding| binding.matches_send(gesture))
+        {
+            self.send();
+        }
+    }
+
     pub fn send(&self) {
         if self.port.is_none() || self.send_disabled() {
             return;

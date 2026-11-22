@@ -19,6 +19,7 @@ use serde_json::json;
 use super::*;
 
 mod first_input;
+mod viewport;
 
 pub(super) fn fixture(count: usize) -> (ServiceId, SessionSnapshot) {
     let backend = BackendId::parse("reading-sharing").unwrap();

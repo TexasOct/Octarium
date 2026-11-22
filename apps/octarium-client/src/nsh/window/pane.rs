@@ -17,6 +17,7 @@ impl ViewState {
             session_awaiting: self.session_awaiting,
         }
     }
+
     pub(crate) fn for_leaf(&self, index: usize) -> Self {
         let leaf = self.leaves.with_untracked(|leaves| leaves[index].clone());
         Self {
@@ -31,17 +32,21 @@ impl ViewState {
             ..self.clone()
         }
     }
+
     pub(crate) fn leaf_id(&self) -> LeafId {
         LeafId(self.leaf_index)
     }
+
     pub(crate) fn leaf_close_locked(&self) -> bool {
         self.closes
             .with(|q| q.requests.iter().any(|r| r.capture.leaf == self.leaf_id()))
     }
+
     pub(crate) fn retained_leaf_ids(&self) -> Vec<LeafId> {
         self.leaves
             .with(|leaves| (0..leaves.len()).map(LeafId).collect())
     }
+
     pub(crate) fn switch_pane(&self) {
         if self.navigation_blocked() {
             return;
@@ -56,24 +61,29 @@ impl ViewState {
             tree.focus(leaves[(index + 1) % leaves.len()]);
         });
     }
+
     pub(crate) fn active(&self) -> Self {
         self.for_leaf(self.topology.with(|tree| tree.active().0))
     }
+
     pub(crate) fn active_session(&self) -> Memo<Option<SessionKey>> {
         let state = self.clone();
         computed(move || state.active().selected.get())
     }
+
     pub(crate) fn activate(&self) {
         if !self.navigation_blocked() {
             self.cancel_file_preparation();
             self.topology.update(|tree| tree.focus(self.leaf_id()));
         }
     }
+
     pub(crate) fn is_active(&self) -> Memo<bool> {
         let topology = self.topology;
         let id = self.leaf_id();
         computed(move || topology.with(|tree| tree.active() == id))
     }
+
     /// Additive real-resource placement admission for the next resource owner.
     /// Call only with an observed identity, not a label or active-workspace guess.
     pub(crate) fn place_resource(
@@ -87,6 +97,7 @@ impl ViewState {
         self.placements.update(|p| p.place_resource(resource, leaf));
         true
     }
+
     pub(super) fn resource_admitted(
         &self,
         resource: &crate::nsh::window::pane::placement::ResourcePlacementId,
@@ -118,11 +129,13 @@ impl ViewState {
                 })
             }))
     }
+
     /// Window-owned reactive state, never owned by the menu/effect that split.
     pub(super) fn append_leaf(&self, id: LeafId) {
         assert_eq!(id.0, self.leaves.with_untracked(Vec::len));
         self.leaf_owner.run(|| self.make_leaf());
     }
+
     fn make_leaf(&self) {
         let selected = signal(None);
         let selection_revision = signal(0);
@@ -144,6 +157,7 @@ impl ViewState {
             }
         });
     }
+
     #[cfg(test)]
     pub(crate) fn split_leaf(&self, axis: Axis) -> Option<LeafId> {
         if self.navigation_blocked() || self.leaf_close_locked() {
@@ -159,6 +173,7 @@ impl ViewState {
         self.topology.set(tree);
         Some(id)
     }
+
     #[allow(dead_code)]
     pub(crate) fn split_selected_tab(&self, axis: Axis) -> Option<LeafId> {
         let item = crate::nsh::window::pane::projection::Pane::new(self)
@@ -174,6 +189,7 @@ impl ViewState {
             },
         )
     }
+
     /// Structural retirement is private to successful resource-close resolution.
     pub(crate) fn retire_closed_leaf(&self, id: LeafId) {
         if self.file_activating.get_untracked() {

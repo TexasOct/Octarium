@@ -102,18 +102,25 @@ impl Trail {
     /// Reconstruct only previously proven records still owned by the bounded
     /// reading window. The proof never retains an evicted record's payload.
     pub(super) fn retained_prefix(&self, entries: &[SessionEntry]) -> ConversationState {
-        let by_id = entries
-            .iter()
-            .filter_map(|entry| entry.meta.id.as_deref().map(|id| (id, entry)))
-            .collect::<HashMap<_, _>>();
+        let mut by_id = HashMap::new();
+        for entry in entries {
+            if let Some(id) = entry.meta.id.as_deref() {
+                by_id
+                    .entry(id)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(entry));
+            }
+        }
         let retained = self
             .links
             .iter()
             .filter_map(|(id, parent)| {
                 by_id
                     .get(id.as_str())
+                    .copied()
+                    .flatten()
                     .filter(|entry| entry.meta.parent_id == *parent)
-                    .map(|entry| (*entry).clone())
+                    .cloned()
             })
             .collect::<Vec<_>>();
         let leaf_id = retained.last().and_then(|entry| entry.meta.id.clone());

@@ -1,6 +1,49 @@
 use crate::nsh::window::persistence::*;
 
 #[test]
+fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
+    tests::run(|state, a, b| {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ClientStore::open(directory.path()).unwrap();
+        let workspace = a.workspace.clone();
+        let drag = state
+            .capture_tab_drag(PaneItem::Session(a.clone()))
+            .unwrap();
+        let right = state
+            .drop_tab_at(
+                &drag,
+                LeafId(0),
+                octarium_ui_surface::dock::tiling::Edge::Right,
+            )
+            .unwrap();
+        let saved = state.dock_snapshot(&workspace);
+        ContentLayout::read(&store, &workspace)
+            .commit(&mut WorkspaceController::default(), &store, &saved)
+            .unwrap();
+        state.clear_leaf_selections();
+        let mut retained = Retained::default();
+        retained
+            .restore_observed(&state, &store, &workspace, 7)
+            .unwrap();
+        assert_eq!(state.for_leaf(0).selected.get_untracked(), Some(b));
+        assert_eq!(
+            state.for_leaf(right.0).selected.get_untracked(),
+            Some(a.clone())
+        );
+
+        state.clear_leaf_selections();
+        retained
+            .restore_observed(&state, &store, &workspace, 7)
+            .unwrap();
+        assert_eq!(state.for_leaf(right.0).selected.get_untracked(), None);
+        retained
+            .restore_observed(&state, &store, &workspace, 8)
+            .unwrap();
+        assert_eq!(state.for_leaf(right.0).selected.get_untracked(), Some(a));
+    });
+}
+
+#[test]
 fn unacknowledged_native_focus_is_not_replaced_by_pane_fallback() {
     tests::run(|state, selected, _| {
         let focus = LayoutFocus {

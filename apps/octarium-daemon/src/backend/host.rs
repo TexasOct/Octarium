@@ -54,11 +54,6 @@ impl Host {
         capabilities
             .features
             .push(octarium_wire::pty::FEATURE_PTY_BINARY_OUTPUT.to_owned());
-        if crate::backend::host::stream_delta_enabled() {
-            capabilities
-                .features
-                .push(octarium_wire::session::FEATURE_STREAM_DELTA.to_owned());
-        }
         capabilities.features.push(
             octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_PROVISIONING_RESERVE
                 .to_owned(),
@@ -80,7 +75,9 @@ impl Host {
         capabilities
             .features
             .push(octarium_wire::files::FEATURE_FILES_TREE_STREAM.to_owned());
-        capabilities.features.push(octarium_wire::files::FEATURE_FILES_TREE_DELTA.to_owned());
+        capabilities
+            .features
+            .push(octarium_wire::files::FEATURE_FILES_TREE_DELTA.to_owned());
         let served = capabilities.api_capabilities();
         let info = BackendInfo {
             backend_id: owner.backend_id().as_str().to_owned(),
@@ -98,12 +95,6 @@ impl Host {
     pub fn into_parts(self) -> (LocalBackendOwner, BackendInfo, WireCapabilities) {
         (self.owner, self.info, self.capabilities)
     }
-}
-
-/// Keep the negotiated append lane off by default until B5 acceptance.
-pub(crate) fn stream_delta_enabled() -> bool {
-    std::env::var_os("OCTARIUM_EXPERIMENTAL_STREAM_DELTA").as_deref()
-        == Some(std::ffi::OsStr::new("1"))
 }
 
 fn protocol_capabilities(

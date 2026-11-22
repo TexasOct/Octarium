@@ -188,6 +188,7 @@ fn InteractionRoot() -> impl IntoElement {
         .child(transcript(
             captured.clone(),
             TranscriptContext {
+                active: None,
                 source,
                 rows,
                 reading,

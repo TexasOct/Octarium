@@ -136,6 +136,7 @@ pub(in crate::persistence) struct ClientStateUpdate {
     pub syntax_light: Option<Option<String>>,
     pub syntax_dark: Option<Option<String>>,
     pub fonts: Option<octarium_domain::settings::fonts::FontPreferences>,
+    pub shortcuts: octarium_domain::settings::shortcuts::ShortcutPatch,
     pub materials: Option<octarium_domain::settings::material::MaterialPreferences>,
     pub file_tree: Option<octarium_domain::settings::file_tree::FileTreePreferences>,
     pub file_languages: HashMap<(WorkspaceId, WorkspaceFileId), FileLanguagePatch>,
@@ -404,6 +405,23 @@ impl ClientPreferenceStore {
         Ok(self.read_validated_client()?.syntax_themes)
     }
 
+    pub fn load_shortcuts(
+        &self,
+    ) -> Result<octarium_domain::settings::shortcuts::ShortcutPreferences, ClientPreferenceError>
+    {
+        Ok(self.read_validated_client()?.shortcuts)
+    }
+
+    pub fn apply_shortcut_patch(
+        &self,
+        shortcuts: octarium_domain::settings::shortcuts::ShortcutPatch,
+    ) -> Result<(), ClientPreferenceError> {
+        self.apply_update(&ClientStateUpdate {
+            shortcuts,
+            ..Default::default()
+        })
+    }
+
     pub fn load_fonts(
         &self,
     ) -> Result<octarium_domain::settings::fonts::FontPreferences, ClientPreferenceError> {
@@ -614,6 +632,7 @@ impl ClientPreferenceStore {
         if let Some(id) = &update.syntax_dark {
             client.syntax_themes.dark = id.clone();
         }
+        client.shortcuts.apply(&update.shortcuts);
         if let Some(fonts) = &update.fonts {
             client.fonts = fonts.clone();
         }

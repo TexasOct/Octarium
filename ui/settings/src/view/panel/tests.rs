@@ -270,6 +270,7 @@ impl Ui {
                     phase,
                     timestamp,
                     activated: None,
+                    modifiers: Default::default(),
                     points: vec![TouchPoint {
                         id: 1,
                         target: thumb,
@@ -278,6 +279,13 @@ impl Ui {
                         location: nsh_core::Point::new(local.x + Points(delta), local.y),
                         changed: true,
                         pointer_type: PointerType::Mouse,
+                        pressure: if matches!(phase, TouchPhase::Start | TouchPhase::Move) {
+                            0.5
+                        } else {
+                            0.0
+                        },
+                        tilt_x: 0.0,
+                        tilt_y: 0.0,
                     }],
                 })),
             );
@@ -572,6 +580,7 @@ fn every_local_projection_is_available_while_daemon_opener_is_still_blocked() {
         appearance: AppearancePreference::Dark,
         theme_preset: ThemePreset::Amber,
         locale_override: Some("zh-CN".into()),
+        shortcuts: Default::default(),
         fonts: FontPreferences {
             unified: Some("Local Family".into()),
             ..Default::default()

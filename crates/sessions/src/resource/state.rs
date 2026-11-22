@@ -28,6 +28,7 @@ impl SessionResource {
             observation_producer: Default::default(),
             retained_owner: super::RetainedOwner(std::sync::Arc::new(())),
             history_source: super::HistorySource::allocate(),
+            viewport_custody: Some(super::ViewportCustody::default()),
             settings: Default::default(),
             summary,
             native_session_id: None,
@@ -108,16 +109,50 @@ impl SessionResource {
         self.history_source.clone()
     }
 
+    /// A retained projection can outlive a locator change. Until retained
+    /// history is independently re-established, do not authorize its reuse.
+    pub fn viewport_custody(&self) -> Option<super::ViewportCustody> {
+        self.viewport_custody.clone()
+    }
+
+    /// Invalidate outstanding publication proofs before releasing the owner.
+    pub fn revoke_viewport_custody(&mut self) {
+        if let Some(custody) = self.viewport_custody.take() {
+            custody.revoke();
+        }
+    }
+
+    fn rotate_history_source(&mut self) {
+        let initial_source = self.viewport_custody.is_some() && !self.has_history_source_evidence();
+        self.revoke_viewport_custody();
+        if initial_source {
+            self.viewport_custody = Some(super::ViewportCustody::default());
+        }
+        self.history_source = super::HistorySource::allocate();
+    }
+
+    fn has_history_source_evidence(&self) -> bool {
+        // A fresh locator may be established before the first runtime or any
+        // retained history. After that, a rotation may leave old rows or
+        // pending observations behind, even through a subsequent Full read.
+        self.runtime.latest != 0
+            || !self.conversation.timeline.is_empty()
+            || !self.conversation.history_entries.is_empty()
+            || self.conversation.last_entry_id.is_some()
+            || self.conversation.leaf_id.is_some()
+            || self.conversation.streaming.is_some()
+    }
+
     pub fn native_session_id(&self) -> Option<&SessionId> {
         self.native_session_id.as_ref()
     }
 
     pub fn adopt_native_session_id(&mut self, native: SessionId) {
         if self.native_session_id.as_ref() != Some(&native) {
+            self.rotate_history_source();
             if self.native_session_id.is_some() {
                 self.conversation.retire_previews();
             }
-            self.history_source = super::HistorySource::allocate();
         }
         self.native_session_id = Some(native);
     }
@@ -165,10 +200,10 @@ impl SessionResource {
 
     fn update_session_file(&mut self, session_file: Option<PathBuf>, continuous: bool) {
         if self.summary.session_file != session_file {
+            self.rotate_history_source();
             if !continuous && self.summary.session_file.is_some() {
                 self.conversation.retire_previews();
             }
-            self.history_source = super::HistorySource::allocate();
         }
         self.summary.session_file = session_file;
     }

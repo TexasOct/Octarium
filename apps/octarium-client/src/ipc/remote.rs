@@ -58,7 +58,10 @@ pub const MAX_SUBSCRIPTION_EVENTS: usize = 64;
 
 mod control_lane;
 mod heartbeat;
+#[cfg(feature = "nsh")]
+pub(crate) mod members;
 mod reader;
+pub(crate) mod session_detail;
 mod subscription;
 use control_lane::ControlLane;
 pub use heartbeat::{LinkHealth, LinkHealthSnapshot};
@@ -243,22 +246,26 @@ type PendingCalls = HashMap<RequestId, PendingCall>;
 /// An original call already written to this connection. Dropping the receipt
 /// releases local interest only: never send a cancellation or replay the call.
 #[must_use]
-pub(crate) struct RemoteReceipt<'a> {
-    client: &'a RemoteClient,
+pub(crate) struct RemoteReceipt {
+    lane: Arc<ControlLane>,
     id: RequestId,
     registration: Arc<Option<thread::Thread>>,
     receiver: mpsc::Receiver<Reply>,
     deadline: Instant,
 }
 
-impl RemoteReceipt<'_> {
+impl RemoteReceipt {
     pub(crate) fn deadline(&self) -> Instant {
         self.deadline
     }
 
-    pub(crate) fn wait<T: serde::de::DeserializeOwned>(self) -> Result<T, RemoteError> {
+    pub(crate) fn wait<T: serde::de::DeserializeOwned>(
+        self,
+        client: &RemoteClient,
+    ) -> Result<T, RemoteError> {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         self.decode(
+            client,
             self.receiver
                 .recv_timeout(remaining)
                 .map_err(|_| RemoteError::Timeout)?,
@@ -268,25 +275,35 @@ impl RemoteReceipt<'_> {
     /// Only the command driver polls this receipt; the shared reader never waits.
     pub(crate) fn try_result<T: serde::de::DeserializeOwned>(
         &self,
+        client: &RemoteClient,
     ) -> Result<Option<T>, RemoteError> {
         match self.receiver.try_recv() {
-            Ok(reply) => self.decode(reply).map(Some),
+            Ok(reply) => self.decode(client, reply).map(Some),
             Err(mpsc::TryRecvError::Empty) if Instant::now() < self.deadline => Ok(None),
             Err(_) => Err(RemoteError::Timeout),
         }
     }
 
-    fn decode<T: serde::de::DeserializeOwned>(&self, reply: Reply) -> Result<T, RemoteError> {
+    fn decode<T: serde::de::DeserializeOwned>(
+        &self,
+        client: &RemoteClient,
+        reply: Reply,
+    ) -> Result<T, RemoteError> {
+        if !Arc::ptr_eq(&self.lane, &client.control_lane) {
+            return Err(RemoteError::Unsupported(
+                "receipt belongs to another connection".into(),
+            ));
+        }
         match reply {
-            Reply::Result(result) => Ok(serde_json::from_value(self.client.checked_body(result)?)?),
+            Reply::Result(result) => Ok(serde_json::from_value(client.checked_body(result)?)?),
             Reply::History(bytes) => Ok(serde_json::from_slice(&bytes)?),
         }
     }
 }
 
-impl Drop for RemoteReceipt<'_> {
+impl Drop for RemoteReceipt {
     fn drop(&mut self) {
-        let mut calls = self.client.control_lane.pending_calls.lock_or_recover();
+        let mut calls = self.lane.pending_calls.lock_or_recover();
         if calls
             .get(&self.id)
             .is_some_and(|call| Arc::ptr_eq(&call.registration, &self.registration))
@@ -306,7 +323,6 @@ pub struct RemoteClient {
     session: octarium_transport::Session,
     next_sequence: AtomicU64,
     next_subscription: AtomicU64,
-    stream_delta: AtomicBool,
     control_lane: Arc<ControlLane>,
 }
 
@@ -376,7 +392,6 @@ impl RemoteClient {
             session,
             next_sequence: AtomicU64::new(CONTROL_SEQUENCE_BASE),
             next_subscription: AtomicU64::new(0),
-            stream_delta: AtomicBool::new(false),
             control_lane,
         });
         if let Err(error) = heartbeat::spawn(&client) {
@@ -390,17 +405,7 @@ impl RemoteClient {
             Ok::<_, RemoteError>(bootstrap)
         })();
         match bootstrap {
-            Ok(bootstrap) => {
-                client.stream_delta.store(
-                    bootstrap
-                        .capabilities
-                        .features
-                        .iter()
-                        .any(|feature| feature == octarium_wire::session::FEATURE_STREAM_DELTA),
-                    Ordering::Relaxed,
-                );
-                Ok((client, bootstrap))
-            }
+            Ok(bootstrap) => Ok((client, bootstrap)),
             Err(error) => {
                 // A detached reader owns independent native I/O. Dropping just
                 // the writer need not terminate it after bootstrap refusal.
@@ -442,7 +447,8 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<T, RemoteError> {
-        self.start_call_at(sequence, operation, arguments, None)?.wait()
+        self.start_call_at(sequence, operation, arguments, None)?
+            .wait(self)
     }
 
     /// Send one operation and return its completed body without interpreting it.
@@ -481,7 +487,7 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
         notify: Option<thread::Thread>,
-    ) -> Result<RemoteReceipt<'_>, RemoteError> {
+    ) -> Result<RemoteReceipt, RemoteError> {
         if let Some(reason) = self.closed_reason() {
             return Err(RemoteError::Closed(reason));
         }
@@ -522,7 +528,7 @@ impl RemoteClient {
             );
         }
         let mut receipt = RemoteReceipt {
-            client: self,
+            lane: self.control_lane.clone(),
             id,
             registration,
             receiver,
@@ -625,7 +631,7 @@ impl RemoteClient {
     }
 
     /// Independent observation facts, not a canonical backend snapshot.
-    pub fn subscribe_windowed(
+    pub fn subscribe_workspace_control(
         self: &Arc<Self>,
         workspace: &WireWorkspaceKey,
         resources: Vec<WireSubscriptionResource>,
@@ -633,7 +639,7 @@ impl RemoteClient {
         self.subscribe_mode(
             workspace,
             resources,
-            octarium_wire::lifecycle::WireSubscriptionMode::Windowed,
+            octarium_wire::lifecycle::WireSubscriptionMode::WorkspaceControl,
         )
     }
 
@@ -650,16 +656,42 @@ impl RemoteClient {
     }
 
     #[cfg(feature = "nsh")]
-    pub(crate) fn subscribe_files(self: &Arc<Self>, workspace: WireWorkspaceKey, entry_deltas: bool) -> Result<RemoteSubscription, RemoteError> {
-        use octarium_wire::files::{OPERATION_FILES_TREE, WireFilesTreeAction, WireFilesTreeRequest};
+    pub(crate) fn subscribe_files(
+        self: &Arc<Self>,
+        workspace: WireWorkspaceKey,
+        entry_deltas: bool,
+    ) -> Result<RemoteSubscription, RemoteError> {
+        use octarium_wire::files::{
+            OPERATION_FILES_TREE, WireFilesTreeAction, WireFilesTreeRequest,
+        };
         let id = self.next_subscription.fetch_add(1, Ordering::Relaxed) + 1;
         let queue = Arc::new(SubscriptionQueue::new(id));
-        self.control_lane.subscriptions.lock_or_recover().insert(id, queue.clone());
-        let stream = RemoteSubscription { client: self.clone(), id, queue, stopped: AtomicBool::new(false) };
-        let ack: u64 = self.call(OPERATION_FILES_TREE, serde_json::to_value(WireFilesTreeRequest {
-            schema: WIRE_SCHEMA_VERSION, subscription: id, action: WireFilesTreeAction::Open { workspace, entry_deltas },
-        })?)?;
-        if ack != id { return Err(RemoteError::Closed("unexpected Files subscription acknowledgement".into())); }
+        self.control_lane
+            .subscriptions
+            .lock_or_recover()
+            .insert(id, queue.clone());
+        let stream = RemoteSubscription {
+            client: self.clone(),
+            id,
+            queue,
+            stopped: AtomicBool::new(false),
+        };
+        let ack: u64 = self.call(
+            OPERATION_FILES_TREE,
+            serde_json::to_value(WireFilesTreeRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                subscription: id,
+                action: WireFilesTreeAction::Open {
+                    workspace,
+                    entry_deltas,
+                },
+            })?,
+        )?;
+        if ack != id {
+            return Err(RemoteError::Closed(
+                "unexpected Files subscription acknowledgement".into(),
+            ));
+        }
         Ok(stream)
     }
 
@@ -681,8 +713,6 @@ impl RemoteClient {
             subscription: id,
             resources,
             mode,
-            stream_delta: mode == octarium_wire::lifecycle::WireSubscriptionMode::Windowed
-                && self.stream_delta.load(Ordering::Relaxed),
         })
         .expect("subscribe request contains only serializable values");
         let reply: WireSubscribeReply = match self.call(OPERATION_SUBSCRIBE, arguments) {
@@ -708,7 +738,7 @@ impl RemoteClient {
                     matches!(
                         mode,
                         octarium_wire::lifecycle::WireSubscriptionMode::Full
-                            | octarium_wire::lifecycle::WireSubscriptionMode::Windowed
+                            | octarium_wire::lifecycle::WireSubscriptionMode::WorkspaceControl
                     ) && snapshot.subscription == id
                         && &snapshot.workspace == workspace
                 }

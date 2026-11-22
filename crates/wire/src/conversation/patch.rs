@@ -12,6 +12,7 @@ use super::{
     WireActivityItem, WireConversationPhase, WireEntryMetadata, WireExtensionRequest,
     WireExtensionWidgetState, WireHookRetention, WireNormalizedMessage, WireObservedToolTiming,
     WireSessionEntry, WireSessionPlan, WireStreamingMessage, WireTimelineItem, WireUsageSnapshot,
+    WireWorkCompletion,
     subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot},
 };
 use crate::{
@@ -342,6 +343,9 @@ macro_rules! conversation_fields {
 }
 
 conversation_fields! {
+    work_completion: Option<WireWorkCompletion>
+        => |value| Ok(value.map(Into::into)),
+        |value| value.map(TryInto::try_into).transpose();
     suspended_streams: Vec<WireStreamingMessage>
         => |value| Ok(value.iter().map(Into::into).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect());

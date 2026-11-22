@@ -4,7 +4,11 @@ use std::{cell::Cell, rc::Rc};
 
 use nsh_core::prelude::*;
 
+mod menu_motion;
 mod popup;
+
+pub use menu_motion::context_menu;
+pub(crate) use menu_motion::select as animated_select;
 pub use popup::{ExitState, Popup, PopupExit};
 
 #[derive(Clone, Copy)]
@@ -220,45 +224,44 @@ pub fn menu() -> nsh_base::MenuElement {
     let hand_off = use_context::<KeyboardRelease>();
     let placed_hand_off = hand_off.clone();
     let occlusion = use_context::<Occlusion>();
-    nsh_base::menu()
-        .on_position(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::Position(_, bounds, _) = event {
-                positioned.set_region(Some([
-                    bounds.origin.x.0,
-                    bounds.origin.y.0,
-                    bounds.size.width.0,
-                    bounds.size.height.0,
-                ]));
-                // Every placement, not only mount: a reopen during exit reuses the
-                // retained content but is placed again.
-                if let Some(hand_off) = &placed_hand_off {
-                    (hand_off.take)();
-                }
+    menu_motion::menu(move |event: &nsh_base::MenuEvent| {
+        if let nsh_base::MenuEvent::Position(_, bounds, _) = event {
+            positioned.set_region(Some([
+                bounds.origin.x.0,
+                bounds.origin.y.0,
+                bounds.size.width.0,
+                bounds.size.height.0,
+            ]));
+            // Every placement, not only mount: a reopen during exit reuses the
+            // retained content but is placed again.
+            if let Some(hand_off) = &placed_hand_off {
+                (hand_off.take)();
             }
-        })
-        .child(when(
-            || true,
-            move || {
-                lease.set(true);
-                // Content mount precedes the first placement, where the field
-                // inside the popup would otherwise receive keys in the editor.
-                if let Some(hand_off) = &hand_off {
-                    (hand_off.take)();
+        }
+    })
+    .child(when(
+        || true,
+        move || {
+            lease.set(true);
+            // Content mount precedes the first placement, where the field
+            // inside the popup would otherwise receive keys in the editor.
+            if let Some(hand_off) = &hand_off {
+                (hand_off.take)();
+            }
+            // The popup's content ends after its exit, the one point where
+            // its own cover is gone and the keyboard can return.
+            let release = lease.clone();
+            let give_back = hand_off.clone();
+            cleanup(move || {
+                release.set(false);
+                if let Some(hand_off) = &give_back
+                    && nothing_else_covers(occlusion)
+                {
+                    (hand_off.give_back)();
                 }
-                // The popup's content ends after its exit, the one point where
-                // its own cover is gone and the keyboard can return.
-                let release = lease.clone();
-                let give_back = hand_off.clone();
-                cleanup(move || {
-                    release.set(false);
-                    if let Some(hand_off) = &give_back
-                        && nothing_else_covers(occlusion)
-                    {
-                        (hand_off.give_back)();
-                    }
-                });
-            },
-        ))
+            });
+        },
+    ))
 }
 
 /// Held for the mounted modal owner's complete lifetime. Like a menu, it takes

@@ -153,7 +153,10 @@ pub struct FileOperationLease {
 impl FileOperationLease {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) fn directory_stage(&self) -> (&File, String) {
-        (self.directory.handle(), format!(".{}.create-dir", self.stem))
+        (
+            self.directory.handle(),
+            format!(".{}.create-dir", self.stem),
+        )
     }
 
     pub fn record(&self) -> Result<Option<&FileOperationRecord>, BackendError> {

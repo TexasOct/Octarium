@@ -9,9 +9,14 @@ use octarium_ui_sessions::composer::protocol::{EditorEvent, EventKind, Selection
 use super::Fixture;
 
 fn arrow(f: &Fixture, right: bool, modifiers: NSEventModifierFlags, repeat: bool) {
-    let key = NSString::from_str(if right { "\u{f703}" } else { "\u{f702}" });
+    let key = if right { "\u{f703}" } else { "\u{f702}" };
     // Hardware arrows include these flags even without a user modifier.
     let modifiers = modifiers | NSEventModifierFlags::NumericPad | NSEventModifierFlags::Function;
+    key_down(f, key, if right { 124 } else { 123 }, modifiers, repeat);
+}
+
+fn key_down(f: &Fixture, key: &str, code: u16, modifiers: NSEventModifierFlags, repeat: bool) {
+    let key = NSString::from_str(key);
     // SAFETY: documented AppKit event constructor, with a nil graphics context.
     let event: Retained<NSEvent> = unsafe {
         msg_send![NSEvent::class(),
@@ -24,7 +29,7 @@ fn arrow(f: &Fixture, right: bool, modifiers: NSEventModifierFlags, repeat: bool
             characters: &*key,
             charactersIgnoringModifiers: &*key,
             isARepeat: repeat,
-            keyCode: if right { 124u16 } else { 123u16 }
+            keyCode: code
         ]
     };
     // The window is intentionally offscreen, so NSApplication has no key
@@ -55,7 +60,36 @@ fn selected(f: &Fixture, location: usize, length: usize) {
     );
 }
 
+fn send_shortcut(mtm: MainThreadMarker) {
+    let mut f = Fixture::new(mtm);
+    f.width(400.0);
+    f.propose(1, "draft", Selection { anchor: 5, head: 5 });
+    assert!(f._window.makeFirstResponder(Some(&f.view)));
+    f.host
+        .set_prop("sendShortcut", Some(&serde_json::json!("cmd-enter")));
+    let command = NSEventModifierFlags::Command;
+    let sends = || {
+        f.events
+            .borrow()
+            .iter()
+            .filter(|(name, _)| name == "send")
+            .count()
+    };
+    key_down(&f, "\r", 36, command, false);
+    assert_eq!(sends(), 1);
+    key_down(&f, "\r", 36, command, true);
+    assert_eq!(sends(), 1);
+    assert_eq!(f.view.string().to_string(), "draft");
+    key_down(&f, "\r", 36, NSEventModifierFlags::empty(), false);
+    assert_eq!(f.view.string().to_string(), "draft\n");
+    assert_eq!(sends(), 1);
+    f.host.set_prop("sendShortcut", None);
+    key_down(&f, "\r", 36, command, false);
+    assert_eq!(sends(), 1);
+}
+
 pub(super) fn run(mtm: MainThreadMarker) {
+    send_shortcut(mtm);
     let mut f = Fixture::new(mtm);
     f.width(400.0);
     f.propose(

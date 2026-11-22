@@ -3,6 +3,7 @@ use octarium_domain::settings::{
     fonts::{FontPreferences, FontTarget},
     locale::LocalePreference,
     material::{MaterialIntensity, MaterialPreferences},
+    shortcuts::{Platform, ShortcutPatch, ShortcutPreferences},
     syntax::SyntaxThemePreferences,
 };
 
@@ -11,6 +12,7 @@ pub struct SettingsPreferences {
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
     pub fonts: FontPreferences,
+    pub shortcuts: ShortcutPreferences,
     pub materials: MaterialPreferences,
     pub locale_override: Option<String>,
     pub syntax: SyntaxThemePreferences,
@@ -22,6 +24,7 @@ pub enum SettingsIntent {
     ThemePreset(ThemePreset),
     Font(FontTarget, Option<String>),
     ResetFonts,
+    Shortcuts(ShortcutPatch),
     MaterialEnabled(bool),
     MaterialIntensity(MaterialIntensity),
     ResetMaterials,
@@ -70,7 +73,10 @@ impl SettingsState {
         }
         let mut preferences = self.preferences.clone();
         apply(&mut preferences, &intent);
-        if !preferences.fonts.is_valid() || !preferences.syntax.is_valid() {
+        if !preferences.fonts.is_valid()
+            || !preferences.syntax.is_valid()
+            || preferences.shortcuts.validate(Platform::current()).is_err()
+        {
             return None;
         }
         self.preferences = preferences.clone();
@@ -91,6 +97,7 @@ struct PendingOverrides {
     appearance: Option<AppearancePreference>,
     preset: Option<ThemePreset>,
     fonts: [Option<Option<String>>; 4],
+    shortcuts: ShortcutPatch,
     material_enabled: Option<bool>,
     material_intensity: Option<MaterialIntensity>,
     locale: Option<Option<String>>,
@@ -107,6 +114,7 @@ impl PendingOverrides {
                     Some(preferences.fonts.get(*target).map(str::to_owned));
             }
             SettingsIntent::ResetFonts => self.fonts = std::array::from_fn(|_| Some(None)),
+            SettingsIntent::Shortcuts(patch) => self.shortcuts.extend(patch.clone()),
             SettingsIntent::MaterialEnabled(value) => self.material_enabled = Some(*value),
             SettingsIntent::MaterialIntensity(value) => self.material_intensity = Some(*value),
             SettingsIntent::ResetMaterials => {
@@ -121,6 +129,11 @@ impl PendingOverrides {
     }
 
     fn merge(&self, preferences: &mut SettingsPreferences) {
+        let mut shortcuts = preferences.shortcuts.clone();
+        shortcuts.apply(&self.shortcuts);
+        if shortcuts.validate(Platform::current()).is_ok() {
+            preferences.shortcuts = shortcuts;
+        }
         if let Some(value) = self.appearance {
             preferences.appearance = value;
         }
@@ -156,6 +169,7 @@ fn apply(preferences: &mut SettingsPreferences, intent: &SettingsIntent) {
         SettingsIntent::ThemePreset(value) => preferences.theme_preset = *value,
         SettingsIntent::Font(target, family) => preferences.fonts.set(*target, family.clone()),
         SettingsIntent::ResetFonts => preferences.fonts = FontPreferences::default(),
+        SettingsIntent::Shortcuts(patch) => preferences.shortcuts.apply(patch),
         SettingsIntent::MaterialEnabled(value) => preferences.materials.enabled = *value,
         SettingsIntent::MaterialIntensity(value) => preferences.materials.intensity = *value,
         SettingsIntent::ResetMaterials => preferences.materials = MaterialPreferences::default(),

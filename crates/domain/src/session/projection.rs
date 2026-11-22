@@ -100,9 +100,52 @@ pub struct ConversationState {
     next_observation_sequence: u64,
 }
 
+/// Completion evidence sampled from the full conversation before clipping the reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkCompletion {
+    pub duration: Duration,
+    pub failed: bool,
+}
+
+impl WorkCompletion {
+    pub fn observe(state: &ConversationState, runtime: &crate::RuntimeState) -> Option<Self> {
+        if !state.phase.is_finished()
+            || !matches!(
+                runtime,
+                crate::RuntimeState::Idle | crate::RuntimeState::Dormant
+            )
+        {
+            return None;
+        }
+        let answer = state.timeline.iter().rev().find_map(|item| match item {
+            TimelineItem::Message(message) | TimelineItem::HistoryMessage(message)
+                if matches!(message.role, MessageRole::User | MessageRole::Assistant) =>
+            {
+                Some(message)
+            }
+            _ => None,
+        });
+        let failed = state.phase == ConversationPhase::Failed
+            || answer.is_some_and(|message| message.was_failed());
+        if answer.is_some_and(|message| message.was_aborted())
+            || !(failed || answer.is_some_and(|message| message.role == MessageRole::Assistant))
+        {
+            return None;
+        }
+        state.timeline.iter().rev().find_map(|item| match item {
+            TimelineItem::WorkDuration(duration) => Some(Self {
+                duration: *duration,
+                failed,
+            }),
+            _ => None,
+        })
+    }
+}
+
 /// Authoritative projection for observers, excluding unsubmitted client drafts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConversationSnapshot {
+    pub work_completion: Option<WorkCompletion>,
     pub timeline: Vec<TimelineItem>,
     pub timeline_sequences: Vec<Option<u64>>,
     pub suspended_streams: Vec<StreamingMessage>,
@@ -146,6 +189,7 @@ pub struct ConversationSnapshot {
 impl From<&ConversationState> for ConversationSnapshot {
     fn from(state: &ConversationState) -> Self {
         Self {
+            work_completion: None,
             timeline: state.timeline.clone(),
             timeline_sequences: state.timeline_sequences.clone(),
             suspended_streams: state.suspended_streams.clone(),
@@ -196,6 +240,7 @@ impl ConversationState {
     /// Replace observed facts while preserving drafts owned by this client.
     pub fn replace_observation(&mut self, snapshot: ConversationSnapshot) {
         let ConversationSnapshot {
+            work_completion: _,
             timeline,
             timeline_sequences,
             suspended_streams,

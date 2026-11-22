@@ -352,7 +352,7 @@ impl ViewState {
     }
 
     pub(crate) fn select_workspace(&self, key: octarium_api::WorkspaceKey) {
-        if self.navigation_blocked() {
+        if self.is_current_workspace(&key) || self.navigation_blocked() {
             return;
         }
         if let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref() {

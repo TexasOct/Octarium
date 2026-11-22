@@ -566,6 +566,20 @@ impl DaemonState {
         }
     }
 
+    /// Capture read access for a connection-level observer without acquiring a workspace.
+    pub(crate) fn member_registry(&self) -> octarium_store::workspaces::WorkspaceRegistryAdapter {
+        self.owner.lock_or_recover().registry()
+    }
+
+    pub(crate) fn resident_sources(&self) -> HashMap<WorkspaceKey, BackendHandle> {
+        self.workspaces
+            .lock_or_recover()
+            .iter()
+            .filter(|(_, slot)| slot.release.is_none())
+            .map(|(key, slot)| (key.clone(), slot.handle.clone()))
+            .collect()
+    }
+
     /// Read the registry without composition; used before a workspace exists.
     pub fn registry_snapshot(&self) -> Result<WireRegistrySnapshot, WireBackendError> {
         let owner = self.owner.lock_or_recover();
@@ -929,6 +943,62 @@ impl DaemonState {
                 ),
             )),
         }
+    }
+
+    /// Read-only lease check: no workspace acquisition or file scope creation.
+    pub(crate) fn with_leased_workspace<T>(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+        read: impl FnOnce(&BackendHandle) -> Result<T, WireBackendError>,
+    ) -> Result<T, WireBackendError> {
+        let slots = self.workspaces.try_lock().map_err(|_| {
+            WireBackendError::new(
+                WireErrorCode::Busy,
+                "workspace lease is temporarily unavailable",
+            )
+        })?;
+        let slot = slots
+            .get(workspace)
+            .filter(|slot| slot.release.is_none() && slot.owners.contains_key(&origin))
+            .ok_or_else(|| {
+                WireBackendError::new(
+                    WireErrorCode::Denied,
+                    "workspace is not leased to this connection",
+                )
+            })?;
+        read(&slot.handle)
+    }
+
+    /// Capture or revalidate the exact leased workspace incarnation without
+    /// creating a file observer or retaining another workspace reference.
+    pub(crate) fn with_detail_source<T>(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+        expected: Option<u64>,
+        use_grant: impl FnOnce(&BackendHandle, u64) -> Result<T, WireBackendError>,
+    ) -> Result<T, WireBackendError> {
+        let slots = self.workspaces.lock_or_recover();
+        let slot = slots
+            .get(workspace)
+            .filter(|slot| slot.release.is_none() && slot.owners.contains_key(&origin))
+            .ok_or_else(|| {
+                WireBackendError::new(WireErrorCode::Denied, "workspace is not leased for detail")
+            })?;
+        // The scope serial is allocated on first use and revoked synchronously
+        // with the last lease reference (even when the service remains resident).
+        if expected.is_none() {
+            self.files.acquire_scope(origin, workspace);
+        }
+        let generation = self
+            .files
+            .scope_generation(origin, workspace)
+            .filter(|generation| expected.is_none_or(|expected| *generation == expected))
+            .ok_or_else(|| {
+                WireBackendError::new(WireErrorCode::Denied, "workspace detail grant was revoked")
+            })?;
+        use_grant(&slot.handle, generation)
     }
 
     /// PTY admission and workspace retirement share the slot lock. This only

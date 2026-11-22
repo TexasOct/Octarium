@@ -1,12 +1,11 @@
 //! Workspace display facts. Registry membership does not grant observation authority.
 use std::{collections::HashMap, path::PathBuf};
 
-use octarium_api::WorkspaceKey;
-use octarium_domain::RuntimeState;
+use octarium_api::{WorkspaceKey, observe::summary::Activity as MemberActivity};
 use octarium_i18n::message::MessageId;
 
 use super::binding::Mode;
-use crate::nsh::window::model::{Model, Status, WorkspaceRow};
+use crate::nsh::window::model::{Model, WorkspaceRow};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Activity {
@@ -26,43 +25,21 @@ impl Activity {
         }
     }
 
-    fn from_session(state: &RuntimeState, pending_permission: bool) -> Self {
-        if pending_permission
-            || matches!(
-                state,
-                RuntimeState::WaitingForInput | RuntimeState::Crashed { .. }
-            )
-        {
-            return Self::Attention;
-        }
-        match state {
-            RuntimeState::Starting
-            | RuntimeState::Running
-            | RuntimeState::Retrying
-            | RuntimeState::Compacting
-            | RuntimeState::Stopping => Self::Active,
-            _ => Self::Quiet,
-        }
-    }
-
     fn observed(model: &Model, key: &WorkspaceKey) -> Self {
         if !model.connected
-            || !matches!(model.status, Status::Observing)
-            || model.selected.as_ref() != Some(key)
             || !model
-                .service
+                .registry_service
                 .as_ref()
-                .is_some_and(|service| service.backend == key.backend)
+                .is_some_and(|s| s.backend == key.backend)
         {
             return Self::Unobserved;
         }
-        model
-            .sessions
-            .iter()
-            .filter(|row| &row.key.workspace == key)
-            .map(|row| Self::from_session(&row.state, !row.permissions.is_empty()))
-            .min()
-            .unwrap_or(Self::Quiet)
+        match model.member_activity.get(key).map(|row| row.activity) {
+            Some(MemberActivity::Error | MemberActivity::NeedsAttention) => Self::Attention,
+            Some(MemberActivity::Active) => Self::Active,
+            Some(MemberActivity::Completed | MemberActivity::Idle) => Self::Quiet,
+            _ => Self::Unobserved,
+        }
     }
 }
 
@@ -130,26 +107,5 @@ impl Summary {
                 Activity::Unobserved
             },
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn attention_wins_over_active_and_quiet_sessions() {
-        use RuntimeState::*;
-        assert_eq!(Activity::from_session(&Running, true), Activity::Attention);
-        assert_eq!(
-            Activity::from_session(&WaitingForInput, false),
-            Activity::Attention
-        );
-        assert_eq!(Activity::from_session(&Idle, false), Activity::Quiet);
-        let summary = [Idle, Compacting, WaitingForInput]
-            .iter()
-            .map(|state| Activity::from_session(state, false))
-            .min();
-        assert_eq!(summary, Some(Activity::Attention));
     }
 }

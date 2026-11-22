@@ -45,6 +45,8 @@ impl Connection {
         let editors = Arc::new(Mutex::new(HashMap::new()));
         let worker_editors = editors.clone();
         let (panes, pane_intents) = mpsc::sync_channel(16);
+        let reading_demand = session::details::DemandSlot::default();
+        let worker_reading_demand = reading_demand.clone();
         let (projects, project_roots) = mpsc::sync_channel(2);
         let (creations, creation_intents) = mpsc::sync_channel(1);
         let git = GitReader::start()?;
@@ -80,6 +82,8 @@ impl Connection {
                     terminal: worker_terminal,
                     terminals: worker_terminals,
                     editors: worker_editors,
+                    viewport_cache: viewport_cache::Cache::open(client_directory.clone()),
+                    viewport_handoffs: Default::default(),
                     backend: BackendOwner::new(profile, client_directory),
                     actions: pending,
                     latest: mailbox,
@@ -89,6 +93,7 @@ impl Connection {
                     model: Snapshot::connecting(1),
                     inbox,
                     pane_intents,
+                    reading_demand: worker_reading_demand,
                     file_creates: worker_file_creates,
                     project_roots,
                     creation_intents,
@@ -129,6 +134,7 @@ impl Connection {
             sessions: Rc::new(sessions),
             locale,
             panes,
+            reading_demand,
             #[cfg(test)]
             registry_refreshes: Default::default(),
             file_creates,
@@ -203,9 +209,13 @@ impl Worker {
         self.model.error = Some(error);
         self.model.service = None;
         self.model.registry_service = None;
+        self.model.member_activity = Default::default();
         self.model.registry_request = None;
+        self.model.history.clear();
         for row in &mut self.model.sessions {
             row.withdraw();
+            row.transcript = Default::default();
+            row.reading_namespace = 0;
         }
         // Withdrawal changes every retained row and is a full replacement of
         // the observable session scope.
@@ -320,6 +330,7 @@ impl Worker {
                 for key in discovery_changed {
                     self.inbox.mark_dirty(key);
                 }
+                changed |= self.poll_details();
                 changed |= self.add_projects();
                 changed |= self.create_sessions();
                 changed |= self.commands();
@@ -346,7 +357,8 @@ impl Worker {
                     self.inbox.mark_dirty(snapshot.key.clone());
                 }
             }
-            if self.session.poll_inspections(
+            if self.inbox.poll_inspections(
+                &mut self.session,
                 self.model.request,
                 self.model.service.as_ref(),
                 &self.snapshots,
@@ -369,6 +381,7 @@ impl Worker {
             changed |= self.apply_locale();
             changed |= self.inbox.poll_history();
             changed |= self.refresh_server_hostname();
+            changed |= self.backend.poll_member_activity(&mut self.model);
             if changed {
                 self.project_sessions();
             }
@@ -377,6 +390,7 @@ impl Worker {
             if changed {
                 self.publish_with_files_hint(files_changed);
             }
+            self.viewport_cache.flush(Instant::now());
             thread::park_timeout(POLL_INTERVAL);
         }
         // Accepted draft writes outlive their observers. Cleanup never joins on the UI.
@@ -385,5 +399,6 @@ impl Worker {
         self.withdraw_sessions();
         self.retire_sessions();
         self.backend.disconnect();
+        self.viewport_cache.finish();
     }
 }

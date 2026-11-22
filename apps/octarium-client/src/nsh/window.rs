@@ -56,6 +56,7 @@ pub(crate) type LinkFeedback =
 type ShellCopy = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
 type ReadingRenderer = Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>;
 type LayoutCheckpoint = Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>;
+type RestoreObservedLayout = Rc<std::cell::RefCell<Option<Rc<dyn Fn(&ViewState)>>>>;
 
 /// Explicit shell destination. Backend model selection never changes this.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,6 +156,7 @@ pub(crate) struct ViewState {
     pub(in crate::nsh) presentation:
         Rc<std::cell::OnceCell<octarium_store::persistence::client_store::ClientStore>>,
     layout_checkpoint: LayoutCheckpoint,
+    restore_observed_layout: RestoreObservedLayout,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,
     workspace_creation: Signal<Option<workspace::Creation>>,
     project_registration: Rc<std::cell::RefCell<Option<workspace::ProjectRegistration>>>,

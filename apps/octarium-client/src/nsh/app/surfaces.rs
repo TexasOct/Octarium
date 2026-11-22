@@ -8,13 +8,22 @@ use super::Locale;
 use crate::nsh::{
     ui::{
         pages::{
-            workspace::{workspace_area, workspace_inspector, workspace_landing, workspace_tiles},
+            workspace::{
+                workspace_area, workspace_inspector, workspace_landing, workspace_tiles,
+                workspace_visible,
+            },
             workspace_draft::draft_area,
         },
         shell::{layout::Layout, material, sidebar, titlebar},
     },
     window::ViewState,
 };
+
+pub(super) fn style_workspace_frame(frame: View, compact: Memo<bool>) -> View {
+    frame
+        .border(px(0.0))
+        .style_when(move || !compact.get(), |s| s.shadow_xs())
+}
 
 pub(super) fn mount(
     state: ViewState,
@@ -61,6 +70,7 @@ pub(super) fn mount(
     let file_family = settings.font_family(FontTarget::File);
     let terminal_family = settings.font_family(FontTarget::Terminal);
     let compact = layout.compact;
+    let workspace_visible = workspace_visible(&state, settings_open);
     let workspace_state = state.clone();
     let workspace_layout = layout.clone();
     pages
@@ -80,7 +90,7 @@ pub(super) fn mount(
                 let landing =
                     workspace_landing(workspace_state.clone(), workspace_layout.clone(), copy)
                         .style_when(move || selected.get(), |s| s.hidden());
-                octarium_ui_surface::dock::frame_scoped(compact, move || {
+                let frame = octarium_ui_surface::dock::frame_scoped(compact, move || {
                     // Construct the retained hosts while the frame's native clip is in scope.
                     octarium_ui_surface::window::retained_page(move || !selected.get())
                         .flex_row()
@@ -88,8 +98,8 @@ pub(super) fn mount(
                             workspace_state.clone(),
                             workspace_layout.clone(),
                             native_ui_family,
-                            file_family,
-                            terminal_family,
+                            workspace_visible,
+                            (file_family, terminal_family),
                             copy,
                             syntax.clone(),
                         ))
@@ -99,10 +109,11 @@ pub(super) fn mount(
                             copy,
                         ))
                         .into_element()
-                })
-                .bg(workspace_fill)
-                .child(landing)
-                .into_element()
+                });
+                style_workspace_frame(frame, compact)
+                    .bg(workspace_fill)
+                    .child(landing)
+                    .into_element()
             },
         )
         .expect("unique workspace page");

@@ -109,7 +109,11 @@ pub(in crate::nsh) fn initial_title(text: &str) -> String {
     }
 }
 
-pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoElement {
+pub(super) fn actions(
+    state: ViewState,
+    copy: Copy,
+    input: Input,
+) -> (impl IntoElement, Rc<dyn Fn()>) {
     let model = state.model;
     let page = state.page;
     let composing = state.draft_composing;
@@ -178,7 +182,7 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
             && ready().is_some()
             && input.body.with(|body| input.editor.ready_for_text(body))
     });
-    let send = move || {
+    let send: Rc<dyn Fn()> = Rc::new(move || {
         if !can_send.get_untracked() {
             return;
         }
@@ -222,8 +226,10 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
             *pending.borrow_mut() = Some((receipt, input.save.revision.get_untracked()));
             input.sending.set(true);
         }
-    };
-    view()
+    });
+    let press = send.clone();
+    let shortcuts = use_context::<octarium_ui_sessions::composer::view::ComposerShortcuts>();
+    let toolbar = view()
         .flex_row()
         .items_center()
         .gap(px(space::SM))
@@ -242,11 +248,27 @@ pub(super) fn actions(state: ViewState, copy: Copy, input: Input) -> impl IntoEl
             .modern_secondary(),
         )
         .child(
-            style::send_action_with_availability(computed(move || !can_send.get()))
-                .disabled(move || !can_send.get())
-                .accessibility_label(move || {
-                    Some(tr(copy, MessageId::WorkspaceDraftSendAccessibility).into())
-                })
-                .on_press(send),
-        )
+            view()
+                .tooltip(octarium_ui_theme::occlusion::TooltipContent(
+                    text(move || {
+                        let label = tr(copy, MessageId::WorkspaceDraftSendAccessibility);
+                        if let Some(hint) = shortcuts.and_then(|keys| keys.hint()) {
+                            format!("{label} · {hint}")
+                        } else {
+                            label
+                        }
+                    })
+                    .modern_secondary()
+                    .into_element(),
+                ))
+                .child(
+                    style::send_action_with_availability(computed(move || !can_send.get()))
+                        .disabled(move || !can_send.get())
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::WorkspaceDraftSendAccessibility).into())
+                        })
+                        .on_press(move || press()),
+                ),
+        );
+    (toolbar, send)
 }

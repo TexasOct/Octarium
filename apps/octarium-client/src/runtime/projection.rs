@@ -48,13 +48,7 @@ fn session_source_changed(previous: &SessionSnapshot, next: &SessionSnapshot) ->
         || previous.summary.unread_activity != next.summary.unread_activity
         || previous.summary.last_activity != next.summary.last_activity
         || previous.settings.agent != next.settings.agent
-        || previous.conversation.phase != next.conversation.phase
-        || previous.conversation.subagents != next.conversation.subagents
-        || previous.conversation.subagent_observation != next.conversation.subagent_observation
-        || previous.conversation.subagent_protocol_error
-            != next.conversation.subagent_protocol_error
-        || previous.conversation.subagent_status_uncertain
-            != next.conversation.subagent_status_uncertain
+        || previous.conversation.work_completion != next.conversation.work_completion
         || previous.read_state != next.read_state
         || previous.permission_timeout != next.permission_timeout
         || previous.queue != next.queue

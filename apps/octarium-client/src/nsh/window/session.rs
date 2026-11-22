@@ -1,6 +1,8 @@
 //! Session selection, creation and host custody.
-use octarium_ui_message::navigation::{Navigation, NavigationIntent};
-pub(crate) use octarium_ui_message::view::transcript::ReadingSource;
+use octarium_ui_message::{
+    navigation::{Navigation, NavigationIntent},
+    view::transcript::ReadingSource,
+};
 
 use super::*;
 

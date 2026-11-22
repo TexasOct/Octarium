@@ -34,12 +34,22 @@ pub(crate) struct MenuHarness {
 
 impl MenuHarness {
     pub(crate) fn new(root: &Root, width: f32, height: f32) -> Self {
+        Self::with_motion(root, width, height, false)
+    }
+
+    /// For tests of menu behavior that do not advance a display clock.
+    pub(crate) fn without_motion(root: &Root, width: f32, height: f32) -> Self {
+        Self::with_motion(root, width, height, true)
+    }
+
+    fn with_motion(root: &Root, width: f32, height: f32, reduce_motion: bool) -> Self {
         let size = Size::new(Points(width), Points(height));
         let mut core = Core::new(ApproxTextEngine, size);
         core.set_environment(nsh_core::element::Environment {
             window: size,
             os: nsh_core::platform::Os::MacOs,
             idiom: nsh_core::platform::Idiom::Desktop,
+            reduce_motion,
             ..Default::default()
         });
         core.set_components(nsh_base::registry());
@@ -424,7 +434,7 @@ fn MenuFixture() -> impl IntoElement {
 
 #[test]
 fn keyboard_skips_disabled_actions_and_restores_the_trigger_after_selection() {
-    let mut app = MenuHarness::new(&Root::new::<MenuFixture>(|| ()), 620.0, 400.0);
+    let mut app = MenuHarness::without_motion(&Root::new::<MenuFixture>(|| ()), 620.0, 400.0);
     let trigger = app.labels["Actions"];
     app.focus(trigger);
     app.settle();
@@ -459,7 +469,7 @@ fn commands_capture_the_original_target_until_the_next_opening() {
 
 #[test]
 fn escape_and_new_composition_close_the_menu_and_block_reopening() {
-    let mut app = MenuHarness::new(&Root::new::<MenuFixture>(|| ()), 620.0, 400.0);
+    let mut app = MenuHarness::without_motion(&Root::new::<MenuFixture>(|| ()), 620.0, 400.0);
     app.press("Actions");
     assert!(app.has_menu());
     app.key("escape");

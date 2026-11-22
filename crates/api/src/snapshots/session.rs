@@ -113,6 +113,24 @@ pub struct SessionSnapshot {
     pub queue_state: Option<octarium_domain::session::queue::QueueState>,
 }
 impl SessionSnapshot {
+    /// Workspace controls do not carry reading or transcript provenance.
+    /// The tab completion fact is the only conversation field on this lane.
+    pub fn workspace_control(&self) -> Self {
+        let mut conversation = ConversationSnapshot::from(
+            &octarium_domain::session::projection::ConversationState::default(),
+        );
+        conversation.work_completion = self.conversation.work_completion;
+        let mut control = self.with_reading(conversation, Default::default(), None);
+        // Unnamed tabs may use the first message as their title. Never send
+        // the full prompt through that fallback.
+        if let Some(preview) = &mut control.summary.first_message
+            && preview.len() > 1024
+        {
+            *preview = preview[..preview.floor_char_boundary(1024)].into();
+        }
+        control
+    }
+
     /// Contiguous observer window over the historical timeline.
     ///
     /// Retains a suffix of `timeline_limit` items plus only the activity and
@@ -133,6 +151,7 @@ impl SessionSnapshot {
             };
         }
         keep!(
+            work_completion,
             suspended_streams,
             hook_retention,
             plan,
@@ -200,16 +219,29 @@ impl SessionSnapshot {
                 _ => None,
             })
             .collect();
+        // Pending records are deliberately absent from the reading window.
+        // Do not promote their remaining metadata to confirmed evidence.
+        let pending: std::collections::HashSet<_> = source
+            .pending_appended_entries
+            .iter()
+            .chain(&source.pending_history_updates)
+            .filter_map(|entry| entry.meta.id.as_deref())
+            .filter(|id| ids.contains(id))
+            .collect();
         body.history_entries = source
             .history_entries
             .iter()
             .filter(|entry| entry.id.as_deref().is_some_and(|id| ids.contains(id)))
             .map(|entry| {
-                octarium_domain::session::history::EntryMeta::without_raw(
+                let mut meta = octarium_domain::session::history::EntryMeta::without_raw(
                     entry.id.clone(),
                     entry.parent_id.clone(),
                     entry.timestamp.clone(),
-                )
+                );
+                if entry.id.as_deref().is_some_and(|id| !pending.contains(id)) {
+                    meta.canonical_kind = entry.canonical_kind;
+                }
+                meta
             })
             .collect();
         // Completed activities stay only while referenced by the retained suffix.
@@ -253,8 +285,22 @@ impl SessionSnapshot {
             .len()
             .saturating_sub(body.history_entries.len())
             .saturating_add(source.hidden_history_entries.len());
-        // Do not use `..self.clone()`: that also clones the full conversation
-        // and transcript only to discard them after constructing this window.
+        self.with_reading(
+            body,
+            transcript,
+            Some(ReadingWindow {
+                timeline_start: start as u64,
+                omitted_entries: omitted as u64,
+            }),
+        )
+    }
+
+    fn with_reading(
+        &self,
+        conversation: ConversationSnapshot,
+        transcript: octarium_domain::session::provenance::TranscriptSnapshot,
+        reading_window: Option<ReadingWindow>,
+    ) -> Self {
         Self {
             key: self.key.clone(),
             summary: self.summary.clone(),
@@ -268,12 +314,9 @@ impl SessionSnapshot {
             extension_request_version: self.extension_request_version,
             editor_text: self.editor_text.clone(),
             revision: self.revision,
-            conversation: body,
+            conversation,
             transcript,
-            reading_window: Some(ReadingWindow {
-                timeline_start: start as u64,
-                omitted_entries: omitted as u64,
-            }),
+            reading_window,
             read_state: self.read_state.clone(),
             settings: self.settings.clone(),
             runtime: self.runtime.clone(),

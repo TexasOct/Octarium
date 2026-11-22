@@ -22,6 +22,21 @@ pub struct ReleaseProgress {
     pub released: Vec<RuntimeLease>,
     pub failures: Vec<crate::BackendError>,
 }
+/// A display-only stamp for an exact retained session publication, not the
+/// stream cursor, a history-page cursor, or authority to perform operations.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ViewportSource {
+    pub service: crate::ServiceId,
+    pub publication: std::num::NonZeroU64,
+}
+
+pub struct SessionDetailSubscription {
+    pub snapshot: Arc<SessionSnapshot>,
+    pub cursor: EventCursor,
+    pub publication: std::num::NonZeroU64,
+    pub subscription: Subscription<crate::events::BackendEvent>,
+}
+
 pub struct SnapshotSubscription {
     pub snapshot: BackendSnapshot,
     pub subscription: Subscription<crate::events::BackendEvent>,

@@ -67,23 +67,18 @@ fn backend(session: SessionSnapshot) -> BackendSnapshot {
 }
 
 #[test]
-fn malformed_stream_delta_recovers_from_a_fresh_windowed_socket_snapshot() {
-    exercise_stream_delta_recovery(false);
+fn wrong_control_patch_cursor_recovers_from_a_fresh_workspace_control_snapshot() {
+    exercise_control_patch_recovery(false);
 }
 
 #[test]
-fn malformed_stream_delta_recovery_frees_the_old_subscription_at_capacity() {
-    exercise_stream_delta_recovery(true);
+fn wrong_control_patch_cursor_recovery_frees_the_old_subscription_at_capacity() {
+    exercise_control_patch_recovery(true);
 }
 
-fn exercise_stream_delta_recovery(at_capacity: bool) {
+fn exercise_control_patch_recovery(at_capacity: bool) {
     use std::time::Instant;
 
-    use octarium_domain::session::{
-        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
-        projection::StreamingMessage,
-        provenance::StreamEpoch,
-    };
     use octarium_protocol::{ChannelId, FrameKind, encode};
     use octarium_transport::Transport;
     use octarium_wire::{
@@ -96,58 +91,29 @@ fn exercise_stream_delta_recovery(at_capacity: bool) {
         session::WireSessionSnapshot,
     };
 
-    use crate::ipc::backend::permissions::tests::{
-        pair_with_stream_delta, reply, request, workspace,
-    };
+    use crate::ipc::backend::permissions::tests::{pair, reply, request, workspace};
 
     let mut before = snapshot();
     before.key.workspace = workspace().to_api().unwrap();
-    let mut message =
-        NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
-    message.observation_sequence = Some(4);
-    let mut draft = StreamingMessage {
-        message: Some(message),
-        ..Default::default()
-    };
-    draft.blocks.insert(4, ContentBlock::Text("雪".into()));
-    before.conversation.streaming = Some(draft);
-    before.transcript.active = Some(StreamEpoch {
-        epoch: 5,
-        generation: before.generation,
-        producer_message_id: None,
-        role: MessageRole::Assistant,
-        tool_call_id: None,
-        tool_name: None,
-        is_error: false,
-    });
     let mut after = before.clone();
-    after.transcript.stream += 1;
-    after
-        .conversation
-        .streaming
-        .as_mut()
-        .unwrap()
-        .apply_delta(MessageDelta::Text {
-            index: 4,
-            delta: "🦀".into(),
-        });
-    let mut bad =
-        WireSessionUpdate::between_with_stream_delta(&before, &after, 10, Some(12)).unwrap();
-    bad.stream_delta.as_mut().unwrap().ops[0].offset_bytes = 1;
+    after.summary.unread_activity = true;
+    after.revision += 1;
+    // This patch names a baseline the client has never observed.
+    let bad = WireSessionUpdate::between(&before, &after, 9).unwrap();
     let seed = backend(before.clone());
     let service = seed.cursor.service.clone();
     let expected = after.clone();
     let (allow_refresh, permitted) = std::sync::mpsc::channel();
     let (refresh_requested, observed_refresh) = std::sync::mpsc::channel();
     let (finish, finished) = std::sync::mpsc::channel();
-    let (client, server) = pair_with_stream_delta(move |mut lane, link| {
+    let (client, server) = pair(move |mut lane, link| {
         let send_snapshot = |lane: &mut octarium_transport::UnixTransport,
                              call: octarium_protocol::OperationRequest,
                              revision,
                              row: &SessionSnapshot| {
             assert_eq!(call.name.as_str(), OPERATION_SUBSCRIBE);
-            assert_eq!(call.arguments["mode"], "windowed");
-            assert_eq!(call.arguments["stream_delta"], true);
+            assert_eq!(call.arguments["mode"], "workspace_control");
+
             let id = call.arguments["subscription"].as_u64().unwrap();
             reply(
                 lane,
@@ -231,7 +197,7 @@ fn exercise_stream_delta_recovery(at_capacity: bool) {
         finished.recv_timeout(Duration::from_secs(5)).unwrap();
     });
     let (initial, subscription) = client
-        .subscribe_windowed(&workspace(), all_subscription_resources(&workspace()))
+        .subscribe_workspace_control(&workspace(), all_subscription_resources(&workspace()))
         .unwrap();
     let WireSubscribeResult::Snapshot { snapshot: initial } = initial.result else {
         panic!("snapshot")

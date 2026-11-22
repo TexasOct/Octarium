@@ -18,6 +18,7 @@ use octarium_domain::session::{
     conversation::TimelineItem,
     message::{ContentBlock, MessageRole, NormalizedMessage},
 };
+use octarium_ui_message::navigation::PublishedProjection;
 use serde_json::json;
 
 use super::*;
@@ -1085,7 +1086,7 @@ fn dirty_projection_rebuilds_only_the_touched_rows_and_covers_local_ack() {
 }
 
 #[test]
-fn project_publishes_the_live_transcript_from_the_history_owner() {
+fn only_detail_populates_a_reading_and_withdrawal_parks_it() {
     let mut fixture = Fixture::new();
     let key = fixture.rows[0].key.clone();
     let mut snapshot = (*fixture.snapshots[&key]).clone();
@@ -1098,17 +1099,36 @@ fn project_publishes_the_live_transcript_from_the_history_owner() {
             json!({ "id": "live" }),
         )));
     snapshot.conversation.leaf_id = Some("live".into());
-    fixture.snapshots.insert(key.clone(), Arc::new(snapshot));
-
+    let detail = Arc::new(snapshot);
+    fixture.snapshots.insert(key.clone(), detail.clone());
     fixture.project(true);
+    assert!(fixture.rows[0].transcript.is_empty());
+    assert_eq!(fixture.rows[0].reading_namespace, 0);
+    assert!(!fixture.inbox.reading_available(&key));
 
-    assert!(!fixture.rows[0].transcript.is_empty());
-    assert_ne!(fixture.rows[0].reading_namespace, 0);
+    assert!(
+        fixture
+            .inbox
+            .update_detail_reading(key.clone(), Some(detail))
+    );
+    fixture.project(true);
+    let transcript = fixture.rows[0].transcript.clone();
+    let namespace = fixture.rows[0].reading_namespace;
+    assert!(!transcript.is_empty());
+    assert_ne!(namespace, 0);
+
+    assert!(fixture.inbox.update_detail_reading(key.clone(), None));
+    fixture.project(true);
+    assert!(!fixture.inbox.reading_available(&key));
+    assert_eq!(fixture.rows[0].transcript, transcript);
+    assert_eq!(fixture.rows[0].reading_namespace, namespace);
 }
 
 #[test]
 fn navigation_is_fenced_by_the_published_reading_handle() {
-    use octarium_ui_message::navigation::{Navigation, NavigationIntent, ViewportAnchor};
+    use octarium_ui_message::navigation::{
+        Navigation, NavigationIntent, ViewportAnchor, ViewportSample,
+    };
 
     let mut fixture = Fixture::new();
     let key = fixture.rows[0].key.clone();
@@ -1122,17 +1142,49 @@ fn navigation_is_fenced_by_the_published_reading_handle() {
             json!({ "id": "live" }),
         )));
     snapshot.conversation.leaf_id = Some("live".into());
-    fixture.snapshots.insert(key.clone(), Arc::new(snapshot));
+    fixture
+        .inbox
+        .update_detail_reading(key.clone(), Some(Arc::new(snapshot)));
     fixture.project(true);
 
     let namespace = fixture.rows[0].reading_namespace;
     let row = fixture.rows[0].transcript[0].id;
-    let intent = NavigationIntent {
+    let tail_sample = NavigationIntent {
         namespace,
         sequence: 1,
         action: Navigation::Viewport {
-            anchor: ViewportAnchor { row, intra: 0.0 },
-            visible: vec![row],
+            sample: ViewportSample {
+                anchor: ViewportAnchor { row, intra: 0.0 },
+                visible: vec![row],
+                following: true,
+            },
+            projection: PublishedProjection::new(&fixture.rows[0].transcript),
+            measured_at: Instant::now(),
+        },
+    };
+    assert!(fixture.inbox.history.navigate(&key, tail_sample).unwrap());
+    let navigation = fixture.inbox.history_navigation(&key).unwrap();
+    assert!(navigation.following, "sampling the tail must not pause it");
+    assert!(navigation.anchor.is_none(), "tail sampling must not pin it");
+    assert_eq!(fixture.inbox.history_viewport(&key).unwrap().visible, [row]);
+
+    let follow = NavigationIntent {
+        namespace,
+        sequence: 2,
+        action: Navigation::Follow(false),
+    };
+    assert!(fixture.inbox.history.navigate(&key, follow).unwrap());
+    let intent = NavigationIntent {
+        namespace,
+        sequence: 3,
+        action: Navigation::Viewport {
+            sample: ViewportSample {
+                anchor: ViewportAnchor { row, intra: 0.0 },
+                visible: vec![row],
+                following: false,
+            },
+            projection: PublishedProjection::new(&fixture.rows[0].transcript),
+            measured_at: Instant::now(),
         },
     };
     assert!(
@@ -1157,28 +1209,13 @@ fn navigation_is_fenced_by_the_published_reading_handle() {
         "a stale sequence is ignored"
     );
 
-    let follow = NavigationIntent {
-        namespace,
-        sequence: 2,
-        action: Navigation::Follow(false),
-    };
-    assert!(fixture.inbox.history.navigate(&key, follow).unwrap());
-    assert_eq!(
-        fixture
-            .inbox
-            .history_navigation(&key)
-            .unwrap()
-            .latest_revision,
-        0,
-        "Follow is not a JumpLatest epoch"
-    );
-
     let jump = NavigationIntent {
         namespace,
-        sequence: 3,
+        sequence: 4,
         action: Navigation::JumpLatest,
     };
     assert!(fixture.inbox.history.navigate(&key, jump).unwrap());
+    assert!(fixture.inbox.history_viewport(&key).is_none());
     let navigation = fixture.inbox.history_navigation(&key).unwrap();
     assert!(navigation.following);
     assert!(navigation.anchor.is_none());
@@ -1188,7 +1225,7 @@ fn navigation_is_fenced_by_the_published_reading_handle() {
     // is projected. Follow is a lane mode, so it must survive that splice.
     let follow_after_jump = NavigationIntent {
         namespace,
-        sequence: 4,
+        sequence: 5,
         action: Navigation::Follow(false),
     };
     assert!(
@@ -1202,7 +1239,234 @@ fn navigation_is_fenced_by_the_published_reading_handle() {
     let navigation = fixture.inbox.history_navigation(&key).unwrap();
     assert!(!navigation.following);
     assert!(navigation.anchor.is_none());
-    assert_eq!(navigation.latest_revision, 3);
+    assert_eq!(navigation.latest_revision, 4);
+}
+
+#[test]
+fn captures_require_visible_current_detail_even_when_rows_and_counters_repeat() {
+    use octarium_domain::session::history::{CanonicalEntryKind, EntryMeta};
+    use octarium_ui_message::navigation::ViewportAnchor;
+
+    let mut fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    let mut snapshot = (*fixture.snapshots[&key]).clone();
+    let mut message = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("visible committed text".into())],
+        json!({}),
+    );
+    message.source_entry_id = Some("saved-entry".into());
+    snapshot.conversation.timeline = vec![TimelineItem::HistoryMessage(message)];
+    let mut meta = EntryMeta::without_raw(Some("saved-entry".into()), None, None);
+    meta.canonical_kind = CanonicalEntryKind::Message;
+    snapshot.conversation.history_entries = vec![meta];
+    let stamp = ViewportSource {
+        service: fixture.backend.service.clone(),
+        publication: std::num::NonZeroU64::new(7).unwrap(),
+    };
+    fixture.inbox.update_detail_with_viewport_source(
+        key.clone(),
+        Some(Arc::new(snapshot.clone())),
+        Some(stamp.clone()),
+    );
+    fixture.project(true);
+    let rows = fixture.rows[0].transcript.clone();
+    let row = rows[0].id;
+    let namespace = fixture.rows[0].reading_namespace;
+    let send = |fixture: &Fixture, request, sequence, rows: &Arc<_>| {
+        fixture
+            .mailbox
+            .navigate_messages(
+                request,
+                key.clone(),
+                NavigationIntent {
+                    namespace,
+                    sequence,
+                    action: Navigation::Viewport {
+                        sample: ViewportSample {
+                            anchor: ViewportAnchor { row, intra: 7.0 },
+                            visible: vec![row],
+                            following: true,
+                        },
+                        projection: PublishedProjection::new(rows),
+                        measured_at: Instant::now(),
+                    },
+                },
+            )
+            .unwrap();
+    };
+    let backend: BackendHandle = fixture.backend.clone();
+    let dispatch = |fixture: &mut Fixture, visible, request| {
+        let outcome = fixture.inbox.dispatch_with_visible_viewports(
+            &mut fixture.handle,
+            Admission {
+                request,
+                published: request,
+                backend: Some(&backend),
+                owner: Some(&mut fixture.owner),
+                snapshots: &fixture.snapshots,
+                project: &|_| None,
+            },
+            |_, _| visible,
+        );
+        assert!(!outcome.changed, "measurement does not publish a new model");
+    };
+    send(&fixture, 1, 1, &rows);
+    dispatch(&mut fixture, false, 1);
+    assert!(fixture.inbox.reading_available(&key)); // Inspector may still need detail.
+    assert!(fixture.inbox.captured_viewport(&key).is_none());
+    send(&fixture, 1, 2, &rows);
+    dispatch(&mut fixture, true, 1);
+    let captured = fixture.inbox.captured_viewport(&key).unwrap();
+    assert_eq!(captured.anchor.entry_id.as_ref(), "saved-entry");
+    assert_eq!(
+        captured.rows[0].blocks[0].text.as_ref(),
+        "visible committed text"
+    );
+    assert_eq!(captured.intra, 7.0);
+    assert_eq!(fixture.inbox.stamped_viewport(&key).unwrap().1, &stamp);
+    assert!(fixture.inbox.history_navigation(&key).unwrap().following);
+
+    fixture.inbox.update_detail_reading(key.clone(), None);
+    assert!(fixture.inbox.captured_viewport(&key).is_none());
+    assert!(fixture.inbox.stamped_viewport(&key).is_none());
+    // A fresh baseline may repeat all its counters and even the exact RowId
+    // but no longer confirm the record. Old measurements never cross it.
+    snapshot.conversation.history_entries[0].canonical_kind = CanonicalEntryKind::Unknown;
+    fixture
+        .inbox
+        .update_detail_reading(key.clone(), Some(Arc::new(snapshot.clone())));
+    send(&fixture, 2, 3, &rows);
+    dispatch(&mut fixture, true, 2);
+    assert!(fixture.inbox.history_viewport(&key).is_none());
+    fixture.project(true);
+    let next = fixture.rows[0].transcript.clone();
+    assert_eq!(next[0].id, row);
+    assert_eq!(fixture.rows[0].reading_namespace, namespace);
+    send(&fixture, 2, 4, &rows);
+    dispatch(&mut fixture, true, 2);
+    assert!(fixture.inbox.history_viewport(&key).is_none());
+    send(&fixture, 1, 5, &next);
+    dispatch(&mut fixture, true, 2);
+    assert!(fixture.inbox.history_viewport(&key).is_none());
+    send(&fixture, 2, 6, &next);
+    dispatch(&mut fixture, true, 2);
+    assert!(fixture.inbox.history_viewport(&key).is_some());
+    assert!(fixture.inbox.captured_viewport(&key).is_none());
+
+    snapshot.conversation.history_entries[0].canonical_kind = CanonicalEntryKind::Message;
+    snapshot.transcript.sources += 1;
+    fixture
+        .inbox
+        .update_detail_reading(key.clone(), Some(Arc::new(snapshot)));
+    send(&fixture, 2, 7, &next);
+    dispatch(&mut fixture, true, 2);
+    assert!(fixture.inbox.history_viewport(&key).is_none());
+    fixture.project(true);
+    let current = fixture.rows[0].transcript.clone();
+    send(&fixture, 2, 8, &current);
+    dispatch(&mut fixture, true, 2);
+    assert!(fixture.inbox.captured_viewport(&key).is_some());
+    fixture.inbox.forget_detail_reading(&key);
+    assert!(fixture.inbox.captured_viewport(&key).is_none());
+    assert_eq!(fixture.backend.admitted.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn passive_viewports_coalesce_outside_the_command_queue() {
+    use octarium_ui_message::navigation::ViewportAnchor;
+
+    let mut fixture = Fixture::new();
+    let key = fixture.rows[0].key.clone();
+    let mut snapshot = (*fixture.snapshots[&key]).clone();
+    snapshot
+        .conversation
+        .timeline
+        .push(TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("visible".into())],
+            json!({ "id": "visible" }),
+        )));
+    snapshot.conversation.leaf_id = Some("visible".into());
+    fixture
+        .inbox
+        .update_detail_reading(key.clone(), Some(Arc::new(snapshot)));
+    fixture.project(true);
+    let namespace = fixture.rows[0].reading_namespace;
+    let row = fixture.rows[0].transcript[0].id;
+    let projection = PublishedProjection::new(&fixture.rows[0].transcript);
+    let sample = |sequence, intra| NavigationIntent {
+        namespace,
+        sequence,
+        action: Navigation::Viewport {
+            sample: ViewportSample {
+                anchor: ViewportAnchor { row, intra },
+                visible: vec![row],
+                following: true,
+            },
+            projection: projection.clone(),
+            measured_at: Instant::now(),
+        },
+    };
+    // More measurements than the entire command budget leave room for the
+    // user's navigation; only the most recent exact reading is sampled.
+    for index in 1..=2 * COMMANDS as u64 {
+        fixture
+            .mailbox
+            .navigate_messages(1, key.clone(), sample(index + 1, index as f32))
+            .unwrap();
+    }
+    fixture
+        .mailbox
+        .navigate_messages(1, key.clone(), sample(1, 0.0))
+        .unwrap();
+    let backend: BackendHandle = fixture.backend.clone();
+    let dispatch = |fixture: &mut Fixture, request| {
+        fixture.inbox.dispatch_with_visible_viewports(
+            &mut fixture.handle,
+            Admission {
+                request,
+                published: request,
+                backend: Some(&backend),
+                owner: Some(&mut fixture.owner),
+                snapshots: &fixture.snapshots,
+                project: &|_| None,
+            },
+            |_, _| true,
+        )
+    };
+    let outcome = dispatch(&mut fixture, 1);
+    assert!(
+        !outcome.changed,
+        "passive tail sample needs no new publication"
+    );
+    assert_eq!(
+        fixture.inbox.history_viewport(&key).unwrap().anchor.intra,
+        (2 * COMMANDS) as f32
+    );
+    assert!(fixture.inbox.history_navigation(&key).unwrap().following);
+
+    let sequence = 2 * COMMANDS as u64 + 2;
+    fixture
+        .mailbox
+        .navigate_messages(1, key.clone(), sample(sequence, 1.0))
+        .unwrap();
+    fixture
+        .mailbox
+        .navigate_messages(
+            1,
+            key.clone(),
+            NavigationIntent {
+                namespace,
+                sequence: sequence + 1,
+                action: Navigation::JumpLatest,
+            },
+        )
+        .expect("samples cannot fill the command queue");
+    let outcome = dispatch(&mut fixture, 1);
+    assert!(outcome.error.is_none());
+    assert!(fixture.inbox.history_viewport(&key).is_none());
+    assert_eq!(fixture.backend.admitted.load(Ordering::SeqCst), 0);
 }
 
 /// History paging needs a real query admission seam. `CommandBackend` only
@@ -1350,9 +1614,9 @@ fn new_unnamed_session_does_not_query_for_earlier_messages() {
 fn history_load_failure_is_published_by_the_pager_without_an_app_toast() {
     let mut fixture = Fixture::new();
     let key = fixture.rows[0].key.clone();
-    fixture.snapshots.insert(
+    fixture.inbox.update_detail_reading(
         key.clone(),
-        Arc::new(super::super::history::paging_snapshot(&key)),
+        Some(Arc::new(super::super::history::paging_snapshot(&key))),
     );
     let backend = HistoryBackend::start(&fixture.backend.service);
     backend.refuse(ErrorCode::ReadFailed);
@@ -1403,7 +1667,9 @@ fn history_retry_runs_after_dispatch_navigation_and_marks_its_lane_dirty() {
     });
 
     let snapshot = Arc::new(super::super::history::paging_snapshot(&key));
-    fixture.snapshots.insert(key.clone(), snapshot.clone());
+    fixture
+        .inbox
+        .update_detail_reading(key.clone(), Some(snapshot.clone()));
     let wait = |inbox: &mut SessionInbox| {
         inbox
             .history

@@ -21,6 +21,19 @@ mod summary;
 pub use resources::*;
 pub use summary::*;
 
+pub const OPERATION_OBSERVE_MEMBERS: &str = "observe.members";
+pub const OPERATION_OBSERVE_SESSION_DETAIL: &str = "observe.session_detail";
+pub const OPERATION_VERIFY_VIEWPORT_SOURCE: &str = "observe.verify_viewport_source";
+
+/// Checks an already captured display source; this requests no rows or lease.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireVerifyViewportSource {
+    pub session: WireSessionKey,
+    pub service: WireServiceId,
+    pub publication: NonZeroU64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WireInterest {

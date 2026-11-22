@@ -54,7 +54,7 @@ fn LongTitleFixture() -> impl IntoElement {
 fn creation_commands_are_in_custom_plus_not_the_options_menu() {
     use crate::nsh::ui::shell::menu::tests::MenuHarness;
 
-    let mut app = MenuHarness::new(&Root::new::<LongTitleFixture>(|| ()), 620.0, 400.0);
+    let mut app = MenuHarness::without_motion(&Root::new::<LongTitleFixture>(|| ()), 620.0, 400.0);
     for (label, creation) in [("New tab", true), ("Panel options", false)] {
         app.press(label);
         assert!(app.has_menu(), "{label} mounts an app-rendered menu");
@@ -163,7 +163,8 @@ fn fixed_panel_menus_expand_to_natural_height_without_scrolling() {
     for label in ["New tab", "Panel options"] {
         let mut natural_height = None::<f32>;
         for height in [400.0, 180.0, 50.0] {
-            let mut app = MenuHarness::new(&Root::new::<LongTitleFixture>(|| ()), 390.0, height);
+            let mut app =
+                MenuHarness::without_motion(&Root::new::<LongTitleFixture>(|| ()), 390.0, height);
             app.press(label);
             assert!(app.has_menu());
             app.assert_menu_fully_expanded();

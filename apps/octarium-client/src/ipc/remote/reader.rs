@@ -253,6 +253,7 @@ fn decode_frames(
                 },
                 FrameKind::Resync => match deserialize::<WireResync>(&payload) {
                     Ok(resync) => {
+                        chunks.discard_target(&ChunkTarget::Event(resync.subscription));
                         heartbeat.lock_or_recover().received(Instant::now());
                         if let Some(queue) =
                             subscriptions.lock_or_recover().get(&resync.subscription)

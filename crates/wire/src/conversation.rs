@@ -1849,6 +1849,7 @@ impl From<WireExtensionWidgetState> for domain_conversation::ExtensionWidgetStat
 /// Authoritative conversation projection, excluding unsubmitted drafts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireConversationSnapshot {
+    pub work_completion: Option<WireWorkCompletion>,
     pub timeline: Vec<WireTimelineItem>,
     pub timeline_sequences: Vec<Option<u64>>,
     pub suspended_streams: Vec<WireStreamingMessage>,
@@ -1887,6 +1888,41 @@ pub struct WireConversationSnapshot {
     pub observation_watermark: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireWorkCompletion {
+    seconds: u64,
+    nanos: u32,
+    failed: bool,
+}
+
+impl From<octarium_domain::session::projection::WorkCompletion> for WireWorkCompletion {
+    fn from(value: octarium_domain::session::projection::WorkCompletion) -> Self {
+        Self {
+            seconds: value.duration.as_secs(),
+            nanos: value.duration.subsec_nanos(),
+            failed: value.failed,
+        }
+    }
+}
+
+impl TryFrom<WireWorkCompletion> for octarium_domain::session::projection::WorkCompletion {
+    type Error = WireBackendError;
+
+    fn try_from(value: WireWorkCompletion) -> Result<Self, Self::Error> {
+        if value.nanos >= 1_000_000_000 {
+            return Err(WireBackendError::new(
+                crate::error::WireErrorCode::InvalidInput,
+                "invalid work completion duration",
+            ));
+        }
+        Ok(Self {
+            duration: std::time::Duration::new(value.seconds, value.nanos),
+            failed: value.failed,
+        })
+    }
+}
+
 impl TryFrom<&octarium_domain::session::projection::ConversationSnapshot>
     for WireConversationSnapshot
 {
@@ -1898,6 +1934,7 @@ impl TryFrom<&octarium_domain::session::projection::ConversationSnapshot>
         let now = Instant::now();
         Ok(Self {
             timeline: value.timeline.iter().map(Into::into).collect(),
+            work_completion: value.work_completion.map(Into::into),
             timeline_sequences: value.timeline_sequences.clone(),
             suspended_streams: value.suspended_streams.iter().map(Into::into).collect(),
             hook_retention: value.hook_retention.as_ref().map(Into::into),
@@ -1982,6 +2019,7 @@ impl TryFrom<WireConversationSnapshot>
         let now = Instant::now();
         Ok(Self {
             timeline: value.timeline.into_iter().map(Into::into).collect(),
+            work_completion: value.work_completion.map(TryInto::try_into).transpose()?,
             timeline_sequences: value.timeline_sequences,
             suspended_streams: value
                 .suspended_streams
@@ -2345,6 +2383,7 @@ mod tests {
     fn snapshot_with_history(history_entries: Vec<WireEntryMetadata>) -> WireConversationSnapshot {
         WireConversationSnapshot {
             timeline: Vec::new(),
+            work_completion: None,
             timeline_sequences: Vec::new(),
             suspended_streams: Vec::new(),
             hook_retention: None,

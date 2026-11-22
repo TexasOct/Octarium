@@ -183,19 +183,18 @@ fn bootstrap(
     )
 }
 
-fn windowed_request(key: &SessionKey) -> WireSubscribeRequest {
+fn control_request(key: &SessionKey) -> WireSubscribeRequest {
     WireSubscribeRequest {
         schema: octarium_wire::WIRE_SCHEMA_VERSION,
         workspace: WireWorkspaceKey::from(&key.workspace),
         subscription: 9,
         resources: vec![WireSubscriptionResource::Session(WireSessionKey::from(key))],
-        mode: WireSubscriptionMode::Windowed,
-        stream_delta: false,
+        mode: WireSubscriptionMode::WorkspaceControl,
     }
 }
 
 #[test]
-fn windowed_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_reply() {
+fn control_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_reply() {
     use octarium_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
     let mut target = session("target");
     target.conversation.timeline = (0..301)
@@ -217,7 +216,7 @@ fn windowed_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_
     let writer = writer(sender);
     start_subscription(
         subscribed,
-        windowed_request(&target.key),
+        control_request(&target.key),
         RequestId::new("test", Epoch(1), 1),
         SubscriptionLog::disabled(),
         &writer,
@@ -233,7 +232,7 @@ fn windowed_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_
     };
     let reply: WireSubscribeReply = serde_json::from_value(body).unwrap();
     let WireSubscribeResult::Snapshot { snapshot } = reply.result else {
-        panic!("windowed snapshot")
+        panic!("control snapshot")
     };
     assert_eq!(
         snapshot.sessions.len(),
@@ -248,8 +247,8 @@ fn windowed_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_
         .try_into()
         .unwrap();
     assert_eq!(baseline.key, target.key);
-    assert_eq!(baseline.conversation.timeline.len(), 300);
-    assert_eq!(baseline.reading_window.unwrap().timeline_start, 1);
+    assert!(baseline.conversation.timeline.is_empty());
+    assert!(baseline.reading_window.is_none());
     assert!(baseline.summary.first_message.as_deref().unwrap().len() <= 1024);
     let mut unrelated = session("unrelated");
     unrelated.settings.context = 3;
@@ -269,7 +268,7 @@ fn windowed_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_
     };
     assert_eq!(update.base_revision, snapshot.revision);
     let expected: SessionSnapshot =
-        octarium_wire::session::WireSessionSnapshot::windowed(&target, 300)
+        octarium_wire::session::WireSessionSnapshot::try_from(&target.workspace_control())
             .unwrap()
             .try_into()
             .unwrap();
@@ -296,7 +295,7 @@ fn windowed_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_
 }
 
 #[test]
-fn failed_windowed_bootstrap_registers_no_poller_and_releases_the_listener() {
+fn failed_control_bootstrap_registers_no_poller_and_releases_the_listener() {
     let target = session("target");
     let retained_wake = Arc::new(());
     let (hub, subscribed) = bootstrap(vec![Arc::new(target.clone())], retained_wake.clone());
@@ -307,7 +306,7 @@ fn failed_windowed_bootstrap_registers_no_poller_and_releases_the_listener() {
     drop(receiver);
     start_subscription(
         subscribed,
-        windowed_request(&target.key),
+        control_request(&target.key),
         RequestId::new("test", Epoch(1), 1),
         SubscriptionLog::disabled(),
         &writer,

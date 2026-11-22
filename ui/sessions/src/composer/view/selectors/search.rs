@@ -38,17 +38,20 @@ pub(super) struct ModelSearch {
     /// Owned by the composer: a popup rebuilt by the next render keeps the text.
     search: PickerSearch,
     rows: Rc<RefCell<BTreeMap<usize, Row>>>,
+    active: Rc<dyn Fn() -> bool>,
 }
 
 impl ModelSearch {
-    pub(super) fn new(search: PickerSearch) -> Self {
+    pub(super) fn new(search: PickerSearch, active: impl Fn() -> bool + 'static) -> Self {
+        let active: Rc<dyn Fn() -> bool> = Rc::new(active);
         let focused = search.focused();
         let composing = search.composing();
         let rows: Rc<RefCell<BTreeMap<usize, Row>>> = Rc::new(RefCell::new(BTreeMap::new()));
         {
             let rows = rows.clone();
+            let active = active.clone();
             effect(move || {
-                if !focused.get() || composing.get() {
+                if !active() || !focused.get() || composing.get() {
                     return;
                 }
                 let down = rows.clone();
@@ -90,7 +93,11 @@ impl ModelSearch {
                 );
             });
         }
-        Self { search, rows }
+        Self {
+            search,
+            rows,
+            active,
+        }
     }
 
     pub(super) fn register(
@@ -121,12 +128,13 @@ impl ModelSearch {
         // takes the keyboard itself once the popup it sits in has laid out.
         let field = element_ref();
         let laid_out = field;
+        let active = self.active.clone();
         // The native editor keeps AppKit's responder: a focused field asks for
         // the keyboard back so typing lands here and not in the composer.
         let hand_off = use_context::<KeyboardRelease>();
         view()
             .on_layout(move |_: &Bounds<Points>| {
-                if !focused.get_untracked() {
+                if active() && !focused.get_untracked() {
                     laid_out.focus();
                 }
             })

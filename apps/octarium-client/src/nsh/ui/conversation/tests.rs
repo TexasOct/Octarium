@@ -8,7 +8,7 @@ use octarium_ui_message::{
     locale::SessionLocale,
     presentation::Presentation,
     rows::{self, TranscriptRow},
-    view::transcript::ReadingSource,
+    view::transcript::{ReadingSource, transcript},
 };
 
 use super::*;
@@ -172,6 +172,236 @@ fn cold_mount_skips_transcript_and_parking_preserves_scroll_and_composer_nodes()
     }
 }
 
+#[component]
+fn WaitingForDetail() -> impl IntoElement {
+    waiting_fixture(false)
+}
+
+#[component]
+fn WaitingWithCachedDetail() -> impl IntoElement {
+    waiting_fixture(true)
+}
+
+fn waiting_fixture(cached: bool) -> impl IntoElement {
+    use crate::{
+        nsh::window::{
+            model::Status,
+            pane::projection::Pane,
+            session::hosts::tests::{Mailbox, fixture_session},
+        },
+        runtime::{files::create::tests::Harness, session::history::HistoryView},
+    };
+    let mut state = ViewState::fixture_unavailable();
+    state.port = Some(Rc::new(Mailbox::default()));
+    let copy = signal_with(
+        Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
+            octarium_domain::settings::locale::SupportedLocale::EnUs,
+        ))),
+        SignalEquals::Never,
+    );
+    state.attach_copy(copy.read_only());
+    let host = fixture_session(&state, octarium_ui_surface::dock::tiling::LeafId(0));
+    let key = host.id.key.clone();
+    // Only the fixture publishes detail; no worker may race the baseline button.
+    let (connection, _) = Harness::new().detach();
+    state.model.update(|model| {
+        model.status = Status::Observing;
+        if cached {
+            let service = model.service.clone().unwrap();
+            let since = connection.set_fixture_visible(model.request, &service, &key);
+            model.viewport_previews.insert(
+                key.clone(),
+                crate::runtime::viewport_cache::fixture_preview(key.clone(), service, since),
+            );
+        }
+    });
+    state.connection = Some(Rc::new(connection));
+    let model = state.model;
+    let layout = Layout::new(&state, &Pane::new(&state));
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(
+            view()
+                .optional_label(Some("Publish detail baseline".into()))
+                .on_press(move || {
+                    model.update(|model| {
+                        model.history.insert(
+                            key.clone(),
+                            HistoryView {
+                                status: crate::HistoryStatus {
+                                    load: crate::HistoryLoad::NotLoaded,
+                                    stale: false,
+                                    pages: 0,
+                                    has_older: false,
+                                    cached_bytes: 0,
+                                    cache_revision: 0,
+                                    reader_revision: 1,
+                                },
+                                join: octarium_ui_message::transcripts::HistoryJoin::NoBoundary,
+                                has_earlier: false,
+                                unresolved: false,
+                                navigation: Default::default(),
+                            },
+                        );
+                    });
+                }),
+        )
+        .child(conversation(
+            state,
+            layout,
+            computed(|| true),
+            Some(host),
+            computed(|| None),
+            copy.read_only(),
+        ))
+}
+
+#[test]
+fn empty_detail_first_frame_keeps_the_composer_in_place() {
+    use nsh_core::element::Root;
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    let mut app = MenuHarness::new(&Root::new::<WaitingForDetail>(|| ()), 1180., 780.);
+    let editors = app.components.clone();
+    assert_eq!(editors.len(), 1, "expected the retained composer");
+    let editor = *editors.keys().next().unwrap();
+    let editor_y = |app: &MenuHarness| app.core.measure(editor).unwrap().page.y.0;
+    let before = editor_y(&app);
+    assert!(app.texts.values().any(|text| text == "Loading messages…"));
+    assert!(!app.texts.values().any(|text| text == "No conversation yet"));
+    let scrolls = app.vertical_scrolls.clone();
+    app.press("Publish detail baseline");
+    assert!(!app.texts.values().any(|text| text == "Loading messages…"));
+    assert!(app.texts.values().any(|text| text == "No conversation yet"));
+    assert_eq!(app.components, editors, "first detail replaced the editor");
+    assert_eq!(app.vertical_scrolls.difference(&scrolls).count(), 1);
+    assert!(
+        before > 390.,
+        "composer must remain near the bottom before detail: {before}pt"
+    );
+    let drift = editor_y(&app) - before;
+    assert!(
+        drift.abs() < 1.,
+        "first detail moved the composer by {drift}pt"
+    );
+}
+
+#[test]
+fn verified_preview_occupies_the_body_until_live_detail_without_moving_composer() {
+    use nsh_core::element::Root;
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    let mut app = MenuHarness::new(&Root::new::<WaitingWithCachedDetail>(|| ()), 1180., 780.);
+    let editors = app.components.clone();
+    let editor = *editors.keys().next().unwrap();
+    let y = |app: &MenuHarness| app.core.measure(editor).unwrap().page.y.0;
+    let before = y(&app);
+    let reading_scrolls = |app: &MenuHarness| {
+        app.vertical_scrolls
+            .iter()
+            .filter(|&&id| {
+                app.core
+                    .measure(id)
+                    .is_some_and(|bounds| bounds.frame.size.height.0 > 300.0)
+            })
+            .count()
+    };
+    assert_eq!(reading_scrolls(&app), 1);
+    assert!(
+        app.texts
+            .values()
+            .any(|text| text == "Verified cached prose")
+    );
+    assert!(
+        !app.texts
+            .values()
+            .any(|text| text == "Loading messages…" || text == "No conversation yet")
+    );
+    app.press("Publish detail baseline");
+    assert!(
+        !app.texts
+            .values()
+            .any(|text| text == "Verified cached prose")
+    );
+    assert!(app.texts.values().any(|text| text == "No conversation yet"));
+    assert_eq!(reading_scrolls(&app), 1);
+    assert_eq!(app.components, editors);
+    assert!((y(&app) - before).abs() < 1.0);
+}
+
+#[component]
+fn LiveAfterPreview() -> impl IntoElement {
+    use octarium_ui_message::navigation::{NavigationView, ViewportAnchor};
+
+    let namespace = rows::next_namespace();
+    let rows = projected_with_roles(namespace, std::iter::repeat_n(MessageRole::User, 24));
+    let source = (source("handoff").0, None, Some(namespace));
+    let row = rows[6].id;
+    let transcript_source = source.clone();
+    let copy = signal_with(
+        Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
+            Default::default(),
+        ))),
+        SignalEquals::Never,
+    );
+    view()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .child(transcript_with_handoff(
+            source,
+            TranscriptContext {
+                source: computed(move || Some(transcript_source.clone())),
+                rows: computed(move || rows.clone()),
+                reading: ReadingState::new(element_ref()),
+                active: None,
+                paging: None,
+                message_navigation: Some(MessageNavigation::new(
+                    computed(|| Some(NavigationView::default())),
+                    computed(|| None),
+                    |_| {},
+                )),
+                inset: computed(|| 0.0),
+                copy: copy.read_only(),
+                probe: None,
+            },
+            Some(ViewportAnchor { row, intra: 0.0 }),
+            history_feedback,
+        ))
+}
+
+#[test]
+fn mounted_live_handoff_restores_a_middle_row_instead_of_following_the_tail() {
+    use nsh_core::element::Root;
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    let app = MenuHarness::new(&Root::new::<LiveAfterPreview>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().expect("live scroll");
+    let viewport = app.core.measure(scroll).unwrap();
+    let y = app
+        .texts
+        .iter()
+        .find_map(|(&id, text)| {
+            (text == "Synthetic reading 6")
+                .then(|| app.core.measure(id))
+                .flatten()
+        })
+        .expect("anchor should be mounted in the restored window")
+        .page
+        .y
+        .0;
+    assert!(
+        y >= viewport.page.y.0 && y < viewport.page.y.0 + 80.,
+        "anchor at {y}, viewport starts at {}",
+        viewport.page.y.0
+    );
+}
+
 thread_local! {
     static PAGING_REQUESTS: Cell<usize> = const { Cell::new(0) };
 }
@@ -234,6 +464,7 @@ fn paging_fixture(short: bool, following: bool) -> impl IntoElement {
         .child(transcript(
             captured.clone(),
             TranscriptContext {
+                active: None,
                 source: computed(move || Some(transcript_source.clone())),
                 rows: computed(move || published.get()),
                 reading,

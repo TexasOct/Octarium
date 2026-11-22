@@ -14,7 +14,7 @@ use std::{
 use octarium_api::{SessionKey, snapshots::SessionSnapshot};
 use octarium_domain::RuntimeState;
 use octarium_ui_message::rows::TranscriptRow;
-use octarium_ui_subagents::view_model::{self, SubagentsView};
+use octarium_ui_subagents::view_model::SubagentsView;
 
 use crate::controller::{
     AgentView, CompletionView, ComposerView, PermissionView, QueueView, SettingsView, StopView,
@@ -106,7 +106,7 @@ impl SessionRow {
             completion: CompletionView::default(),
             agent: AgentView::default(),
             session_settings: Default::default(),
-            subagents: view_model::project(snapshot),
+            subagents: SubagentsView::default(),
             stop: StopView::default(),
             queue: super::controller::queue_view_from_snapshot(snapshot),
             recovery_status: String::new(),
@@ -134,6 +134,7 @@ impl SessionRow {
             card.priority = false;
         }
         row.completion = Default::default();
+        row.subagents = Default::default();
         row.subagents.inspection.enabled = false;
         row.agent = Default::default();
         row.session_settings = Default::default();

@@ -148,6 +148,21 @@ pub(crate) fn page(
         copy,
         append_attachments,
     );
+    let (first_send, send) = first_send::actions(
+        state.clone(),
+        copy,
+        first_send::Input {
+            editor,
+            body,
+            entries,
+            target,
+            save: save_error,
+            discovery,
+            confirmed_settings,
+            picking_images,
+            sending,
+        },
+    );
     let source = editor.source(
         save_from_editor,
         move |marked| composing.set(marked),
@@ -187,6 +202,7 @@ pub(crate) fn page(
             }
             append_attachments(added);
         },
+        move || send(),
     );
 
     let project_rows = model;
@@ -196,21 +212,6 @@ pub(crate) fn page(
         ui_font_family: native_ui_family,
         focus: None,
     };
-    let first_send = first_send::actions(
-        state,
-        copy,
-        first_send::Input {
-            editor,
-            body,
-            entries,
-            target,
-            save: save_error,
-            discovery,
-            confirmed_settings,
-            picking_images,
-            sending,
-        },
-    );
 
     let project_choices = move || {
         let state = project_select.clone();

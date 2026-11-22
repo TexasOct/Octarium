@@ -138,6 +138,43 @@ pub trait Backend: Send + Sync {
     /// Admit one query before observing it. The pre-admission `Busy` contract
     /// is the same as [`Backend::command`].
     fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError>;
+    /// Local execution-owner feed for the daemon's authorized member inventory.
+    /// This is not workspace acquisition, membership or command authority.
+    fn resident_summaries(
+        &self,
+        _wake: Option<Wake>,
+    ) -> Result<crate::observe::summary::ResidentSubscription, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "resident summaries unavailable",
+        ))
+    }
+    /// Observe a single retained session without opening it or subscribing to its siblings.
+    fn session_detail(
+        &self,
+        _session: &SessionKey,
+        _membership_epoch: u64,
+        _wake: Option<Wake>,
+    ) -> Result<crate::snapshots::SessionDetailSubscription, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "session detail unavailable",
+        ))
+    }
+
+    /// Validate and consume a display-only publication proof under the
+    /// publication lock. The callback must be nonblocking and not reenter the
+    /// backend. The daemon separately holds current lease and member authority.
+    fn with_viewport_source(
+        &self,
+        _session: &SessionKey,
+        _membership_epoch: u64,
+        _source: &crate::snapshots::ViewportSource,
+        _validated: &mut dyn FnMut(),
+    ) -> Result<bool, BackendError> {
+        Ok(false)
+    }
+
     /// One revision barrier covers snapshot capture and listener registration.
     fn snapshot_subscribe(
         &self,

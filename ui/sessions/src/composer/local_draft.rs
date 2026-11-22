@@ -124,6 +124,7 @@ impl LocalDraftEditor {
         on_composition: impl Fn(bool) + 'static,
         on_error: impl Fn(String) + 'static,
         on_paste: impl Fn(AttachmentPaste) + 'static,
+        on_send: impl Fn() + 'static,
     ) -> SourceEditor {
         SourceEditor {
             proposal: Rc::new(move || self.owner.with(|owner| owner.borrow().binding.proposal())),
@@ -157,6 +158,14 @@ impl LocalDraftEditor {
                     }
                 }
                 SourceEditorEvent::Completion(_) => {}
+                SourceEditorEvent::Send(gesture) => {
+                    if self
+                        .owner
+                        .with_untracked(|owner| owner.borrow().binding.matches_send(&gesture))
+                    {
+                        on_send();
+                    }
+                }
             }),
         }
     }

@@ -116,7 +116,7 @@ impl BusinessConnector for MemoryConnector {
                             serde_json::from_value(request.arguments).unwrap();
                         assert_eq!(
                             request.mode,
-                            octarium_wire::lifecycle::WireSubscriptionMode::Windowed
+                            octarium_wire::lifecycle::WireSubscriptionMode::WorkspaceControl
                         );
                         serde_json::to_value(WireSubscribeReply {
                             subscription: request.subscription,

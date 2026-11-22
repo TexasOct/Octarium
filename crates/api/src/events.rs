@@ -48,6 +48,8 @@ pub enum BackendEvent {
 pub struct Event<T> {
     pub cursor: EventCursor,
     pub value: T,
+    /// Separate from delivery order: a control-only change can retain the same viewport source.
+    pub viewport_publication: Option<std::num::NonZeroU64>,
 }
 #[derive(Clone, Debug)]
 pub enum SubscriptionPoll<T> {
@@ -68,7 +70,12 @@ struct Listener<T> {
     filter: Option<EventFilter<T>>,
 }
 impl<T: Clone> Listener<T> {
-    fn enqueue(&mut self, cursor: &EventCursor, value: &T) -> bool {
+    fn enqueue(
+        &mut self,
+        cursor: &EventCursor,
+        value: &T,
+        viewport_publication: Option<std::num::NonZeroU64>,
+    ) -> bool {
         if self.filter.as_ref().is_some_and(|filter| !filter(value)) {
             return false;
         }
@@ -81,6 +88,7 @@ impl<T: Clone> Listener<T> {
                 self.queue.push_back(Event {
                     cursor: cursor.clone(),
                     value: value.clone(),
+                    viewport_publication,
                 });
                 self.high_water = self.high_water.max(self.queue.len());
             }
@@ -156,6 +164,28 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
         capacity: NonZeroUsize,
         wake: Option<Wake>,
     ) -> Result<Bootstrap<S, T>, BackendError> {
+        self.subscribe_projected(capacity, wake, None, S::clone)
+    }
+
+    /// Filter before registration and capture only the requested projection.
+    /// Both run inside the publication lock; neither may re-enter the hub.
+    pub fn snapshot_subscribe_filtered<P>(
+        &self,
+        capacity: NonZeroUsize,
+        wake: Option<Wake>,
+        filter: impl Fn(&T) -> bool + Send + Sync + 'static,
+        project: impl FnOnce(&S) -> P,
+    ) -> Result<Bootstrap<P, T>, BackendError> {
+        self.subscribe_projected(capacity, wake, Some(Arc::new(filter)), project)
+    }
+
+    fn subscribe_projected<P>(
+        &self,
+        capacity: NonZeroUsize,
+        wake: Option<Wake>,
+        filter: Option<EventFilter<T>>,
+        project: impl FnOnce(&S) -> P,
+    ) -> Result<Bootstrap<P, T>, BackendError> {
         let mut hub = self.inner.try_lock().map_err(lock_error)?;
         if hub.closed {
             return Err(BackendError::new(
@@ -174,13 +204,13 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
             overflows: 0,
             lagged: false,
             wake,
-            filter: None,
+            filter,
         }));
         hub.listeners.insert(id, listener.clone());
         let status_hub = Arc::downgrade(&self.inner);
         let unregister_hub = Arc::downgrade(&self.inner);
         let cursor = hub.cursor.clone();
-        let snapshot = hub.snapshot.clone();
+        let snapshot = project(&hub.snapshot);
         Ok(Bootstrap {
             snapshot,
             cursor: cursor.clone(),
@@ -198,9 +228,46 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
             },
         })
     }
+    /// Read a small projection without cloning state or registering a listener.
+    pub fn read_projected<P>(&self, project: impl FnOnce(&S) -> P) -> Result<P, BackendError> {
+        let hub = self.inner.try_lock().map_err(lock_error)?;
+        if hub.closed {
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "event service is closed",
+            ));
+        }
+        Ok(project(&hub.snapshot))
+    }
+
+    /// Commit an event with the exact viewport publication it describes.
+    pub fn publish_with_viewport(
+        &self,
+        update: impl FnOnce(&mut S, u64) -> (T, Option<std::num::NonZeroU64>),
+    ) -> Result<EventCursor, BackendError> {
+        self.publish_projected(|_| true, update)
+    }
+
     /// Worker-only update. State and all observer cursors commit under one lock.
     /// The closure must update authoritative state and return its corresponding event.
     pub fn publish(&self, update: impl FnOnce(&mut S) -> T) -> Result<EventCursor, BackendError> {
+        self.publish_if(|_| true, update)
+    }
+    /// Evaluate the predicate under the publication lock. An unchanged
+    /// projection consumes neither a revision nor queue space for listeners.
+    pub fn publish_if(
+        &self,
+        changed: impl FnOnce(&S) -> bool,
+        update: impl FnOnce(&mut S) -> T,
+    ) -> Result<EventCursor, BackendError> {
+        self.publish_projected(changed, |state, _| (update(state), None))
+    }
+
+    fn publish_projected(
+        &self,
+        changed: impl FnOnce(&S) -> bool,
+        update: impl FnOnce(&mut S, u64) -> (T, Option<std::num::NonZeroU64>),
+    ) -> Result<EventCursor, BackendError> {
         let mut hub = self.inner.lock().map_err(|_| failed())?;
         if hub.closed {
             return Err(BackendError::new(
@@ -208,18 +275,21 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
                 "event service is closed",
             ));
         }
+        if !changed(&hub.snapshot) {
+            return Ok(hub.cursor.clone());
+        }
         let revision = hub
             .cursor
             .revision
             .checked_add(1)
             .ok_or_else(|| BackendError::new(ErrorCode::Closed, "event revision exhausted"))?;
-        let value = update(&mut hub.snapshot);
+        let (value, viewport_publication) = update(&mut hub.snapshot, revision);
         hub.cursor.revision = revision;
         let cursor = hub.cursor.clone();
         let mut wakes = Vec::new();
         for listener in hub.listeners.values() {
             let mut listener = listener.lock().map_err(|_| failed())?;
-            if !listener.enqueue(&cursor, &value) {
+            if !listener.enqueue(&cursor, &value, viewport_publication) {
                 continue;
             }
             if let Some(wake) = &listener.wake {
@@ -443,7 +513,7 @@ impl<T: Clone + Send + 'static> SubscriptionSource<T> {
         let mut wakes = Vec::new();
         for listener in source.listeners.values() {
             let mut listener = listener.lock().map_err(|_| failed())?;
-            if !listener.enqueue(&cursor, &value) {
+            if !listener.enqueue(&cursor, &value, None) {
                 continue;
             }
             if let Some(wake) = &listener.wake {

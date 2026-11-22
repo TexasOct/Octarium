@@ -100,8 +100,11 @@ fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
                         state.clone(),
                         layout.clone(),
                         computed(|| Some("monospace".into())),
-                        computed(|| "monospace".into()),
-                        computed(|| "monospace".into()),
+                        computed(|| true),
+                        (
+                            computed(|| "monospace".into()),
+                            computed(|| "monospace".into()),
+                        ),
                         copy.read_only(),
                         None,
                     ))

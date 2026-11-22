@@ -185,8 +185,29 @@ fn route_request(
     upload::discard_cancelled_upload(&request, chunks);
     match request.name.as_str() {
         OPERATION_SUBSCRIBE => subscribe(state, origin, request, writer, limits, subscriptions),
-        OPERATION_UNSUBSCRIBE => unsubscribe(request, writer, subscriptions),
-        octarium_wire::files::OPERATION_FILES_TREE => super::files_tree::route(state, origin, request, writer, subscriptions),
+        OPERATION_UNSUBSCRIBE => {
+            if request.id.backend != state.info().backend_id
+                || request.id.epoch != state.info().epoch
+            {
+                return writer.send_failed(
+                    request.id,
+                    WireBackendError::new(
+                        WireErrorCode::StaleEpoch,
+                        "unsubscribe names a different daemon service",
+                    ),
+                );
+            }
+            unsubscribe(request, writer, subscriptions);
+        }
+        octarium_wire::observe::OPERATION_OBSERVE_SESSION_DETAIL => {
+            super::session_detail::open(state, origin, request, writer, subscriptions)
+        }
+        octarium_wire::observe::OPERATION_OBSERVE_MEMBERS => {
+            super::member_summaries::open(state, request, writer, subscriptions)
+        }
+        octarium_wire::files::OPERATION_FILES_TREE => {
+            super::files_tree::route(state, origin, request, writer, subscriptions)
+        }
         _ => admit(state, origin, request, writer.clone()),
     }
 }
@@ -234,8 +255,12 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
         _ => Writer::send_result,
     };
     let history = dispatch::is_history_query(&request);
+    let verify_viewport =
+        request.name.as_str() == octarium_wire::observe::OPERATION_VERIFY_VIEWPORT_SOURCE;
     let kind = if history {
         WorkKind::HistoryPage
+    } else if verify_viewport {
+        WorkKind::ViewportVerification
     } else {
         work_kind(request.name.as_str())
     };
@@ -294,6 +319,20 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
                 serde_json::to_value(&outcome).expect("serializable Git cancellation outcome");
             state.ledger().finish(origin, &id, retained);
             deliver(&writer, OperationResult::new(id, outcome));
+        }
+        Admission::Fresh if verify_viewport => {
+            // The check is bounded metadata only. Never retain or replay a
+            // positive result after the authorities used to issue it change.
+            super::session_detail::verify_viewport(state, origin, request, &writer);
+            let unavailable = dispatch::failed(WireBackendError::new(
+                WireErrorCode::ResultNotRetained,
+                "viewport verification is not replayable",
+            ));
+            state.ledger().finish(
+                origin,
+                &id,
+                serde_json::to_value(unavailable).expect("serializable result"),
+            );
         }
         Admission::Fresh => {
             let job_state = state.clone();

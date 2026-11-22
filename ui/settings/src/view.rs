@@ -74,4 +74,5 @@ mod material;
 mod navigation;
 pub mod panel;
 mod preset;
+mod shortcuts;
 pub mod syntax;

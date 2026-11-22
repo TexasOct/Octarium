@@ -212,6 +212,28 @@ impl Writer {
         self.deliver_prepared_result(id, prepared);
     }
 
+    /// Encode a bounded completion before entering authority locks. Guarded
+    /// metadata replies must never queue a partial result or wait under a lock.
+    pub(super) fn prepare_metadata_result(
+        &self,
+        id: RequestId,
+        body: bool,
+    ) -> Result<Vec<u8>, WireBackendError> {
+        match self.prepare_payload(
+            FrameKind::Result,
+            CompletedResult {
+                id,
+                outcome: CompletedOutcome::Completed { body },
+            },
+        ) {
+            Ok(PreparedPayload::Frame(frame)) => Ok(frame),
+            _ => Err(WireBackendError::new(
+                WireErrorCode::Oversized,
+                "metadata result does not fit a frame",
+            )),
+        }
+    }
+
     pub(super) fn deliver_completed<T: serde::Serialize>(&self, id: RequestId, body: T) -> bool {
         let result = CompletedResult {
             id: id.clone(),
@@ -321,6 +343,21 @@ impl Writer {
             }
             thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// A single nonblocking enqueue under source guards. The caller handles
+    /// delivery failure after dropping those guards; no transport teardown here.
+    pub(super) fn try_enqueue_guarded(&self, frame: Vec<u8>) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        let length = frame.len();
+        let reserved = self.queued_bytes.fetch_add(length, Ordering::AcqRel) + length;
+        if reserved <= WRITER_QUEUE_BYTES && self.sender.try_send(frame).is_ok() {
+            return true;
+        }
+        self.queued_bytes.fetch_sub(length, Ordering::AcqRel);
+        false
     }
 
     /// Encode and queue one frame, waiting for a bounded writer-queue slot.
@@ -433,6 +470,41 @@ impl Writer {
             Err(error) => {
                 eprintln!("encoding a daemon event: {error}");
                 false
+            }
+        }
+    }
+
+    /// Serialize off-lock, then let the observer fence each nonblocking enqueue.
+    /// On failure it sends a stream-local barrier to discard any partial transfer.
+    pub(super) fn send_guarded_event(
+        &self,
+        event: WireSubscriptionEvent,
+        mut enqueue: impl FnMut(Vec<u8>) -> Result<(), WireBackendError>,
+    ) -> Result<(), WireBackendError> {
+        let target = ChunkTarget::Event(event.subscription);
+        let oversized = || {
+            WireBackendError::new(
+                WireErrorCode::Oversized,
+                "detail event exceeds negotiated limits",
+            )
+        };
+        match self
+            .prepare_payload(FrameKind::Event, event)
+            .map_err(|_| oversized())?
+        {
+            PreparedPayload::Frame(frame) => enqueue(frame),
+            PreparedPayload::Chunked(bytes) => {
+                if bytes.len() as u64 > u64::from(self.limits.max_chunked_bytes) {
+                    return Err(oversized());
+                }
+                let transfer = self.next_transfer.fetch_add(1, Ordering::Relaxed);
+                for chunk in split_borrowed(&target, transfer, &bytes).map_err(|_| oversized())? {
+                    enqueue(
+                        octarium_protocol::encode_chunk(&chunk, &self.limits)
+                            .map_err(|_| oversized())?,
+                    )?;
+                }
+                Ok(())
             }
         }
     }

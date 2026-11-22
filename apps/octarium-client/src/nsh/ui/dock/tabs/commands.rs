@@ -114,39 +114,42 @@ pub(super) fn context(
             open.set(false);
         }
     });
-    nsh_base::context_menu()
-        .open(move || Some(open.get()))
-        .on_open_change(move |event: &nsh_base::MenuEvent| {
-            if let nsh_base::MenuEvent::OpenChange(next, _) = event {
-                let next = *next && !opening.navigation_blocked();
-                opening_popup.open_change(next);
-                open.set(next);
-            }
-        })
-        .on_open(move || opened.opened())
-        .on_close(move || closed.closed())
-        .on_cancel(move || canceled.canceled())
-        .on_position(move |event: &nsh_base::MenuEvent| positioned.positioned(event))
-        .disabled(move || blocked.navigation_blocked())
-        .popup_style(|s| s.modern_overlay_card())
-        .trigger(button)
-        // The popup-content owner retains this lease through animated exit.
-        .child(popup.guard())
-        .child(dynamic(move || {
-            // The lazy context-menu child is mounted once per opening. Do not
-            // read the live row in any of the resulting command callbacks.
-            view().flex_col().children(untracked(|| {
-                inventory(
-                    state.clone(),
-                    pane.clone(),
-                    row.get_untracked(),
-                    false,
-                    Some(trigger),
-                    copy,
-                    popup.clone(),
-                )
-            }))
+    octarium_ui_theme::occlusion::context_menu(move |event| {
+        if let nsh_base::ContextMenuEvents::Position(_, bounds, _) = event {
+            positioned.set_bounds(bounds);
+        }
+    })
+    .open(move || Some(open.get()))
+    .on_open_change(move |event: &nsh_base::ContextMenuEvents| {
+        if let nsh_base::ContextMenuEvents::OpenChange(next, _) = event {
+            let next = *next && !opening.navigation_blocked();
+            opening_popup.open_change(next);
+            open.set(next);
+        }
+    })
+    .on_open(move || opened.opened())
+    .on_close(move || closed.closed())
+    .on_cancel(move || canceled.canceled())
+    .disabled(move || blocked.navigation_blocked())
+    .popup_style(|s| s.modern_overlay_card())
+    .trigger(button)
+    // The popup-content owner retains this lease through animated exit.
+    .child(popup.guard())
+    .child(dynamic(move || {
+        // The lazy context-menu child is mounted once per opening. Do not
+        // read the live row in any of the resulting command callbacks.
+        view().flex_col().children(untracked(|| {
+            inventory(
+                state.clone(),
+                pane.clone(),
+                row.get_untracked(),
+                false,
+                Some(trigger),
+                copy,
+                popup.clone(),
+            )
         }))
+    }))
 }
 
 pub(super) fn inventory(

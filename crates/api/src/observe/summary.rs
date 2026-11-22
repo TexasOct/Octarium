@@ -57,6 +57,17 @@ pub struct MemberSummary {
     pub attention: Attention,
 }
 
+/// Local execution facts only. Absence withdraws this service's evidence; it
+/// does not remove the session from durable membership.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ResidentChange {
+    Upsert(MemberSummary),
+    Withdraw(SessionKey),
+}
+
+pub type ResidentSubscription =
+    crate::events::Bootstrap<std::collections::HashMap<SessionKey, MemberSummary>, ResidentChange>;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceMembers {
     pub workspace: WorkspaceKey,

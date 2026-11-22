@@ -46,6 +46,9 @@ pub(crate) struct Snapshot {
     /// Control bootstrap authority for registry navigation, not observation IO.
     pub(crate) registry_service: Option<octarium_api::ServiceId>,
     pub(crate) registry_request: Option<u64>,
+    pub(crate) member_activity: std::sync::Arc<
+        std::collections::HashMap<WorkspaceKey, octarium_api::observe::summary::WorkspaceActivity>,
+    >,
     pub(crate) archive: super::archive::ArchiveView,
     pub(crate) registry_version: Option<octarium_api::snapshots::RegistryVersion>,
     pub(crate) status: Status,
@@ -67,6 +70,8 @@ pub(crate) struct Snapshot {
     pub(crate) sessions_reset: bool,
     pub(crate) history:
         std::collections::HashMap<octarium_api::SessionKey, super::session::history::HistoryView>,
+    pub(crate) viewport_previews: super::viewport_cache::Previews,
+    pub(crate) viewport_handoffs: super::viewport_cache::Handoffs,
     pub(crate) session_tabs: std::collections::HashMap<octarium_api::SessionKey, NativeTab>,
     /// The App submission whose CreateSession request is still open.
     pub(crate) creating: Option<u64>,
@@ -98,6 +103,7 @@ impl Snapshot {
             watermarks: Watermarks::default(),
             service: None,
             registry_service: None,
+            member_activity: Default::default(),
             registry_request: None,
             registry_version: None,
             archive: Default::default(),
@@ -114,6 +120,8 @@ impl Snapshot {
             sessions_dirty: Vec::new(),
             sessions_reset: false,
             history: Default::default(),
+            viewport_previews: Default::default(),
+            viewport_handoffs: Default::default(),
             session_tabs: Default::default(),
             creating: None,
             created: None,
