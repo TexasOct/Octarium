@@ -400,7 +400,7 @@ An empty successful AXWindows result does not prove a missing application window
 
 Information sections expose actual Input, Output and Detail content. Omit secondary metadata headings, envelopes and metadata-only visual gaps, including the Structured details fallback label. Keep authored JSON, complete Skill content and primary unknown/custom payloads. An unproven primary envelope appears once; independent metadata details must not become another visible payload.
 
-This is a presentation rule. Preserve `NormalizedMessage.raw`, `.details`, content blocks, resource history and source mappings. Omitted original messages do not create display rows and therefore do not split information groups; only context compaction is a grouping boundary. Typed session-name metadata continues to use its guarded domain path without becoming a stream row.
+This is a presentation rule. Preserve `NormalizedMessage.raw`, `.details`, content blocks, resource history and source mappings. Omitted original messages do not create display rows and therefore do not split information groups; only context compaction is a grouping boundary. Residual envelope metadata attaches to the owning visible error/tool row and never revives an intentionally invisible empty-message fallback. Typed session-name metadata continues to use its guarded domain path without becoming a stream row.
 
 ### Capturing stream/abort lifecycle diagnostics
 

@@ -232,6 +232,41 @@ fn suppressed_records_and_errors_do_not_split_action_chains() {
 }
 
 #[test]
+fn failed_empty_messages_keep_residue_metadata_on_the_error_row() {
+    use crate::domain::session::message::PayloadCoverage;
+
+    let failed = |text: &str| {
+        let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![], json!({}));
+        message.error_message = Some(text.to_owned());
+        message.coverage = PayloadCoverage::normalized(vec![json!({"opaque":"kept"})]);
+        TimelineItem::Message(message)
+    };
+    let rows = canonical(&[failed("first error"), failed("second error")]);
+    assert_eq!(
+        rows.len(),
+        2,
+        "residue metadata must not add a blank assistant row"
+    );
+    assert!(rows.iter().all(|row| matches!(
+        &row.body,
+        DisplayBody::Information(info) if info.kind == InformationKind::MessageError
+    )));
+    assert!(rows.iter().all(|row| {
+        let DisplayBody::Information(info) = &row.body else {
+            return false;
+        };
+        info.sections
+            .iter()
+            .flat_map(|section| &section.contents)
+            .any(|content| content.text.contains("kept"))
+    }));
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&rows, |_| false);
+    assert_eq!(groups.headers.len(), 1);
+    assert_eq!(groups.headers.values().next().unwrap().children.len(), 2);
+}
+
+#[test]
 fn compaction_is_a_first_level_item_and_the_only_group_boundary() {
     let compaction = TimelineItem::Compaction(CompactionItem::new(
         1,

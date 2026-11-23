@@ -792,7 +792,10 @@ impl Presentation {
             .collect();
         if let Some(atom) = atoms
             .iter_mut()
-            .find(|atom| matches!(atom.row.body, DisplayBody::Information(_)))
+            // Residual envelope metadata must not revive an intentionally
+            // invisible row (for example the empty fallback of a failed
+            // message). Attach it to the visible error/tool row instead.
+            .find(|atom| atom.visible && matches!(atom.row.body, DisplayBody::Information(_)))
         {
             let DisplayBody::Information(info) = &mut atom.row.body else {
                 unreachable!()

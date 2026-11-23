@@ -171,7 +171,9 @@ client mailbox.
 operation counts and logical `ReadingAnchor` identity. Adjacent process, notice
 and error rows share one chain even across intentionally unrendered receipts or
 reordered sources; context compaction is the only informational boundary and
-stays a first-level item with its summary. The NSH adapter consumes
+stays a first-level item with its summary. Residual envelope metadata stays on
+its visible error/tool row instead of reviving a blank empty-message fallback.
+The NSH adapter consumes
 its original headers/children directly: group expansion reveals children and does not expand their payloads. The native
 projection presents a recognized contiguous Node.js unhandled-error report as
 one diagnostic child, keyed by its first record and mapped to every original
