@@ -168,7 +168,10 @@ client mailbox.
   representations.
 
 `ActivityGroups` retains source grouping, original semantic action labels,
-operation counts and logical `ReadingAnchor` identity. The NSH adapter consumes
+operation counts and logical `ReadingAnchor` identity. Adjacent process, notice
+and error rows share one chain even across intentionally unrendered receipts or
+reordered sources; context compaction is the only informational boundary and
+stays a first-level item with its summary. The NSH adapter consumes
 its original headers/children directly: group expansion reveals children and does not expand their payloads. The native
 projection presents a recognized contiguous Node.js unhandled-error report as
 one diagnostic child, keyed by its first record and mapped to every original
@@ -253,10 +256,14 @@ insets and 2–4pt gaps; Input/Output labels keep SECONDARY. Ordinary prose,
 standalone tools and ordinary Markdown code keep their existing typography.
 Group ancestry is private recursive view context, not `RowStyle::Child`.
 Typed Notice (including Info/Warning/Error), Diagnostic, MessageError,
-Compaction, Hook/HookRetention and CompactionSummary use the same compact
-reading recipe inside the collapsed process group, including singleton groups.
-Notice/Diagnostic/MessageError add no child fold or operation count;
-Compaction/Hook keep their existing independent disclosure. All body prose and
+Hook/HookRetention and CompactionSummary use the same compact reading recipe
+inside the collapsed process group, including singleton groups.
+Notice/Diagnostic/MessageError add no child fold or operation count; Hook keeps
+its existing independent disclosure. Context compaction is the one boundary:
+both its live item and a saved compaction-summary message stay first-level rows
+outside the chain, keep their own disclosure and summary, and may split the
+work before and after them. Model/thinking-level receipts, hidden messages and
+other intentionally unrendered records never split a chain. All body prose and
 all user-sourced rows remain outside these groups. These do not classify by title or translated
 text, nor turn ordinary system/custom prose, markers or images into execution
 cards. Source Copy and diagnostic content remain complete.

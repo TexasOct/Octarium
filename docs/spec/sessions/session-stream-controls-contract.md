@@ -215,8 +215,9 @@ no invented durations.
 ### Independent context-compaction item
 
 Actual compaction start creates a neutral Stream information item with its own
-source and outcome identity, not a five-second notice. It joins the surrounding
-process group without increasing the operation count. End updates that same
+source and outcome identity, not a five-second notice. It is the one
+informational group boundary: it renders as a first-level item and may split
+the surrounding process chain before and after it. End updates that same
 operation to its real outcome; success does not settle the whole agent turn.
 Committed compaction history supplies a completed item without inventing a
 running process. Saved entry IDs and adapter-proved boundary correspondence
@@ -227,22 +228,23 @@ producer events cannot be globally deduplicated by prose.
 Use the ordinary information geometry, status/typography and disclosure/Copy.
 No summary means no empty disclosure. Preserve complete summary/error source;
 terminal failure belongs to this item, not a second duplicate diagnostic.
-Cancelled/retrying/interrupted work must not become completed. Keep compact
-outside the action-chain operation count while allowing adjacent process items
-to share the same group. A queued
+Cancelled/retrying/interrupted work must not become completed. Compaction never
+joins a chain or its operation count; its summary/error stays on the first-level
+row. A saved compaction-summary message uses the same boundary and first-level
+rendering. A queued
 compact intent is not a running operation. The original RPC lease/owner,
 request deadline and once-terminal outcome remain independent.
 
 ### Secondary action-chain disclosure
 
 Keep all body prose and all user-sourced messages outside groups, including
-unknown, mixed or work-shaped user payloads. Consecutive process, notice, tool
-and Thinking rows form an action chain, including singleton and leading/trailing
-chains during streaming. An original record absent from all canonical displayed
-rows remains a grouping boundary. A jump between completion-ordered timeline
-indices is not itself a hidden record: intervening sources represented by another
-visible row, including a paired call/result, do not split the chain. Source-less
-live previews do not create a hidden boundary either.
+unknown, mixed or work-shaped user payloads. Consecutive process, notice,
+diagnostic, error, tool and Thinking rows form an action chain, including
+singleton and leading/trailing chains during streaming. Model/thinking-level
+receipts, hidden messages and other intentionally unrendered records do not
+split a chain; neither do reordered completion indices, paired call/result
+sources or source-less live previews. Context compaction, including a saved
+compaction-summary message, is the only informational boundary.
 Each chain starts collapsed and shows its latest action while active using the existing tool
 typography and hover surface. Group headers show no outcome indicator or
 success/failure/interruption prefix; individual children retain their states. Localize the disclosure and show a separate factual operation count, as in the current Quiet preview. Count canonical displayed operations, with a paired call/result counted once; notices, diagnostics, hooks and compaction contribute zero. Do not count raw envelopes, output lines or example test results. Update the latest action on payload and activity-only events. Keep
@@ -398,7 +400,7 @@ An empty successful AXWindows result does not prove a missing application window
 
 Information sections expose actual Input, Output and Detail content. Omit secondary metadata headings, envelopes and metadata-only visual gaps, including the Structured details fallback label. Keep authored JSON, complete Skill content and primary unknown/custom payloads. An unproven primary envelope appears once; independent metadata details must not become another visible payload.
 
-This is a presentation rule. Preserve `NormalizedMessage.raw`, `.details`, content blocks, resource history and source mappings. Omitted original messages still retain their boundaries so information groups cannot merge across a hidden record. Typed session-name metadata continues to use its guarded domain path without becoming a stream row.
+This is a presentation rule. Preserve `NormalizedMessage.raw`, `.details`, content blocks, resource history and source mappings. Omitted original messages do not create display rows and therefore do not split information groups; only context compaction is a grouping boundary. Typed session-name metadata continues to use its guarded domain path without becoming a stream row.
 
 ### Capturing stream/abort lifecycle diagnostics
 
@@ -459,7 +461,7 @@ runtime admission, forwarding, settlement, cancellation, stop/reap and shutdown.
 | Empty AXWindows with matching focused/main aliases | Require owned visible ID, roles, complete geometry and three stable samples |
 | Disagreeing AX aliases or changed native ownership/geometry | Stop preparation before further input; retain failed evidence |
 | Registered dialog during language change | Reformat title/actions from the current locale |
-| Metadata-only record | No heading or visual gap; preserve raw data and grouping boundary |
+| Metadata-only record | No heading or visual gap and no group boundary; preserve raw data |
 | Unproven primary envelope with distinct details | Preserve primary payload once and omit secondary metadata |
 
 ## 5. Good, base and bad cases
@@ -491,7 +493,7 @@ Bad: cached parser state is treated as proof that every text leaf reuses layout,
 - Traverse the actual Language popup both ways with a populated paused stream and dirty file. Verify retained IDs/state, registered-dialog refresh, successful isolated persistence and fresh startup. Restore toolkit globals after each test.
 - Select the transcript once, then traverse the production globe/menu with simulated input without reselection. Cover keyboard choice/Escape, different-target release, menu padding/insets, deactivation, outside clearing/focus, independent virtual windows and weak release. Verify public named labels; preserve historical OS name/action evidence separately.
 - Compare complete test-platform Copy before and after locale choices using source with leading/trailing blanks, tabs, CRLF and Unicode. Assert exact source bytes, popup dismissal, descendant focus and successful isolated preference reload. Use a distinct test clipboard sentinel to detect a Copy that did not execute, without clearing or manufacturing selection. Keep the system clipboard untouched.
-- Verify absence of metadata sections across roles, primary fallback exactly once, raw/source equality and hidden-message grouping boundaries.
+- Verify absence of metadata sections across roles, primary fallback exactly once, raw/source equality and that hidden records do not split action chains.
 
 ## 7. Wrong and correct patterns
 

@@ -5,7 +5,8 @@ use std::{
     ops::Range,
 };
 
-use super::presentation::{DisplayBody, DisplayKey, DisplayRow};
+use super::presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind};
+use crate::domain::session::message::MessageRole;
 
 mod summary;
 
@@ -41,7 +42,6 @@ impl Group {
     /// Original secondary-disclosure summary; native adapters paint this value
     /// rather than infer a new action-chain label from payload strings.
     pub fn label(&self, locale: &super::locale::SessionLocale) -> String {
-        use super::presentation::InformationKind;
         use crate::i18n::message::MessageId;
         let summary = self
             .children
@@ -149,23 +149,18 @@ impl ActivityGroups {
         let surviving_keys = canonical.iter().map(|row| row.key).collect::<HashSet<_>>();
         self.hidden.clear();
         self.locations = vec![Vec::new(); canonical.len()];
-        // Observation order can differ from canonical completion order. A gap
-        // is hidden only if its source is absent, not merely displayed later.
-        let represented: std::collections::BTreeSet<_> = canonical
-            .iter()
-            .flat_map(|row| {
-                row.sources
-                    .iter()
-                    .filter_map(|source| source.timeline_index)
-            })
-            .collect();
-        // Process notices join work, but all body prose and user content stay
-        // outside groups regardless of producer or final-answer phase.
+        // Process notices and suppressed records join the surrounding work. All
+        // body prose and user content stay outside groups regardless of producer
+        // or final-answer phase. Context compaction is the one informational
+        // boundary: it renders as a first-level item and may split the chain
+        // before and after it.
         let eligible = |row: &DisplayRow| {
             !row.sources.iter().any(|source| source.user)
                 && matches!(&row.body,
             DisplayBody::Information(info) if !matches!(info.kind,
-                super::presentation::InformationKind::Message(crate::domain::session::message::MessageRole::User | crate::domain::session::message::MessageRole::Assistant)))
+                InformationKind::Compaction
+                    | InformationKind::Message(
+                        MessageRole::User | MessageRole::Assistant | MessageRole::CompactionSummary)))
         };
         let mut index = 0;
         while index < canonical.len() {
@@ -176,18 +171,8 @@ impl ActivityGroups {
                 continue;
             }
             let start = index;
-            let mut covered = source_span(&canonical[start]);
             index += 1;
-            while index < canonical.len()
-                && eligible(&canonical[index])
-                && !hidden_boundary(covered, &canonical[index], &represented)
-            {
-                if let Some((first, last)) = source_span(&canonical[index]) {
-                    covered = Some(match covered {
-                        Some((start, end)) => (start.min(first), end.max(last)),
-                        None => (first, last),
-                    });
-                }
+            while index < canonical.len() && eligible(&canonical[index]) {
                 index += 1;
             }
             let key = Self::key(&canonical[start]);
@@ -359,34 +344,4 @@ fn restore_anchor(
         }
     }
     None
-}
-
-fn source_span(row: &DisplayRow) -> Option<(usize, usize)> {
-    let mut indices = row
-        .sources
-        .iter()
-        .filter_map(|source| source.timeline_index);
-    let first = indices.next()?;
-    Some(indices.fold((first, first), |(start, end), index| {
-        (start.min(index), end.max(index))
-    }))
-}
-
-fn hidden_boundary(
-    covered: Option<(usize, usize)>,
-    next: &DisplayRow,
-    represented: &std::collections::BTreeSet<usize>,
-) -> bool {
-    let (Some((start, end)), Some((first, last))) = (covered, source_span(next)) else {
-        return false;
-    };
-    let (before, after) = if first > end {
-        (end, first)
-    } else if last < start {
-        (last, start)
-    } else {
-        return false;
-    };
-    after > before.saturating_add(1)
-        && represented.range(before.saturating_add(1)..after).count() != after - before - 1
 }

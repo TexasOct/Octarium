@@ -439,12 +439,17 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
             ActivityVisual::Other,
             "not an execution kind"
         );
-        if compact
+        let grouped = compact
+            && !matches!(
+                kind,
+                InformationKind::Compaction
+                    | InformationKind::Message(MessageRole::CompactionSummary)
+            )
             || matches!(
                 kind,
                 InformationKind::Message(MessageRole::System | MessageRole::Custom(_))
-            )
-        {
+            );
+        if grouped {
             let mut groups = ActivityGroups::default();
             groups.rebuild(&[original], |_| false);
             assert_eq!(groups.headers.len(), 1, "{kind:?} joins the work group");
@@ -457,6 +462,11 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
                     .operations_label(&SessionLocale::new(SupportedLocale::EnUs)),
                 "0 operations"
             );
+        } else if compact {
+            let mut groups = ActivityGroups::default();
+            groups.rebuild(&[original], |_| false);
+            assert_eq!(groups.headers.len(), 0, "{kind:?} stays a first-level item");
+            assert_eq!(groups.rows.len(), 1);
         }
     }
 }

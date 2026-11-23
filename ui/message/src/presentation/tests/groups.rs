@@ -4,7 +4,15 @@ use serde_json::json;
 
 use super::*;
 use crate::{
-    domain::ActivityState,
+    domain::{
+        ActivityState,
+        session::{
+            conversation::{
+                CompactionItem, DiagnosticOrigin, MarkerKind, TimelineMarker, TimelineSource,
+            },
+            message::{ExtensionNotificationLevel, MessageVisibility},
+        },
+    },
     groups::ActivityGroups,
     presentation::{DisplayKey, DisplayRow},
 };
@@ -21,6 +29,28 @@ fn canonical(timeline: &[TimelineItem]) -> Vec<DisplayRow> {
     let mut presentation = Presentation::default();
     presentation.update_read(read(timeline, &BTreeMap::new()), |_, _| true);
     presentation.rows
+}
+
+fn marker(kind: MarkerKind) -> TimelineItem {
+    TimelineItem::Marker(TimelineMarker {
+        id: format!("{kind:?}"),
+        kind,
+        title: "switch".into(),
+        detail: None,
+        state: None,
+        raw: None,
+        source: TimelineSource::Live,
+    })
+}
+
+fn hidden(text: &str) -> TimelineItem {
+    let mut message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(text.into())],
+        json!({}),
+    );
+    message.visibility = MessageVisibility::Hidden;
+    TimelineItem::Message(message)
 }
 
 #[test]
@@ -102,7 +132,7 @@ fn paired_result_source_coverage_survives_observation_order_repositioning() {
 }
 
 #[test]
-fn reordered_sources_still_respect_a_genuinely_hidden_record() {
+fn reordered_sources_stay_connected_across_suppressed_records() {
     let original = canonical(&[thinking("first"), thinking(""), thinking("last")]);
     assert_eq!(original.len(), 2);
     for rows in [original.clone(), original.into_iter().rev().collect()] {
@@ -110,9 +140,10 @@ fn reordered_sources_still_respect_a_genuinely_hidden_record() {
         groups.rebuild(&rows, |_| false);
         assert_eq!(
             groups.headers.len(),
-            2,
-            "hidden source 1 is a boundary in either display order"
+            1,
+            "an empty source is not a group boundary"
         );
+        assert_eq!(groups.headers.values().next().unwrap().children.len(), 2);
     }
 }
 
@@ -168,21 +199,103 @@ fn active_group_labels_keep_original_semantic_fallbacks() {
 }
 
 #[test]
-fn genuine_hidden_records_and_user_messages_still_separate_action_chains() {
-    for boundary in [
+fn suppressed_records_and_errors_do_not_split_action_chains() {
+    let rows = canonical(&[
+        thinking("first"),
+        marker(MarkerKind::ModelChange),
+        hidden("hidden receipt"),
         thinking(""),
-        thinking("  "),
+        TimelineItem::Diagnostic {
+            message: "错误 429 \"rate limit\"".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        },
+        marker(MarkerKind::ThinkingLevelChange),
+        TimelineItem::Notification {
+            message: "error notification".into(),
+            level: ExtensionNotificationLevel::Error,
+        },
+        thinking("last"),
+    ]);
+    assert_eq!(rows.len(), 4);
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&rows, |_| false);
+    assert_eq!(groups.headers.len(), 1);
+    let group = groups.headers.values().next().unwrap();
+    assert_eq!(group.children.len(), 4);
+    assert!(
+        group.children.iter().any(|child| matches!(
+            &child.body,
+            DisplayBody::Information(info) if info.kind == InformationKind::Diagnostic(DiagnosticOrigin::Unspecified)
+        )),
+        "errors join the surrounding work instead of forming their own chains"
+    );
+}
+
+#[test]
+fn compaction_is_a_first_level_item_and_the_only_group_boundary() {
+    let compaction = TimelineItem::Compaction(CompactionItem::new(
+        1,
+        None,
+        ActivityState::Succeeded,
+        Some(NormalizedMessage::new(
+            MessageRole::CompactionSummary,
+            vec![ContentBlock::Text("keep every detail".into())],
+            json!({}),
+        )),
+        None,
+        TimelineSource::Live,
+    ));
+    let saved = TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::CompactionSummary,
+        vec![ContentBlock::Text("saved summary".into())],
+        json!({}),
+    ));
+    for (boundary, summary) in [(compaction, "keep every detail"), (saved, "saved summary")] {
+        let rows = canonical(&[thinking("before"), boundary, thinking("after")]);
+        assert_eq!(rows.len(), 3);
+        let mut groups = ActivityGroups::default();
+        groups.rebuild(&rows, |_| false);
+        assert_eq!(groups.headers.len(), 2, "compaction truncates both sides");
+        assert_eq!(groups.rows.len(), 3);
+        assert!(
+            groups
+                .headers
+                .values()
+                .all(|group| group.children.len() == 1)
+        );
+        let compaction = &groups.rows[1];
+        assert!(!ActivityGroups::is_header(compaction.key));
+        let DisplayBody::Information(info) = &compaction.body else {
+            panic!("compaction must remain an information row");
+        };
+        assert!(matches!(
+            info.kind,
+            InformationKind::Compaction | InformationKind::Message(MessageRole::CompactionSummary)
+        ));
+        assert!(
+            info.sections
+                .iter()
+                .flat_map(|section| &section.contents)
+                .any(|content| content.text.contains(summary)),
+            "the first-level compaction row keeps its summary"
+        );
+    }
+}
+
+#[test]
+fn user_messages_still_separate_action_chains() {
+    let rows = canonical(&[
+        thinking("first"),
         TimelineItem::Message(NormalizedMessage::new(
             MessageRole::User,
             vec![ContentBlock::Text("next input".into())],
             json!({}),
         )),
-    ] {
-        let rows = canonical(&[thinking("first"), boundary, thinking("last")]);
-        let mut groups = ActivityGroups::default();
-        groups.rebuild(&rows, |_| false);
-        assert_eq!(groups.headers.len(), 2, "genuine boundary must remain");
-    }
+        thinking("last"),
+    ]);
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&rows, |_| false);
+    assert_eq!(groups.headers.len(), 2, "user content remains a boundary");
 }
 
 #[test]
