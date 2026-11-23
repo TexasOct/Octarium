@@ -23,8 +23,29 @@ mod tests;
 
 type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
+/// Adopts NSH's ambient `nsh-tasks` Tokio runtime handle so client async
+/// tasks share that runtime instead of starting a separate `octarium-async`
+/// worker pool.
+fn capture_nsh_runtime() -> Option<tokio::runtime::Handle> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    drop(nsh_core::element::blocking(move || {
+        let _ = tx.send(tokio::runtime::Handle::current());
+    }));
+    rx.recv().ok()
+}
+
+fn adopt_nsh_runtime() {
+    if crate::async_runtime::is_initialized() {
+        return;
+    }
+    if let Some(handle) = capture_nsh_runtime() {
+        crate::async_runtime::install_shared_handle(handle);
+    }
+}
+
 #[component]
 pub fn App() -> impl IntoElement {
+    adopt_nsh_runtime();
     // The development host also mounts this root, without executable Root tokens.
     nsh_core::element::set_tokens(style::tokens());
     let occlusion = octarium_ui_theme::occlusion::Occlusion::install();

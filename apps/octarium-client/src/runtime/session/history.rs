@@ -37,8 +37,12 @@ impl Worker {
             .unwrap_or_default();
         let mut locating = HashSet::new();
         for key in visible {
+            let handoff_mounted = self
+                .viewport_handoffs
+                .get(&key)
+                .is_some_and(|preview| preview.mounted.load(Ordering::Acquire));
             if !self.model.history.contains_key(&key)
-                && !self.viewport_handoffs.contains_key(&key)
+                && !handoff_mounted
                 && self.snapshots.contains_key(&key)
                 && self.inbox.reading_available(&key)
                 && let Some(entry) = self
@@ -51,10 +55,13 @@ impl Worker {
                         .inbox
                         .resume_around(&key, &entry.capture, &observation.backend)
                     {
+                        self.viewport_handoffs.remove(&key);
                         locating.insert(key);
                     } else if let Some((rows, namespace)) =
                         self.inbox.current_reading(&key, &observation.service)
                         && let Some(row) = self.model.sessions.iter_mut().find(|row| row.key == key)
+                        && (row.reading_namespace != namespace
+                            || !Arc::ptr_eq(&row.transcript, &rows))
                     {
                         row.transcript = rows;
                         row.reading_namespace = namespace;
@@ -79,6 +86,14 @@ impl Worker {
         for row in &mut self.model.sessions {
             if !available(&row.key) || locating.contains(&row.key) {
                 continue;
+            }
+            if let Some((rows, namespace)) =
+                self.inbox.current_reading(&row.key, &observation.service)
+                && (row.reading_namespace != namespace || !Arc::ptr_eq(&row.transcript, &rows))
+            {
+                row.transcript = rows;
+                row.reading_namespace = namespace;
+                changed = true;
             }
             let paging = self.inbox.history_paging(&row.key);
             let view = HistoryView {

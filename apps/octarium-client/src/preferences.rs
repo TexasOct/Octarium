@@ -14,7 +14,6 @@ pub(crate) fn client_directory() -> std::path::PathBuf {
 
 /// Read-only local settings bootstrap. No daemon identity, registry or live
 /// workspace authority is needed for these client-global fields.
-#[cfg(feature = "nsh")]
 pub(crate) fn load_local_preferences(
     directory: &Path,
 ) -> Result<octarium_ui_settings::SettingsPreferences, String> {
@@ -67,15 +66,63 @@ pub(crate) fn open_remote_preferences(
             .map_err(|e| e.to_string())?;
         Some(decode_import(&bytes)?)
     };
+    build_remote_preference_store(control, document_path, backend_id, seed)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) async fn fetch_remote_preference_seed_async(
+    control: &ClientControl,
+    directory: &Path,
+    backend_id: &BackendId,
+) -> Result<Option<ClientStateV4>, String> {
+    let document_path = directory.join("client-state-v4.json");
+    if document_path.try_exists().map_err(|e| e.to_string())? {
+        Ok(None)
+    } else {
+        let bytes = control
+            .client_import_async(backend_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(Some(decode_import(&bytes)?))
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn open_remote_preferences_with_seed(
+    control: &ClientControl,
+    directory: &Path,
+    backend_id: BackendId,
+    seed: Option<ClientStateV4>,
+) -> Result<ClientPreferenceStore, String> {
+    let document_path = directory.join("client-state-v4.json");
+    build_remote_preference_store(control, document_path, backend_id, seed)
+}
+
+fn build_remote_preference_store(
+    control: &ClientControl,
+    document_path: std::path::PathBuf,
+    backend_id: BackendId,
+    seed: Option<ClientStateV4>,
+) -> Result<ClientPreferenceStore, String> {
     let registry_control = control.clone();
     let authority_control = control.clone();
     let file_control = control.clone();
     let file_backend = backend_id.clone();
     let validation_backend = backend_id.clone();
     let store = ClientPreferenceStore::remote(document_path, backend_id, seed, move || {
-        registry_control
-            .preference_registry(&validation_backend)
-            .map_err(|e| e.to_string())
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match registry_control.preference_registry(&validation_backend) {
+                Ok(snapshot) => return Ok(snapshot),
+                Err(crate::RemoteError::Operation(error))
+                    if error.code == octarium_api::ErrorCode::Busy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
     })
     .map_err(|e| e.to_string())?
     .with_removal_authority(move || {

@@ -305,7 +305,7 @@ fn assert_write_failure_is_terminal(wait: bool) {
     client.control_lane.pending_calls.lock_or_recover().insert(
         other,
         PendingCall {
-            registration: Arc::new(None),
+            registration: Arc::default(),
             sender,
             history: None,
         },
@@ -411,7 +411,7 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
     client.control_lane.pending_calls.lock_or_recover().insert(
         original,
         PendingCall {
-            registration: Arc::new(None),
+            registration: Arc::default(),
             sender,
             history: None,
         },

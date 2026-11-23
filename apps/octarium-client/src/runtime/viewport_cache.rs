@@ -200,26 +200,21 @@ impl Cache {
         let batch = self.pending.clone();
         let markers = self.markers;
         let (done, result) = mpsc::sync_channel(1);
-        if thread::Builder::new()
-            .name("octarium-viewport-cache".into())
-            .spawn(move || {
-                let ok = store
-                    .replace(|bytes| {
-                        let mut entries = decode(bytes, markers);
-                        for (key, entry) in &batch {
-                            if entries.get(key).is_none_or(|old| old.saved <= entry.saved) {
-                                entries.insert(key.clone(), entry.clone());
-                            }
+        crate::async_runtime::spawn_blocking(move || {
+            let ok = store
+                .replace(|bytes| {
+                    let mut entries = decode(bytes, markers);
+                    for (key, entry) in &batch {
+                        if entries.get(key).is_none_or(|old| old.saved <= entry.saved) {
+                            entries.insert(key.clone(), entry.clone());
                         }
-                        trim(&mut entries)
-                    })
-                    .is_ok();
-                let _ = done.send(ok.then_some(batch));
-            })
-            .is_ok()
-        {
-            self.writing = Some(result);
-        }
+                    }
+                    trim(&mut entries)
+                })
+                .is_ok();
+            let _ = done.send(ok.then_some(batch));
+        });
+        self.writing = Some(result);
     }
 
     pub(super) fn finish(&mut self) {

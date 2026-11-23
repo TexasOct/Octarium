@@ -12,21 +12,20 @@
 //!   peer cannot widen its own bound after the handshake.
 //! - Protocol values stay wire values: `octarium-api` types are mapped before they reach this crate
 //!   and after they leave it.
+mod async_runtime;
 pub mod daemon;
 mod ipc;
 mod logging;
-#[cfg(feature = "nsh")]
 mod preferences;
 
-#[cfg(feature = "nsh")]
 pub mod nsh;
-#[cfg(all(feature = "nsh", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 mod runtime;
-#[cfg(all(feature = "nsh", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub use nsh::App;
 
 /// App-local components are also registered by NSH's generated native host.
-#[cfg(all(feature = "nsh", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 #[nsh_core::prelude::native_components(macos)]
 pub fn app_components(components: &nsh_platform_macos::Components) {
     nsh::register_components(components);
@@ -35,6 +34,6 @@ pub fn app_components(components: &nsh_platform_macos::Components) {
 // The legacy GPUI client shell and its reference sources have been removed;
 // Git history retains them. Earlier `nsh-neutral-surfaces` snapshot provenance
 // lives under `.archive/nsh-reference-cleanup/`.
-// The independent integration suite disables default features for headless
-// client controls; neither app imports the other.
+// Public connection/backend types remain re-exported from the crate root for
+// headless callers; neither app imports the other.
 pub use ipc::*;

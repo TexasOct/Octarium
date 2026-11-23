@@ -73,7 +73,28 @@ fn SessionRoundTrip() -> impl IntoElement {
         ))
 }
 
-fn run<T: 'static>(
+pub(super) fn mount_session_round_trip(
+    socket: PathBuf,
+    client: PathBuf,
+) -> (Core<ApproxTextEngine>, NodeId) {
+    CONFIG.with(|slot| *slot.borrow_mut() = Some((socket, client)));
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(900.0), Points(700.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<SessionRoundTrip>(|| ()));
+    let driver = core
+        .commit()
+        .unwrap()
+        .items
+        .iter()
+        .find_map(|item| match item {
+            MountItem::Events { id, events } if events.contains(EventKind::Press) => Some(*id),
+            _ => None,
+        })
+        .unwrap();
+    (core, driver)
+}
+
+pub(super) fn run<T: 'static>(
     core: &mut Core<ApproxTextEngine>,
     driver: NodeId,
     f: impl FnOnce(ViewState) -> T + 'static,
@@ -165,19 +186,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     )
     .unwrap();
     assert!(daemon.pid().is_some());
-    CONFIG.with(|slot| *slot.borrow_mut() = Some((socket, directory.path().join("client"))));
-    let mut core = Core::new(ApproxTextEngine, Size::new(Points(900.0), Points(700.0)));
-    core.set_components(nsh_base::registry());
-    core.mount_root(&Root::new::<SessionRoundTrip>(|| ()));
-    let initial = core.commit().unwrap();
-    let driver = initial
-        .items
-        .iter()
-        .find_map(|item| match item {
-            MountItem::Events { id, events } if events.contains(EventKind::Press) => Some(*id),
-            _ => None,
-        })
-        .unwrap();
+    let (mut core, driver) = mount_session_round_trip(socket, directory.path().join("client"));
     let mut host = None;
     let deadline = Instant::now() + Duration::from_secs(30);
     while !run(&mut core, driver, |s| s.model.get().connected) {

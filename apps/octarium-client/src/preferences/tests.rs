@@ -10,7 +10,6 @@ fn artifact() -> (BackendId, octarium_wire::registry::WireClientImport) {
     };
     (backend, artifact)
 }
-#[cfg(feature = "nsh")]
 #[test]
 fn local_bootstrap_projects_every_global_setting_without_backend_validation_or_writes() {
     use octarium_domain::{

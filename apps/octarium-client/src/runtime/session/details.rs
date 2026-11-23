@@ -127,6 +127,25 @@ impl Shown {
 }
 
 impl Lane {
+    pub(in crate::runtime) fn with_stream(stream: SessionDetail) -> Self {
+        Self {
+            stream: Some(stream),
+            ..Self::default()
+        }
+    }
+
+    fn preview_deadline(&self) -> Option<Instant> {
+        self.checking
+            .as_ref()
+            .map(|check| check.deadline)
+            .or_else(|| {
+                self.shown
+                    .as_ref()
+                    .filter(|shown| !shown.preview.mounted.load(Ordering::Acquire))
+                    .map(|shown| shown.at + PREVIEW_MOUNT_BUDGET)
+            })
+    }
+
     fn stage_preview(
         &mut self,
         workspace: &RemoteWorkspace,
@@ -142,17 +161,15 @@ impl Lane {
             return false;
         };
         if let Some(check) = self.checking.take() {
-            if check.since != since
-                || now >= check.deadline
-                || !same_preview_control(&check.control, control)
-            {
+            if check.since != since || !same_preview_control(&check.control, control) {
                 return false;
             }
             match workspace.poll_viewport_verification(&check.receipt) {
-                Ok(None) => {
+                Ok(None) if now < check.deadline => {
                     self.checking = Some(check);
                     return true;
                 }
+                Ok(None) => return false,
                 Ok(Some(true)) if workspace.viewport_connection_live() => {
                     self.shown = Some(Shown {
                         preview: Preview {
@@ -194,7 +211,8 @@ impl Lane {
 impl Lane {
     fn retry(&mut self, now: Instant) {
         self.failures = self.failures.saturating_add(1);
-        self.retry_at = Some(now + Duration::from_millis(125 << self.failures.min(4)));
+        self.retry_at =
+            Some(now + Duration::from_millis(25 << self.failures.saturating_sub(1).min(5)));
     }
 
     fn fail(&mut self, now: Instant) {
@@ -205,8 +223,30 @@ impl Lane {
 }
 
 impl Details {
+    pub(in crate::runtime) fn contains(&self, key: &SessionKey) -> bool {
+        self.0.contains_key(key)
+    }
+
+    pub(in crate::runtime) fn preopen_stream(&mut self, key: SessionKey, stream: SessionDetail) {
+        self.0.insert(key, Lane::with_stream(stream));
+    }
+
     pub(in crate::runtime) fn clear(&mut self) {
         self.0.clear();
+    }
+
+    pub(in crate::runtime) fn next_deadline(&self) -> Option<Instant> {
+        self.0
+            .values()
+            .filter_map(|lane| {
+                let preview = lane.preview_deadline();
+                let retry = lane.stream.is_none().then_some(lane.retry_at).flatten();
+                match (preview, retry) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                }
+            })
+            .min()
     }
 }
 
@@ -262,24 +302,20 @@ impl Connection {
             return;
         }
         let mut slot = self.reading_demand.lock_or_recover();
-        let next = service
-            .filter(|_| !visible.is_empty() || inspector.is_some())
-            .map(|service| {
-                Demand::replace(
-                    slot.as_ref(),
-                    request,
-                    service,
-                    visible,
-                    inspector,
-                    Instant::now(),
-                )
-            });
+        let next = service.map(|service| {
+            Demand::replace(
+                slot.as_ref(),
+                request,
+                service,
+                visible,
+                inspector,
+                Instant::now(),
+            )
+        });
         if *slot != next {
             *slot = next;
             drop(slot);
-            if let Some(worker) = &self.worker_thread {
-                worker.unpark();
-            }
+            self.wake_worker();
         }
     }
 }
@@ -300,6 +336,9 @@ impl Worker {
                     && self.model.service.as_ref() == Some(&demand.service)
                     && observation.service == demand.service
             });
+        if demand.is_some() {
+            observation.pending_hints.clear();
+        }
         let originals = if self.model.request == self.request.load(Ordering::Acquire)
             && self.model.service.as_ref() == Some(&observation.service)
         {
@@ -308,11 +347,14 @@ impl Worker {
         } else {
             Default::default()
         };
-        let mut keys = demand.as_ref().map_or_else(HashSet::new, |demand| {
-            let mut keys: HashSet<_> = demand.visible.keys().cloned().collect();
-            keys.extend(demand.inspector.clone());
-            keys
-        });
+        let mut keys = demand.as_ref().map_or_else(
+            || observation.pending_hints.clone(),
+            |demand| {
+                let mut keys: HashSet<_> = demand.visible.keys().cloned().collect();
+                keys.extend(demand.inspector.clone());
+                keys
+            },
+        );
         keys.extend(originals);
         let wanted = |key: &SessionKey| {
             keys.contains(key)
@@ -345,7 +387,26 @@ impl Worker {
             }) {
                 lane.shown = None;
             }
+            if lane.stream.is_none() && lane.retry_at.is_none_or(|retry| now >= retry) {
+                // Same window size as the former aggregate reading. Reopen
+                // generates a new identity and never replays a command.
+                match observation.workspace.observe_session_detail_woken(
+                    key.clone(),
+                    NonZeroU64::new(300).unwrap(),
+                    self.tasks.waker(),
+                ) {
+                    Ok(stream) => {
+                        lane.stream = Some(stream);
+                    }
+                    Err(_) => {
+                        lane.shown = None;
+                        lane.fail(now);
+                    }
+                }
+            }
+            let mut has_live_detail = lane.projected;
             if let Some(stream) = &mut lane.stream {
+                stream.register_waker(self.tasks.waker());
                 let update = stream.poll().map(|view| view.is_some());
                 let status = stream.status();
                 if update.is_err()
@@ -366,6 +427,7 @@ impl Worker {
                     }
                     // Revocation terminates this stream, not future admission of the key.
                     lane.shown = None;
+                    lane.checking = None;
                     self.model.viewport_handoffs.remove(key);
                     lane.fail(now);
                     continue;
@@ -373,10 +435,12 @@ impl Worker {
                 let detail = stream
                     .snapshot()
                     .filter(|view| same_opening(&self.snapshots[key], view));
+                has_live_detail = detail.is_some();
                 match detail {
                     Some(view) if !lane.projected || matches!(update, Ok(true)) => {
                         lane.failures = 0;
                         lane.projected = true;
+                        lane.checking = None;
                         if let Some(shown) = lane.shown.take() {
                             handoffs.push((key.clone(), shown.preview));
                         }
@@ -393,33 +457,26 @@ impl Worker {
                     }
                     _ => {}
                 }
-            } else if lane.retry_at.is_none_or(|retry| now >= retry)
-                && !lane.stage_preview(
+            }
+            if !has_live_detail {
+                let has_preview_candidate = self.viewport_cache.get(key).is_some()
+                    && self.bookmarks.matches_preview(key, &self.viewport_cache)
+                    && !self
+                        .model
+                        .sessions
+                        .iter()
+                        .any(|row| row.key == *key && !row.transcript.is_empty());
+                let _ = lane.stage_preview(
                     &observation.workspace,
                     key,
                     since,
                     control,
                     &self.viewport_cache,
                     now,
-                    !self.bookmarks.matches_preview(key, &self.viewport_cache)
-                        || self
-                            .model
-                            .sessions
-                            .iter()
-                            .any(|row| row.key == *key && !row.transcript.is_empty()),
-                )
-            {
-                // Same window size as the former aggregate reading. Reopen
-                // generates a new identity and never replays a command.
-                match observation
-                    .workspace
-                    .observe_session_detail(key.clone(), NonZeroU64::new(300).unwrap())
-                {
-                    Ok(stream) => lane.stream = Some(stream),
-                    Err(_) => {
-                        lane.shown = None;
-                        lane.fail(now);
-                    }
+                    !has_preview_candidate,
+                );
+                if let Some(check) = &lane.checking {
+                    check.receipt.register_waker(self.tasks.waker());
                 }
             }
             if let Some(shown) = &lane.shown {

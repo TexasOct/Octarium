@@ -23,9 +23,7 @@ pub use create::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
 };
 
-#[cfg(feature = "nsh")]
 mod source;
-#[cfg(feature = "nsh")]
 mod tree;
 
 #[cfg(test)]
@@ -38,7 +36,6 @@ pub struct RemoteFiles {
     daemon: octarium_wire::ids::WireServiceId,
     create_file: bool,
     create_directory: bool,
-    #[cfg(feature = "nsh")]
     directory_patches: bool,
 }
 impl RemoteFiles {
@@ -56,7 +53,6 @@ impl RemoteFiles {
                 .features
                 .iter()
                 .any(|feature| feature == octarium_wire::files::create::FEATURE_FILE_CREATE),
-            #[cfg(feature = "nsh")]
             directory_patches: [
                 octarium_wire::files::FEATURE_FILES_TREE_STREAM,
                 octarium_wire::files::FEATURE_FILES_TREE_DELTA,

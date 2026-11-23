@@ -8,7 +8,8 @@
 //! projection and pane wiring.
 
 use std::{
-    collections::{HashMap, HashSet},
+    cell::RefCell,
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -51,6 +52,7 @@ mod projection;
 pub(crate) mod rename;
 pub(crate) mod session;
 pub(crate) mod snapshot;
+mod tasks;
 mod terminal;
 #[cfg(test)]
 mod tests;
@@ -81,7 +83,12 @@ const POLL_INTERVAL: Duration = Duration::from_millis(16);
 
 enum Action {
     Connect(u64),
-    Select(u64, WorkspaceKey, Option<ProvisionedWorkspace>),
+    Select(
+        u64,
+        WorkspaceKey,
+        Option<ProvisionedWorkspace>,
+        Vec<SessionKey>,
+    ),
 }
 
 struct ProvisionedWorkspace {
@@ -102,6 +109,7 @@ struct PublicationScope {
 #[derive(Default)]
 pub(crate) struct Latest {
     files_wake: Arc<files::wake::FilesWake>,
+    model_wake: Arc<files::wake::FilesWake>,
     // Keep the hint live until the window takes a snapshot. A racing publish
     // can make the window’s nonblocking take miss, so it must wake it again.
     files_pending: bool,
@@ -149,6 +157,176 @@ impl Latest {
         model.sessions_dirty = self.dirty.drain().collect();
         model.sessions_reset = std::mem::take(&mut self.reset);
         Some(model)
+    }
+}
+
+/// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
+pub(crate) struct Connection {
+    presentation: Arc<std::sync::OnceLock<octarium_store::persistence::client_store::ClientStore>>,
+    worker_thread: Option<thread::Thread>,
+    worker_notify: Arc<tokio::sync::Notify>,
+    terminal: Arc<Mutex<Option<TerminalBinding>>>,
+    terminals: Arc<Mutex<TerminalRegistry>>,
+    actions: Arc<Mutex<Option<Action>>>,
+    latest: Arc<Mutex<Latest>>,
+    request: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+    local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
+    /// The session intents' UI half; the worker holds its inbox.
+    sessions: Rc<SessionMailbox>,
+    /// Projection input for retained readings; the worker reprojects on change.
+    locale: Arc<Mutex<SupportedLocale>>,
+    panes: SyncSender<PaneIntent>,
+    reading_demand: session::details::DemandSlot,
+    git_demand: files::git::DemandSlot,
+    #[cfg(test)]
+    registry_refreshes: workspace::registry::Refreshes,
+    file_creates: files::create::Owner,
+    /// Project roots the user chose to register; never a selection.
+    projects: SyncSender<workspace::AddProject>,
+    /// Explicit "new session" presses: the workspace and the App's submission.
+    creations: SyncSender<(WorkspaceKey, u64, Option<session::FirstSession>)>,
+    /// Workspace-owned file buffers survive session and workspace navigation.
+    editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
+}
+
+/// Stable bindings keep receipt identity; only the workspace index is revoked
+/// on reconnect. Never choose an arbitrary historical binding for reuse.
+#[derive(Default)]
+struct TerminalRegistry {
+    bindings: HashMap<u64, TerminalBinding>,
+    current: HashMap<WorkspaceKey, u64>,
+    /// Logical disk identity is consumed only when allocating a fresh controller.
+    restore_ids: HashMap<WorkspaceKey, octarium_domain::workspace::WorkspaceTerminalId>,
+}
+
+#[derive(Clone)]
+pub(crate) struct TerminalBinding {
+    /// Binding identity, not the workspace observation request.
+    pub(crate) request: u64,
+    pub(crate) authority_request: u64,
+    pub(crate) retired: Arc<AtomicBool>,
+    pub(crate) controller: octarium_ui_terminal::controller::TerminalController,
+    pub(crate) scope: octarium_ui_terminal::controller::TerminalScope,
+    pub(crate) opener: octarium_ui_terminal::pty::PtyOpener,
+    pub(crate) agent_intent: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
+    // The opener holds a transport, not its acquired workspace lease.
+    owner: Arc<RemoteWorkspace>,
+    control_service: ServiceId,
+}
+
+struct Creation {
+    request: u64,
+    submission: u64,
+    workspace: WorkspaceKey,
+    handle: RequestHandle<CommandResult>,
+    first: Option<session::FirstSession>,
+    backend: BackendHandle,
+}
+
+struct Observation {
+    backend: BackendHandle,
+    sessions: SessionController,
+    service: ServiceId,
+    published_cursor: Option<octarium_api::identity::EventCursor>,
+    details: session::details::Details,
+    /// Selected sessions pre-opened from saved layout hints before the UI
+    /// publishes its restored reading demand.
+    pending_hints: HashSet<SessionKey>,
+    git_overview: files::git::Observation,
+    // Last field to drop: acquired transport lifetime stays on the worker.
+    workspace: Arc<RemoteWorkspace>,
+}
+
+pub(in crate::runtime) enum TaskOutcome {
+    WorkspaceAcquired {
+        request: u64,
+        key: WorkspaceKey,
+        expected_daemon: ServiceId,
+        hints: Vec<SessionKey>,
+        started: Instant,
+        result: Result<Arc<RemoteWorkspace>, Failure>,
+    },
+    PreferencesReady {
+        request: u64,
+        workspace: WorkspaceKey,
+        result: Result<Option<octarium_store::persistence::ClientStateV4>, String>,
+    },
+}
+
+struct PendingEditorAttachment {
+    request: u64,
+    control: ClientControl,
+    scope: FilesScope,
+    workspace: Arc<RemoteWorkspace>,
+}
+
+struct Worker {
+    presentation: Arc<std::sync::OnceLock<octarium_store::persistence::client_store::ClientStore>>,
+    terminal: Arc<Mutex<Option<TerminalBinding>>>,
+    terminals: Arc<Mutex<TerminalRegistry>>,
+    editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
+    backend: BackendOwner,
+    actions: Arc<Mutex<Option<Action>>>,
+    latest: Arc<Mutex<Latest>>,
+    request: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+    observation: Option<Observation>,
+    model: Snapshot,
+    /// The session intents' worker half: edits, dispatch, watermarks, rows.
+    inbox: SessionInbox,
+    viewport_cache: viewport_cache::Cache,
+    bookmarks: viewport_cache::Cache,
+    viewport_handoffs: viewport_cache::Previews,
+    pane_intents: Receiver<PaneIntent>,
+    reading_demand: session::details::DemandSlot,
+    git_demand: files::git::DemandSlot,
+    file_creates: files::create::Owner,
+    project_roots: Receiver<workspace::AddProject>,
+    creation_intents: Receiver<(WorkspaceKey, u64, Option<session::FirstSession>)>,
+    /// The one original CreateSession request; it outlives navigation.
+    creation: Option<Creation>,
+    first_prompts: Vec<(
+        u64,
+        RequestHandle<CommandResult>,
+        session::FirstPromptReceipt,
+    )>,
+    renames: HashMap<octarium_api::BackendId, rename::Job>,
+    session_renames: HashMap<SessionKey, rename::Ticket>,
+    closing_sessions: Vec<session::closing::SessionClose>,
+    close_workspaces: HashMap<u64, session::closing::CloseAuthority>,
+    workspace_lanes: HashMap<WorkspaceKey, std::sync::Weak<RemoteWorkspace>>,
+    // This weak handle carries no draft state or original request ownership.
+    session: SessionHandle,
+    draft_factory: Option<DraftFactory>,
+    snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
+    retired_sessions: Vec<SessionController>,
+    /// Where the app publishes its locale; read once per tick.
+    locale: Arc<Mutex<SupportedLocale>>,
+    locale_applied: SupportedLocale,
+    local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
+    files: Option<FileBrowser>,
+    git: GitReader,
+    files_incarnation: u64,
+    files_admission_error: Option<(FilesScope, String)>,
+    /// Rows whose controller views the last projection actually rebuilt.
+    projected_rows: usize,
+    tasks: tasks::TaskRunner,
+    task_outcomes: Rc<RefCell<VecDeque<TaskOutcome>>>,
+    pending_editor: Option<PendingEditorAttachment>,
+    pending_preferences: Option<(
+        u64,
+        WorkspaceKey,
+        Result<Option<octarium_store::persistence::ClientStateV4>, String>,
+    )>,
+}
+
+impl Connection {
+    pub(crate) fn wake_worker(&self) {
+        if let Some(worker) = &self.worker_thread {
+            worker.unpark();
+        }
+        self.worker_notify.notify_one();
     }
 }
 
@@ -230,130 +408,4 @@ mod latest_tests {
         assert_eq!(model.sessions_dirty, vec![key("new")]);
         assert!(model.sessions_reset);
     }
-}
-
-/// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
-pub(crate) struct Connection {
-    presentation: Arc<std::sync::OnceLock<octarium_store::persistence::client_store::ClientStore>>,
-    worker_thread: Option<thread::Thread>,
-    terminal: Arc<Mutex<Option<TerminalBinding>>>,
-    terminals: Arc<Mutex<TerminalRegistry>>,
-    actions: Arc<Mutex<Option<Action>>>,
-    latest: Arc<Mutex<Latest>>,
-    request: Arc<AtomicU64>,
-    stop: Arc<AtomicBool>,
-    local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
-    /// The session intents' UI half; the worker holds its inbox.
-    sessions: Rc<SessionMailbox>,
-    /// Projection input for retained readings; the worker reprojects on change.
-    locale: Arc<Mutex<SupportedLocale>>,
-    panes: SyncSender<PaneIntent>,
-    reading_demand: session::details::DemandSlot,
-    git_demand: files::git::DemandSlot,
-    #[cfg(test)]
-    registry_refreshes: workspace::registry::Refreshes,
-    file_creates: files::create::Owner,
-    /// Project roots the user chose to register; never a selection.
-    projects: SyncSender<workspace::AddProject>,
-    /// Explicit "new session" presses: the workspace and the App's submission.
-    creations: SyncSender<(WorkspaceKey, u64, Option<session::FirstSession>)>,
-    /// Workspace-owned file buffers survive session and workspace navigation.
-    editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
-}
-
-/// Stable bindings keep receipt identity; only the workspace index is revoked
-/// on reconnect. Never choose an arbitrary historical binding for reuse.
-#[derive(Default)]
-struct TerminalRegistry {
-    bindings: HashMap<u64, TerminalBinding>,
-    current: HashMap<WorkspaceKey, u64>,
-    /// Logical disk identity is consumed only when allocating a fresh controller.
-    restore_ids: HashMap<WorkspaceKey, octarium_domain::workspace::WorkspaceTerminalId>,
-}
-
-#[derive(Clone)]
-pub(crate) struct TerminalBinding {
-    /// Binding identity, not the workspace observation request.
-    pub(crate) request: u64,
-    pub(crate) authority_request: u64,
-    pub(crate) retired: Arc<AtomicBool>,
-    pub(crate) controller: octarium_ui_terminal::controller::TerminalController,
-    pub(crate) scope: octarium_ui_terminal::controller::TerminalScope,
-    pub(crate) opener: octarium_ui_terminal::pty::PtyOpener,
-    pub(crate) agent_intent: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
-    // The opener holds a transport, not its acquired workspace lease.
-    owner: Arc<RemoteWorkspace>,
-    control_service: ServiceId,
-}
-
-struct Creation {
-    request: u64,
-    submission: u64,
-    workspace: WorkspaceKey,
-    handle: RequestHandle<CommandResult>,
-    first: Option<session::FirstSession>,
-    backend: BackendHandle,
-}
-
-struct Observation {
-    backend: BackendHandle,
-    sessions: SessionController,
-    service: ServiceId,
-    published_cursor: Option<octarium_api::identity::EventCursor>,
-    details: session::details::Details,
-    git_overview: files::git::Observation,
-    // Last field to drop: acquired transport lifetime stays on the worker.
-    workspace: Arc<RemoteWorkspace>,
-}
-
-struct Worker {
-    presentation: Arc<std::sync::OnceLock<octarium_store::persistence::client_store::ClientStore>>,
-    terminal: Arc<Mutex<Option<TerminalBinding>>>,
-    terminals: Arc<Mutex<TerminalRegistry>>,
-    editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
-    backend: BackendOwner,
-    actions: Arc<Mutex<Option<Action>>>,
-    latest: Arc<Mutex<Latest>>,
-    request: Arc<AtomicU64>,
-    stop: Arc<AtomicBool>,
-    observation: Option<Observation>,
-    model: Snapshot,
-    /// The session intents' worker half: edits, dispatch, watermarks, rows.
-    inbox: SessionInbox,
-    viewport_cache: viewport_cache::Cache,
-    bookmarks: viewport_cache::Cache,
-    viewport_handoffs: viewport_cache::Previews,
-    pane_intents: Receiver<PaneIntent>,
-    reading_demand: session::details::DemandSlot,
-    git_demand: files::git::DemandSlot,
-    file_creates: files::create::Owner,
-    project_roots: Receiver<workspace::AddProject>,
-    creation_intents: Receiver<(WorkspaceKey, u64, Option<session::FirstSession>)>,
-    /// The one original CreateSession request; it outlives navigation.
-    creation: Option<Creation>,
-    first_prompts: Vec<(
-        u64,
-        RequestHandle<CommandResult>,
-        session::FirstPromptReceipt,
-    )>,
-    renames: HashMap<octarium_api::BackendId, rename::Job>,
-    session_renames: HashMap<SessionKey, rename::Ticket>,
-    closing_sessions: Vec<session::closing::SessionClose>,
-    close_workspaces: HashMap<u64, session::closing::CloseAuthority>,
-    workspace_lanes: HashMap<WorkspaceKey, std::sync::Weak<RemoteWorkspace>>,
-    // This weak handle carries no draft state or original request ownership.
-    session: SessionHandle,
-    draft_factory: Option<DraftFactory>,
-    snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
-    retired_sessions: Vec<SessionController>,
-    /// Where the app publishes its locale; read once per tick.
-    locale: Arc<Mutex<SupportedLocale>>,
-    locale_applied: SupportedLocale,
-    local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
-    files: Option<FileBrowser>,
-    git: GitReader,
-    files_incarnation: u64,
-    files_admission_error: Option<(FilesScope, String)>,
-    /// Rows whose controller views the last projection actually rebuilt.
-    projected_rows: usize,
 }

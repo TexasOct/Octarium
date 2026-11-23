@@ -83,7 +83,8 @@ fn unrelated_model_and_resource_updates_do_not_recompute_pane_navigation() {
     state.session_surface.set(true);
     assert_eq!(pane.selected().get(), Some(PaneItem::Session(key.clone())));
     state.selected.set(None);
-    assert_eq!(pane.selected().get(), None);
+    // Clearing the observed binding does not clear the selected logical tab.
+    assert_eq!(pane.selected().get(), Some(PaneItem::Session(key.clone())));
     state
         .model
         .update(|m| m.selected = Some(self::workspace("other")));

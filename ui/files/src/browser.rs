@@ -60,6 +60,20 @@ pub struct FilesIntent {
     pub action: FilesAction,
 }
 
+pub(crate) enum WakeTarget {
+    Async(Arc<tokio::sync::Notify>),
+    Thread(thread::Thread),
+}
+
+impl WakeTarget {
+    pub(crate) fn wake(&self) {
+        match self {
+            Self::Async(notify) => notify.notify_one(),
+            Self::Thread(thread) => thread.unpark(),
+        }
+    }
+}
+
 pub struct FileBrowser {
     scope: FilesScope,
     commands: SyncSender<FilesIntent>,
@@ -67,7 +81,7 @@ pub struct FileBrowser {
     stop: Arc<AtomicBool>,
     request: Arc<AtomicU64>,
     preferences: Arc<Mutex<FileTreePreferences>>,
-    worker: thread::Thread,
+    worker: WakeTarget,
 }
 impl FileBrowser {
     #[cfg(test)]
@@ -227,7 +241,7 @@ impl FileBrowser {
             stop,
             request,
             preferences,
-            worker,
+            worker: WakeTarget::Thread(worker),
         })
     }
     /// The exact workspace observation this browser serves.
@@ -247,13 +261,13 @@ impl FileBrowser {
                 return Err("File-tree preferences require the captured root".into());
             }
             change.apply(&mut self.preferences.lock_or_recover());
-            self.worker.unpark();
+            self.worker.wake();
             return Ok(());
         }
         self.commands
             .try_send(intent)
             .map_err(|e| format!("Files command not admitted; try again: {e}"))?;
-        self.worker.unpark();
+        self.worker.wake();
         Ok(())
     }
     /// Coalesced presentation state, separate from the bounded disclosure queue.
@@ -271,7 +285,7 @@ impl FileBrowser {
             return Err("Files observation changed; use the current browser".into());
         }
         *self.preferences.lock_or_recover() = preferences;
-        self.worker.unpark();
+        self.worker.wake();
         Ok(())
     }
 
@@ -294,7 +308,7 @@ impl FileBrowser {
 impl Drop for FileBrowser {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        self.worker.unpark();
+        self.worker.wake();
     }
 }
 fn combine_errors(error: Option<String>, watch_error: &Option<String>) -> Option<String> {

@@ -206,21 +206,22 @@ fn exercise_control_patch_recovery(at_capacity: bool) {
     let cache = Arc::new(Mutex::new(initial.clone()));
     let events = Arc::new(SubscriptionSource::new(initial.cursor.clone()));
     let stop = Arc::new(AtomicBool::new(false));
-    let worker = thread::spawn({
+    let worker = crate::async_runtime::spawn({
         let (client, cache, stop) = (client.clone(), cache.clone(), stop.clone());
-        move || {
-            event_loop(
+        async move {
+            event_loop_async(
                 client,
                 workspace(),
                 workspace().to_api().unwrap(),
                 service,
                 events,
                 cache,
-                Arc::new(Mutex::new(Some(subscription))),
+                Arc::new(tokio::sync::Mutex::new(Some(subscription))),
                 stop,
                 Arc::new(Mutex::new(None)),
                 Default::default(),
             )
+            .await
         }
     });
     observed_refresh
@@ -242,7 +243,7 @@ fn exercise_control_patch_recovery(at_capacity: bool) {
     }
     assert_eq!(*cache.lock().unwrap().sessions[0], expected);
     stop.store(true, Ordering::Release);
-    worker.join().unwrap();
+    crate::async_runtime::runtime().block_on(worker).unwrap();
     finish.send(()).unwrap();
     server.join().unwrap();
 }

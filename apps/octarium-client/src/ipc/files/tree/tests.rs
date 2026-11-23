@@ -1,6 +1,6 @@
 //! Real daemon, native filesystem watcher and the acquired business lane.
 use std::{
-    fs,
+    fs, thread,
     time::{Duration, Instant},
 };
 
@@ -32,7 +32,6 @@ impl Fixture {
         self.open_key(&self.key, name)
     }
 
-    #[cfg(feature = "nsh")]
     fn register(&self, name: &str) -> octarium_api::WorkspaceKey {
         self._daemon
             .0
@@ -51,7 +50,6 @@ impl Fixture {
             .unwrap()
     }
 
-    #[cfg(feature = "nsh")]
     fn git(&self, args: &[&str]) {
         let output = std::process::Command::new("git")
             .current_dir(&self.root)
@@ -126,9 +124,8 @@ fn open_root(files: &RemoteFiles) -> crate::ipc::remote::RemoteSubscription {
         files.directory_patches,
         "a current daemon must advertise directory patches"
     );
-    let stream = files
-        .client
-        .subscribe_files(files.workspace().into())
+    let stream = crate::async_runtime::runtime()
+        .block_on(files.client.subscribe_files_async(files.workspace().into()))
         .unwrap();
     stream.wake_current_thread();
     assert_eq!(set_root(files, stream.id(), 7).unwrap(), stream.id());
@@ -216,7 +213,6 @@ fn files_tree_release_fences_old_interest_and_preserves_the_other_client() {
     assert!(matches!(terminal, SubscriptionFrame::Resync(event) if event.revision == 1));
 }
 
-#[cfg(feature = "nsh")]
 #[test]
 fn files_and_git_slow_consumers_lose_only_their_own_streams() {
     use crate::ipc::remote::MAX_SUBSCRIPTION_EVENTS;
@@ -271,7 +267,6 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
     wait_git(&mut fresh_git, |view| view.status.paths.len() == count + 1);
 }
 
-#[cfg(feature = "nsh")]
 #[test]
 fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     use octarium_wire::registry::{
@@ -345,7 +340,6 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     }
 }
 
-#[cfg(feature = "nsh")]
 fn wait_git(
     stream: &mut crate::ipc::remote::git_overview::Overview,
     accepts: impl Fn(&octarium_api::observe::resources::GitOverview) -> bool,

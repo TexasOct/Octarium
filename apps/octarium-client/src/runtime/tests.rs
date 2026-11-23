@@ -586,46 +586,57 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         let first = wait_model(connection, |model| {
             model.history.contains_key(&key) || model.viewport_previews.contains_key(&key)
         });
-        assert!(
-            !first.history.contains_key(&key),
-            "live detail won before a verified preview"
-        );
-        let preview = &first.viewport_previews[&key];
-        assert_eq!(
-            preview.entry.capture.rows[0].blocks[0].text.as_ref(),
-            "Last visible committed message"
-        );
-        assert!(
-            first
-                .sessions
-                .iter()
-                .find(|row| row.key == key)
-                .unwrap()
-                .transcript
-                .is_empty()
-        );
-        assert!(connection.preview_is_current(first.request, &key, preview));
-        preview.mounted.store(true, Ordering::Release);
-        let live = wait_model(connection, |model| model.history.contains_key(&key));
-        assert!(live.viewport_previews.is_empty());
-        assert_eq!(preview.entry.capture.following, Some(following));
-        if following {
-            assert!(live.history[&key].navigation.following);
-            assert!(!live.viewport_handoffs.contains_key(&key));
-            return;
+        if let Some(preview) = first.viewport_previews.get(&key) {
+            assert!(
+                !first.history.contains_key(&key),
+                "preview and history cannot coexist"
+            );
+            assert_eq!(
+                preview.entry.capture.rows[0].blocks[0].text.as_ref(),
+                "Last visible committed message"
+            );
+            assert!(
+                first
+                    .sessions
+                    .iter()
+                    .find(|row| row.key == key)
+                    .unwrap()
+                    .transcript
+                    .is_empty()
+            );
+            assert!(connection.preview_is_current(first.request, &key, preview));
+            preview.mounted.store(true, Ordering::Release);
+            let live = wait_model(connection, |model| model.history.contains_key(&key));
+            assert!(live.viewport_previews.is_empty());
+            assert_eq!(preview.entry.capture.following, Some(following));
+            if following {
+                assert!(live.history[&key].navigation.following);
+                assert!(!live.viewport_handoffs.contains_key(&key));
+                return;
+            }
+            let handoff = &live.viewport_handoffs[&key];
+            assert_eq!(handoff.since, preview.since);
+            assert_eq!(handoff.anchor.intra, 2.0);
+            assert_eq!(
+                handoff.anchor.row,
+                live.sessions
+                    .iter()
+                    .find(|row| row.key == key)
+                    .unwrap()
+                    .transcript[0]
+                    .id
+            );
+        } else {
+            // Live detail arrived before preview verification/mount finished:
+            // live rows appear immediately without waiting behind the preview gate.
+            assert!(first.history.contains_key(&key));
+            assert!(first.viewport_previews.is_empty());
+            let nav = first.history[&key].navigation;
+            assert_eq!(nav.following, following);
+            if !following {
+                assert_eq!(nav.anchor.unwrap().intra, 2.0);
+            }
         }
-        let handoff = &live.viewport_handoffs[&key];
-        assert_eq!(handoff.since, preview.since);
-        assert_eq!(handoff.anchor.intra, 2.0);
-        assert_eq!(
-            handoff.anchor.row,
-            live.sessions
-                .iter()
-                .find(|row| row.key == key)
-                .unwrap()
-                .transcript[0]
-                .id
-        );
     };
     check_return(&connection);
     connection.stop();
@@ -871,4 +882,91 @@ fn observed_workspace_fixture() -> (Connection, DaemonGuard, WorkspaceKey, tempf
     });
     connection.select(key.clone()).unwrap();
     (connection, daemon, key, directory)
+}
+
+#[test]
+fn select_with_hints_loads_session_detail_without_waiting_for_reading_demand() {
+    use octarium_api::commands::SessionOpenSource;
+
+    let (connection, daemon, workspace, directory) = observed_workspace_fixture();
+    wait_model(&connection, |model| model.service.is_some());
+    let control = daemon.0.as_ref().unwrap().control();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let session_key = SessionKey {
+        workspace: workspace.clone(),
+        session: octarium_domain::SessionId::new("hinted-session"),
+    };
+    let second = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "worker-other".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "Other".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let saved = root.join("hinted.jsonl");
+    let header =
+        serde_json::json!({"type":"session","version":3,"id":session_key.session.0,"cwd":root});
+    let message = serde_json::json!({"type":"message","id":"m1","parentId":null,"message":{"role":"user","content":"Hinted message arrives with workspace"}});
+    std::fs::write(&saved, format!("{header}\n{message}\n")).unwrap();
+    let remote = control.open_workspace_key(workspace.clone()).unwrap();
+    let open = remote
+        .backend()
+        .command(Command::OpenSessionAt {
+            session: session_key.clone(),
+            source: SessionOpenSource::SavedFile(saved),
+            workspace_root: root,
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match open.try_poll() {
+            Ok(RequestPoll::Ready(result)) => {
+                result.unwrap();
+                break;
+            }
+            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("poll: {error:?}"),
+            _ => {
+                assert!(Instant::now() < deadline, "open receipt");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    let other = connection.select(second).unwrap();
+    wait_model(&connection, |model| {
+        model.request == other && model.service.is_some()
+    });
+
+    // Switch back with session hints and WITHOUT sending set_reading_demand:
+    // the worker pre-opens SessionDetail concurrently as part of workspace acquisition.
+    let request = connection
+        .select_with_hints(workspace, vec![session_key.clone()])
+        .unwrap();
+    let loaded = wait_model(&connection, |model| {
+        model.request == request
+            && model.history.contains_key(&session_key)
+            && model
+                .sessions
+                .iter()
+                .any(|row| row.key == session_key && !row.transcript.is_empty())
+    });
+    assert!(loaded.history.contains_key(&session_key));
+
+    // Once real UI reading_demand arrives with an empty visible set, pending
+    // hints are reconciled and the un-demanded reading is parked.
+    connection.set_reading_demand(
+        loaded.request,
+        loaded.service.clone(),
+        HashSet::new(),
+        None,
+    );
+    let reconciled = wait_model(&connection, |model| {
+        model.request == request && !model.history.contains_key(&session_key)
+    });
+    assert!(!reconciled.history.contains_key(&session_key));
+    connection.stop();
 }

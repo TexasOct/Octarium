@@ -154,9 +154,43 @@ impl Transport for UnixTransport {
     fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
         self.next_frame(None)
     }
+
+    #[cfg(unix)]
+    fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
+        self.split.then_some(self.stream.as_raw_fd())
+    }
+
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        self.try_next_frame()
+    }
 }
 
 impl UnixTransport {
+    fn try_next_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        loop {
+            if let Some(expected) = self.buffered_frame_len()?
+                && self.read_buffer.len() >= expected
+            {
+                return Ok(Some(self.read_buffer.drain(..expected).collect()));
+            }
+            let mut chunk = [0_u8; 8192];
+            match self.stream.read(&mut chunk) {
+                Ok(0) if self.read_buffer.is_empty() => return Err(TransportError::Closed),
+                Ok(0) => {
+                    return Err(TransportError::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "the peer closed in the middle of a frame",
+                    )));
+                }
+                Ok(count) => self.read_buffer.extend_from_slice(&chunk[..count]),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if self.split && error.kind() == io::ErrorKind::WouldBlock => {
+                    return Ok(None);
+                }
+                Err(error) => return Err(TransportError::Io(error)),
+            }
+        }
+    }
     fn poll(
         &self,
         events: libc::c_short,

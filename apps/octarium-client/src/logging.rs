@@ -5,7 +5,7 @@
 //! [`OnceLock`]; IPC and runtime workers read it through the helpers below and
 //! emit only the static schemas in [`INVENTORY`]. Raw errors, paths,
 //! credentials and protocol payloads stay out of the durable sinks.
-#![cfg_attr(not(feature = "nsh"), allow(dead_code))]
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::{process::ExitCode, sync::OnceLock, time::Duration};
 
@@ -41,16 +41,16 @@ impl LaunchMode {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Host {
+    #[cfg(test)]
     AppKit,
-    #[cfg(feature = "nsh-gpui")]
     Gpui,
 }
 
 impl Host {
     const fn as_str(self) -> &'static str {
         match self {
+            #[cfg(test)]
             Self::AppKit => "appkit",
-            #[cfg(feature = "nsh-gpui")]
             Self::Gpui => "gpui",
         }
     }
@@ -359,7 +359,6 @@ fn completed(duration: Duration, success: bool) {
 
 /// Record delivery metadata only. Authored text can contain user data and must
 /// never enter durable logs, including when a burst waits for the next toast slot.
-#[cfg(feature = "nsh")]
 pub(crate) fn ui_feedback(level: octarium_ui_theme::design::FeedbackLevel, queued: bool) {
     emit(&UI_FEEDBACK, |fields| {
         fields.label("outcome", if queued { "queued" } else { "admitted" });
@@ -534,12 +533,9 @@ mod tests {
             1,
             Duration::ZERO,
         );
-        #[cfg(feature = "nsh")]
-        {
-            ui_feedback(octarium_ui_theme::design::FeedbackLevel::Info, false);
-            ui_feedback(octarium_ui_theme::design::FeedbackLevel::Warning, true);
-            ui_feedback(octarium_ui_theme::design::FeedbackLevel::Error, false);
-        }
+        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Info, false);
+        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Warning, true);
+        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Error, false);
         completed(Duration::from_millis(1), false);
         assert_eq!(logger.health().invalid_fields(), 0);
     }

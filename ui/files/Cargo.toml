@@ -15,6 +15,7 @@ octarium-ui-surface.workspace = true
 octarium-ui-syntax.workspace  = true
 octarium-ui-text.workspace    = true
 octarium-ui-theme.workspace   = true
+tokio.workspace               = true
 
 [build-dependencies]
 serde.workspace      = true

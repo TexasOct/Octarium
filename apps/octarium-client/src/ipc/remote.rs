@@ -57,10 +57,8 @@ const CONTROL_SEQUENCE_BASE: u64 = 1 << 40;
 pub const MAX_SUBSCRIPTION_EVENTS: usize = 64;
 
 mod control_lane;
-#[cfg(feature = "nsh")]
 pub(crate) mod git_overview;
 mod heartbeat;
-#[cfg(feature = "nsh")]
 pub(crate) mod members;
 mod reader;
 pub(crate) mod session_detail;
@@ -69,7 +67,6 @@ use control_lane::ControlLane;
 pub use heartbeat::{LinkHealth, LinkHealthSnapshot};
 #[cfg(test)]
 use reader::invalidation_reason;
-use reader::reader_loop;
 use subscription::SubscriptionQueue;
 pub use subscription::{RemoteSubscription, SubscriptionFrame};
 
@@ -226,9 +223,15 @@ enum Reply {
     History(Vec<u8>),
 }
 
+#[derive(Default)]
+struct CallWake {
+    thread: Option<thread::Thread>,
+    waker: Mutex<Option<std::task::Waker>>,
+}
+
 struct PendingCall {
     sender: mpsc::Sender<Reply>,
-    registration: Arc<Option<thread::Thread>>,
+    registration: Arc<CallWake>,
     // Only a solicited history query may assemble a stream; timeout or lane
     // invalidation drops the partial page along with its waiter.
     history: Option<Vec<u8>>,
@@ -237,8 +240,11 @@ struct PendingCall {
 impl PendingCall {
     fn deliver(self, reply: Reply) {
         let _ = self.sender.send(reply);
-        if let Some(driver) = self.registration.as_ref() {
+        if let Some(driver) = self.registration.thread.as_ref() {
             driver.unpark();
+        }
+        if let Some(waker) = self.registration.waker.lock_or_recover().take() {
+            waker.wake();
         }
     }
 }
@@ -251,7 +257,7 @@ type PendingCalls = HashMap<RequestId, PendingCall>;
 pub(crate) struct RemoteReceipt {
     lane: Arc<ControlLane>,
     id: RequestId,
-    registration: Arc<Option<thread::Thread>>,
+    registration: Arc<CallWake>,
     receiver: mpsc::Receiver<Reply>,
     deadline: Instant,
 }
@@ -283,6 +289,29 @@ impl RemoteReceipt {
             Ok(reply) => self.decode(client, reply).map(Some),
             Err(mpsc::TryRecvError::Empty) if Instant::now() < self.deadline => Ok(None),
             Err(_) => Err(RemoteError::Timeout),
+        }
+    }
+
+    pub(crate) fn register_waker(&self, waker: &std::task::Waker) {
+        let mut slot = self.registration.waker.lock_or_recover();
+        if !slot
+            .as_ref()
+            .is_some_and(|existing| existing.will_wake(waker))
+        {
+            *slot = Some(waker.clone());
+        }
+    }
+
+    pub(crate) fn poll_result<T: serde::de::DeserializeOwned>(
+        &self,
+        client: &RemoteClient,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<T, RemoteError>> {
+        self.register_waker(cx.waker());
+        match self.try_result(client) {
+            Ok(Some(value)) => std::task::Poll::Ready(Ok(value)),
+            Ok(None) => std::task::Poll::Pending,
+            Err(error) => std::task::Poll::Ready(Err(error)),
         }
     }
 
@@ -378,13 +407,10 @@ impl RemoteClient {
             heartbeat: heartbeat.clone(),
             cancel: cancel.clone(),
         };
-        thread::Builder::new()
-            .name("octarium-client-reader".to_owned())
-            .spawn(move || reader_loop(connection, reader_state))
-            .map_err(|error| {
-                let _ = cancel.lock_or_recover().shutdown();
-                RemoteError::Closed(format!("starting the reader failed: {error}"))
-            })?;
+        if let Err(error) = reader::spawn_reader(connection, reader_state) {
+            let _ = cancel.lock_or_recover().shutdown();
+            return Err(error);
+        }
         let client = Arc::new(Self {
             writer: Mutex::new(writer),
             cancel,
@@ -453,6 +479,26 @@ impl RemoteClient {
             .wait(self)
     }
 
+    /// Send one operation and await its completed body without blocking the caller's thread.
+    pub(crate) async fn call_async<T: serde::de::DeserializeOwned>(
+        &self,
+        operation: &str,
+        arguments: serde_json::Value,
+    ) -> Result<T, RemoteError> {
+        let sequence = self.next_sequence.fetch_add(1, Ordering::Relaxed) + 1;
+        self.call_at_async(sequence, operation, arguments).await
+    }
+
+    pub(crate) async fn call_at_async<T: serde::de::DeserializeOwned>(
+        &self,
+        sequence: u64,
+        operation: &str,
+        arguments: serde_json::Value,
+    ) -> Result<T, RemoteError> {
+        let receipt = self.start_call_at(sequence, operation, arguments, None)?;
+        std::future::poll_fn(move |cx| receipt.poll_result(self, cx)).await
+    }
+
     /// Send one operation and return its completed body without interpreting it.
     pub fn call_value(
         &self,
@@ -509,7 +555,10 @@ impl RemoteClient {
         };
         let frames = request_frames(&request, &self.session.limits)?;
         let (sender, receiver) = mpsc::channel();
-        let registration = Arc::new(notify);
+        let registration = Arc::new(CallWake {
+            thread: notify,
+            waker: Mutex::new(None),
+        });
         {
             let mut pending = self.control_lane.pending_calls.lock_or_recover();
             if pending.len() >= MAX_PENDING {
@@ -575,16 +624,47 @@ impl RemoteClient {
         self.call(OPERATION_WORKSPACE_RESOLVE, arguments)
     }
 
-    /// Retain a workspace slot and return the identity that owns its service.
-    pub fn acquire_workspace(
+    async fn call_retry_busy_async<T: serde::de::DeserializeOwned, F: std::future::Future<Output = ()>>(
         &self,
         workspace: &WireWorkspaceKey,
+        started: std::time::Instant,
+        operation: &str,
+        arguments: serde_json::Value,
+        sleep: &mut impl FnMut(Duration) -> F,
+    ) -> Result<T, RemoteError> {
+        loop {
+            match self.call_async(operation, arguments.clone()).await {
+                Ok(value) => return Ok(value),
+                Err(RemoteError::Operation(error)) if error.code == ErrorCode::Busy => {
+                    if started.elapsed() >= ACQUIRE_TIMEOUT {
+                        return Err(RemoteError::ComposeTimeout {
+                            workspace: workspace.workspace.clone(),
+                            seconds: ACQUIRE_TIMEOUT.as_secs(),
+                        });
+                    }
+                    sleep(ACQUIRE_POLL).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// Retain a workspace slot asynchronously without blocking the caller's thread.
+    pub(crate) async fn acquire_workspace_async<F: std::future::Future<Output = ()>>(
+        &self,
+        workspace: &WireWorkspaceKey,
+        mut sleep: impl FnMut(Duration) -> F,
     ) -> Result<octarium_api::ServiceId, RemoteError> {
-        let mut poll = self.call::<WireWorkspacePoll>(
-            OPERATION_WORKSPACE_ACQUIRE,
-            serde_json::json!({ "workspace": workspace }),
-        )?;
         let started = std::time::Instant::now();
+        let mut poll: WireWorkspacePoll = self
+            .call_retry_busy_async(
+                workspace,
+                started,
+                OPERATION_WORKSPACE_ACQUIRE,
+                serde_json::json!({ "workspace": workspace }),
+                &mut sleep,
+            )
+            .await?;
         loop {
             match poll {
                 WireWorkspacePoll::Ready { service, .. } => {
@@ -601,17 +681,30 @@ impl RemoteClient {
                             seconds: ACQUIRE_TIMEOUT.as_secs(),
                         });
                     }
-                    thread::sleep(ACQUIRE_POLL);
-                    poll = self.call(
-                        OPERATION_WORKSPACE_POLL,
-                        serde_json::json!({ "ticket": ticket }),
-                    )?;
+                    sleep(ACQUIRE_POLL).await;
+                    poll = self
+                        .call_retry_busy_async(
+                            workspace,
+                            started,
+                            OPERATION_WORKSPACE_POLL,
+                            serde_json::json!({ "ticket": ticket }),
+                            &mut sleep,
+                        )
+                        .await?;
                 }
                 WireWorkspacePoll::Failed { error, .. } => {
                     return Err(RemoteError::Operation(error.to_api()));
                 }
             }
         }
+    }
+
+    /// Retain a workspace slot and return the identity that owns its service.
+    pub fn acquire_workspace(
+        &self,
+        workspace: &WireWorkspaceKey,
+    ) -> Result<octarium_api::ServiceId, RemoteError> {
+        crate::async_runtime::block_on(self.acquire_workspace_async(workspace, tokio::time::sleep))
     }
 
     /// Open a bounded stream subscription for one acquired workspace.
@@ -630,6 +723,20 @@ impl RemoteClient {
             resources,
             octarium_wire::lifecycle::WireSubscriptionMode::Full,
         )
+    }
+
+    /// Independent observation facts, not a canonical backend snapshot, awaited asynchronously.
+    pub(crate) async fn subscribe_workspace_control_async(
+        self: &Arc<Self>,
+        workspace: &WireWorkspaceKey,
+        resources: Vec<WireSubscriptionResource>,
+    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
+        self.subscribe_mode_async(
+            workspace,
+            resources,
+            octarium_wire::lifecycle::WireSubscriptionMode::WorkspaceControl,
+        )
+        .await
     }
 
     /// Independent observation facts, not a canonical backend snapshot.
@@ -657,8 +764,7 @@ impl RemoteClient {
         )
     }
 
-    #[cfg(feature = "nsh")]
-    pub(crate) fn subscribe_files(
+    pub(crate) async fn subscribe_files_async(
         self: &Arc<Self>,
         workspace: WireWorkspaceKey,
     ) -> Result<RemoteSubscription, RemoteError> {
@@ -677,17 +783,19 @@ impl RemoteClient {
             queue,
             stopped: AtomicBool::new(false),
         };
-        let ack: u64 = self.call(
-            OPERATION_FILES_TREE,
-            serde_json::to_value(WireFilesTreeRequest {
-                schema: WIRE_SCHEMA_VERSION,
-                subscription: id,
-                action: WireFilesTreeAction::Open {
-                    workspace,
-                    entry_deltas: true,
-                },
-            })?,
-        )?;
+        let ack: u64 = self
+            .call_async(
+                OPERATION_FILES_TREE,
+                serde_json::to_value(WireFilesTreeRequest {
+                    schema: WIRE_SCHEMA_VERSION,
+                    subscription: id,
+                    action: WireFilesTreeAction::Open {
+                        workspace,
+                        entry_deltas: true,
+                    },
+                })?,
+            )
+            .await?;
         if ack != id {
             return Err(RemoteError::Closed(
                 "unexpected Files subscription acknowledgement".into(),
@@ -696,12 +804,12 @@ impl RemoteClient {
         Ok(stream)
     }
 
-    fn subscribe_mode(
-        self: &Arc<Self>,
+    fn prepare_subscribe(
+        &self,
         workspace: &WireWorkspaceKey,
         resources: Vec<WireSubscriptionResource>,
         mode: octarium_wire::lifecycle::WireSubscriptionMode,
-    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
+    ) -> (u64, Arc<SubscriptionQueue>, serde_json::Value) {
         let id = self.next_subscription.fetch_add(1, Ordering::Relaxed) + 1;
         let queue = Arc::new(SubscriptionQueue::new(id));
         self.control_lane
@@ -716,7 +824,18 @@ impl RemoteClient {
             mode,
         })
         .expect("subscribe request contains only serializable values");
-        let reply: WireSubscribeReply = match self.call(OPERATION_SUBSCRIBE, arguments) {
+        (id, queue, arguments)
+    }
+
+    fn finish_subscribe(
+        self: &Arc<Self>,
+        id: u64,
+        queue: Arc<SubscriptionQueue>,
+        workspace: &WireWorkspaceKey,
+        mode: octarium_wire::lifecycle::WireSubscriptionMode,
+        reply: Result<WireSubscribeReply, RemoteError>,
+    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
+        let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
                 self.control_lane
@@ -770,11 +889,39 @@ impl RemoteClient {
         ))
     }
 
+    async fn subscribe_mode_async(
+        self: &Arc<Self>,
+        workspace: &WireWorkspaceKey,
+        resources: Vec<WireSubscriptionResource>,
+        mode: octarium_wire::lifecycle::WireSubscriptionMode,
+    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
+        let (id, queue, arguments) = self.prepare_subscribe(workspace, resources, mode);
+        let reply = self.call_async(OPERATION_SUBSCRIBE, arguments).await;
+        self.finish_subscribe(id, queue, workspace, mode, reply)
+    }
+
+    fn subscribe_mode(
+        self: &Arc<Self>,
+        workspace: &WireWorkspaceKey,
+        resources: Vec<WireSubscriptionResource>,
+        mode: octarium_wire::lifecycle::WireSubscriptionMode,
+    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
+        crate::async_runtime::block_on(self.subscribe_mode_async(workspace, resources, mode))
+    }
+
     fn unsubscribe(&self, id: u64) -> Result<WireUnsubscribed, RemoteError> {
         self.call(
             OPERATION_UNSUBSCRIBE,
             serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "subscription": id }),
         )
+    }
+
+    async fn unsubscribe_async(&self, id: u64) -> Result<WireUnsubscribed, RemoteError> {
+        self.call_async(
+            OPERATION_UNSUBSCRIBE,
+            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "subscription": id }),
+        )
+        .await
     }
 
     /// Send a request without registering a pending reply. Payloads that do
@@ -905,6 +1052,23 @@ impl RemoteClient {
             octarium_wire::catalog::OPERATION_WORKSPACE_RELEASE,
             serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace }),
         )?;
+        Ok(())
+    }
+
+    pub(crate) async fn release_workspace_async(
+        &self,
+        workspace: &WireWorkspaceKey,
+    ) -> Result<(), RemoteError> {
+        if let Ok(key) = workspace.to_api() {
+            self.control_lane
+                .output_scopes
+                .revoke_workspace(&key, "workspace observation released");
+        }
+        self.call_async::<octarium_wire::catalog::WireRetired>(
+            octarium_wire::catalog::OPERATION_WORKSPACE_RELEASE,
+            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace }),
+        )
+        .await?;
         Ok(())
     }
 

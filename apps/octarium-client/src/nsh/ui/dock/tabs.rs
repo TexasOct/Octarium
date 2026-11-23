@@ -164,7 +164,9 @@ pub(crate) fn tabs(
                                 let disabled = computed(move || unavailable.get() || guard.navigation_blocked());
                                 let select = pane.clone();
                                 let close = pane.clone();
-                                let closable = true;
+                                let close_disabled = computed(move || {
+                                    disabled.get() || row.with(|row| matches!(&row.menu, resource::Menu::Session(None)))
+                                });
                                 let tab_ref = element_ref();
                                 state.dock_drag.register_tab(
                                     state.leaf_id(),
@@ -300,13 +302,11 @@ pub(crate) fn tabs(
                                                     PointerEvents::None
                                                 }
                                             })
-                                            .child(when(
-                                                move || closable,
-                                                move || {
+                                            .child({
                                                     let close = close.clone();
                                                     style::tab_close()
-                                                        .disabled_style(|s| s.opacity(move || style::availability_opacity(unavailable.get(), octarium_ui_theme::design::state::TAB_CLOSE_OPACITY)))
-                                                        .disabled(move || disabled.get())
+                                                        .disabled_style(|s| s.opacity(move || style::availability_opacity(close_disabled.get(), octarium_ui_theme::design::state::TAB_CLOSE_OPACITY)))
+                                                        .disabled(move || close_disabled.get())
                                                         .accessibility_label(move || {
                                                             let row = row.get();
                                                             Some(
@@ -323,14 +323,13 @@ pub(crate) fn tabs(
                                                             )
                                                         })
                                                         .on_press(move || {
-                                                            if !disabled.get_untracked() {
+                                                            if !close_disabled.get_untracked() {
                                                                 close.close(
                                                                     &row.get_untracked().item,
                                                                 );
                                                             }
                                                         })
-                                                },
-                                            )),
+                                            }),
                                     )
                             },
                         )),

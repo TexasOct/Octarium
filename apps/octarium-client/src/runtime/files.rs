@@ -36,9 +36,7 @@ impl Connection {
         self.panes
             .try_send(PaneIntent::Files(intent))
             .map_err(|e| format!("Files command not admitted: {e}"))?;
-        if let Some(worker) = &self.worker_thread {
-            worker.unpark();
-        }
+        self.wake_worker();
         Ok(())
     }
 }

@@ -3,11 +3,8 @@ use super::*;
 #[test]
 fn hosts_have_distinct_measurement_identity() {
     assert_eq!(Host::AppKit.name(), "appkit");
-    #[cfg(feature = "nsh-gpui")]
-    {
-        assert_eq!(Host::Gpui.name(), "gpui");
-        assert_ne!(Host::AppKit.name(), Host::Gpui.name());
-    }
+    assert_eq!(Host::Gpui.name(), "gpui");
+    assert_ne!(Host::AppKit.name(), Host::Gpui.name());
 }
 
 #[test]

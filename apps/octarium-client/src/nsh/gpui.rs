@@ -1,4 +1,4 @@
-//! Experimental GPUI Fast host for the existing NSH app, not a second UI.
+//! GPUI Fast desktop host for the NSH app on macOS.
 //! AppKit input components keep their native responder/IME paths. Their native
 //! surfaces sit above the NSH scene; overlapping NSH popovers need visual QA.
 use std::{process::ExitCode, rc::Rc, time::Instant};
@@ -67,20 +67,10 @@ pub(super) fn run() -> ExitCode {
         match super::launch::parse(std::env::args_os().skip(1), cfg!(feature = "scroll-memory")) {
             Ok(super::launch::Launch::Help) => {
                 println!(
-                    "Octarium — experimental NSH / GPUI Fast host (macOS)\n\n\
-                 Usage: octarium-ui-gpui [--socket PATH]\n\n\
-                 --socket PATH  Attach to an existing daemon (does not spawn one)\n\
-                 --help         Show this help\n\n\
-                 Without --socket, uses the same managed profile as octarium-ui.\n\
-                 AppKit composer and terminal are native composition surfaces.\n\
-                 The isolated --scroll-memory diagnostic uses this GPUI host."
+                    "{}\n{}",
+                    super::launch::help(cfg!(feature = "scroll-memory")),
+                    super::launch::DAEMON_HELP
                 );
-                println!(
-                    "\n{}",
-                    super::launch::help(cfg!(feature = "scroll-memory"))
-                        .replace("octarium-ui", "octarium-ui-gpui")
-                );
-                println!("{}", super::launch::DAEMON_HELP);
                 return ExitCode::SUCCESS;
             }
             Ok(super::launch::Launch::Daemons(command)) => {
@@ -137,7 +127,7 @@ pub(super) fn run() -> ExitCode {
     let code = nsh_platform_gpui::run_app(
         AppSource::Rust(root.tokens(octarium_ui_theme::style::tokens())),
         AppOptions {
-            title: "Octarium · GPUI Fast (experimental)".into(),
+            title: "Octarium".into(),
             size: (1180, 780),
             components,
             ..Default::default()

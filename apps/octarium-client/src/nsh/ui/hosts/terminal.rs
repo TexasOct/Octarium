@@ -44,13 +44,11 @@ pub(crate) fn retained(
             bindings.set(next);
         }
     });
-    #[cfg(feature = "nsh-gpui")]
     let clips = crate::nsh::gpui::presentation::capture_clips();
     each(
         move || bindings.get(),
         |b| b.request,
         move |binding, _| {
-            #[cfg(feature = "nsh-gpui")]
             let _clips = clips.as_ref().map(|clips| clips.enter());
             let live_binding = binding;
             let binding = live_binding.get_untracked();

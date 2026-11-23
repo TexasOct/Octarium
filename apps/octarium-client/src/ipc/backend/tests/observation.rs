@@ -153,7 +153,7 @@ fn exercise_failure(close_link: bool, oversized: bool) {
     let events = Arc::new(SubscriptionSource::<BackendEvent>::new(
         snapshot.lock().unwrap().cursor.clone(),
     ));
-    let subscription = Arc::new(Mutex::new(Some(remote)));
+    let subscription = Arc::new(tokio::sync::Mutex::new(Some(remote)));
     let invalidation = Arc::new(Mutex::new(None::<Invalidation>));
     let (woke, wake_seen) = mpsc::channel();
     let observer = events
@@ -177,14 +177,14 @@ fn exercise_failure(close_link: bool, oversized: bool) {
             output_woke.send((unlocked, recorded)).unwrap();
         }
     }));
-    let bridge = thread::spawn({
+    let bridge = crate::async_runtime::spawn({
         let client = client.clone();
         let events = events.clone();
         let snapshot = snapshot.clone();
         let subscription = subscription.clone();
         let invalidation = invalidation.clone();
-        move || {
-            event_loop(
+        async move {
+            event_loop_async(
                 client,
                 workspace(),
                 key,
@@ -196,6 +196,7 @@ fn exercise_failure(close_link: bool, oversized: bool) {
                 invalidation,
                 output_scope,
             )
+            .await
         }
     });
     start.send(()).unwrap();
@@ -228,7 +229,7 @@ fn exercise_failure(close_link: bool, oversized: bool) {
             })
         );
     }
-    bridge.join().unwrap();
+    crate::async_runtime::runtime().block_on(bridge).unwrap();
     // A diagnostic can precede Closed on an actual link failure.
     loop {
         match observer.try_poll().unwrap() {

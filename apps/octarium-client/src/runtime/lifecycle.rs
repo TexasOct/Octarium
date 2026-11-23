@@ -51,7 +51,10 @@ impl Connection {
         let worker_git_demand = git_demand.clone();
         let (projects, project_roots) = mpsc::sync_channel(2);
         let (creations, creation_intents) = mpsc::sync_channel(1);
-        let git = GitReader::start()?;
+        let git = {
+            let _guard = crate::async_runtime::runtime().enter();
+            GitReader::start()?
+        };
         // Capture storage policy once; reconnecting never recaptures it. The
         // injected factory opens each scoped store lazily on the worker.
         let draft_root = client_directory.join("session-drafts-v1");
@@ -65,6 +68,10 @@ impl Connection {
             )
             .start()
         });
+        let worker_notify = Arc::new(tokio::sync::Notify::new());
+        let worker_task_notify = worker_notify.clone();
+        let history_wake_notify = worker_notify.clone();
+        let inbox = inbox.with_wake(Arc::new(move || history_wake_notify.notify_one()));
         let worker = thread::Builder::new()
             .name("octarium-nsh-client".into())
             .spawn(move || {
@@ -121,11 +128,16 @@ impl Connection {
                     files_incarnation: 0,
                     files_admission_error: None,
                     projected_rows: 0,
+                    tasks: tasks::TaskRunner::new(worker_task_notify),
+                    task_outcomes: Rc::default(),
+                    pending_editor: None,
+                    pending_preferences: None,
                 }
                 .run();
             })?;
         Ok(Self {
             worker_thread: Some(worker.thread().clone()),
+            worker_notify,
             local_preferences,
             presentation,
             terminal,
@@ -168,6 +180,10 @@ impl Connection {
         self.latest.lock_or_recover().files_wake.clone()
     }
 
+    pub(crate) fn model_wake(&self) -> Arc<super::files::wake::FilesWake> {
+        self.latest.lock_or_recover().model_wake.clone()
+    }
+
     pub(crate) fn stop(&self) {
         self.file_creates.stop(&self.stop);
         self.sessions.close();
@@ -192,15 +208,19 @@ impl Worker {
             let dirty = std::mem::take(&mut self.model.sessions_dirty);
             let reset = std::mem::take(&mut self.model.sessions_reset);
             let model = self.model.clone();
-            let wake = {
+            let (files_wake, model_wake) = {
                 let mut latest = self.latest.lock_or_recover();
                 latest.publish(model, dirty, reset);
                 latest.files_pending |= files_changed;
-                latest.files_pending.then(|| latest.files_wake.clone())
+                (
+                    latest.files_pending.then(|| latest.files_wake.clone()),
+                    latest.model_wake.clone(),
+                )
             };
-            if let Some(wake) = wake {
+            if let Some(wake) = files_wake {
                 wake.notify();
             }
+            model_wake.notify();
         }
     }
 
@@ -231,7 +251,7 @@ impl Worker {
         self.retire_sessions();
     }
 
-    fn report_failure(&mut self, stage: &'static str, error: Failure, elapsed: Duration) {
+    pub(super) fn report_failure(&mut self, stage: &'static str, error: Failure, elapsed: Duration) {
         // Capture the exact source before fail() withdraws and retires owners.
         let service = self
             .observation
@@ -251,162 +271,174 @@ impl Worker {
     }
 
     fn run(mut self) {
-        // The startup gate has already published the effective local locale.
-        // Apply it before the first connect, projection or queued action.
-        self.apply_locale();
-        let started = Instant::now();
-        if let Err(error) = self.connect(1) {
-            self.report_failure("connect", error, started.elapsed());
-        }
-        self.publish();
-        let mut stopping_at = None;
-        loop {
-            let stopping = self.stop.load(Ordering::Acquire);
-            let files_error = self.model.files.error.clone();
-            let mut changed = self.apply_edits();
-            changed |= self.poll_retired_sessions();
-            if stopping {
-                self.refuse_queued_panes();
-                self.withdraw_files();
-                self.session.withdraw();
-                self.withdraw_sessions();
-                if let Some(observation) = &mut self.observation {
-                    changed |= observation.sessions.poll().needs_frame;
-                }
-                let deadline =
-                    *stopping_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
-                if (self.inbox.settled()
-                    && self.closing_sessions.is_empty()
-                    && self.session.is_settled()
-                    && self
-                        .retired_sessions
-                        .iter()
-                        .all(|owner| owner.permission_receipts_settled())
-                    && self.observation.as_ref().is_none_or(|observation| {
-                        observation.sessions.permission_receipts_settled()
-                    }))
-                    || Instant::now() >= deadline
-                {
-                    break;
-                }
-            } else {
-                let action = self.actions.lock_or_recover().take();
-                if let Some(action) = action {
-                    // Draft owners and original observers outlive connection
-                    // replacement. A disk error must not prevent reconnecting.
-                    let started = Instant::now();
-                    let (stage, result) = match action {
-                        Action::Connect(request) => ("connect", self.connect(request)),
-                        Action::Select(request, key, expected) => {
-                            ("select", self.select(request, key, expected))
-                        }
-                    };
-                    if let Err(error) = result {
-                        self.report_failure(stage, error, started.elapsed());
+        let local = tokio::task::LocalSet::new();
+        crate::async_runtime::runtime().block_on(local.run_until(async move {
+            // The startup gate has already published the effective local locale.
+            // Apply it before the first connect, projection or queued action.
+            self.apply_locale();
+            let started = Instant::now();
+            if let Err(error) = self.connect(1) {
+                self.report_failure("connect", error, started.elapsed());
+            }
+            self.publish();
+            let mut stopping_at = None;
+            loop {
+                let stopping = self.stop.load(Ordering::Acquire);
+                let files_error = self.model.files.error.clone();
+                let mut changed = self.apply_edits();
+                changed |= self.poll_retired_sessions();
+                if stopping {
+                    self.refuse_queued_panes();
+                    self.withdraw_files();
+                    self.session.withdraw();
+                    self.withdraw_sessions();
+                    if let Some(observation) = &mut self.observation {
+                        changed |= observation.sessions.poll().needs_frame;
                     }
-                    changed = true;
-                } else {
-                    let started = Instant::now();
-                    match self.events() {
-                        Ok(events_changed) => changed |= events_changed,
-                        Err(error) => {
-                            self.report_failure("events", error, started.elapsed());
-                            changed = true;
-                        }
-                    }
-                }
-                for snapshot in self.snapshots.values() {
-                    if self
-                        .session
-                        .fence_context(snapshot, self.model.service.as_ref())
+                    let deadline =
+                        *stopping_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
+                    if (self.inbox.settled()
+                        && self.closing_sessions.is_empty()
+                        && self.session.is_settled()
+                        && self
+                            .retired_sessions
+                            .iter()
+                            .all(|owner| owner.permission_receipts_settled())
+                        && self.observation.as_ref().is_none_or(|observation| {
+                            observation.sessions.permission_receipts_settled()
+                        }))
+                        || Instant::now() >= deadline
                     {
+                        break;
+                    }
+                } else {
+                    let action = self.actions.lock_or_recover().take();
+                    if let Some(action) = action {
+                        // Draft owners and original observers outlive connection
+                        // replacement. A disk error must not prevent reconnecting.
+                        let started = Instant::now();
+                        let (stage, result) = match action {
+                            Action::Connect(request) => ("connect", self.connect(request)),
+                            Action::Select(request, key, expected, hints) => {
+                                ("select", self.begin_select(request, key, expected, hints))
+                            }
+                        };
+                        if let Err(error) = result {
+                            self.report_failure(stage, error, started.elapsed());
+                        }
+                        changed = true;
+                    } else {
+                        let started = Instant::now();
+                        match self.events() {
+                            Ok(events_changed) => changed |= events_changed,
+                            Err(error) => {
+                                self.report_failure("events", error, started.elapsed());
+                                changed = true;
+                            }
+                        }
+                    }
+                    changed |= self.drain_task_outcomes();
+                    for snapshot in self.snapshots.values() {
+                        if self
+                            .session
+                            .fence_context(snapshot, self.model.service.as_ref())
+                        {
+                            changed = true;
+                            self.inbox.mark_dirty(snapshot.key.clone());
+                        }
+                    }
+                    let discovery_changed = self.session.reconcile_discovery(
+                        self.model.request,
+                        self.model.service.as_ref(),
+                        &self.snapshots,
+                    );
+                    if !discovery_changed.is_empty() {
+                        changed = true;
+                    }
+                    for key in discovery_changed {
+                        self.inbox.mark_dirty(key);
+                    }
+                    changed |= self.poll_details();
+                    self.poll_git_overview();
+                    changed |= self.add_projects();
+                    changed |= self.create_sessions();
+                    changed |= self.commands();
+                }
+                changed |= self.poll_creation();
+                changed |= self.poll_first_prompts();
+                self.poll_closes();
+                changed |= self.poll_workspace_rename();
+                let files_changed = self.project_files() || self.model.files.error != files_error;
+                changed |= files_changed;
+                changed |= self.git.tick();
+                if self.model.git != self.git.view {
+                    self.model.git = self.git.view.clone();
+                    changed = true;
+                }
+                changed |= self.apply_edits();
+                for snapshot in self.snapshots.values() {
+                    if self.session.reconcile(
+                        snapshot,
+                        self.model.service.as_ref(),
+                        self.inbox.pinned(&snapshot.key),
+                    ) {
                         changed = true;
                         self.inbox.mark_dirty(snapshot.key.clone());
                     }
                 }
-                let discovery_changed = self.session.reconcile_discovery(
+                if self.inbox.poll_inspections(
+                    &mut self.session,
                     self.model.request,
                     self.model.service.as_ref(),
                     &self.snapshots,
-                );
-                if !discovery_changed.is_empty() {
-                    changed = true;
-                }
-                for key in discovery_changed {
-                    self.inbox.mark_dirty(key);
-                }
-                changed |= self.poll_details();
-                self.poll_git_overview();
-                changed |= self.add_projects();
-                changed |= self.create_sessions();
-                changed |= self.commands();
-            }
-            changed |= self.poll_creation();
-            changed |= self.poll_first_prompts();
-            self.poll_closes();
-            changed |= self.poll_workspace_rename();
-            let files_changed = self.project_files() || self.model.files.error != files_error;
-            changed |= files_changed;
-            changed |= self.git.tick();
-            if self.model.git != self.git.view {
-                self.model.git = self.git.view.clone();
-                changed = true;
-            }
-            changed |= self.apply_edits();
-            for snapshot in self.snapshots.values() {
-                if self.session.reconcile(
-                    snapshot,
-                    self.model.service.as_ref(),
-                    self.inbox.pinned(&snapshot.key),
                 ) {
                     changed = true;
-                    self.inbox.mark_dirty(snapshot.key.clone());
+                    self.inbox.mark_all_dirty();
                 }
+                if self.session.poll_discovery() {
+                    changed = true;
+                    self.inbox.mark_all_dirty();
+                }
+                changed |= self.inbox.deliver_created(&mut self.session);
+                if self.session.poll_queue(
+                    &self.snapshots,
+                    &|key| self.inbox.pinned(key),
+                    stopping,
+                ) {
+                    changed = true;
+                    self.inbox.mark_all_dirty();
+                }
+                changed |= self.apply_locale();
+                changed |= self.inbox.poll_history();
+                changed |= self.refresh_server_hostname();
+                changed |= self.backend.poll_member_activity(&mut self.model);
+                if changed {
+                    self.project_sessions();
+                }
+                // Publish paging availability from the same snapshot as the reading.
+                changed |= self.project_history();
+                if changed {
+                    self.publish_with_files_hint(files_changed);
+                }
+                self.viewport_cache.flush(Instant::now());
+                self.bookmarks.flush(Instant::now());
+                let wait_interval = self
+                    .observation
+                    .as_ref()
+                    .and_then(|observation| observation.details.next_deadline())
+                    .map_or(POLL_INTERVAL, |deadline| {
+                        POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now()))
+                    });
+                self.tasks.wait_tick(wait_interval).await;
             }
-            if self.inbox.poll_inspections(
-                &mut self.session,
-                self.model.request,
-                self.model.service.as_ref(),
-                &self.snapshots,
-            ) {
-                changed = true;
-                self.inbox.mark_all_dirty();
-            }
-            if self.session.poll_discovery() {
-                changed = true;
-                self.inbox.mark_all_dirty();
-            }
-            changed |= self.inbox.deliver_created(&mut self.session);
-            if self
-                .session
-                .poll_queue(&self.snapshots, &|key| self.inbox.pinned(key), stopping)
-            {
-                changed = true;
-                self.inbox.mark_all_dirty();
-            }
-            changed |= self.apply_locale();
-            changed |= self.inbox.poll_history();
-            changed |= self.refresh_server_hostname();
-            changed |= self.backend.poll_member_activity(&mut self.model);
-            if changed {
-                self.project_sessions();
-            }
-            // Publish paging availability from the same snapshot as the reading.
-            changed |= self.project_history();
-            if changed {
-                self.publish_with_files_hint(files_changed);
-            }
-            self.viewport_cache.flush(Instant::now());
-            self.bookmarks.flush(Instant::now());
-            thread::park_timeout(POLL_INTERVAL);
-        }
-        // Accepted draft writes outlive their observers. Cleanup never joins on the UI.
-        // Process termination is not a flush barrier; an unsaved notice is not durability.
-        self.session.withdraw();
-        self.withdraw_sessions();
-        self.retire_sessions();
-        self.backend.disconnect();
-        self.viewport_cache.finish();
-        self.bookmarks.finish();
+            // Accepted draft writes outlive their observers. Cleanup never joins on the UI.
+            // Process termination is not a flush barrier; an unsaved notice is not durability.
+            self.session.withdraw();
+            self.withdraw_sessions();
+            self.retire_sessions();
+            self.backend.disconnect();
+            self.viewport_cache.finish();
+            self.bookmarks.finish();
+        }));
     }
 }

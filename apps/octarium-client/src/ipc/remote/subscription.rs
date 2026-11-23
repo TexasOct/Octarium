@@ -20,6 +20,7 @@ pub(super) struct SubscriptionQueue {
     id: u64,
     state: Mutex<SubscriptionQueueState>,
     wake: Mutex<Option<std::thread::Thread>>,
+    waker: Mutex<Option<std::task::Waker>>,
 }
 
 impl SubscriptionQueue {
@@ -27,6 +28,7 @@ impl SubscriptionQueue {
         Self {
             id,
             wake: Mutex::new(None),
+            waker: Mutex::new(None),
             state: Mutex::new(SubscriptionQueueState {
                 frames: VecDeque::new(),
                 last_event_revision: 0,
@@ -40,6 +42,19 @@ impl SubscriptionQueue {
         self.push_frame(frame);
         if let Some(worker) = self.wake.lock_or_recover().as_ref() {
             worker.unpark();
+        }
+        if let Some(waker) = self.waker.lock_or_recover().take() {
+            waker.wake();
+        }
+    }
+
+    pub(super) fn register_waker(&self, waker: &std::task::Waker) {
+        let mut slot = self.waker.lock_or_recover();
+        if !slot
+            .as_ref()
+            .is_some_and(|existing| existing.will_wake(waker))
+        {
+            *slot = Some(waker.clone());
         }
     }
 
@@ -125,17 +140,32 @@ impl RemoteSubscription {
         self.id
     }
 
-    #[cfg(all(test, unix, feature = "nsh"))]
+    #[cfg(all(test, unix))]
     pub(in crate::ipc) fn received_revision(&self) -> u64 {
         self.queue.received_revision()
     }
 
-    pub fn try_next(&self) -> Option<SubscriptionFrame> {
+    pub(crate) fn try_next(&self) -> Option<SubscriptionFrame> {
         self.queue.pop()
+    }
+
+    pub(crate) async fn next_async(&self) -> SubscriptionFrame {
+        std::future::poll_fn(|cx| {
+            self.queue.register_waker(cx.waker());
+            match self.queue.pop() {
+                Some(frame) => std::task::Poll::Ready(frame),
+                None => std::task::Poll::Pending,
+            }
+        })
+        .await
     }
 
     pub(crate) fn wake_current_thread(&self) {
         *self.queue.wake.lock_or_recover() = Some(std::thread::current());
+    }
+
+    pub(crate) fn register_waker(&self, waker: &std::task::Waker) {
+        self.queue.register_waker(waker);
     }
 
     /// Ask the daemon to stop the subscription and wait for its acknowledgement.
@@ -147,6 +177,16 @@ impl RemoteSubscription {
             .lock_or_recover()
             .remove(&self.id);
         self.client.unsubscribe(self.id)
+    }
+
+    pub(crate) async fn unsubscribe_async(&mut self) -> Result<WireUnsubscribed, RemoteError> {
+        self.stopped.store(true, Ordering::Release);
+        self.client
+            .control_lane
+            .subscriptions
+            .lock_or_recover()
+            .remove(&self.id);
+        self.client.unsubscribe_async(self.id).await
     }
 
     pub(super) fn stop(&self) {

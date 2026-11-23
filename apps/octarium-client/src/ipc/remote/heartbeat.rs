@@ -209,28 +209,27 @@ impl RemoteClient {
 
 pub(super) fn spawn(client: &Arc<RemoteClient>) -> Result<(), RemoteError> {
     let weak = Arc::downgrade(client);
-    thread::Builder::new()
-        .name("octarium-client-heartbeat".into())
-        .spawn(move || {
-            let mut reported = LinkHealth::Unverified;
-            loop {
-                thread::sleep(TICK);
-                let Some(client) = weak.upgrade() else {
-                    return;
-                };
-                if client.closed_reason().is_some() {
-                    return;
-                }
-                let snapshot = client.link_health();
-                if snapshot.health != reported {
-                    crate::logging::heartbeat_degraded(
-                        client.server(),
-                        snapshot.health,
-                        snapshot.consecutive_misses,
-                    );
-                    reported = snapshot.health;
-                }
-                let now = Instant::now();
+    crate::async_runtime::spawn(async move {
+        let mut reported = LinkHealth::Unverified;
+        loop {
+            tokio::time::sleep(TICK).await;
+            let Some(client) = weak.upgrade() else {
+                return;
+            };
+            if client.closed_reason().is_some() {
+                return;
+            }
+            let snapshot = client.link_health();
+            if snapshot.health != reported {
+                crate::logging::heartbeat_degraded(
+                    client.server(),
+                    snapshot.health,
+                    snapshot.consecutive_misses,
+                );
+                reported = snapshot.health;
+            }
+            let now = Instant::now();
+            let probe = {
                 let mut state = client.heartbeat.lock_or_recover();
                 let due = (state.pending.is_none() && now >= state.retry_at)
                     || now.saturating_duration_since(state.last_tick) > SCHEDULER_GAP;
@@ -238,51 +237,51 @@ pub(super) fn spawn(client: &Arc<RemoteClient>) -> Result<(), RemoteError> {
                 if due && getrandom::fill(&mut nonce).is_err() {
                     state.last_tick = now;
                     state.blocked(now);
-                    continue;
+                    None
+                } else {
+                    state.tick(now, nonce)
                 }
-                let probe = state.tick(now, nonce);
-                drop(state);
-                let Some(nonce) = probe else {
-                    continue;
-                };
-                // Never block the reader or wait indefinitely behind business IO.
-                // Missing writer admission is congestion, not peer death.
-                let deadline = Instant::now() + ADMISSION;
-                loop {
+            };
+            let Some(nonce) = probe else {
+                continue;
+            };
+            // Never block the reader or wait indefinitely behind business IO.
+            // Missing writer admission is congestion, not peer death.
+            let deadline = Instant::now() + ADMISSION;
+            loop {
+                if client.closed_reason().is_some() {
+                    return;
+                }
+                // A business batch can send this probe on our behalf at
+                // a complete-frame boundary. Do not duplicate it or clear
+                // its response deadline while waiting for the writer.
+                if !client.heartbeat.lock_or_recover().waiting_to_send(&nonce) {
+                    break;
+                }
+                if let Ok(mut writer) = client.writer.try_lock() {
                     if client.closed_reason().is_some() {
                         return;
                     }
-                    // A business batch can send this probe on our behalf at
-                    // a complete-frame boundary. Do not duplicate it or clear
-                    // its response deadline while waiting for the writer.
-                    if !client.heartbeat.lock_or_recover().waiting_to_send(&nonce) {
-                        break;
+                    if client.send_pending_probe(writer.as_mut()).is_err() {
+                        client.record_write_failure();
+                        drop(writer);
+                        client.disconnect("heartbeat transport write failed");
+                        return;
                     }
-                    if let Ok(mut writer) = client.writer.try_lock() {
-                        if client.closed_reason().is_some() {
-                            return;
-                        }
-                        if client.send_pending_probe(writer.as_mut()).is_err() {
-                            client.record_write_failure();
-                            drop(writer);
-                            client.disconnect("heartbeat transport write failed");
-                            return;
-                        }
-                        break;
-                    }
-                    if Instant::now() >= deadline {
-                        let mut state = client.heartbeat.lock_or_recover();
-                        if state.waiting_to_send(&nonce) {
-                            state.blocked(Instant::now());
-                        }
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(5));
+                    break;
                 }
+                if Instant::now() >= deadline {
+                    let mut state = client.heartbeat.lock_or_recover();
+                    if state.waiting_to_send(&nonce) {
+                        state.blocked(Instant::now());
+                    }
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        })
-        .map(|_| ())
-        .map_err(|error| RemoteError::Closed(format!("starting heartbeat failed: {error}")))
+        }
+    });
+    Ok(())
 }
 
 #[cfg(test)]

@@ -82,23 +82,42 @@ impl PreparedRegistryCommand {
 
     /// Sends at most once. Dropping the observer does not cancel the mutation.
     pub fn execute(self) -> RegistryCommandOutcome {
-        match self.observation.lane.call_at::<WireCommandResult>(
+        let result = self.observation.lane.call_at::<WireCommandResult>(
             self.observation.id.sequence,
             OPERATION_REGISTRY_COMMAND,
             self.arguments,
-        ) {
-            Ok(result) => match result.to_api() {
-                Ok(result) => RegistryCommandOutcome::Completed(Box::new(result)),
-                Err(error) => RegistryCommandOutcome::Unknown(error.to_string()),
-            },
-            Err(RemoteError::Operation(error))
-                if error.code == octarium_api::ErrorCode::UnknownOutcome =>
-            {
-                RegistryCommandOutcome::Unknown(error.to_string())
-            }
-            Err(RemoteError::Operation(error)) => RegistryCommandOutcome::Failed(error),
+        );
+        decode_execute_outcome(result)
+    }
+
+    /// Sends at most once asynchronously. Dropping the observer does not cancel the mutation.
+    pub(crate) async fn execute_async(self) -> RegistryCommandOutcome {
+        let result = self
+            .observation
+            .lane
+            .call_at_async::<WireCommandResult>(
+                self.observation.id.sequence,
+                OPERATION_REGISTRY_COMMAND,
+                self.arguments,
+            )
+            .await;
+        decode_execute_outcome(result)
+    }
+}
+
+fn decode_execute_outcome(result: Result<WireCommandResult, RemoteError>) -> RegistryCommandOutcome {
+    match result {
+        Ok(result) => match result.to_api() {
+            Ok(result) => RegistryCommandOutcome::Completed(Box::new(result)),
             Err(error) => RegistryCommandOutcome::Unknown(error.to_string()),
+        },
+        Err(RemoteError::Operation(error))
+            if error.code == octarium_api::ErrorCode::UnknownOutcome =>
+        {
+            RegistryCommandOutcome::Unknown(error.to_string())
         }
+        Err(RemoteError::Operation(error)) => RegistryCommandOutcome::Failed(error),
+        Err(error) => RegistryCommandOutcome::Unknown(error.to_string()),
     }
 }
 
@@ -118,27 +137,46 @@ impl RegistryCommandObservation {
             })
             .expect("request outcome serializes"),
         );
-        match result {
-            Ok(WireRetainedOutcome::Command { result }) => match result {
-                WireCommandOutcome::Completed { body } => match body.to_api() {
-                    Ok(result) => RegistryCommandOutcome::Completed(Box::new(result)),
-                    Err(error) => RegistryCommandOutcome::Unknown(error.to_string()),
-                },
-                WireCommandOutcome::Failed { error }
-                    if error.code == octarium_wire::error::WireErrorCode::UnknownOutcome =>
-                {
-                    RegistryCommandOutcome::Unknown(error.detail)
-                }
-                WireCommandOutcome::Failed { error } => {
-                    RegistryCommandOutcome::Failed(error.to_api())
-                }
+        decode_observe_outcome(result)
+    }
+
+    pub(crate) async fn observe_async(&self) -> RegistryCommandOutcome {
+        let result = self
+            .lane
+            .call_async::<WireRetainedOutcome>(
+                OPERATION_REQUEST_OUTCOME,
+                serde_json::to_value(WireRequestOutcomeRequest {
+                    schema: WIRE_SCHEMA_VERSION,
+                    sequence: self.id.sequence,
+                })
+                .expect("request outcome serializes"),
+            )
+            .await;
+        decode_observe_outcome(result)
+    }
+}
+
+fn decode_observe_outcome(
+    result: Result<WireRetainedOutcome, RemoteError>,
+) -> RegistryCommandOutcome {
+    match result {
+        Ok(WireRetainedOutcome::Command { result }) => match result {
+            WireCommandOutcome::Completed { body } => match body.to_api() {
+                Ok(result) => RegistryCommandOutcome::Completed(Box::new(result)),
+                Err(error) => RegistryCommandOutcome::Unknown(error.to_string()),
             },
-            Ok(WireRetainedOutcome::Pending { .. }) => RegistryCommandOutcome::Pending,
-            Ok(WireRetainedOutcome::Unknown { reason }) => RegistryCommandOutcome::Unknown(reason),
-            Ok(_) => RegistryCommandOutcome::Unknown(
-                "the original registry command receipt is unavailable or has another kind".into(),
-            ),
-            Err(error) => RegistryCommandOutcome::Unknown(error.to_string()),
-        }
+            WireCommandOutcome::Failed { error }
+                if error.code == octarium_wire::error::WireErrorCode::UnknownOutcome =>
+            {
+                RegistryCommandOutcome::Unknown(error.detail)
+            }
+            WireCommandOutcome::Failed { error } => RegistryCommandOutcome::Failed(error.to_api()),
+        },
+        Ok(WireRetainedOutcome::Pending { .. }) => RegistryCommandOutcome::Pending,
+        Ok(WireRetainedOutcome::Unknown { reason }) => RegistryCommandOutcome::Unknown(reason),
+        Ok(_) => RegistryCommandOutcome::Unknown(
+            "the original registry command receipt is unavailable or has another kind".into(),
+        ),
+        Err(error) => RegistryCommandOutcome::Unknown(error.to_string()),
     }
 }

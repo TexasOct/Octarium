@@ -7,11 +7,11 @@
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
-    thread::{self, JoinHandle},
     time::Instant,
 };
 
 use octarium_api::{BackendError, BackendHandle, ErrorCode, ServiceId, WorkspaceKey};
+use tokio::sync::oneshot;
 
 use crate::{ClientControl, RemoteError, RemoteWorkspace};
 
@@ -74,10 +74,10 @@ pub enum OwnerShutdownPoll {
 }
 
 enum SlotState {
-    Connecting(JoinHandle<Result<RemoteWorkspace, RemoteError>>),
+    Connecting(oneshot::Receiver<Result<RemoteWorkspace, RemoteError>>),
     Ready(RemoteWorkspace),
     Failed(BackendError),
-    Releasing(JoinHandle<Result<(), RemoteError>>),
+    Releasing(oneshot::Receiver<Result<(), RemoteError>>),
     Released,
 }
 struct Slot {
@@ -170,10 +170,15 @@ impl WorkspaceClient {
         };
         let control = self.control.clone();
         let key = workspace.clone();
-        let connecting = thread::Builder::new()
-            .name("workspace-connect".into())
-            .spawn(move || control.open_workspace_key(key))
-            .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.to_string()))?;
+        let (done, connecting) = oneshot::channel();
+        crate::async_runtime::spawn(async move {
+            let result = control
+                .open_workspace_key_async(key, tokio::time::sleep)
+                .await;
+            if let Err(Ok(remote)) = done.send(result) {
+                let _ = remote.shutdown_async().await;
+            }
+        });
         let previous = self.slots.insert(
             workspace,
             Slot {
@@ -182,11 +187,14 @@ impl WorkspaceClient {
                 retirement: None,
             },
         );
-        // Reacquisition replaces observation state only. Even dropping an old
-        // bridge may need to join its workers, so never do that on the caller's
-        // foreground thread. Accepted commands are not copied or replayed.
+        // Reacquisition replaces observation state only. Drop any previous
+        // observation asynchronously so foreground callers never block.
         if let Some(previous) = previous {
-            thread::spawn(move || drop(previous));
+            crate::async_runtime::spawn(async move {
+                if let SlotState::Ready(remote) = previous.state {
+                    let _ = remote.shutdown_async().await;
+                }
+            });
         }
         Ok(token)
     }
@@ -410,24 +418,18 @@ fn worker_panic() -> BackendError {
     )
 }
 fn settle(slot: &mut Slot) {
-    let done = match &slot.state {
-        SlotState::Connecting(worker) => worker.is_finished(),
-        SlotState::Releasing(worker) => worker.is_finished(),
-        _ => false,
-    };
-    if !done {
-        return;
-    }
     slot.state = match std::mem::replace(&mut slot.state, SlotState::Released) {
-        SlotState::Connecting(worker) => match worker.join() {
+        SlotState::Connecting(mut receiver) => match receiver.try_recv() {
             Ok(Ok(remote)) => SlotState::Ready(remote),
             Ok(Err(error)) => SlotState::Failed(super::backend::remote_failed(error)),
-            Err(_) => SlotState::Failed(worker_panic()),
+            Err(oneshot::error::TryRecvError::Empty) => SlotState::Connecting(receiver),
+            Err(oneshot::error::TryRecvError::Closed) => SlotState::Failed(worker_panic()),
         },
-        SlotState::Releasing(worker) => match worker.join() {
+        SlotState::Releasing(mut receiver) => match receiver.try_recv() {
             Ok(Ok(())) => SlotState::Released,
             Ok(Err(error)) => SlotState::Failed(super::backend::remote_failed(error)),
-            Err(_) => SlotState::Failed(worker_panic()),
+            Err(oneshot::error::TryRecvError::Empty) => SlotState::Releasing(receiver),
+            Err(oneshot::error::TryRecvError::Closed) => SlotState::Failed(worker_panic()),
         },
         other => other,
     };
@@ -438,9 +440,13 @@ fn release(slot: &mut Slot) {
     }
     if let SlotState::Ready(remote) = std::mem::replace(&mut slot.state, SlotState::Released) {
         remote.revoke_pty_observation();
-        // The worker owns the original observation until release finishes. No
+        // The async task owns the original observation until release finishes. No
         // cancel, session release, daemon shutdown or mutation replay occurs.
-        slot.state = SlotState::Releasing(thread::spawn(move || remote.shutdown()));
+        let (done, receiver) = oneshot::channel();
+        crate::async_runtime::spawn(async move {
+            let _ = done.send(remote.shutdown_async().await);
+        });
+        slot.state = SlotState::Releasing(receiver);
     }
 }
 fn shutdown_poll(slot: &Slot, deadline: Instant) -> OwnerShutdownPoll {
@@ -466,7 +472,13 @@ impl Drop for WorkspaceClient {
         }
         let slots = std::mem::take(&mut self.slots);
         if !slots.is_empty() {
-            thread::spawn(move || drop(slots));
+            crate::async_runtime::spawn(async move {
+                for (_, slot) in slots {
+                    if let SlotState::Ready(remote) = slot.state {
+                        let _ = remote.shutdown_async().await;
+                    }
+                }
+            });
         }
     }
 }

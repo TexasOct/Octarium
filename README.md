@@ -56,8 +56,9 @@ transcript rows, local text drafts, explicit Send and permission responses, but
 is not yet full-session or native acceptance. It currently supports macOS only;
 Linux/mobile support must not be inferred from the former GPUI packaging pipeline.
 See the [NSH implementation boundary](apps/octarium-client/src/nsh/README.md).
-An opt-in [GPUI Fast validation host](apps/octarium-client/README.md#experimental-gpui-fast-host-macos)
-runs the same NSH App on macOS; the default executable and packaging remain AppKit.
+On macOS, `octarium-ui` runs the NSH App on the
+[GPUI Fast host](apps/octarium-client/README.md#gpui-fast-host-macos) by default,
+retaining AppKit native surfaces for the composer and terminal.
 The legacy GPUI rollback executable has been removed. Migrating its remaining feature
 owners must preserve their behavior using NSH equivalents; removing a toolkit
 dependency is not permission to discard functionality.

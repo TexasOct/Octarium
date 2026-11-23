@@ -65,10 +65,14 @@ impl Pane {
                 let (items, selected) = selection_evaluations.get();
                 selection_evaluations.set((items, selected + 1));
             }
+            let logical = || destination.with(|d| d.as_ref().and_then(|d| d.selected.clone()));
             if surface.get() {
-                return session.get().map(PaneItem::Session);
+                return session
+                    .get()
+                    .map(PaneItem::Session)
+                    .or_else(|| logical().filter(PaneItem::is_session));
             }
-            destination.with(|d| d.as_ref().and_then(|d| d.selected.clone()))
+            logical()
         });
         Self {
             state: state.clone(),
@@ -111,7 +115,9 @@ impl Pane {
         let session = state.selected.get_untracked();
         let items = Self::tab_items(items, workspace.as_ref(), session.clone());
         let selected = if state.session_surface.get_untracked() {
-            session.map(PaneItem::Session)
+            session
+                .map(PaneItem::Session)
+                .or_else(|| selected.filter(PaneItem::is_session))
         } else {
             selected
         };
@@ -120,14 +126,16 @@ impl Pane {
 
     /// Read the selection for reconciliation without creating memos or cloning the tab list.
     pub(in crate::nsh::window) fn snapshot_selection(state: &ViewState) -> Option<PaneItem> {
-        if state.session_surface.get_untracked() {
-            return state.selected.get_untracked().map(PaneItem::Session);
+        let session_surface = state.session_surface.get_untracked();
+        if session_surface && let Some(key) = state.selected.get_untracked() {
+            return Some(PaneItem::Session(key));
         }
         let workspace = state.selected_workspace.get_untracked()?;
         state.placements.with_untracked(|p| {
             p.destinations
                 .get(&(workspace, state.leaf_id()))
                 .and_then(|d| d.selected.clone())
+                .filter(|item| !session_surface || item.is_session())
         })
     }
 
@@ -142,7 +150,11 @@ impl Pane {
             return;
         }
         match &item {
-            PaneItem::Session(key) => self.state.select_session(key.clone()),
+            PaneItem::Session(key) => {
+                if !self.state.select_unobserved_session_tab(key) {
+                    self.state.select_session(key.clone());
+                }
+            }
             PaneItem::File(file) => self.state.select_file(file.clone()),
             PaneItem::Terminal(request) => {
                 if let Some(next) = self.plan_navigation(item.clone()) {

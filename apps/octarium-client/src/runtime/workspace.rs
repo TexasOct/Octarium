@@ -52,7 +52,15 @@ impl Connection {
     }
 
     pub(crate) fn select(&self, key: WorkspaceKey) -> Result<u64, String> {
-        self.submit(None, |request| Action::Select(request, key, None))
+        self.select_with_hints(key, Vec::new())
+    }
+
+    pub(crate) fn select_with_hints(
+        &self,
+        key: WorkspaceKey,
+        hints: Vec<SessionKey>,
+    ) -> Result<u64, String> {
+        self.submit(None, |request| Action::Select(request, key, None, hints))
     }
 
     pub(crate) fn select_provisioned(
@@ -63,7 +71,12 @@ impl Connection {
         project: octarium_domain::workspace::ProjectId,
     ) -> Result<u64, String> {
         self.submit(Some(original_request), |request| {
-            Action::Select(request, key, Some(ProvisionedWorkspace { daemon, project }))
+            Action::Select(
+                request,
+                key,
+                Some(ProvisionedWorkspace { daemon, project }),
+                Vec::new(),
+            )
         })
     }
 
@@ -90,9 +103,7 @@ impl Connection {
         // under the same lock, so rejection cannot roll back an already seen intent.
         *pending = Some(action(next));
         drop(pending);
-        if let Some(worker) = &self.worker_thread {
-            worker.unpark();
-        }
+        self.wake_worker();
         Ok(next)
     }
 }
@@ -113,6 +124,7 @@ impl Observation {
             service,
             published_cursor: None,
             details: Default::default(),
+            pending_hints: HashSet::new(),
             git_overview: Default::default(),
             workspace,
         })
@@ -141,6 +153,10 @@ impl Worker {
     }
 
     pub(super) fn connect(&mut self, request: u64) -> Result<(), Failure> {
+        self.tasks.cancel_where(|_| true);
+        self.task_outcomes.borrow_mut().clear();
+        self.pending_editor = None;
+        self.pending_preferences = None;
         // Reconnection revokes preparation authority, not original request custody.
         self.close_workspaces.clear();
         self.terminals
@@ -178,12 +194,18 @@ impl Worker {
         Ok(())
     }
 
-    pub(super) fn select(
+    pub(super) fn begin_select(
         &mut self,
         request: u64,
         key: WorkspaceKey,
         expected: Option<ProvisionedWorkspace>,
+        ui_hints: Vec<SessionKey>,
     ) -> Result<(), Failure> {
+        self.tasks
+            .cancel_where(|group| matches!(group, tasks::TaskGroup::Select(_)));
+        self.task_outcomes.borrow_mut().clear();
+        self.pending_editor = None;
+        self.pending_preferences = None;
         // Replace the request authority, not a healthy leased lane still
         // retained by the editor, terminal or an outstanding receipt.
         self.withdraw_files();
@@ -216,7 +238,7 @@ impl Worker {
             .get(&key)
             .and_then(std::sync::Weak::upgrade);
         self.retire_close_workspace(&key);
-        let control = self.backend.control()?;
+        let control = self.backend.control()?.clone();
         let expected_daemon = control.daemon_service_id()?;
         if expected
             .as_ref()
@@ -224,28 +246,191 @@ impl Worker {
         {
             return Err("The original daemon service changed".into());
         }
-        let remote = match retained {
-            Some(lane)
-                if lane.invalidation().is_none()
-                    && lane.daemon_service_id()? == expected_daemon =>
-            {
-                if expected
-                    .as_ref()
-                    .is_some_and(|expected| expected.project.as_path() != lane.workspace_root())
-                {
-                    return Err("Workspace destination project changed".into());
+        let mut hints = ui_hints;
+        if let Some(store) = self.presentation.get() {
+            for session_key in controller::content::ContentLayout::read(store, &key).selected_sessions() {
+                if !hints.contains(&session_key) {
+                    hints.push(session_key);
                 }
-                lane
             }
-            _ => Arc::new(match expected {
-                Some(expected) => control.open_workspace_key_at(
-                    key.clone(),
-                    &expected.daemon,
-                    &expected.project,
-                )?,
-                None => control.open_workspace_key(key.clone())?,
-            }),
-        };
+        }
+        let has_editor = self
+            .editors
+            .lock()
+            .map_err(|_| "Editor registry unavailable")?
+            .contains_key(&key);
+        if !has_editor {
+            let pref_control = control.clone();
+            let pref_dir = self.backend.client_directory().to_path_buf();
+            let pref_backend = key.backend.clone();
+            let pref_key = key.clone();
+            let pref_outcomes = self.task_outcomes.clone();
+            self.tasks.spawn(tasks::TaskGroup::Select(request), async move {
+                let result = crate::preferences::fetch_remote_preference_seed_async(
+                    &pref_control,
+                    &pref_dir,
+                    &pref_backend,
+                )
+                .await;
+                pref_outcomes
+                    .borrow_mut()
+                    .push_back(TaskOutcome::PreferencesReady {
+                        request,
+                        workspace: pref_key,
+                        result,
+                    });
+            });
+        }
+        let started = Instant::now();
+        if let Some(lane) = retained
+            && lane.invalidation().is_none()
+            && lane.daemon_service_id()? == expected_daemon
+        {
+            if expected
+                .as_ref()
+                .is_some_and(|expected| expected.project.as_path() != lane.workspace_root())
+            {
+                return Err("Workspace destination project changed".into());
+            }
+            return self.finish_workspace_acquired(request, key, expected_daemon, hints, lane);
+        }
+
+        let acq_outcomes = self.task_outcomes.clone();
+        let acq_key = key.clone();
+        self.tasks.spawn(tasks::TaskGroup::Select(request), async move {
+            let opened = match expected {
+                Some(expected) => {
+                    control
+                        .open_workspace_key_at_async(
+                            acq_key.clone(),
+                            &expected.daemon,
+                            &expected.project,
+                            tasks::sleep,
+                        )
+                        .await
+                }
+                None => {
+                    control
+                        .open_workspace_key_async(acq_key.clone(), tasks::sleep)
+                        .await
+                }
+            };
+            let result = opened.map(Arc::new).map_err(Failure::from);
+            acq_outcomes
+                .borrow_mut()
+                .push_back(TaskOutcome::WorkspaceAcquired {
+                    request,
+                    key: acq_key,
+                    expected_daemon,
+                    hints,
+                    started,
+                    result,
+                });
+        });
+        Ok(())
+    }
+
+    pub(super) fn drain_task_outcomes(&mut self) -> bool {
+        let mut changed = false;
+        loop {
+            let Some(outcome) = self.task_outcomes.borrow_mut().pop_front() else {
+                break;
+            };
+            match outcome {
+                TaskOutcome::WorkspaceAcquired {
+                    request,
+                    key,
+                    expected_daemon,
+                    hints,
+                    started,
+                    result,
+                } => {
+                    if self.model.request != request || self.request.load(Ordering::Acquire) != request {
+                        continue;
+                    }
+                    match result.and_then(|remote| {
+                        self.finish_workspace_acquired(request, key, expected_daemon, hints, remote)
+                    }) {
+                        Ok(()) => changed = true,
+                        Err(error) => {
+                            self.report_failure("select", error, started.elapsed());
+                            changed = true;
+                        }
+                    }
+                }
+                TaskOutcome::PreferencesReady {
+                    request,
+                    workspace,
+                    result,
+                } => {
+                    if self.model.request != request || self.request.load(Ordering::Acquire) != request {
+                        continue;
+                    }
+                    if let Some(pending) = self.pending_editor.take() {
+                        if pending.request == request && pending.scope.workspace == workspace {
+                            self.attach_editor_with_seed(
+                                &pending.control,
+                                pending.scope,
+                                pending.workspace,
+                                result,
+                            );
+                            changed = true;
+                        } else {
+                            self.pending_editor = Some(pending);
+                        }
+                    } else {
+                        self.pending_preferences = Some((request, workspace, result));
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    fn attach_editor_with_seed(
+        &mut self,
+        control: &ClientControl,
+        scope: FilesScope,
+        editor_workspace: Arc<RemoteWorkspace>,
+        seed_result: Result<Option<octarium_store::persistence::ClientStateV4>, String>,
+    ) {
+        let editor_result = seed_result.and_then(|seed| {
+            let store = crate::preferences::open_remote_preferences_with_seed(
+                control,
+                self.backend.client_directory(),
+                scope.workspace.backend.clone(),
+                seed,
+            )?;
+            let drafts = store.file_drafts(octarium_store::persistence::DraftScope::new(
+                scope.workspace.backend.clone(),
+                scope.workspace.workspace.clone(),
+            ));
+            let editor = Editor::start(
+                scope.clone(),
+                editor_workspace,
+                Arc::new(drafts),
+                self.request.clone(),
+            )?;
+            self.editors
+                .lock()
+                .map_err(|_| "Editor registry unavailable".to_owned())?
+                .insert(scope.workspace.clone(), editor);
+            Ok(())
+        });
+        if let Err(error) = editor_result {
+            self.model.error = Some(format!("Workspace editor unavailable: {error}"));
+        }
+        self.model.files.scope = Some(scope);
+    }
+
+    fn finish_workspace_acquired(
+        &mut self,
+        request: u64,
+        key: WorkspaceKey,
+        expected_daemon: ServiceId,
+        hints: Vec<SessionKey>,
+        remote: Arc<RemoteWorkspace>,
+    ) -> Result<(), Failure> {
         let workspace_lane_daemon = remote.daemon_service_id()?;
         if workspace_lane_daemon != expected_daemon {
             return Err(Failure::new(
@@ -301,6 +486,22 @@ impl Worker {
             .values()
             .map(|session| (session.key.clone(), NativeTab::from_snapshot(session)))
             .collect();
+        // Pre-open hinted visible session detail streams immediately so they
+        // run in parallel with editor, terminal and UI layout restoration.
+        for hint_key in hints {
+            if hint_key.workspace == key
+                && self.snapshots.contains_key(&hint_key)
+                && !observation.details.contains(&hint_key)
+                && let Ok(stream) = observation.workspace.observe_session_detail_woken(
+                    hint_key.clone(),
+                    std::num::NonZeroU64::new(300).unwrap(),
+                    self.tasks.waker(),
+                )
+            {
+                observation.details.preopen_stream(hint_key.clone(), stream);
+                observation.pending_hints.insert(hint_key);
+            }
+        }
         // A new workspace observation is a full native-scope replacement: the
         // app must observe every retained row and tab even at equal revisions.
         self.model.sessions_reset = true;
@@ -317,48 +518,6 @@ impl Worker {
             request,
             incarnation: self.files_incarnation,
         };
-        // An unavailable editor store must not tear down healthy session/tree
-        // observations. Keep its diagnostic and let an explicit selection retry.
-        let editor_result = (|| -> Result<(), String> {
-            let existing = self
-                .editors
-                .lock()
-                .map_err(|_| "Editor registry unavailable")?
-                .get(&scope.workspace)
-                .cloned();
-            // File operations retain their source independently without acquiring
-            // a second daemon observer for this observation.
-            let editor_workspace = observation.workspace.clone();
-            if let Some(editor) = existing {
-                editor.attach(scope.clone(), editor_workspace)?;
-            } else {
-                // Reuse the detached client's actual namespace and generation.
-                let store = crate::preferences::open_remote_preferences(
-                    control,
-                    self.backend.client_directory(),
-                    scope.workspace.backend.clone(),
-                )?;
-                let drafts = store.file_drafts(octarium_store::persistence::DraftScope::new(
-                    scope.workspace.backend.clone(),
-                    scope.workspace.workspace.clone(),
-                ));
-                let editor = Editor::start(
-                    scope.clone(),
-                    editor_workspace,
-                    Arc::new(drafts),
-                    self.request.clone(),
-                )?;
-                self.editors
-                    .lock()
-                    .map_err(|_| "Editor registry unavailable")?
-                    .insert(scope.workspace.clone(), editor);
-            }
-            Ok(())
-        })();
-        if let Err(error) = editor_result {
-            self.model.error = Some(format!("Workspace editor unavailable: {error}"));
-        }
-        self.model.files.scope = Some(scope.clone());
         let files = observation.workspace.files();
         if files.workspace() != &scope.workspace {
             return Err("Files handle belongs to another workspace".into());
@@ -366,6 +525,38 @@ impl Worker {
         // The tree starts after the existing preference writer hydrates. Never
         // publish a default ordering over a still-unavailable saved choice.
         self.files = None;
+        let existing_editor = self
+            .editors
+            .lock()
+            .map_err(|_| "Editor registry unavailable")?
+            .get(&scope.workspace)
+            .cloned();
+        if let Some(editor) = existing_editor {
+            if let Err(error) = editor.attach(scope.clone(), observation.workspace.clone()) {
+                self.model.error = Some(format!("Workspace editor unavailable: {error}"));
+            }
+            self.model.files.scope = Some(scope.clone());
+        } else if let Some((pref_request, pref_workspace, seed_result)) =
+            self.pending_preferences.take()
+            && pref_request == request
+            && pref_workspace == key
+        {
+            if let Ok(control) = self.backend.control().cloned() {
+                self.attach_editor_with_seed(
+                    &control,
+                    scope.clone(),
+                    observation.workspace.clone(),
+                    seed_result,
+                );
+            }
+        } else if let Ok(control) = self.backend.control().cloned() {
+            self.pending_editor = Some(PendingEditorAttachment {
+                request,
+                control,
+                scope: scope.clone(),
+                workspace: observation.workspace.clone(),
+            });
+        }
         // Re-admit navigation only after acquisition validated this control
         // bootstrap against the workspace transport, never its observation epoch.
         self.model.registry_service = Some(expected_daemon.clone());

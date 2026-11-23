@@ -359,8 +359,21 @@ impl ViewState {
             checkpoint();
         }
         if let Some(connection) = &self.connection {
+            let hints = self.placements.with_untracked(|placements| {
+                let mut hints = Vec::new();
+                for ((workspace, _), tabs) in &placements.destinations {
+                    if workspace == &key
+                        && let Some(crate::nsh::window::pane::item::PaneItem::Session(session)) =
+                            &tabs.selected
+                        && !hints.contains(session)
+                    {
+                        hints.push(session.clone());
+                    }
+                }
+                hints
+            });
             let mut selection = self.workspace_selection.get_untracked();
-            match selection.select_workspace(connection.as_ref(), key) {
+            match selection.select_workspace_with_hints(connection.as_ref(), key, hints) {
                 Ok(()) => self.present_workspace_selection(selection),
                 Err(error) => self.model.update(|model| model.error = Some(error)),
             }

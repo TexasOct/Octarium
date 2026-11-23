@@ -11,7 +11,7 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_api::{SessionKey, WorkspaceKey};
+use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
     DecodedPanelPayload, PanelSnapshotInfo, WorkspacePanelPayload, decode_panel_payload,
 };
@@ -716,7 +716,13 @@ impl ViewState {
                     .and_then(|d| d.selected.clone())
             });
             owner.selected.set(match &item {
-                Some(PaneItem::Session(key)) => Some(key.clone()),
+                Some(PaneItem::Session(key))
+                    if self
+                        .model
+                        .with_untracked(|m| m.sessions.iter().any(|row| &row.key == key)) =>
+                {
+                    Some(key.clone())
+                }
                 _ => None,
             });
             owner
@@ -725,8 +731,48 @@ impl ViewState {
         }
     }
 
-    /// Reconcile logical tabs. Missing saved sessions are re-admitted through
-    /// retained Open receipts; native mounts and reconciliation never launch.
+    /// Pick an existing logical tab without adopting a row, receipt or host.
+    /// The ordinary reconciliation path submits the fenced Open when this tab
+    /// is selected, including when a later pass retries mailbox pressure.
+    pub(super) fn select_unobserved_session_tab(&self, key: &SessionKey) -> bool {
+        let leaf = self.leaf_id();
+        let workspace = &key.workspace;
+        let item = PaneItem::Session(key.clone());
+        if self.navigation_blocked()
+            || self.leaf_close_locked()
+            || !self.topology.with_untracked(|tree| tree.contains(leaf))
+            || self.dock_session_closed(workspace, key)
+            || !self.model.with_untracked(|model| {
+                Self::session_restore_service(model, workspace).is_some()
+                    && !model.sessions.iter().any(|row| &row.key == key)
+            })
+        {
+            return false;
+        }
+        let address = (workspace.clone(), leaf);
+        if !self.placements.with_untracked(|placements| {
+            placements
+                .destinations
+                .get(&address)
+                .is_some_and(|tabs| tabs.items.contains(&item))
+        }) {
+            return false;
+        }
+        batch(|| {
+            self.placements.update(|placements| {
+                placements.destinations.get_mut(&address).unwrap().selected = Some(item);
+            });
+            self.activate();
+            self.selected.set(None);
+            self.session_surface.set(true);
+            self.selection_revision.update(|revision| *revision += 1);
+        });
+        self.reconcile_dock_tabs();
+        true
+    }
+
+    /// Reconcile logical tabs. Only selected missing sessions need an Open;
+    /// native host admission still waits for an observed row.
     pub(crate) fn reconcile_dock_tabs(&self) {
         if self.navigation_blocked() || !self.closes.with_untracked(|q| q.requests.is_empty()) {
             return;
@@ -745,6 +791,22 @@ impl ViewState {
             .topology
             .with_untracked(|tree| (tree.active(), tree.leaves()));
         let next = self.placements.with_untracked(|current| {
+            if let Some(connection) = &self.connection {
+                self.request_selected_session_restores(
+                    model,
+                    workspace,
+                    &leaves,
+                    current,
+                    |request, service, key| {
+                        // Full mailbox: retry on the next pass. The mailbox
+                        // and worker deduplicate admitted attempts.
+                        let _ =
+                            connection
+                                .sessions()
+                                .restore(request, service.clone(), key.clone());
+                    },
+                );
+            }
             self.stage_dock_placements(model, workspace, active, &leaves, current)
         });
         if let Some(next) = next {
@@ -754,6 +816,42 @@ impl ViewState {
             });
         }
         self.restore_selected_hosts(model, workspace, leaves);
+    }
+
+    fn session_restore_service<'a>(
+        model: &'a Model,
+        workspace: &WorkspaceKey,
+    ) -> Option<&'a ServiceId> {
+        let (service, selected) = model.observed_scope()?;
+        (matches!(model.status, Status::Observing)
+            && selected == workspace
+            && service.backend == workspace.backend
+            && service.epoch != 0)
+            .then_some(service)
+    }
+
+    fn request_selected_session_restores(
+        &self,
+        model: &Model,
+        workspace: &WorkspaceKey,
+        leaves: &[LeafId],
+        placements: &Placements,
+        mut request: impl FnMut(u64, &ServiceId, &SessionKey),
+    ) {
+        let Some(service) = Self::session_restore_service(model, workspace) else {
+            return;
+        };
+        for ((owner, leaf), tabs) in &placements.destinations {
+            if owner == workspace
+                && leaves.contains(leaf)
+                && let Some(PaneItem::Session(key)) = &tabs.selected
+                && &key.workspace == workspace
+                && !model.sessions.iter().any(|row| &row.key == key)
+                && !self.dock_session_closed(workspace, key)
+            {
+                request(model.request, service, key);
+            }
+        }
     }
 
     fn stage_dock_placements(
@@ -766,34 +864,6 @@ impl ViewState {
     ) -> Option<Placements> {
         let mut next = Cow::Borrowed(current);
         let mut changed = false;
-        // A fresh daemon has no retained SessionRows. Absence is not deletion:
-        // reopen saved logical identities so the service restores the durable
-        // native binding, then let ordinary observation supply row authority.
-        if let (Some(connection), Some(service)) = (&self.connection, &model.service) {
-            for ((key, leaf), tabs) in &next.destinations {
-                if key != workspace || !leaves.contains(leaf) {
-                    continue;
-                }
-                for item in &tabs.items {
-                    let PaneItem::Session(session) = item else {
-                        continue;
-                    };
-                    if &session.workspace != workspace
-                        || model.sessions.iter().any(|row| &row.key == session)
-                        || self.dock_session_closed(workspace, session)
-                    {
-                        continue;
-                    }
-                    // A full mailbox is retried on the next pass; admitted
-                    // attempts deduplicate by request + full service identity.
-                    let _ = connection.sessions().restore(
-                        model.request,
-                        service.clone(),
-                        session.clone(),
-                    );
-                }
-            }
-        }
         // Use borrowed identity keys on the steady path. If this pass changes
         // placement, use the staged map for subsequent exact lookups instead.
         let mut current_receipts = None;

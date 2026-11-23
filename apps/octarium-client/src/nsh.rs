@@ -2,7 +2,7 @@
 mod app;
 #[cfg(target_os = "macos")]
 mod diagnostics;
-#[cfg(all(target_os = "macos", feature = "nsh-gpui"))]
+#[cfg(target_os = "macos")]
 mod gpui;
 #[cfg(any(target_os = "macos", test))]
 mod launch;
@@ -15,6 +15,7 @@ mod window;
 pub use app::App;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use ui::shell::sidebar::assert_background_activity_row;
+
 #[cfg(target_os = "macos")]
 pub(crate) fn register_components(components: &nsh_platform_macos::Components) {
     octarium_ui_sessions::composer::macos::register(components);
@@ -82,90 +83,18 @@ fn finish_preferences() {
 
 #[cfg(target_os = "macos")]
 pub fn run() -> std::process::ExitCode {
-    use std::process::Termination;
-
-    use nsh_platform_macos as platform;
-
-    let (socket, registered) =
-        match launch::parse(std::env::args_os().skip(1), cfg!(feature = "scroll-memory")) {
-            Ok(launch::Launch::Help) => {
-                println!(
-                    "{}
-{}",
-                    launch::help(cfg!(feature = "scroll-memory")),
-                    launch::DAEMON_HELP
-                );
-                return std::process::ExitCode::SUCCESS;
-            }
-            Ok(launch::Launch::ScrollMemory(options)) => {
-                #[cfg(feature = "scroll-memory")]
-                return diagnostics::scroll_memory::run(
-                    options,
-                    diagnostics::scroll_memory::Host::AppKit,
-                );
-                #[cfg(not(feature = "scroll-memory"))]
-                {
-                    let _ = options;
-                    unreachable!("parser rejects diagnostics without the scroll-memory feature");
-                }
-            }
-            Ok(launch::Launch::Daemons(command)) => return launch::daemons::run(command),
-            Ok(launch::Launch::Registered(id)) => match launch::registered_profile(&id) {
-                Ok(profile) => (None, Some(profile)),
-                Err(error) => {
-                    eprintln!("{error}");
-                    return std::process::ExitCode::FAILURE;
-                }
-            },
-            Ok(launch::Launch::Normal { socket }) => (socket, None),
-            Err(error) => {
-                eprintln!("{error}");
-                return std::process::ExitCode::FAILURE;
-            }
-        };
-    let logging = crate::logging::begin(
-        if socket.is_some() || registered.is_some() {
-            crate::logging::LaunchMode::Attach
-        } else {
-            crate::logging::LaunchMode::Managed
-        },
-        crate::logging::Host::AppKit,
-    );
-    let profile = registered.unwrap_or_else(|| match socket {
-        Some(path) => octarium_daemon_manager::LocalProfile::attach(path),
-        None => crate::managed_profile_from_environment(),
-    });
-    assert!(
-        PROFILE.set(profile).is_ok(),
-        "startup profile initialized once"
-    );
-    let _ = presentation_store(); // Open the process writer before mounting any window.
-    platform::set_components(register_components);
-    let started = std::time::Instant::now();
-    let code = platform::run_app(
-        platform::AppSource::Rust(
-            platform::Root::of::<App>().tokens(octarium_ui_theme::style::tokens()),
-        ),
-        platform::AppOptions {
-            title: "Octarium".into(),
-            size: (1180, 780),
-            ..Default::default()
-        },
-    )
-    .report();
-    finish_preferences();
-    crate::logging::finish(logging, started.elapsed(), code)
+    gpui::run()
 }
 
-/// Run the same NSH app using the opt-in GPUI Fast validation host.
-#[cfg(all(target_os = "macos", feature = "nsh-gpui"))]
+/// Run the NSH app using the GPUI Fast host.
+#[cfg(target_os = "macos")]
 pub fn run_gpui() -> std::process::ExitCode {
     gpui::run()
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "nsh-gpui"))]
+#[cfg(not(target_os = "macos"))]
 pub fn run_gpui() -> std::process::ExitCode {
-    eprintln!("The GPUI Fast validation host currently supports macOS only.");
+    eprintln!("The GPUI Fast host currently supports macOS only.");
     std::process::ExitCode::FAILURE
 }
 

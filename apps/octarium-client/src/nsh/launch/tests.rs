@@ -231,8 +231,14 @@ fn gpui_diagnostic_dispatch_precedes_profile_and_native_components() {
     let profile = run
         .find("crate::managed_profile_from_environment()")
         .unwrap();
+    let publish_profile = run.find("super::PROFILE.set(profile)").unwrap();
     let components = run.find("let components = components(").unwrap();
-    assert!(parse < diagnostic && diagnostic < profile && profile < components);
+    assert!(
+        parse < diagnostic
+            && diagnostic < profile
+            && profile < publish_profile
+            && publish_profile < components
+    );
     assert!(run.find("Launch::Help").unwrap() < profile);
     assert!(run.find("Err(error)").unwrap() < profile);
 }
@@ -242,17 +248,6 @@ fn diagnostic_dispatch_precedes_production_profile_and_native_registration() {
     // Source wiring guard, without touching the environment or the global PROFILE.
     let source = include_str!("../../nsh.rs");
     let run = source.split("pub fn run() ->").nth(1).unwrap();
-    let parse = run.find("launch::parse(").unwrap();
-    let diagnostic = run.find("return diagnostics::scroll_memory::run(").unwrap();
-    let profile = run
-        .find("crate::managed_profile_from_environment()")
-        .unwrap();
-    let publish_profile = run.find("PROFILE.set(profile)").unwrap();
-    let native = run
-        .find("platform::set_components(register_components)")
-        .unwrap();
-    assert!(parse < diagnostic && diagnostic < profile);
-    assert!(profile < publish_profile && publish_profile < native);
-    assert!(run.find("Launch::Help").unwrap() < profile);
-    assert!(run.find("Err(error)").unwrap() < profile);
+    let body = run.split('}').next().unwrap();
+    assert!(body.contains("gpui::run()"));
 }

@@ -118,6 +118,10 @@ pub(in crate::runtime) fn worker() -> Worker {
         files_incarnation: 0,
         files_admission_error: None,
         projected_rows: 0,
+        tasks: tasks::TaskRunner::default(),
+        task_outcomes: Rc::default(),
+        pending_editor: None,
+        pending_preferences: None,
     }
 }
 fn pending(
@@ -361,6 +365,7 @@ impl Harness {
         worker.inbox = inbox;
         let connection = Connection {
             worker_thread: None,
+            worker_notify: Arc::default(),
             terminal: worker.terminal.clone(),
             terminals: worker.terminals.clone(),
             actions: worker.actions.clone(),
@@ -402,6 +407,7 @@ impl Harness {
             &mut self.connection,
             Connection {
                 worker_thread: None,
+                worker_notify: Arc::default(),
                 terminal: Arc::default(),
                 terminals: Arc::default(),
                 actions: Arc::default(),

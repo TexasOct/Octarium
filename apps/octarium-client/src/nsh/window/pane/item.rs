@@ -8,3 +8,9 @@ pub(crate) enum PaneItem {
     File(WorkspaceFileId),
     Terminal(u64),
 }
+
+impl PaneItem {
+    pub(super) fn is_session(&self) -> bool {
+        matches!(self, Self::Session(_))
+    }
+}

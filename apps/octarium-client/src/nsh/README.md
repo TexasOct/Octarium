@@ -45,7 +45,7 @@ composition is distinct from native input, accessibility and visual acceptance.
 macOS is the first compiled target. NSH uses crates.io `0.6.1` through the root
 `[workspace.dependencies]`; client and `ui-text` inherit the same dependency
 source and versions. The normal workspace lockfile records exact resolutions.
-The earlier git revision is historical validation evidence, not the current source. The default `nsh` feature does not enable GPUI;
+The earlier git revision is historical validation evidence, not the current source. Default builds do not enable GPUI;
 remaining legacy `ui` modules are migration inputs, not a supported fallback.
 Their old consumers are not covered by the scoped NSH build.
 
@@ -71,12 +71,12 @@ this window releases client observations on the worker; it never retires a
 workspace or stops daemon-owned execution. Reconnect is explicit, not a retry
 of commands.
 
-## Opt-in GPUI Fast validation host
+## GPUI Fast host on macOS
 
-The macOS-only `nsh-gpui` feature adds `octarium-ui-gpui`, using this same App,
-NSH layout, theme and behavior owners through `nsh-platform-gpui` 0.6.1 (locked
-`gpui-fast` 0.1.17 and `gpui-fast-platform` 0.1.16). Default `octarium-ui` remains AppKit. This is not the retired
-GPUI rollback application. See the [build/run and validation limits](../../README.md#experimental-gpui-fast-host-macos).
+On macOS, `octarium-ui` (and `octarium-ui-gpui`) runs this NSH App on
+`nsh-platform-gpui` 0.6.1 (locked `gpui-fast` 0.1.17 and `gpui-fast-platform`
+0.1.16) without requiring any feature flag. This is not the retired GPUI
+rollback application. See the [build/run and validation limits](../../README.md#gpui-fast-host-macos).
 
 [`gpui.rs`](gpui.rs) owns launch/profile and custom-component registration;
 [`gpui/native.rs`](gpui/native.rs) composes the original AppKit composer/terminal
@@ -163,10 +163,13 @@ explicitly closed session tabs stay closed across restore. Runtime resource
 receipts are resolved afresh, including multiple terminal bindings. Native
 composer, editor and terminal focus use local capabilities, not window activation.
 
-After a daemon restart, saved session tabs with no observed row re-admit one
-original Open per service identity through the Sessions mailbox; the service
-resolves the durable native binding without creating a new agent run. Missing
-rows, unknown labels and transport/read failures never prove deletion. A native
+After a daemon restart, only the selected session in each live pane requests
+an Open. Unselected saved session tabs stay in order and request an Open once
+selected. A logical selection survives row-less publications, but it cannot
+mount a session host until an observed row arrives. The Sessions mailbox
+keeps the existing request/service fences, so the service can resolve the
+durable native binding without creating a new agent run. Missing rows, unknown
+labels and transport/read failures never prove deletion. A native
 reread may remove an exact session tab only after a session-scoped `SourceMissing`
 verdict, no attached generation, all draft lanes hydrated and durably empty, and
 no pending native composer custody. Pi produces that verdict only when the exact

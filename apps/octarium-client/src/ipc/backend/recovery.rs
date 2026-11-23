@@ -2,10 +2,11 @@
 //! on a control lane, never on the bounded business command queue.
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(test)]
+use std::sync::mpsc;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
-    mpsc,
 };
 
 use octarium_api::{
@@ -21,8 +22,9 @@ use octarium_wire::{
         WireRecoveryGrant, WireRecoveryReleaseRequest, WireRecoveryReleased,
     },
 };
+use tokio::sync::mpsc as async_mpsc;
 
-use super::{QueuedCommand, RemoteClient, remote_failed, spawn_worker};
+use super::{QueuedCommand, RemoteClient, remote_failed};
 
 enum Registration {
     Pending,
@@ -37,7 +39,7 @@ enum Operation {
 }
 
 pub(super) struct Recoveries {
-    sender: mpsc::Sender<Operation>,
+    sender: async_mpsc::UnboundedSender<Operation>,
     workspace: WorkspaceKey,
 }
 
@@ -46,22 +48,24 @@ impl Recoveries {
         client: Arc<RemoteClient>,
         workspace: WorkspaceKey,
     ) -> Result<Self, super::RemoteError> {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, mut receiver) = async_mpsc::unbounded_channel();
         let wire_workspace = WireWorkspaceKey::from(&workspace);
-        spawn_worker("octarium-client-recoveries", move || {
-            for operation in receiver {
+        crate::async_runtime::spawn(async move {
+            while let Some(operation) = receiver.recv().await {
                 match operation {
                     Operation::Acquire(registration) => {
                         if matches!(*registration.lock_or_recover(), Registration::Withdrawn) {
                             continue;
                         }
-                        let result = client.call::<WireRecoveryGrant>(
-                            OPERATION_RECOVERY_ACQUIRE,
-                            serde_json::json!(WireRecoveryAcquireRequest {
-                                schema: WIRE_SCHEMA_VERSION,
-                                workspace: wire_workspace.clone(),
-                            }),
-                        );
+                        let result = client
+                            .call_async::<WireRecoveryGrant>(
+                                OPERATION_RECOVERY_ACQUIRE,
+                                serde_json::json!(WireRecoveryAcquireRequest {
+                                    schema: WIRE_SCHEMA_VERSION,
+                                    workspace: wire_workspace.clone(),
+                                }),
+                            )
+                            .await;
                         let result = match result {
                             Ok(grant) if grant.grant != 0 && grant.workspace == wire_workspace => {
                                 Ok(grant.grant)
@@ -90,13 +94,13 @@ impl Recoveries {
                         if let Some(grant) = withdrawn {
                             // Drop during an in-flight acquire cannot leak custody
                             // or let a replacement overtake its withdrawal ACK.
-                            release(&client, grant);
+                            release_async(&client, grant).await;
                         }
                     }
-                    Operation::Release(grant) => release(&client, grant),
+                    Operation::Release(grant) => release_async(&client, grant).await,
                 }
             }
-        })?;
+        });
         Ok(Self { sender, workspace })
     }
 
@@ -175,14 +179,16 @@ impl Recoveries {
     }
 }
 
-fn release(client: &RemoteClient, grant: u64) {
-    let result = client.call::<WireRecoveryReleased>(
-        OPERATION_RECOVERY_RELEASE,
-        serde_json::json!(WireRecoveryReleaseRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            grant
-        }),
-    );
+async fn release_async(client: &RemoteClient, grant: u64) {
+    let result = client
+        .call_async::<WireRecoveryReleased>(
+            OPERATION_RECOVERY_RELEASE,
+            serde_json::json!(WireRecoveryReleaseRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                grant
+            }),
+        )
+        .await;
     if !matches!(result, Ok(reply) if reply.grant == grant) {
         client.disconnect("recovery withdrawal could not be acknowledged");
     }

@@ -21,7 +21,6 @@ use super::{RemoteClient, backend::remote_failed};
 
 pub(super) mod output;
 /// The Terminal feature's `Pty`/`PtyOpen` seam.
-#[cfg(feature = "nsh")]
 mod terminal;
 
 /// Memory-only spawn capability captured from an acquired workspace. The
@@ -254,7 +253,6 @@ impl RemotePty {
             scope,
         })
     }
-    #[cfg(feature = "nsh")]
     fn control_handle(&self) -> Self {
         Self {
             client: self.client.clone(),

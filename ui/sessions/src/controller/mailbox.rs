@@ -149,6 +149,7 @@ pub struct SessionInboxInit {
     viewports: PendingViewports,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
     logger: Option<Logger>,
+    wake: Option<octarium_api::Wake>,
 }
 
 const _: fn() = || {
@@ -161,6 +162,12 @@ impl SessionInboxInit {
     /// worker thread.
     pub fn with_logger(mut self, logger: Logger) -> Self {
         self.logger = Some(logger);
+        self
+    }
+
+    /// Notify the worker loop when an asynchronous history query completes.
+    pub fn with_wake(mut self, wake: octarium_api::Wake) -> Self {
+        self.wake = Some(wake);
         self
     }
 
@@ -178,7 +185,9 @@ impl SessionInboxInit {
             all_dirty: false,
             restored: HashMap::new(),
             restore_queued: self.restore_queued,
-            history: HistoryPager::default().with_logger(self.logger),
+            history: HistoryPager::default()
+                .with_logger(self.logger)
+                .with_wake(self.wake),
             reading_details: HashMap::new(),
             detail_sources: HashMap::new(),
         }
@@ -216,6 +225,7 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
             viewports,
             restore_queued,
             logger: None,
+            wake: None,
         },
     )
 }

@@ -159,7 +159,7 @@ fn a_slow_session_preserves_its_fifo_without_blocking_events_or_another_session(
             Instant::now() < deadline,
             "A's output did not apply while its command was held"
         );
-        thread::sleep(EVENT_POLL);
+        thread::sleep(Duration::from_millis(10));
     }
     for handle in [&a1, &a2] {
         assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));

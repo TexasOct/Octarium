@@ -103,10 +103,21 @@ impl ViewState {
     /// This is presentation, not permission to use the old native host.
     pub(crate) fn session_transition(&self) -> Option<octarium_i18n::message::MessageId> {
         use octarium_i18n::message::MessageId;
-        let key = self.selected.get()?;
         if self.selected_host().is_some() || !self.session_surface.get() {
             return None;
         }
+        let workspace = self.selected_workspace.get()?;
+        if self.model.with(|model| {
+            matches!(model.status, super::Status::Observing)
+                && model.observed_scope().is_some_and(|(_, current)| current == &workspace)
+                && self.placements.with(|p| {
+                    matches!(p.destinations.get(&(workspace.clone(), self.leaf_id())).and_then(|tabs| tabs.selected.as_ref()),
+                        Some(PaneItem::Session(key)) if !model.sessions.iter().any(|row| &row.key == key))
+                })
+        }) {
+            return Some(MessageId::SessionReadingLoading);
+        }
+        let key = self.selected.get()?;
         let resource = self.model.with(|model| {
             let row = model.sessions.iter().find(|row| row.key == key)?;
             (model.selected.as_ref() == Some(&key.workspace)).then(|| ResourcePlacementId {

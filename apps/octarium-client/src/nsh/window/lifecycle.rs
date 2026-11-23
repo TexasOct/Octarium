@@ -163,6 +163,15 @@ impl ViewState {
                 }
             });
             cleanup(move || files_task.cancel());
+            let model_wake = connection.model_wake();
+            let model_poller = state.clone();
+            let model_task = spawn(async move {
+                loop {
+                    model_wake.notified().await;
+                    batch(|| model_poller.poll_connection());
+                }
+            });
+            cleanup(move || model_task.cancel());
             let poller = state.clone();
             // One batch per frame: the composer's steps write signals inside
             // other signals' `update` closures (an error into the model while
@@ -279,6 +288,18 @@ impl ViewState {
                 }
             }
         });
+    }
+
+    pub(in crate::nsh) fn mark_preview_mounted(
+        &self,
+        preview: &crate::runtime::viewport_cache::Preview,
+    ) {
+        preview
+            .mounted
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(connection) = &self.connection {
+            connection.wake_worker();
+        }
     }
 
     #[cfg(test)]

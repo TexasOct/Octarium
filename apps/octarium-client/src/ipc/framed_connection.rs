@@ -133,6 +133,21 @@ impl Connection {
         Ok((header, payload.to_vec()))
     }
 
+    #[cfg(unix)]
+    pub(crate) fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
+        self.transport.raw_fd()
+    }
+
+    pub(crate) fn try_receive(
+        &mut self,
+    ) -> Result<Option<(FrameHeader, Vec<u8>)>, ConnectionError> {
+        let Some(frame) = self.transport.try_receive()? else {
+            return Ok(None);
+        };
+        let (header, payload) = decode_payload(&frame, &self.session.limits)?;
+        Ok(Some((header, payload.to_vec())))
+    }
+
     /// Send one named operation and wait for its result.
     ///
     /// This minimal API does not chunk: payloads above the negotiated control

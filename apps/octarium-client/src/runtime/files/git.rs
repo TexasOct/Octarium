@@ -32,9 +32,7 @@ impl Connection {
         slot.wanted = next;
         slot.generation = slot.generation.wrapping_add(1);
         drop(slot);
-        if let Some(worker) = &self.worker_thread {
-            worker.unpark();
-        }
+        self.wake_worker();
     }
 }
 

@@ -21,6 +21,21 @@ impl ClientControl {
         )?;
         validate_import(artifact, backend)
     }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn client_import_async(
+        &self,
+        backend: &BackendId,
+    ) -> Result<Vec<u8>, RemoteError> {
+        let artifact = self
+            .client()
+            .call_async(
+                OPERATION_CLIENT_IMPORT,
+                serde_json::json!({"schema": WIRE_SCHEMA_VERSION}),
+            )
+            .await?;
+        validate_import(artifact, backend)
+    }
 }
 
 fn validate_import(

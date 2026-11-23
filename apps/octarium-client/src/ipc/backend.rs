@@ -102,6 +102,27 @@ impl RemoteWorkspace {
             .observe_session_detail(&self.backend.identity(), key, timeline_limit)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn observe_session_detail_woken(
+        &self,
+        key: octarium_api::SessionKey,
+        timeline_limit: std::num::NonZeroU64,
+        waker: &std::task::Waker,
+    ) -> Result<super::remote::session_detail::SessionDetail, RemoteError> {
+        if key.workspace != self.key {
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::Denied,
+                "session does not belong to this workspace",
+            )));
+        }
+        self.client.observe_session_detail_woken(
+            &self.backend.identity(),
+            key,
+            timeline_limit,
+            waker,
+        )
+    }
+
     /// Revalidate a display-only proof on the original leased connection.
     /// This does not open a reading, acquire a lease or fetch history.
     pub fn verify_viewport_source(
@@ -134,7 +155,7 @@ impl RemoteWorkspace {
                 request.sequence,
                 octarium_wire::observe::OPERATION_VERIFY_VIEWPORT_SOURCE,
                 serde_json::to_value(check)?,
-                Some(thread::current()),
+                None,
             )
             .map(Some)
     }
@@ -154,7 +175,6 @@ impl RemoteWorkspace {
     pub fn files(&self) -> crate::RemoteFiles {
         crate::RemoteFiles::new(self.client.clone(), self.key.clone(), &self.bootstrap())
     }
-    #[cfg(feature = "nsh")]
     pub(crate) fn observe_git_overview(
         &self,
     ) -> Result<super::remote::git_overview::Overview, RemoteError> {
@@ -230,11 +250,30 @@ impl RemoteWorkspace {
         )
     }
 
-    pub(crate) fn open_key_at(
+    pub(crate) async fn open_key_with_connector_async<F: std::future::Future<Output = ()>>(
+        connector: Arc<dyn BusinessConnector>,
+        key: WorkspaceKey,
+        sleep: impl FnMut(Duration) -> F,
+    ) -> Result<Self, RemoteError> {
+        let connection = connector.connect()?;
+        Self::acquire_key_async(
+            connection.client,
+            connection.bootstrap,
+            key,
+            connector,
+            None,
+            true,
+            sleep,
+        )
+        .await
+    }
+
+    pub(crate) async fn open_key_at_async<F: std::future::Future<Output = ()>>(
         connector: Arc<dyn BusinessConnector>,
         key: WorkspaceKey,
         expected: &ServiceId,
         project: &ProjectId,
+        sleep: impl FnMut(Duration) -> F,
     ) -> Result<Self, RemoteError> {
         let connection = connector.connect()?;
         if connection.bootstrap.service.to_api()? != *expected
@@ -246,34 +285,23 @@ impl RemoteWorkspace {
                 "workspace destination belongs to a different daemon service",
             )));
         }
-        Self::acquire_key(
+        Self::acquire_key_async(
             connection.client,
             connection.bootstrap,
             key,
             connector,
             Some(project),
+            true,
+            sleep,
         )
+        .await
     }
 
-    fn acquire_key(
-        client: Arc<RemoteClient>,
-        bootstrap: WireBootstrap,
-        key: WorkspaceKey,
-        connector: Arc<dyn BusinessConnector>,
+    fn resolve_acquire_root(
+        registry: octarium_wire::catalog::WireRegistrySnapshot,
+        key: &WorkspaceKey,
         project: Option<&ProjectId>,
-    ) -> Result<Self, RemoteError> {
-        if key.backend != bootstrap.service.backend.to_api()? {
-            return Err(RemoteError::Operation(BackendError::new(
-                ErrorCode::WrongBackend,
-                "workspace belongs to a different daemon backend",
-            )));
-        }
-        let registry: octarium_wire::catalog::WireRegistrySnapshot = client.call(
-            octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT,
-            serde_json::to_value(octarium_wire::lifecycle::WireRegistrySnapshotRequest {
-                schema: WIRE_SCHEMA_VERSION,
-            })?,
-        )?;
+    ) -> Result<PathBuf, RemoteError> {
         let registry = registry.to_api()?;
         let definition = registry
             .workspaces
@@ -291,8 +319,98 @@ impl RemoteWorkspace {
                 "workspace destination project changed",
             )));
         }
-        let root = definition.project_id.as_path().to_path_buf();
-        Self::acquire(client, bootstrap, key, root, connector)
+        Ok(definition.project_id.as_path().to_path_buf())
+    }
+
+    async fn acquire_key_async<F: std::future::Future<Output = ()>>(
+        client: Arc<RemoteClient>,
+        bootstrap: WireBootstrap,
+        key: WorkspaceKey,
+        connector: Arc<dyn BusinessConnector>,
+        project: Option<&ProjectId>,
+        retry_busy: bool,
+        mut sleep: impl FnMut(Duration) -> F,
+    ) -> Result<Self, RemoteError> {
+        if key.backend != bootstrap.service.backend.to_api()? {
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::WrongBackend,
+                "workspace belongs to a different daemon backend",
+            )));
+        }
+        let registry_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let registry: octarium_wire::catalog::WireRegistrySnapshot = loop {
+            match client
+                .call_async(
+                    octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT,
+                    serde_json::to_value(octarium_wire::lifecycle::WireRegistrySnapshotRequest {
+                        schema: WIRE_SCHEMA_VERSION,
+                    })?,
+                )
+                .await
+            {
+                Ok(snapshot) => break snapshot,
+                Err(RemoteError::Operation(error))
+                    if retry_busy
+                        && error.code == ErrorCode::Busy
+                        && std::time::Instant::now() < registry_deadline =>
+                {
+                    sleep(Duration::from_millis(10)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        let root = Self::resolve_acquire_root(registry, &key, project)?;
+        Self::acquire_async(client, bootstrap, key, root, connector, sleep).await
+    }
+
+    fn acquire_key(
+        client: Arc<RemoteClient>,
+        bootstrap: WireBootstrap,
+        key: WorkspaceKey,
+        connector: Arc<dyn BusinessConnector>,
+        project: Option<&ProjectId>,
+    ) -> Result<Self, RemoteError> {
+        crate::async_runtime::block_on(Self::acquire_key_async(
+            client,
+            bootstrap,
+            key,
+            connector,
+            project,
+            false,
+            tokio::time::sleep,
+        ))
+    }
+
+    async fn acquire_async<F: std::future::Future<Output = ()>>(
+        client: Arc<RemoteClient>,
+        bootstrap: WireBootstrap,
+        key: WorkspaceKey,
+        root: PathBuf,
+        connector: Arc<dyn BusinessConnector>,
+        sleep: impl FnMut(Duration) -> F,
+    ) -> Result<Self, RemoteError> {
+        let wire_key = WireWorkspaceKey::from(&key);
+        let service = client.acquire_workspace_async(&wire_key, sleep).await?;
+        let (reply, subscription) = match client
+            .subscribe_workspace_control_async(&wire_key, all_subscription_resources(&wire_key))
+            .await
+        {
+            Ok(subscribed) => subscribed,
+            Err(error) => {
+                let _ = client.release_workspace_async(&wire_key).await;
+                return Err(error);
+            }
+        };
+        Self::finish_acquire(
+            client,
+            bootstrap,
+            key,
+            root,
+            connector,
+            service,
+            reply,
+            subscription,
+        )
     }
 
     fn acquire(
@@ -302,17 +420,27 @@ impl RemoteWorkspace {
         root: PathBuf,
         connector: Arc<dyn BusinessConnector>,
     ) -> Result<Self, RemoteError> {
+        crate::async_runtime::block_on(Self::acquire_async(
+            client,
+            bootstrap,
+            key,
+            root,
+            connector,
+            tokio::time::sleep,
+        ))
+    }
+
+    fn finish_acquire(
+        client: Arc<RemoteClient>,
+        bootstrap: WireBootstrap,
+        key: WorkspaceKey,
+        root: PathBuf,
+        connector: Arc<dyn BusinessConnector>,
+        service: ServiceId,
+        reply: octarium_wire::lifecycle::WireSubscribeReply,
+        subscription: RemoteSubscription,
+    ) -> Result<Self, RemoteError> {
         let wire_key = WireWorkspaceKey::from(&key);
-        let service = client.acquire_workspace(&wire_key)?;
-        let (reply, subscription) = match client
-            .subscribe_workspace_control(&wire_key, all_subscription_resources(&wire_key))
-        {
-            Ok(subscribed) => subscribed,
-            Err(error) => {
-                let _ = client.release_workspace(&wire_key);
-                return Err(error);
-            }
-        };
         let snapshot = match reply.result {
             WireSubscribeResult::MetadataSnapshot { .. } => {
                 let _ = client.release_workspace(&wire_key);
@@ -356,7 +484,7 @@ impl RemoteWorkspace {
         })
     }
 
-    #[cfg(all(test, feature = "nsh"))]
+    #[cfg(test)]
     pub(crate) fn acquire_for_test(
         control: &crate::ClientControl,
         key: WorkspaceKey,
@@ -418,6 +546,14 @@ impl RemoteWorkspace {
             .release_workspace(&WireWorkspaceKey::from(&self.key))
     }
 
+    pub(crate) async fn shutdown_async(mut self) -> Result<(), RemoteError> {
+        self.retired = true;
+        self.backend.shutdown_async().await;
+        self.client
+            .release_workspace_async(&WireWorkspaceKey::from(&self.key))
+            .await
+    }
+
     /// Explicit destructive workspace retirement. Closing a view should use
     /// `shutdown` (observation release), never this operation.
     pub fn retire(mut self) -> Result<(), RemoteError> {
@@ -462,8 +598,8 @@ pub struct RemoteBackend {
     output_scope: Arc<super::pty::output::OutputScope>,
     // Serialize dequeue/commit with full refresh so replaced-stream frames
     // cannot overwrite the fresh snapshot. Wakes run after both locks release.
-    subscription: Arc<Mutex<Option<RemoteSubscription>>>,
-    bridge: Mutex<Option<thread::JoinHandle<()>>>,
+    subscription: Arc<tokio::sync::Mutex<Option<RemoteSubscription>>>,
+    bridge: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl RemoteBackend {
@@ -490,11 +626,21 @@ impl RemoteBackend {
             client.clone(),
             WireWorkspaceKey::from(&key),
         )?;
-        let queries = queries::Queries::start(sequence, capacity, {
-            let client = client.clone();
-            let workspace = WireWorkspaceKey::from(&key);
-            move |sequence, query| execute_query(&client, &workspace, sequence, query)
-        })?;
+        let queries = queries::Queries::start_async(
+            sequence,
+            capacity,
+            Arc::new({
+                let client = client.clone();
+                let workspace = WireWorkspaceKey::from(&key);
+                move |sequence, query| {
+                    let client = client.clone();
+                    let workspace = workspace.clone();
+                    Box::pin(async move {
+                        execute_query_async(&client, &workspace, sequence, &query).await
+                    })
+                }
+            }),
+        )?;
         let workspace = WireWorkspaceKey::from(&key);
         let stop = Arc::new(AtomicBool::new(false));
         let permissions = PermissionConsumer::default();
@@ -509,40 +655,37 @@ impl RemoteBackend {
         let events = Arc::new(SubscriptionSource::new(
             snapshot.lock_or_recover().cursor.clone(),
         ));
-        let subscription = Arc::new(Mutex::new(Some(subscription)));
+        let subscription = Arc::new(tokio::sync::Mutex::new(Some(subscription)));
         let observation_invalidation = Arc::new(Mutex::new(None));
         let output_scope = client.workspace_output_scope(&key);
-        let bridge = thread::Builder::new()
-            .name("octarium-client-events".to_owned())
-            .spawn({
-                let client = client.clone();
-                let workspace = workspace.clone();
-                let workspace_key = key.clone();
-                let service = service.clone();
-                let events = events.clone();
-                let snapshot = snapshot.clone();
-                let subscription = subscription.clone();
-                let stop = stop.clone();
-                let observation_invalidation = observation_invalidation.clone();
-                let output_scope = output_scope.clone();
-                move || {
-                    event_loop(
-                        client,
-                        workspace,
-                        workspace_key,
-                        service,
-                        events,
-                        snapshot,
-                        subscription,
-                        stop,
-                        observation_invalidation,
-                        output_scope,
-                    )
-                }
-            })
-            .map_err(|error| {
-                RemoteError::Closed(format!("starting octarium-client-events failed: {error}"))
-            })?;
+        let bridge = crate::async_runtime::spawn({
+            let client = client.clone();
+            let workspace = workspace.clone();
+            let workspace_key = key.clone();
+            let service = service.clone();
+            let events = events.clone();
+            let snapshot = snapshot.clone();
+            let subscription = subscription.clone();
+            let stop = stop.clone();
+            let observation_invalidation = observation_invalidation.clone();
+            let output_scope = output_scope.clone();
+            async move {
+                event_loop_async(
+                    client,
+                    workspace,
+                    workspace_key,
+                    service,
+                    events,
+                    snapshot,
+                    subscription,
+                    stop,
+                    observation_invalidation,
+                    output_scope,
+                )
+                .await;
+            }
+        })
+        .abort_handle();
         Ok(Self {
             service,
             capabilities,
@@ -573,8 +716,24 @@ impl RemoteBackend {
         self.output_scope.revoke("workspace observation stopped");
         self.stop.store(true, Ordering::Release);
         if let Some(bridge) = self.bridge.lock_or_recover().take() {
-            let _ = bridge.join();
+            bridge.abort();
         }
+        // Drop the remote subscription synchronously before releasing the workspace
+        // so unsubscribe executes ahead of any release/retire RPC.
+        if let Ok(mut guard) = self.subscription.try_lock() {
+            let _ = guard.take();
+        }
+        self.permissions.revoke();
+        let _ = self.events.close();
+    }
+
+    async fn shutdown_async(&self) {
+        self.output_scope.revoke("workspace observation stopped");
+        self.stop.store(true, Ordering::Release);
+        if let Some(bridge) = self.bridge.lock_or_recover().take() {
+            bridge.abort();
+        }
+        let _ = self.subscription.lock().await.take();
         self.permissions.revoke();
         let _ = self.events.close();
     }
@@ -593,13 +752,14 @@ impl RemoteBackend {
                 failure.detail.clone(),
             ));
         }
-        if refresh_snapshot(
+        let ok = crate::async_runtime::block_on(refresh_snapshot_async(
             &self.client,
             &self.wire_workspace,
             &self.events,
             &self.snapshot,
             &self.subscription,
-        ) {
+        ));
+        if ok {
             Ok(())
         } else {
             Err(BackendError::new(
@@ -822,15 +982,6 @@ impl Backend for RemoteBackend {
 }
 
 const WORKER_IDLE: Duration = Duration::from_millis(200);
-const EVENT_POLL: Duration = Duration::from_millis(2);
-
-fn spawn_worker(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), RemoteError> {
-    thread::Builder::new()
-        .name(name.to_owned())
-        .spawn(work)
-        .map(|_| ())
-        .map_err(|error| RemoteError::Closed(format!("starting {name} failed: {error}")))
-}
 
 struct QueuedCommand {
     command: Command,
@@ -838,7 +989,19 @@ struct QueuedCommand {
     recovery_grant: Option<u64>,
 }
 
+#[cfg(test)]
 fn execute_query(
+    client: &RemoteClient,
+    workspace: &WireWorkspaceKey,
+    sequence: u64,
+    query: &Query,
+) -> Result<QueryResult, BackendError> {
+    crate::async_runtime::runtime().block_on(execute_query_async(
+        client, workspace, sequence, query,
+    ))
+}
+
+async fn execute_query_async(
     client: &RemoteClient,
     workspace: &WireWorkspaceKey,
     sequence: u64,
@@ -846,12 +1009,13 @@ fn execute_query(
 ) -> Result<QueryResult, BackendError> {
     let start = std::time::Instant::now();
     let mut stage = "encode";
-    let result: Result<_, BackendError> = (|| {
+    let result: Result<_, BackendError> = async {
         let query = WireQuery::try_from(query).map_err(|error| error.to_api())?;
         let payload = WireQueryRequest::new(workspace.clone(), query);
         let arguments = serde_json::to_value(payload).map_err(encoding_failed)?;
         let result = client
-            .call_at::<WireQueryResult>(sequence, OPERATION_QUERY, arguments)
+            .call_at_async::<WireQueryResult>(sequence, OPERATION_QUERY, arguments)
+            .await
             .map_err(|error| {
                 stage = match &error {
                     RemoteError::Operation(_) => "daemon_reply",
@@ -865,7 +1029,8 @@ fn execute_query(
         result
             .try_into()
             .map_err(|error: octarium_wire::error::WireBackendError| error.to_api())
-    })();
+    }
+    .await;
     if let Query::SessionHistoryPage { before, anchor, .. } = query {
         crate::logging::history_query(
             sequence,
@@ -970,88 +1135,112 @@ fn apply_event(
     }
 }
 
+struct EventBridgeWake(Arc<tokio::sync::Notify>);
+
+impl std::task::Wake for EventBridgeWake {
+    fn wake(self: Arc<Self>) {
+        self.0.notify_one();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.notify_one();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn event_loop(
+async fn event_loop_async(
     client: Arc<RemoteClient>,
     workspace: WireWorkspaceKey,
     workspace_key: WorkspaceKey,
     service: ServiceId,
     events: Arc<SubscriptionSource<BackendEvent>>,
     snapshot: Arc<Mutex<BackendSnapshot>>,
-    subscription: Arc<Mutex<Option<RemoteSubscription>>>,
+    subscription: Arc<tokio::sync::Mutex<Option<RemoteSubscription>>>,
     stop: Arc<AtomicBool>,
     observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
     output_scope: Arc<super::pty::output::OutputScope>,
 ) {
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let waker = std::task::Waker::from(Arc::new(EventBridgeWake(notify.clone())));
     loop {
         if stop.load(Ordering::Acquire) {
             return;
         }
-        // Serialize dequeue with refresh as well as publication. A frame from
-        // the replaced subscription must never overwrite a newer snapshot.
-        let mut subscription = subscription.lock_or_recover();
-        let frame = subscription.as_ref().and_then(RemoteSubscription::try_next);
-        let (notifications, closed) = match frame {
-            None => {
-                drop(subscription);
-                thread::sleep(EVENT_POLL);
-                continue;
+        enum Dequeue {
+            Closed(String),
+            Resync(u64),
+            NeedRefresh(u64),
+            Empty,
+        }
+        let action = {
+            let sub = subscription.lock().await;
+            if let Some(s) = sub.as_ref() {
+                s.register_waker(&waker);
             }
-            Some(SubscriptionFrame::Event(event)) => {
-                let cursor = EventCursor {
-                    service: service.clone(),
-                    revision: event.revision,
-                };
-                let minimum_revision = cursor.revision;
-                let applied = {
-                    let mut snapshot = snapshot.lock_or_recover();
-                    // Filtered streams may skip revisions, but never replay or rewind.
-                    if cursor.revision <= snapshot.cursor.revision {
+            match sub.as_ref().and_then(RemoteSubscription::try_next) {
+                None => Dequeue::Empty,
+                Some(SubscriptionFrame::Event(event)) => {
+                    let cursor = EventCursor {
+                        service: service.clone(),
+                        revision: event.revision,
+                    };
+                    let minimum_revision = cursor.revision;
+                    let mut snap = snapshot.lock_or_recover();
+                    if cursor.revision <= snap.cursor.revision {
                         continue;
                     }
                     let mismatched = matches!(&event.event, WireSubscriptionEventBody::SessionUpdated { update }
-                        if !update.matches_delivery(snapshot.cursor.revision, cursor.revision));
+                        if !update.matches_delivery(snap.cursor.revision, cursor.revision));
                     let merged = if mismatched {
                         Ok(None)
                     } else {
-                        apply_event(&mut snapshot, event.event)
+                        apply_event(&mut snap, event.event)
                     };
                     match merged {
                         Ok(Some(event)) => {
-                            snapshot.cursor = cursor.clone();
-                            Some(events.publish_deferred(cursor, event))
+                            snap.cursor = cursor.clone();
+                            drop(snap);
+                            drop(sub);
+                            let notifications = events.publish_deferred(cursor, event);
+                            if let Err(error) = &notifications {
+                                invalidate_observation(&observation_invalidation, error);
+                                output_scope.revoke("workspace observation publication failed");
+                            }
+                            if !publish_observation(notifications, &events, &observation_invalidation)
+                            {
+                                return;
+                            }
+                            continue;
                         }
-                        // Never advance the cursor over state we could not
-                        // represent. Recover from the daemon's full snapshot.
-                        Ok(None) | Err(_) => None,
+                        Ok(None) | Err(_) => Dequeue::NeedRefresh(minimum_revision),
                     }
-                };
-                let notifications = applied.unwrap_or_else(|| {
-                    refresh_snapshot_locked(
-                        &client,
-                        &workspace,
-                        &events,
-                        &snapshot,
-                        &mut subscription,
-                        minimum_revision,
-                    )
-                });
-                (notifications, false)
+                }
+                Some(SubscriptionFrame::Resync(resync)) => Dequeue::Resync(resync.revision),
+                Some(SubscriptionFrame::Closed(reason)) => Dequeue::Closed(reason),
             }
-            Some(SubscriptionFrame::Resync(resync)) => (
-                refresh_snapshot_locked(
+        };
+        let (notifications, closed) = match action {
+            Dequeue::Empty => {
+                tokio::select! {
+                    _ = notify.notified() => {}
+                    _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+                }
+                continue;
+            }
+            Dequeue::NeedRefresh(min_rev) | Dequeue::Resync(min_rev) => {
+                let mut sub = subscription.lock().await;
+                let refreshed = refresh_snapshot_locked_async(
                     &client,
                     &workspace,
                     &events,
                     &snapshot,
-                    &mut subscription,
-                    resync.revision,
-                ),
-                false,
-            ),
-            Some(SubscriptionFrame::Closed(reason)) => {
-                // Transport invalidation is published by the reader before
-                // closing this queue. Preserve its typed cause in the adapter.
+                    &mut sub,
+                    min_rev,
+                )
+                .await;
+                (refreshed, false)
+            }
+            Dequeue::Closed(reason) => {
                 if let Some(failure) = client.invalidation() {
                     observation_invalidation
                         .lock_or_recover()
@@ -1070,13 +1259,10 @@ fn event_loop(
                 (events.publish_deferred(cursor, diagnostic), true)
             }
         };
-        drop(subscription);
         if let Err(error) = &notifications {
             invalidate_observation(&observation_invalidation, error);
             output_scope.revoke("workspace observation publication failed");
         } else if closed {
-            // Revocation wakes consumers synchronously. Publish the cause and
-            // release the revision barrier before any callback can reenter.
             output_scope.revoke("workspace observation closed");
         }
         if !publish_observation(notifications, &events, &observation_invalidation) {
@@ -1123,16 +1309,17 @@ fn invalidate_observation(invalidation: &Mutex<Option<Invalidation>>, error: &Ba
 /// Replace both the cached snapshot and the remote subscription after a lag or
 /// a change that only a full snapshot expresses. The synchronous RPC runs only
 /// on the caller/bridge worker, outside the snapshot publication lock.
-fn refresh_snapshot(
+async fn refresh_snapshot_async(
     client: &Arc<RemoteClient>,
     workspace: &WireWorkspaceKey,
     events: &SubscriptionSource<BackendEvent>,
     snapshot: &Mutex<BackendSnapshot>,
-    subscription: &Mutex<Option<RemoteSubscription>>,
+    subscription: &tokio::sync::Mutex<Option<RemoteSubscription>>,
 ) -> bool {
     let notifications = {
-        let mut subscription = subscription.lock_or_recover();
-        refresh_snapshot_locked(client, workspace, events, snapshot, &mut subscription, 0)
+        let mut subscription = subscription.lock().await;
+        refresh_snapshot_locked_async(client, workspace, events, snapshot, &mut subscription, 0)
+            .await
     };
     match notifications {
         Ok(notifications) => {
@@ -1145,7 +1332,7 @@ fn refresh_snapshot(
 
 /// The subscription lock is the revision barrier, including the subscribe RPC:
 /// neither an old frame nor another refresh can commit while it is in flight.
-fn refresh_snapshot_locked(
+async fn refresh_snapshot_locked_async(
     client: &Arc<RemoteClient>,
     workspace: &WireWorkspaceKey,
     events: &SubscriptionSource<BackendEvent>,
@@ -1153,9 +1340,10 @@ fn refresh_snapshot_locked(
     subscription: &mut Option<RemoteSubscription>,
     minimum_revision: u64,
 ) -> Result<EventWakes, BackendError> {
-    let subscribe =
-        || client.subscribe_workspace_control(workspace, all_subscription_resources(workspace));
-    let (reply, fresh_subscription) = match subscribe() {
+    let (reply, fresh_subscription) = match client
+        .subscribe_workspace_control_async(workspace, all_subscription_resources(workspace))
+        .await
+    {
         Err(RemoteError::Operation(error)) if error.code == ErrorCode::Backpressure => {
             // At the subscription cap the old observer occupies the slot the
             // replacement needs. Retire it under the same publication barrier
@@ -1163,8 +1351,11 @@ fn refresh_snapshot_locked(
             let Some(mut old) = subscription.take() else {
                 return Err(error);
             };
-            old.unsubscribe().map_err(remote_failed)?;
-            subscribe().map_err(remote_failed)?
+            old.unsubscribe_async().await.map_err(remote_failed)?;
+            client
+                .subscribe_workspace_control_async(workspace, all_subscription_resources(workspace))
+                .await
+                .map_err(remote_failed)?
         }
         result => result.map_err(remote_failed)?,
     };

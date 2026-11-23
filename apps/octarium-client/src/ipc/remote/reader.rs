@@ -1,5 +1,5 @@
 //! Reader dispatch, stream demultiplexing and lane invalidation.
-use octarium_protocol::{FrameHeader, Limits};
+use octarium_protocol::Limits;
 
 use super::*;
 
@@ -105,187 +105,263 @@ pub(super) struct ReaderState {
     pub cancel: Arc<Mutex<Box<dyn Transport>>>,
 }
 
-// At most four negotiated frames wait for decoding. The socket thread and
-// decoder each own at most one more frame. Chunk assembly has its own budget.
-const READ_AHEAD_FRAMES: usize = 4;
+// Chunk assembly bounds partial objects while decoding directly on the reader.
 const READ_POLL: Duration = Duration::from_millis(200);
 
-enum Incoming {
-    Frame(FrameHeader, Vec<u8>, Instant),
-    End(ConnectionError),
+pub(super) fn spawn_reader(connection: Connection, state: ReaderState) -> Result<(), RemoteError> {
+    #[cfg(unix)]
+    if connection.raw_fd().is_some() {
+        crate::async_runtime::spawn(reader_task(connection, state));
+        return Ok(());
+    }
+    thread::Builder::new()
+        .name("octarium-client-reader".to_owned())
+        .spawn(move || reader_loop(connection, state))
+        .map(|_| ())
+        .map_err(|error| RemoteError::Closed(format!("starting the reader failed: {error}")))
 }
 
-fn read_frames(mut connection: Connection, tx: mpsc::SyncSender<Incoming>) {
-    loop {
-        let frame = match connection.receive_timeout(READ_POLL) {
-            Ok((header, payload)) => Incoming::Frame(header, payload, Instant::now()),
-            Err(ConnectionError::Transport(TransportError::Timeout)) => continue,
-            Err(error) => {
-                // Deliver EOF in order so a final result or malformed payload
-                // already in the queue settles before the lane is invalidated.
-                let _ = tx.send(Incoming::End(error));
-                return;
-            }
-        };
-        if tx.send(frame).is_err() {
-            return;
-        }
+#[cfg(unix)]
+struct FdHandle(std::os::fd::RawFd);
+
+#[cfg(unix)]
+impl std::os::fd::AsRawFd for FdHandle {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.0
     }
 }
 
-pub(super) fn reader_loop(connection: Connection, state: ReaderState) {
+#[cfg(unix)]
+async fn reader_task(mut connection: Connection, state: ReaderState) {
     let limits = *connection.limits();
-    let (tx, rx) = mpsc::sync_channel(READ_AHEAD_FRAMES);
-    let failure = match thread::Builder::new()
-        .name("octarium-client-socket".into())
-        .spawn(move || read_frames(connection, tx))
-    {
-        Ok(_) => decode_frames(&rx, &limits, &state),
-        Err(error) => Invalidation {
-            reason: InvalidationReason::Transport,
-            error_code: None,
-            detail: format!("starting the socket reader failed: {error}"),
-        },
-    };
-    // Release a producer blocked on a full queue before cancelling native IO.
-    drop(rx);
+    let failure = decode_frames_async(&mut connection, &limits, &state).await;
+    drop(connection);
     state.control_lane.invalidate(failure);
     let _ = state.cancel.lock_or_recover().shutdown();
 }
 
-fn decode_frames(
-    rx: &mpsc::Receiver<Incoming>,
+#[cfg(unix)]
+async fn decode_frames_async(
+    connection: &mut Connection,
     limits: &Limits,
     state: &ReaderState,
 ) -> Invalidation {
-    let pending = &state.control_lane.pending_calls;
-    let subscriptions = &state.control_lane.subscriptions;
-    let heartbeat = &state.heartbeat;
+    let Some(fd) = connection.raw_fd() else {
+        return decode_frames(connection, limits, state);
+    };
+    let async_fd = match tokio::io::unix::AsyncFd::with_interest(
+        FdHandle(fd),
+        tokio::io::Interest::READABLE,
+    ) {
+        Ok(fd) => fd,
+        Err(error) => {
+            return Invalidation {
+                reason: InvalidationReason::Transport,
+                error_code: None,
+                detail: format!("registering the reader socket failed: {error}"),
+            };
+        }
+    };
     let mut chunks = ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, limits);
     loop {
-        let incoming = rx.recv_timeout(READ_POLL);
-        let now = match &incoming {
-            Ok(Incoming::Frame(_, _, arrived)) => *arrived,
-            _ => Instant::now(),
-        };
-        for target in chunks.expire(now) {
-            fail_chunked_target(
-                &target,
-                "chunked object exceeded its reassembly deadline".to_owned(),
-                pending,
-                subscriptions,
-            );
+        loop {
+            let now = Instant::now();
+            expire_chunks(&mut chunks, now, state);
+            match connection.try_receive() {
+                Ok(Some((header, payload))) => {
+                    if let Err(failure) =
+                        dispatch_frame(header.kind, &payload, limits, state, &mut chunks, now)
+                    {
+                        return failure;
+                    }
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    return Invalidation {
+                        reason: invalidation_reason(&error),
+                        error_code: None,
+                        detail: format!("the daemon connection ended: {error}"),
+                    };
+                }
+            }
         }
-        match incoming {
-            Ok(Incoming::Frame(header, payload, _)) => match header.kind {
-                FrameKind::Result => match deserialize::<OperationResult>(&payload) {
-                    Ok(result) => {
-                        heartbeat.lock_or_recover().received(Instant::now());
-                        deliver_result(result, pending);
-                    }
-                    Err(_) => break malformed_payload(FrameKind::Result),
-                },
-                FrameKind::HistoryData => {
-                    if receive_history(&payload, &state.server, pending).is_none() {
-                        break malformed_payload(FrameKind::HistoryData);
-                    }
-                    heartbeat.lock_or_recover().received(Instant::now());
+        if chunks.is_empty() {
+            match async_fd.readable().await {
+                Ok(mut guard) => guard.clear_ready(),
+                Err(error) => {
+                    return Invalidation {
+                        reason: InvalidationReason::Transport,
+                        error_code: None,
+                        detail: format!("waiting on the reader socket failed: {error}"),
+                    };
                 }
-                FrameKind::Chunk => match octarium_protocol::decode_chunk(&payload, limits) {
-                    Ok(frame) => {
-                        let target = frame.target.clone();
-                        match chunks.push(frame, now) {
-                            Ok(Some(done)) => match done.target {
-                                ChunkTarget::Result(_) => {
-                                    match deserialize::<OperationResult>(&done.bytes) {
-                                        Ok(result) => {
-                                            heartbeat.lock_or_recover().received(Instant::now());
-                                            deliver_result(result, pending);
-                                        }
-                                        Err(error) => fail_chunked_target(
-                                            &done.target,
-                                            format!("chunked result could not be decoded: {error}"),
-                                            pending,
-                                            subscriptions,
-                                        ),
-                                    }
-                                }
-                                ChunkTarget::Request(id) => {
-                                    eprintln!(
-                                        "discarding an unsolicited request upload {}",
-                                        id.sequence
-                                    );
-                                }
-                                ChunkTarget::Event(_) => {
-                                    match deserialize::<WireSubscriptionEvent>(&done.bytes) {
-                                        Ok(event) => {
-                                            heartbeat.lock_or_recover().received(Instant::now());
-                                            deliver_event(event, subscriptions);
-                                        }
-                                        Err(error) => fail_chunked_target(
-                                            &done.target,
-                                            format!("chunked event could not be decoded: {error}"),
-                                            pending,
-                                            subscriptions,
-                                        ),
-                                    }
-                                }
-                            },
-                            Ok(None) => {
-                                heartbeat.lock_or_recover().received(Instant::now());
-                            }
-                            Err(error) => fail_chunked_target(
-                                &target,
-                                format!("chunked object was rejected: {error}"),
-                                pending,
-                                subscriptions,
-                            ),
-                        }
+            }
+        } else {
+            tokio::select! {
+                ready = async_fd.readable() => match ready {
+                    Ok(mut guard) => guard.clear_ready(),
+                    Err(error) => {
+                        return Invalidation {
+                            reason: InvalidationReason::Transport,
+                            error_code: None,
+                            detail: format!("waiting on the reader socket failed: {error}"),
+                        };
                     }
-                    Err(_) => break malformed_payload(FrameKind::Chunk),
                 },
-                FrameKind::Event => match deserialize::<WireSubscriptionEvent>(&payload) {
-                    Ok(event) => {
-                        heartbeat.lock_or_recover().received(Instant::now());
-                        deliver_event(event, subscriptions);
-                    }
-                    Err(_) => break malformed_payload(FrameKind::Event),
-                },
-                FrameKind::Resync => match deserialize::<WireResync>(&payload) {
-                    Ok(resync) => {
-                        chunks.discard_target(&ChunkTarget::Event(resync.subscription));
-                        heartbeat.lock_or_recover().received(Instant::now());
-                        if let Some(queue) =
-                            subscriptions.lock_or_recover().get(&resync.subscription)
-                        {
-                            queue.push(SubscriptionFrame::Resync(resync));
-                        }
-                    }
-                    Err(_) => break malformed_payload(FrameKind::Resync),
-                },
-                FrameKind::Pong => {
-                    heartbeat.lock_or_recover().pong(&payload, Instant::now());
+                _ = tokio::time::sleep(READ_POLL) => {
+                    expire_chunks(&mut chunks, Instant::now(), state);
                 }
-                FrameKind::Snapshot => {
-                    // Subscription snapshots arrive inside the subscribe reply.
+            }
+        }
+    }
+}
+
+pub(super) fn reader_loop(mut connection: Connection, state: ReaderState) {
+    let limits = *connection.limits();
+    let failure = decode_frames(&mut connection, &limits, &state);
+    state.control_lane.invalidate(failure);
+    let _ = state.cancel.lock_or_recover().shutdown();
+}
+
+fn expire_chunks(chunks: &mut ChunkAssembler, now: Instant, state: &ReaderState) {
+    for target in chunks.expire(now) {
+        fail_chunked_target(
+            &target,
+            "chunked object exceeded its reassembly deadline".to_owned(),
+            &state.control_lane.pending_calls,
+            &state.control_lane.subscriptions,
+        );
+    }
+}
+
+fn decode_frames(
+    connection: &mut Connection,
+    limits: &Limits,
+    state: &ReaderState,
+) -> Invalidation {
+    let mut chunks = ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, limits);
+    loop {
+        let received = connection.receive_timeout(READ_POLL);
+        let now = Instant::now();
+        expire_chunks(&mut chunks, now, state);
+        match received {
+            Ok((header, payload)) => {
+                if let Err(failure) =
+                    dispatch_frame(header.kind, &payload, limits, state, &mut chunks, now)
+                {
+                    return failure;
                 }
-                kind => eprintln!("ignoring unexpected {kind:?} from the daemon"),
-            },
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Ok(Incoming::End(error)) => {
-                break Invalidation {
+            }
+            Err(ConnectionError::Transport(TransportError::Timeout)) => continue,
+            Err(error) => {
+                return Invalidation {
                     reason: invalidation_reason(&error),
                     error_code: None,
                     detail: format!("the daemon connection ended: {error}"),
                 };
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                break Invalidation {
-                    reason: InvalidationReason::Transport,
-                    error_code: None,
-                    detail: "the socket reader stopped".into(),
-                };
-            }
         }
     }
+}
+
+fn dispatch_frame(
+    kind: FrameKind,
+    payload: &[u8],
+    limits: &Limits,
+    state: &ReaderState,
+    chunks: &mut ChunkAssembler,
+    now: Instant,
+) -> Result<(), Invalidation> {
+    let pending = &state.control_lane.pending_calls;
+    let subscriptions = &state.control_lane.subscriptions;
+    let heartbeat = &state.heartbeat;
+    match kind {
+        FrameKind::Result => match deserialize::<OperationResult>(payload) {
+            Ok(result) => {
+                heartbeat.lock_or_recover().received(Instant::now());
+                deliver_result(result, pending);
+            }
+            Err(_) => return Err(malformed_payload(FrameKind::Result)),
+        },
+        FrameKind::HistoryData => {
+            if receive_history(payload, &state.server, pending).is_none() {
+                return Err(malformed_payload(FrameKind::HistoryData));
+            }
+            heartbeat.lock_or_recover().received(Instant::now());
+        }
+        FrameKind::Chunk => match octarium_protocol::decode_chunk(payload, limits) {
+            Ok(frame) => {
+                let target = frame.target.clone();
+                match chunks.push(frame, now) {
+                    Ok(Some(done)) => match done.target {
+                        ChunkTarget::Result(_) => match deserialize::<OperationResult>(&done.bytes)
+                        {
+                            Ok(result) => {
+                                heartbeat.lock_or_recover().received(Instant::now());
+                                deliver_result(result, pending);
+                            }
+                            Err(error) => fail_chunked_target(
+                                &done.target,
+                                format!("chunked result could not be decoded: {error}"),
+                                pending,
+                                subscriptions,
+                            ),
+                        },
+                        ChunkTarget::Request(id) => {
+                            eprintln!("discarding an unsolicited request upload {}", id.sequence);
+                        }
+                        ChunkTarget::Event(_) => {
+                            match deserialize::<WireSubscriptionEvent>(&done.bytes) {
+                                Ok(event) => {
+                                    heartbeat.lock_or_recover().received(Instant::now());
+                                    deliver_event(event, subscriptions);
+                                }
+                                Err(error) => fail_chunked_target(
+                                    &done.target,
+                                    format!("chunked event could not be decoded: {error}"),
+                                    pending,
+                                    subscriptions,
+                                ),
+                            }
+                        }
+                    },
+                    Ok(None) => {
+                        heartbeat.lock_or_recover().received(Instant::now());
+                    }
+                    Err(error) => fail_chunked_target(
+                        &target,
+                        format!("chunked object was rejected: {error}"),
+                        pending,
+                        subscriptions,
+                    ),
+                }
+            }
+            Err(_) => return Err(malformed_payload(FrameKind::Chunk)),
+        },
+        FrameKind::Event => match deserialize::<WireSubscriptionEvent>(payload) {
+            Ok(event) => {
+                heartbeat.lock_or_recover().received(Instant::now());
+                deliver_event(event, subscriptions);
+            }
+            Err(_) => return Err(malformed_payload(FrameKind::Event)),
+        },
+        FrameKind::Resync => match deserialize::<WireResync>(payload) {
+            Ok(resync) => {
+                chunks.discard_target(&ChunkTarget::Event(resync.subscription));
+                heartbeat.lock_or_recover().received(Instant::now());
+                if let Some(queue) = subscriptions.lock_or_recover().get(&resync.subscription) {
+                    queue.push(SubscriptionFrame::Resync(resync));
+                }
+            }
+            Err(_) => return Err(malformed_payload(FrameKind::Resync)),
+        },
+        FrameKind::Pong => {
+            heartbeat.lock_or_recover().pong(payload, Instant::now());
+        }
+        FrameKind::Snapshot => {
+            // Subscription snapshots arrive inside the subscribe reply.
+        }
+        kind => eprintln!("ignoring unexpected {kind:?} from the daemon"),
+    }
+    Ok(())
 }

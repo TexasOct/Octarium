@@ -53,6 +53,294 @@ fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
 }
 
 #[test]
+fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
+    tests::run(|warm, a, b| {
+        let workspace = a.workspace.clone();
+        let mut row = warm.model.with_untracked(|m| m.sessions[0].clone());
+        row.key.session = octarium_domain::SessionId::new("third");
+        let c = row.key.clone();
+        warm.model.update(|m| m.sessions.push(row));
+        warm.active().select_session(c.clone());
+        let drag = warm.capture_tab_drag(PaneItem::Session(c.clone())).unwrap();
+        let right = warm
+            .drop_tab_at(
+                &drag,
+                LeafId(0),
+                octarium_ui_surface::dock::tiling::Edge::Right,
+            )
+            .unwrap();
+        let saved = warm.dock_snapshot(&workspace);
+
+        let cold = ViewState::fixture_unavailable();
+        let service = ServiceId {
+            backend: workspace.backend.clone(),
+            epoch: 42,
+        };
+        cold.model.update(|m| {
+            m.status = Status::Observing;
+            m.connected = true;
+            m.selected = Some(workspace.clone());
+            m.request = 7;
+            m.service = Some(service.clone());
+        });
+        cold.restore_dock(&workspace, &saved).unwrap();
+        let requests = || {
+            let mut sent = Vec::new();
+            cold.model.with_untracked(|model| {
+                cold.placements.with_untracked(|placements| {
+                    cold.request_selected_session_restores(
+                        model,
+                        &workspace,
+                        &cold.topology.with_untracked(Tiling::leaves),
+                        placements,
+                        |request, observed_service, session| {
+                            assert_eq!(request, 7);
+                            assert_eq!(observed_service, &service);
+                            sent.push(session.clone());
+                        },
+                    );
+                });
+            });
+            sent.sort_by(|a, b| a.session.0.cmp(&b.session.0));
+            sent
+        };
+        assert_eq!(requests(), vec![b.clone(), c.clone()]);
+        assert_eq!(cold.dock_snapshot(&workspace), saved);
+        assert!(cold.session_hosts().is_empty());
+
+        let left = cold.for_leaf(0);
+        let pane = Pane::new(&left);
+        let picked = PaneItem::Session(a.clone());
+        left.file_composing.set(true);
+        pane.select(picked.clone());
+        left.file_composing.set(false);
+        assert_eq!(requests(), vec![b.clone(), c.clone()]);
+        cold.model.update(|m| m.connected = false);
+        pane.select(picked.clone());
+        assert_eq!(pane.selected().get(), Some(PaneItem::Session(b.clone())));
+        assert!(requests().is_empty());
+        cold.model.update(|m| m.connected = true);
+
+        // Simulate row-less publications while the requested open is pending.
+        cold.clear_leaf_selections();
+        assert_eq!(cold.dock_snapshot(&workspace), saved);
+        assert_eq!(cold.topology.with_untracked(Tiling::active), right);
+        pane.select(picked.clone());
+        assert_eq!(pane.selected().get(), Some(picked.clone()));
+        assert_eq!(requests(), vec![a.clone(), c.clone()]);
+        assert!(left.selected.get_untracked().is_none());
+        assert_eq!(
+            left.session_transition(),
+            Some(octarium_i18n::message::MessageId::SessionReadingLoading)
+        );
+        assert!(cold.placements.with_untracked(|p| p.resources.is_empty()));
+
+        cold.model.update(|m| {
+            m.sessions.push(warm.model.with_untracked(|model| {
+                model.sessions.iter().find(|r| r.key == a).unwrap().clone()
+            }));
+        });
+        cold.reconcile_dock_tabs();
+        assert_eq!(requests(), vec![c]);
+        assert_eq!(pane.selected().get(), Some(picked));
+        assert_eq!(left.selected_host().unwrap().id.key, a);
+        assert_eq!(cold.topology.with_untracked(Tiling::active), LeafId(0));
+    });
+}
+
+#[test]
+fn daemon_cold_dock_leaves_background_history_unopened_until_selection() {
+    use std::{thread, time::Duration};
+
+    use octarium_api::{Command, CommandResult, ErrorCode, Query, QueryResult, RequestPoll};
+
+    use crate::nsh::window::tests::{mount_session_round_trip, run};
+
+    struct Daemon(Option<crate::LocalDaemon>);
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            if let Some(daemon) = self.0.take() {
+                daemon.shutdown();
+            }
+        }
+    }
+
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py");
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let data = dir.path().join("data");
+    let root = dir.path().join("project");
+    let sessions = dir.path().join("sessions");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&sessions).unwrap();
+    let root = root.canonicalize().unwrap();
+    for name in ["foreground", "background"] {
+        let header = serde_json::json!({"type":"session","version":3,"id":name,"cwd":root});
+        let entry = serde_json::json!({"type":"message","id":"first","parentId":null,
+            "message":{"role":"user","content":name}});
+        std::fs::write(
+            sessions.join(format!("{name}.jsonl")),
+            format!("{header}\n{entry}\n"),
+        )
+        .unwrap();
+    }
+    let start = || {
+        Daemon(Some(
+            crate::LocalDaemon::start_with_environment(
+                &program,
+                &socket,
+                &data,
+                Some(&sessions),
+                "restore-probe",
+                "test",
+                &[("HOME", dir.path().to_str().unwrap())],
+            )
+            .unwrap(),
+        ))
+    };
+    let timeout = Duration::from_secs(10);
+    let (workspace, foreground, background) = {
+        let daemon = start();
+        let control = daemon.0.as_ref().unwrap().control();
+        control
+            .register_project(&root, "Restore probe", None)
+            .unwrap();
+        let workspace = control
+            .register_workspace(octarium_wire::catalog::WireWorkspaceDefinition {
+                id: "restore-probe".into(),
+                project: octarium_wire::ids::WirePath::from_path(&root).unwrap(),
+                name: "Restore probe".into(),
+                sessions: vec![],
+            })
+            .unwrap()
+            .workspace
+            .to_api()
+            .unwrap();
+        let warm = control.open_workspace_key(workspace.clone()).unwrap();
+        let backend = warm.backend();
+        // Bind exact Pi files without enumerating other installed catalogs.
+        let open = |name: &str| {
+            let key = SessionKey {
+                workspace: workspace.clone(),
+                session: octarium_domain::SessionId::new(name),
+            };
+            let result = backend
+                .command(Command::OpenSessionAt {
+                    session: key.clone(),
+                    source: octarium_api::commands::SessionOpenSource::SavedFile(
+                        sessions
+                            .join(format!("{name}.jsonl"))
+                            .canonicalize()
+                            .unwrap(),
+                    ),
+                    workspace_root: root.clone(),
+                })
+                .unwrap()
+                .wait_timeout(timeout)
+                .unwrap();
+            assert!(
+                matches!(result, RequestPoll::Ready(Ok(CommandResult::SessionOpened(ref opened))) if opened == &key),
+                "{result:?}"
+            );
+            key
+        };
+        let foreground = open("foreground");
+        let background = open("background");
+        (workspace, foreground, background)
+    };
+
+    let daemon = start();
+    let client = dir.path().join("client");
+    let store = ClientStore::open(&client).unwrap();
+    let mut layout = topology::snapshot(&Tiling::default());
+    let LayoutNode::Leaf { tabs, selected, .. } = &mut layout.root else {
+        unreachable!()
+    };
+    for key in [&background, &foreground] {
+        tabs.push(encode_panel_snapshot(&WorkspacePanelPayload::Session(
+            key.session.clone(),
+        )));
+    }
+    *selected = Some(1);
+    ContentLayout::read(&store, &workspace)
+        .commit(&mut WorkspaceController::default(), &store, &layout)
+        .unwrap();
+    drop(store);
+    let (mut core, driver) = mount_session_round_trip(socket, client);
+    let wait =
+        |core: &mut _, ready: fn(&Model, Option<&SessionKey>) -> bool, key: Option<SessionKey>| {
+            let deadline = Instant::now() + timeout;
+            loop {
+                let key = key.clone();
+                let (settled, status) = run(core, driver, move |state| {
+                    batch(|| state.poll_connection());
+                    state.model.with_untracked(|m| {
+                        (ready(m, key.as_ref()), (m.status.clone(), m.error.clone()))
+                    })
+                });
+                if settled {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "restore did not settle: {status:?}"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+    let has_row =
+        |m: &Model, key: Option<&SessionKey>| m.sessions.iter().any(|row| Some(&row.key) == key);
+    wait(&mut core, |m, _| m.connected, None);
+    let workspace_to_select = workspace.clone();
+    run(&mut core, driver, move |state| {
+        state.select_workspace(workspace_to_select)
+    });
+    wait(&mut core, has_row, Some(foreground));
+    let observed_workspace = workspace.clone();
+    let restored = run(&mut core, driver, move |state| {
+        state.dock_snapshot(&observed_workspace)
+    });
+    assert_eq!(restored.root, layout.root);
+    let observer = daemon
+        .0
+        .as_ref()
+        .unwrap()
+        .control()
+        .open_workspace_key(workspace)
+        .unwrap();
+    let query_background = || {
+        observer
+            .backend()
+            .query(Query::Session {
+                session: background.clone(),
+            })
+            .unwrap()
+            .wait_timeout(timeout)
+            .unwrap()
+    };
+    let result = query_background();
+    assert!(
+        matches!(result, RequestPoll::Ready(Err(ref e)) if e.code == ErrorCode::NotOpen),
+        "{result:?}"
+    );
+
+    let picked = background.clone();
+    run(&mut core, driver, move |state| {
+        Pane::new(&state.for_leaf(0)).select(PaneItem::Session(picked));
+    });
+    wait(&mut core, has_row, Some(background.clone()));
+    let result = query_background();
+    assert!(
+        matches!(result, RequestPoll::Ready(Ok(QueryResult::Session(ref row))) if row.key == background),
+        "{result:?}"
+    );
+    run(&mut core, driver, |state| {
+        state.connection.as_ref().unwrap().stop()
+    });
+}
+
+#[test]
 fn unacknowledged_native_focus_is_not_replaced_by_pane_fallback() {
     tests::run(|state, selected, _| {
         let focus = LayoutFocus {

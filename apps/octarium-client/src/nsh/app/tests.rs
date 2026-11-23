@@ -253,3 +253,46 @@ fn compact_workspace_keeps_the_existing_edge_to_edge_skin() {
         assert_eq!(outer.borders.width(side), Points::ZERO);
     }
 }
+
+#[test]
+fn adopt_nsh_runtime_captures_core_task_runtime_handle() {
+    thread_local! {
+        static CAPTURED_HANDLE: RefCell<Option<tokio::runtime::Handle>> = const { RefCell::new(None) };
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("nsh-tasks-test")
+        .enable_all()
+        .build()
+        .unwrap();
+    let expected_id = runtime.handle().id();
+
+    #[component]
+    fn CaptureRuntime() -> impl IntoElement {
+        CAPTURED_HANDLE.with(|slot| *slot.borrow_mut() = super::capture_nsh_runtime());
+        view()
+    }
+
+    let size = nsh_core::Size::new(Points(100.0), Points(100.0));
+    let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, size);
+    core.set_task_runtime(runtime.handle().clone());
+    core.mount_root(&Root::new::<CaptureRuntime>(|| ()));
+    let _ = core.commit();
+
+    let handle = CAPTURED_HANDLE
+        .with(|slot| slot.borrow_mut().take())
+        .expect("mounted NSH root must capture Core's task runtime handle");
+    assert_eq!(handle.id(), expected_id);
+    let thread_name = handle.block_on(async {
+        tokio::spawn(async {
+            std::thread::current()
+                .name()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .await
+        .unwrap()
+    });
+    assert_eq!(thread_name, "nsh-tasks-test");
+}

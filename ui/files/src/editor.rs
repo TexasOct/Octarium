@@ -117,6 +117,7 @@ struct Shared {
     workspace: WorkspaceKey,
     authority: Arc<AtomicU64>,
     commands: SyncSender<Command>,
+    wake: Arc<tokio::sync::Notify>,
     archive: Mutex<ArchiveAdmission>,
     edits: Arc<Mutex<HashMap<WorkspaceFileId, Edit>>>,
     view: Mutex<EditorView>,
@@ -157,10 +158,12 @@ impl Editor {
         authority: Arc<AtomicU64>,
     ) -> Result<Self, String> {
         let (commands, receiver) = mpsc::sync_channel(16);
+        let wake = Arc::new(tokio::sync::Notify::new());
         let shared = Arc::new(Shared {
             workspace: scope.workspace.clone(),
             authority: authority.clone(),
             commands,
+            wake: wake.clone(),
             archive: Mutex::new(ArchiveAdmission::Open),
             edits: Arc::new(Mutex::new(HashMap::new())),
             view: Mutex::new(EditorView::default()),
@@ -169,118 +172,219 @@ impl Editor {
         });
         let weak = Arc::downgrade(&shared);
         let final_edits = shared.edits.clone();
+        let load_drafts = drafts.clone();
+        let load_workspace = scope.workspace.clone();
+        let make_actor = move |results: mpsc::Sender<Outcome>,
+                               runtime: Option<tokio::runtime::Handle>,
+                               actor_wake: Option<Arc<tokio::sync::Notify>>,
+                               restored: Option<
+            Result<(Vec<octarium_store::persistence::FileDraft>, Vec<String>), String>,
+        >| {
+            let mut actor = Actor {
+                retained_scope: scope.clone(),
+                scope: Some(scope),
+                authority,
+                execute,
+                drafts,
+                documents: Vec::new(),
+                selection_eligible: HashSet::new(),
+                active: None,
+                error: None,
+                sequence: 0,
+                pending_opens: HashMap::new(),
+                source_in_flight: 0,
+                prepared: HashMap::new(),
+                activation_results: Vec::new(),
+                preparation_results: Vec::new(),
+                closes: Vec::new(),
+                results,
+                runtime,
+                wake: actor_wake,
+            };
+            // Restore client-owned buffers even if their source was deleted;
+            // no file-tree click or session selection is needed after restart.
+            if let Some(scope) = actor.scope.clone() {
+                let loaded = restored.unwrap_or_else(|| {
+                    actor
+                        .drafts
+                        .load_workspace(&scope.workspace)
+                        .map_err(|e| e.to_string())
+                });
+                match loaded {
+                    Ok((drafts, warnings)) => {
+                        if !warnings.is_empty() {
+                            actor.error = Some(warnings.join("\n"));
+                        }
+                        for draft in drafts {
+                            if actor
+                                .documents
+                                .iter()
+                                .any(|document| document.file == draft.file_id)
+                            {
+                                continue;
+                            }
+                            actor.sequence += 1;
+                            match Document::new(
+                                scope.workspace.clone(),
+                                draft.file_id.clone(),
+                                actor.sequence,
+                                actor.drafts.clone(),
+                            ) {
+                                Ok(mut document) => {
+                                    document.set_wake(actor.wake.clone());
+                                    document.outcome(Ok(access::Reply::Restored(0, draft)));
+                                    if actor.active.is_none() {
+                                        actor.active = Some(document.file.clone());
+                                    }
+                                    actor.selection_eligible.insert(document.incarnation);
+                                    actor.documents.push(document);
+                                }
+                                Err(error) => actor.error = Some(error),
+                            }
+                        }
+                    }
+                    Err(error) => actor.error = Some(error),
+                }
+            }
+            actor
+        };
+
+        let step_actor = |actor: &mut Actor,
+                          receiver: &mpsc::Receiver<Command>,
+                          outcomes: &mpsc::Receiver<Outcome>,
+                          weak: &std::sync::Weak<Shared>,
+                          final_edits: &Mutex<HashMap<WorkspaceFileId, Edit>>| {
+            let shared = weak.upgrade();
+            let archived = shared.as_ref().is_some_and(|shared| {
+                *shared.archive.lock_or_recover() == ArchiveAdmission::Archived
+            });
+            let mut processed_any = false;
+            let mut attaching = false;
+            let mut edits = final_edits.lock_or_recover();
+            actor.apply_edits(&mut edits);
+            if archived {
+                actor.scope = None;
+                actor.execute = Arc::new(|_| Err("Workspace is archived".into()));
+            }
+            while let Ok(command) = receiver.try_recv() {
+                processed_any = true;
+                attaching |= matches!(&command, Command::Attach(..));
+                actor.command(command);
+            }
+            while let Ok(outcome) = outcomes.try_recv() {
+                processed_any = true;
+                actor.source_in_flight -= 1;
+                actor.outcome(outcome);
+            }
+            for document in &mut actor.documents {
+                document.tick();
+            }
+            actor.remove_closed();
+            if let Some(shared) = shared {
+                *shared.view.lock_or_recover() = actor.view();
+                for (pending, value) in actor.preparation_results.drain(..) {
+                    pending.complete(value);
+                }
+                for (result, value) in actor.activation_results.drain(..) {
+                    *result.lock_or_recover() = Some(value);
+                }
+                drop(edits);
+                if attaching && actor.scope.is_some() {
+                    let mut admission = shared.archive.lock_or_recover();
+                    if *admission == ArchiveAdmission::Archived {
+                        *admission = ArchiveAdmission::Open;
+                    }
+                }
+                let _ = processed_any;
+                true
+            } else {
+                while let Ok(command) = receiver.try_recv() {
+                    actor.command(command);
+                }
+                actor.apply_edits(&mut edits);
+                false
+            }
+        };
+
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let task_handle = handle.clone();
+            handle.spawn(async move {
+                let (results, outcomes) = mpsc::channel();
+                let restored = task_handle
+                    .spawn_blocking(move || {
+                        load_drafts
+                            .load_workspace(&load_workspace)
+                            .map_err(|e| e.to_string())
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+                let mut actor = make_actor(
+                    results,
+                    Some(task_handle.clone()),
+                    Some(wake.clone()),
+                    Some(restored),
+                );
+                while step_actor(&mut actor, &receiver, &outcomes, &weak, &final_edits) {
+                    tokio::select! {
+                        _ = wake.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+                    }
+                }
+                actor.fail_prepared("Editor stopped");
+                for (pending, value) in actor.preparation_results.drain(..) {
+                    pending.complete(value);
+                }
+                for (result, value) in actor.activation_results.drain(..) {
+                    *result.lock_or_recover() = Some(value);
+                }
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while actor.documents.iter().any(Document::saving)
+                    && std::time::Instant::now() < deadline
+                {
+                    while let Ok(outcome) = outcomes.try_recv() {
+                        actor.source_in_flight -= 1;
+                        actor.outcome(outcome);
+                    }
+                    if !actor.documents.iter().any(Document::saving) {
+                        break;
+                    }
+                    tokio::select! {
+                        _ = wake.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+                    }
+                }
+                for document in &mut actor.documents {
+                    document.persist();
+                }
+            });
+            return Ok(Self(shared));
+        }
+
         thread::Builder::new()
             .name("octarium-workspace-editor".into())
             .spawn(move || {
                 let (results, outcomes) = mpsc::channel();
-                let mut actor = Actor {
-                    retained_scope: scope.clone(),
-                    scope: Some(scope),
-                    authority,
-                    execute,
-                    drafts,
-                    documents: Vec::new(),
-                    selection_eligible: HashSet::new(),
-                    active: None,
-                    error: None,
-                    sequence: 0,
-                    pending_opens: HashMap::new(),
-                    source_in_flight: 0,
-                    prepared: HashMap::new(),
-                    activation_results: Vec::new(),
-                    preparation_results: Vec::new(),
-                    closes: Vec::new(),
-                    results,
-                };
-                // Restore client-owned buffers even if their source was deleted;
-                // no file-tree click or session selection is needed after restart.
-                if let Some(scope) = actor.scope.clone() {
-                    match actor.drafts.load_workspace(&scope.workspace) {
-                        Ok((drafts, warnings)) => {
-                            if !warnings.is_empty() {
-                                actor.error = Some(warnings.join("\n"));
-                            }
-                            for draft in drafts {
-                                if actor
-                                    .documents
-                                    .iter()
-                                    .any(|document| document.file == draft.file_id)
-                                {
-                                    continue;
-                                }
-                                actor.sequence += 1;
-                                match Document::new(
-                                    scope.workspace.clone(),
-                                    draft.file_id.clone(),
-                                    actor.sequence,
-                                    actor.drafts.clone(),
-                                ) {
-                                    Ok(mut document) => {
-                                        document.outcome(Ok(access::Reply::Restored(0, draft)));
-                                        if actor.active.is_none() {
-                                            actor.active = Some(document.file.clone());
-                                        }
-                                        actor.selection_eligible.insert(document.incarnation);
-                                        actor.documents.push(document);
-                                    }
-                                    Err(error) => actor.error = Some(error),
-                                }
-                            }
-                        }
-                        Err(error) => actor.error = Some(error.to_string()),
-                    }
-                }
+                let mut actor = make_actor(results, None, None, None);
                 loop {
                     let command = match receiver.recv_timeout(Duration::from_millis(16)) {
                         Ok(command) => Some(command),
                         Err(mpsc::RecvTimeoutError::Timeout) => None,
                         Err(mpsc::RecvTimeoutError::Disconnected) => None,
                     };
-                    let shared = weak.upgrade();
-                    let archived = shared.as_ref().is_some_and(|shared| {
-                        *shared.archive.lock_or_recover() == ArchiveAdmission::Archived
-                    });
-                    let attaching = matches!(&command, Some(Command::Attach(..)));
-                    // Edit admission and document retirement share this lock.
-                    // Every admitted edit is applied before a close receipt can
-                    // remove its incarnation and publish the replacement view.
-                    let mut edits = final_edits.lock_or_recover();
-                    actor.apply_edits(&mut edits);
-                    if archived {
-                        actor.scope = None;
-                        actor.execute = Arc::new(|_| Err("Workspace is archived".into()));
-                    }
                     if let Some(command) = command {
-                        actor.command(command);
-                    }
-                    while let Ok(outcome) = outcomes.try_recv() {
-                        actor.source_in_flight -= 1;
-                        actor.outcome(outcome);
-                    }
-                    for document in &mut actor.documents {
-                        document.tick();
-                    }
-                    actor.remove_closed();
-                    if let Some(shared) = shared {
-                        *shared.view.lock_or_recover() = actor.view();
-                        for (pending, value) in actor.preparation_results.drain(..) {
-                            pending.complete(value);
-                        }
-                        for (result, value) in actor.activation_results.drain(..) {
-                            *result.lock_or_recover() = Some(value);
+                        let archived = weak.upgrade().as_ref().is_some_and(|shared| {
+                            *shared.archive.lock_or_recover() == ArchiveAdmission::Archived
+                        });
+                        let mut edits = final_edits.lock_or_recover();
+                        actor.apply_edits(&mut edits);
+                        if archived {
+                            actor.scope = None;
+                            actor.execute = Arc::new(|_| Err("Workspace is archived".into()));
                         }
                         drop(edits);
-                        if attaching && actor.scope.is_some() {
-                            let mut admission = shared.archive.lock_or_recover();
-                            if *admission == ArchiveAdmission::Archived {
-                                *admission = ArchiveAdmission::Open;
-                            }
-                        }
-                    } else {
-                        while let Ok(command) = receiver.try_recv() {
-                            actor.command(command);
-                        }
-                        actor.apply_edits(&mut edits);
+                        actor.command(command);
+                    }
+                    if !step_actor(&mut actor, &receiver, &outcomes, &weak, &final_edits) {
                         break;
                     }
                 }
@@ -398,6 +502,7 @@ impl Editor {
                 .commands
                 .try_send(Command::CheckArchive(reply))
                 .map_err(|_| "File editor is busy; try again")?;
+            self.0.wake.notify_one();
             *admission = ArchiveAdmission::Checking;
         }
         let guard = ArchiveGuard(self.clone());
@@ -437,7 +542,9 @@ impl Editor {
         self.0
             .commands
             .try_send(command)
-            .map_err(|e| format!("Editor action not admitted: {e}"))
+            .map_err(|e| format!("Editor action not admitted: {e}"))?;
+        self.0.wake.notify_one();
+        Ok(())
     }
     pub fn edit(
         &self,
@@ -503,6 +610,7 @@ impl Editor {
                 text,
             },
         );
+        self.0.wake.notify_one();
         Ok(Some(revision))
     }
 
@@ -582,6 +690,8 @@ struct Actor {
     preparation_results: Vec<(PreparedOpen, Result<OpenedFile, String>)>,
     closes: Vec<TrackedClose>,
     results: mpsc::Sender<Outcome>,
+    runtime: Option<tokio::runtime::Handle>,
+    wake: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Actor {
@@ -827,6 +937,22 @@ impl Actor {
             .unwrap_or_else(|| self.execute.clone());
         self.source_in_flight += 1;
         let send = self.results.clone();
+        let wake = self.wake.clone();
+        if let Some(handle) = &self.runtime {
+            handle.spawn_blocking(move || {
+                let result = execute(operation);
+                let _ = send.send(Outcome {
+                    file,
+                    incarnation,
+                    scope,
+                    result,
+                });
+                if let Some(wake) = wake {
+                    wake.notify_one();
+                }
+            });
+            return;
+        }
         // An admitted write is run exactly once, including if observation moves.
         // Its result belongs to the retained document, never a reopened tab.
         let fallback = operation.failed("Unable to start file IO worker".into());
@@ -903,7 +1029,10 @@ impl Actor {
                         self.sequence,
                         self.drafts.clone(),
                     ) {
-                        Ok(document) => document,
+                        Ok(mut document) => {
+                            document.set_wake(self.wake.clone());
+                            document
+                        }
                         Err(error) => {
                             self.error = Some(error);
                             return;
@@ -960,6 +1089,7 @@ impl Actor {
             self.sequence,
             self.drafts.clone(),
         )?;
+        document.set_wake(self.wake.clone());
         let load = document.load();
         let incarnation = document.incarnation;
         self.documents.push(document);

@@ -44,6 +44,43 @@ impl ContentLayout {
         }
         pick(&self.record.value.layout.panes)
     }
+    pub(crate) fn selected_sessions(&self) -> Vec<octarium_api::SessionKey> {
+        use octarium_store::persistence::client_store::{PaneTree, TabContent};
+        fn collect(
+            workspace: &WorkspaceKey,
+            tree: &PaneTree,
+            out: &mut Vec<octarium_api::SessionKey>,
+        ) {
+            match tree {
+                PaneTree::Split { first, second, .. } => {
+                    collect(workspace, first, out);
+                    collect(workspace, second, out);
+                }
+                PaneTree::Pane { tabs, selected, .. } => {
+                    if let Some(selected_id) = selected
+                        && let Some(tab) = tabs.iter().find(|tab| tab.id == *selected_id)
+                        && let TabContent::Workspace {
+                            target:
+                                octarium_domain::workspace::WorkspaceTabKey::Session { session_id },
+                        } = &tab.content
+                    {
+                        let key = octarium_api::SessionKey {
+                            workspace: workspace.clone(),
+                            session: session_id.clone(),
+                        };
+                        if !out.contains(&key) {
+                            out.push(key);
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if !self.record.value.cleared {
+            collect(&self.key, &self.record.value.layout.panes, &mut out);
+        }
+        out
+    }
     pub(crate) fn desktop(&self) -> Result<DesktopLayout, String> {
         projection::desktop(&self.record.value.layout)
     }
@@ -101,5 +138,100 @@ impl ContentLayout {
         self.record.value.layout = effect.patch;
         self.record.revision = ticket.accepted_revision();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU64;
+
+    use octarium_api::{BackendId, SessionKey};
+    use octarium_domain::{
+        SessionId,
+        workspace::{WorkspaceId, WorkspaceTabKey},
+    };
+    use octarium_store::persistence::client_store::{
+        LayoutEpoch, LayoutRecord, PaneId, PaneTree, Revision, SplitAxis, SplitId, Tab,
+        TabContent, TabId, WorkspaceLayout,
+    };
+
+    use super::*;
+
+    #[test]
+    fn selected_sessions_extracts_selected_session_from_each_pane() {
+        let workspace = WorkspaceKey {
+            backend: BackendId::parse("test").unwrap(),
+            workspace: WorkspaceId::parse("ws").unwrap(),
+        };
+        let session_a = SessionId::new("a");
+        let session_b = SessionId::new("b");
+        let layout = ContentLayout {
+            key: workspace.clone(),
+            record: Versioned {
+                revision: Revision(1),
+                value: LayoutRecord {
+                    epoch: LayoutEpoch(1),
+                    cleared: false,
+                    layout: WorkspaceLayout {
+                        active_pane: PaneId(NonZeroU64::new(1).unwrap()),
+                        content_focus: None,
+                        closed_sessions: Vec::new(),
+                        panes: PaneTree::Split {
+                            id: SplitId(NonZeroU64::new(1).unwrap()),
+                            axis: SplitAxis::Horizontal,
+                            first_share: 500,
+                            first: Box::new(PaneTree::Pane {
+                                id: PaneId(NonZeroU64::new(1).unwrap()),
+                                selected: Some(TabId(NonZeroU64::new(2).unwrap())),
+                                tabs: vec![
+                                    Tab {
+                                        id: TabId(NonZeroU64::new(1).unwrap()),
+                                        content: TabContent::Workspace {
+                                            target: WorkspaceTabKey::Session {
+                                                session_id: SessionId::new("unselected"),
+                                            },
+                                        },
+                                    },
+                                    Tab {
+                                        id: TabId(NonZeroU64::new(2).unwrap()),
+                                        content: TabContent::Workspace {
+                                            target: WorkspaceTabKey::Session {
+                                                session_id: session_a.clone(),
+                                            },
+                                        },
+                                    },
+                                ],
+                            }),
+                            second: Box::new(PaneTree::Pane {
+                                id: PaneId(NonZeroU64::new(2).unwrap()),
+                                selected: Some(TabId(NonZeroU64::new(3).unwrap())),
+                                tabs: vec![Tab {
+                                    id: TabId(NonZeroU64::new(3).unwrap()),
+                                    content: TabContent::Workspace {
+                                        target: WorkspaceTabKey::Session {
+                                            session_id: session_b.clone(),
+                                        },
+                                    },
+                                }],
+                            }),
+                        },
+                        ..WorkspaceLayout::default()
+                    },
+                },
+            },
+        };
+        assert_eq!(
+            layout.selected_sessions(),
+            vec![
+                SessionKey {
+                    workspace: workspace.clone(),
+                    session: session_a,
+                },
+                SessionKey {
+                    workspace,
+                    session: session_b,
+                },
+            ]
+        );
     }
 }

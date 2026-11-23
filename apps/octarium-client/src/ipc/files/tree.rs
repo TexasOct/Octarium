@@ -6,7 +6,6 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    thread,
 };
 
 use octarium_sync::PoisonExt;
@@ -20,6 +19,7 @@ use octarium_wire::{
     ids::WirePath,
     lifecycle::WireSubscriptionEventBody,
 };
+use tokio::sync::Notify;
 
 use super::RemoteFiles;
 use crate::ipc::remote::SubscriptionFrame;
@@ -48,28 +48,22 @@ impl RemoteFiles {
             .map_err(|_| "Files subscription worker limit reached")?;
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
-        let worker = thread::Builder::new()
-            .name("client-files-replica".into())
-            .spawn(move || {
-                struct Slot;
-                impl Drop for Slot {
-                    fn drop(&mut self) {
-                        WORKERS.fetch_sub(1, Ordering::AcqRel);
-                    }
+        let notify = Arc::new(Notify::new());
+        let task_notify = notify.clone();
+        let files = self;
+        crate::async_runtime::spawn(async move {
+            struct Slot;
+            impl Drop for Slot {
+                fn drop(&mut self) {
+                    WORKERS.fetch_sub(1, Ordering::AcqRel);
                 }
-                let _slot = Slot;
-                if let Err(error) = run(&self, &shared) {
-                    publish(&shared, Err(error));
-                }
-            })
-            .map_err(|e| {
-                WORKERS.fetch_sub(1, Ordering::AcqRel);
-                e.to_string()
-            })?;
-        Ok(Box::new(Replica {
-            state,
-            worker: worker.thread().clone(),
-        }))
+            }
+            let _slot = Slot;
+            if let Err(error) = run_async(&files, &shared, &task_notify).await {
+                publish(&shared, Err(error));
+            }
+        });
+        Ok(Box::new(Replica { state, notify }))
     }
 }
 
@@ -84,12 +78,12 @@ struct State {
 }
 struct Replica {
     state: Arc<Mutex<State>>,
-    worker: thread::Thread,
+    notify: Arc<Notify>,
 }
 impl DirectoryReplica for Replica {
     fn set_interest(&mut self, interest: Interest) {
         self.state.lock_or_recover().interest = Some(interest);
-        self.worker.unpark();
+        self.notify.notify_one();
     }
     fn take_updates(&mut self) -> Result<Vec<DirectoryUpdate>, String> {
         let mut state = self.state.lock_or_recover();
@@ -113,7 +107,7 @@ impl Drop for Replica {
         let mut state = self.state.lock_or_recover();
         state.stopped = true;
         state.wake = None;
-        self.worker.unpark();
+        self.notify.notify_one();
     }
 }
 
@@ -156,15 +150,19 @@ fn publish(shared: &Mutex<State>, result: Result<DirectoryUpdate, String>) -> bo
     keep_running
 }
 
-fn run(files: &RemoteFiles, shared: &Mutex<State>) -> Result<(), String> {
+async fn run_async(
+    files: &RemoteFiles,
+    shared: &Mutex<State>,
+    notify: &Notify,
+) -> Result<(), String> {
     if shared.lock_or_recover().stopped {
         return Ok(());
     }
     let stream = files
         .client
-        .subscribe_files(files.workspace().into())
+        .subscribe_files_async(files.workspace().into())
+        .await
         .map_err(|e| e.to_string())?;
-    stream.wake_current_thread();
     let mut revision = 0;
     let mut active = BTreeMap::new();
     let mut baselines = baseline::Baselines::default();
@@ -196,7 +194,7 @@ fn run(files: &RemoteFiles, shared: &Mutex<State>) -> Result<(), String> {
                 .collect::<Result<Vec<_>, String>>()?;
             let ack: u64 = files
                 .client
-                .call(
+                .call_async(
                     OPERATION_FILES_TREE,
                     serde_json::to_value(WireFilesTreeRequest {
                         schema: WIRE_SCHEMA_VERSION,
@@ -205,68 +203,71 @@ fn run(files: &RemoteFiles, shared: &Mutex<State>) -> Result<(), String> {
                     })
                     .map_err(|e| e.to_string())?,
                 )
+                .await
                 .map_err(|e| e.to_string())?;
             if ack != stream.id() {
                 return Err("Unexpected Files interest acknowledgement".into());
             }
         }
-        while let Some(frame) = stream.try_next() {
-            match frame {
-                SubscriptionFrame::Event(event) if event.revision == revision + 1 => {
-                    revision = event.revision;
-                    let WireSubscriptionEventBody::FileDirectoryPatched { directory, change } =
-                        event.event
-                    else {
-                        return Err("Unexpected Files subscription event".into());
-                    };
-                    let path = directory
-                        .path
-                        .map(|path| path.to_path_buf())
-                        .unwrap_or_default();
-                    if active.get(&path) != Some(&directory.token) {
-                        continue;
+        tokio::select! {
+            _ = notify.notified() => {}
+            frame = stream.next_async() => {
+                match frame {
+                    SubscriptionFrame::Event(event) if event.revision == revision + 1 => {
+                        revision = event.revision;
+                        let WireSubscriptionEventBody::FileDirectoryPatched { directory, change } =
+                            event.event
+                        else {
+                            return Err("Unexpected Files subscription event".into());
+                        };
+                        let path = directory
+                            .path
+                            .map(|path| path.to_path_buf())
+                            .unwrap_or_default();
+                        if active.get(&path) != Some(&directory.token) {
+                            continue;
+                        }
+                        let entries = baselines
+                            .apply(&path, change)?
+                            .map_err(|error| match error {
+                                WireFileFailure::Denied => WorkspaceError::Denied,
+                                WireFileFailure::Missing => WorkspaceError::Missing,
+                                WireFileFailure::ReadFailed { detail } => {
+                                    WorkspaceError::Unreadable(detail)
+                                }
+                                error => WorkspaceError::Unreadable(format!(
+                                    "Directory read failed: {error:?}"
+                                )),
+                            })
+                            .map(|nodes| {
+                                nodes
+                                    .into_iter()
+                                    .map(|node| WorkspaceNode {
+                                        name: node.name,
+                                        relative_path: node.path.to_path_buf(),
+                                        is_directory: node.is_directory,
+                                        is_symlink: node.is_symlink,
+                                        size: node.size,
+                                        modified: node.modified,
+                                    })
+                                    .collect()
+                            });
+                        if !publish(
+                            shared,
+                            Ok(DirectoryUpdate {
+                                path,
+                                token: directory.token,
+                                entries,
+                            }),
+                        ) {
+                            return Ok(());
+                        }
                     }
-                    let entries = baselines
-                        .apply(&path, change)?
-                        .map_err(|error| match error {
-                            WireFileFailure::Denied => WorkspaceError::Denied,
-                            WireFileFailure::Missing => WorkspaceError::Missing,
-                            WireFileFailure::ReadFailed { detail } => {
-                                WorkspaceError::Unreadable(detail)
-                            }
-                            error => WorkspaceError::Unreadable(format!(
-                                "Directory read failed: {error:?}"
-                            )),
-                        })
-                        .map(|nodes| {
-                            nodes
-                                .into_iter()
-                                .map(|node| WorkspaceNode {
-                                    name: node.name,
-                                    relative_path: node.path.to_path_buf(),
-                                    is_directory: node.is_directory,
-                                    is_symlink: node.is_symlink,
-                                    size: node.size,
-                                    modified: node.modified,
-                                })
-                                .collect()
-                        });
-                    if !publish(
-                        shared,
-                        Ok(DirectoryUpdate {
-                            path,
-                            token: directory.token,
-                            entries,
-                        }),
-                    ) {
-                        return Ok(());
-                    }
+                    SubscriptionFrame::Event(_) => return Err("Files subscription revision gap".into()),
+                    SubscriptionFrame::Resync(event) => return Err(event.reason),
+                    SubscriptionFrame::Closed(reason) => return Err(reason),
                 }
-                SubscriptionFrame::Event(_) => return Err("Files subscription revision gap".into()),
-                SubscriptionFrame::Resync(event) => return Err(event.reason),
-                SubscriptionFrame::Closed(reason) => return Err(reason),
             }
         }
-        thread::park();
     }
 }

@@ -35,7 +35,18 @@ impl RemoteClient {
         key: SessionKey,
         timeline_limit: NonZeroU64,
     ) -> Result<SessionDetail, RemoteError> {
-        SessionDetail::open(self, service, key, timeline_limit)
+        SessionDetail::open(self, service, key, timeline_limit, None)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn observe_session_detail_woken(
+        self: &Arc<Self>,
+        service: &ServiceId,
+        key: SessionKey,
+        timeline_limit: NonZeroU64,
+        waker: &std::task::Waker,
+    ) -> Result<SessionDetail, RemoteError> {
+        SessionDetail::open(self, service, key, timeline_limit, Some(waker))
     }
 }
 
@@ -45,6 +56,7 @@ impl SessionDetail {
         service: &ServiceId,
         key: SessionKey,
         timeline_limit: NonZeroU64,
+        waker: Option<&std::task::Waker>,
     ) -> Result<Self, RemoteError> {
         let id = client
             .next_subscription
@@ -74,6 +86,9 @@ impl SessionDetail {
         let args = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone()))?)?;
         let receiver = Receiver::new(open)?;
         let queue = Arc::new(SubscriptionQueue::new(id));
+        if let Some(waker) = waker {
+            queue.register_waker(waker);
+        }
         client
             .control_lane
             .subscriptions
@@ -85,13 +100,15 @@ impl SessionDetail {
             queue,
             stopped: AtomicBool::new(false),
         };
-        stream.wake_current_thread();
         let pending = client.start_call_at(
             request.sequence,
             OPERATION_OBSERVE_SESSION_DETAIL,
             args,
-            Some(thread::current()),
+            None,
         )?;
+        if let Some(waker) = waker {
+            pending.register_waker(waker);
+        }
         Ok(Self {
             stream,
             receiver,
@@ -130,6 +147,14 @@ impl SessionDetail {
     #[cfg(test)]
     pub(in crate::ipc) fn received_revision(&self) -> u64 {
         self.stream.queue.received_revision()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn register_waker(&self, waker: &std::task::Waker) {
+        if let Some(pending) = &self.pending {
+            pending.register_waker(waker);
+        }
+        self.stream.register_waker(waker);
     }
 
     /// Poll the original lane. A terminal status or error withdraws this

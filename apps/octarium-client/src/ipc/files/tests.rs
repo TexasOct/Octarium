@@ -35,7 +35,6 @@ fn workspace() -> WorkspaceKey {
     }
 }
 
-#[cfg(feature = "nsh")]
 #[test]
 fn files_tree_refuses_missing_capabilities_before_opening_a_stream() {
     use octarium_wire::files::{FEATURE_FILES_TREE_DELTA, FEATURE_FILES_TREE_STREAM};

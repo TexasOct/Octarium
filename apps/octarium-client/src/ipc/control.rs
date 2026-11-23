@@ -69,7 +69,7 @@ impl ClientControl {
         })
     }
 
-    #[cfg(all(test, feature = "nsh"))]
+    #[cfg(test)]
     pub(super) fn connector_for_test(&self) -> Arc<dyn BusinessConnector> {
         self.connector.clone()
     }
@@ -382,13 +382,30 @@ impl ClientControl {
         crate::RemoteWorkspace::open_key_with_connector(self.connector.clone(), key)
     }
 
-    pub(crate) fn open_workspace_key_at(
+    pub(crate) async fn open_workspace_key_async<F: std::future::Future<Output = ()>>(
+        &self,
+        key: octarium_api::WorkspaceKey,
+        sleep: impl FnMut(std::time::Duration) -> F,
+    ) -> Result<crate::RemoteWorkspace, RemoteError> {
+        crate::RemoteWorkspace::open_key_with_connector_async(self.connector.clone(), key, sleep)
+            .await
+    }
+
+    pub(crate) async fn open_workspace_key_at_async<F: std::future::Future<Output = ()>>(
         &self,
         key: octarium_api::WorkspaceKey,
         expected: &octarium_api::ServiceId,
         project: &octarium_domain::workspace::ProjectId,
+        sleep: impl FnMut(std::time::Duration) -> F,
     ) -> Result<crate::RemoteWorkspace, RemoteError> {
-        crate::RemoteWorkspace::open_key_at(self.connector.clone(), key, expected, project)
+        crate::RemoteWorkspace::open_key_at_async(
+            self.connector.clone(),
+            key,
+            expected,
+            project,
+            sleep,
+        )
+        .await
     }
 
     /// Hold a permission consumer interest for this connection until released.

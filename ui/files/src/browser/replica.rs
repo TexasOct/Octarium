@@ -33,94 +33,173 @@ impl FileBrowser {
             request.clone(),
             preferences.clone(),
         );
-        let worker = thread::Builder::new()
-            .name("octarium-files-projection".into())
-            .spawn(move || {
-                let mut model = FilesTreeModel::new(
-                    actor_scope.workspace.workspace.clone(),
-                    root,
-                    disclosure.expanded,
-                );
-                let wake = thread::current();
-                let start = || {
-                    let mut replica = open()?;
-                    let wake = wake.clone();
-                    replica.set_wake(Arc::new(move || wake.unpark()));
-                    Ok(replica)
+        let run_step = move |model: &mut FilesTreeModel,
+                             replica: &mut Option<Box<dyn DirectoryReplica>>,
+                             stream_error: &mut Option<String>,
+                             interest: &mut Vec<(std::path::PathBuf, u64)>,
+                             intent_error: &mut Option<String>,
+                             ignored_reads: &mut VecDeque<_>,
+                             open: &dyn Fn() -> Result<Box<dyn DirectoryReplica>, String>,
+                             make_wake: &dyn Fn() -> Arc<dyn Fn() + Send + Sync>| {
+            let current = !actor_stop.load(Ordering::Acquire)
+                && actor_request.load(Ordering::Acquire) == actor_scope.request;
+            if !current {
+                return false;
+            }
+            model.set_preferences(*actor_preferences.lock_or_recover());
+            while let Ok(intent) = receiver.try_recv() {
+                let refresh_root = matches!(intent.action, FilesAction::Refresh)
+                    && intent.key == TreeProjectionKey::Node(FilesTreePath::Root);
+                if replica.is_none() && refresh_root {
+                    match open().and_then(|mut source| {
+                        source.set_wake(make_wake());
+                        Ok(source)
+                    }) {
+                        Ok(source) => {
+                            *replica = Some(source);
+                            *stream_error = None;
+                            interest.clear();
+                        }
+                        Err(error) => *stream_error = Some(error),
+                    }
+                }
+                if intent.scope != actor_scope {
+                    continue;
+                }
+                if refresh_root {
+                    *intent_error = model.refresh_replica_root().err().map(|e| e.to_string());
+                    continue;
+                }
+                let before = model.expanded_paths();
+                *intent_error = apply_intent(model, &actor_scope, intent, ignored_reads);
+                let after = model.expanded_paths();
+                if intent_error.is_none()
+                    && !actor_stop.load(Ordering::Acquire)
+                    && actor_request.load(Ordering::Acquire) == actor_scope.request
+                    && before != after
+                {
+                    *intent_error = (disclosure.save)(&before, &after).err();
+                }
+                ignored_reads.clear(); // The pending generations define stream interest.
+            }
+            if let Some(source) = replica.as_mut() {
+                match source.take_updates() {
+                    Ok(updates) => {
+                        for update in updates {
+                            model.adopt_directory(update);
+                        }
+                        let next = model.replica_interest();
+                        if *interest != next {
+                            source.set_interest(next.clone());
+                            *interest = next;
+                        }
+                    }
+                    Err(error) => {
+                        *stream_error = Some(error);
+                        *replica = None;
+                    }
+                }
+            }
+            if !actor_stop.load(Ordering::Acquire)
+                && actor_request.load(Ordering::Acquire) == actor_scope.request
+            {
+                *actor_latest.lock_or_recover() = Some(FilesView {
+                    scope: Some(actor_scope.clone()),
+                    tree: model.projection(),
+                    error: combine_errors(intent_error.clone(), stream_error),
+                    loading: replica.as_ref().and_then(|_| model.replica_loading()),
+                    preferences: model.preferences(),
+                    ..FilesView::default()
+                });
+                published();
+                true
+            } else {
+                false
+            }
+        };
+
+        let init_scope = scope.clone();
+        let init_expanded = disclosure.expanded;
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let notify = Arc::new(tokio::sync::Notify::new());
+            let task_notify = notify.clone();
+            handle.spawn(async move {
+                let mut model =
+                    FilesTreeModel::new(init_scope.workspace.workspace, root, init_expanded);
+                let make_wake = {
+                    let notify = task_notify.clone();
+                    move || -> Arc<dyn Fn() + Send + Sync> {
+                        let notify = notify.clone();
+                        Arc::new(move || notify.notify_one())
+                    }
                 };
-                let current = || {
-                    !actor_stop.load(Ordering::Acquire)
-                        && actor_request.load(Ordering::Acquire) == actor_scope.request
-                };
-                let (mut replica, mut stream_error) = match start() {
-                    Ok(replica) => (Some(replica), None),
+                let (mut replica, mut stream_error) = match open() {
+                    Ok(mut replica) => {
+                        replica.set_wake(make_wake());
+                        (Some(replica), None)
+                    }
                     Err(error) => (None, Some(error)),
                 };
                 let mut interest = Vec::new();
                 let mut intent_error = None;
                 let mut ignored_reads = VecDeque::new();
                 let _ = model.begin_root_load();
-                while current() {
-                    model.set_preferences(*actor_preferences.lock_or_recover());
-                    while let Ok(intent) = receiver.try_recv() {
-                        let refresh_root = matches!(intent.action, FilesAction::Refresh)
-                            && intent.key == TreeProjectionKey::Node(FilesTreePath::Root);
-                        if replica.is_none() && refresh_root {
-                            match start() {
-                                Ok(source) => {
-                                    replica = Some(source);
-                                    stream_error = None;
-                                    interest.clear();
-                                }
-                                Err(error) => stream_error = Some(error),
-                            }
-                        }
-                        if intent.scope != actor_scope {
-                            continue;
-                        }
-                        if refresh_root {
-                            intent_error =
-                                model.refresh_replica_root().err().map(|e| e.to_string());
-                            continue;
-                        }
-                        let before = model.expanded_paths();
-                        intent_error =
-                            apply_intent(&mut model, &actor_scope, intent, &mut ignored_reads);
-                        let after = model.expanded_paths();
-                        if intent_error.is_none() && current() && before != after {
-                            intent_error = (disclosure.save)(&before, &after).err();
-                        }
-                        ignored_reads.clear(); // The pending generations define stream interest.
+                while run_step(
+                    &mut model,
+                    &mut replica,
+                    &mut stream_error,
+                    &mut interest,
+                    &mut intent_error,
+                    &mut ignored_reads,
+                    &open,
+                    &make_wake,
+                ) {
+                    task_notify.notified().await;
+                }
+                model.teardown();
+            });
+            return Ok(Self {
+                scope,
+                commands,
+                latest,
+                stop,
+                request,
+                preferences,
+                worker: super::WakeTarget::Async(notify),
+            });
+        }
+
+        let worker = thread::Builder::new()
+            .name("octarium-files-projection".into())
+            .spawn(move || {
+                let mut model =
+                    FilesTreeModel::new(init_scope.workspace.workspace, root, init_expanded);
+                let wake = thread::current();
+                let make_wake = move || -> Arc<dyn Fn() + Send + Sync> {
+                    let wake = wake.clone();
+                    Arc::new(move || wake.unpark())
+                };
+                let (mut replica, mut stream_error) = match open() {
+                    Ok(mut replica) => {
+                        replica.set_wake(make_wake());
+                        (Some(replica), None)
                     }
-                    if let Some(source) = &mut replica {
-                        match source.take_updates() {
-                            Ok(updates) => {
-                                for update in updates {
-                                    model.adopt_directory(update);
-                                }
-                                let next = model.replica_interest();
-                                if interest != next {
-                                    source.set_interest(next.clone());
-                                    interest = next;
-                                }
-                            }
-                            Err(error) => {
-                                stream_error = Some(error);
-                                replica = None;
-                            }
-                        }
-                    }
-                    if current() {
-                        *actor_latest.lock_or_recover() = Some(FilesView {
-                            scope: Some(actor_scope.clone()),
-                            tree: model.projection(),
-                            error: combine_errors(intent_error.clone(), &stream_error),
-                            loading: replica.as_ref().and_then(|_| model.replica_loading()),
-                            preferences: model.preferences(),
-                            ..FilesView::default()
-                        });
-                        published();
-                    }
+                    Err(error) => (None, Some(error)),
+                };
+                let mut interest = Vec::new();
+                let mut intent_error = None;
+                let mut ignored_reads = VecDeque::new();
+                let _ = model.begin_root_load();
+                while run_step(
+                    &mut model,
+                    &mut replica,
+                    &mut stream_error,
+                    &mut interest,
+                    &mut intent_error,
+                    &mut ignored_reads,
+                    &open,
+                    &make_wake,
+                ) {
                     thread::park();
                 }
                 model.teardown();
@@ -133,7 +212,7 @@ impl FileBrowser {
             stop,
             request,
             preferences,
-            worker: worker.thread().clone(),
+            worker: super::WakeTarget::Thread(worker.thread().clone()),
         })
     }
 }

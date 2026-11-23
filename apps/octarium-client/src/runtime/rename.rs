@@ -102,17 +102,11 @@ impl Ticket {
             .ok_or("No original rename receipt is available")?;
         state.checking = true;
         let ticket = self.clone();
-        thread::Builder::new()
-            .name("octarium-rename-receipt".into())
-            .spawn(move || {
-                // The worker validates the exact receipt before publishing success.
-                let result = observation.observe();
-                ticket.deliver(result);
-            })
-            .map_err(|e| {
-                state.checking = false;
-                e.to_string()
-            })?;
+        crate::async_runtime::spawn(async move {
+            // The worker validates the exact receipt before publishing success.
+            let result = observation.observe_async().await;
+            ticket.deliver(result);
+        });
         Ok(())
     }
 }
@@ -326,13 +320,10 @@ impl Worker {
                 state.expected = Some((capture.clone(), name.clone()));
             }
             let original = ticket.clone();
-            thread::Builder::new()
-                .name("octarium-registry-rename".into())
-                .spawn(move || {
-                    let result = prepared.execute();
-                    original.deliver(result);
-                })
-                .map_err(|e| e.to_string())?;
+            crate::async_runtime::spawn(async move {
+                let result = prepared.execute_async().await;
+                original.deliver(result);
+            });
             Ok(())
         })();
         if let Err(error) = admitted {
@@ -491,35 +482,33 @@ impl SessionQueued {
             let original = ticket.clone();
             // The acquired Backend's bounded command mailbox is the only dispatch
             // path. No registry control, Open, Create, Ensure or reacquisition.
-            thread::Builder::new()
-                .name("octarium-session-rename".into())
-                .spawn(move || {
-                    let handle = match backend.command(command) {
-                        Ok(handle) => handle,
-                        Err(error) => {
-                            original.0.lock_or_recover().phase = Phase::Failed(error.to_string());
-                            return;
-                        }
-                    };
-                    {
-                        let mut state = original.0.lock_or_recover();
-                        state.session_original = Some(SessionOriginal {
-                            handle: handle.clone(),
-                            _backend: backend,
-                            _workspace: workspace,
-                        });
+            crate::async_runtime::spawn(async move {
+                let handle = match backend.command(command) {
+                    Ok(handle) => handle,
+                    Err(error) => {
+                        original.0.lock_or_recover().phase = Phase::Failed(error.to_string());
+                        return;
                     }
-                    loop {
-                        let result = handle.wait_timeout(Duration::from_millis(100));
-                        if matches!(result, Ok(RequestPoll::Pending)) {
-                            continue;
-                        }
-                        let phase = session_phase(result);
-                        original.0.lock_or_recover().phase = phase;
-                        break;
+                };
+                {
+                    let mut state = original.0.lock_or_recover();
+                    state.session_original = Some(SessionOriginal {
+                        handle: handle.clone(),
+                        _backend: backend,
+                        _workspace: workspace,
+                    });
+                }
+                loop {
+                    let result = handle.try_poll();
+                    if matches!(result, Ok(RequestPoll::Pending)) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        continue;
                     }
-                })
-                .map_err(|error| error.to_string())?;
+                    let phase = session_phase(result);
+                    original.0.lock_or_recover().phase = phase;
+                    break;
+                }
+            });
             Ok(())
         })();
         match admitted {

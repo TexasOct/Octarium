@@ -4,13 +4,15 @@
 use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroUsize,
-    sync::mpsc::RecvTimeoutError,
+    sync::{Arc, Mutex},
+    task::{Wake, Waker},
 };
 
 use octarium_api::{
     SessionKey,
     requests::{AdmittedRequest, Completion},
 };
+use tokio::sync::Notify;
 
 use super::*;
 use crate::ipc::remote::RemoteReceipt;
@@ -97,7 +99,7 @@ pub(super) struct Commands {
     queue: RequestQueue<QueuedCommand, CommandResult>,
     slots: Arc<Mutex<Slots>>,
     capacity: usize,
-    driver: thread::Thread,
+    notify: Arc<Notify>,
 }
 
 impl Commands {
@@ -110,15 +112,16 @@ impl Commands {
         let (queue, receiver) = RequestQueue::bounded_with_sequence(sequence, capacity);
         let slots = Arc::new(Mutex::new(Slots::default()));
         let counts = slots.clone();
-        let worker = thread::Builder::new()
-            .name("octarium-client-command".into())
-            .spawn(move || run(&client, &workspace, receiver, &counts))
-            .map_err(|e| RemoteError::Closed(format!("starting the command driver failed: {e}")))?;
+        let notify = Arc::new(Notify::new());
+        let task_notify = notify.clone();
+        crate::async_runtime::spawn(async move {
+            run_async(client, workspace, receiver, counts, task_notify).await;
+        });
         Ok(Self {
             queue,
             slots,
             capacity: capacity.get(),
-            driver: worker.thread().clone(),
+            notify,
         })
     }
 
@@ -145,8 +148,20 @@ impl Commands {
         slots.total += 1;
         *slots.per_key.entry(key).or_default() += 1;
         drop(slots);
-        self.driver.unpark();
+        self.notify.notify_one();
         Ok(handle)
+    }
+}
+
+struct NotifyWaker(Arc<Notify>);
+
+impl Wake for NotifyWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.notify_one();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.notify_one();
     }
 }
 
@@ -165,23 +180,26 @@ fn start(
             sequence,
             OPERATION_COMMAND,
             serde_json::to_value(payload).map_err(encoding_failed)?,
-            Some(thread::current()),
+            None,
         )
         .map_err(remote_failed)
 }
 
-fn run(
-    client: &RemoteClient,
-    workspace: &WireWorkspaceKey,
+async fn run_async(
+    client: Arc<RemoteClient>,
+    workspace: WireWorkspaceKey,
     receiver: RequestReceiver<QueuedCommand, CommandResult>,
-    slots: &Mutex<Slots>,
+    slots: Arc<Mutex<Slots>>,
+    notify: Arc<Notify>,
 ) {
+    let waker = Waker::from(Arc::new(NotifyWaker(notify.clone())));
     let mut waiting = VecDeque::<(Key, Request)>::new();
     let mut active = HashMap::<Key, (RemoteReceipt, Completion<CommandResult>)>::new();
     let mut disconnected = false;
     loop {
         active.retain(|key, (receipt, completion)| {
-            let result = match receipt.try_result::<WireCommandResult>(client) {
+            receipt.register_waker(&waker);
+            let result = match receipt.try_result::<WireCommandResult>(&client) {
                 Ok(None) => return true,
                 Ok(Some(result)) => result.to_api().map_err(|e| e.to_api()),
                 Err(error) => Err(remote_failed(error)),
@@ -205,12 +223,13 @@ fn run(
             let (key, req) = waiting.remove(i).unwrap();
             if matches!(req.completion.begin_execution(), Ok(true)) {
                 match start(
-                    client,
-                    workspace,
+                    &client,
+                    &workspace,
                     req.completion.id().sequence,
                     &req.payload,
                 ) {
                     Ok(receipt) => {
+                        receipt.register_waker(&waker);
                         active.insert(key, (receipt, req.completion));
                         continue;
                     }
@@ -223,27 +242,45 @@ fn run(
             }
             slots.lock_or_recover().release(&key);
         }
-        if let Some(deadline) = active.values().map(|(receipt, _)| receipt.deadline()).min() {
-            if !disconnected {
+        if !disconnected {
+            loop {
                 match receiver.try_recv() {
-                    Ok(req) => {
-                        waiting.push_back((target(&req.payload.command), req));
-                        continue;
+                    Ok(req) => waiting.push_back((target(&req.payload.command), req)),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
                     }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => disconnected = true,
-                    Err(std::sync::mpsc::TryRecvError::Empty) => (),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 }
             }
-            // A send or a delivered reply leaves a wake token even if it
-            // races this park. The original deadline bounds a silent peer.
-            thread::park_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+            if !waiting.is_empty() && !active.contains_key(&None) {
+                // Newly received items may target idle sessions; scan them immediately.
+                let can_dispatch_any = waiting
+                    .iter()
+                    .enumerate()
+                    .any(|(idx, (key, _))| {
+                        if key.is_none() {
+                            idx == 0 && active.is_empty()
+                        } else {
+                            !active.contains_key(key)
+                        }
+                    });
+                if can_dispatch_any {
+                    continue;
+                }
+            }
+        }
+        if let Some(deadline) = active.values().map(|(receipt, _)| receipt.deadline()).min() {
+            tokio::select! {
+                _ = notify.notified() => {}
+                _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {}
+            }
         } else if disconnected {
             return;
         } else {
-            match receiver.recv_timeout(WORKER_IDLE) {
-                Ok(req) => waiting.push_back((target(&req.payload.command), req)),
-                Err(RecvTimeoutError::Timeout) => (),
-                Err(RecvTimeoutError::Disconnected) => disconnected = true,
+            tokio::select! {
+                _ = notify.notified() => {}
+                _ = tokio::time::sleep(WORKER_IDLE) => {}
             }
         }
     }

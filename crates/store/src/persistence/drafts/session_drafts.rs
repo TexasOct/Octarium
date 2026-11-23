@@ -1,10 +1,18 @@
 //! Private client-local composer documents. Payload and import receipts are
 //! replaced together; no Backend registry or runtime data is written here.
-use std::{fs, io::Read, num::NonZeroUsize, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    fs,
+    io::Read,
+    num::NonZeroUsize,
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock, mpsc},
+};
 
 use octarium_api::{
     BackendError, ErrorCode, QueueRecoveryKey, RequestHandle, SessionDraft,
-    SessionDraftPersistence, SessionKey, identity::allocate_service_id, requests::RequestQueue,
+    SessionDraftPersistence, SessionKey,
+    identity::allocate_service_id,
+    requests::{RequestQueue, RequestReceiver},
     workspace::drafts::WorkspaceDraftHandoff,
 };
 use octarium_domain::{
@@ -41,27 +49,13 @@ impl SessionDraftStore {
     pub fn start(self) -> Result<Arc<dyn SessionDraftPersistence>, BackendError> {
         let service = allocate_service_id(self.scope.backend().clone())?;
         let (queue, receiver) = RequestQueue::bounded(service, NonZeroUsize::new(64).unwrap());
-        std::thread::Builder::new()
-            .name("session-drafts".into())
-            .spawn(move || {
-                loop {
-                    let request = match receiver.recv_timeout(Duration::from_secs(60)) {
-                        Ok(request) => request,
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
-                    if !request.completion.begin_execution().unwrap_or(false) {
-                        continue;
-                    }
-                    let result = match request.payload {
-                        Operation::Load(key) => self.load(&key),
-                        Operation::Commit(key, document) => self.commit_document(&key, *document),
-                    };
-                    let _ = request.completion.complete(result);
-                }
-            })
-            .map_err(|error| storage(ErrorCode::WorkerFailed, error))?;
-        Ok(Arc::new(Worker(queue)))
+        let sender = shared_draft_worker()?;
+        Ok(Arc::new(Worker {
+            store: self,
+            queue,
+            receiver: Arc::new(Mutex::new(receiver)),
+            sender,
+        }))
     }
 
     pub fn load(&self, key: &SessionKey) -> Result<SessionDraft, BackendError> {
@@ -308,7 +302,70 @@ fn validate_receipts(key: &SessionKey, receipts: &[QueueRecoveryKey]) -> Result<
     Ok(())
 }
 
-struct Worker(RequestQueue<Operation, SessionDraft>);
+type DraftJob = Box<dyn FnOnce() + Send>;
+
+fn shared_draft_worker() -> Result<mpsc::Sender<DraftJob>, BackendError> {
+    static WORKER: OnceLock<Result<mpsc::Sender<DraftJob>, String>> = OnceLock::new();
+    let result = WORKER.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<DraftJob>();
+        std::thread::Builder::new()
+            .name("session-drafts".into())
+            .spawn(move || {
+                while let Ok(job) = receiver.recv() {
+                    job();
+                }
+            })
+            .map(|_| sender)
+            .map_err(|error| error.to_string())
+    });
+    result
+        .as_ref()
+        .cloned()
+        .map_err(|error| storage(ErrorCode::WorkerFailed, error))
+}
+
+struct Worker {
+    store: SessionDraftStore,
+    queue: RequestQueue<Operation, SessionDraft>,
+    receiver: Arc<Mutex<RequestReceiver<Operation, SessionDraft>>>,
+    sender: mpsc::Sender<DraftJob>,
+}
+
+impl Worker {
+    fn submit(&self, operation: Operation) -> Result<RequestHandle<SessionDraft>, BackendError> {
+        let handle = self.queue.submit(operation)?;
+        let store = self.store.clone();
+        let receiver = self.receiver.clone();
+        if self
+            .sender
+            .send(Box::new(move || {
+                let request = {
+                    let receiver = receiver.lock().unwrap_or_else(|e| e.into_inner());
+                    receiver.try_recv()
+                };
+                let Ok(request) = request else {
+                    return;
+                };
+                if !request.completion.begin_execution().unwrap_or(false) {
+                    return;
+                }
+                let result = match request.payload {
+                    Operation::Load(key) => store.load(&key),
+                    Operation::Commit(key, document) => store.commit_document(&key, *document),
+                };
+                let _ = request.completion.complete(result);
+            }))
+            .is_err()
+        {
+            return Err(storage(
+                ErrorCode::WorkerFailed,
+                "shared session draft worker stopped",
+            ));
+        }
+        Ok(handle)
+    }
+}
+
 enum Operation {
     Load(SessionKey),
     Commit(SessionKey, Box<SessionDraft>),
@@ -319,10 +376,10 @@ impl SessionDraftPersistence for Worker {
         key: SessionKey,
         document: SessionDraft,
     ) -> Result<RequestHandle<SessionDraft>, BackendError> {
-        self.0.submit(Operation::Commit(key, Box::new(document)))
+        self.submit(Operation::Commit(key, Box::new(document)))
     }
     fn load(&self, key: SessionKey) -> Result<RequestHandle<SessionDraft>, BackendError> {
-        self.0.submit(Operation::Load(key))
+        self.submit(Operation::Load(key))
     }
     fn commit(
         &self,

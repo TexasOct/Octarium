@@ -187,7 +187,7 @@ or implement remote transport merely to render registrations.
 | Entry | Responsibility |
 | --- | --- |
 | [src/main.rs](src/main.rs), [src/nsh.rs](src/nsh.rs), [src/nsh/README.md](src/nsh/README.md) | Official NSH executable, CLI/native launch and session UI; no agent hooks or product registrations |
-| [src/gpui_main.rs](src/gpui_main.rs), [src/nsh/gpui.rs](src/nsh/gpui.rs), [src/nsh/gpui/native.rs](src/nsh/gpui/native.rs) | Opt-in `octarium-ui-gpui` validation host for the same NSH App; GPUI Fast native surfaces retain the AppKit composer/terminal |
+| [src/gpui_main.rs](src/gpui_main.rs), [src/nsh/gpui.rs](src/nsh/gpui.rs), [src/nsh/gpui/native.rs](src/nsh/gpui/native.rs) | GPUI Fast desktop host for `octarium-ui` (and `octarium-ui-gpui` alias) on macOS; GPUI Fast native surfaces retain the AppKit composer/terminal |
 | [src/nsh/app.rs](src/nsh/app.rs), [src/nsh/app/](src/nsh/app/) | Composition root for feature registration, preferences, feedback and key bindings |
 | [src/nsh/ui.rs](src/nsh/ui.rs), [src/nsh/ui/](src/nsh/ui/) | Client-specific shell, Dock tabs, conversation adapters and retained-host mounting; shared presentation lives in the UI crates |
 | [src/runtime.rs](src/runtime.rs), [src/runtime/](src/runtime/), [src/runtime/snapshot.rs](src/runtime/snapshot.rs) | App runtime (worker lifecycle, workspace acquisition, feature composition, intent admission and session close) and the App's published model; no native controls or daemon execution |
@@ -214,7 +214,8 @@ or implement remote transport merely to render registrations.
 | [src/daemon_profiles.rs](src/daemon_profiles.rs), [src/daemon_profiles/](src/daemon_profiles/) | Saved registration validation, bounded versioned catalog, explicit attach-only connection flow and shared CLI; no remote deployment or native panel |
 | [src/preferences.rs](src/preferences.rs) | App-owned worker-only preference bootstrap: missing-only import, document decoding, local store assembly and the Settings store opener; remote operations use typed IPC contracts |
 
-`nsh` and `scroll-memory` are default features; `octarium-ui` is the default binary.
+`scroll-memory` is a default feature and `octarium-ui` is the default binary; NSH
+is built unconditionally into `octarium-client` (there is no `nsh` feature gate).
 The scroll-memory diagnostic only runs with the explicit `--scroll-memory` flag;
 normal startup is unchanged. For example, `cargo run -p octarium-client --
 --scroll-memory --messages 1000 --cycles 30` runs an isolated synthetic reader
@@ -232,44 +233,40 @@ and immutable manifest in the cleanup archive. Removing reference sources does
 not establish behavior parity or close pending NSH work.
 The production message projection is retained in `ui-message`; rich
 text and image painting use NSH in `ui-text`.
-`default-features = false` builds the headless IPC/registration library, without either toolkit.
-The retired independent client/daemon integration suite used that headless library;
-focused Unix output, heartbeat, runtime-withdrawal and independent backend-owner
-tests now run isolated real daemon children. Run them through
+`default-features = false` disables `scroll-memory` without removing NSH or the
+re-exported IPC/registration library API.
+The retired independent client/daemon integration suite used the headless IPC
+exports; focused Unix output, heartbeat, runtime-withdrawal and independent
+backend-owner tests now run isolated real daemon children. Run them through
 `python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-client --lib`
 so the daemon artifact is supplied without attaching to a user daemon. They do not
 replace the whole retired suite. Neither application imports the
 other for tests. Public connection/backend types remain re-exported from the crate root.
 
-## Experimental GPUI Fast host (macOS)
+## GPUI Fast host (macOS)
 
-`nsh-gpui` adds `octarium-ui-gpui` without changing the default AppKit executable.
-This is the same NSH App, theme, session projection and daemon client under
-`nsh-platform-gpui` 0.5.1; the lockfile currently resolves GPUI Fast 0.1.15. It is
-not a restoration of the retired GPUI application. Build the companion binaries
-for managed startup, then build/run the opt-in release host:
+On macOS, `octarium-ui` (as well as the `octarium-ui-gpui` alias binary) runs
+the NSH App on `nsh-platform-gpui` unconditionally—no `nsh-gpui` feature flag is
+needed. This is the same NSH App, theme, session projection and daemon client;
+it is not a restoration of the retired GPUI application. Build the companion
+binaries for managed startup, then build/run the release host:
 
 ```sh
 cargo build --release --locked -p octarium-daemon -p octarium-supervisor \
   --bin octarium-daemon --bin octarium-supervisor
-cargo build --release --locked -p octarium-client --no-default-features \
-  --features nsh-gpui --bin octarium-ui-gpui
-./target/release/octarium-ui-gpui
+cargo build --release --locked -p octarium-client --bin octarium-ui
+./target/release/octarium-ui
 # Attach-only alternative; never starts a daemon:
-./target/release/octarium-ui-gpui --socket /path/to/daemon.sock
+./target/release/octarium-ui --socket /path/to/daemon.sock
 ```
 
-Without `--socket`, this host uses the same managed profile and client documents
-as `octarium-ui`; use separate data/client/session roots for isolated tests.
 The `runtime-shaders` backend feature compiles Metal shaders at runtime, avoiding
 a build-time Metal Toolchain requirement; first-launch shader compilation is
-part of the startup cost. Packaging remains AppKit-only. The same isolated
-`--scroll-memory` fixture, driver and transcript now run on either host. Build
-the GPUI diagnostic with defaults plus `--features nsh-gpui`, or explicitly use
-`--no-default-features --features nsh-gpui,scroll-memory`, then run:
+part of the startup cost. The isolated `--scroll-memory` fixture, driver and
+transcript run on this GPUI host via `octarium-ui`:
 
 ```sh
-./target/debug/octarium-ui-gpui --scroll-memory --messages 1000 --cycles 1
+./target/debug/octarium-ui --scroll-memory --messages 1000 --cycles 1
 ```
 
 The diagnostic branches before profile/backend initialization and records its
@@ -312,8 +309,7 @@ arbitration or IME acceptance. Pure GPUI virtual windows cannot host the retaine
 AppKit editor.
 
 ```sh
-cargo test -p octarium-client --no-default-features --features nsh-gpui \
-  --test gpui_native_navigation --locked --offline
+cargo test -p octarium-client --test gpui_native_navigation --locked --offline
 ```
 
 The app-owned GPUI adapter uses an ordinary NSH layout slot and a zero-area
@@ -355,7 +351,7 @@ and rejects an unexpected attachment class rather than silently losing input.
 
 ```sh
 # Manual opt-in only; do not run without consent on the active desktop.
-OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test -p octarium-client --features nsh-gpui \
+OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test -p octarium-client \
   --test gpui_composition_input --locked --offline
 ```
 

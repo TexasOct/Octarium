@@ -12,7 +12,7 @@ use std::{
 
 use octarium_api::{
     BackendError, BackendHandle, ErrorCode, Query, QueryResult, RequestHandle, RequestPoll,
-    ServiceId, SessionHistoryPage, SessionKey,
+    ServiceId, SessionHistoryPage, SessionKey, Wake,
     snapshots::{SessionSnapshot, ViewportSource},
 };
 use octarium_domain::session::history::SessionEntry;
@@ -32,6 +32,9 @@ mod tests;
 /// cadence, not a timer: a waiting lane is admitted by the next command pass
 /// that observes the due instant.
 const RETRY_DELAY: Duration = Duration::from_millis(150);
+/// Wait only briefly for `read_state.latest` when restoring a bookmark, so
+/// sessions without a persisted read-state cursor do not stall for 2 seconds.
+const READ_STATE_GRACE: Duration = Duration::from_millis(150);
 /// Bound retry admissions in one command pass so many overdue lanes cannot
 /// monopolize the backend queue. Remaining due lanes wait for the next pass.
 const MAX_RETRY_ADMISSIONS: usize = 4;
@@ -139,6 +142,7 @@ enum RestoreEnd {
 #[derive(Default)]
 struct BookmarkRestore {
     end: RestoreEnd,
+    started: Option<Instant>,
     deadline: Option<Instant>,
     retry_at: Option<Instant>,
     delay: Option<Duration>,
@@ -331,6 +335,7 @@ pub(super) struct HistoryPager {
     transcripts: Transcripts,
     next_identity: u64,
     logger: Option<Logger>,
+    wake: Option<Wake>,
     clock: Clock,
 }
 
@@ -341,6 +346,7 @@ impl Default for HistoryPager {
             transcripts: Transcripts::with_viewport_capture(),
             next_identity: 0,
             logger: None,
+            wake: None,
             clock: Clock::default(),
         }
     }
@@ -349,6 +355,11 @@ impl Default for HistoryPager {
 impl HistoryPager {
     pub(super) fn with_logger(mut self, logger: Option<Logger>) -> Self {
         self.logger = logger;
+        self
+    }
+
+    pub(super) fn with_wake(mut self, wake: Option<Wake>) -> Self {
+        self.wake = wake;
         self
     }
 
@@ -415,6 +426,7 @@ impl HistoryPager {
         }
         admit_page(
             self.logger.as_ref(),
+            self.wake.as_ref(),
             backend,
             session,
             generation,
@@ -438,9 +450,13 @@ impl HistoryPager {
     ) -> Vec<SessionKey> {
         let now = self.clock.now();
         let Self {
-            sessions, logger, ..
+            sessions,
+            logger,
+            wake,
+            ..
         } = self;
         let logger = logger.as_ref();
+        let wake = wake.as_ref();
         let mut affected = Vec::new();
         let mut admitted = 0;
         for (key, session) in sessions.iter_mut() {
@@ -472,7 +488,7 @@ impl HistoryPager {
             session.update_tail(&snapshots[key]);
             // The retry is the last attempt of this episode: a refusal or a
             // failed receipt now publishes the lane's error.
-            let _ = admit_page(logger, backend, session, generation, tail, true, now);
+            let _ = admit_page(logger, wake, backend, session, generation, tail, true, now);
             affected.push(key.clone());
         }
         affected
@@ -748,6 +764,7 @@ impl HistoryPager {
             return false;
         }
         let now = self.clock.now();
+        let started = *s.restore.started.get_or_insert(now);
         let deadline = *s
             .restore
             .deadline
@@ -771,7 +788,15 @@ impl HistoryPager {
             s.restore.end = RestoreEnd::TimedOut;
             return false;
         }
-        if detail.read_state.latest.is_none() || s.restore.retry_at.is_some_and(|due| now < due) {
+        if detail.read_state.latest.is_none() {
+            if now.duration_since(started) >= READ_STATE_GRACE {
+                s.around = None;
+                s.restore.end = RestoreEnd::Invalid;
+                return false;
+            }
+            return true;
+        }
+        if s.restore.retry_at.is_some_and(|due| now < due) {
             return true;
         }
         if let Some(task) = s.around.take() {
@@ -839,6 +864,9 @@ impl HistoryPager {
             target: target.clone(),
         }) {
             Ok(request) => {
+                if let Some(wake) = &self.wake {
+                    let _ = request.notify_when_complete(wake.clone());
+                }
                 s.around = Some(Around {
                     request,
                     backend: backend.clone(),
@@ -1245,6 +1273,7 @@ fn retryable(code: ErrorCode) -> bool {
 /// share this path so both use the same cursor, anchor and logging fields.
 fn admit_page(
     logger: Option<&Logger>,
+    wake: Option<&Wake>,
     backend: &BackendHandle,
     session: &mut PagedSession,
     generation: u64,
@@ -1269,6 +1298,9 @@ fn admit_page(
         before,
     }) {
         Ok(request) => {
+            if let Some(wake) = wake {
+                let _ = request.notify_when_complete(wake.clone());
+            }
             session.read = ReadState::InFlight {
                 request,
                 generation,

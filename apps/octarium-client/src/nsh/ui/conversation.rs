@@ -402,35 +402,37 @@ pub(crate) fn conversation_reading(
                     )
             },
         ))
-        .child(each(
-            move || {
-                preview
-                    .get()
-                    .filter(|_| !opening.get())
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            },
-            |preview| preview.since,
-            move |preview, _| {
-                let preview = preview.get_untracked();
-                let since = preview.since;
-                let key = session_key
-                    .get_untracked()
-                    .expect("visible preview has a session");
-                preview_moved.set(false);
-                captured_reading(
-                    preview.entry.capture.clone(),
-                    inset,
-                    move || {
-                        shown.set(Some((key.clone(), since)));
-                        preview
-                            .mounted
-                            .store(true, std::sync::atomic::Ordering::Release);
-                    },
-                    move || preview_moved.set(true),
-                )
-            },
-        ))
+        .child({
+            let preview_state = state.clone();
+            each(
+                move || {
+                    preview
+                        .get()
+                        .filter(|_| !opening.get())
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                },
+                |preview| preview.since,
+                move |preview, _| {
+                    let preview = preview.get_untracked();
+                    let since = preview.since;
+                    let key = session_key
+                        .get_untracked()
+                        .expect("visible preview has a session");
+                    preview_moved.set(false);
+                    let mount_state = preview_state.clone();
+                    captured_reading(
+                        preview.entry.capture.clone(),
+                        inset,
+                        move || {
+                            shown.set(Some((key.clone(), since)));
+                            mount_state.mark_preview_mounted(&preview);
+                        },
+                        move || preview_moved.set(true),
+                    )
+                },
+            )
+        })
         .child(each(
             move || {
                 admitted

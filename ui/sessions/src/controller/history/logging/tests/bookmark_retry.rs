@@ -189,3 +189,40 @@ fn leaving_the_reading_discards_its_inflight_receipt() {
         5.0
     );
 }
+
+#[test]
+fn absent_read_state_expires_within_short_grace_window() {
+    let mut f = Fixture::new();
+    f.detail.read_state.latest = None;
+    assert!(f.poll(0));
+    f.no_request();
+    assert!(f.poll(149));
+    f.no_request();
+    assert!(!f.poll(150));
+    f.no_request();
+    assert_eq!(
+        f.pager.bookmark_failure(&f.detail.key),
+        Some(octarium_ui_message::navigation::BookmarkFailure::Unresolved)
+    );
+}
+
+#[test]
+fn around_query_completion_notifies_pager_wake() {
+    let mut f = Fixture::new();
+    let woken = Arc::new(AtomicU64::new(0));
+    let wake_count = woken.clone();
+    f.pager = std::mem::take(&mut f.pager).with_wake(Some(Arc::new(move || {
+        wake_count.fetch_add(1, Ordering::SeqCst);
+    })));
+    let ticks = install_clock(&mut f.pager);
+    f.pager
+        .project(&f.detail.key, &f.stamp.service, &f.detail)
+        .unwrap();
+    f.ticks = ticks;
+
+    assert!(f.poll(0));
+    assert_eq!(woken.load(Ordering::SeqCst), 0);
+    f.success();
+    assert_eq!(woken.load(Ordering::SeqCst), 1);
+    assert!(!f.poll(1));
+}

@@ -270,14 +270,11 @@ impl Coordinator {
     ) -> Result<Ticket, BackendError> {
         let ticket = Ticket::pending();
         let completion = Completion(ticket.clone());
-        std::thread::Builder::new()
-            .name("file-create".into())
-            .spawn(move || {
-                let result = run(&completion.0);
-                drop(permit);
-                completion.0.complete(result.err());
-            })
-            .map_err(|failure| error(ErrorCode::WorkerFailed, failure.to_string()))?;
+        crate::async_runtime::spawn_blocking(move || {
+            let result = run(&completion.0);
+            drop(permit);
+            completion.0.complete(result.err());
+        });
         Ok(ticket)
     }
 }

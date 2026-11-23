@@ -5,22 +5,23 @@ use octarium_ui_theme::style;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Host {
+    #[cfg(test)]
     AppKit,
-    #[cfg(feature = "nsh-gpui")]
     Gpui,
 }
 
 impl Host {
     pub(super) fn name(self) -> &'static str {
         match self {
+            #[cfg(test)]
             Self::AppKit => "appkit",
-            #[cfg(feature = "nsh-gpui")]
             Self::Gpui => "gpui",
         }
     }
 
     pub(super) fn run(self) -> ExitCode {
         match self {
+            #[cfg(test)]
             Self::AppKit => nsh_platform_macos::run_app(
                 nsh_platform_macos::AppSource::Rust(
                     nsh_platform_macos::Root::of::<super::ScrollMemory>().tokens(style::tokens()),
@@ -32,7 +33,6 @@ impl Host {
                     ..Default::default()
                 },
             ),
-            #[cfg(feature = "nsh-gpui")]
             Self::Gpui => nsh_platform_gpui::run_app(
                 nsh_platform_gpui::AppSource::Rust(
                     nsh_platform_gpui::Root::of::<super::ScrollMemory>().tokens(style::tokens()),
@@ -51,8 +51,8 @@ impl Host {
     /// flag and requests desktop::quit; a stalled engine gets the hard deadline.
     pub(super) fn request_abort(self) {
         match self {
+            #[cfg(test)]
             Self::AppKit => nsh_platform_macos::quit_app(),
-            #[cfg(feature = "nsh-gpui")]
             Self::Gpui => {}
         }
     }

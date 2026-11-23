@@ -1,6 +1,10 @@
 //! One canonical buffer and the existing FileResource transition owner. Draft
-//! commits/removals are ordered on one background writer per retained document.
-use std::sync::{Arc, mpsc};
+//! commits/removals are ordered per retained document without dedicated per-file OS threads.
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 
 use octarium_api::{WorkspaceKey, identity::FileKey};
 use octarium_domain::workspace::WorkspaceFileId;
@@ -47,10 +51,19 @@ impl Drop for Document {
     fn drop(&mut self) {
         // Keep the last immutable draft operation behind earlier accepted
         // writes without joining its writer on the presentation thread.
-        if let Some(operation) = self.staged.take() {
-            let writer = self.writer.clone();
+        if let Some((operation_id, operation)) = self.staged.take() {
             // Documents are destroyed on the editor actor, never the UI.
-            let _ = writer.send(operation);
+            dispatch_draft_job(
+                self.runtime.clone(),
+                self.drafts.clone(),
+                self.key.clone(),
+                self.write_lock.clone(),
+                self.in_flight.clone(),
+                self.finished.clone(),
+                self.wake.clone(),
+                operation_id,
+                operation,
+            );
         }
     }
 }
@@ -59,6 +72,74 @@ struct DraftResult {
     revision: u64,
     removed: bool,
     result: Result<(), String>,
+}
+
+type FallbackDraftJob = Box<dyn FnOnce() + Send>;
+
+fn fallback_draft_sender() -> Result<mpsc::Sender<FallbackDraftJob>, String> {
+    static FALLBACK: OnceLock<Result<mpsc::Sender<FallbackDraftJob>, String>> = OnceLock::new();
+    let res = FALLBACK.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<FallbackDraftJob>();
+        std::thread::Builder::new()
+            .name("octarium-file-drafts".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            })
+            .map(|_| tx)
+            .map_err(|error| error.to_string())
+    });
+    res.as_ref().cloned().map_err(Clone::clone)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_draft_job(
+    runtime: Option<tokio::runtime::Handle>,
+    store: Arc<dyn FilesClientPersistence>,
+    owner: FileKey,
+    write_lock: Arc<Mutex<()>>,
+    in_flight: Arc<AtomicBool>,
+    finished: mpsc::Sender<DraftResult>,
+    wake: Option<Arc<tokio::sync::Notify>>,
+    operation_id: u64,
+    operation: DraftOperation,
+) {
+    let job = move || {
+        let _guard = write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (revision, removed, result) = match operation {
+            DraftOperation::Store(draft) => (
+                draft.revision,
+                false,
+                store
+                    .store_file(&owner, *draft)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+            ),
+            DraftOperation::Remove(revision) => (
+                revision,
+                true,
+                store
+                    .remove_file(&owner, revision)
+                    .map_err(|e| e.to_string()),
+            ),
+        };
+        in_flight.store(false, Ordering::Release);
+        let _ = finished.send(DraftResult {
+            operation: operation_id,
+            revision,
+            removed,
+            result,
+        });
+        if let Some(wake) = wake {
+            wake.notify_one();
+        }
+    };
+    if let Some(handle) = runtime {
+        handle.spawn_blocking(job);
+    } else if let Ok(sender) = fallback_draft_sender() {
+        let _ = sender.send(Box::new(job));
+    }
 }
 
 pub(super) struct Document {
@@ -75,8 +156,12 @@ pub(super) struct Document {
     close_after_retirement: bool,
     error: Option<String>,
     drafts: Arc<dyn FilesClientPersistence>,
-    writer: mpsc::SyncSender<(u64, DraftOperation)>,
+    runtime: Option<tokio::runtime::Handle>,
+    write_lock: Arc<Mutex<()>>,
+    in_flight: Arc<AtomicBool>,
+    finished: mpsc::Sender<DraftResult>,
     receipts: mpsc::Receiver<DraftResult>,
+    wake: Option<Arc<tokio::sync::Notify>>,
     staged: Option<(u64, DraftOperation)>,
     draft_sequence: u64,
     retirement: Option<u64>,
@@ -93,40 +178,11 @@ impl Document {
             workspace,
             file: file.clone(),
         };
-        let (writer, operations) = mpsc::sync_channel(1);
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        if runtime.is_none() {
+            fallback_draft_sender()?;
+        }
         let (finished, receipts) = mpsc::channel();
-        let store = drafts.clone();
-        let owner = key.clone();
-        std::thread::Builder::new()
-            .name("octarium-file-drafts".into())
-            .spawn(move || {
-                while let Ok((operation_id, operation)) = operations.recv() {
-                    let (revision, removed, result) = match operation {
-                        DraftOperation::Store(draft) => (
-                            draft.revision,
-                            false,
-                            store
-                                .store_file(&owner, *draft)
-                                .map(|_| ())
-                                .map_err(|e| e.to_string()),
-                        ),
-                        DraftOperation::Remove(revision) => (
-                            revision,
-                            true,
-                            store
-                                .remove_file(&owner, revision)
-                                .map_err(|e| e.to_string()),
-                        ),
-                    };
-                    let _ = finished.send(DraftResult {
-                        operation: operation_id,
-                        revision,
-                        removed,
-                        result,
-                    });
-                }
-            })
-            .map_err(|error| error.to_string())?;
         Ok(Self {
             resource: FileResource::new(key.workspace.workspace.clone(), file.clone()),
             key,
@@ -141,12 +197,20 @@ impl Document {
             close_after_retirement: false,
             error: None,
             drafts,
-            writer,
+            runtime,
+            write_lock: Arc::new(Mutex::new(())),
+            in_flight: Arc::new(AtomicBool::new(false)),
+            finished,
             receipts,
+            wake: None,
             staged: None,
             draft_sequence: 0,
             retirement: None,
         })
+    }
+
+    pub(super) fn set_wake(&mut self, wake: Option<Arc<tokio::sync::Notify>>) {
+        self.wake = wake;
     }
     pub(super) fn load(&mut self) -> Option<Operation> {
         if matches!(self.resource.state(), FileResourceState::Loading { generation } if *generation != 0)
@@ -224,15 +288,24 @@ impl Document {
         self.draft_sequence
     }
     fn flush_draft(&mut self) {
-        if let Some(operation) = self.staged.take() {
-            match self.writer.try_send(operation) {
-                Ok(()) => {}
-                Err(mpsc::TrySendError::Full(operation)) => self.staged = Some(operation),
-                Err(mpsc::TrySendError::Disconnected(_)) => {
-                    self.error = Some("Draft writer unavailable; keep this file open".into())
-                }
-            }
+        if self.staged.is_none() || self.in_flight.swap(true, Ordering::AcqRel) {
+            return;
         }
+        let Some((operation_id, operation)) = self.staged.take() else {
+            self.in_flight.store(false, Ordering::Release);
+            return;
+        };
+        dispatch_draft_job(
+            self.runtime.clone(),
+            self.drafts.clone(),
+            self.key.clone(),
+            self.write_lock.clone(),
+            self.in_flight.clone(),
+            self.finished.clone(),
+            self.wake.clone(),
+            operation_id,
+            operation,
+        );
     }
     pub(super) fn close_retiring(&self) -> bool {
         self.close_after_retirement

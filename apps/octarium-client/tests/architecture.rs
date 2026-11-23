@@ -32,7 +32,6 @@ mod dependencies;
 mod features;
 #[path = "architecture/modules.rs"]
 mod modules;
-#[cfg(feature = "nsh")]
 #[path = "architecture/palette.rs"]
 mod palette;
 #[path = "architecture/resources.rs"]

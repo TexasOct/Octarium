@@ -4,7 +4,7 @@
 //! coordinator records an admitted target and correlates its observed publication;
 //! it neither acquires/retains workspaces nor closes an outgoing resource.
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 
 use crate::runtime::Connection;
 
@@ -16,6 +16,13 @@ pub(crate) trait WorkspaceSelectionPort {
     type Error;
 
     fn select_workspace(&self, workspace: WorkspaceKey) -> Result<u64, Self::Error>;
+    fn select_workspace_with_hints(
+        &self,
+        workspace: WorkspaceKey,
+        _hints: Vec<SessionKey>,
+    ) -> Result<u64, Self::Error> {
+        self.select_workspace(workspace)
+    }
     fn reconnect(&self) -> Result<u64, Self::Error>;
 }
 
@@ -67,7 +74,16 @@ impl WorkspaceSelection {
         port: &P,
         workspace: WorkspaceKey,
     ) -> Result<(), P::Error> {
-        let request = port.select_workspace(workspace.clone())?;
+        self.select_workspace_with_hints(port, workspace, Vec::new())
+    }
+
+    pub(crate) fn select_workspace_with_hints<P: WorkspaceSelectionPort>(
+        &mut self,
+        port: &P,
+        workspace: WorkspaceKey,
+        hints: Vec<SessionKey>,
+    ) -> Result<(), P::Error> {
+        let request = port.select_workspace_with_hints(workspace.clone(), hints)?;
         self.record_admitted(request, workspace);
         Ok(())
     }
@@ -105,6 +121,14 @@ impl WorkspaceSelectionPort for Connection {
 
     fn select_workspace(&self, workspace: WorkspaceKey) -> Result<u64, Self::Error> {
         self.select(workspace)
+    }
+
+    fn select_workspace_with_hints(
+        &self,
+        workspace: WorkspaceKey,
+        hints: Vec<SessionKey>,
+    ) -> Result<u64, Self::Error> {
+        self.select_with_hints(workspace, hints)
     }
 
     fn reconnect(&self) -> Result<u64, Self::Error> {

@@ -20,7 +20,6 @@ use octarium_wire::{
 use super::{RemoteClient, backend::remote_failed};
 
 /// The Files feature's `GitService` adapter.
-#[cfg(feature = "nsh")]
 mod service;
 
 #[derive(Clone)]
@@ -151,7 +150,7 @@ impl GitCancellation {
     }
 }
 fn dispatch_cancel(client: Arc<RemoteClient>, id: u64) {
-    std::thread::spawn(move || {
+    crate::async_runtime::spawn_blocking(move || {
         let _ = client.send_without_wait(
             OPERATION_GIT_CANCEL,
             serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": id}),

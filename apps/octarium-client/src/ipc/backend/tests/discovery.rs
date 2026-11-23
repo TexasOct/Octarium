@@ -32,19 +32,16 @@ fn complete<T: Clone>(request: RequestHandle<T>) -> T {
     }
 }
 
-#[cfg(feature = "nsh")]
 #[test]
 fn unix_daemon_reports_background_permission_to_a_client_without_a_workspace_lease() {
     background_activity(false);
 }
 
-#[cfg(feature = "nsh")]
 #[test]
 fn unix_daemon_reports_running_session_in_background_workspace_sidebar() {
     background_activity(true);
 }
 
-#[cfg(feature = "nsh")]
 fn background_activity(streaming: bool) {
     use octarium_api::{
         commands::PromptMode,

@@ -39,6 +39,15 @@ impl Transport for FrameLane {
         self.cancel.shutdown()
     }
 
+    #[cfg(unix)]
+    fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
+        self.reader.raw_fd()
+    }
+
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        self.reader.try_receive()
+    }
+
     fn set_write_timeout(&mut self, timeout: Option<Duration>) -> Result<(), TransportError> {
         self.writer.set_write_timeout(timeout)
     }

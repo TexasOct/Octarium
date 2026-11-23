@@ -118,11 +118,19 @@ struct Completed {
     result: Outcome,
 }
 
+enum GitExecutor {
+    Async {
+        handle: tokio::runtime::Handle,
+        running: Arc<AtomicBool>,
+    },
+    Thread(mpsc::SyncSender<()>),
+}
+
 /// One executor for the Connection lifetime, with one latest pending read.
 /// Withdrawal only cancels interest; neither UI nor Connection joins this thread.
 pub struct GitReader {
     pending: Arc<Mutex<Option<Job>>>,
-    wake: mpsc::SyncSender<()>,
+    executor: GitExecutor,
     results: Arc<Mutex<Option<Completed>>>,
     active: Option<Cancel>,
     service: Option<Arc<dyn GitService>>,
@@ -133,33 +141,28 @@ pub struct GitReader {
 impl GitReader {
     pub fn start() -> std::io::Result<Self> {
         let pending = Arc::new(Mutex::new(None::<Job>));
-        let worker_pending = pending.clone();
-        let (wake, wakes) = mpsc::sync_channel(1);
         let results = Arc::new(Mutex::new(None));
-        let worker_results = results.clone();
-        std::thread::Builder::new()
-            .name("octarium-git-reads".into())
-            .spawn(move || {
-                while wakes.recv().is_ok() {
-                    let job = worker_pending.lock_or_recover().take();
-                    let Some(job) = job else { continue };
-                    if job.cancel.is_cancelled() {
-                        continue;
+        let executor = if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            GitExecutor::Async {
+                handle,
+                running: Arc::new(AtomicBool::new(false)),
+            }
+        } else {
+            let worker_pending = pending.clone();
+            let (wake, wakes) = mpsc::sync_channel(1);
+            let worker_results = results.clone();
+            std::thread::Builder::new()
+                .name("octarium-git-reads".into())
+                .spawn(move || {
+                    while wakes.recv().is_ok() {
+                        run_pending_git_job(&worker_pending, &worker_results);
                     }
-                    let result = job.work.run();
-                    if !job.cancel.is_cancelled() {
-                        *worker_results.lock_or_recover() = Some(Completed {
-                            scope: job.scope,
-                            generation: job.generation,
-                            action: job.action,
-                            result,
-                        });
-                    }
-                }
-            })?;
+                })?;
+            GitExecutor::Thread(wake)
+        };
         Ok(Self {
             pending,
-            wake,
+            executor,
             results,
             active: None,
             service: None,
@@ -282,7 +285,40 @@ impl GitReader {
             action: intent.action,
             cancel,
         });
-        let _ = self.wake.try_send(());
+        match &self.executor {
+            GitExecutor::Thread(wake) => {
+                let _ = wake.try_send(());
+            }
+            GitExecutor::Async { handle, running } => {
+                if !running.swap(true, Ordering::AcqRel) {
+                    let pending = self.pending.clone();
+                    let results = self.results.clone();
+                    let running = running.clone();
+                    let run_handle = handle.clone();
+                    handle.spawn(async move {
+                        loop {
+                            let pending_blocking = pending.clone();
+                            let results_blocking = results.clone();
+                            let _ = run_handle
+                                .spawn_blocking(move || {
+                                    run_pending_git_job(&pending_blocking, &results_blocking);
+                                })
+                                .await;
+                            if pending.lock_or_recover().is_some() {
+                                continue;
+                            }
+                            running.store(false, Ordering::Release);
+                            if pending.lock_or_recover().is_some()
+                                && !running.swap(true, Ordering::AcqRel)
+                            {
+                                continue;
+                            }
+                            return;
+                        }
+                    });
+                }
+            }
+        }
     }
 
     pub fn tick(&mut self) -> bool {
@@ -383,6 +419,27 @@ impl GitReader {
         Ok(())
     }
 }
+fn run_pending_git_job(
+    pending: &Mutex<Option<Job>>,
+    results: &Mutex<Option<Completed>>,
+) {
+    let Some(job) = pending.lock_or_recover().take() else {
+        return;
+    };
+    if job.cancel.is_cancelled() {
+        return;
+    }
+    let result = job.work.run();
+    if !job.cancel.is_cancelled() {
+        *results.lock_or_recover() = Some(Completed {
+            scope: job.scope,
+            generation: job.generation,
+            action: job.action,
+            result,
+        });
+    }
+}
+
 impl Drop for GitReader {
     fn drop(&mut self) {
         self.withdraw();

@@ -274,6 +274,11 @@ impl ChunkAssembler {
         }
     }
 
+    /// Whether no partial chunked transfers are waiting for completion.
+    pub fn is_empty(&self) -> bool {
+        self.partial.is_empty()
+    }
+
     /// Drop expired transfers. Returns the targets that were abandoned so the
     /// caller can turn a result into an unknown outcome or an event into a
     /// resync barrier.

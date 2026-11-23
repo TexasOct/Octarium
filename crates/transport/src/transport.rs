@@ -148,6 +148,13 @@ impl<T: Transport + ?Sized> Transport for &mut T {
     fn shutdown(&mut self) -> Result<(), TransportError> {
         (**self).shutdown()
     }
+    #[cfg(unix)]
+    fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
+        (**self).raw_fd()
+    }
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        (**self).try_receive()
+    }
     fn set_write_timeout(&mut self, timeout: Option<Duration>) -> Result<(), TransportError> {
         (**self).set_write_timeout(timeout)
     }
@@ -197,6 +204,23 @@ pub trait Transport: Send {
     /// Close both directions so a blocked reader and writer wake up.
     fn shutdown(&mut self) -> Result<(), TransportError> {
         Ok(())
+    }
+
+    /// Underlying nonblocking descriptor for evented readers, when this
+    /// transport owns a split OS socket.
+    #[cfg(unix)]
+    fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
+        None
+    }
+
+    /// Receive one complete frame without blocking when `O_NONBLOCK` is active.
+    /// Returns `Ok(None)` when no complete frame is ready yet.
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        match self.receive_timeout(Duration::ZERO) {
+            Ok(frame) => Ok(Some(frame)),
+            Err(TransportError::Timeout | TransportError::Backpressure) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Bound how long a single write may block. `None` restores blocking IO.
