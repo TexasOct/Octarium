@@ -139,6 +139,56 @@ fn pongs_overtake_queued_business_but_do_not_reorder_or_starve_it() {
     assert_eq!(pongs, (10..=15).map(|tag| vec![tag]).collect::<Vec<_>>());
 }
 
+#[tokio::test]
+async fn async_writer_services_both_reserves_when_the_normal_fifo_is_empty() {
+    use std::os::unix::net::UnixStream;
+
+    use octarium_transport::{DuplexTransport, UnixTransport};
+
+    use crate::ipc::{control::writer::CloseReason, unix::UnixHalf};
+
+    let (server, peer) = UnixStream::pair().unwrap();
+    let server = UnixTransport::from_stream(server)
+        .into_lane(Duration::from_secs(1))
+        .unwrap();
+    let peer = UnixTransport::from_stream(peer)
+        .into_lane(Duration::from_secs(1))
+        .unwrap();
+    let mut peer = UnixHalf::new(peer.reader).unwrap();
+    let (writer, driver) = Writer::start(
+        UnixHalf::new(server.writer).unwrap(),
+        server.cancel,
+        Limits::default(),
+    );
+    // Current-thread runtime: prefill both reserves before the driver runs.
+    for tag in 0..8 {
+        assert!(writer.enqueue_pong(frame(FrameKind::Pong, tag)));
+    }
+    for tag in 10..16 {
+        // These are valid small Result frames on the receipt reserve. The
+        // test cares about scheduling, not receipt serialization.
+        assert!(writer.queue_test_receipt(frame(FrameKind::Result, tag)));
+    }
+    for (kind, tag) in (0..4)
+        .map(|n| (FrameKind::Pong, n))
+        .chain((10..14).map(|n| (FrameKind::Result, n)))
+        .chain((4..8).map(|n| (FrameKind::Pong, n)))
+        .chain((14..16).map(|n| (FrameKind::Result, n)))
+    {
+        let data = tokio::time::timeout(Duration::from_secs(1), peer.receive())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(decoded(&data), (kind, vec![tag]));
+    }
+    // Idle writer exits even as producer handles are still alive.
+    writer.close(CloseReason::EndOfStream);
+    tokio::time::timeout(Duration::from_secs(1), driver)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 #[test]
 fn pong_reserve_is_bounded_by_slots_and_bytes_and_releases_both() {
     let queue = TestPongQueue::default();

@@ -339,7 +339,14 @@ impl LocalBackendHost {
                     },
                     runtime_policy.catalog(),
                 );
+                // Poll also advances runtime cleanup, so retain its cadence
+                // without creating a new thread for every turn.
+                let poll_executor = crate::sessions::WorkerSpawner::serial("octarium-runtime-poll")
+                    .map_err(|error| {
+                        HostError::Backend(format!("starting runtime poll worker: {error}"))
+                    })?;
                 let runtime = runtime
+                    .with_poll_executor(poll_executor)
                     .with_logger(runtime_policy.logger().cloned())
                     .with_agent_profile(runtime_policy.profile())
                     .with_agent_directory(runtime_policy.agent_directory().map(|directory| {

@@ -7,8 +7,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use octarium_api::WorkspaceKey;
@@ -25,8 +24,9 @@ use octarium_wire::{
     ids::WirePath,
     lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
 };
+use tokio::sync::Notify;
 
-use super::StreamRegistry;
+use super::{StreamRegistry, task};
 use crate::{
     backend::state::DaemonState,
     ipc::control::writer::{CloseReason, PreparedPayload, Writer},
@@ -34,12 +34,16 @@ use crate::{
 
 type Interest = BTreeMap<PathBuf, WireDirectoryInterest>;
 const QUEUE_WAIT: Duration = Duration::from_millis(20);
+/// A workspace transition fences listings only while its own admission runs.
+const ADMISSION_RETRY: Duration = Duration::from_millis(25);
+/// An idle subscription rechecks its lease; both sources publish their own wake.
+const IDLE_RECHECK: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub(super) struct InterestMailbox {
     scope: Arc<Scope>,
     pending: Arc<Mutex<Option<Interest>>>,
-    worker: Arc<Mutex<Option<thread::Thread>>>,
+    notify: Arc<Notify>,
 }
 
 struct Scope {
@@ -66,18 +70,24 @@ impl InterestMailbox {
         Self {
             scope: Arc::new(scope),
             pending: Arc::default(),
-            worker: Arc::default(),
+            notify: Arc::default(),
         }
     }
 
+    /// One coalescing wake for interest replacement, native file changes and
+    /// subscription teardown. A notification published while the worker is
+    /// busy stays ready, so the wait that follows cannot miss it.
     pub(super) fn wake(&self) {
-        if let Some(worker) = self.worker.lock_or_recover().as_ref() {
-            worker.unpark();
-        }
+        self.notify.notify_one();
     }
+
     fn replace(&self, interest: Interest) {
         *self.pending.lock_or_recover() = Some(interest);
         self.wake();
+    }
+
+    fn take_pending(&self) -> Option<Interest> {
+        self.pending.lock_or_recover().take()
     }
 }
 
@@ -179,20 +189,14 @@ pub(super) fn route(
                 stop: stop.clone(),
             };
             let slots = streams.clone();
-            if let Err(error) = thread::Builder::new()
-                .name("daemon-files-replica".into())
-                .spawn(move || {
-                    worker.run(&slots);
-                    slots.remove_if_same(subscription, &stop);
-                })
-            {
-                streams.remove(subscription);
-                return writer.send_failed(
-                    id,
-                    WireBackendError::new(WireErrorCode::WorkerFailed, error.to_string()),
-                );
+            if !writer.deliver_completed(id, subscription) {
+                slots.remove_if_same(subscription, &stop);
+                return;
             }
-            writer.deliver_completed(id, subscription);
+            tokio::spawn(async move {
+                worker.run(&slots).await;
+                slots.remove_if_same(subscription, &stop);
+            });
         }
     }
 }
@@ -241,75 +245,39 @@ impl Producer {
             && self.mailbox.scope.with_current(&self.state, || ()).is_ok()
     }
 
-    fn with_subscription<T>(
-        &self,
-        streams: &StreamRegistry,
-        action: impl FnOnce() -> T,
-    ) -> Result<T, WireBackendError> {
-        streams
-            .with_matching(self.subscription, &self.stop, action)
-            .ok_or_else(|| WireBackendError::new(WireErrorCode::NotOpen, "Files stream is closed"))
-    }
-
-    fn enqueue(
-        &self,
-        streams: &StreamRegistry,
-        mut frame: Vec<u8>,
-        terminal: bool,
-    ) -> Result<(), WireBackendError> {
-        let deadline = Instant::now() + QUEUE_WAIT;
-        loop {
-            // Keep the subscription slot current even for a terminal barrier.
-            // Event fragments additionally require the original workspace scope.
-            frame = match self.with_subscription(streams, || {
-                let queue = || self.writer.try_enqueue_guarded_or_return(frame);
-                if terminal {
-                    Ok(queue())
-                } else {
-                    self.mailbox.scope.with_current(&self.state, queue)
-                }
-            })?? {
-                Ok(()) => return Ok(()),
-                Err(unsent) => unsent,
-            };
-            if self.writer.is_closed() || Instant::now() >= deadline {
-                return Err(WireBackendError::new(
-                    WireErrorCode::Backpressure,
-                    "Files frame could not be queued",
-                ));
-            }
-            // Wait off-lock; recheck both guards before retrying this fragment.
-            thread::sleep(Duration::from_millis(2));
+    fn delivery(&self, slots: &StreamRegistry) -> Delivery {
+        Delivery {
+            state: self.state.clone(),
+            slots: slots.clone(),
+            subscription: self.subscription,
+            scope: self.mailbox.scope.clone(),
+            stop: self.stop.clone(),
+            writer: self.writer.clone(),
         }
     }
 
-    fn run(self, streams: &StreamRegistry) {
+    /// Both wake sources publish through the mailbox notification, so one wait
+    /// observes interest replacement, file changes, teardown and lane closure.
+    async fn wait_for_wake(&self, retry: Duration) -> bool {
+        task::wait(&self.stop, &self.writer, &self.mailbox.notify, Some(retry)).await
+    }
+
+    async fn run(self, slots: &StreamRegistry) {
         let mut revision = 0;
-        if let Err(reason) = self.produce(streams, &mut revision) {
+        if let Err(reason) = self.produce(slots, &mut revision).await {
             // Discard any partial transfer without requiring a live workspace
             // scope or targeting a replacement subscription's ID.
-            let prepared = self.writer.prepare_payload(
-                FrameKind::Resync,
-                WireResync {
-                    subscription: self.subscription,
-                    revision,
-                    reason,
-                },
-            );
-            let lost = match prepared {
-                Ok(PreparedPayload::Frame(frame)) => self
-                    .enqueue(streams, frame, true)
-                    .is_err_and(|error| error.code == WireErrorCode::Backpressure),
-                _ => self.with_subscription(streams, || ()).is_ok(),
-            };
+            let lost = self
+                .delivery(slots)
+                .resync_barrier(revision, reason, &self.mailbox.notify)
+                .await;
             if lost {
                 self.writer.close(CloseReason::SubscriptionLoss);
             }
         }
     }
 
-    fn produce(&self, streams: &StreamRegistry, revision: &mut u64) -> Result<(), String> {
-        *self.mailbox.worker.lock_or_recover() = Some(thread::current());
+    async fn produce(&self, slots: &StreamRegistry, revision: &mut u64) -> Result<(), String> {
         let scope = &self.mailbox.scope;
         let workspace = &scope.workspace;
         // Only archive/removal admission and scope registration share a guard.
@@ -327,25 +295,35 @@ impl Producer {
         if !self.current() {
             return Err("Files workspace subscription ended".into());
         }
-        let root = self
-            .state
-            .file_workspace_root(workspace)
-            .map_err(|e| e.detail)?;
-        let service = WorkspaceService::for_workspace(root, workspace.workspace.clone())
-            .map_err(|e| e.to_string())?;
-        let mut watch = self
-            .state
-            .files
-            .watches
-            .subscribe(service.clone(), self.entry_deltas)?;
-        let worker = thread::current();
-        watch.set_wake(Arc::new(move || worker.unpark()));
+        // Root resolution, service construction and native watcher registration
+        // are all filesystem work; none of them may hold the reactor.
+        let setup = {
+            let state = self.state.clone();
+            let workspace = workspace.clone();
+            let entry_deltas = self.entry_deltas;
+            task::blocking(move || {
+                let root = state
+                    .file_workspace_root(&workspace)
+                    .map_err(|error| error.detail)?;
+                let service = WorkspaceService::for_workspace(root, workspace.workspace)
+                    .map_err(|error| error.to_string())?;
+                let watch = state
+                    .files
+                    .watches
+                    .subscribe(service.clone(), entry_deltas)?;
+                Ok::<_, String>((service, watch))
+            })
+            .await
+        };
+        let Some(Ok((service, mut watch))) = setup else {
+            return Err("Files watch setup failed".into());
+        };
+        watch.set_wake(task::callback(&self.mailbox.notify));
         let mut interest = Interest::new();
         let mut sent = BTreeMap::<PathBuf, SentDirectory>::new();
         let mut dirty = BTreeSet::new();
         while self.current() {
-            let next = self.mailbox.pending.lock_or_recover().take();
-            if let Some(next) = next {
+            if let Some(next) = self.mailbox.take_pending() {
                 dirty.retain(|path| next.contains_key(path));
                 sent.retain(|path, _| next.get(path) == interest.get(path));
                 dirty.extend(
@@ -371,97 +349,206 @@ impl Producer {
                         })
                         .cloned(),
                 );
-                // Lexical directory aliases can be invalidated by canonical events.
                 if !change.is_full() {
-                    dirty.extend(
-                        interest
-                            .keys()
-                            .filter(|path| {
-                                !path.as_os_str().is_empty()
-                                    && service.root().join(path).canonicalize().is_ok_and(
-                                        |canonical| {
-                                            canonical != service.root().join(path)
-                                                && change.directories().any(|changed| {
-                                                    canonical == service.root().join(changed)
-                                                })
-                                        },
-                                    )
-                            })
-                            .cloned(),
-                    );
+                    let candidates: Vec<PathBuf> = interest
+                        .keys()
+                        .filter(|path| !path.as_os_str().is_empty())
+                        .cloned()
+                        .collect();
+                    let changed: Vec<PathBuf> =
+                        change.directories().map(Path::to_path_buf).collect();
+                    if !candidates.is_empty() && !changed.is_empty() {
+                        let service = service.clone();
+                        // Canonicalizing every alias is filesystem work.
+                        if let Some(aliases) = task::blocking(move || {
+                            alias_invalidations(&service, &candidates, &changed)
+                        })
+                        .await
+                        {
+                            dirty.extend(aliases);
+                        }
+                    }
                 }
             }
-            if let Some(path) = dirty.pop_first() {
-                let Ok(admission) = self.state.workspace_operation() else {
-                    // Registry transitions briefly fence all listings. A scope
-                    // that survived (including a same-root neighbor) can resume.
-                    dirty.insert(path);
-                    thread::park_timeout(Duration::from_millis(25));
-                    continue;
-                };
-                if !self.current() {
-                    break;
-                }
-                let entries = listing(&service, &path);
-                drop(admission);
-                if !self.current() {
-                    break;
-                }
-                let fingerprint = fingerprint(&entries)?;
-                let previous = sent.get(&path);
-                if previous.is_some_and(|old| old.fingerprint == fingerprint) {
-                    continue;
-                }
-                let directory = interest[&path].clone();
-                let mut baseline = None;
-                let event = if self.entry_deltas {
-                    let retained: usize = sent
-                        .iter()
-                        .filter(|(key, _)| *key != &path)
-                        .filter_map(|(_, old)| old.baseline.as_ref().map(|base| base.weight))
-                        .sum();
-                    baseline = entries.as_ref().ok().and_then(|nodes| {
-                        Baseline::new(nodes, MAX_FILES_DELTA_BASE_BYTES.saturating_sub(retained))
-                    });
-                    let change = match (previous.and_then(|old| old.baseline.as_ref()), &baseline) {
-                        (Some(old), Some(next)) => next.diff_from(old),
-                        _ => WireDirectoryChange::Snapshot {
-                            entries,
-                            delta_base: baseline.is_some(),
-                        },
-                    };
-                    WireSubscriptionEventBody::FileDirectoryPatched { directory, change }
-                } else {
-                    WireSubscriptionEventBody::FileDirectoryChanged {
-                        update: WireFileDirectoryUpdate { directory, entries },
-                    }
-                };
-                let next_revision = revision.checked_add(1).ok_or("Files revision exhausted")?;
-                self.writer
-                    .send_guarded_event(
-                        WireSubscriptionEvent {
-                            subscription: self.subscription,
-                            revision: next_revision,
-                            event,
-                        },
-                        |frame| self.enqueue(streams, frame, false),
-                    )
-                    .map_err(|error| error.detail)?;
-                *revision = next_revision;
-                sent.insert(
-                    path,
-                    SentDirectory {
-                        fingerprint,
-                        baseline,
-                    },
-                );
-            } else {
+            let Some(path) = dirty.pop_first() else {
                 // Only recheck lease lifetime; no filesystem reads or network
                 // requests occur while the subscription is idle.
-                thread::park_timeout(Duration::from_secs(1));
+                if !self.wait_for_wake(IDLE_RECHECK).await {
+                    break;
+                }
+                continue;
+            };
+            let listed = {
+                let service = service.clone();
+                let target = path.clone();
+                let state = self.state.clone();
+                let scope = self.mailbox.scope.clone();
+                let stop = self.stop.clone();
+                task::blocking(move || {
+                    // Take the admission fence only once the blocking step runs.
+                    let entries = {
+                        let Ok(_admission) = state.workspace_operation() else {
+                            return Ok(None);
+                        };
+                        if stop.load(Ordering::Acquire)
+                            || scope.with_current(&state, || ()).is_err()
+                        {
+                            return Ok(None);
+                        }
+                        listing(&service, &target)
+                    };
+                    let fingerprint = fingerprint(&entries)?;
+                    Ok::<_, String>(Some((entries, fingerprint)))
+                })
+                .await
+            };
+            let Some(Ok(listed)) = listed else {
+                return Err("Files directory read failed".into());
+            };
+            let Some((entries, fingerprint)) = listed else {
+                // A surviving scope (including a same-root neighbor) can retry.
+                dirty.insert(path);
+                if !self.current() || !self.wait_for_wake(ADMISSION_RETRY).await {
+                    break;
+                }
+                continue;
+            };
+            if !self.current() {
+                break;
             }
+            let previous = sent.get(&path);
+            if previous.is_some_and(|old| old.fingerprint == fingerprint) {
+                continue;
+            }
+            let directory = interest[&path].clone();
+            let mut baseline = None;
+            let event = if self.entry_deltas {
+                let retained: usize = sent
+                    .iter()
+                    .filter(|(key, _)| *key != &path)
+                    .filter_map(|(_, old)| old.baseline.as_ref().map(|base| base.weight))
+                    .sum();
+                baseline = entries.as_ref().ok().and_then(|nodes| {
+                    Baseline::new(nodes, MAX_FILES_DELTA_BASE_BYTES.saturating_sub(retained))
+                });
+                let change = match (previous.and_then(|old| old.baseline.as_ref()), &baseline) {
+                    (Some(old), Some(next)) => next.diff_from(old),
+                    _ => WireDirectoryChange::Snapshot {
+                        entries,
+                        delta_base: baseline.is_some(),
+                    },
+                };
+                WireSubscriptionEventBody::FileDirectoryPatched { directory, change }
+            } else {
+                WireSubscriptionEventBody::FileDirectoryChanged {
+                    update: WireFileDirectoryUpdate { directory, entries },
+                }
+            };
+            let next_revision = revision.checked_add(1).ok_or("Files revision exhausted")?;
+            let delivery = self.delivery(slots);
+            let writer = self.writer.clone();
+            let subscription = self.subscription;
+            let payload = task::blocking(move || {
+                writer.prepare_payload(
+                    FrameKind::Event,
+                    WireSubscriptionEvent {
+                        subscription,
+                        revision: next_revision,
+                        event,
+                    },
+                )
+            })
+            .await
+            .ok_or("Files event step failed")?
+            .map_err(|error| error.to_string())?;
+            delivery
+                .sender(&self.mailbox.notify)
+                .event(
+                    subscription,
+                    payload,
+                    QUEUE_WAIT,
+                    task::ChunkFailure::Resync,
+                    |pending| delivery.queue(pending, false),
+                )
+                .await
+                .map_err(|error| error.detail)?;
+            *revision = next_revision;
+            sent.insert(
+                path,
+                SentDirectory {
+                    fingerprint,
+                    baseline,
+                },
+            );
         }
         Err("Files workspace subscription ended".into())
+    }
+}
+
+/// Owned custody for one subscription's frames. Every enqueue rechecks the
+/// registry slot, the stop flag and the original workspace scope before
+/// publishing bytes, so neither a retry nor a blocking step holds a lock.
+struct Delivery {
+    state: Arc<DaemonState>,
+    slots: StreamRegistry,
+    subscription: u64,
+    scope: Arc<Scope>,
+    stop: Arc<AtomicBool>,
+    writer: Writer,
+}
+
+impl Delivery {
+    /// Keep the subscription slot current even for a terminal barrier. Event
+    /// fragments additionally require the original workspace scope.
+    fn queue(&self, pending: &mut Option<Vec<u8>>, terminal: bool) -> Result<(), WireBackendError> {
+        self.slots
+            .with_matching(self.subscription, &self.stop, || {
+                let mut queue = move || task::queue(&self.writer, pending);
+                if terminal {
+                    queue();
+                    Ok(())
+                } else {
+                    self.scope.with_current(&self.state, queue)
+                }
+            })
+            .ok_or_else(|| {
+                WireBackendError::new(WireErrorCode::NotOpen, "Files stream is closed")
+            })?
+    }
+
+    fn sender<'a>(&'a self, wake: &'a Notify) -> task::Delivery<'a> {
+        task::Delivery {
+            writer: &self.writer,
+            stop: &self.stop,
+            wake,
+        }
+    }
+
+    fn slot(&self) -> Result<(), WireBackendError> {
+        self.slots
+            .with_matching(self.subscription, &self.stop, || ())
+            .ok_or_else(|| WireBackendError::new(WireErrorCode::NotOpen, "Files stream is closed"))
+    }
+
+    /// `true` when the terminal barrier never reached the writer queue.
+    async fn resync_barrier(&self, revision: u64, reason: String, wake: &Notify) -> bool {
+        let prepared = self.writer.prepare_payload(
+            FrameKind::Resync,
+            WireResync {
+                subscription: self.subscription,
+                revision,
+                reason,
+            },
+        );
+        match prepared {
+            Ok(PreparedPayload::Frame(frame)) => self
+                .sender(wake)
+                .frame(frame, QUEUE_WAIT, |pending| self.queue(pending, true))
+                .await
+                .is_err_and(|error| error.code == WireErrorCode::Backpressure),
+            // A barrier that cannot be framed is lost while the slot still exists.
+            _ => self.slot().is_ok(),
+        }
     }
 }
 
@@ -505,6 +592,27 @@ impl Baseline {
             .collect();
         WireDirectoryChange::Delta { upserts, removes }
     }
+}
+
+/// Lexical directory aliases can be invalidated by canonical events.
+fn alias_invalidations(
+    service: &WorkspaceService,
+    candidates: &[PathBuf],
+    changed: &[PathBuf],
+) -> Vec<PathBuf> {
+    let root = service.root();
+    candidates
+        .iter()
+        .filter(|path| {
+            root.join(path).canonicalize().is_ok_and(|canonical| {
+                canonical != root.join(path)
+                    && changed
+                        .iter()
+                        .any(|changed| canonical == root.join(changed))
+            })
+        })
+        .cloned()
+        .collect()
 }
 
 fn fingerprint(entries: &Result<Vec<WireFileNode>, WireFileFailure>) -> Result<u64, String> {
@@ -555,3 +663,6 @@ fn listing(service: &WorkspaceService, path: &Path) -> Result<Vec<WireFileNode>,
                 .collect()
         })
 }
+
+#[cfg(test)]
+mod tests;

@@ -26,7 +26,7 @@ fn entry(id: &str, parent: Option<&str>) -> SessionEntry {
 
 fn large_entry(id: &str, parent: Option<&str>, bytes: usize) -> SessionEntry {
     let mut entry = entry(id, parent);
-    entry.meta.raw = json!({"payload": "x".repeat(bytes)});
+    entry.meta.raw = json!({"payload": "x".repeat(bytes)}).into();
     entry
 }
 

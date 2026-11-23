@@ -154,7 +154,7 @@ fn removal_fence_and_scope_reacquisition_cannot_retarget_a_capture() {
         .unwrap();
     let operation = FileOperationId::generate().unwrap();
     {
-        let _removal = state.workspace_admission.write().unwrap();
+        let _removal = state.workspace_admission.try_write().unwrap();
         assert_eq!(
             state
                 .capture_file_create(1, &workspace, Path::new(""))

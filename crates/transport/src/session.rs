@@ -164,6 +164,21 @@ pub fn accept_first_frame<T: Transport>(
     wire_schema: WireSchemaRange,
     admission: impl FnOnce(&Hello) -> Result<(), Refusal>,
 ) -> Result<(Session, T), HandshakeError> {
+    let (reply, session) = prepare_accept(frame, server, offer, wire_schema, admission)?;
+    transport.send(&reply)?;
+    Ok((session.map_err(HandshakeError::Refused)?, transport))
+}
+
+/// Validate an opening business frame and prepare the Ready or Refuse reply.
+/// The carrier must send the reply before returning the negotiated session or
+/// reporting the refusal. Malformed frames that cannot be answered fail here.
+pub fn prepare_accept(
+    frame: &[u8],
+    server: ServerIdentity,
+    offer: Limits,
+    wire_schema: WireSchemaRange,
+    admission: impl FnOnce(&Hello) -> Result<(), Refusal>,
+) -> Result<(Vec<u8>, Result<Session, Refusal>), HandshakeError> {
     offer
         .validate()
         .map_err(|error| HandshakeError::Refused(Refusal::invalid_request(error)))?;
@@ -212,20 +227,12 @@ pub fn accept_first_frame<T: Transport>(
             &ceiling,
         )?,
     };
-    transport.send(&reply)?;
-
-    decision
-        .map(|(limits, wire_schema)| {
-            (
-                Session {
-                    server,
-                    limits,
-                    wire_schema,
-                },
-                transport,
-            )
-        })
-        .map_err(HandshakeError::Refused)
+    let session = decision.map(|(limits, wire_schema)| Session {
+        server,
+        limits,
+        wire_schema,
+    });
+    Ok((reply, session))
 }
 
 #[cfg(test)]

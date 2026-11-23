@@ -28,6 +28,7 @@ pub use lanes::{MemoryTransport, UnixAcceptor, UnixTransport, connect_unix, dupl
 pub use output::{OutputConnector, OutputLane, OutputSignal, UnixOutputConnector};
 pub use session::{
     HandshakeError, Session, accept, accept_first_frame, accept_with, connect, connect_with,
+    prepare_accept,
 };
 pub use transport::{
     FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame, send_frame_interruptible,

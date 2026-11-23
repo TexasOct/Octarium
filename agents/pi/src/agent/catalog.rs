@@ -1,5 +1,6 @@
 //! Pi catalog: layout, SDK discovery, legacy hydration and captured-byte validation.
 use std::{
+    io::{BufRead as _, BufReader, Read as _},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -167,7 +168,6 @@ impl AgentCatalog for PiCatalog {
         };
         let mut candidates = std::collections::HashSet::new();
         for entry in entries {
-            use std::io::{BufRead as _, Read as _};
             let path = entry.map_err(io)?.path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
                 continue;
@@ -269,7 +269,14 @@ impl AgentCatalog for PiCatalog {
     ) -> Result<SavedOpening, AgentCatalogError> {
         let path = file(native)?;
         // Native storage is read-only; never migrate legacy histories.
-        let bytes = std::fs::read(path).map_err(|error| {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = options.open(path).map_err(|error| {
             // Only absence of this exact filename in a fully enumerated parent
             // establishes deletion. A missing mount/root or dangling link does not.
             let absent = error.kind() == std::io::ErrorKind::NotFound
@@ -294,20 +301,46 @@ impl AgentCatalog for PiCatalog {
                 io(error)
             }
         })?;
-        let (_, version) = header(workspace, expected, &bytes, false)?;
+        // Read just the captured byte range of the opened file. Do not adopt
+        // a history assembled while that file was being modified.
+        let metadata = file.metadata().map_err(io)?;
+        if !metadata.is_file() {
+            return Err(corrupt("session source is not a regular file"));
+        }
+        let mut reader = BufReader::new(file.take(metadata.len()));
+        let mut header_line = Vec::new();
+        reader.read_until(b'\n', &mut header_line).map_err(io)?;
+        let (_, version) = header(workspace, expected, &header_line, false)?;
+        drop(header_line);
         if version < 3 {
             return Err(AgentCatalogError::UnsupportedFormat {
                 detail: format!("Pi history version {version} requires native migration"),
             });
         }
-        let history = crate::history::saved::read_saved_history_snapshot(path, expected, &bytes)
-            .map_err(corrupt)?
-            .into();
+        let history = crate::history::saved::read_current_body(path, expected, &mut reader);
+        let source = reader.get_ref();
+        let after = source.get_ref().metadata().map_err(io)?;
+        if metadata.len() != after.len()
+            || metadata.modified().map_err(io)? != after.modified().map_err(io)?
+        {
+            return Err(io("session source changed during opening; retry"));
+        }
+        let history = history.map_err(|error| {
+            if let Some(read) = error.downcast_ref::<std::io::Error>()
+                && read.kind() != std::io::ErrorKind::InvalidData
+            {
+                return io(read);
+            }
+            corrupt(error)
+        })?;
+        if source.limit() != 0 {
+            return Err(io("session source ended before the captured length"));
+        }
         Ok(SavedOpening {
             session: expected.clone(),
             native: native.clone(),
             binding: None,
-            history,
+            history: history.into(),
         })
     }
     fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError> {
@@ -351,7 +384,7 @@ impl AgentCatalog for PiCatalog {
         leaf: Option<String>,
     ) -> Result<octarium_domain::session::history::HistoryBatch, AgentCatalogError> {
         Ok(crate::history::entry::decode_history_batch(
-            serde_json::json!({ "entries": entries.iter().map(|entry| entry.raw.clone()).collect::<Vec<_>>(), "leafId": leaf }),
+            serde_json::json!({ "entries": entries.iter().map(|entry| &entry.raw).collect::<Vec<_>>(), "leafId": leaf }),
         ))
     }
     fn read_child_history(

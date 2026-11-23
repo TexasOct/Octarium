@@ -174,7 +174,12 @@ impl AgentRuntimeHost for MemoryHost {
                 };
                 let entries = if self.replied {
                     vec![SessionEntry {
-                        meta: EntryMeta::new(Some("reply".into()), None, None, Default::default()),
+                        meta: EntryMeta::new(
+                            Some("reply".into()),
+                            None,
+                            None,
+                            serde_json::Value::Null,
+                        ),
                         kind: SessionEntryKind::Message(NormalizedMessage::new(
                             MessageRole::Assistant,
                             vec![ContentBlock::Text("neutral reply".into())],

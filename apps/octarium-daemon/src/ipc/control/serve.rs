@@ -1,152 +1,280 @@
-//! The connection loop: accept one lane, read frames, route requests and own
-//! the terminal close reason.
-//!
-//! Writes never happen on this thread; they go through `control::writer`.
+//! The business reader owns frame order and origin lifetime. The writer task
+//! alone owns frame delivery.
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, atomic::Ordering},
-    thread,
     time::Duration,
 };
 
 use anyhow::{Context, Result};
 use octarium_protocol::{
-    CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, FrameKind, Limits, OperationRequest,
-    OperationResult, Outcome, decode_payload, deserialize, encode_payload,
+    CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, FrameKind, OperationRequest, OperationResult,
+    Outcome, decode_payload, deserialize, encode_payload,
 };
-use octarium_transport::{FrameLane, Session, TransportError};
+use octarium_transport::{Session, Transport, TransportError};
 use octarium_wire::{
     catalog::{OPERATION_COMMAND, OPERATION_QUERY},
     error::{WireBackendError, WireErrorCode},
 };
+use tokio::sync::watch;
 
 use super::{
-    ATTACH_WAITERS, MAX_ATTACH_WAITERS, NEXT_ORIGIN,
-    ledger::{ATTACH_TIMEOUT, Admission, WorkKind},
+    NEXT_ORIGIN,
+    command::CommandJob,
+    ledger::{Admission, WorkKind},
+    query::QueryJob,
+    tasks::IpcTasks,
     upload,
     writer::{CloseReason, Writer},
 };
 use crate::{
     backend::state::DaemonState,
-    ipc::{dispatch, outcome, streams::StreamRegistry},
+    ipc::{dispatch, outcome, streams::StreamRegistry, unix::UnixHalf},
 };
 
 /// Serve one completed handshake until the peer closes the lane.
-pub fn serve(lane: FrameLane, session: Session, state: Arc<DaemonState>) -> Result<()> {
-    let mut owned = false;
-    let result = serve_inner(lane, session, state, &mut owned);
-    if result.is_err() && !owned {
-        crate::logging::connection_failed(crate::logging::Lane::Business, "setup", None);
-    }
-    result
-}
-
-fn serve_inner(
-    lane: FrameLane,
+pub(crate) async fn serve(
+    reader: UnixHalf,
+    output: UnixHalf,
+    cancel: Box<dyn Transport>,
     session: Session,
     state: Arc<DaemonState>,
-    owned: &mut bool,
+    tasks: IpcTasks,
+    mut stop: watch::Receiver<bool>,
 ) -> Result<()> {
     let origin = NEXT_ORIGIN.fetch_add(1, Ordering::Relaxed);
-    let FrameLane {
-        reader: lane,
-        writer: writer_lane,
-        cancel: shutdown_lane,
-    } = lane;
-    let writer = Writer::spawn(
-        writer_lane,
-        shutdown_lane,
-        ChannelId::CONTROL,
-        session.limits,
-    )?;
-    *owned = true;
-    let streams = StreamRegistry::new();
-
-    state.register_close_owner(origin);
-    state.files.register_origin(origin);
-    let served = (|| -> Result<()> {
-        let mut lane = lane;
-        let mut chunks =
-            ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, &session.limits);
-        loop {
-            upload::expire_uploads(&mut chunks, &writer);
-            let frame = match lane.receive_timeout(Duration::from_millis(200)) {
-                Ok(frame) => frame,
-                Err(TransportError::Timeout) => continue,
-                Err(TransportError::Closed) => return Ok(()),
-                Err(error) => {
-                    writer.close_with(CloseReason::ReadTransport, Some(&error));
-                    return Err(error).context("receiving a frame");
-                }
-            };
-            let (header, payload) = decode_payload(&frame, &session.limits)?;
-            match header.kind {
-                FrameKind::Ping => {
-                    let reply =
-                        encode_payload(FrameKind::Pong, header.channel, payload, &session.limits)?;
-                    if !writer.enqueue_pong(reply) && !writer.is_closed() {
-                        crate::logging::heartbeat_delayed();
-                    }
-                }
-                FrameKind::Request => {
-                    let request: OperationRequest = deserialize(payload)?;
-                    route_request(
-                        &state,
-                        origin,
-                        request,
-                        &writer,
-                        &session.limits,
-                        &streams,
-                        &mut chunks,
-                    );
-                }
-                FrameKind::Chunk => {
-                    if let Some(request) =
-                        upload::handle_chunk(payload, &mut chunks, &session.limits, &writer)?
-                    {
-                        route_request(
-                            &state,
-                            origin,
-                            request,
-                            &writer,
-                            &session.limits,
-                            &streams,
-                            &mut chunks,
-                        );
-                    }
-                }
-                FrameKind::Cancel => upload::handle_cancel(payload, &mut chunks)?,
-                kind => eprintln!(
-                    "ignoring {kind:?} from {} on channel {}",
-                    session.server.backend_id,
-                    header.channel.get()
-                ),
+    let (writer, mut send) = Writer::start(output, cancel, session.limits);
+    let origin = Arc::new(Origin {
+        state,
+        streams: StreamRegistry::new(),
+        id: origin,
+    });
+    let routing = Routing {
+        origin,
+        session,
+        tasks: tasks.clone(),
+        writer: writer.clone(),
+    };
+    // Close before releasing the origin if the connection task is aborted.
+    let _close_on_drop = CloseOnDrop(writer.clone());
+    let mut sender_joined = false;
+    let served = {
+        let reading = routing.read(reader);
+        tokio::pin!(reading);
+        tokio::select! {
+            biased;
+            () = async { let _ = stop.wait_for(|stop| *stop).await; } => {
+                writer.close(CloseReason::DaemonShutdown);
+                reading.await
             }
+            result = &mut send => {
+                sender_joined = true;
+                if result.is_err() {
+                    writer.close(CloseReason::WriterGone);
+                }
+                reading.await
+            }
+            result = &mut reading => result,
         }
-    })();
-
-    state.release_origin(origin);
-    streams.shutdown();
+    };
     writer.close(if served.is_ok() {
         CloseReason::EndOfStream
     } else {
         CloseReason::Protocol
     });
+    if !sender_joined {
+        let _ = send.await;
+    }
+    tasks
+        .origin(move || drop(routing))
+        .await
+        .context("releasing a business origin")?;
     served
 }
 
-fn route_request(
-    state: &Arc<DaemonState>,
-    origin: u64,
-    request: OperationRequest,
-    writer: &Writer,
-    limits: &Limits,
-    streams: &StreamRegistry,
-    chunks: &mut ChunkAssembler,
-) {
-    upload::discard_cancelled_upload(&request, chunks);
-    if let Some(request) = streams.route(state, origin, request, writer, limits) {
-        admit(state, origin, request, writer.clone());
+struct CloseOnDrop(Writer);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.0.close(CloseReason::EndOfStream);
+    }
+}
+
+struct Origin {
+    state: Arc<DaemonState>,
+    streams: StreamRegistry,
+    id: u64,
+}
+
+// Only the reader and its ordered routing turns own this guard. Accepted
+// backend work has its own lifetime and cannot keep the connection registered.
+// Even if the reader is aborted, the last in-progress turn releases the origin.
+impl Drop for Origin {
+    fn drop(&mut self) {
+        self.state.release_origin(self.id);
+        self.streams.shutdown();
+    }
+}
+
+#[derive(Clone)]
+struct Routing {
+    origin: Arc<Origin>,
+    session: Session,
+    tasks: IpcTasks,
+    writer: Writer,
+}
+
+impl Routing {
+    async fn read(&self, mut lane: UnixHalf) -> Result<()> {
+        let origin = self.origin.clone();
+        let writer = self.writer.clone();
+        self.tasks
+            .origin(move || {
+                if !writer.is_closed() {
+                    origin.state.register_close_owner(origin.id);
+                    origin.state.files.register_origin(origin.id);
+                }
+            })
+            .await
+            .context("registering a business origin")?;
+        let mut chunks =
+            ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, &self.session.limits);
+        loop {
+            // No timer wakeup for an idle connection without partial uploads.
+            let frame = tokio::select! {
+                () = self.writer.terminated() => return Ok(()),
+                result = lane.receive() => match result {
+                    Ok(frame) => frame,
+                    Err(TransportError::Closed) => return Ok(()),
+                    Err(error) => {
+                        self.writer.close_with(CloseReason::ReadTransport, Some(&error));
+                        return Err(error).context("receiving a frame");
+                    }
+                },
+                () = tokio::time::sleep(Duration::from_millis(200)), if !chunks.is_empty() => {
+                    chunks = self.route(chunks, None).await?;
+                    continue;
+                }
+            };
+            if self.writer.is_closed() {
+                return Ok(());
+            }
+            // The buffered decoder can produce multiple ready frames without an
+            // I/O await. Yield cooperatively even for a stream of small Pings.
+            tokio::task::consume_budget().await;
+            let (header, payload) = decode_payload(&frame, &self.session.limits)?;
+            if header.kind == FrameKind::Ping {
+                let reply = encode_payload(
+                    FrameKind::Pong,
+                    header.channel,
+                    payload,
+                    &self.session.limits,
+                )?;
+                if !self.writer.enqueue_pong_async(reply).await && !self.writer.is_closed() {
+                    crate::logging::heartbeat_delayed();
+                }
+                if chunks.is_empty() {
+                    continue;
+                }
+                chunks = self.route(chunks, None).await?;
+            } else {
+                chunks = self.route(chunks, Some(frame)).await?;
+            }
+        }
+    }
+
+    async fn route(
+        &self,
+        mut chunks: ChunkAssembler,
+        frame: Option<Vec<u8>>,
+    ) -> Result<ChunkAssembler> {
+        let routing = self.clone();
+        let (chunks, stream) = self
+            .tasks
+            .route(move || -> Result<_> {
+                let mut stream = None;
+                if !routing.writer.is_closed() {
+                    let immediate = routing.writer.without_wait();
+                    upload::expire_uploads(&mut chunks, &immediate);
+                    if let Some(frame) = frame
+                        && !immediate.is_closed()
+                    {
+                        stream = routing.route_frame(&mut chunks, &frame, &immediate)?;
+                    }
+                }
+                Ok((chunks, stream))
+            })
+            .await
+            .context("routing a business frame")??;
+        if let Some(request) = stream {
+            let routing = self.clone();
+            self.tasks
+                .stream_setup(move || {
+                    if !routing.writer.is_closed() {
+                        let origin = &routing.origin;
+                        let result = origin.streams.route(
+                            &origin.state,
+                            origin.id,
+                            request,
+                            &routing.writer,
+                            &routing.session.limits,
+                        );
+                        debug_assert!(result.is_none(), "stream routing classification disagrees");
+                    }
+                })
+                .await
+                .context("routing stream control")?;
+        }
+        Ok(chunks)
+    }
+
+    fn route_frame(
+        &self,
+        chunks: &mut ChunkAssembler,
+        frame: &[u8],
+        immediate: &Writer,
+    ) -> Result<Option<OperationRequest>> {
+        let (header, payload) = decode_payload(frame, &self.session.limits)?;
+        let request = match header.kind {
+            FrameKind::Request => Some(deserialize(payload)?),
+            FrameKind::Chunk => {
+                upload::handle_chunk(payload, chunks, &self.session.limits, immediate)?
+            }
+            FrameKind::Cancel => {
+                upload::handle_cancel(payload, chunks)?;
+                None
+            }
+            kind => {
+                eprintln!(
+                    "ignoring {kind:?} from {} on channel {}",
+                    self.session.server.backend_id,
+                    header.channel.get()
+                );
+                None
+            }
+        };
+        if let Some(request) = request.filter(|_| !immediate.is_closed()) {
+            upload::discard_cancelled_upload(&request, chunks);
+            if matches!(
+                request.name.as_str(),
+                octarium_wire::lifecycle::OPERATION_SUBSCRIBE
+                    | octarium_wire::lifecycle::OPERATION_UNSUBSCRIBE
+                    | octarium_wire::observe::OPERATION_OBSERVE_SESSION_DETAIL
+                    | octarium_wire::observe::OPERATION_OBSERVE_MEMBERS
+                    | octarium_wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW
+                    | octarium_wire::files::OPERATION_FILES_TREE
+            ) {
+                return Ok(Some(request));
+            }
+            admit(
+                &self.origin.state,
+                &self.tasks,
+                self.origin.id,
+                request,
+                self.writer.clone(),
+            );
+        }
+        Ok(None)
     }
 }
 
@@ -158,10 +286,17 @@ fn work_kind(name: &str) -> WorkKind {
     }
 }
 
-fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, writer: Writer) {
+pub(super) fn admit(
+    state: &Arc<DaemonState>,
+    tasks: &IpcTasks,
+    origin: u64,
+    request: OperationRequest,
+    writer: Writer,
+) {
+    let immediate = writer.without_wait();
     let id = request.id.clone();
     if id.backend != state.info().backend_id || id.epoch != state.info().epoch {
-        writer.send_result(OperationResult::new(
+        immediate.send_result(OperationResult::new(
             id,
             outcome::failed(WireBackendError::new(
                 WireErrorCode::StaleEpoch,
@@ -183,7 +318,7 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
             Err(_) => outcome::failed(WireBackendError::invalid("invalid PTY output attach")),
         };
         // The original response is the only serialization of this secret.
-        writer.send_receipt(OperationResult::new(id, outcome));
+        immediate.send_receipt(OperationResult::new(id, outcome));
         return;
     }
     // Independent mutation acknowledgements can overtake large query results.
@@ -207,41 +342,45 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
             // One reply on this lane settles the sequence. An attached reply
             // with the same ID could otherwise preempt the page in progress.
         }
-        Admission::TransientCompleted => writer.send_failed(
+        Admission::TransientCompleted => immediate.send_failed(
             id,
             WireBackendError::new(
                 WireErrorCode::ResultNotRetained,
                 "transient result is not retained",
             ),
         ),
-        Admission::Completed(outcome) => {
-            deliver(&writer, replay(id, outcome));
+        Admission::Completed(outcome, kind) => {
+            // A duplicate cannot change the lane of an original history reply
+            // by supplying a different operation name.
+            if matches!(kind, WorkKind::HistoryPage) {
+                immediate.send_result(replay(id, outcome));
+            } else {
+                deliver(&immediate, replay(id, outcome));
+            }
         }
         Admission::Attached(receiver) => {
-            if ATTACH_WAITERS.fetch_add(1, Ordering::AcqRel) >= MAX_ATTACH_WAITERS {
-                ATTACH_WAITERS.fetch_sub(1, Ordering::AcqRel);
-                writer.send_result(OperationResult::new(
-                    id,
-                    Outcome::unknown("too many duplicate waiters; retry after the operation ends"),
-                ));
-                return;
-            }
-            thread::spawn(move || {
-                let result = match receiver.recv_timeout(ATTACH_TIMEOUT) {
-                    Ok(outcome) => replay(id, outcome),
-                    Err(_) => OperationResult::new(
-                        id,
+            let reply_writer = writer.clone();
+            let reply_id = id.clone();
+            if !tasks.attach(receiver, move |outcome| {
+                let result = match outcome {
+                    Some(outcome) => replay(reply_id, outcome),
+                    None => OperationResult::new(
+                        reply_id,
                         Outcome::unknown(
                             "the original operation is still running; its outcome is not yet known",
                         ),
                     ),
                 };
-                ATTACH_WAITERS.fetch_sub(1, Ordering::AcqRel);
-                deliver(&writer, result);
-            });
+                deliver(&reply_writer, result);
+            }) {
+                immediate.send_result(OperationResult::new(
+                    id,
+                    Outcome::unknown("too many duplicate waiters; retry after the operation ends"),
+                ));
+            }
         }
         Admission::Full => {
-            writer.send_failed(
+            immediate.send_failed(
                 id,
                 WireBackendError::new(
                     WireErrorCode::QueueFull,
@@ -256,12 +395,12 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
             let retained =
                 serde_json::to_value(&outcome).expect("serializable Git cancellation outcome");
             state.ledger().finish(origin, &id, retained);
-            deliver(&writer, OperationResult::new(id, outcome));
+            deliver(&immediate, OperationResult::new(id, outcome));
         }
         Admission::Fresh if verify_viewport => {
             // The check is bounded metadata only. Never retain or replay a
             // positive result after the authorities used to issue it change.
-            StreamRegistry::verify_viewport(state, origin, request, &writer);
+            StreamRegistry::verify_viewport(state, origin, request, &immediate);
             let unavailable = outcome::failed(WireBackendError::new(
                 WireErrorCode::ResultNotRetained,
                 "viewport verification is not replayable",
@@ -272,34 +411,34 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
                 serde_json::to_value(unavailable).expect("serializable result"),
             );
         }
+        Admission::Fresh if request.name.as_str() == OPERATION_QUERY => {
+            let job = QueryJob::new(state.clone(), writer.clone(), origin, request, history);
+            if let Err(error) = tasks.query(job) {
+                state.ledger().abandon(origin, &id);
+                immediate.send_failed(id, error);
+            }
+        }
+        Admission::Fresh if request.name.as_str() == OPERATION_COMMAND => {
+            let job = CommandJob {
+                state: state.clone(),
+                writer: writer.clone(),
+                origin,
+                request,
+            };
+            if let Err(error) = tasks.command(job) {
+                state.ledger().abandon(origin, &id);
+                immediate.send_failed(id, error);
+            }
+        }
         Admission::Fresh => {
             let job_state = state.clone();
             let job_id = id.clone();
             let job_writer = writer.clone();
-            let job = Box::new(move || {
+            let job = move || {
                 let outcome = match catch_unwind(AssertUnwindSafe(|| {
-                    if history {
-                        dispatch::history_query(&job_state, origin, &request)
-                    } else {
-                        Err(dispatch::answer(&job_state, origin, &request))
-                    }
+                    dispatch::answer(&job_state, origin, &request)
                 })) {
-                    Ok(Ok(page)) => {
-                        job_writer.send_history_page(&job_id, &page);
-                        let unavailable = outcome::failed(WireBackendError::new(
-                            WireErrorCode::ResultNotRetained,
-                            "history pages are delivered only to the original query",
-                        ));
-                        job_state.ledger().finish(
-                            origin,
-                            &job_id,
-                            serde_json::to_value(unavailable)
-                                .expect("serializable history receipt"),
-                        );
-                        job_state.finish_one();
-                        return;
-                    }
-                    Ok(Err(outcome)) => outcome,
+                    Ok(outcome) => outcome,
                     Err(_) => {
                         eprintln!(
                             "operation {} panicked; reporting an unknown outcome",
@@ -308,26 +447,31 @@ fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, write
                         Outcome::unknown("the daemon operation panicked; its effects are unknown")
                     }
                 };
-                let retained = match serde_json::to_value(&outcome) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        eprintln!("retaining outcome for {}: {error}", job_id.sequence);
-                        serde_json::to_value(Outcome::unknown(format!(
-                            "the daemon could not encode its outcome: {error}"
-                        )))
-                        .unwrap_or(serde_json::Value::Null)
-                    }
-                };
-                job_state.ledger().finish(origin, &job_id, retained);
-                job_state.finish_one();
+                retain_outcome(&job_state, origin, &job_id, &outcome);
                 deliver(&job_writer, OperationResult::new(job_id, outcome));
-            });
-            if let Err(error) = state.execute(job) {
+            };
+            if let Err(error) = tasks.business(state, job) {
                 state.ledger().abandon(origin, &id);
-                writer.send_failed(id, error);
+                immediate.send_failed(id, error);
             }
         }
     }
+}
+
+pub(super) fn retain_outcome(
+    state: &DaemonState,
+    origin: u64,
+    id: &octarium_protocol::RequestId,
+    outcome: &Outcome,
+) {
+    let retained = serde_json::to_value(outcome).unwrap_or_else(|error| {
+        eprintln!("retaining outcome for {}: {error}", id.sequence);
+        serde_json::to_value(Outcome::unknown(format!(
+            "the daemon could not encode its outcome: {error}"
+        )))
+        .unwrap_or(serde_json::Value::Null)
+    });
+    state.ledger().finish(origin, id, retained);
 }
 
 fn replay(id: octarium_protocol::RequestId, outcome: serde_json::Value) -> OperationResult {

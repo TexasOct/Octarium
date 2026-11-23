@@ -27,6 +27,7 @@ use octarium_wire::{
     },
 };
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use tokio::sync::Notify;
 #[cfg(test)]
 mod fixture;
 mod foreground;
@@ -69,7 +70,7 @@ struct Terminal {
     wake: wait::Wake,
     closing: AtomicBool,
     output: Mutex<Output>,
-    observers: Mutex<Vec<Weak<octarium_transport::OutputSignal>>>,
+    observers: Mutex<Vec<Weak<Notify>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
     agent: Mutex<Option<octarium_service::TerminalAgentReporter>>,
 }
@@ -323,7 +324,7 @@ impl PtyService {
         workspace: &WorkspaceKey,
         service: &ServiceId,
         id: u64,
-        signal: &Arc<octarium_transport::OutputSignal>,
+        signal: &Arc<Notify>,
     ) -> Result<(), WireBackendError> {
         let terminal = self.get(workspace, service, id)?;
         let mut observers = terminal.observers.lock_or_recover();
@@ -595,7 +596,7 @@ impl Terminal {
     fn output_changed(&self) {
         self.observers.lock_or_recover().retain(|observer| {
             if let Some(signal) = observer.upgrade() {
-                signal.notify();
+                signal.notify_one();
                 true
             } else {
                 false

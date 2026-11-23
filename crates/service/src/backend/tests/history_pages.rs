@@ -499,6 +499,28 @@ fn native_page_is_async_and_does_not_attach_runtime() {
     };
     assert_eq!(page.session, key);
     assert!(page.entries.is_empty() && page.next_older.is_none());
+    let weak = Arc::downgrade(&page);
+    let id = read.id().clone();
+    drop(page);
+    drop(read);
+    let outcome = h
+        .backend
+        .query(Query::RequestOutcome {
+            request: id.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(
+        outcome.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
+            octarium_api::requests::RetainedOutcome::TransientCompleted,
+        )))
+    ));
+    assert_eq!(
+        h.backend.cancel(&id).unwrap(),
+        octarium_api::Cancellation::AlreadyCompleted
+    );
+    assert!(weak.upgrade().is_none(), "service still owns the page body");
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
 }
 #[test]

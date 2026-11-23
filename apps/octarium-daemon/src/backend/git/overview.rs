@@ -14,6 +14,7 @@ use octarium_api::{BackendId, WorkspaceKey, git::GitRepository, observe::resourc
 use octarium_git::{GitCancellation, GitController, GitOptions};
 use octarium_sync::PoisonExt;
 use octarium_wire::error::{WireBackendError, WireErrorCode};
+use tokio::sync::watch;
 
 const MAX_SOURCES: usize = 64;
 const MAX_OBSERVERS: usize = 256;
@@ -91,6 +92,7 @@ impl Pool {
             root,
             identity,
             watch: Mutex::new(None),
+            changed: watch::Sender::new(()),
         });
         sources.insert(key, Arc::downgrade(&source));
         Ok(source)
@@ -104,6 +106,7 @@ pub(crate) struct Source {
     root: PathBuf,
     identity: Identity,
     watch: Mutex<Option<Result<Active, WireBackendError>>>,
+    changed: watch::Sender<()>,
 }
 
 struct Signals {
@@ -120,21 +123,40 @@ struct Active {
 }
 
 impl Source {
-    pub(crate) fn sample(&self) -> Result<Option<Arc<GitOverview>>, WireBackendError> {
+    pub(crate) fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    #[cfg(test)]
+    fn sample(&self) -> Result<Option<Arc<GitOverview>>, WireBackendError> {
+        self.sample_with_deadline().map(|(value, _)| value)
+    }
+
+    pub(crate) fn sample_with_deadline(
+        &self,
+    ) -> Result<(Option<Arc<GitOverview>>, Option<Instant>), WireBackendError> {
         // No I/O under the pool lock. A busy source has exactly one producer
         // doing work; the other subscribers just keep their current replica.
         let Ok(mut state) = self.watch.try_lock() else {
-            return Ok(None);
+            return Ok((None, Some(Instant::now() + MIN_REFRESH_INTERVAL)));
         };
         let active = state.get_or_insert_with(|| self.start());
         let result = match active {
-            Ok(active) => self.refresh(active),
+            Ok(active) => self.refresh(active).map(|value| {
+                let deadline = active
+                    .signals
+                    .dirty
+                    .load(Ordering::Acquire)
+                    .then_some(active.next_refresh);
+                (value, deadline)
+            }),
             Err(error) => return Err(error.clone()),
         };
         if let Err(error) = &result {
             // Retire the failed source for every subscriber. Don't leave the
             // preceding overview live on the other side of a failed read.
             *active = Err(error.clone());
+            self.changed.send_modify(|()| {});
         }
         result
     }
@@ -161,6 +183,7 @@ impl Source {
             };
             if state.latest.as_deref() != Some(&next) {
                 state.latest = Some(Arc::new(next));
+                self.changed.send_modify(|()| {});
             }
             state.next_refresh = Instant::now() + MIN_REFRESH_INTERVAL;
         }
@@ -193,6 +216,7 @@ impl Source {
             failed: AtomicBool::new(false),
         });
         let notify = signals.clone();
+        let changed = self.changed.clone();
         let binding = repository.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
@@ -201,10 +225,15 @@ impl Source {
                         && (event.paths.is_empty()
                             || event.paths.iter().any(|path| relevant(&binding, path))) =>
                 {
-                    notify.dirty.store(true, Ordering::Release);
+                    if !notify.dirty.swap(true, Ordering::AcqRel) {
+                        changed.send_modify(|()| {});
+                    }
                 }
                 Ok(_) => {}
-                Err(_) => notify.failed.store(true, Ordering::Release),
+                Err(_) => {
+                    notify.failed.store(true, Ordering::Release);
+                    changed.send_modify(|()| {});
+                }
             })
             .map_err(|_| unavailable("Git native observation could not start"))?;
         for (index, path) in watched.iter().enumerate() {

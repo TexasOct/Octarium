@@ -60,6 +60,54 @@ fn catalog_discovers_and_hydrates_with_exact_recorded_provenance_without_sdk() {
 }
 
 #[test]
+fn current_saved_open_keeps_exact_append_order_and_active_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path();
+    let path = workspace.join("saved.jsonl");
+    let native = NativeSessionRef::file(&path);
+    let id = SessionId::new("saved");
+    let catalog = PiCatalog::default();
+    let records = [
+        serde_json::json!({"type":"session","version":3,"id":"saved","cwd":workspace}),
+        serde_json::json!({"type":"model_change","id":"a","parentId":null,"provider":"p","modelId":"active"}),
+        serde_json::json!({"type":"model_change","id":"b","parentId":"a","provider":"p","modelId":"abandoned"}),
+        serde_json::json!({"type":"custom","id":"c","parentId":"a","customType":"opaque","data":{"value":"原始 🦀".repeat(8192)}}),
+        serde_json::json!({"type":"future","id":42,"payload":["retained"]}),
+    ];
+    // Blank/CRLF lines and a final record without a terminator. Its numeric
+    // ID is retained in raw JSON but cannot become the active leaf.
+    let bytes = format!(
+        "{}\r\n\r\n{}\r\n{}\r\n{}\r\n{}",
+        records[0], records[1], records[2], records[3], records[4]
+    );
+    std::fs::write(&path, &bytes).unwrap();
+    let saved = catalog.open_saved(workspace, &id, &native).unwrap();
+    let captured = catalog
+        .read_captured(workspace, &id, &native, bytes.as_bytes())
+        .unwrap();
+    assert_eq!(saved.history.batch, captured.history.batch);
+    assert_eq!(saved.history.selection, captured.history.selection);
+    assert_eq!(saved.history.batch.leaf_id.as_deref(), Some("c"));
+    assert_eq!(saved.history.selection.model.unwrap().id, "active");
+    assert_eq!(
+        saved
+            .history
+            .batch
+            .entries
+            .iter()
+            .map(|entry| entry.meta.raw.clone())
+            .collect::<Vec<_>>(),
+        records[1..]
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
+
+    // A malformed last line must refuse the open rather than return the valid prefix.
+    std::fs::write(&path, format!("{bytes}\r\n{{")).unwrap();
+    assert!(matches!(catalog.open_saved(workspace, &id, &native),
+        Err(AgentCatalogError::Corrupt { detail }) if detail == "Invalid Pi session record at line 7"));
+}
+
+#[test]
 fn native_source_absence_requires_an_available_complete_parent() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("project");

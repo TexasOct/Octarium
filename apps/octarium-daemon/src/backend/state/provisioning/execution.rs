@@ -22,7 +22,7 @@ mod tests;
 
 const CAPACITY: usize = 64;
 // Leave executor workers available for Inspect, explicit release and shutdown.
-const MAX_RUNNING: usize = super::super::EXECUTOR_THREADS / 2;
+const MAX_RUNNING: usize = crate::ipc::control::BUSINESS_THREADS / 2;
 const DEADLINE: std::time::Duration = std::time::Duration::from_secs(110);
 
 pub(in crate::backend::state) struct Execution {

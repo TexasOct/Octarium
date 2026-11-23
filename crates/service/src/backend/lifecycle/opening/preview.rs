@@ -18,6 +18,15 @@ use crate::{
     sessions::service::RuntimeAdapter,
 };
 
+fn history_outcome(result: Result<QueryResult, BackendError>) -> RetainedOutcome {
+    match result {
+        Ok(QueryResult::SessionHistoryPage(_) | QueryResult::SessionHistoryPreview(_)) => {
+            RetainedOutcome::TransientCompleted
+        }
+        other => RetainedOutcome::Query(other.map(Box::new)),
+    }
+}
+
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn admit_history_preview(
         &mut self,
@@ -187,10 +196,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             };
             let id = completion.id().clone();
             self.state.sessions.opening.previews.remove(&token);
-            self.state.outcomes.outcomes.remove(&id);
-            self.state.outcomes.order.retain(|entry| entry != &id);
-            self.state
-                .retain(id, RetainedOutcome::Query(actual.map(Box::new)));
+            self.state.outcomes.remove(&id);
+            self.state.retain(id, history_outcome(actual));
         }
         let finished = std::mem::take(&mut self.state.sessions.opening.preview_finished);
         for pending in finished {
@@ -211,15 +218,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
             };
             if let Some(actual) = actual {
-                self.state.outcomes.outcomes.remove(pending.completion.id());
+                self.state.outcomes.remove(pending.completion.id());
                 self.state
-                    .outcomes
-                    .order
-                    .retain(|id| id != pending.completion.id());
-                self.state.retain(
-                    pending.completion.id().clone(),
-                    RetainedOutcome::Query(actual.map(Box::new)),
-                );
+                    .retain(pending.completion.id().clone(), history_outcome(actual));
             } else {
                 self.state
                     .sessions
@@ -229,45 +230,31 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         while self.state.sessions.opening.preview_finished.len() > crate::OUTCOME_CAPACITY {
-            if let Some(expired) = self.state.sessions.opening.preview_finished.pop_front() {
-                self.state
-                    .outcomes
-                    .outcomes
-                    .insert(expired.completion.id().clone(), RetainedOutcome::Expired);
-            }
-        }
-        if let Ok(mut registry) = self.inner.query_completions.try_lock() {
-            let expired: Vec<_> = self
+            let pending = self
                 .state
                 .sessions
                 .opening
-                .preview_ids
-                .iter()
-                .filter(|id| {
-                    !self
-                        .state
-                        .sessions
-                        .opening
-                        .previews
-                        .values()
-                        .any(|p| p.completion.id() == *id)
-                        && !self
-                            .state
-                            .sessions
-                            .opening
-                            .preview_finished
-                            .iter()
-                            .any(|p| p.completion.id() == *id)
-                        && matches!(
-                            self.state.outcomes.get(id),
-                            None | Some(RetainedOutcome::Expired)
-                        )
-                })
-                .cloned()
-                .collect();
-            for id in expired {
-                registry.remove(&id);
-                self.state.sessions.opening.preview_ids.remove(&id);
+                .preview_finished
+                .pop_front()
+                .expect("overflow");
+            // Never abandon a live original receipt when the settlement backlog
+            // is full. A candidate that could not pass its fence cannot succeed.
+            let result = match pending.result {
+                Some(Err(error)) => error,
+                _ => BackendError::new(
+                    ErrorCode::QueueFull,
+                    "history settlement capacity exhausted",
+                ),
+            };
+            let _ = pending.completion.complete(Err(result));
+            if let Ok(octarium_api::RequestPoll::Ready(actual)) = pending
+                .completion
+                .handle()
+                .wait_timeout(std::time::Duration::ZERO)
+            {
+                self.state.outcomes.remove(pending.completion.id());
+                self.state
+                    .retain(pending.completion.id().clone(), history_outcome(actual));
             }
         }
     }
@@ -394,9 +381,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return Ok(None);
         };
         Ok(Some(match pending.completion.handle().try_poll()? {
-            octarium_api::RequestPoll::Ready(actual) => {
-                RetainedOutcome::Query(actual.map(Box::new))
-            }
+            octarium_api::RequestPoll::Ready(actual) => history_outcome(actual),
             octarium_api::RequestPoll::Pending => RetainedOutcome::Pending(RequestPhase::Executing),
         }))
     }
@@ -408,11 +393,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: SessionKey,
         completion: QueryCompletion,
     ) {
-        self.state
-            .sessions
-            .opening
-            .preview_ids
-            .insert(completion.id().clone());
         self.state
             .sessions
             .opening

@@ -23,8 +23,33 @@ pub(crate) struct Inner {
     pub(super) hub: EventHub<Published, BackendEvent>,
     pub(super) summaries: summaries::ResidentHub,
     pub(super) command_completions: Mutex<HashMap<RequestId, CommandCompletion>>,
-    pub(super) query_completions: Mutex<HashMap<RequestId, QueryCompletion>>,
+    pub(super) query_completions: Mutex<QueryCompletions>,
     pub(super) admission: Mutex<lifecycle::Admission>,
+}
+
+#[derive(Default)]
+pub(super) struct QueryCompletions {
+    pub(super) active: HashMap<RequestId, QueryCompletion>,
+    terminal: std::collections::HashSet<RequestId>,
+    order: VecDeque<RequestId>,
+}
+
+impl QueryCompletions {
+    pub(super) fn reclaim(&mut self) {
+        use octarium_api::requests::RequestPhase;
+        self.active.retain(|id, completion| {
+            if !matches!(completion.phase(), Ok(RequestPhase::Completed)) {
+                return true;
+            }
+            self.terminal.insert(id.clone());
+            self.order.push_back(id.clone());
+            if self.order.len() > OUTCOME_CAPACITY {
+                self.terminal
+                    .remove(&self.order.pop_front().expect("terminal entry"));
+            }
+            false
+        });
+    }
 }
 
 /// Host-only stamps commit with session rows under the hub publication lock.
@@ -89,9 +114,7 @@ impl LocalBackend {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn lock_query_completions(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<RequestId, QueryCompletion>> {
+    fn lock_query_completions(&self) -> std::sync::MutexGuard<'_, QueryCompletions> {
         self.inner
             .query_completions
             .lock()
@@ -322,7 +345,7 @@ impl Backend for LocalBackend {
             .try_lock()
             .map_err(lifecycle::lock_error)?;
         let (handle, completion) = self.inner.query_queue.admit(query)?;
-        completions.insert(handle.id().clone(), completion);
+        completions.active.insert(handle.id().clone(), completion);
         Ok(handle)
     }
 
@@ -440,7 +463,14 @@ impl Backend for LocalBackend {
         if let Some(completion) = self.lock_command_completions().get(request).cloned() {
             return completion.cancel();
         }
-        if let Some(completion) = self.lock_query_completions().get(request).cloned() {
+        let completion = {
+            let queries = self.lock_query_completions();
+            if queries.terminal.contains(request) {
+                return Ok(octarium_api::Cancellation::AlreadyCompleted);
+            }
+            queries.active.get(request).cloned()
+        };
+        if let Some(completion) = completion {
             return completion.cancel();
         }
         Err(BackendError::new(

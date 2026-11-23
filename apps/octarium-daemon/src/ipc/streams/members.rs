@@ -6,12 +6,12 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{
     BackendHandle, ErrorCode, SubscriptionPoll, WorkspaceKey,
+    events::Wake,
     observe::{
         Control, Cursor, Interest, Open,
         summary::{Inventory, ResidentChange, ResidentSubscription, WorkspaceChange},
@@ -26,18 +26,25 @@ use octarium_wire::{
         WireBaseline, WireChange, WireControl, WireDelivery, WireEvent, WireInterest, WireStreamId,
     },
 };
+use tokio::sync::{Notify, oneshot};
 
-use super::StreamRegistry;
+use super::{StreamRegistry, task};
 use crate::{
     backend::state::DaemonState,
     ipc::{
-        control::writer::{CloseReason, Writer},
+        control::writer::{CloseReason, PreparedPayload, Writer},
         outcome,
     },
 };
 
+/// Topology and authorization changes publish no wake, so registry rows are
+/// re-read on this bound. Member facts arrive through the resident feeds.
 const POLL: Duration = Duration::from_millis(100);
+const CONTENTION_BUDGET: Duration = Duration::from_secs(1);
 const MAX_ROWS: usize = 4096;
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn open(
     state: &Arc<DaemonState>,
@@ -89,29 +96,24 @@ pub(super) fn open(
             ),
         );
     }
-    let (start, accepted) = std::sync::mpsc::channel();
-    let result = thread::Builder::new()
-        .name("octarium-member-summaries".into())
-        .spawn({
-            let state = state.clone();
-            let writer = writer.clone();
-            let slots = streams.downgrade();
-            move || {
-                if accepted.recv().is_ok() {
-                    run(&state, &open, &writer, &stop);
-                }
-                if let Some(slots) = slots.upgrade() {
-                    slots.remove_if_same(subscription, &stop);
-                }
+    let notify = Arc::new(Notify::new());
+    // Unsubscribe and connection teardown latch this slot's stop flag and wake
+    // the task; a stale observer can never inherit its replacement's slot.
+    streams.wake_on_stop(subscription, &stop, notify.clone());
+    // The baseline must not overtake its own Open reply. The task waits on this
+    // gate and exits without publishing when the reply cannot be delivered.
+    let (start, started) = oneshot::channel();
+    let _observer = tokio::spawn({
+        let state = state.clone();
+        let writer = writer.clone();
+        let slots = streams.clone();
+        async move {
+            if started.await.is_ok() {
+                run(state, open, writer, stop.clone(), notify, &slots).await;
             }
-        });
-    if result.is_err() {
-        streams.remove(subscription);
-        return writer.send_failed(
-            id,
-            WireBackendError::new(WireErrorCode::WorkerFailed, "cannot start member observer"),
-        );
-    }
+            slots.remove_if_same(subscription, &stop);
+        }
+    });
     if writer.deliver_result(OperationResult::new(id, outcome::completed(&subscription))) {
         let _ = start.send(());
     }
@@ -122,25 +124,60 @@ struct Source {
     feed: ResidentSubscription,
 }
 
-fn run(state: &DaemonState, open: &Open, writer: &Writer, stop: &AtomicBool) {
-    let registry = state.member_registry();
+async fn run(
+    state: Arc<DaemonState>,
+    open: Open,
+    writer: Writer,
+    stop: Arc<AtomicBool>,
+    notify: Arc<Notify>,
+    slots: &StreamRegistry,
+) {
+    let subscription = open.stream.subscription.0.get();
+    let sender = task::Delivery {
+        writer: &writer,
+        stop: &stop,
+        wake: &notify,
+    };
+    let enqueue = |pending: &mut Option<Vec<u8>>| {
+        slots
+            .with_matching(subscription, &stop, || task::queue(&writer, pending))
+            .ok_or_else(|| WireBackendError::new(WireErrorCode::NotOpen, "member observer closed"))
+    };
+    let wake = task::callback(&notify);
     let mut sources = HashMap::new();
     let mut previous = None;
     let mut cursor = Cursor(0);
     let mut contended_since = None;
     while !stop.load(Ordering::Acquire) && !writer.is_closed() {
-        let inventory = match capture(state, &registry, &mut sources) {
+        // The registry read and every resident poll are synchronous and may
+        // contend with an owner, so they never run on the reactor thread.
+        let captured = task::blocking({
+            let state = state.clone();
+            let wake = wake.clone();
+            let mut sources = std::mem::take(&mut sources);
+            move || {
+                let registry = state.member_registry();
+                let inventory = capture(&state, &registry, &mut sources, &wake);
+                (sources, inventory)
+            }
+        })
+        .await;
+        let Some((restored, inventory)) = captured else {
+            break;
+        };
+        sources = restored;
+        let inventory = match inventory {
             Ok(Some(inventory)) => {
                 contended_since = None;
                 inventory
             }
             Ok(None)
-                if contended_since
-                    .get_or_insert_with(std::time::Instant::now)
-                    .elapsed()
-                    < Duration::from_secs(1) =>
+                if contended_since.get_or_insert_with(Instant::now).elapsed()
+                    < CONTENTION_BUDGET =>
             {
-                thread::sleep(POLL);
+                if !task::wait(&stop, &writer, &notify, Some(POLL)).await {
+                    break;
+                }
                 continue;
             }
             _ => break,
@@ -157,7 +194,9 @@ fn run(state: &DaemonState, open: &Open, writer: &Writer, stop: &AtomicBool) {
             Some(before) => {
                 let changes = changes(before, &inventory);
                 if changes.is_empty() {
-                    thread::sleep(POLL);
+                    if !task::wait(&stop, &writer, &notify, Some(POLL)).await {
+                        break;
+                    }
                     continue;
                 }
                 let Some(next) = cursor.0.checked_add(1).map(Cursor) else {
@@ -187,27 +226,54 @@ fn run(state: &DaemonState, open: &Open, writer: &Writer, stop: &AtomicBool) {
                 }),
             },
         };
+        // Recheck unsubscribe before delivery so a stopped observer never
+        // publishes an event its lane no longer owns.
         if stop.load(Ordering::Acquire) {
             return;
         }
-        if !writer.send_event(event) {
+        let payload = task::blocking({
+            let writer = writer.clone();
+            move || writer.prepare_payload(FrameKind::Event, event)
+        })
+        .await;
+        let Some(Ok(payload)) = payload else {
+            break;
+        };
+        if sender
+            .event(
+                subscription,
+                payload,
+                Duration::from_millis(20),
+                task::ChunkFailure::CloseLane,
+                enqueue,
+            )
+            .await
+            .is_err()
+        {
             break;
         }
         cursor = next;
         previous = Some(inventory);
-        thread::sleep(POLL);
+        if !task::wait(&stop, &writer, &notify, Some(POLL)).await {
+            break;
+        }
     }
-    if !stop.load(Ordering::Acquire)
-        && !writer.is_closed()
-        && !writer.try_frame(
-            FrameKind::Resync,
-            &WireResync {
-                subscription: open.stream.subscription.0.get(),
-                revision: cursor.0,
-                reason: "member observation unavailable".into(),
-            },
-        )
-    {
+    if stop.load(Ordering::Acquire) || writer.is_closed() {
+        return;
+    }
+    let resync = WireResync {
+        subscription: open.stream.subscription.0.get(),
+        revision: cursor.0,
+        reason: "member observation unavailable".into(),
+    };
+    let lost = match writer.prepare_payload(FrameKind::Resync, &resync) {
+        Ok(PreparedPayload::Frame(frame)) => sender
+            .frame(frame, Duration::ZERO, enqueue)
+            .await
+            .is_err_and(|error| error.code != WireErrorCode::NotOpen),
+        _ => slots.with_matching(subscription, &stop, || ()).is_some(),
+    };
+    if lost {
         writer.close(CloseReason::SubscriptionLoss);
     }
 }
@@ -216,6 +282,7 @@ fn capture(
     state: &DaemonState,
     registry: &WorkspaceRegistryAdapter,
     sources: &mut HashMap<WorkspaceKey, Source>,
+    wake: &Wake,
 ) -> Result<Option<Inventory>, octarium_api::BackendError> {
     let RegistryAccess::Ready(mut inventory) = registry.try_member_inventory(MAX_ROWS)? else {
         return Ok(None);
@@ -229,7 +296,7 @@ fn capture(
     for row in &mut inventory.workspaces {
         if let Some(owner) = owners.get(&row.workspace)
             && !sources.contains_key(&row.workspace)
-            && let Ok(feed) = owner.resident_summaries(None)
+            && let Ok(feed) = owner.resident_summaries(Some(wake.clone()))
         {
             sources.insert(
                 row.workspace.clone(),

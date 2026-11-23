@@ -1,5 +1,8 @@
 //! Committed entry observations share projection, but not history receipt authority.
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+};
 
 use super::{
     ConversationState, HistoryEffect, MessageVisibility, NormalizedMessage, SessionEntry,
@@ -305,19 +308,18 @@ impl ConversationState {
             if let Some(id) = &entry.meta.id {
                 self.applied_history_entry_ids.remove(id);
             }
-            let projected_raw = match &entry.kind {
-                SessionEntryKind::Message(message)
-                | SessionEntryKind::CustomMessage(message)
-                | SessionEntryKind::BranchSummary(message)
-                | SessionEntryKind::Compaction(message) => &message.raw,
-                _ => &entry.meta.raw,
-            };
-            if let Some(index) = self
-                .hidden_history_entries
-                .iter()
-                .position(|raw| raw == projected_raw)
+            if let Some(index) =
+                self.hidden_history_entries
+                    .iter()
+                    .position(|raw| match &entry.kind {
+                        SessionEntryKind::Message(message)
+                        | SessionEntryKind::CustomMessage(message)
+                        | SessionEntryKind::BranchSummary(message)
+                        | SessionEntryKind::Compaction(message) => raw == &message.raw,
+                        _ => raw == &entry.meta.raw,
+                    })
             {
-                self.hidden_history_entries.remove(index);
+                Arc::make_mut(&mut self.hidden_history_entries).remove(index);
             }
         }
         pending

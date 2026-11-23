@@ -1993,7 +1993,11 @@ impl TryFrom<&octarium_domain::session::projection::ConversationSnapshot>
                 .iter()
                 .map(WireEntryMetadata::from)
                 .collect(),
-            hidden_history_entries: value.hidden_history_entries.clone(),
+            hidden_history_entries: value
+                .hidden_history_entries
+                .iter()
+                .map(|raw| raw.value().into_owned())
+                .collect(),
             hidden_live_messages: value.hidden_live_messages.iter().map(Into::into).collect(),
             pending_appended_entries: value
                 .pending_appended_entries
@@ -2072,7 +2076,12 @@ impl TryFrom<WireConversationSnapshot>
             context_tokens: value.context_tokens,
             usage: value.usage.map(Into::into),
             history_entries: value.history_entries.into_iter().map(Into::into).collect(),
-            hidden_history_entries: value.hidden_history_entries,
+            hidden_history_entries: value
+                .hidden_history_entries
+                .into_iter()
+                .map(Into::into)
+                .collect::<Vec<_>>()
+                .into(),
             hidden_live_messages: value
                 .hidden_live_messages
                 .into_iter()
@@ -2141,7 +2150,7 @@ impl From<&domain_history::EntryMeta> for WireEntryMetadata {
             id: value.id.clone(),
             parent_id: value.parent_id.clone(),
             timestamp: value.timestamp.clone(),
-            raw: value.raw.clone(),
+            raw: value.raw.value().into_owned(),
             canonical_kind: value.canonical_kind.into(),
         }
     }

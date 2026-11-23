@@ -7,9 +7,8 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, RwLock, RwLockReadGuard,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        mpsc::{self, SyncSender, TrySendError},
     },
     thread,
     time::{Duration, Instant},
@@ -32,6 +31,7 @@ use octarium_wire::{
         WireCancellation, WirePermissionGrant, WirePermissionReleased, WireProjectAgentSettings,
     },
 };
+use tokio::sync::{OwnedRwLockReadGuard, RwLock, RwLockReadGuard};
 
 use super::{
     git::GitService,
@@ -43,12 +43,8 @@ mod archive;
 mod provisioning;
 mod removal;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
-/// Concurrent operations the daemon executes at once.
-const EXECUTOR_THREADS: usize = 4;
-/// Operations queued behind the executor before admission is refused.
-const EXECUTOR_QUEUE: usize = 128;
 /// How long a retiring workspace may take to release its handle.
 const RETIREMENT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Permission interests one connection may retain before backpressure.
@@ -57,8 +53,6 @@ const MAX_GRANTS_PER_CONNECTION: usize = 256;
 const MAX_PENDING_CANCELS_PER_CONNECTION: usize = 64;
 /// How long an unmatched cancellation can wait for its operation to begin.
 const PENDING_CANCEL_TTL: Duration = Duration::from_secs(30);
-
-type Job = Box<dyn FnOnce() + Send + 'static>;
 
 /// The single owner of backend execution for this process.
 pub struct DaemonState {
@@ -69,7 +63,7 @@ pub struct DaemonState {
     workspaces: Mutex<HashMap<WorkspaceKey, WorkspaceSlot>>,
     /// Serializes acquisition publication with captured registry deletion.
     /// Normal admissions try-lock so a draining removal never blocks a caller.
-    workspace_admission: RwLock<()>,
+    workspace_admission: Arc<RwLock<()>>,
     #[cfg(test)]
     provisioning_preflight: Mutex<
         Option<
@@ -98,7 +92,6 @@ pub struct DaemonState {
     pub(crate) files: super::files::FileService,
     #[cfg(unix)]
     file_operations: octarium_store::persistence::FileOperationJournal,
-    executor: Executor,
     stopping: AtomicBool,
     in_flight: AtomicUsize,
     grants: Mutex<HashMap<u64, PermissionGrant>>,
@@ -107,6 +100,9 @@ pub struct DaemonState {
     next_recovery_grant: AtomicU64,
     inflight: Mutex<HashMap<(u64, u64), InflightRequest>>,
     close_owners: Mutex<HashMap<u64, octarium_api::SessionCloseOwner>>,
+    // An IPC job may still be in a blocking phase at the shutdown deadline.
+    // Keep the store locked for as long as that job owns daemon state.
+    store_lock: Option<super::host::lock::StoreLock>,
 }
 
 #[cfg(unix)]
@@ -184,7 +180,7 @@ impl DaemonState {
             capabilities,
             owner: Mutex::new(owner),
             workspaces: Mutex::new(HashMap::new()),
-            workspace_admission: RwLock::new(()),
+            workspace_admission: Arc::new(RwLock::new(())),
             #[cfg(test)]
             provisioning_preflight: Mutex::new(None),
             tickets: Mutex::new(HashMap::new()),
@@ -199,7 +195,6 @@ impl DaemonState {
             files: super::files::FileService::default(),
             #[cfg(unix)]
             file_operations,
-            executor: Executor::new(),
             stopping: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             grants: Mutex::new(HashMap::new()),
@@ -208,7 +203,13 @@ impl DaemonState {
             next_recovery_grant: AtomicU64::new(0),
             inflight: Mutex::new(HashMap::new()),
             close_owners: Mutex::new(HashMap::new()),
+            store_lock: None,
         }
+    }
+
+    pub(crate) fn with_store_lock(mut self, lock: super::host::lock::StoreLock) -> Self {
+        self.store_lock = Some(lock);
+        self
     }
 
     #[cfg(test)]
@@ -219,6 +220,15 @@ impl DaemonState {
         >,
     ) {
         *self.provisioning_preflight.lock_or_recover() = Some(preflight);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_workspace_handle(&self, key: &WorkspaceKey, handle: BackendHandle) {
+        self.workspaces
+            .lock_or_recover()
+            .get_mut(key)
+            .unwrap()
+            .handle = handle;
     }
 
     pub fn info(&self) -> &BackendInfo {
@@ -908,12 +918,19 @@ impl DaemonState {
     /// Keep an admitted mutation inside the original registry generation until
     /// its receipt settles. Removal uses an exclusive, nonblocking fence.
     pub(crate) fn workspace_operation(&self) -> Result<RwLockReadGuard<'_, ()>, WireBackendError> {
-        self.workspace_admission.try_read().map_err(|_| {
-            WireBackendError::new(
-                WireErrorCode::Busy,
-                "workspace operations are temporarily fenced by a registry transition",
-            )
-        })
+        self.workspace_admission
+            .try_read()
+            .map_err(|_| workspace_fenced())
+    }
+
+    /// Hold the same nonblocking fence across an asynchronous command receipt.
+    pub(crate) fn owned_workspace_operation(
+        &self,
+    ) -> Result<OwnedRwLockReadGuard<()>, WireBackendError> {
+        self.workspace_admission
+            .clone()
+            .try_read_owned()
+            .map_err(|_| workspace_fenced())
     }
 
     /// Resolve the handle a business operation runs against.
@@ -979,7 +996,15 @@ impl DaemonState {
         expected: Option<u64>,
         use_grant: impl FnOnce(&BackendHandle, u64) -> Result<T, WireBackendError>,
     ) -> Result<T, WireBackendError> {
-        let slots = self.workspaces.lock_or_recover();
+        let slots = if expected.is_some() {
+            // Observation delivery revalidates on the reactor. A concurrent
+            // retirement can hold this lock while it admits owner work.
+            self.workspaces.try_lock().map_err(|_| {
+                WireBackendError::new(WireErrorCode::Busy, "workspace detail lease is contended")
+            })?
+        } else {
+            self.workspaces.lock_or_recover()
+        };
         let slot = slots
             .get(workspace)
             .filter(|slot| slot.release.is_none() && slot.owners.contains_key(&origin))
@@ -1095,26 +1120,19 @@ impl DaemonState {
         })
     }
 
-    /// Run one admitted operation on the executor.
-    pub fn execute(&self, job: Job) -> Result<(), WireBackendError> {
-        if self.stopping.load(Ordering::Acquire) {
+    /// Count accepted IPC work even while a receipt observer is parked.
+    /// Register before checking stopping. The sequentially consistent order
+    /// shared with shutdown prevents both sides missing the other's update.
+    pub(crate) fn track_operation(self: &Arc<Self>) -> Result<OperationActivity, WireBackendError> {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        let activity = OperationActivity(self.clone());
+        if self.stopping.load(Ordering::SeqCst) {
             return Err(WireBackendError::new(
                 WireErrorCode::Stopping,
                 "the daemon is stopping and refuses new work",
             ));
         }
-        self.in_flight.fetch_add(1, Ordering::AcqRel);
-        match self.executor.submit(job) {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                self.finish_one();
-                Err(error)
-            }
-        }
-    }
-
-    pub(crate) fn finish_one(&self) {
-        self.in_flight.fetch_sub(1, Ordering::AcqRel);
+        Ok(activity)
     }
 
     /// Retain a permission consumer interest for one connection.
@@ -1369,7 +1387,7 @@ impl DaemonState {
             // Fresh execution admission holds this same lock through the host
             // enqueue. Shutdown wins before that enqueue or fences later work.
             let _slots = self.workspaces.lock_or_recover();
-            self.stopping.store(true, Ordering::Release);
+            self.stopping.store(true, Ordering::SeqCst);
         }
         self.outputs.shutdown();
         self.git.begin_shutdown();
@@ -1379,7 +1397,7 @@ impl DaemonState {
 
     pub fn quiesce(&self, timeout: Duration) {
         let deadline = Instant::now() + timeout;
-        while self.in_flight.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+        while self.in_flight.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }
     }
@@ -1415,48 +1433,17 @@ impl DaemonState {
     }
 }
 
-struct Executor {
-    sender: SyncSender<Job>,
+fn workspace_fenced() -> WireBackendError {
+    WireBackendError::new(
+        WireErrorCode::Busy,
+        "workspace operations are temporarily fenced by a registry transition",
+    )
 }
 
-impl Executor {
-    fn new() -> Self {
-        let (sender, receiver) = mpsc::sync_channel::<Job>(EXECUTOR_QUEUE);
-        let receiver = Arc::new(Mutex::new(receiver));
-        for index in 0..EXECUTOR_THREADS {
-            let receiver = receiver.clone();
-            thread::Builder::new()
-                .name(format!("octarium-daemon-worker-{index}"))
-                .spawn(move || {
-                    loop {
-                        let job = {
-                            let receiver = match receiver.lock() {
-                                Ok(receiver) => receiver,
-                                Err(poisoned) => poisoned.into_inner(),
-                            };
-                            match receiver.recv() {
-                                Ok(job) => job,
-                                Err(_) => return,
-                            }
-                        };
-                        job();
-                    }
-                })
-                .expect("spawning a daemon worker");
-        }
-        Self { sender }
-    }
+pub(crate) struct OperationActivity(Arc<DaemonState>);
 
-    fn submit(&self, job: Job) -> Result<(), WireBackendError> {
-        self.sender.try_send(job).map_err(|error| match error {
-            TrySendError::Full(_) => WireBackendError::new(
-                WireErrorCode::QueueFull,
-                "the daemon execution queue is full; retry later",
-            ),
-            TrySendError::Disconnected(_) => WireBackendError::new(
-                WireErrorCode::Stopping,
-                "the daemon execution queue is closed",
-            ),
-        })
+impl Drop for OperationActivity {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
     }
 }

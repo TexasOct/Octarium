@@ -212,8 +212,14 @@ mod tests {
             decoded,
             crate::lifecycle::WireRetainedOutcome::TransientCompleted
         ));
-        let error = decoded.to_api().expect_err("no retained secret result");
-        assert_eq!(error.code, crate::error::WireErrorCode::ResultNotRetained);
+        assert!(matches!(
+            decoded.to_api().unwrap(),
+            octarium_api::requests::RetainedOutcome::TransientCompleted
+        ));
+        let error = crate::error::WireBackendError::new(
+            crate::error::WireErrorCode::ResultNotRetained,
+            "no retained secret result",
+        );
         assert_eq!(
             serde_json::to_string(&error.code).unwrap(),
             "\"result_not_retained\""

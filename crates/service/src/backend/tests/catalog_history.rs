@@ -291,7 +291,8 @@ fn settings_timeout_preserves_real_history_receipt_and_retry_serializes_reads() 
         h.worker.state.sessions.sessions[&key.session]
             .conversation()
             .history_entries[0]
-            .raw["extra"],
+            .raw
+            .value()["extra"],
         serde_json::json!({"keep":"raw"})
     );
     assert_eq!(
@@ -355,7 +356,7 @@ fn settings_timeout_preserves_real_history_receipt_and_retry_serializes_reads() 
     assert_eq!(conversation.last_entry_id.as_deref(), Some("unknown-entry"));
     assert_eq!(conversation.leaf_id.as_deref(), Some("setting-entry"));
     assert_eq!(
-        conversation.history_entries[1].raw["payload"],
+        conversation.history_entries[1].raw.value()["payload"],
         serde_json::json!({"keep":"unknown"})
     );
     assert_eq!(h.command_count("set_thinking_level"), 1);

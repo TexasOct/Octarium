@@ -7,13 +7,14 @@
 //! that both count from sequence one from replaying each other's outcomes.
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Mutex, mpsc},
+    sync::Mutex,
     time::Duration,
 };
 
 use octarium_api::requests::RequestPhase;
 use octarium_protocol::RequestId;
 use octarium_sync::PoisonExt;
+use tokio::sync::oneshot;
 
 /// Operations retained per daemon epoch. Older completed outcomes are evicted
 /// first; a full ledger refuses new work instead of dropping a live operation.
@@ -45,11 +46,11 @@ pub enum Admission {
     /// This id has not been seen: execute the operation.
     Fresh,
     /// The operation is running; wait for its retained outcome.
-    Attached(mpsc::Receiver<serde_json::Value>),
+    Attached(oneshot::Receiver<serde_json::Value>),
     /// A same-lane history reply will already arrive for this sequence.
     HistoryInProgress,
     /// The operation already finished; replay this outcome.
-    Completed(serde_json::Value),
+    Completed(serde_json::Value, WorkKind),
     /// The ledger cannot retain another operation.
     Full,
     TransientCompleted,
@@ -58,7 +59,7 @@ pub enum Admission {
 enum Entry {
     TransientCompleted,
     Pending {
-        waiters: Vec<mpsc::Sender<serde_json::Value>>,
+        waiters: Vec<oneshot::Sender<serde_json::Value>>,
         kind: WorkKind,
         phase: RequestPhase,
         api: Option<ApiRequest>,
@@ -102,7 +103,9 @@ impl Ledger {
         let key = (origin, id.clone());
         match inner.entries.get_mut(&key) {
             Some(Entry::TransientCompleted) => return Admission::TransientCompleted,
-            Some(Entry::Completed { value, .. }) => return Admission::Completed(value.clone()),
+            Some(Entry::Completed { value, kind, .. }) => {
+                return Admission::Completed(value.clone(), *kind);
+            }
             Some(Entry::Pending {
                 kind: WorkKind::HistoryPage | WorkKind::ViewportVerification,
                 ..
@@ -111,7 +114,7 @@ impl Ledger {
                 if waiters.len() >= MAX_ATTACHED_WAITERS {
                     return Admission::Full;
                 }
-                let (sender, receiver) = mpsc::channel();
+                let (sender, receiver) = oneshot::channel();
                 waiters.push(sender);
                 return Admission::Attached(receiver);
             }
@@ -361,7 +364,7 @@ mod tests {
         ));
         ledger.finish(7, &id(1), serde_json::json!({"done": true}));
         match ledger.begin(7, &id(1), WorkKind::Query) {
-            Admission::Completed(value) => assert_eq!(value, serde_json::json!({"done": true})),
+            Admission::Completed(value, _) => assert_eq!(value, serde_json::json!({"done": true})),
             _ => panic!("a retained outcome must replay"),
         }
     }
@@ -396,7 +399,7 @@ mod tests {
             serde_json::json!({"status": "failed", "error": {"code": "result_not_retained"}});
         ledger.finish(7, &id, receipt.clone());
         assert!(
-            matches!(ledger.begin(7, &id, WorkKind::HistoryPage), Admission::Completed(value) if value == receipt)
+            matches!(ledger.begin(7, &id, WorkKind::HistoryPage), Admission::Completed(value, WorkKind::HistoryPage) if value == receipt)
         );
         assert!(matches!(
             ledger.begin(8, &id, WorkKind::HistoryPage),
@@ -512,7 +515,7 @@ mod tests {
         ledger.finish(7, &id(2), serde_json::json!({"done": true}));
         assert!(matches!(
             ledger.begin(7, &id(2), WorkKind::Command),
-            Admission::Completed(_)
+            Admission::Completed(..)
         ));
     }
 
@@ -523,20 +526,18 @@ mod tests {
             ledger.begin(7, &id(2), WorkKind::Command),
             Admission::Fresh
         ));
-        let receiver = match ledger.begin(7, &id(2), WorkKind::Command) {
+        let mut receiver = match ledger.begin(7, &id(2), WorkKind::Command) {
             Admission::Attached(receiver) => receiver,
             _ => panic!("a running operation must accept an attachment"),
         };
         ledger.finish(7, &id(2), serde_json::json!({"done": true}));
         assert_eq!(
-            receiver
-                .recv_timeout(ATTACH_TIMEOUT)
-                .expect("attached result"),
+            receiver.try_recv().expect("attached result"),
             serde_json::json!({"done": true})
         );
         assert!(matches!(
             ledger.begin(7, &id(2), WorkKind::Command),
-            Admission::Completed(_)
+            Admission::Completed(..)
         ));
     }
 }

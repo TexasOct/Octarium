@@ -13,12 +13,12 @@ use std::{
 use octarium_api::{BackendHandle, ServiceId, WorkspaceKey};
 use octarium_protocol::{OutputErrorCode, OutputGrant};
 use octarium_sync::PoisonExt;
-use octarium_transport::OutputSignal;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     error::{WireBackendError, WireErrorCode},
     pty::WirePtyOutputGrant,
 };
+use tokio::sync::Notify;
 
 // Preserve the existing >64-terminal navigation workload while bounding
 // outstanding byte credit to 128 * 256 KiB = 32 MiB process-wide.
@@ -32,16 +32,26 @@ pub(crate) struct OutputLease {
     pub terminal: u64,
     pub cursor: u64,
     pub backend: BackendHandle,
-    pub signal: Arc<OutputSignal>,
+    pub signal: Arc<Notify>,
     revoked: AtomicBool,
+    revocation: Notify,
 }
 impl OutputLease {
     pub fn revoked(&self) -> bool {
         self.revoked.load(Ordering::Acquire)
     }
+    /// Separate from producer wakes: a blocked write must not consume a
+    /// publication that the pump still needs to observe after sending.
+    pub async fn wait_for_revocation(&self) {
+        if !self.revoked() {
+            self.revocation.notified().await;
+        }
+    }
+
     fn revoke(&self) {
         self.revoked.store(true, Ordering::Release);
-        self.signal.notify();
+        self.signal.notify_one();
+        self.revocation.notify_one();
     }
 }
 struct Grant {
@@ -83,6 +93,12 @@ impl OutputRegistry {
         terminal: u64,
         cursor: u64,
     ) -> Result<WirePtyOutputGrant, WireBackendError> {
+        // Keep entropy I/O outside the lock shared by asynchronous output
+        // admission, input and revocation.
+        let mut secret = [0; 32];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut secret))
+            .map_err(|_| error(WireErrorCode::WorkerFailed))?;
         let mut inner = self.inner.lock_or_recover();
         if inner.stopping {
             return Err(error(WireErrorCode::Stopping));
@@ -95,7 +111,7 @@ impl OutputRegistry {
             origin.streams.retain(|s| s.strong_count() > 0);
         }
         // Revocation removes authority immediately, not resource ownership:
-        // count leases until pumps AND their credit readers actually finish.
+        // count leases until the lane and both its directions actually finish.
         // This survives removing an origin and concurrent re-acquisition.
         inner.live.retain(|lease| lease.strong_count() > 0);
         let count = inner.live.len();
@@ -113,10 +129,6 @@ impl OutputRegistry {
         if count >= MAX_STREAMS || owner.grants.len() + owner.streams.len() >= PER_ORIGIN {
             return Err(error(WireErrorCode::QueueFull));
         }
-        let mut secret = [0; 32];
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(&mut secret))
-            .map_err(|_| error(WireErrorCode::WorkerFailed))?;
         let lease = Arc::new(OutputLease {
             workspace,
             service: backend.identity(),
@@ -125,6 +137,7 @@ impl OutputRegistry {
             cursor,
             signal: Arc::default(),
             revoked: AtomicBool::new(false),
+            revocation: Notify::new(),
         });
         owner.highwater = seq;
         owner.request_highwater = request_seq;

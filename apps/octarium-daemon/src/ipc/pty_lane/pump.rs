@@ -2,7 +2,6 @@
 //! Native I/O and connection admission are supplied by the composition edge.
 use std::{
     sync::{Arc, Mutex},
-    thread,
     time::Duration,
 };
 
@@ -10,15 +9,22 @@ use anyhow::{Result, anyhow};
 use octarium_api::events::SubscriptionPoll;
 use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputErrorCode, OutputMessage};
 use octarium_sync::PoisonExt;
-use octarium_transport::{
-    FRAME_WRITE_TIMEOUT, FrameLane, Transport, TransportError, send_frame_interruptible,
-};
+use octarium_transport::{FRAME_WRITE_TIMEOUT, TransportError};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputMetadata, WirePtyStatus},
 };
 
-use crate::backend::state::{DaemonState, pty_output::OutputLease};
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    backend::{
+        pty::WriteCompletion,
+        state::{DaemonState, pty_output::OutputLease},
+    },
+    ipc::unix::UnixHalf,
+};
 
 struct Progress {
     generation: u64,
@@ -31,50 +37,40 @@ struct Progress {
     input_result: Option<(u64, InputResult)>,
 }
 
-pub(super) fn serve(
-    lane: FrameLane,
-    lease: Arc<OutputLease>,
-    state: Arc<DaemonState>,
+pub(super) async fn serve(
+    mut reader: UnixHalf,
+    mut writer: UnixHalf,
+    lease: &OutputLease,
+    state: &DaemonState,
 ) -> Result<()> {
-    let FrameLane {
-        reader,
-        writer,
-        mut cancel,
-    } = lane;
-    let result = serve_inner(reader, writer, cancel.as_mut(), lease, state);
-    // Setup failures must cancel native I/O too, not merely drop handle wrappers.
-    let _ = cancel.shutdown();
-    result
-}
-
-fn serve_inner(
-    mut reader: Box<dyn Transport>,
-    mut writer: Box<dyn Transport>,
-    cancel: &mut dyn Transport,
-    lease: Arc<OutputLease>,
-    state: Arc<DaemonState>,
-) -> Result<()> {
-    let signal = lease.signal.clone();
     state
         .pty
-        .watch(&lease.workspace, &lease.service, lease.terminal, &signal)
+        .watch(
+            &lease.workspace,
+            &lease.service,
+            lease.terminal,
+            &lease.signal,
+        )
         .map_err(|_| anyhow!("PTY output source unavailable"))?;
-    let until = std::time::Instant::now() + Duration::from_secs(2);
+    let until = tokio::time::Instant::now() + Duration::from_secs(2);
     let mut events = loop {
         if lease.revoked() {
             return Err(anyhow!("PTY output revoked before Ready"));
         }
-        let wake = signal.clone();
+        let wake = lease.signal.clone();
         match lease
             .backend
-            .snapshot_subscribe(Vec::new(), Some(Arc::new(move || wake.notify())))
+            .snapshot_subscribe(Vec::new(), Some(Arc::new(move || wake.notify_one())))
         {
             Ok(events) => break events,
             Err(error)
                 if error.code == octarium_api::ErrorCode::Busy
-                    && std::time::Instant::now() < until =>
+                    && tokio::time::Instant::now() < until =>
             {
-                signal.wait(Some(std::time::Instant::now() + Duration::from_millis(1)));
+                tokio::select! {
+                    () = lease.wait_for_revocation() => return Err(anyhow!("PTY output revoked before Ready")),
+                    () = tokio::time::sleep(Duration::from_millis(1)) => {}
+                }
             }
             Err(_) => return Err(anyhow!("PTY metadata subscription unavailable")),
         }
@@ -100,83 +96,30 @@ fn serve_inner(
         input_pending: false,
         input_result: None,
     }));
-    let shared = progress.clone();
-    let receiver_signal = signal.clone();
-    let input_state = state.clone();
-    let input_lease = lease.clone();
-    let receiver = thread::Builder::new()
-        .name("pty-output-credit".into())
-        .spawn(move || {
-            while let Ok(frame) = reader.receive() {
-                let message = OutputMessage::decode(&frame);
-                if let Ok(OutputMessage::InputData { sequence, bytes }) = message {
-                    {
-                        let mut p = shared.lock_or_recover();
-                        if p.input_pending || p.input_sequence.checked_add(1) != Some(sequence) {
-                            p.invalid = true;
-                            p.closed = true;
-                            break;
-                        }
-                        p.input_sequence = sequence;
-                        p.input_pending = true;
-                    }
-                    let completed = shared.clone();
-                    let wake = receiver_signal.clone();
-                    let mut completion =
-                        Some(crate::backend::pty::WriteCompletion::new(move |result| {
-                            completed.lock_or_recover().input_result = Some((sequence, result));
-                            wake.notify();
-                        }));
-                    if !input_state.outputs.admit_input(&input_lease, || {
-                        input_state.pty.write_observed(
-                            &input_lease.workspace,
-                            &input_lease.service,
-                            input_lease.terminal,
-                            bytes,
-                            completion.take().expect("original input completion"),
-                        );
-                    }) {
-                        completion
-                            .expect("refused input completion")
-                            .finish(InputResult::NotAdmitted);
-                    }
-                    continue;
-                }
-                let mut p = shared.lock_or_recover();
-                match message {
-                    Ok(OutputMessage::Consumed {
-                        generation,
-                        next: _,
-                    }) if generation < p.generation => {}
-                    Ok(OutputMessage::Consumed { generation, next })
-                        if generation == p.generation && next >= p.consumed && next <= p.sent =>
-                    {
-                        p.consumed = next
-                    }
-                    _ => {
-                        p.invalid = true;
-                        p.closed = true;
-                        break;
-                    }
-                }
-                drop(p);
-                receiver_signal.notify();
-            }
-            shared.lock_or_recover().closed = true;
-            receiver_signal.notify();
-        })?;
     crate::logging::client_connected(crate::logging::Lane::PtyOutput);
-    let result = pump(
-        writer.as_mut(),
-        &state,
-        &lease,
-        &progress,
-        &mut events,
-        initial,
-        cursor,
-    );
-    let _ = cancel.shutdown();
-    let _ = receiver.join();
+    let result = {
+        // Both directions belong to this peer task; credit and input can still
+        // arrive while the writer awaits socket space. No detached reader.
+        let reading = receive(&mut reader, state, lease, &progress);
+        let writing = pump(
+            &mut writer,
+            state,
+            lease,
+            &progress,
+            &mut events,
+            initial,
+            cursor,
+        );
+        tokio::pin!(reading, writing);
+        tokio::select! {
+            invalid = &mut reading => {
+                // Invalid input may still get a protocol error, but EOF
+                // tears down an in-flight write without waiting for it.
+                if invalid { writing.await } else { Ok(()) }
+            }
+            result = &mut writing => result,
+        }
+    };
     let result = match result {
         Err(error)
             if lease.revoked() && matches!(error.downcast_ref(), Some(TransportError::Closed)) =>
@@ -190,8 +133,76 @@ fn serve_inner(
     }
     result
 }
-fn pump(
-    lane: &mut dyn Transport,
+async fn receive(
+    reader: &mut UnixHalf,
+    state: &DaemonState,
+    lease: &OutputLease,
+    progress: &Arc<Mutex<Progress>>,
+) -> bool {
+    while let Ok(frame) = reader.receive().await {
+        tokio::task::consume_budget().await;
+        let message = OutputMessage::decode(&frame);
+        if let Ok(OutputMessage::InputData { sequence, bytes }) = message {
+            {
+                let mut p = progress.lock_or_recover();
+                if p.input_pending || p.input_sequence.checked_add(1) != Some(sequence) {
+                    p.invalid = true;
+                    break;
+                }
+                p.input_sequence = sequence;
+                p.input_pending = true;
+            }
+            let completed = progress.clone();
+            let wake = lease.signal.clone();
+            let mut completion = Some(WriteCompletion::new(move |result| {
+                completed.lock_or_recover().input_result = Some((sequence, result));
+                wake.notify_one();
+            }));
+            if !state.outputs.admit_input(lease, || {
+                state.pty.write_observed(
+                    &lease.workspace,
+                    &lease.service,
+                    lease.terminal,
+                    bytes,
+                    completion.take().expect("original input completion"),
+                );
+            }) {
+                completion
+                    .expect("refused input completion")
+                    .finish(InputResult::NotAdmitted);
+            }
+            continue;
+        }
+        {
+            let mut p = progress.lock_or_recover();
+            match message {
+                Ok(OutputMessage::Consumed { generation, .. }) if generation < p.generation => {
+                    continue;
+                }
+                Ok(OutputMessage::Consumed { generation, next })
+                    if generation == p.generation && next >= p.consumed && next <= p.sent =>
+                {
+                    p.consumed = next;
+                }
+                _ => {
+                    p.invalid = true;
+                    break;
+                }
+            }
+        }
+        lease.signal.notify_one();
+    }
+    let invalid = {
+        let mut progress = progress.lock_or_recover();
+        progress.closed = true;
+        progress.invalid
+    };
+    lease.signal.notify_one();
+    invalid
+}
+
+async fn pump(
+    lane: &mut UnixHalf,
     state: &DaemonState,
     lease: &OutputLease,
     progress: &Mutex<Progress>,
@@ -200,7 +211,7 @@ fn pump(
     mut cursor: u64,
 ) -> Result<()> {
     if lease.revoked() {
-        send(lane, lease, OutputMessage::Error(OutputErrorCode::Revoked))?;
+        send(lane, lease, OutputMessage::Error(OutputErrorCode::Revoked)).await?;
         return Ok(());
     }
     let mapping = state
@@ -223,53 +234,54 @@ fn pump(
                 Vec::new()
             },
         },
-    )?;
+    )
+    .await?;
     let mut metadata = Vec::new();
     let mut ended = false;
     let mut metadata_closed = false;
     loop {
+        tokio::task::consume_budget().await;
         if lease.revoked() {
-            send(lane, lease, OutputMessage::Error(OutputErrorCode::Revoked))?;
+            send(lane, lease, OutputMessage::Error(OutputErrorCode::Revoked)).await?;
             return Ok(());
         }
-        let (generation, available, input_result) = {
+        let (closed, invalid, generation, available, input_result) = {
             let mut p = progress.lock_or_recover();
-            if p.closed {
-                let invalid = p.invalid;
-                drop(p);
-                if invalid {
-                    send(
-                        lane,
-                        lease,
-                        OutputMessage::Error(OutputErrorCode::InvalidCursor),
-                    )?;
-                }
-                return Ok(());
-            }
             let result = p.input_result.take();
-            if result.is_some() {
-                p.input_pending = false;
-            }
             (
+                p.closed,
+                p.invalid,
                 p.generation,
                 (OUTPUT_WINDOW_BYTES as u64).saturating_sub(p.sent - p.consumed) as usize,
                 result,
             )
         };
+        if closed {
+            if invalid {
+                send(
+                    lane,
+                    lease,
+                    OutputMessage::Error(OutputErrorCode::InvalidCursor),
+                )
+                .await?;
+            }
+            return Ok(());
+        }
         // Input completion is never gated by parser-consumed output credit.
         if let Some((sequence, result)) = input_result {
-            send(lane, lease, OutputMessage::InputResult { sequence, result })?;
+            send(lane, lease, OutputMessage::InputResult { sequence, result }).await?;
+            progress.lock_or_recover().input_pending = false;
         }
         let mut retry_metadata = false;
         while !metadata_closed {
             match events.subscription.try_poll() {
-                Ok(SubscriptionPoll::Event(_)) => {}
+                Ok(SubscriptionPoll::Event(_)) => tokio::task::consume_budget().await,
                 Ok(SubscriptionPoll::Empty) => break,
                 Ok(SubscriptionPoll::ResyncRequired { .. }) => {
                     let wake = lease.signal.clone();
                     match lease
                         .backend
-                        .snapshot_subscribe(Vec::new(), Some(Arc::new(move || wake.notify())))
+                        .snapshot_subscribe(Vec::new(), Some(Arc::new(move || wake.notify_one())))
                     {
                         Ok(subscription) => *events = subscription,
                         Err(error) if error.code == octarium_api::ErrorCode::Busy => {
@@ -306,7 +318,7 @@ fn pump(
             agent: output.agent,
         })?;
         if new_metadata != metadata {
-            send(lane, lease, OutputMessage::Metadata(new_metadata.clone()))?;
+            send(lane, lease, OutputMessage::Metadata(new_metadata.clone())).await?;
             metadata = new_metadata;
         }
         if output.gap {
@@ -330,7 +342,8 @@ fn pump(
                     next: cursor,
                     prelude: output.replay_prelude,
                 },
-            )?;
+            )
+            .await?;
             continue;
         }
         if !ended && !output.bytes.is_empty() {
@@ -346,7 +359,8 @@ fn pump(
                     offset,
                     bytes: output.bytes,
                 },
-            )?;
+            )
+            .await?;
             continue;
         }
         if !ended
@@ -367,21 +381,42 @@ fn pump(
                         generation,
                         next: cursor,
                     },
-                )?;
+                )
+                .await?;
                 ended = true;
             }
         }
         // Append, credit, service reducer and revocation all use this coalesced
         // signal. Registering precedes snapshots, so no byte/status wake is lost.
-        lease
-            .signal
-            .wait(retry_metadata.then(|| std::time::Instant::now() + Duration::from_millis(1)));
+        if retry_metadata {
+            tokio::select! {
+                () = lease.signal.notified() => {},
+                () = tokio::time::sleep(Duration::from_millis(1)) => {},
+            }
+        } else {
+            lease.signal.notified().await;
+        }
     }
 }
-fn send(lane: &mut dyn Transport, lease: &OutputLease, message: OutputMessage) -> Result<()> {
+
+async fn send(lane: &mut UnixHalf, lease: &OutputLease, message: OutputMessage) -> Result<()> {
+    let revoked_notice = matches!(message, OutputMessage::Error(OutputErrorCode::Revoked));
     let frame = message
         .encode()
         .map_err(|_| anyhow!("invalid PTY output message"))?;
-    send_frame_interruptible(lane, &frame, FRAME_WRITE_TIMEOUT, || lease.revoked())?;
+    if revoked_notice {
+        // Best effort when immediately writable; never await socket space.
+        tokio::select! {
+            biased;
+            result = lane.send(&frame, FRAME_WRITE_TIMEOUT) => result?,
+            () = lease.wait_for_revocation() => return Err(TransportError::Closed.into()),
+        }
+    } else {
+        tokio::select! {
+            biased;
+            () = lease.wait_for_revocation() => return Err(TransportError::Closed.into()),
+            result = lane.send(&frame, FRAME_WRITE_TIMEOUT) => result?,
+        }
+    }
     Ok(())
 }

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ops::{Deref, DerefMut},
     sync::Arc,
 };
@@ -62,9 +63,113 @@ impl HistoryBatch {
     }
 }
 
+/// Original JSON value, shared by the metadata and hidden-history projection.
+#[derive(Clone, Debug)]
+pub struct HistoryRaw(Option<Arc<RawStorage>>);
+
+#[derive(Debug)]
+enum RawStorage {
+    Value(Value),
+    Json(Box<str>),
+}
+
+impl HistoryRaw {
+    /// Pack large opaque records without changing the parsed JSON value. Fall
+    /// back if the configured JSON parser cannot round-trip an exact number.
+    pub fn compact(value: Value) -> Self {
+        fn exact(a: &Value, b: &Value) -> bool {
+            match (a, b) {
+                (Value::Number(a), Value::Number(b)) if a.is_f64() && b.is_f64() => {
+                    a.as_f64().map(f64::to_bits) == b.as_f64().map(f64::to_bits)
+                }
+                (Value::Object(a), Value::Object(b)) => {
+                    a.len() == b.len()
+                        && a.iter()
+                            .all(|(k, v)| b.get(k).is_some_and(|other| exact(v, other)))
+                }
+                (Value::Array(a), Value::Array(b)) => {
+                    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| exact(a, b))
+                }
+                _ => a == b,
+            }
+        }
+        if let Ok(encoded) = serde_json::to_string(&value)
+            && encoded.len() >= 4096
+            && serde_json::from_str(&encoded).is_ok_and(|decoded| exact(&decoded, &value))
+        {
+            return Self(Some(Arc::new(RawStorage::Json(encoded.into_boxed_str()))));
+        }
+        value.into()
+    }
+
+    pub fn value(&self) -> Cow<'_, Value> {
+        match self.0.as_deref() {
+            None => Cow::Borrowed(&Value::Null),
+            Some(RawStorage::Value(value)) => Cow::Borrowed(value),
+            Some(RawStorage::Json(json)) => {
+                Cow::Owned(serde_json::from_str(json).expect("verified history JSON"))
+            }
+        }
+    }
+
+    pub fn value_mut(&mut self) -> &mut Value {
+        if !matches!(
+            self.0.as_mut().and_then(Arc::get_mut),
+            Some(RawStorage::Value(_))
+        ) {
+            self.0 = Some(Arc::new(RawStorage::Value(self.value().into_owned())));
+        }
+        let Some(RawStorage::Value(value)) = self.0.as_mut().and_then(Arc::get_mut) else {
+            unreachable!("exclusive history JSON")
+        };
+        value
+    }
+
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl From<Value> for HistoryRaw {
+    fn from(value: Value) -> Self {
+        Self((!value.is_null()).then(|| Arc::new(RawStorage::Value(value))))
+    }
+}
+
+impl PartialEq for HistoryRaw {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other)
+            || matches!((self.0.as_deref(), other.0.as_deref()),
+                (Some(RawStorage::Json(a)), Some(RawStorage::Json(b))) if a == b)
+            || self.value() == other.value()
+    }
+}
+
+impl PartialEq<Value> for HistoryRaw {
+    fn eq(&self, other: &Value) -> bool {
+        self.value().as_ref() == other
+    }
+}
+
+impl serde::Serialize for HistoryRaw {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.value().as_ref().serialize(serializer)
+    }
+}
+
 /// Shared original entry bytes and identity; snapshots never duplicate its JSON tree.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct EntryMeta(Arc<EntryMetadata>);
+
+impl PartialEq for EntryMeta {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
 
 /// Proven classification of a native entry relative to the chat transcript.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -84,7 +189,7 @@ pub struct EntryMetadata {
     pub id: Option<String>,
     pub parent_id: Option<String>,
     pub timestamp: Option<String>,
-    pub raw: Value,
+    pub raw: HistoryRaw,
     /// Confirmed only when a typed entry kind was applied; appended observations
     /// remain [`CanonicalEntryKind::Unknown`] until reconciled.
     pub canonical_kind: CanonicalEntryKind,
@@ -95,13 +200,13 @@ impl EntryMeta {
         id: Option<String>,
         parent_id: Option<String>,
         timestamp: Option<String>,
-        raw: Value,
+        raw: impl Into<HistoryRaw>,
     ) -> Self {
         Self(Arc::new(EntryMetadata {
             id,
             parent_id,
             timestamp,
-            raw,
+            raw: raw.into(),
             canonical_kind: CanonicalEntryKind::Unknown,
         }))
     }
@@ -122,10 +227,11 @@ impl EntryMeta {
     /// Unconfirmed observations are retained before classification; a later
     /// confirmed row with the same source metadata is the same observation.
     pub(crate) fn same_source(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.parent_id == other.parent_id
-            && self.timestamp == other.timestamp
-            && self.raw == other.raw
+        Arc::ptr_eq(&self.0, &other.0)
+            || (self.id == other.id
+                && self.parent_id == other.parent_id
+                && self.timestamp == other.timestamp
+                && self.raw == other.raw)
     }
 }
 

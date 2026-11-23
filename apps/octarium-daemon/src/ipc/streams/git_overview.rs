@@ -1,17 +1,17 @@
 //! Workspace-scoped, read-only Git status. A subscription is not a Git job.
+//!
+//! Git and encoding run in bounded steps; native changes wake the observer.
 use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
-    thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{
     WorkspaceKey,
-    observe::{Control, Cursor, GitScope, Interest, Open},
+    observe::{Control, Cursor, GitScope, Interest, Open, resources::GitOverview},
 };
 use octarium_protocol::{FrameKind, OperationRequest};
 use octarium_wire::{
@@ -19,12 +19,20 @@ use octarium_wire::{
     lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody},
     observe::{WireBaseline, WireChange, WireControl, WireDelivery, WireEvent, WireGitOverview},
 };
+use tokio::sync::{Notify, oneshot};
 
-use super::StreamRegistry;
+use super::{StreamRegistry, task};
 use crate::{
-    backend::state::DaemonState,
+    backend::{
+        git::overview::{Hold, Source},
+        state::DaemonState,
+    },
     ipc::control::writer::{CloseReason, PreparedPayload, Writer},
 };
+
+// Lease revocation is not a Git watcher event.
+const LEASE_RECHECK: Duration = Duration::from_millis(40);
+const DELIVERY_WAIT: Duration = Duration::from_millis(20);
 
 pub(super) fn open(
     state: &Arc<DaemonState>,
@@ -87,27 +95,7 @@ pub(super) fn open(
             WireBackendError::new(WireErrorCode::Backpressure, "Git overview slot unavailable"),
         );
     }
-    let (start, accepted) = mpsc::channel();
-    let producer = Producer {
-        state: state.clone(),
-        writer: writer.clone(),
-        origin,
-        workspace,
-        generation,
-        open,
-        stop: stop.clone(),
-    };
-    let slots = streams.clone();
-    if thread::Builder::new()
-        .name("daemon-git-overview".into())
-        .spawn(move || {
-            if accepted.recv().is_ok() {
-                producer.run(&slots);
-            }
-            slots.remove_if_same(subscription, &producer.stop);
-        })
-        .is_err()
-    {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         streams.remove(subscription);
         return writer.send_failed(
             id,
@@ -116,7 +104,31 @@ pub(super) fn open(
                 "cannot start Git overview observer",
             ),
         );
-    }
+    };
+    let wake = Arc::new(Notify::new());
+    // Bind the slot's own teardown to the producer's idle wait before anything
+    // can remove it; a replaced slot never inherits this wake.
+    streams.wake_on_stop(subscription, &stop, wake.clone());
+    let producer = Arc::new(Producer {
+        state: state.clone(),
+        slots: streams.clone(),
+        writer: writer.clone(),
+        origin,
+        workspace,
+        generation,
+        open,
+        stop,
+        wake,
+    });
+    // No event may precede the Completed reply that hands out the subscription.
+    let (start, accepted) = oneshot::channel();
+    let task = producer.clone();
+    runtime.spawn(async move {
+        if accepted.await.is_ok() {
+            run(&task).await;
+        }
+        task.slots.remove_if_same(subscription, &task.stop);
+    });
     if writer.deliver_completed(id, subscription) {
         let _ = start.send(());
     }
@@ -124,12 +136,14 @@ pub(super) fn open(
 
 struct Producer {
     state: Arc<DaemonState>,
+    slots: StreamRegistry,
     writer: Writer,
     origin: u64,
     workspace: WorkspaceKey,
     generation: u64,
     open: Open,
     stop: Arc<AtomicBool>,
+    wake: Arc<Notify>,
 }
 
 impl Producer {
@@ -137,8 +151,13 @@ impl Producer {
         self.open.stream.subscription.0.get()
     }
 
-    fn with_slot<T>(&self, slots: &StreamRegistry, run: impl FnOnce() -> T) -> Option<T> {
-        slots.with_matching(self.subscription(), &self.stop, run)
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire) || self.writer.is_closed()
+    }
+
+    fn with_slot<T>(&self, run: impl FnOnce() -> T) -> Option<T> {
+        self.slots
+            .with_matching(self.subscription(), &self.stop, run)
     }
 
     fn current<T>(&self, run: impl FnOnce() -> T) -> Result<T, WireBackendError> {
@@ -150,44 +169,161 @@ impl Producer {
             })
     }
 
-    fn run(&self, slots: &StreamRegistry) {
-        let mut revision = 0;
-        if let Err(error) = self.produce(slots, &mut revision) {
-            let frame = self.writer.prepare_payload(
-                FrameKind::Resync,
-                WireResync {
-                    subscription: self.subscription(),
-                    revision,
-                    reason: error.detail,
-                },
-            );
-            // A terminal barrier belongs only to the original subscription,
-            // even when the workspace lease is already gone.
-            let queued = self.with_slot(slots, || match frame {
-                Ok(PreparedPayload::Frame(frame)) => self.writer.try_enqueue_guarded(frame),
-                _ => false,
-            });
-            if queued == Some(false) {
-                self.writer.close(CloseReason::SubscriptionLoss);
-            }
-        }
+    fn check_current(&self) -> Result<(), WireBackendError> {
+        self.current(|| ())
     }
 
-    fn produce(&self, slots: &StreamRegistry, revision: &mut u64) -> Result<(), WireBackendError> {
-        let hold = {
-            let _admission = self.state.workspace_operation()?;
-            // Register before an archive/registry transition can start. Keep
-            // the hold until the source (including its watcher) is dropped.
-            self.current(|| self.state.git.overviews.hold(&self.workspace))??
+    /// Register before an archive/registry transition can start. The hold is
+    /// kept until the source (including its watcher) is dropped.
+    fn hold(&self) -> Result<Hold<'_>, WireBackendError> {
+        let _admission = self.state.workspace_operation()?;
+        self.current(|| self.state.git.overviews.hold(&self.workspace))?
+    }
+
+    fn prepare(
+        &self,
+        value: &GitOverview,
+        revision: u64,
+        next: u64,
+    ) -> Result<PreparedPayload, WireBackendError> {
+        let value = WireGitOverview::try_from(value)?;
+        let delivery = if revision == 0 {
+            WireDelivery::Baseline {
+                opened: (&self.open.request).into(),
+                cursor: Cursor(next),
+                value: Box::new(WireBaseline::GitOverview(value)),
+            }
+        } else {
+            WireDelivery::Change {
+                base: Cursor(revision),
+                cursor: Cursor(next),
+                value: Box::new(WireChange::GitOverview(value)),
+            }
         };
-        let _hold = hold;
-        let root = self.state.file_workspace_root(&self.workspace)?;
-        self.current(|| ())?;
-        let source = self.state.git.overviews.subscribe(&self.workspace, &root)?;
-        let mut sent = None;
-        while !self.stop.load(Ordering::Acquire) && !self.writer.is_closed() {
-            self.current(|| ())?;
-            if let Some(value) = source.sample()?
+        self.writer
+            .prepare_payload(
+                FrameKind::Event,
+                WireSubscriptionEvent {
+                    subscription: self.subscription(),
+                    revision: next,
+                    event: WireSubscriptionEventBody::GitOverviewObservation {
+                        observation: Box::new(WireEvent {
+                            stream: (&self.open.stream).into(),
+                            interest: (&self.open.interest).try_into()?,
+                            delivery,
+                        }),
+                    },
+                },
+            )
+            .map_err(|_| {
+                WireBackendError::new(
+                    WireErrorCode::Oversized,
+                    "Git overview could not be encoded",
+                )
+            })
+    }
+
+    async fn deliver(
+        self: &Arc<Self>,
+        value: &Arc<GitOverview>,
+        revision: u64,
+        next: u64,
+    ) -> Result<(), WireBackendError> {
+        let producer = self.clone();
+        let value = value.clone();
+        let payload = task::blocking(move || producer.prepare(&value, revision, next))
+            .await
+            .ok_or_else(|| step_failed("Git overview encode step failed"))??;
+        task::Delivery {
+            writer: &self.writer,
+            stop: &self.stop,
+            wake: &self.wake,
+        }
+        .event(
+            self.subscription(),
+            payload,
+            DELIVERY_WAIT,
+            task::ChunkFailure::Resync,
+            |pending| {
+                self.with_slot(|| self.current(|| task::queue(&self.writer, pending)))
+                    .ok_or_else(|| {
+                        WireBackendError::new(WireErrorCode::NotOpen, "Git overview closed")
+                    })?
+            },
+        )
+        .await
+    }
+}
+
+async fn run(producer: &Arc<Producer>) {
+    let mut revision = 0;
+    if let Err(error) = produce(producer, &mut revision).await {
+        let frame = producer.writer.prepare_payload(
+            FrameKind::Resync,
+            WireResync {
+                subscription: producer.subscription(),
+                revision,
+                reason: error.detail,
+            },
+        );
+        // A terminal barrier belongs only to the original subscription, even
+        // when the workspace lease is already gone.
+        let queued = producer.with_slot(|| match frame {
+            Ok(PreparedPayload::Frame(frame)) => producer.writer.try_enqueue_guarded(frame),
+            _ => false,
+        });
+        if queued == Some(false) {
+            producer.writer.close(CloseReason::SubscriptionLoss);
+        }
+    }
+}
+
+async fn produce(producer: &Arc<Producer>, revision: &mut u64) -> Result<(), WireBackendError> {
+    let _hold = producer.hold()?;
+    let root = {
+        let state = producer.state.clone();
+        let workspace = producer.workspace.clone();
+        task::blocking(move || state.file_workspace_root(&workspace))
+            .await
+            .ok_or_else(|| step_failed("Git overview workspace root step failed"))?
+    }?;
+    producer.check_current()?;
+    let source: Arc<Source> = {
+        let state = producer.state.clone();
+        let workspace = producer.workspace.clone();
+        task::blocking(move || state.git.overviews.subscribe(&workspace, &root))
+            .await
+            .ok_or_else(|| step_failed("Git overview source step failed"))?
+    }?;
+    let result = observe_source(producer, revision, &source).await;
+    // The last source reference can stop and join the native watcher. Keep
+    // the workspace hold until that cleanup finishes, but not on the reactor.
+    task::blocking(move || drop(source)).await;
+    result
+}
+
+async fn observe_source(
+    producer: &Arc<Producer>,
+    revision: &mut u64,
+    source: &Arc<Source>,
+) -> Result<(), WireBackendError> {
+    // Install the receiver before sampling: a native change racing the first
+    // sample or a slow write stays visible to this subscriber.
+    let mut changes = source.changes();
+    let mut sent = None;
+    let mut refresh_due = Some(Instant::now());
+    while !producer.stopped() {
+        producer.check_current()?;
+        if changes.has_changed().unwrap_or(false)
+            || refresh_due.is_some_and(|at| at <= Instant::now())
+        {
+            changes.borrow_and_update();
+            let sample = source.clone();
+            let (sampled, deadline) = task::blocking(move || sample.sample_with_deadline())
+                .await
+                .ok_or_else(|| step_failed("Git overview sample step failed"))??;
+            refresh_due = deadline;
+            if let Some(value) = sampled
                 && !sent
                     .as_ref()
                     .is_some_and(|before| Arc::ptr_eq(before, &value))
@@ -195,74 +331,73 @@ impl Producer {
                 let next = revision
                     .checked_add(1)
                     .ok_or_else(|| WireBackendError::invalid("Git overview revision exhausted"))?;
-                let value_wire = WireGitOverview::try_from(value.as_ref())?;
-                let delivery = if *revision == 0 {
-                    WireDelivery::Baseline {
-                        opened: (&self.open.request).into(),
-                        cursor: Cursor(next),
-                        value: Box::new(WireBaseline::GitOverview(value_wire)),
-                    }
-                } else {
-                    WireDelivery::Change {
-                        base: Cursor(*revision),
-                        cursor: Cursor(next),
-                        value: Box::new(WireChange::GitOverview(value_wire)),
-                    }
-                };
-                self.writer.send_guarded_event(
-                    WireSubscriptionEvent {
-                        subscription: self.subscription(),
-                        revision: next,
-                        event: WireSubscriptionEventBody::GitOverviewObservation {
-                            observation: Box::new(WireEvent {
-                                stream: (&self.open.stream).into(),
-                                interest: (&self.open.interest).try_into()?,
-                                delivery,
-                            }),
-                        },
-                    },
-                    |frame| {
-                        let mut frame = frame;
-                        let deadline = std::time::Instant::now() + Duration::from_millis(20);
-                        loop {
-                            let result = self
-                                .with_slot(slots, || {
-                                    self.current(|| {
-                                        self.writer.try_enqueue_guarded_or_return(frame)
-                                    })
-                                })
-                                .ok_or_else(|| {
-                                    WireBackendError::new(
-                                        WireErrorCode::NotOpen,
-                                        "Git overview closed",
-                                    )
-                                })??;
-                            match result {
-                                Ok(()) => return Ok(()),
-                                Err(unsent)
-                                    if std::time::Instant::now() < deadline
-                                        && !self.writer.is_closed() =>
-                                {
-                                    frame = unsent
-                                }
-                                Err(_) => {
-                                    return Err(WireBackendError::new(
-                                        WireErrorCode::Backpressure,
-                                        "Git overview could not deliver an update",
-                                    ));
-                                }
-                            }
-                            thread::sleep(Duration::from_millis(2));
-                        }
-                    },
-                )?;
+                producer.deliver(&value, *revision, next).await?;
                 *revision = next;
                 sent = Some(value);
             }
-            // Inspect in-process watcher mail and advance lease lifetime. No
-            // Git command or filesystem enumeration runs on an idle tick.
-            thread::sleep(Duration::from_millis(40));
         }
-        Ok(())
+        let wait = refresh_due.map_or(LEASE_RECHECK, |at| {
+            at.saturating_duration_since(Instant::now())
+                .min(LEASE_RECHECK)
+        });
+        tokio::select! {
+            observed = changes.changed() => {
+                if observed.is_err() { break; }
+                // changed() consumes the notification. Make the next sample
+                // due; source-side debounce still governs actual Git reads.
+                refresh_due = Some(Instant::now());
+            }
+            running = task::wait(&producer.stop, &producer.writer, &producer.wake, Some(wait)) => {
+                if !running { break; }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn step_failed(detail: &str) -> WireBackendError {
+    WireBackendError::new(WireErrorCode::WorkerFailed, detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::sync_channel;
+
+    use super::*;
+
+    /// The producer parks on [`task::wait`] between samples. A connection
+    /// teardown removes the subscription slot without touching `stop` from this
+    /// side, so only the slot's registered wake may end that wait.
+    #[tokio::test]
+    async fn slot_teardown_wakes_the_producer_wait() {
+        let (sender, _receiver) = sync_channel(1);
+        let writer = Writer::for_test(sender, octarium_protocol::Limits::CEILING);
+        let streams = StreamRegistry::new();
+        let stop = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(Notify::new());
+        assert!(streams.reserve(7, stop.clone()).is_ok(), "slot reserved");
+        streams.wake_on_stop(7, &stop, wake.clone());
+
+        let (parked_stop, parked_wake) = (stop.clone(), wake.clone());
+        let parked_writer = writer.clone();
+        let waiter = tokio::spawn(async move {
+            task::wait(
+                &parked_stop,
+                &parked_writer,
+                &parked_wake,
+                Some(Duration::from_secs(30)),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiter.is_finished(), "producer must wait for a wake");
+
+        streams.shutdown();
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(10), waiter)
+                .await
+                .expect("slot teardown must wake the producer")
+                .unwrap()
+        );
     }
 }

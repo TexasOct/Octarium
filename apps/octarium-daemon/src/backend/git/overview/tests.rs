@@ -37,6 +37,29 @@ fn wait_for(source: &Source, predicate: impl Fn(&GitOverview) -> bool) -> Arc<Gi
     }
 }
 
+#[tokio::test]
+async fn native_change_wakes_each_git_observer() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    git(&root, &["init", "-b", "main"]);
+    let source = Pool::default().subscribe(&workspace(), &root).unwrap();
+    let mut first = source.changes();
+    let mut second = source.changes();
+    assert!(source.sample().unwrap().is_some());
+    first.borrow_and_update();
+    second.borrow_and_update();
+    git(&root, &["symbolic-ref", "HEAD", "refs/heads/another"]);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        first.changed().await.unwrap();
+        second.changed().await.unwrap();
+    })
+    .await
+    .expect("native change wakes both observers without sampling");
+    wait_for(&source, |value| {
+        value.status.head.branch.as_deref() == Some("another")
+    });
+}
+
 #[test]
 fn git_overview_shares_equal_roots_but_isolates_linked_worktrees() {
     let fixture = tempfile::tempdir().unwrap();

@@ -421,6 +421,12 @@ impl UnixAcceptor {
     }
 }
 
+impl AsRawFd for UnixAcceptor {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.listener.as_raw_fd()
+    }
+}
+
 impl Drop for UnixAcceptor {
     fn drop(&mut self) {
         let Ok(_lock) = endpoint_lock(&self.path) else {

@@ -280,11 +280,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 true
             }
             Query::PreviewSessionHistory { session, source } => {
-                self.state
-                    .sessions
-                    .opening
-                    .preview_ids
-                    .insert(completion.id().clone());
                 if let Err(error) =
                     self.admit_history_preview(session.clone(), source.clone(), completion.clone())
                 {
@@ -303,11 +298,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 true
             }
             Query::SessionHistoryAround { target } => {
-                self.state
-                    .sessions
-                    .opening
-                    .preview_ids
-                    .insert(completion.id().clone());
                 let result = self.bookmark_boundary(target).and_then(|boundary| {
                     self.admit_history_page(
                         target.session.clone(),
@@ -337,11 +327,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 before,
                 anchor,
             } => {
-                self.state
-                    .sessions
-                    .opening
-                    .preview_ids
-                    .insert(completion.id().clone());
                 if let Err(error) = self.admit_history_page(
                     session.clone(),
                     before.as_deref(),

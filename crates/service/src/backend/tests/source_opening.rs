@@ -49,7 +49,7 @@ fn explicit_saved_source_is_read_outside_the_creation_directory() {
     assert_eq!(batch.entries.len(), 8);
     assert_eq!(batch.leaf_id.as_deref(), Some("tail"));
     assert_eq!(
-        batch.entries[6].meta.raw["payload"],
+        batch.entries[6].meta.raw.value()["payload"],
         serde_json::json!([1,{"unknown":true}])
     );
     let retained = &h.worker.state.sessions.sessions[&key.session];
@@ -697,7 +697,7 @@ fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
     assert_eq!(batch.entries.len(), 8);
     assert_eq!(batch.leaf_id.as_deref(), Some("tail"));
     assert_eq!(
-        batch.entries[6].meta.raw["payload"],
+        batch.entries[6].meta.raw.value()["payload"],
         serde_json::json!([1,{"unknown":true}])
     );
     assert_eq!(fs::read(path).unwrap(), bytes);

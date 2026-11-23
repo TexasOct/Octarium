@@ -28,7 +28,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
     assert_eq!(batch.entries.len(), 8);
     assert_eq!(batch.leaf_id.as_deref(), Some("tail"));
     assert_eq!(
-        batch.entries[6].meta.raw["payload"],
+        batch.entries[6].meta.raw.value()["payload"],
         serde_json::json!([1,{"unknown":true}])
     );
     let resource = &h.worker.state.sessions.sessions[&key.session];

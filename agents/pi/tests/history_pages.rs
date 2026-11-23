@@ -202,7 +202,9 @@ fn assert_native_pages(fixture_env: &str, page_entries: usize, minimum_pages: us
         assert!(page.entries.len() <= page_entries);
         all.splice(
             0..0,
-            page.entries.into_iter().map(|entry| entry.meta.raw.clone()),
+            page.entries
+                .iter()
+                .map(|entry| entry.meta.raw.value().into_owned()),
         );
         pages += 1;
         cursor = page.next_older;

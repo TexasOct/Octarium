@@ -9,11 +9,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
-    thread,
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -28,12 +24,22 @@ use backend::{
     host::{Host, lock::StoreLock},
     state::DaemonState,
 };
-use ipc::{auth, control};
+use ipc::{auth, control, unix::UnixHalf};
 use octarium_bootstrap::LocalPaths;
 use octarium_host::{RuntimeDependencies, StartupConfig};
 use octarium_logging::LoggingGuard;
-use octarium_protocol::{Epoch, Limits, PROTOCOL_VERSION, ServerIdentity};
-use octarium_transport::{Transport, TransportError, UnixAcceptor, accept_first_frame};
+use octarium_protocol::{Epoch, FrameHeader, FrameKind, Limits, PROTOCOL_VERSION, ServerIdentity};
+use octarium_transport::{
+    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError, UnixAcceptor,
+    UnixTransport, prepare_accept,
+};
+use tokio::{
+    io::{Interest, unix::AsyncFd},
+    runtime::Runtime,
+    signal::unix::{SignalKind, signal},
+    sync::{OwnedSemaphorePermit, Semaphore, watch},
+    task::JoinSet,
+};
 
 fn main() -> Result<()> {
     // Native agent hooks run the daemon executable, never a UI entrypoint.
@@ -54,14 +60,27 @@ fn main() -> Result<()> {
     if let Some(guard) = logging.as_ref() {
         logging::install(guard.logger());
     }
-    let result = serve(path);
+    let result = (|| {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(control::IPC_BLOCKING_THREADS)
+            .thread_name("octarium-ipc")
+            .enable_io()
+            .enable_time()
+            .build()
+            .context("starting daemon Tokio runtime")?;
+        let result = serve(path, &runtime);
+        // Service shutdown already gave accepted work a bounded drain window.
+        runtime.shutdown_background();
+        result
+    })();
     if let Some(guard) = logging {
         logging::shutdown(guard);
     }
     result
 }
 
-fn serve(path: PathBuf) -> Result<()> {
+fn serve(path: PathBuf, runtime: &Runtime) -> Result<()> {
     // Open the backend before the socket exists: a client that can connect
     // must never reach a daemon that has not finished taking ownership.
     let config = StartupConfig::from_environment();
@@ -81,11 +100,18 @@ fn serve(path: PathBuf) -> Result<()> {
         })?,
         epoch: info.epoch.0,
     };
-    let state = Arc::new(DaemonState::new(owner, info, capabilities, service));
+    let state =
+        Arc::new(DaemonState::new(owner, info, capabilities, service).with_store_lock(store_lock));
     state.files.start_cleanup();
-    // Handle termination before the socket can be reached: once a client can
-    // connect, a stop request must drain rather than kill the process.
-    install_signal_handlers();
+    // Install signal receivers before publishing the endpoint. The main
+    // thread stays outside the runtime for synchronous backend shutdown.
+    let (term, interrupt) = {
+        let _entered = runtime.enter();
+        (
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::interrupt())?,
+        )
+    };
     logging::started(
         PROTOCOL_VERSION,
         octarium_wire::MIN_WIRE_SCHEMA_VERSION,
@@ -107,8 +133,6 @@ fn serve(path: PathBuf) -> Result<()> {
     fs::set_permissions(acceptor.path(), fs::Permissions::from_mode(0o600))
         .with_context(|| format!("making {} owner-only", acceptor.path().display()))
         .inspect_err(|_| logging::start_failed("socket_permissions"))?;
-    logging::listening(PROTOCOL_VERSION);
-
     acceptor
         .set_nonblocking(true)
         .context("making the listening socket pollable")
@@ -118,134 +142,181 @@ fn serve(path: PathBuf) -> Result<()> {
         epoch: state.info().epoch,
         hostname: metadata::hostname(),
     };
-    while !STOP.load(Ordering::Relaxed) {
-        let Some(mut lane) = acceptor
-            .try_accept()
-            .context("accepting a client")
-            .inspect_err(|_| logging::accept_failed())?
-        else {
-            thread::sleep(Duration::from_millis(20));
-            continue;
-        };
-        let previous = ACTIVE_CONNECTIONS.fetch_add(1, Ordering::AcqRel);
-        if previous >= MAX_CONNECTIONS {
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
-            logging::connection_refused(previous, MAX_CONNECTIONS);
-            continue;
+    let (stop, _) = watch::channel(false);
+    let context = Connections {
+        state: state.clone(),
+        identity,
+        token: expected_token.into(),
+        tasks: control::IpcTasks::new(runtime.handle().clone()),
+    };
+    let mut peers = JoinSet::new();
+    let accept_result =
+        runtime.block_on(context.accept(acceptor, term, interrupt, &stop, &mut peers));
+    logging::shutdown_started();
+    let shutdown_started = Instant::now();
+    stop.send_replace(true);
+    let shutdown_result = state.shutdown();
+    // Running frame routing and origin cleanup retain the state/store lock.
+    // Don't wait forever for native I/O or a failed backend to unwind.
+    if runtime
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some(result) = peers.join_next().await {
+                    log_connection_task(result);
+                }
+            })
+            .await
+        })
+        .is_err()
+    {
+        eprintln!("timed out draining daemon connections");
+    }
+    if let Err(error) = shutdown_result {
+        logging::shutdown_failed();
+        return Err(anyhow!("shutting the backend down: {error}"));
+    }
+    logging::stopped(shutdown_started.elapsed());
+    accept_result
+}
+
+// Output leases have their own 128-stream bound. Leave another 128 lane
+// slots for business/control connections and bounded in-flight handshakes.
+const MAX_CONNECTIONS: usize = 256;
+
+#[derive(Clone)]
+struct Connections {
+    state: Arc<DaemonState>,
+    identity: ServerIdentity,
+    token: Arc<str>,
+    tasks: control::IpcTasks,
+}
+
+impl Connections {
+    async fn accept(
+        self,
+        acceptor: UnixAcceptor,
+        mut term: tokio::signal::unix::Signal,
+        mut interrupt: tokio::signal::unix::Signal,
+        stop: &watch::Sender<bool>,
+        peers: &mut JoinSet<()>,
+    ) -> Result<()> {
+        let listener = AsyncFd::with_interest(acceptor, Interest::READABLE)
+            .context("registering the listening socket")
+            .inspect_err(|_| logging::start_failed("socket_registration"))?;
+        logging::listening(PROTOCOL_VERSION);
+        let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        loop {
+            tokio::select! {
+                biased;
+                _ = term.recv() => return Ok(()),
+                _ = interrupt.recv() => return Ok(()),
+                Some(result) = peers.join_next(), if !peers.is_empty() => log_connection_task(result),
+                socket = listener.async_io(Interest::READABLE, |listener| {
+                    listener.try_accept()?.ok_or_else(|| std::io::ErrorKind::WouldBlock.into())
+                }) => {
+                    let socket = socket.context("accepting a client").inspect_err(|_| logging::accept_failed())?;
+                    let Ok(slot) = slots.clone().try_acquire_owned() else {
+                        logging::connection_refused(MAX_CONNECTIONS, MAX_CONNECTIONS);
+                        continue;
+                    };
+                    peers.spawn(self.clone().serve(socket, stop.subscribe(), slot));
+                }
+            }
         }
-        let state = state.clone();
-        let identity = identity.clone();
-        let expected_token = expected_token.clone();
-        thread::spawn(move || {
-            let _slot = ConnectionSlot;
-            let first = match lane.receive_timeout(Duration::from_secs(5)) {
-                Ok(frame) => frame,
-                Err(TransportError::Timeout) => {
-                    logging::first_frame_timed_out();
-                    return;
-                }
-                Err(error) => {
-                    logging::transport_failed(&error);
-                    return;
-                }
-            };
-            // Native socket setup stays at the composition edge. IPC drivers
-            // receive explicit I/O ownership, not a cloneable Unix socket.
-            let mut lane = match octarium_transport::DuplexTransport::into_lane(
-                lane,
-                Duration::from_secs(2),
-            ) {
-                Ok(lane) => lane,
-                Err(error) => {
-                    logging::transport_failed(&error);
-                    return;
-                }
-            };
-            if octarium_protocol::FrameHeader::decode(&first)
-                .is_ok_and(|header| header.kind == octarium_protocol::FrameKind::OutputBind)
-            {
-                if let Err(error) = ipc::pty_lane::serve(lane, &first, &expected_token, state) {
-                    logging::connection_failed(
-                        logging::Lane::PtyOutput,
-                        "output",
-                        error.downcast_ref::<octarium_transport::TransportError>(),
-                    );
-                    eprintln!("PTY output connection ended: {error:#}");
-                }
+    }
+
+    async fn serve(
+        self,
+        socket: UnixTransport,
+        mut stop: watch::Receiver<bool>,
+        slot: OwnedSemaphorePermit,
+    ) {
+        let (mut reader, mut writer, cancel) = match split(socket) {
+            Ok(halves) => halves,
+            Err(error) => {
+                logging::transport_failed(&error);
                 return;
             }
-            let session = match accept_first_frame(
-                &mut lane,
+        };
+        let first = tokio::select! {
+            biased;
+            _ = stop.wait_for(|stop| *stop) => return,
+            result = tokio::time::timeout(Duration::from_secs(5), reader.receive()) => match result {
+                Ok(Ok(frame)) => frame,
+                Ok(Err(error)) => { logging::transport_failed(&error); return; }
+                Err(_) => { logging::first_frame_timed_out(); return; }
+            }
+        };
+        let _slot = slot;
+        if FrameHeader::decode(&first).is_ok_and(|header| header.kind == FrameKind::OutputBind) {
+            // Keep the async halves and native decoder, including read-ahead.
+            if let Err(error) = ipc::pty_lane::serve(
+                reader,
+                writer,
+                cancel,
                 &first,
-                identity,
+                &self.token,
+                self.state,
+                stop,
+            )
+            .await
+            {
+                logging::connection_failed(
+                    logging::Lane::PtyOutput,
+                    "output",
+                    error.downcast_ref::<TransportError>(),
+                );
+                eprintln!("PTY output connection ended: {error:#}");
+            }
+            return;
+        }
+        let handshake = async {
+            let (reply, session) = prepare_accept(
+                &first,
+                self.identity,
                 Limits::default(),
                 octarium_protocol::WireSchemaRange::new(
                     octarium_wire::MIN_WIRE_SCHEMA_VERSION,
                     octarium_wire::WIRE_SCHEMA_VERSION,
                 ),
-                |hello| {
-                    hello.check().and_then(|()| {
-                        auth::authorize(&expected_token, hello.credential.as_deref())
-                    })
-                },
-            ) {
-                Ok((session, _)) => session,
-                Err(error) => {
-                    let _ = lane.shutdown();
-                    logging::handshake_failed(&error);
-                    eprintln!("handshake failed: {error}");
-                    return;
-                }
-            };
-            logging::client_connected(logging::Lane::Business);
-            if let Err(error) = control::serve(lane, session, state) {
-                // The connection owner records its first typed terminal reason.
-                eprintln!("connection ended: {error:#}");
-            }
-        });
-    }
-
-    logging::shutdown_started();
-    let shutdown_started = Instant::now();
-    drop(acceptor);
-    if let Err(error) = state.shutdown() {
-        logging::shutdown_failed();
-        return Err(anyhow!("shutting the backend down: {error}"));
-    }
-    logging::stopped(shutdown_started.elapsed());
-    drop(store_lock);
-    Ok(())
-}
-
-/// Set when the process is asked to terminate.
-static STOP: AtomicBool = AtomicBool::new(false);
-/// Concurrent lanes this daemon accepts before refusing new peers.
-// Output leases have their own 128-stream bound. Leave another 128 lane
-// slots for business/control connections and bounded in-flight handshakes.
-const MAX_CONNECTIONS: usize = 256;
-static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
-
-/// Releases one connection slot when its serving thread ends.
-struct ConnectionSlot;
-
-impl Drop for ConnectionSlot {
-    fn drop(&mut self) {
-        ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+                |hello| auth::authorize(&self.token, hello.credential.as_deref()),
+            )?;
+            writer.send(&reply, Duration::from_secs(2)).await?;
+            session.map_err(HandshakeError::Refused)
+        };
+        let session = tokio::select! {
+            biased;
+            _ = stop.wait_for(|stop| *stop) => return,
+            result = handshake => match result {
+                Ok(session) => session,
+                Err(error) => { logging::handshake_failed(&error); return; }
+            },
+        };
+        logging::client_connected(logging::Lane::Business);
+        if let Err(error) = control::serve(
+            reader, writer, cancel, session, self.state, self.tasks, stop,
+        )
+        .await
+        {
+            eprintln!("connection ended: {error:#}");
+        }
     }
 }
 
-/// Treat a termination request as a request to shut the owned backend down.
-///
-/// The flag is lock-free, so recording it is safe inside the handler; the
-/// accept loop performs the orderly shutdown and then exits.
-fn install_signal_handlers() {
-    extern "C" fn mark(_: libc::c_int) {
-        STOP.store(true, Ordering::Relaxed);
-    }
-    let handler: extern "C" fn(libc::c_int) = mark;
-    unsafe {
-        libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
-        libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+fn split(
+    socket: UnixTransport,
+) -> Result<(UnixHalf, UnixHalf, Box<dyn Transport>), TransportError> {
+    let FrameLane {
+        reader,
+        writer,
+        cancel,
+    } = socket.into_lane(Duration::from_secs(2))?;
+    Ok((UnixHalf::new(reader)?, UnixHalf::new(writer)?, cancel))
+}
+
+fn log_connection_task(result: Result<(), tokio::task::JoinError>) {
+    if let Err(error) = result {
+        eprintln!("connection task failed: {error}");
     }
 }
 

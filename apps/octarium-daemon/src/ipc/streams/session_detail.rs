@@ -1,12 +1,11 @@
 //! Exact retained-session observation on a leased workspace lane.
 use std::{
+    num::NonZeroU64,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use octarium_api::{
@@ -25,14 +24,21 @@ use octarium_wire::{
     },
     session::{WireSessionSnapshot, WireSessionUpdate},
 };
+use tokio::sync::Notify;
 
-use super::StreamRegistry;
+use super::{StreamRegistry, task};
 use crate::{
     backend::state::DaemonState,
-    ipc::control::writer::{CloseReason, Writer},
+    ipc::control::writer::{CloseReason, PreparedPayload, Writer},
 };
 
-const POLL: Duration = Duration::from_millis(15);
+/// The observation parks on the source wake for session changes. Lease
+/// revocation, membership changes and a contended listener lock publish no wake
+/// on this session's own feed, so an idle observation still revisits that
+/// custody on this bounded fallback. Revocation latency is the only reason this
+/// stream keeps a timer at all.
+const REVALIDATE: Duration = Duration::from_millis(15);
+const DETAIL_QUEUE_WAIT: Duration = Duration::from_secs(2);
 
 const DETAIL_TIMELINE_ITEMS: usize = 300;
 
@@ -110,6 +116,9 @@ pub(super) fn open(
             ),
         );
     }
+    // Registered inside the snapshot/listener barrier in `session_detail`, so a
+    // change cannot publish between the bootstrap cursor and the observation.
+    let wake = Arc::new(Notify::new());
     let admitted = (|| {
         let wire: WireControl = serde_json::from_value(request.arguments)
             .map_err(|_| WireBackendError::invalid("invalid detail control"))?;
@@ -150,7 +159,7 @@ pub(super) fn open(
                 WireBackendError::new(WireErrorCode::NotFound, "session is not an active member")
             })?;
         let feed = backend
-            .session_detail(session, membership, None)
+            .session_detail(session, membership, Some(task::callback(&wake)))
             .map_err(|e| WireBackendError::from(&e))?;
         Ok((
             open,
@@ -180,41 +189,34 @@ pub(super) fn open(
             ),
         );
     }
-    let (start, accepted) = mpsc::channel();
+    // Latch the same coalescing wake the task waits on, so connection teardown
+    // stops observation instead of leaving it parked on the source.
+    streams.wake_on_stop(subscription, &stop, wake.clone());
+    let observation = Arc::new(Observation {
+        state: state.clone(),
+        writer: writer.clone(),
+        scope: Arc::new(scope),
+        open,
+        limit,
+        stop: stop.clone(),
+        wake,
+        slots: streams.clone(),
+    });
     let slots = streams.downgrade();
-    let worker_writer = writer.clone();
-    let state = state.clone();
-    let spawned = thread::Builder::new()
-        .name("octarium-session-detail".into())
-        .spawn(move || {
-            if accepted.recv().is_ok() {
-                Producer {
-                    state,
-                    writer: worker_writer,
-                    open,
-                    scope,
-                    limit,
-                    stop: stop.clone(),
-                }
-                .run(feed);
-            }
-            if let Some(slots) = slots.upgrade() {
-                slots.remove_if_same(subscription, &stop);
-            }
-        });
-    if spawned.is_err() {
-        streams.remove(subscription);
-        return writer.send_failed(
-            id,
-            WireBackendError::new(
-                WireErrorCode::WorkerFailed,
-                "cannot start session detail observer",
-            ),
-        );
+    // Started only after the positive reply is queued: a lost reply must not
+    // leave an observation the client cannot name.
+    if !writer.deliver_completed(id, subscription) {
+        if let Some(slots) = slots.upgrade() {
+            slots.remove_if_same(subscription, &stop);
+        }
+        return;
     }
-    if writer.deliver_completed(id, subscription) {
-        let _ = start.send(());
-    }
+    tokio::spawn(async move {
+        observation.run(feed).await;
+        if let Some(slots) = slots.upgrade() {
+            slots.remove_if_same(subscription, &stop);
+        }
+    });
 }
 
 struct Scope {
@@ -257,16 +259,19 @@ impl Scope {
     }
 }
 
-struct Producer {
+/// Observation authority plus ownership of the retained detail view.
+struct Observation {
     state: Arc<DaemonState>,
     writer: Writer,
+    scope: Arc<Scope>,
     open: Open,
-    scope: Scope,
     limit: usize,
     stop: Arc<AtomicBool>,
+    wake: Arc<Notify>,
+    slots: StreamRegistry,
 }
 
-impl Producer {
+impl Observation {
     fn key(&self) -> &SessionKey {
         let Interest::SessionDetail { session, .. } = &self.open.interest else {
             unreachable!()
@@ -281,7 +286,7 @@ impl Producer {
     fn event(
         &self,
         revision: u64,
-        publication: Option<std::num::NonZeroU64>,
+        publication: Option<NonZeroU64>,
         delivery: WireDelivery,
     ) -> WireSubscriptionEvent {
         WireSubscriptionEvent {
@@ -298,65 +303,132 @@ impl Producer {
         }
     }
 
-    fn enqueue(&self, frame: Vec<u8>) -> Result<(), WireBackendError> {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        let mut frame = Some(frame);
-        loop {
-            let result = self.scope.with_current(&self.state, self.key(), || {
-                if self.running()
-                    && self
-                        .writer
-                        .try_enqueue_guarded(frame.take().expect("unattempted enqueue"))
-                {
-                    Ok(())
-                } else {
-                    Err(WireBackendError::new(
-                        WireErrorCode::Backpressure,
-                        "detail frame could not be queued",
-                    ))
-                }
-            });
-            // A contended registry read never attempted the enqueue. Retry
-            // the same fragment off-lock, rechecking the grant before sending.
-            if result
-                .as_ref()
-                .is_err_and(|e| e.code == WireErrorCode::Busy)
-                && self.running()
-                && Instant::now() < deadline
-            {
-                thread::sleep(Duration::from_millis(2));
-                continue;
-            }
-            return result;
+    fn delivery(&self) -> task::Delivery<'_> {
+        task::Delivery {
+            writer: &self.writer,
+            stop: &self.stop,
+            wake: &self.wake,
         }
     }
 
-    fn run(self, feed: SessionDetailSubscription) {
-        let (revision, terminal) = self.observe(feed);
+    fn with_slot<T>(&self, action: impl FnOnce() -> T) -> Result<T, WireBackendError> {
+        self.slots
+            .with_matching(self.open.stream.subscription.0.get(), &self.stop, action)
+            .ok_or_else(|| {
+                WireBackendError::new(WireErrorCode::NotOpen, "session detail stream closed")
+            })
+    }
+
+    fn enqueue(&self, pending: &mut Option<Vec<u8>>) -> Result<(), WireBackendError> {
+        self.with_slot(|| {
+            self.scope.with_current(&self.state, self.key(), || {
+                task::queue(&self.writer, pending);
+                Ok(())
+            })
+        })?
+    }
+
+    /// Normalize and encode on the blocking pool, then release its permit
+    /// before waiting for any writer space.
+    fn prepare(
+        &self,
+        before: Option<Arc<SessionSnapshot>>,
+        next: Arc<SessionSnapshot>,
+        revision: u64,
+        next_revision: u64,
+        publication: NonZeroU64,
+    ) -> Option<(Arc<SessionSnapshot>, PreparedPayload)> {
+        // Normalize both ends through the exact same window codec.
+        let wire = WireSessionSnapshot::windowed(&next, self.limit).ok()?;
+        let Some(before) = before else {
+            // Encode before moving the wire view into the retained baseline.
+            let event = self.event(
+                next_revision,
+                Some(publication),
+                WireDelivery::Baseline {
+                    opened: (&self.open.request).into(),
+                    cursor: Cursor(next_revision),
+                    value: Box::new(WireBaseline::SessionDetail(Box::new(wire))),
+                },
+            );
+            let payload = self.writer.prepare_payload(FrameKind::Event, &event).ok()?;
+            let WireSubscriptionEventBody::SessionDetailObservation { observation, .. } =
+                event.event
+            else {
+                unreachable!("session detail baseline event");
+            };
+            let WireDelivery::Baseline { value, .. } = observation.delivery else {
+                unreachable!("session detail baseline delivery");
+            };
+            let WireBaseline::SessionDetail(wire) = *value else {
+                unreachable!("session detail baseline payload");
+            };
+            let view = SessionSnapshot::try_from(*wire).ok()?;
+            return Some((Arc::new(view), payload));
+        };
+        let view = SessionSnapshot::try_from(wire).ok()?;
+        let update = WireSessionUpdate::between(&before, &view, revision).ok()?;
+        let delivery = WireDelivery::Change {
+            base: Cursor(revision),
+            cursor: Cursor(next_revision),
+            value: Box::new(WireChange::SessionDetail(Box::new(update))),
+        };
+        let payload = self
+            .writer
+            .prepare_payload(
+                FrameKind::Event,
+                self.event(next_revision, Some(publication), delivery),
+            )
+            .ok()?;
+        Some((Arc::new(view), payload))
+    }
+
+    async fn run(self: &Arc<Self>, feed: SessionDetailSubscription) {
+        let (revision, terminal) = self.observe(feed).await;
         if !self.running() {
             return;
         }
         // Loss barriers also discard unfinished chunks before retiring this ID.
+        let enqueue =
+            |pending: &mut Option<Vec<u8>>| self.with_slot(|| task::queue(&self.writer, pending));
         if matches!(terminal, WireDelivery::Closed { .. })
-            && self.writer.send_event(self.event(revision, None, terminal))
+            && let Ok(PreparedPayload::Frame(frame)) = self
+                .writer
+                .prepare_payload(FrameKind::Event, self.event(revision, None, terminal))
+            && self
+                .delivery()
+                .frame(frame, Duration::from_millis(20), enqueue)
+                .await
+                .is_ok()
         {
             return;
         }
-        if !self.writer.try_frame(
+        let barrier = self.writer.prepare_payload(
             FrameKind::Resync,
-            &WireResync {
+            WireResync {
                 subscription: self.open.stream.subscription.0.get(),
                 revision,
                 reason: "session detail unavailable".into(),
             },
-        ) {
+        );
+        let lost = match barrier {
+            Ok(PreparedPayload::Frame(frame)) => self
+                .delivery()
+                .frame(frame, Duration::ZERO, enqueue)
+                .await
+                .is_err_and(|error| error.code != WireErrorCode::NotOpen),
+            _ => self.with_slot(|| ()).is_ok(),
+        };
+        if lost {
+            // No barrier could be confirmed: retire the lane instead of leaving
+            // a consumer to mistake its silence for a live stream.
             self.writer.close(CloseReason::SubscriptionLoss);
         }
     }
 
-    fn observe(&self, feed: SessionDetailSubscription) -> (u64, WireDelivery) {
+    async fn observe(self: &Arc<Self>, feed: SessionDetailSubscription) -> (u64, WireDelivery) {
         let mut revision = feed.cursor.revision;
-        let mut sent: Option<SessionSnapshot> = None;
+        let mut sent: Option<Arc<SessionSnapshot>> = None;
         let mut pending = Some((revision, feed.publication, feed.snapshot));
         let resync = |revision, reason| (revision, WireDelivery::Resync { reason });
         let closed = |revision, reason| (revision, WireDelivery::Closed { reason });
@@ -390,45 +462,41 @@ impl Producer {
                 }
             }
             if let Some((next_revision, publication, next)) = pending.take() {
-                let encoded = (|| {
-                    // Normalize both ends through the exact same window codec.
-                    let wire = WireSessionSnapshot::windowed(&next, self.limit)?;
-                    let view = SessionSnapshot::try_from(wire.clone())?;
-                    let delivery = match &sent {
-                        None => WireDelivery::Baseline {
-                            opened: (&self.open.request).into(),
-                            cursor: Cursor(next_revision),
-                            value: Box::new(WireBaseline::SessionDetail(Box::new(wire))),
-                        },
-                        Some(before) => WireDelivery::Change {
-                            base: Cursor(revision),
-                            cursor: Cursor(next_revision),
-                            value: Box::new(WireChange::SessionDetail(Box::new(
-                                WireSessionUpdate::between(before, &view, revision)?,
-                            ))),
-                        },
-                    };
-                    Ok::<_, WireBackendError>((view, delivery))
-                })();
-                let Ok((view, delivery)) = encoded else {
+                let step = {
+                    let channel = Arc::clone(self);
+                    let before = sent.clone();
+                    move || channel.prepare(before, next, revision, next_revision, publication)
+                };
+                let Some(Some((view, payload))) = task::blocking(step).await else {
                     return resync(revision, ResyncReason::SourceReset);
                 };
-                let send = self.writer.send_guarded_event(
-                    self.event(next_revision, Some(publication), delivery),
-                    |frame| self.enqueue(frame),
-                );
-                if send.is_err() {
+                if self
+                    .delivery()
+                    .event(
+                        self.open.stream.subscription.0.get(),
+                        payload,
+                        DETAIL_QUEUE_WAIT,
+                        task::ChunkFailure::Resync,
+                        |frame| self.enqueue(frame),
+                    )
+                    .await
+                    .is_err()
+                {
                     return resync(revision, ResyncReason::SourceReset);
                 }
                 revision = next_revision;
                 sent = Some(view);
             } else {
+                // Revalidate the lease, grant and membership before waiting:
+                // none of them is published on this session's detail feed.
                 match self.scope.with_current(&self.state, self.key(), || Ok(())) {
                     Ok(()) => {}
                     Err(error) if error.code == WireErrorCode::Busy => {}
                     Err(_) => return closed(revision, StreamClose::Revoked),
                 }
-                thread::sleep(POLL);
+                if !task::wait(&self.stop, &self.writer, &self.wake, Some(REVALIDATE)).await {
+                    return closed(revision, StreamClose::Released);
+                }
             }
         }
         closed(revision, StreamClose::Released)

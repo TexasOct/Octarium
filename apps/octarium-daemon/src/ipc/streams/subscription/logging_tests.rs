@@ -32,13 +32,17 @@ use octarium_wire::{
     },
 };
 use serde_json::Value;
+use tokio::sync::Notify;
 
 use super::{
-    super::StreamRegistry, patch::SubscriptionPatchState, poll_subscription_updates,
-    resync::resync_or_close, start_subscription,
+    super::StreamRegistry, patch::SubscriptionPatchState, resync::resync_or_close,
+    run_poller_for_test, start_subscription, test_runtime,
 };
 use crate::{
-    ipc::control::writer::{CloseReason, Writer},
+    ipc::{
+        control::writer::{CloseReason, Writer},
+        streams::task,
+    },
     logging::subscription::{ResyncReason, SubscriptionLog},
 };
 
@@ -144,6 +148,7 @@ fn bootstrap(
 ) -> (
     EventHub<BackendSnapshot, BackendEvent>,
     SnapshotSubscription,
+    Arc<Notify>,
 ) {
     let snapshot = BackendSnapshot {
         cursor: EventCursor {
@@ -156,11 +161,16 @@ fn bootstrap(
         queue_recoveries: vec![],
     };
     let hub = EventHub::new(service(), snapshot);
+    // The observation waits on this wake; the retained marker proves the hub
+    // listener is unregistered once the task exits.
+    let wake = Arc::new(Notify::new());
+    let notified = wake.clone();
     let subscribed = hub
         .snapshot_subscribe(
             NonZeroUsize::new(8).unwrap(),
             Some(Arc::new(move || {
                 let _ = &retained_wake;
+                notified.notify_one();
             })),
         )
         .unwrap();
@@ -170,6 +180,7 @@ fn bootstrap(
             snapshot: subscribed.snapshot,
             subscription: subscribed.subscription,
         },
+        wake,
     )
 }
 
@@ -197,22 +208,26 @@ fn control_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_r
         })
         .collect();
     let retained_wake = Arc::new(());
-    let (hub, subscribed) = bootstrap(
+    let (hub, subscribed, wake) = bootstrap(
         vec![Arc::new(target.clone()), Arc::new(session("unrelated"))],
         retained_wake.clone(),
     );
     let subscriptions = StreamRegistry::new();
     let (sender, receiver) = mpsc::sync_channel(16);
     let writer = writer(sender);
+    // The observation runs as a task; this thread keeps reading frames.
+    let runtime = test_runtime();
+    let entered = runtime.enter();
     start_subscription(
         subscribed,
         control_request(&target.key),
         RequestId::new("test", Epoch(1), 1),
         SubscriptionLog::disabled(),
         &writer,
-        &Limits::default(),
         &subscriptions,
+        wake,
     );
+    drop(entered);
     let frame = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
     let (kind, bytes) = decoded(&frame);
     assert_eq!(kind, FrameKind::Result);
@@ -282,7 +297,7 @@ fn control_bootstrap_filters_sessions_and_first_patch_applies_to_the_delivered_r
 fn failed_control_bootstrap_registers_no_poller_and_releases_the_listener() {
     let target = session("target");
     let retained_wake = Arc::new(());
-    let (hub, subscribed) = bootstrap(vec![Arc::new(target.clone())], retained_wake.clone());
+    let (hub, subscribed, wake) = bootstrap(vec![Arc::new(target.clone())], retained_wake.clone());
     assert_eq!(Arc::strong_count(&retained_wake), 2);
     let subscriptions = StreamRegistry::new();
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -294,8 +309,8 @@ fn failed_control_bootstrap_registers_no_poller_and_releases_the_listener() {
         RequestId::new("test", Epoch(1), 1),
         SubscriptionLog::disabled(),
         &writer,
-        &Limits::default(),
         &subscriptions,
+        wake,
     );
     assert!(subscriptions.is_empty());
     assert_eq!(
@@ -317,8 +332,12 @@ fn hub_lag_logs_one_barrier_without_masking_the_resync() {
     let service = service();
     let workspace = workspace();
     let hub = EventHub::<(), BackendEvent>::new(service.clone(), ());
+    let notify = Arc::new(Notify::new());
     let bootstrap = hub
-        .snapshot_subscribe(NonZeroUsize::new(1).expect("capacity"), None)
+        .snapshot_subscribe(
+            NonZeroUsize::new(1).expect("capacity"),
+            Some(task::callback(&notify)),
+        )
         .expect("subscription");
     for _ in 0..2 {
         hub.publish(|_| BackendEvent::QueueRecoveriesChanged)
@@ -334,13 +353,13 @@ fn hub_lag_logs_one_barrier_without_masking_the_resync() {
         let writer = writer.clone();
         let stop = stop.clone();
         thread::spawn(move || {
-            poll_subscription_updates(
+            run_poller_for_test(
                 bootstrap.subscription,
                 9,
                 observer,
                 stop,
+                notify,
                 writer,
-                Limits::default(),
                 vec![WireSubscriptionResource::QueueRecoveries],
                 SubscriptionPatchState::default(),
             );
@@ -406,15 +425,24 @@ fn cancelled_resync_is_debug_and_does_not_close_the_lane() {
     let observer = SubscriptionLog::new(Some(logger.clone()), &service(), &workspace(), 33, 9);
     let stop = AtomicBool::new(true);
 
-    resync_or_close(
-        &writer,
+    let wake = Notify::new();
+    let delivery = task::Delivery {
+        writer: &writer,
+        stop: &stop,
+        wake: &wake,
+    };
+    test_runtime().block_on(resync_or_close(
+        &delivery,
         9,
         2,
         ResyncReason::PollFailed,
         "the subscription cannot be read: test",
-        &stop,
         &observer,
-    );
+        |pending| {
+            task::queue(&writer, pending);
+            Ok(())
+        },
+    ));
 
     assert!(!writer.is_closed());
     assert_eq!(logger.health().invalid_fields(), 0);
@@ -442,15 +470,24 @@ fn undeliverable_resync_logs_error_before_owning_the_close() {
     let observer = SubscriptionLog::new(Some(logger.clone()), &service(), &workspace(), 33, 9);
     let stop = AtomicBool::new(false);
 
-    resync_or_close(
-        &writer,
+    let wake = Notify::new();
+    let delivery = task::Delivery {
+        writer: &writer,
+        stop: &stop,
+        wake: &wake,
+    };
+    test_runtime().block_on(resync_or_close(
+        &delivery,
         9,
         2,
         ResyncReason::DeliveryLost,
         "subscription delivery lost; caller must resnapshot",
-        &stop,
         &observer,
-    );
+        |pending| {
+            task::queue(&writer, pending);
+            Ok(())
+        },
+    ));
 
     assert!(writer.is_closed());
     assert_eq!(logger.health().invalid_fields(), 0);
@@ -475,8 +512,12 @@ fn delivered_update_is_logged_without_a_resync() {
     let service = service();
     let workspace = workspace();
     let hub = EventHub::<(), BackendEvent>::new(service.clone(), ());
+    let notify = Arc::new(Notify::new());
     let bootstrap = hub
-        .snapshot_subscribe(NonZeroUsize::new(8).expect("capacity"), None)
+        .snapshot_subscribe(
+            NonZeroUsize::new(8).expect("capacity"),
+            Some(task::callback(&notify)),
+        )
         .expect("subscription");
     hub.publish(|_| BackendEvent::QueueRecoveriesChanged)
         .expect("publication");
@@ -489,13 +530,13 @@ fn delivered_update_is_logged_without_a_resync() {
         let writer = writer.clone();
         let stop = stop.clone();
         thread::spawn(move || {
-            poll_subscription_updates(
+            run_poller_for_test(
                 bootstrap.subscription,
                 9,
                 observer,
                 stop,
+                notify,
                 writer,
-                Limits::default(),
                 vec![WireSubscriptionResource::QueueRecoveries],
                 SubscriptionPatchState::default(),
             );
@@ -506,6 +547,9 @@ fn delivered_update_is_logged_without_a_resync() {
         .recv_timeout(Duration::from_secs(1))
         .expect("an event frame");
     stop.store(true, Ordering::Release);
+    // Production latches the registry wake when a stream is dropped; this test
+    // flips the flag directly, so it wakes the parked task through its source.
+    hub.close().expect("closing the source");
     poller.join().expect("poller");
     let (kind, bytes) = decoded(&frame);
     assert_eq!(kind, FrameKind::Event);

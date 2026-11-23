@@ -842,6 +842,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         processed += self.abandon_session_closes();
         self.evict_preparation_outcomes();
+        // A caller with the original handle keeps its result. Cancellation
+        // needs only the terminal identity, not an extra owner of the payload.
+        if let Ok(mut queries) = self.inner.query_completions.try_lock() {
+            queries.reclaim();
+        }
         processed
     }
 

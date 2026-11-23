@@ -385,7 +385,7 @@ pub fn coherent_inspection(
                 .as_deref()
                 .is_some_and(|id| incoming_ids.contains(id))
         })
-        .filter(|entry| entry.meta.raw["type"] == "message")
+        .filter(|entry| entry.meta.raw.value()["type"] == "message")
         .filter_map(|entry| entry.meta.id.as_deref())
         .any(|id| !adopted.contains(id) && !known.contains(id));
     if !same_session || (uncommitted && unidentified_new_record) {

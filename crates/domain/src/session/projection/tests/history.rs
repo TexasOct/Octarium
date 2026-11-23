@@ -44,6 +44,47 @@ fn adopt(state: &ConversationState) -> ConversationState {
 }
 
 #[test]
+fn hidden_history_snapshots_share_payloads_across_append_and_reset() {
+    fn hidden(id: &str) -> SessionEntry {
+        SessionEntry {
+            meta: EntryMeta::new(
+                Some(id.into()),
+                None,
+                None,
+                json!({"opaque": {"id": id, "values": [1, 2, 3]}}),
+            ),
+            kind: SessionEntryKind::ContextMetadata,
+        }
+    }
+
+    let mut state = ConversationState::default();
+    let first = hidden("first");
+    let mut second = hidden("second");
+    second.meta.parent_id = first.meta.id.clone();
+    let first_raw = first.meta.raw.clone();
+    let second_raw = second.meta.raw.clone();
+    state.apply_history_batch(batch(vec![first]), HistoryApplyMode::Full);
+    let before = ConversationSnapshot::from(&state);
+    assert!(before.hidden_history_entries[0].ptr_eq(&first_raw));
+    assert!(before.history_entries[0].raw.ptr_eq(&first_raw));
+    assert!(Arc::ptr_eq(
+        &before.hidden_history_entries,
+        &ConversationSnapshot::from(&state).hidden_history_entries,
+    ));
+
+    state.apply_history_batch(batch(vec![second]), HistoryApplyMode::Incremental);
+    let after = ConversationSnapshot::from(&state);
+    assert_eq!(before.hidden_history_entries.len(), 1);
+    assert_eq!(after.hidden_history_entries.len(), 2);
+    assert!(before.hidden_history_entries[0].ptr_eq(&after.hidden_history_entries[0]));
+    assert!(after.hidden_history_entries[1].ptr_eq(&second_raw));
+
+    state.apply_history_batch(batch(Vec::new()), HistoryApplyMode::Full);
+    assert!(state.hidden_history_entries.is_empty());
+    assert_eq!(after.hidden_history_entries.len(), 2);
+}
+
+#[test]
 fn replacement_before_bootstrap_survives_omitted_and_stale_reads_without_inserting_rows() {
     let mut state = ConversationState::default();
     assert!(state.apply_history_entry_update(entry("latest")));

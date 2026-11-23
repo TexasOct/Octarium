@@ -4,6 +4,57 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn large_opaque_custom_entry_remains_exact_and_shares_its_compact_body() {
+    use std::borrow::Cow;
+
+    use octarium_domain::{
+        ConversationSnapshot, ConversationState, session::conversation::HistoryApplyMode,
+    };
+
+    let raw = json!({"type":"custom","id":"opaque","parentId":null,"timestamp":42,
+        "customType":"codemode-store","data":{"set":{"payload":"ab
+中".repeat(2000),
+            "integer":u64::MAX,"float":0.125,"negative_zero":-0.0}}});
+    let row = decode_session_entry(raw.clone());
+    assert_eq!(row.meta.id.as_deref(), Some("opaque"));
+    assert_eq!(row.meta.timestamp, None);
+    assert!(
+        matches!(&row.kind, SessionEntryKind::CustomState { custom_type: Some(t) } if t == "codemode-store")
+    );
+    assert!(
+        matches!(row.meta.raw.value(), Cow::Owned(_)),
+        "body must be stored as text"
+    );
+    assert_eq!(serde_json::to_value(&row.meta.raw).unwrap(), raw);
+    assert_eq!(
+        row.meta.raw.value()["data"]["set"]["negative_zero"]
+            .as_f64()
+            .unwrap()
+            .to_bits(),
+        (-0.0f64).to_bits()
+    );
+    let mut state = ConversationState::default();
+    state.apply_history_batch(
+        HistoryBatch {
+            entries: vec![row],
+            leaf_id: Some("opaque".into()),
+            usage: None,
+            hooks: vec![],
+            hook_retention: None,
+        },
+        HistoryApplyMode::Full,
+    );
+    let snapshot = ConversationSnapshot::from(&state);
+    assert!(
+        snapshot.history_entries[0]
+            .raw
+            .ptr_eq(&snapshot.hidden_history_entries[0])
+    );
+    state.history_entries[0].raw.value_mut()["data"] = Value::Null;
+    assert_eq!(snapshot.hidden_history_entries[0], raw);
+}
+
+#[test]
 fn tolerant_history_fields_preserve_raw_and_session_info_policy() {
     let records = vec![
         json!({"type":"model_change","id":7,"parentId":false,"timestamp":[],"provider":{},"modelId":null}),

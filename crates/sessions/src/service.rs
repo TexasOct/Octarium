@@ -506,6 +506,7 @@ pub struct RuntimeService<A> {
     next_start_attempt: u64,
     retiring_starts: HashMap<SessionId, RetiringStart>,
     workers: WorkerSpawner,
+    poll_executor: WorkerSpawner,
     opening_executor: WorkerSpawner,
     history_preview_policy: HistoryPreviewPolicy,
     agent_catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
@@ -616,6 +617,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             next_start_token: 0,
             next_start_attempt: 0,
             retiring_starts: HashMap::new(),
+            poll_executor: workers.clone(),
             opening_executor: workers.clone(),
             history_preview_policy: HistoryPreviewPolicy::default(),
             agent_catalog: catalog,
@@ -841,6 +843,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub fn session_root(&self) -> &Path {
         &self.session_root
+    }
+
+    /// Selects the executor for single-flight runtime polls without changing
+    /// start, stop, or filesystem job execution.
+    pub fn with_poll_executor(mut self, workers: WorkerSpawner) -> Self {
+        self.poll_executor = workers;
+        self
     }
 
     /// Selects filesystem/catalog job execution before handing this service to

@@ -253,12 +253,7 @@ impl WireRetainedOutcome {
             Self::Unknown { reason } => api::requests::RetainedOutcome::Command(Err(
                 api::BackendError::new(api::ErrorCode::UnknownOutcome, reason.clone()),
             )),
-            Self::TransientCompleted => {
-                return Err(WireBackendError::new(
-                    crate::error::WireErrorCode::ResultNotRetained,
-                    "transient result is not retained; issue a new attach request",
-                ));
-            }
+            Self::TransientCompleted => api::requests::RetainedOutcome::TransientCompleted,
             Self::Expired => api::requests::RetainedOutcome::Expired,
         })
     }
@@ -292,6 +287,7 @@ impl TryFrom<&api::requests::RetainedOutcome> for WireRetainedOutcome {
                     },
                 },
             },
+            api::requests::RetainedOutcome::TransientCompleted => Self::TransientCompleted,
             api::requests::RetainedOutcome::Expired => Self::Expired,
         })
     }

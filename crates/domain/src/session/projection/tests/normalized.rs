@@ -228,10 +228,10 @@ fn snapshots_share_message_and_entry_payloads_but_mutations_are_isolated() {
     };
     current.raw["content"] = json!("new version");
     current.blocks.clear();
-    state.history_entries[0].raw["content"] = json!("new entry");
+    state.history_entries[0].raw.value_mut()["content"] = json!("new entry");
     assert_eq!(original.raw["content"], text);
     assert_eq!(original.blocks, vec![ContentBlock::Text(text.clone())]);
-    assert_eq!(first.history_entries[0].raw["content"], text);
+    assert_eq!(first.history_entries[0].raw.value()["content"], text);
     assert_eq!(first.timeline, second.timeline);
     assert_eq!(first.history_entries, second.history_entries);
 }

@@ -162,7 +162,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 return Ok(false);
             }
         }
-        for completion in queries.values() {
+        for completion in queries.active.values() {
             if completion.phase()? != RequestPhase::Completed {
                 return Ok(false);
             }
@@ -173,8 +173,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 return Ok(false);
             }
         }
-        // The original bounded outcome order is the sole terminal retention
-        // policy. Do not retain the unbounded historical Expired markers.
+        // Transfer only the bounded recovery window.
         for id in &self.state.outcomes.order {
             if let Some(outcome) = self.state.outcomes.get(id) {
                 admission.outcomes.insert(id.clone(), outcome.clone());
@@ -184,7 +183,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // Cancelled-before-execution remains available through the original
         // handle, matching the existing Expired lookup behavior.
         commands.retain(|id, _| admission.outcomes.contains_key(id));
-        queries.retain(|id, _| admission.outcomes.contains_key(id));
+        queries.reclaim();
         self.state.history.pages = Default::default();
         admission.retired = true;
         drop(admission);

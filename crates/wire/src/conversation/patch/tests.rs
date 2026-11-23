@@ -192,7 +192,7 @@ fn rich_snapshot() -> ConversationSnapshot {
         Some("timestamp".into()),
         json!({}),
     )];
-    value.hidden_history_entries = vec![json!({"hidden": 1})];
+    value.hidden_history_entries = vec![json!({"hidden": 1}).into()].into();
     value.hidden_live_messages = vec![message("live", "hidden", 9)];
     let entry = || SessionEntry {
         meta: EntryMeta::new(Some("entry".into()), None, None, json!({})),
@@ -1199,7 +1199,10 @@ fn each_conversation_facet_patches_and_roundtrips_independently() {
         facets,
         hidden_history_entries,
         "hidden_history_entries",
-        |value: &mut ConversationSnapshot| value.hidden_history_entries.push(json!({"hidden": 2}))
+        |value: &mut ConversationSnapshot| std::sync::Arc::make_mut(
+            &mut value.hidden_history_entries
+        )
+        .push(json!({"hidden": 2}).into())
     );
     facet!(
         plain,

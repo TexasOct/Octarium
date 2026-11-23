@@ -11,16 +11,46 @@ use std::{
 
 use octarium_api::{
     BackendId, ServiceId,
-    events::{BackendEvent, EventHub},
+    events::{BackendEvent, EventHub, Subscription, Wake},
 };
 use octarium_protocol::{FrameHeader, FrameKind, HEADER_BYTES, Limits};
-use octarium_wire::{
-    ids::WireWorkspaceKey,
-    lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionResource},
+use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionResource};
+use tokio::sync::Notify;
+
+use super::{codec::diagnostic_requested, patch::SubscriptionPatchState, run_poller_for_test};
+use crate::{
+    ipc::{control::writer::Writer, streams::task},
+    logging::subscription::SubscriptionLog,
 };
 
-use super::{codec::diagnostic_requested, poll_subscription};
-use crate::ipc::control::writer::Writer;
+/// The source wake an observation parks on, shared with the hub listener.
+fn source_wake() -> (Arc<Notify>, Wake) {
+    let notify = Arc::new(Notify::new());
+    (notify.clone(), task::callback(&notify))
+}
+
+/// Run one observation on the runtime the test owns. The poller exits through
+/// the same wake the daemon latches from its registry.
+fn spawn_poller(
+    subscription: Subscription<BackendEvent>,
+    id: u64,
+    notify: Arc<Notify>,
+    stop: Arc<AtomicBool>,
+    writer: Writer,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        run_poller_for_test(
+            subscription,
+            id,
+            SubscriptionLog::disabled(),
+            stop,
+            notify,
+            writer,
+            vec![WireSubscriptionResource::QueueRecoveries],
+            SubscriptionPatchState::default(),
+        )
+    })
+}
 
 fn decoded(bytes: &[u8]) -> (FrameKind, Vec<u8>) {
     let header = FrameHeader::decode(&bytes[..HEADER_BYTES]).expect("a frame header");
@@ -36,8 +66,9 @@ fn a_full_writer_queue_requires_a_fresh_subscription_after_the_resync_barrier() 
         },
         (),
     );
+    let (notify, wake) = source_wake();
     let bootstrap = hub
-        .snapshot_subscribe(NonZeroUsize::new(64).expect("a queue capacity"), None)
+        .snapshot_subscribe(NonZeroUsize::new(64).expect("a queue capacity"), Some(wake))
         .expect("a subscription");
     for _ in 0..3 {
         hub.publish(|_| BackendEvent::QueueRecoveriesChanged)
@@ -47,24 +78,13 @@ fn a_full_writer_queue_requires_a_fresh_subscription_after_the_resync_barrier() 
     let (sender, receiver) = mpsc::sync_channel(1);
     let writer = Writer::for_test(sender, Limits::default());
     let stop = Arc::new(AtomicBool::new(false));
-    let poller = {
-        let writer = writer.clone();
-        let stop = stop.clone();
-        thread::spawn(move || {
-            poll_subscription(
-                bootstrap.subscription,
-                9,
-                WireWorkspaceKey {
-                    backend: "test".into(),
-                    workspace: "test".into(),
-                },
-                stop,
-                writer,
-                Limits::default(),
-                vec![WireSubscriptionResource::QueueRecoveries],
-            )
-        })
-    };
+    let poller = spawn_poller(
+        bootstrap.subscription,
+        9,
+        notify,
+        stop.clone(),
+        writer.clone(),
+    );
 
     // Keep the queue full while the poller catches up, then publish more
     // events so the overflow (and not a scheduling accident) forces lag.
@@ -124,33 +144,20 @@ fn a_full_writer_queue_requires_a_fresh_subscription_after_the_resync_barrier() 
 
     // A fresh atomic snapshot/subscription restores delivery on the same
     // healthy lane, with a new subscription id and baseline.
+    let (notify, wake) = source_wake();
     let fresh = hub
-        .snapshot_subscribe(NonZeroUsize::new(64).unwrap(), None)
+        .snapshot_subscribe(NonZeroUsize::new(64).unwrap(), Some(wake))
         .expect("a replacement subscription");
     let fresh_revision = fresh.cursor.revision;
     let stop = Arc::new(AtomicBool::new(false));
-    let poller = {
-        let writer = writer.clone();
-        let stop = stop.clone();
-        thread::spawn(move || {
-            poll_subscription(
-                fresh.subscription,
-                10,
-                WireWorkspaceKey {
-                    backend: "test".into(),
-                    workspace: "test".into(),
-                },
-                stop,
-                writer,
-                Limits::default(),
-                vec![WireSubscriptionResource::QueueRecoveries],
-            )
-        })
-    };
+    let poller = spawn_poller(fresh.subscription, 10, notify, stop.clone(), writer.clone());
     hub.publish(|_| BackendEvent::QueueRecoveriesChanged)
         .expect("the replacement stream event");
     let bytes = receiver.recv_timeout(Duration::from_secs(1));
     stop.store(true, Ordering::Release);
+    // Production latches the registry wake when a stream is dropped; a test
+    // that flips the flag directly wakes the parked task through its source.
+    hub.close().expect("closing the source");
     poller.join().expect("the replacement poller");
     let (kind, payload) = decoded(&bytes.expect("the replacement stream delivery"));
     assert_eq!(kind, FrameKind::Event);
@@ -176,51 +183,38 @@ fn subscription_busy_is_retried_as_backpressure_not_terminal_loss() {
         },
         (),
     );
+    let (notify, wake) = source_wake();
     let bootstrap = hub
-        .snapshot_subscribe(NonZeroUsize::new(64).expect("a queue capacity"), None)
+        .snapshot_subscribe(NonZeroUsize::new(64).expect("a queue capacity"), Some(wake))
         .expect("a subscription");
     let (sender, receiver) = mpsc::sync_channel(16);
     let writer = Writer::for_test(sender, Limits::default());
     let stop = Arc::new(AtomicBool::new(false));
-    let poller = {
-        let writer = writer.clone();
-        let stop = stop.clone();
-        thread::spawn(move || {
-            poll_subscription(
-                bootstrap.subscription,
-                9,
-                WireWorkspaceKey {
-                    backend: "test".into(),
-                    workspace: "test".into(),
-                },
-                stop,
-                writer,
-                Limits::default(),
-                vec![WireSubscriptionResource::QueueRecoveries],
-            )
-        })
-    };
+    let poller = spawn_poller(
+        bootstrap.subscription,
+        9,
+        notify,
+        stop.clone(),
+        writer.clone(),
+    );
 
     let (entered, entered_reader) = mpsc::channel();
     let (release, release_reader) = mpsc::channel();
     let publisher = thread::spawn(move || {
-        hub.publish(|_| {
+        let published = hub.publish(|_| {
             entered.send(()).expect("the publisher entered");
             release_reader.recv().expect("the publisher release");
             BackendEvent::QueueRecoveriesChanged
-        })
+        });
+        (hub, published)
     });
     entered_reader
         .recv_timeout(Duration::from_secs(1))
         .expect("the publisher holds the hub lock");
-    // The subscription's observation lock reports Busy while the publisher
-    // holds the hub. A healthy poller must retry rather than announce loss.
     thread::sleep(Duration::from_millis(250));
     release.send(()).expect("release the publisher");
-    publisher
-        .join()
-        .expect("the publisher")
-        .expect("the published event");
+    let (hub, published) = publisher.join().expect("the publisher");
+    published.expect("the published event");
 
     let decoded = loop {
         let bytes = receiver
@@ -237,6 +231,55 @@ fn subscription_busy_is_retried_as_backpressure_not_terminal_loss() {
     assert_eq!(event.revision, 1);
 
     stop.store(true, Ordering::Release);
+    hub.close().expect("closing the source");
+    poller.join().expect("the subscription poller");
+}
+
+#[test]
+fn an_idle_subscription_is_woken_by_its_source_instead_of_sampling_it() {
+    let hub = EventHub::<(), BackendEvent>::new(
+        ServiceId {
+            backend: BackendId::parse("test").expect("a backend identity"),
+            epoch: 1,
+        },
+        (),
+    );
+    let (notify, wake) = source_wake();
+    let bootstrap = hub
+        .snapshot_subscribe(NonZeroUsize::new(8).expect("a queue capacity"), Some(wake))
+        .expect("a subscription");
+    let (sender, receiver) = mpsc::sync_channel(8);
+    let writer = Writer::for_test(sender, Limits::default());
+    let stop = Arc::new(AtomicBool::new(false));
+    let poller = spawn_poller(
+        bootstrap.subscription,
+        9,
+        notify,
+        stop.clone(),
+        writer.clone(),
+    );
+
+    // An empty observation parks on the source wake: nothing arrives while the
+    // source stays quiet, and the next commit is delivered without a poll.
+    assert!(matches!(
+        receiver.recv_timeout(Duration::from_millis(50)),
+        Err(RecvTimeoutError::Timeout)
+    ));
+    hub.publish(|_| BackendEvent::QueueRecoveriesChanged)
+        .expect("a published event");
+
+    let bytes = receiver
+        .recv_timeout(Duration::from_secs(1))
+        .expect("the event published after the observation went idle");
+    let (kind, payload) = decoded(&bytes);
+    assert_eq!(kind, FrameKind::Event);
+    let event: WireSubscriptionEvent =
+        serde_json::from_slice(&payload).expect("a subscription event");
+    assert_eq!(event.subscription, 9);
+    assert_eq!(event.revision, 1);
+
+    stop.store(true, Ordering::Release);
+    hub.close().expect("closing the source");
     poller.join().expect("the subscription poller");
 }
 

@@ -674,7 +674,7 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
         for (index, batch) in batches.iter().enumerate() {
             assert_eq!(batch.entries.len(), revision + 300);
             assert_eq!(
-                batch.entries[0].meta.raw["message"]["content"],
+                batch.entries[0].meta.raw.value()["message"]["content"],
                 format!("child {index}")
             );
         }

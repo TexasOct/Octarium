@@ -327,8 +327,14 @@ pub enum HistoryReconciliation {
 
 /// An immutable message version shared by history, snapshots and presentation.
 /// Mutating a cloned message isolates that version through copy-on-write.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct NormalizedMessage(Arc<MessageData>);
+
+impl PartialEq for NormalizedMessage {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]

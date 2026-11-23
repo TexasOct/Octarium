@@ -19,7 +19,7 @@ fn fixture() -> (tempfile::TempDir, DaemonState, WorkspaceKey) {
     fixture_with_dependencies(dir, root, dependencies)
 }
 
-pub(super) fn fixture_with_dependencies(
+pub(crate) fn fixture_with_dependencies(
     dir: tempfile::TempDir,
     root: std::path::PathBuf,
     dependencies: RuntimeDependencies,

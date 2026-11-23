@@ -1,7 +1,6 @@
 use super::*;
 
-/// Bounded retained request outcomes. Eviction replaces the evicted outcome
-/// with `Expired`; the order deque is the eviction ledger.
+/// Bounded retained request outcomes. Absent outcomes are reported as expired.
 pub(in crate::backend) struct OutcomesState {
     pub(in crate::backend) outcomes: HashMap<RequestId, RetainedOutcome>,
     pub(in crate::backend) order: VecDeque<RequestId>,
@@ -14,9 +13,14 @@ impl OutcomesState {
         }
         while self.order.len() > OUTCOME_CAPACITY {
             if let Some(evicted) = self.order.pop_front() {
-                self.outcomes.insert(evicted, RetainedOutcome::Expired);
+                self.outcomes.remove(&evicted);
             }
         }
+    }
+
+    pub(in crate::backend) fn remove(&mut self, id: &RequestId) {
+        self.outcomes.remove(id);
+        self.order.retain(|known| known != id);
     }
 
     pub(in crate::backend) fn get(&self, id: &RequestId) -> Option<&RetainedOutcome> {

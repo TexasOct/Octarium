@@ -345,6 +345,80 @@ fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss()
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
+    use octarium_transport::{OutputConnector, UnixOutputConnector};
+
+    let fixture = Fixture::new();
+    let remote = fixture.terminal();
+    let socket = fixture._directory.path().join("d.sock");
+    let connector = UnixOutputConnector::new(
+        socket.clone(),
+        octarium_bootstrap::read_token(&socket).unwrap(),
+    );
+    let pid = fixture
+        ._daemon
+        .0
+        .as_ref()
+        .unwrap()
+        .pid()
+        .unwrap()
+        .to_string();
+    let thread_count = || {
+        let output = std::process::Command::new("/bin/ps")
+            .args(["-M", "-p", &pid])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let count = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .count();
+        assert!(count > 0);
+        count
+    };
+    let baseline = thread_count();
+    // Use the existing origin and same physical PTY. Hold Ready lanes open
+    // without reading any further, so the count measures only extra observers.
+    let mut lanes = Vec::new();
+    let mut sequence = remote.client.output_sequence.lock_or_recover();
+    for _ in 0..16 {
+        *sequence += 1;
+        let grant: WirePtyOutputGrant = remote
+            .client
+            .call(
+                OPERATION_PTY_OUTPUT_ATTACH,
+                serde_json::to_value(WirePtyOutputAttach {
+                    target: remote.target.clone(),
+                    service: (&remote.service).into(),
+                    cursor: remote.mapped_cursor(),
+                    attach_seq: *sequence,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        let mut lane = connector.connect(OutputGrant(grant.grant)).unwrap();
+        let frame = lane.reader.receive_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            matches!(OutputMessage::decode(&frame).unwrap(), OutputMessage::Ready { stream, .. } if stream == remote.id())
+        );
+        lanes.push(lane);
+    }
+    drop(sequence);
+    let loaded = thread_count();
+    eprintln!("daemon threads with 1 -> 17 PTY lanes: {baseline} -> {loaded}");
+    assert!(
+        loaded <= baseline + 3,
+        "adding only PTY observers must not scale thread count"
+    );
+    drop(lanes);
+    remote.write(b"printf '__%s_RUNNING__' STILL\n").unwrap();
+    pull_until(&remote, b"__STILL_RUNNING__");
+    remote.close().unwrap();
+}
+
 #[test]
 fn unix_credit_blocks_at_parsed_window_and_preserves_exit_tail() {
     let fixture = Fixture::new();

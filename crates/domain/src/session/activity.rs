@@ -97,8 +97,14 @@ impl ActivityKind {
 
 /// Shared observation version. Updating one activity isolates its payload from
 /// older snapshots without copying all other activities' output.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ActivityItem(Arc<ActivityData>);
+
+impl PartialEq for ActivityItem {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]

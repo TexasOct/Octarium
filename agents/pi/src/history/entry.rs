@@ -1,7 +1,10 @@
-use octarium_domain::session::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
+use octarium_domain::session::history::{
+    EntryMeta, HistoryBatch, HistoryRaw, SessionEntry, SessionEntryKind,
+};
+use serde::Deserialize as _;
 use serde_json::Value;
 
-use super::wire::{EntryFieldsWire, HistoryBatchWire, HistoryEntryWire, KnownHistoryEntryWire};
+use super::wire::{EntryFieldsWire, HistoryBatchWire, KnownHistoryEntryWire};
 use crate::pi::protocol::normalize_message;
 
 /// Child identity must survive the compatibility decoder unchanged. Validate
@@ -65,63 +68,74 @@ pub fn decode_history_wire(batch: HistoryBatchWire) -> HistoryBatch {
 }
 
 pub(crate) fn decode_session_entry(raw: Value) -> SessionEntry {
-    let fields: EntryFieldsWire = if raw.is_object() {
-        serde_json::from_value(raw.clone()).unwrap_or_default()
+    if raw.get("type").and_then(Value::as_str) == Some("custom") {
+        let field = |name| raw.get(name).and_then(Value::as_str).map(str::to_owned);
+        let (id, parent, timestamp, custom_type) = (
+            field("id"),
+            field("parentId"),
+            field("timestamp"),
+            field("customType"),
+        );
+        return SessionEntry {
+            meta: EntryMeta::new(id, parent, timestamp, HistoryRaw::compact(raw)),
+            kind: SessionEntryKind::CustomState { custom_type },
+        };
+    }
+    let fields = if raw.is_object() {
+        EntryFieldsWire::deserialize(&raw).unwrap_or_default()
     } else {
         EntryFieldsWire::default()
     };
-    let wire: HistoryEntryWire = serde_json::from_value(raw.clone()).expect("raw fallback");
-    let meta = EntryMeta::new(fields.id, fields.parent_id, fields.timestamp, raw.clone());
+    // Require a native string tag; the typed decoder may accept numeric enum
+    // discriminants. Borrow for decoding so metadata can own the original tree.
+    let known = fields
+        .entry_type
+        .as_ref()
+        .and_then(|_| KnownHistoryEntryWire::deserialize(&raw).ok());
 
     use KnownHistoryEntryWire as Known;
-    let mut kind = match wire {
-        HistoryEntryWire::Known(Known::Message { message }) => {
-            SessionEntryKind::Message(normalize_message(message))
-        }
-        HistoryEntryWire::Known(Known::ModelChange { provider, model_id }) => {
+    let mut kind = match known {
+        Some(Known::Message { message }) => SessionEntryKind::Message(normalize_message(message)),
+        Some(Known::ModelChange { provider, model_id }) => {
             SessionEntryKind::ModelChange { provider, model_id }
         }
-        HistoryEntryWire::Known(Known::ThinkingLevelChange { level }) => {
+        Some(Known::ThinkingLevelChange { level }) => {
             SessionEntryKind::ThinkingLevelChange { level }
         }
-        HistoryEntryWire::Known(Known::Usage) => SessionEntryKind::Usage,
-        HistoryEntryWire::Known(Known::ContextEdit {
+        Some(Known::Usage) => SessionEntryKind::Usage,
+        Some(Known::ContextEdit {
             target_id,
             replacement,
         }) if !target_id.trim().is_empty() && replacement.is_null() => {
             // Pi context edits affect future model input, never the raw transcript.
             SessionEntryKind::ContextMetadata
         }
-        HistoryEntryWire::Known(Known::Custom { custom_type }) => {
-            SessionEntryKind::CustomState { custom_type }
-        }
-        HistoryEntryWire::Known(Known::CustomMessage) => {
+        Some(Known::Custom { custom_type }) => SessionEntryKind::CustomState { custom_type },
+        Some(Known::CustomMessage) => {
             SessionEntryKind::CustomMessage(normalize_message(with_role(raw.clone(), "custom")))
         }
-        HistoryEntryWire::Known(Known::Label) => SessionEntryKind::Label,
-        HistoryEntryWire::Known(Known::SessionInfo { name })
-            if name.is_null() || name.is_string() =>
-        {
+        Some(Known::Label) => SessionEntryKind::Label,
+        Some(Known::SessionInfo { name }) if name.is_null() || name.is_string() => {
             SessionEntryKind::SessionInfo {
                 name: name.as_str().map(str::to_owned),
             }
         }
-        HistoryEntryWire::Known(Known::SessionInfo { .. }) => SessionEntryKind::CustomState {
+        Some(Known::SessionInfo { .. }) => SessionEntryKind::CustomState {
             custom_type: Some("session_info".into()),
         },
-        HistoryEntryWire::Known(Known::BranchSummary) => SessionEntryKind::BranchSummary(
-            normalize_message(with_role(raw.clone(), "branchSummary")),
-        ),
-        HistoryEntryWire::Known(Known::Compaction) => SessionEntryKind::Compaction(
-            normalize_message(with_role(raw.clone(), "compactionSummary")),
-        ),
-        HistoryEntryWire::Known(Known::Session) => SessionEntryKind::SessionHeader,
-        HistoryEntryWire::Known(Known::ContextEdit { .. }) | HistoryEntryWire::Unknown(_) => {
-            SessionEntryKind::Unknown {
-                entry_type: fields.entry_type,
-            }
-        }
+        Some(Known::BranchSummary) => SessionEntryKind::BranchSummary(normalize_message(
+            with_role(raw.clone(), "branchSummary"),
+        )),
+        Some(Known::Compaction) => SessionEntryKind::Compaction(normalize_message(with_role(
+            raw.clone(),
+            "compactionSummary",
+        ))),
+        Some(Known::Session) => SessionEntryKind::SessionHeader,
+        Some(Known::ContextEdit { .. }) | None => SessionEntryKind::Unknown {
+            entry_type: fields.entry_type,
+        },
     };
+    let meta = EntryMeta::new(fields.id, fields.parent_id, fields.timestamp, raw);
 
     // Only these native saved wrappers may reconcile semantically with their
     // differently enveloped live message. Ordinary `message` entries remain

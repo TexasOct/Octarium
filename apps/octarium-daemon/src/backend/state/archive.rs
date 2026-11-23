@@ -54,7 +54,7 @@ impl DaemonState {
         let _admission = loop {
             match self.workspace_admission.try_write() {
                 Ok(guard) => break guard,
-                Err(std::sync::TryLockError::WouldBlock) if Instant::now() < admission_deadline => {
+                Err(_) if Instant::now() < admission_deadline => {
                     thread::sleep(Duration::from_millis(5));
                 }
                 Err(_) => {

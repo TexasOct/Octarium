@@ -274,7 +274,7 @@ fn conflicting_incremental_replay_is_ambiguous_and_does_not_grow_duplicates() {
         Some("leaf"),
     );
     let mut conflicting = message_entry("leaf", Some("root"));
-    conflicting.meta.raw = json!({"entry": "changed"});
+    conflicting.meta.raw = json!({"entry": "changed"}).into();
     apply(&mut state, vec![conflicting.clone()], Some("leaf"));
 
     assert_eq!(branch(&state), None);
@@ -315,7 +315,7 @@ fn full_corrected_replay_clears_retained_ambiguity() {
         Some("leaf"),
     );
     let mut conflicting = message_entry("leaf", Some("root"));
-    conflicting.meta.raw = json!({"entry": "changed"});
+    conflicting.meta.raw = json!({"entry": "changed"}).into();
     apply(&mut state, vec![conflicting], Some("leaf"));
     assert_eq!(branch(&state), None);
 

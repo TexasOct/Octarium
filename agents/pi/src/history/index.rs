@@ -77,11 +77,12 @@ fn parse_session_header(line: &str) -> Option<(SessionId, PathBuf)> {
 fn read_session_summary(path: &Path, workspace: &Path) -> Result<Option<SessionSummary>> {
     let file = File::open(path)
         .with_context(|| format!("failed to read Pi session {}", path.display()))?;
-    let mut lines = BufReader::new(file).lines();
-    let Some(header_line) = lines.next() else {
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
         return Ok(None);
-    };
-    let Some((id, cwd)) = parse_session_header(&header_line?) else {
+    }
+    let Some((id, cwd)) = parse_session_header(&line) else {
         return Ok(None);
     };
     if cwd.canonicalize().ok().as_deref() != Some(workspace) {
@@ -90,8 +91,24 @@ fn read_session_summary(path: &Path, workspace: &Path) -> Result<Option<SessionS
 
     let mut name = None;
     let mut first_message = None;
-    for line in lines.map_while(Result::ok) {
-        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+    loop {
+        line.clear();
+        // As with BufRead::lines, a body read error ends the scan, while a
+        // malformed JSON record can be skipped.
+        if !matches!(reader.read_line(&mut line), Ok(n) if n > 0) {
+            break;
+        }
+        let needs_title = first_message.is_none();
+        // Any spelling of these ASCII type values other than the literal
+        // quoted value must contain a Unicode escape. Keep those lines on
+        // the full parser so escaped strings and duplicate keys still work.
+        if !line.contains("\"session_info\"")
+            && !(needs_title && line.contains("\"message\""))
+            && !line.contains("\\u")
+        {
+            continue;
+        }
+        let Ok(mut value) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         if value.get("type").and_then(Value::as_str) == Some("session_info") {
@@ -103,9 +120,12 @@ fn read_session_summary(path: &Path, workspace: &Path) -> Result<Option<SessionS
                 _ => {}
             }
         }
-        if first_message.is_none() && value.get("type").and_then(Value::as_str) == Some("message") {
+        if needs_title && value.get("type").and_then(Value::as_str) == Some("message") {
             let message = crate::pi::protocol::normalize_message(
-                value.get("message").cloned().unwrap_or(Value::Null),
+                value
+                    .get_mut("message")
+                    .map(Value::take)
+                    .unwrap_or(Value::Null),
             );
             first_message = crate::domain::session::catalog::first_user_display_title(&message)
                 .map(std::sync::Arc::from);

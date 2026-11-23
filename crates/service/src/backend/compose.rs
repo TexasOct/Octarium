@@ -70,7 +70,7 @@ impl LocalBackend {
             hub,
             command_started: Arc::new(Mutex::new(HashMap::new())),
             command_completions: Mutex::new(HashMap::new()),
-            query_completions: Mutex::new(HashMap::new()),
+            query_completions: Mutex::default(),
             admission: Mutex::new(lifecycle::Admission::new(sequence)),
         });
         let state = BackendState {

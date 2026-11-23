@@ -109,6 +109,51 @@ fn discovery_uses_the_file_header_identity_not_the_filename() {
 }
 
 #[test]
+fn summary_preserves_escaped_types_late_titles_and_last_duplicate_key() {
+    let workspace = tempfile::tempdir().unwrap();
+    let sessions = tempfile::tempdir().unwrap();
+    let path = sessions.path().join("escaped.jsonl");
+    let header = json!({"type":"session","id":"escaped","cwd":workspace.path()});
+    let prefix = [
+        r#"{"type":"message","message":{"role":"assistant","content":"Not a title"}}"#,
+        r#"{"type":"ignored","type":"m\u0065ssage","message":{"role":"user","content":"First request"}}"#,
+        r#"{"type":"message","message":{"role":"user","content":"Later request"}}"#,
+        r#"{"type":"session_info","name":"Wrong type","type":"custom"}"#,
+        r#"{"type":"session_info","name":"Old name"}"#,
+        r#"{"type":"session_info","name":"Malformed""#,
+        r#"{"type":"session_info","name":123}"#,
+        r#"{"type":"ignored","type":"session\u005finfo","name":"Late rename"}"#,
+    ].join("\r\n");
+    for (suffix, expected) in [
+        ("", Some("Late rename")),
+        ("\r\n{\"type\":\"session_info\",\"name\":null}", None),
+    ] {
+        let bytes = format!("{header}\r\n{prefix}{suffix}");
+        std::fs::write(&path, bytes.as_bytes()).unwrap();
+        let summaries = discover_sessions(workspace.path(), sessions.path()).unwrap();
+        assert_eq!(summaries[0].name.as_deref(), expected);
+        assert_eq!(summaries[0].first_message.as_deref(), Some("First request"));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
+    }
+}
+
+#[test]
+fn invalid_utf8_in_the_body_ends_discovery_before_later_title_edits() {
+    let workspace = tempfile::tempdir().unwrap();
+    let sessions = tempfile::tempdir().unwrap();
+    let path = sessions.path().join("invalid-body.jsonl");
+    let header = json!({"type":"session","id":"invalid-body","cwd":workspace.path()});
+    let mut bytes =
+        format!("{header}\n{{\"type\":\"session_info\",\"name\":\"Kept\"}}\n").into_bytes();
+    bytes.extend_from_slice(
+        b"{\"type\":\"custom\",\"payload\":\"\xff\"}\n{\"type\":\"session_info\"}\n",
+    );
+    std::fs::write(&path, bytes).unwrap();
+    let summaries = discover_sessions(workspace.path(), sessions.path()).unwrap();
+    assert_eq!(summaries[0].name.as_deref(), Some("Kept"));
+}
+
+#[test]
 fn invalid_header_is_not_a_session_identity() {
     let workspace = tempfile::tempdir().unwrap();
     let sessions = tempfile::tempdir().unwrap();

@@ -438,8 +438,8 @@ conversation_fields! {
         => |value| Ok(value.iter().map(WireEntryMetadata::from).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect());
     hidden_history_entries: Vec<serde_json::Value>
-        => |value| Ok(value.clone()),
-        |value| Ok(value);
+        => |value| Ok(value.iter().map(|raw| raw.value().into_owned()).collect()),
+        |value| Ok(value.into_iter().map(Into::into).collect::<Vec<_>>().into());
     hidden_live_messages: Vec<WireNormalizedMessage>
         => |value| Ok(value.iter().map(Into::into).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect());

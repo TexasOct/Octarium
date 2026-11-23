@@ -10,7 +10,10 @@ use anyhow::{Context as _, Result, bail};
 use octarium_domain::session::history::{HistoryBatch, SessionEntryKind};
 use serde_json::Value;
 
-use super::{HistoryBatchWire, SessionHeaderWire, entry::decode_history_wire};
+use super::{
+    HistoryBatchWire, SessionHeaderWire,
+    entry::{decode_history_wire, decode_session_entry},
+};
 use crate::{
     domain::SessionId,
     pi::protocol::{ModelIdentity, ThinkingLevel},
@@ -59,6 +62,31 @@ pub fn read_saved_history_snapshot(
     )
 }
 
+/// Decode a validated current-format source positioned just after its header.
+/// Only a single unconverted JSONL record is held alongside the final entries.
+pub(crate) fn read_current_body(
+    path: &Path,
+    expected: &SessionId,
+    reader: impl BufRead,
+) -> Result<SavedHistory> {
+    let mut batch = HistoryBatch {
+        entries: Vec::new(),
+        leaf_id: None,
+        usage: None,
+        hooks: Vec::new(),
+        hook_retention: None,
+    };
+    for_each_record(reader, |raw| {
+        // Match the compatibility decoder: only a native string ID can select
+        // the final leaf, even when the record is otherwise opaque.
+        if let Some(id) = raw["id"].as_str() {
+            batch.leaf_id = Some(id.to_owned());
+        }
+        batch.entries.push(decode_session_entry(raw));
+    })?;
+    finish_history(path, expected, batch)
+}
+
 /// Header/current-format validation and raw JSONL parsing only. Child adapters
 /// must validate native identity fields before invoking the lossy hydrator.
 pub(crate) fn read_saved_snapshot_records(
@@ -73,12 +101,14 @@ pub(crate) fn read_saved_snapshot_records(
 }
 
 fn read_records(
-    reader: impl BufRead,
+    mut reader: impl BufRead,
     expected: &SessionId,
 ) -> Result<(SessionHeaderWire, Vec<Value>)> {
-    let mut lines = reader.lines();
-    let header: Value = serde_json::from_str(&lines.next().context("Empty Pi session file")??)
-        .context("Invalid Pi session header")?;
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+        bail!("Empty Pi session file");
+    }
+    let header: Value = serde_json::from_str(&line).context("Invalid Pi session header")?;
     let header: SessionHeaderWire = if header.is_object() {
         serde_json::from_value(header).unwrap_or_default()
     } else {
@@ -91,17 +121,25 @@ fn read_records(
         bail!("Pi session header does not match {expected}");
     }
     let mut entries = Vec::new();
-    for (index, line) in lines.enumerate() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        entries.push(
-            serde_json::from_str::<Value>(&line)
-                .with_context(|| format!("Invalid Pi session record at line {}", index + 2))?,
-        );
-    }
+    for_each_record(reader, |raw| entries.push(raw))?;
     Ok((header, entries))
+}
+
+fn for_each_record(mut reader: impl BufRead, mut accept: impl FnMut(Value)) -> Result<()> {
+    let mut line = String::new();
+    for number in 2.. {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        if !line.trim().is_empty() {
+            accept(
+                serde_json::from_str(&line)
+                    .with_context(|| format!("Invalid Pi session record at line {number}"))?,
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn hydrate_records(
@@ -117,6 +155,10 @@ pub(crate) fn hydrate_records(
         entries,
         leaf_id: leaf,
     });
+    finish_history(path, expected, batch)
+}
+
+fn finish_history(path: &Path, expected: &SessionId, batch: HistoryBatch) -> Result<SavedHistory> {
     let by_id: HashMap<_, _> = batch
         .entries
         .iter()

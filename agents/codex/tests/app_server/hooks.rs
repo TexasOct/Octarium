@@ -96,21 +96,21 @@ fn internal_hooks_do_not_escape_live_or_native_history_output() {
             assert_eq!(recovered.meta.id, observed.meta.id);
             assert_eq!(recovered.meta.parent_id, observed.meta.parent_id);
             assert_eq!(recovered.meta.timestamp, observed.meta.timestamp);
-            let mut metadata = recovered.meta.raw.clone();
+            let mut metadata = recovered.meta.raw.value().into_owned();
             assert!(
                 metadata
                     .get("completedAtMs")
                     .is_some_and(serde_json::Value::is_u64),
                 "public history independently supplies the completion receipt"
             );
-            if observed.meta.raw.get("completedAtMs").is_none() {
+            if observed.meta.raw.value().get("completedAtMs").is_none() {
                 assert_eq!(
                     generation, 1,
                     "later live batches already use public history metadata"
                 );
                 metadata.as_object_mut().unwrap().remove("completedAtMs");
             }
-            assert_eq!(metadata, observed.meta.raw);
+            assert_eq!(metadata, *observed.meta.raw.value());
         }
         if generation < 3 {
             host.start(

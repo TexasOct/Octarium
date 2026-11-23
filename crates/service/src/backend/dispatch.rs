@@ -192,6 +192,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 | Query::SessionHistoryPage { session, .. } = payload
                 {
                     self.observe_unexecuted_preview(session, completion);
+                } else if let Query::SessionHistoryAround { target } = payload {
+                    self.observe_unexecuted_preview(target.session, completion);
                 } else {
                     self.state.retain(id, RetainedOutcome::Expired);
                 }

@@ -374,7 +374,7 @@ fn execution_capacity_keeps_control_workers_free_and_releases_only_running_seats
         Running::acquire(&state).err().unwrap().code,
         WireErrorCode::Backpressure
     );
-    const { assert!(MAX_RUNNING < super::super::super::EXECUTOR_THREADS) };
+    const { assert!(MAX_RUNNING < crate::ipc::control::BUSINESS_THREADS) };
     drop(first);
     let replacement = Running::acquire(&state).unwrap();
     drop(second);

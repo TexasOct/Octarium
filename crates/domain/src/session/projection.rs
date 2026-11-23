@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -16,7 +17,9 @@ use super::{
         UnknownTimelineItem,
     },
     event::SessionEvent,
-    history::{CanonicalEntryKind, EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    history::{
+        CanonicalEntryKind, EntryMeta, HistoryBatch, HistoryRaw, SessionEntry, SessionEntryKind,
+    },
     message::{ContentBlock, ExtensionRequest, MessageRole, MessageVisibility, NormalizedMessage},
     subagents::{SessionLiveness, SubagentEvent, SubagentSnapshot},
 };
@@ -85,7 +88,8 @@ pub struct ConversationState {
     pub context_tokens: Option<u64>,
     pub usage: Option<super::usage::UsageSnapshot>,
     pub history_entries: Vec<EntryMeta>,
-    pub hidden_history_entries: Vec<Value>,
+    /// Shared with snapshots; appending copies at most the payload handles.
+    pub hidden_history_entries: Arc<Vec<HistoryRaw>>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
     applied_history_entry_ids: HashSet<String>,
     /// Observations not yet covered by a correlated, ordered history response.
@@ -178,7 +182,7 @@ pub struct ConversationSnapshot {
     pub context_tokens: Option<u64>,
     pub usage: Option<super::usage::UsageSnapshot>,
     pub history_entries: Vec<EntryMeta>,
-    pub hidden_history_entries: Vec<Value>,
+    pub hidden_history_entries: Arc<Vec<HistoryRaw>>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
     /// Committed observations not yet covered by the ordered history cursor.
     pub pending_appended_entries: Vec<SessionEntry>,
@@ -434,7 +438,11 @@ impl ConversationState {
         self.context_tokens = None;
         self.usage = None;
         self.history_entries.clear();
-        self.hidden_history_entries.clear();
+        if let Some(entries) = Arc::get_mut(&mut self.hidden_history_entries) {
+            entries.clear();
+        } else {
+            self.hidden_history_entries = Arc::default();
+        }
         self.applied_history_entry_ids.clear();
         self.pending_appended_entries.clear();
         self.pending_history_updates.clear();
@@ -763,6 +771,10 @@ impl ConversationState {
         )
     }
 
+    fn retain_hidden_history(&mut self, raw: impl Into<HistoryRaw>) {
+        Arc::make_mut(&mut self.hidden_history_entries).push(raw.into());
+    }
+
     fn apply_history_entry(
         &mut self,
         entry: SessionEntry,
@@ -776,7 +788,7 @@ impl ConversationState {
             .unwrap_or_else(|| format!("history-entry-{}", self.history_entries.len()));
         // Message entries already carry their normalized source. Clone raw
         // only for the marker/hidden branches that actually retain it.
-        let raw = || entry.meta.raw.clone();
+        let raw = || entry.meta.raw.value().into_owned();
 
         match entry.kind {
             SessionEntryKind::Message(mut message)
@@ -826,14 +838,14 @@ impl ConversationState {
                 }));
             }
             SessionEntryKind::SessionInfo { name } => {
-                self.hidden_history_entries.push(raw());
+                self.retain_hidden_history(entry.meta.raw.clone());
                 effects.push(HistoryEffect::SessionName(name));
             }
             SessionEntryKind::Usage
             | SessionEntryKind::ContextMetadata
             | SessionEntryKind::CustomState { .. }
             | SessionEntryKind::Label
-            | SessionEntryKind::SessionHeader => self.hidden_history_entries.push(raw()),
+            | SessionEntryKind::SessionHeader => self.retain_hidden_history(entry.meta.raw.clone()),
             SessionEntryKind::Unknown { entry_type } => {
                 let mut item = UnknownTimelineItem::history(entry_type, raw());
                 item.source_entry_id = entry.meta.id.clone();
@@ -1024,7 +1036,7 @@ impl ConversationState {
 
     fn retain_hidden_message(&mut self, message: NormalizedMessage, source: ProjectionSource) {
         match source {
-            ProjectionSource::History => self.hidden_history_entries.push(message.raw.clone()),
+            ProjectionSource::History => self.retain_hidden_history(message.raw.clone()),
             ProjectionSource::Live => self.hidden_live_messages.push(message),
         }
     }

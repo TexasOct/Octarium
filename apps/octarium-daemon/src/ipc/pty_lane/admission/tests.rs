@@ -1,61 +1,24 @@
-use std::sync::{
-    Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::{os::unix::net::UnixStream, time::Duration};
 
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::OutputGrant;
 use octarium_test_support::backend::ControlledBackend;
-use octarium_transport::TransportError;
+use octarium_transport::{DuplexTransport, Transport, TransportError, UnixTransport};
 
 use super::*;
 
-#[derive(Default)]
-struct Observed {
-    frames: Mutex<Vec<Vec<u8>>>,
-    cancellations: AtomicUsize,
-}
-struct Handle {
-    observed: Arc<Observed>,
-    fail_write: bool,
-}
-impl Transport for Handle {
-    fn send(&mut self, frame: &[u8]) -> Result<(), TransportError> {
-        self.observed.frames.lock().unwrap().push(frame.to_vec());
-        if self.fail_write {
-            return Err(
-                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "refusal write").into(),
-            );
-        }
-        Ok(())
-    }
-    fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
-        panic!("admission must use the supplied first frame, never read again");
-    }
-    fn shutdown(&mut self) -> Result<(), TransportError> {
-        self.observed.cancellations.fetch_add(1, Ordering::Relaxed);
-        // A secondary cancellation error must not hide a refusal write error.
-        Err(TransportError::Closed)
-    }
-}
-fn lane(fail_write: bool) -> (FrameLane, Arc<Observed>) {
-    let observed = Arc::new(Observed::default());
-    let handle = |fail_write| {
-        Box::new(Handle {
-            observed: observed.clone(),
-            fail_write,
-        }) as Box<dyn Transport>
-    };
+fn lane() -> (UnixHalf, UnixTransport) {
+    let (server, peer) = UnixStream::pair().unwrap();
+    let server = UnixTransport::from_stream(server)
+        .into_lane(Duration::from_secs(1))
+        .unwrap();
     (
-        FrameLane {
-            reader: handle(false),
-            writer: handle(fail_write),
-            cancel: handle(false),
-        },
-        observed,
+        UnixHalf::new(server.writer).unwrap(),
+        UnixTransport::from_stream(peer),
     )
 }
+
 fn grant(outputs: &OutputRegistry) -> OutputGrant {
     let key = WorkspaceKey {
         backend: BackendId::parse("output-admission-tests").unwrap(),
@@ -82,33 +45,32 @@ fn bind(grant: &OutputGrant, credential: &[u8]) -> Vec<u8> {
     .encode()
     .unwrap()
 }
-fn refused(outputs: &OutputRegistry, frame: &[u8], expected: OutputErrorCode) {
-    let (mut lane, observed) = lane(false);
+async fn refused(outputs: &OutputRegistry, frame: &[u8], expected: OutputErrorCode) {
+    let (mut writer, mut peer) = lane();
     assert!(
-        accept(&mut lane, frame, "owner-token", outputs)
+        accept(&mut writer, frame, "owner-token", outputs)
+            .await
             .unwrap()
             .is_none()
     );
-    let frames = observed.frames.lock().unwrap();
-    assert_eq!(frames.len(), 1);
-    assert!(matches!(
-        OutputMessage::decode(&frames[0]).unwrap(),
-        OutputMessage::Error(code) if code == expected
-    ));
-    assert_eq!(observed.cancellations.load(Ordering::Relaxed), 1);
+    let frame = peer.receive_timeout(Duration::from_secs(1)).unwrap();
+    assert!(
+        matches!(OutputMessage::decode(&frame).unwrap(), OutputMessage::Error(code) if code == expected)
+    );
 }
 
-#[test]
-fn malformed_or_non_bind_messages_are_refused_without_consuming_a_grant() {
+#[tokio::test]
+async fn malformed_or_non_bind_messages_are_refused_without_consuming_a_grant() {
     let outputs = OutputRegistry::default();
     let grant = grant(&outputs);
     let valid = bind(&grant, b"owner-token");
-    refused(&outputs, &[0], OutputErrorCode::InvalidMessage);
+    refused(&outputs, &[0], OutputErrorCode::InvalidMessage).await;
     refused(
         &outputs,
         &valid[..valid.len() - 1],
         OutputErrorCode::InvalidMessage,
-    );
+    )
+    .await;
     refused(
         &outputs,
         &OutputMessage::Consumed {
@@ -118,19 +80,19 @@ fn malformed_or_non_bind_messages_are_refused_without_consuming_a_grant() {
         .encode()
         .unwrap(),
         OutputErrorCode::InvalidMessage,
-    );
-    let (mut lane, observed) = lane(false);
+    )
+    .await;
+    let (mut writer, _peer) = lane();
     assert!(
-        accept(&mut lane, &valid, "owner-token", &outputs)
+        accept(&mut writer, &valid, "owner-token", &outputs)
+            .await
             .unwrap()
             .is_some()
     );
-    assert!(observed.frames.lock().unwrap().is_empty());
-    assert_eq!(observed.cancellations.load(Ordering::Relaxed), 0);
 }
 
-#[test]
-fn credentials_are_checked_before_one_shot_redemption() {
+#[tokio::test]
+async fn credentials_are_checked_before_one_shot_redemption() {
     let outputs = OutputRegistry::default();
     let grant = grant(&outputs);
     for credential in [b"wrong-token".as_slice(), &[0xff]] {
@@ -138,50 +100,53 @@ fn credentials_are_checked_before_one_shot_redemption() {
             &outputs,
             &bind(&grant, credential),
             OutputErrorCode::Unauthorized,
-        );
+        )
+        .await;
     }
     let valid = bind(&grant, b"owner-token");
-    let (mut lane, observed) = lane(false);
-    let lease = accept(&mut lane, &valid, "owner-token", &outputs)
+    let (mut writer, _peer) = lane();
+    let lease = accept(&mut writer, &valid, "owner-token", &outputs)
+        .await
         .unwrap()
         .unwrap();
     assert!(!lease.revoked());
     assert_eq!(lease.terminal, 7);
-    assert!(observed.frames.lock().unwrap().is_empty());
-    assert_eq!(observed.cancellations.load(Ordering::Relaxed), 0);
-    refused(&outputs, &valid, OutputErrorCode::Unauthorized);
+    refused(&outputs, &valid, OutputErrorCode::Unauthorized).await;
     outputs.release_origin(1);
     assert!(lease.revoked());
 }
 
-#[test]
-fn authority_refusals_are_preserved() {
+#[tokio::test]
+async fn authority_refusals_are_preserved() {
     let outputs = OutputRegistry::default();
     refused(
         &outputs,
         &bind(&OutputGrant([0; 32]), b"owner-token"),
         OutputErrorCode::Unauthorized,
-    );
+    )
+    .await;
     let grant = grant(&outputs);
     outputs.shutdown();
     refused(
         &outputs,
         &bind(&grant, b"owner-token"),
         OutputErrorCode::Stopping,
-    );
+    )
+    .await;
 }
 
-#[test]
-fn failed_refusal_write_still_cancels_and_keeps_the_original_error() {
+#[tokio::test]
+async fn failed_refusal_write_preserves_the_transport_error() {
     let outputs = OutputRegistry::default();
-    let (mut lane, observed) = lane(true);
-    let error = accept(&mut lane, &[0], "owner-token", &outputs)
+    let (mut writer, peer) = lane();
+    drop(peer);
+    let error = accept(&mut writer, &[0], "owner-token", &outputs)
+        .await
         .err()
         .unwrap();
+    // The native nonblocking writer normalizes a peer-side broken pipe to Closed.
     assert!(matches!(
         error.downcast_ref::<TransportError>(),
-        Some(TransportError::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe
+        Some(TransportError::Closed)
     ));
-    assert_eq!(observed.frames.lock().unwrap().len(), 1);
-    assert_eq!(observed.cancellations.load(Ordering::Relaxed), 1);
 }

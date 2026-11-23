@@ -4,17 +4,20 @@ use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
 use octarium_protocol::{OutputErrorCode, OutputMessage};
-use octarium_transport::{FrameLane, Transport};
+use octarium_transport::FRAME_WRITE_TIMEOUT;
 
-use crate::backend::state::pty_output::{OutputLease, OutputRegistry};
+use crate::{
+    backend::state::pty_output::{OutputLease, OutputRegistry},
+    ipc::unix::UnixHalf,
+};
 
 #[cfg(test)]
 mod tests;
 
-/// Authenticate before redeeming the one-shot grant. A refusal is written and
-/// the lane cancelled here, including when writing the refusal itself fails.
-pub(super) fn accept(
-    lane: &mut FrameLane,
+/// Authenticate before redeeming the one-shot grant. The caller owns socket
+/// cancellation, including when a refusal cannot be written.
+pub(super) async fn accept(
+    writer: &mut UnixHalf,
     first: &[u8],
     expected: &str,
     outputs: &OutputRegistry,
@@ -24,12 +27,11 @@ pub(super) fn accept(
         Err(code) => code,
     };
     crate::logging::output_refused(code);
-    let result = OutputMessage::Error(code)
+    let frame = OutputMessage::Error(code)
         .encode()
-        .map_err(|_| anyhow!("invalid PTY output refusal"))
-        .and_then(|frame| lane.send(&frame).map_err(Into::into));
-    let _ = lane.shutdown();
-    result.map(|()| None)
+        .map_err(|_| anyhow!("invalid PTY output refusal"))?;
+    writer.send(&frame, FRAME_WRITE_TIMEOUT).await?;
+    Ok(None)
 }
 
 fn authorize(

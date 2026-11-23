@@ -2291,7 +2291,8 @@ fn repair_actual_history_receipt_survives_real_settings_timeout_and_due_idle() {
         h.worker.state.sessions.sessions[&key.session]
             .conversation()
             .history_entries[1]
-            .raw["extra"],
+            .raw
+            .value()["extra"],
         serde_json::json!({"keep":"late"})
     );
     assert_eq!(

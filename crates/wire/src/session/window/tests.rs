@@ -86,10 +86,8 @@ fn large_retained_payloads_are_not_byte_truncated_and_metadata_stays_scoped() {
             serde_json::json!({"payload": "b".repeat(4 * 1024 * 1024)}),
         ),
     ];
-    source
-        .conversation
-        .hidden_history_entries
-        .push(serde_json::json!({"hidden": "c".repeat(4 * 1024 * 1024)}));
+    source.conversation.hidden_history_entries =
+        vec![serde_json::json!({"hidden": "c".repeat(4 * 1024 * 1024)}).into()].into();
     source.conversation.history_entries[1].canonical_kind = CanonicalEntryKind::Message;
     let encoded = WireSessionSnapshot::windowed(&source, 300).unwrap();
     assert!(serde_json::to_vec(&encoded).unwrap().len() > 4 * 1024 * 1024);
@@ -119,14 +117,14 @@ fn large_retained_payloads_are_not_byte_truncated_and_metadata_stays_scoped() {
         view.conversation
             .history_entries
             .iter()
-            .all(|meta| meta.raw.is_null())
+            .all(|meta| meta.raw.value().is_null())
     );
     assert!(view.conversation.hidden_history_entries.is_empty());
     assert_eq!(view.generation, source.generation);
     assert!(view.summary.first_message.as_deref().unwrap().len() <= 1024);
     assert_eq!(source.conversation.timeline.len(), 2);
     assert!(
-        !source.conversation.history_entries[1].raw.is_null(),
+        !source.conversation.history_entries[1].raw.value().is_null(),
         "source is not evicted or mutated"
     );
 }

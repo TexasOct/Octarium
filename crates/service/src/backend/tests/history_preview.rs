@@ -240,16 +240,23 @@ fn saved_preview_uses_public_query_without_canonical_session() {
         .unwrap();
     h.worker.inner.run_once();
     let actual = receipt.try_poll().unwrap();
-    let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-        octarium_api::requests::RetainedOutcome::Query(Ok(retained)),
-    ))) = actual
-    else {
-        panic!("missing preview receipt: {actual:?}");
-    };
-    let QueryResult::SessionHistoryPreview(retained) = *retained else {
-        panic!("wrong retained preview variant");
-    };
-    assert!(Arc::ptr_eq(&preview, &retained));
+    assert!(
+        matches!(
+            actual,
+            RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
+                octarium_api::requests::RetainedOutcome::TransientCompleted,
+            )))
+        ),
+        "{actual:?}"
+    );
+    let weak = Arc::downgrade(&preview);
+    drop(preview);
+    drop(repeated);
+    drop(query);
+    assert!(
+        weak.upgrade().is_none(),
+        "service still owns the preview body"
+    );
     assert_eq!(fs::read(&source).unwrap(), bytes);
     assert!(h.worker.state.sessions.is_empty());
     assert!(h.worker.state.sessions.opening.sessions.is_empty());
@@ -288,7 +295,6 @@ fn saved_preview_uses_public_query_without_canonical_session() {
     assert_eq!(file_tree(h._dir.path()), tree);
     assert_no_native_effects(&h);
     let root = h._dir.path().to_path_buf();
-    drop(query);
     drop(h);
     assert!(!root.exists());
 }

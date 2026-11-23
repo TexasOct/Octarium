@@ -214,7 +214,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         #[cfg_attr(not(test), allow(dead_code))]
         #[cfg(any(test, feature = "test-support"))]
         let after_submit = self.poll_after_submit.take();
-        self.workers.spawn(Box::new(move || {
+        self.poll_executor.spawn(Box::new(move || {
             let outcome = match runtime.lock() {
                 Ok(mut runtime) => match poll_limits {
                     Some(limits) => run_bounded_poll(&mut *runtime, limits),

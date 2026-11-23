@@ -9,7 +9,7 @@ state; a disconnected observer does not stop accepted execution.
 
 | Entry | Responsibility |
 | --- | --- |
-| [src/main.rs](src/main.rs) | Process entrypoint, hook-helper dispatch, native Unix accept/classification and `FrameLane` construction, signal-driven drain |
+| [src/main.rs](src/main.rs) | Process entrypoint, hook-helper dispatch, Tokio Unix accept/classification, native `FrameLane` construction, signal-driven drain |
 | [src/logging.rs](src/logging.rs) | Daemon-owned logging guard, default log root and bounded lifecycle/client-connection event inventory |
 | [src/agents.rs](src/agents.rs), [products](src/agents/products.rs), [src/agents/](src/agents/) | Pi/Codex/ACP product profiles, factories, catalogs and default selection; deterministic fixture registration |
 | [src/backend.rs](src/backend.rs), [host](src/backend/host.rs), [src/backend/](src/backend/) | Store lock, host composition, workspace ownership, execution and shutdown |
@@ -22,8 +22,10 @@ state; a disconnected observer does not stop accepted execution.
 | [src/backend/pty.rs](src/backend/pty.rs), [foreground](src/backend/pty/foreground.rs) | Physical PTYs, bounded output replay, process cleanup, managed native adapters and ordinary-shell foreground agent identity |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Local auth, control lane, request ledger, domain streams, PTY binary lane and typed dispatch |
 | [src/ipc/auth.rs](src/ipc/auth.rs), [outcome](src/ipc/outcome.rs) | Owner-only `0600` token lifecycle/authorization and shared wire outcome constructors |
-| [src/ipc/control.rs](src/ipc/control.rs), [writer](src/ipc/control/writer.rs), [ledger](src/ipc/control/ledger.rs) | Business connection facade, writer thread with Pong/receipt reserves, one-time payload preparation, terminal close reasons and request ledger |
-| [control/serve.rs](src/ipc/control/serve.rs), [upload](src/ipc/control/upload.rs) | Carrier-independent `FrameLane` read/route loop, chunk reassembly, ledger admission and cancellation routing |
+| [src/ipc/control.rs](src/ipc/control.rs), [writer](src/ipc/control/writer.rs), [ledger](src/ipc/control/ledger.rs) | Business connection facade, one async writer per socket with bounded Pong/receipt reserves, terminal close reasons and request ledger |
+| [control/serve.rs](src/ipc/control/serve.rs), [upload](src/ipc/control/upload.rs) | Async business reader and ordered frame routing, chunk reassembly, ledger admission and cancellation routing |
+| [control/tasks.rs](src/ipc/control/tasks.rs), [query](src/ipc/control/query.rs), [command](src/ipc/control/command.rs) | Tokio IPC admission budgets, async receipt waiting and bounded blocking dispatch, stream bootstrap and origin cleanup |
+| [src/ipc/unix.rs](src/ipc/unix.rs) | Readiness adapter retaining the native decoder across partial reads and PTY handoff; writes have one deadline across partial progress |
 | [src/ipc/dispatch.rs](src/ipc/dispatch.rs), [src/ipc/dispatch/](src/ipc/dispatch/) | Named operation router split by `session`, `workspace`, `registry`, `grants`, `retained` and observer `receipts` |
 | [src/ipc/streams.rs](src/ipc/streams.rs), [src/ipc/streams/](src/ipc/streams/) | Bounded subscription table and domain streams (`subscription`, `session_detail`, `members`, `git_overview`, `files_tree`) with resync barriers |
 | [src/ipc/pty_lane.rs](src/ipc/pty_lane.rs), [admission](src/ipc/pty_lane/admission.rs), [pump](src/ipc/pty_lane/pump.rs) | Dedicated PTY output Bind/token admission before one-shot grant redemption and carrier-independent `OutputLease` credit/input pump |
@@ -46,10 +48,21 @@ production composition entrypoints.
 - `backend.bootstrap`, registry operations and workspace acquisition precede
   `backend.query`/`backend.command`, snapshots/events, permissions and subagent
   observation. Business payloads use explicit owned `octarium-wire` DTOs.
+- One daemon-owned Tokio runtime drives IPC tasks. Query, command and duplicate
+  receipt waits do not occupy blocking workers. Parked commands remain bounded
+  without consuming the last business slots needed by control operations. The
+  workspace fence stays held through command receipt processing. Blocking
+  business work, query admission and delivery, and duplicate delivery have
+  separate concurrency budgets.
 - Complete frames for small command, PTY attach and Git cancel receipts can
   pass queued query replies. The writer gives the regular FIFO a turn after
   bounded bursts of Pong and receipt frames. Subscription bootstrap and
-  event frames stay on that FIFO in publication order.
+  event frames stay on that FIFO in publication order. The five observation
+  streams use tasks on the same runtime, not dedicated threads. Source events
+  wake observers; timers still cover contention, source refresh deadlines and
+  lease or registry changes without a source notification. Synchronous stream
+  work has four shared blocking permits; incremental delivery waits for FIFO
+  space asynchronously and does not hold one of those permits.
 - Preselection `RenameWorkspace` checks the full target backend before resolving
   the local ID, then uses durable name-only CAS. It returns the exact committed
   name/naming/global-revision receipt without acquiring a workspace or creating
@@ -221,11 +234,13 @@ nonmonotonic attach/request sequences cannot issue another grant. Failed
 reservation commits neither sequence nor tombstone. Live revoked pumps retain
 resource slots through actual teardown: 128 grants/streams globally, 96 per
 origin, at most 32 MiB outstanding credit (not total RSS).
-Scope release/retire/removal, origin EOF and shutdown revoke grants and wake
-pumps. A pump blocked on a socket checks revocation during readiness waits and
-closes its output lane if the current frame cannot finish. The PTY process
-survives observer teardown. Windows Named Pipe and remote QUIC output integration
-are future work.
+Each output connection runs both directions on the daemon Tokio runtime,
+with no dedicated IPC thread. Scope release/retire/removal, origin EOF and
+shutdown wake the lane even while waiting for socket space. If interrupted
+mid-frame, the lane closes rather than reusing the partial byte stream. An
+observer can detach without stopping the process; physical PTY workers still
+own I/O and child cleanup. Windows Named Pipe and remote QUIC output
+integration are future work.
 
 ## Default owned paths
 

@@ -195,7 +195,10 @@ fn entry_appended_context_edits_are_context_metadata_not_history_deletion() {
     let edit = json!({"type":"context_edit","id":"edit","targetId":"answer","replacement":null});
     append(&mut state, edit.clone());
     assert_eq!(messages(&state), ["original history"]);
-    assert_eq!(state.hidden_history_entries, [edit]);
+    assert_eq!(
+        state.hidden_history_entries.as_slice(),
+        [octarium_domain::session::history::HistoryRaw::from(edit)]
+    );
     assert_eq!(state.history_entries.len(), 2);
     assert_eq!(state.phase, ConversationPhase::Settled);
     assert!(state.streaming.is_none());

@@ -66,3 +66,28 @@ fn a_non_busy_pre_admission_error_is_not_retried() {
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(attempts.get(), 1);
 }
+
+#[tokio::test]
+async fn query_observation_timeout_does_not_cancel_original_request() {
+    use std::num::NonZeroUsize;
+
+    use octarium_api::{BackendId, ServiceId, requests::RequestQueue};
+
+    let service = ServiceId {
+        backend: BackendId::parse("test").unwrap(),
+        epoch: 1,
+    };
+    let (queue, _receiver) = RequestQueue::bounded(service, NonZeroUsize::MIN);
+    let (handle, completion) = queue.admit(()).unwrap();
+    assert!(completion.begin_execution().unwrap());
+    let error = await_result_async(&handle, Instant::now())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, WireErrorCode::DeadlineExceeded);
+
+    assert!(completion.complete(Ok(7)).unwrap());
+    assert_eq!(
+        await_result_async(&handle, Instant::now()).await.unwrap(),
+        7
+    );
+}

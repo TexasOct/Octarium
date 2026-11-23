@@ -6,3 +6,4 @@ pub(crate) mod dispatch;
 pub(crate) mod outcome;
 pub(crate) mod pty_lane;
 pub(crate) mod streams;
+pub(crate) mod unix;

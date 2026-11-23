@@ -3,17 +3,19 @@
 //! The daemon answers the operations it serves and refuses the rest by name, so
 //! a client learns what is missing instead of waiting for a frame that never
 //! arrives. Operation payloads stay schema-owned: this module only routes.
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use octarium_api::{BackendError, ErrorCode, RequestHandle, RequestPoll};
 use octarium_protocol::{ErrorBody, OPERATION_BACKEND_INFO, OperationRequest, Outcome};
 use octarium_wire::{
     MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION,
     catalog::{
-        OPERATION_BOOTSTRAP, OPERATION_COMMAND, OPERATION_QUERY,
-        OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE,
-        OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RESOLVE,
-        OPERATION_WORKSPACE_RETIRE,
+        OPERATION_BOOTSTRAP, OPERATION_REGISTRY_REGISTER_PROJECT,
+        OPERATION_REGISTRY_REGISTER_WORKSPACE, OPERATION_WORKSPACE_ACQUIRE,
+        OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE,
     },
     error::{WireBackendError, WireErrorCode},
     lifecycle::{
@@ -35,7 +37,7 @@ mod session;
 mod tests;
 mod workspace;
 
-pub(crate) use session::{history_query, is_history_query};
+pub(crate) use session::{QueryAdmission, admit_command, admit_query, is_history_query};
 
 /// Longest a single client operation may run before the daemon reports a
 /// deadline. The operation stays retained by the backend; only the observation
@@ -53,8 +55,6 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
     match request.name.as_str() {
         OPERATION_BACKEND_INFO => completed(&state.info()),
         OPERATION_BOOTSTRAP => completed(&state.bootstrap()),
-        OPERATION_QUERY => session::query(state, origin, request),
-        OPERATION_COMMAND => session::command(state, origin, request),
         octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_PROVISIONING => {
             crate::backend::provisioning::answer(state, request)
         }
@@ -133,14 +133,14 @@ fn schema_mismatch(schema: u32) -> Outcome {
     ))
 }
 
-struct InflightGuard<'a> {
-    state: &'a DaemonState,
+struct InflightGuard {
+    state: Arc<DaemonState>,
     origin: u64,
     sequence: u64,
 }
 
-impl<'a> InflightGuard<'a> {
-    fn new(state: &'a DaemonState, origin: u64, sequence: u64) -> Self {
+impl InflightGuard {
+    fn new(state: Arc<DaemonState>, origin: u64, sequence: u64) -> Self {
         Self {
             state,
             origin,
@@ -149,7 +149,7 @@ impl<'a> InflightGuard<'a> {
     }
 }
 
-impl Drop for InflightGuard<'_> {
+impl Drop for InflightGuard {
     fn drop(&mut self) {
         self.state.finish_inflight(self.origin, self.sequence);
     }
@@ -173,23 +173,34 @@ fn admit_before_handle<T>(
     }
 }
 
-fn await_result<T: Clone>(handle: RequestHandle<T>) -> Result<T, WireBackendError> {
-    let deadline = Instant::now() + OPERATION_TIMEOUT;
-    loop {
-        match handle.try_poll() {
-            Ok(RequestPoll::Ready(result)) => {
-                return result.map_err(|error| WireBackendError::from(&error));
-            }
-            Ok(RequestPoll::Pending) => {}
-            Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
-            Err(error) => return Err(WireBackendError::from(&error)),
+fn observation_deadline() -> WireBackendError {
+    WireBackendError::new(
+        WireErrorCode::DeadlineExceeded,
+        "the backend did not answer this observation before its deadline",
+    )
+}
+
+async fn await_result_async<T: Clone>(
+    handle: &RequestHandle<T>,
+    deadline: Instant,
+) -> Result<T, WireBackendError> {
+    tokio::time::timeout_at(deadline.into(), async {
+        match handle.completed().await {
+            // A saturated observer list shouldn't turn an accepted operation
+            // into a refusal. Fall back to asynchronous polling *only* here.
+            Err(error) if error.code == ErrorCode::Backpressure => loop {
+                match handle.try_poll() {
+                    Ok(RequestPoll::Ready(result)) => break result,
+                    Ok(RequestPoll::Pending) => {}
+                    Err(error) if error.code == ErrorCode::Busy => {}
+                    Err(error) => break Err(error),
+                }
+                tokio::time::sleep(POLL_INTERVAL).await;
+            },
+            result => result,
         }
-        if Instant::now() >= deadline {
-            return Err(WireBackendError::new(
-                WireErrorCode::DeadlineExceeded,
-                "the backend did not answer this observation before its deadline",
-            ));
-        }
-        std::thread::sleep(POLL_INTERVAL);
-    }
+    })
+    .await
+    .map_err(|_| observation_deadline())?
+    .map_err(|error| WireBackendError::from(&error))
 }

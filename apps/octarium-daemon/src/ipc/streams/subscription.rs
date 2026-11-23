@@ -1,7 +1,7 @@
 //! Subscriptions: snapshot delivery, event polling, resync barriers and the
 //! resource filters that decide which subscription receives an event.
 //!
-//! Each subscription owns one poller thread. The poller never blocks the
+//! Each subscription owns one observation task. The task never blocks the
 //! connection reader, and a lost stream is reported through an explicit resync
 //! barrier instead of silently skipping revisions.
 use std::{
@@ -9,12 +9,11 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
     time::Duration,
 };
 
 use octarium_api::{ErrorCode, SnapshotSubscription, SubscriptionPoll, events::BackendEvent};
-use octarium_protocol::{Limits, OperationRequest, OperationResult, RequestId};
+use octarium_protocol::{FrameKind, Limits, OperationRequest, OperationResult, RequestId};
 use octarium_wire::{
     error::{WireBackendError, WireErrorCode},
     lifecycle::{
@@ -22,6 +21,7 @@ use octarium_wire::{
         WireSubscriptionResource, WireUnsubscribeRequest, WireUnsubscribed,
     },
 };
+use tokio::sync::Notify;
 
 #[cfg(test)]
 pub(crate) use self::resync::{ResyncDelivery, retry_resync, wait_for_resync};
@@ -30,15 +30,20 @@ use self::{
     patch::SubscriptionPatchState,
     resync::resync_or_close,
 };
-use super::{MAX_SUBSCRIPTIONS, ReserveError, StreamRegistry};
+use super::{MAX_SUBSCRIPTIONS, ReserveError, StreamRegistry, task};
 use crate::{
     backend::state::DaemonState,
-    ipc::{control::writer::Writer, outcome},
+    ipc::{
+        control::writer::{PreparedPayload, Writer},
+        outcome,
+    },
     logging::subscription::{ResyncReason, SubscriptionLog, SubscriptionMode, UpdateKind},
 };
 
-/// How long a subscription poller waits between empty polls.
-const SUBSCRIPTION_POLL: Duration = Duration::from_millis(15);
+/// A contended listener lock refuses the observation without losing it and
+/// publishes no wake, so only this definite-not-lost case retries on a timer.
+/// An empty observation waits for the source wake instead.
+const BUSY_RETRY: Duration = Duration::from_millis(15);
 
 mod codec;
 
@@ -55,7 +60,7 @@ pub(super) fn subscribe(
     origin: u64,
     request: OperationRequest,
     writer: &Writer,
-    limits: &Limits,
+    _limits: &Limits,
     streams: &StreamRegistry,
 ) {
     let id = request.id.clone();
@@ -103,7 +108,10 @@ pub(super) fn subscribe(
         Ok(handle) => handle,
         Err(error) => return writer.send_failed(id, error),
     };
-    let subscribed = match handle.snapshot_subscribe(Vec::new(), None) {
+    // The wake is registered with the snapshot/listener barrier so no committed
+    // event can publish between the bootstrap cursor and the observation task.
+    let wake = Arc::new(Notify::new());
+    let subscribed = match handle.snapshot_subscribe(Vec::new(), Some(task::callback(&wake))) {
         Ok(subscribed) => subscribed,
         Err(error) => return writer.send_failed(id, WireBackendError::from(&error)),
     };
@@ -114,10 +122,10 @@ pub(super) fn subscribe(
         origin,
         payload.subscription,
     );
-    start_subscription(subscribed, payload, id, observer, writer, limits, streams);
+    start_subscription(subscribed, payload, id, observer, writer, streams, wake);
 }
 
-/// Deliver an acquired bootstrap before registering its event poller. Keeping
+/// Deliver an acquired bootstrap before registering its observation task. Keeping
 /// this boundary separate from workspace acquisition lets transport failures
 /// release the original listener without admitting an unseen subscription.
 fn start_subscription(
@@ -126,8 +134,8 @@ fn start_subscription(
     id: RequestId,
     observer: SubscriptionLog,
     writer: &Writer,
-    limits: &Limits,
     streams: &StreamRegistry,
+    wake: Arc<Notify>,
 ) {
     let filter_resources = payload.resources.clone();
     subscribed
@@ -154,9 +162,9 @@ fn start_subscription(
     drop(subscribed.snapshot);
     let subscription_id = payload.subscription;
     // The backend subscription already retains events after the snapshot cursor.
-    // Do not spawn/register its poller until the initial snapshot is deliverable:
-    // otherwise an oversized reply leaks an unseen subscription and keeps
-    // serializing/rejecting every subsequent session event.
+    // Do not register its observer task until the initial snapshot is
+    // deliverable: otherwise an oversized reply leaks an unseen subscription and
+    // keeps serializing/rejecting every subsequent session event.
     if !writer.deliver_completed(
         id,
         WireSubscribeReply {
@@ -169,26 +177,29 @@ fn start_subscription(
     }
     observer.opened(mode, revision, session_count);
     let stop = Arc::new(AtomicBool::new(false));
-    streams.insert_subscription(payload.subscription, stop.clone());
-    let poller_writer = writer.clone();
-    let poller_limits = *limits;
-    let resources = payload.resources.clone();
-    let subscription = subscribed.subscription;
-    thread::Builder::new()
-        .name(format!("octarium-daemon-subscription-{subscription_id}"))
-        .spawn(move || {
-            poll_subscription_updates(
-                subscription,
-                subscription_id,
-                observer,
-                stop,
-                poller_writer,
-                poller_limits,
-                resources,
-                updates,
-            );
-        })
-        .expect("spawning a subscription poller");
+    streams.insert_subscription(subscription_id, stop.clone());
+    // Latch the same coalescing wake the task waits on, so connection teardown
+    // stops observation instead of leaving it parked on the source.
+    streams.wake_on_stop(subscription_id, &stop, wake.clone());
+    let resources = Arc::from(payload.resources);
+    let slots = streams.clone();
+    let writer = writer.clone();
+    tokio::spawn(async move {
+        poll_subscription_updates(
+            subscribed.subscription,
+            subscription_id,
+            observer,
+            stop.clone(),
+            wake,
+            writer,
+            resources,
+            updates,
+            Some(&slots),
+        )
+        .await;
+        // The slot remains reserved until the peer acknowledges loss by
+        // unsubscribing, as it does for the synchronous subscription.
+    });
 }
 
 pub(super) fn unsubscribe(request: OperationRequest, writer: &Writer, streams: &StreamRegistry) {
@@ -215,6 +226,9 @@ pub(super) fn unsubscribe(request: OperationRequest, writer: &Writer, streams: &
     ));
 }
 
+/// Run one observation to its terminal barrier for tests that publish before
+/// it starts. This owns its wake, so it is not woken by later source changes;
+/// tests that need those pass their own wake to [`run_poller_for_test`].
 #[cfg(test)]
 pub(crate) fn poll_subscription(
     subscription: octarium_api::Subscription<BackendEvent>,
@@ -222,32 +236,96 @@ pub(crate) fn poll_subscription(
     _workspace: octarium_wire::ids::WireWorkspaceKey,
     stop: Arc<AtomicBool>,
     writer: Writer,
-    limits: Limits,
+    _limits: Limits,
     resources: Vec<WireSubscriptionResource>,
 ) {
-    poll_subscription_updates(
+    run_poller_for_test(
         subscription,
         id,
         SubscriptionLog::disabled(),
         stop,
+        Arc::new(Notify::new()),
         writer,
-        limits,
         resources,
         SubscriptionPatchState::default(),
     );
 }
 
+/// Drive the same observation task the daemon spawns, on a runtime this test
+/// owns and with the wake its source already holds. A test that flips `stop`
+/// directly instead of dropping the registry handle must also wake the source
+/// (close the hub): production latches the registry wake, so no flag poll
+/// remains.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-fn poll_subscription_updates(
+fn run_poller_for_test(
+    subscription: octarium_api::Subscription<BackendEvent>,
+    id: u64,
+    observer: SubscriptionLog,
+    stop: Arc<AtomicBool>,
+    wake: Arc<Notify>,
+    writer: Writer,
+    resources: Vec<WireSubscriptionResource>,
+    updates: SubscriptionPatchState,
+) {
+    test_runtime().block_on(poll_subscription_updates(
+        subscription,
+        id,
+        observer,
+        stop,
+        wake,
+        writer,
+        Arc::from(resources),
+        updates,
+        None,
+    ));
+}
+
+#[cfg(test)]
+fn test_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("a test runtime for one observation task")
+}
+
+/// What one encoded observation did with the event it polled.
+enum Delivery {
+    Prepared(UpdateKind, PreparedPayload),
+    /// The resource filter removed the event; the delivered baseline stays put.
+    Filtered,
+    Unrepresentable,
+    Lost,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn poll_subscription_updates(
     subscription: octarium_api::Subscription<BackendEvent>,
     id: u64,
     mut observer: SubscriptionLog,
     stop: Arc<AtomicBool>,
+    wake: Arc<Notify>,
     writer: Writer,
-    _limits: Limits,
-    resources: Vec<WireSubscriptionResource>,
+    resources: Arc<[WireSubscriptionResource]>,
     mut updates: SubscriptionPatchState,
+    slots: Option<&StreamRegistry>,
 ) {
+    let sender = task::Delivery {
+        writer: &writer,
+        stop: &stop,
+        wake: &wake,
+    };
+    let enqueue = |pending: &mut Option<Vec<u8>>| {
+        if let Some(slots) = slots {
+            slots
+                .with_matching(id, &stop, || task::queue(&writer, pending))
+                .ok_or_else(|| WireBackendError::new(WireErrorCode::NotOpen, "subscription closed"))
+        } else {
+            task::queue(&writer, pending);
+            Ok(())
+        }
+    };
     let mut last_delivered = updates.revision();
     while !stop.load(Ordering::Acquire) {
         if observer.queue_observation_due()
@@ -261,7 +339,9 @@ fn poll_subscription_updates(
                 // Listener observation uses a non-blocking lock. Contention is
                 // backpressure, not loss: retry without disturbing the lag
                 // barrier or ending a healthy subscription.
-                thread::sleep(SUBSCRIPTION_POLL);
+                if !task::wait(&stop, &writer, &wake, Some(BUSY_RETRY)).await {
+                    return;
+                }
                 continue;
             }
             Err(error) => {
@@ -270,23 +350,26 @@ fn poll_subscription_updates(
                 // bounded window as a result write before ending the poller.
                 let reason = format!("the subscription cannot be read: {error}");
                 resync_or_close(
-                    &writer,
+                    &sender,
                     id,
                     last_delivered,
                     ResyncReason::PollFailed,
                     &reason,
-                    &stop,
                     &observer,
-                );
+                    enqueue,
+                )
+                .await;
                 return;
             }
         };
         match polled {
             SubscriptionPoll::Empty => {
-                if writer.is_closed() {
+                // The hub wakes this task after every committed event that
+                // passes the resource filter, so an idle subscription parks on
+                // the source instead of sampling it.
+                if !task::wait(&stop, &writer, &wake, None).await {
                     return;
                 }
-                thread::sleep(SUBSCRIPTION_POLL);
             }
             SubscriptionPoll::Event(mut event) => {
                 let revision = event.cursor.revision;
@@ -294,47 +377,102 @@ fn poll_subscription_updates(
                 if !updates.observes(&event.value) {
                     continue;
                 }
-                let body = match updates.encode(&event.value) {
-                    Ok(body) => body,
-                    Err(_) => {
-                        // Never patch across an unrepresentable state.
-                        resync_or_close(
-                            &writer,
-                            id,
-                            last_delivered,
-                            ResyncReason::UpdateUnrepresentable,
-                            "session update cannot be represented",
-                            &stop,
-                            &observer,
-                        );
-                        return;
+                // Patch encoding uses the blocking budget; waiting for the
+                // writer to drain does not.
+                let step = {
+                    let writer = writer.clone();
+                    let resources = resources.clone();
+                    let value = event.value;
+                    move || {
+                        let body = match updates.encode(&value) {
+                            Ok(body) => body,
+                            Err(_) => return (updates, value, Delivery::Unrepresentable),
+                        };
+                        if !event_requested(&resources, &body) {
+                            return (updates, value, Delivery::Filtered);
+                        }
+                        let kind = UpdateKind::of(&body);
+                        let wire = WireSubscriptionEvent {
+                            subscription: id,
+                            revision,
+                            event: body,
+                        };
+                        let delivery = match writer.prepare_payload(FrameKind::Event, wire) {
+                            Ok(payload) => Delivery::Prepared(kind, payload),
+                            Err(_) => Delivery::Lost,
+                        };
+                        (updates, value, delivery)
                     }
                 };
-                if !event_requested(&resources, &body) {
-                    continue;
-                }
-                let kind = UpdateKind::of(&body);
-                let wire = WireSubscriptionEvent {
-                    subscription: id,
-                    revision,
-                    event: body,
-                };
-                if writer.send_event(wire) {
-                    updates.commit(event.value, revision);
-                    last_delivered = revision;
-                    observer.update_delivered(revision, kind);
-                } else {
-                    // Never resume a delta stream across a dropped event.
+                let Some((moved, value, delivery)) = task::blocking(step).await else {
+                    // The step ended without reporting its delivery, so the
+                    // writer may hold a partial transfer; recover through a
+                    // barrier instead of resuming the delta stream.
                     resync_or_close(
-                        &writer,
+                        &sender,
                         id,
                         last_delivered,
                         ResyncReason::DeliveryLost,
                         "subscription delivery lost; caller must resnapshot",
-                        &stop,
                         &observer,
-                    );
+                        enqueue,
+                    )
+                    .await;
                     return;
+                };
+                updates = moved;
+                let delivery = match delivery {
+                    Delivery::Prepared(kind, payload) => {
+                        let sent = sender
+                            .event(
+                                id,
+                                payload,
+                                Duration::from_millis(20),
+                                task::ChunkFailure::CloseLane,
+                                enqueue,
+                            )
+                            .await;
+                        if sent.is_ok() {
+                            updates.commit(value, revision);
+                            last_delivered = revision;
+                            observer.update_delivered(revision, kind);
+                            continue;
+                        }
+                        Delivery::Lost
+                    }
+                    other => other,
+                };
+                match delivery {
+                    Delivery::Prepared(..) => unreachable!(),
+                    Delivery::Filtered => {}
+                    Delivery::Unrepresentable => {
+                        // Never patch across an unrepresentable state.
+                        resync_or_close(
+                            &sender,
+                            id,
+                            last_delivered,
+                            ResyncReason::UpdateUnrepresentable,
+                            "session update cannot be represented",
+                            &observer,
+                            enqueue,
+                        )
+                        .await;
+                        return;
+                    }
+                    Delivery::Lost => {
+                        // Never resume a delta stream across a dropped event.
+                        resync_or_close(
+                            &sender,
+                            id,
+                            last_delivered,
+                            ResyncReason::DeliveryLost,
+                            "subscription delivery lost; caller must resnapshot",
+                            &observer,
+                            enqueue,
+                        )
+                        .await;
+                        return;
+                    }
                 }
             }
             SubscriptionPoll::ResyncRequired { cursor } => {
@@ -346,14 +484,15 @@ fn poll_subscription_updates(
                     observer.queue_observed(stats);
                 }
                 resync_or_close(
-                    &writer,
+                    &sender,
                     id,
                     cursor.revision,
                     ResyncReason::HubLagged,
                     "the daemon subscription lagged; caller must resnapshot",
-                    &stop,
                     &observer,
-                );
+                    enqueue,
+                )
+                .await;
                 // Hub overflow is sticky: this subscription cannot deliver
                 // events again. One barrier hands recovery to the client's
                 // atomic resubscribe; dropping it releases the old listener.

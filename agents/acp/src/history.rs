@@ -154,7 +154,7 @@ pub(crate) fn retained(
     let entries = entries
         .iter()
         .map(|meta| {
-            let value = &meta.raw;
+            let value = meta.raw.value();
             if value["octariumAcpEntry"] != 1 {
                 return Err(corrupt());
             }

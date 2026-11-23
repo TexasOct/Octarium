@@ -85,6 +85,10 @@ reader-local continuations, count limits and 120-second idle expiration, and
 original completion and captured identity fences. Catalog IO and reader destruction
 run on accounted opening workers. Retirement waits for an empty registry and all
 cleanup producers; page expiration never closes a session or drops input custody.
+Successful page, bookmark and preview bodies belong to the original handle;
+`RequestOutcome` retains only `TransientCompleted`. Typed errors remain
+recoverable. Completed query entries in the cancellation registry retain only
+bounded request identities.
 See [integration status and limits](../../docs/plans/11-14-scroll-memory/service-history-pages.md).
 
 ## Backend layout

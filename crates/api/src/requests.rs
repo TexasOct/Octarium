@@ -35,6 +35,8 @@ pub enum RetainedOutcome {
     Pending(RequestPhase),
     Command(Result<Box<crate::CommandResult>, BackendError>),
     Query(Result<Box<crate::QueryResult>, BackendError>),
+    /// The original observer received the only successful payload.
+    TransientCompleted,
     Expired,
 }
 #[derive(Clone, Debug)]

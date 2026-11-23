@@ -21,22 +21,28 @@ mod git_overview;
 mod members;
 mod session_detail;
 mod subscription;
+mod task;
 
 #[cfg(test)]
 pub(crate) use subscription::{ResyncDelivery, poll_subscription, retry_resync, wait_for_resync};
+pub(crate) use task::STREAM_STEP_THREADS;
 
 /// Subscriptions one lane may hold before the daemon reports backpressure.
-const MAX_SUBSCRIPTIONS: usize = 16;
+const MAX_SUBSCRIPTIONS: usize = 32;
 
 struct SubscriptionHandle {
     stop: Arc<AtomicBool>,
     files: Option<files_tree::InterestMailbox>,
+    wake: Option<Arc<tokio::sync::Notify>>,
     members: bool,
 }
 
 impl Drop for SubscriptionHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        if let Some(wake) = &self.wake {
+            wake.notify_one();
+        }
         if let Some(files) = &self.files {
             files.wake();
         }
@@ -161,6 +167,7 @@ impl StreamRegistry {
             SubscriptionHandle {
                 stop,
                 files: None,
+                wake: None,
                 members: false,
             },
         );
@@ -172,6 +179,7 @@ impl StreamRegistry {
             SubscriptionHandle {
                 stop,
                 files: None,
+                wake: None,
                 members: false,
             },
             false,
@@ -189,6 +197,7 @@ impl StreamRegistry {
             SubscriptionHandle {
                 stop,
                 files: Some(mailbox),
+                wake: None,
                 members: false,
             },
             false,
@@ -201,6 +210,7 @@ impl StreamRegistry {
             SubscriptionHandle {
                 stop,
                 files: None,
+                wake: None,
                 members: true,
             },
             true,
@@ -229,6 +239,18 @@ impl StreamRegistry {
 
     fn remove(&self, id: u64) -> bool {
         self.0.lock_or_recover().remove(&id).is_some()
+    }
+
+    // Register the same coalescing wake the task uses for source changes. A
+    // stale subscription can never change its replacement's wake or ownership.
+    fn wake_on_stop(&self, id: u64, stop: &Arc<AtomicBool>, wake: Arc<tokio::sync::Notify>) {
+        let mut slots = self.0.lock_or_recover();
+        if let Some(handle) = slots
+            .get_mut(&id)
+            .filter(|handle| Arc::ptr_eq(&handle.stop, stop))
+        {
+            handle.wake = Some(wake);
+        }
     }
 
     fn remove_if_same(&self, id: u64, stop: &Arc<AtomicBool>) {
