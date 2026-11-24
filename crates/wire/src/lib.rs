@@ -32,7 +32,6 @@ pub mod files;
 pub mod git;
 pub mod ids;
 pub mod lifecycle;
-mod numeric_map;
 pub mod observe;
 pub mod pty;
 pub mod registry;
@@ -48,8 +47,10 @@ use error::{WireBackendError, WireErrorCode};
 /// read state and mark-read commands; schema 18 carries typed canonical entry classification with
 /// history metadata; schema 17 added field-level conversation patches with an exact
 /// timeline tail anchor. Earlier peers are refused rather than receiving
-/// unnamed fields. Keep the paired client/daemon upgrade explicit.
-pub const MIN_WIRE_SCHEMA_VERSION: u32 = 26;
+/// unnamed fields. Schema 27 delivers an active streaming draft as a bounded
+/// UTF-8 suffix delta instead of a full draft replacement. Keep the paired
+/// client/daemon upgrade explicit.
+pub const MIN_WIRE_SCHEMA_VERSION: u32 = 28;
 
 /// Highest payload schema this build can decode.
 ///
@@ -68,7 +69,9 @@ pub const MIN_WIRE_SCHEMA_VERSION: u32 = 26;
 /// Version 14 adds bounded read-only history page queries/results.
 /// Version 13 separates settings, slash inventory and history event payloads.
 /// v26 adds the strict source-bound SessionHistoryAround query.
-pub const WIRE_SCHEMA_VERSION: u32 = 26;
+/// v27 replaces the whole-draft streaming field with `WireStreamDelta` suffixes
+/// whenever the exact active-stream identity and layout still hold.
+pub const WIRE_SCHEMA_VERSION: u32 = 28;
 
 /// Whether this build accepts `schema` as a payload schema.
 pub const fn schema_is_supported(schema: u32) -> bool {
@@ -135,14 +138,14 @@ mod tests {
 
     #[test]
     fn schema_window_refuses_older_peers() {
-        assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (26, 26));
-        for previous in [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25] {
+        assert_eq!((MIN_WIRE_SCHEMA_VERSION, WIRE_SCHEMA_VERSION), (28, 28));
+        for previous in [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27] {
             assert_eq!(
                 check_schema(previous).unwrap_err().code,
                 WireErrorCode::Unsupported
             );
         }
-        assert!(check_schema(26).is_ok());
+        assert!(check_schema(28).is_ok());
     }
 
     #[test]

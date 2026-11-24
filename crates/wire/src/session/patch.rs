@@ -295,9 +295,7 @@ session_fields! {
 }
 
 mod stream_delta;
-pub use stream_delta::{
-    FEATURE_STREAM_DELTA, WireStreamAppend, WireStreamAppendKind, WireStreamDelta,
-};
+pub use stream_delta::{WireStreamAppend, WireStreamAppendKind, WireStreamDelta};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireSessionUpdate {
@@ -315,6 +313,9 @@ pub struct WireSessionUpdate {
 }
 
 impl WireSessionUpdate {
+    /// Without a delivered cursor no delta is produced, so the update carries
+    /// the whole streaming draft. Observation streams pass their delivery
+    /// revision to [`Self::between_with_stream_delta`] instead.
     pub fn between(
         before: &SessionSnapshot,
         after: &SessionSnapshot,
@@ -356,8 +357,7 @@ impl WireSessionUpdate {
                     &WireSettingsSnapshot::from(&after.settings),
                 )
             }),
-            transcript: (before.transcript != after.transcript)
-                .then(|| WireTranscriptSnapshot::from(&after.transcript)),
+            transcript: (before.transcript != after.transcript).then(|| after.transcript.clone()),
             conversation,
             stream_delta,
         })

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use super::message::{MessageBlock, MessageRole};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BlockIdentity {
     Text,
     Thinking,
@@ -22,7 +22,7 @@ impl BlockIdentity {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StreamEpoch {
     pub epoch: u64,
     pub generation: Option<u64>,
@@ -32,14 +32,15 @@ pub struct StreamEpoch {
     pub tool_name: Option<String>,
     pub is_error: bool,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompletionHandoff {
     pub stream: StreamEpoch,
     pub timeline_index: usize,
     /// Actual streaming indexes that also exist at that final Vec position.
+    #[serde(with = "crate::numeric_map")]
     pub blocks: BTreeMap<usize, BlockIdentity>,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TranscriptSnapshot {
     pub sources: u64,
     pub stream: u64,

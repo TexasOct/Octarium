@@ -329,7 +329,7 @@ fn git_overview_rejects_linked_worktree_swap_and_mismatched_query_scope() {
         worktree_root: "/linked".into(),
         workspace_root: "/linked/subdir".into(),
     };
-    let value = GitOverview {
+    let value = GitOverview::Repository {
         repository,
         status: GitStatus::default(),
     };
@@ -339,7 +339,10 @@ fn git_overview_rejects_linked_worktree_swap_and_mismatched_query_scope() {
     )))
     .unwrap();
     let mut next = value.clone();
-    next.status.head.branch = Some("main".into());
+    let GitOverview::Repository { status, .. } = &mut next else {
+        unreachable!()
+    };
+    status.head.branch = Some("main".into());
     let good = change(&open, WireChange::GitOverview((&next).try_into().unwrap()));
     let mut wrong = good.clone();
     let WireInterest::GitOverview { scope, .. } = &mut wrong.interest else {
@@ -348,7 +351,10 @@ fn git_overview_rejects_linked_worktree_swap_and_mismatched_query_scope() {
     *scope = GitScope::Repository;
     assert!(rx.receive(wrong).is_err());
     let mut wider = next.clone();
-    wider.status.paths.push(GitPathStatus {
+    let GitOverview::Repository { status, .. } = &mut wider else {
+        unreachable!()
+    };
+    status.paths.push(GitPathStatus {
         path: GitPath::new(b"subdir-lookalike/file".to_vec()).unwrap(),
         original_path: None,
         index: GitChange::Modified,
@@ -364,7 +370,10 @@ fn git_overview_rejects_linked_worktree_swap_and_mismatched_query_scope() {
         .is_err()
     );
     let mut swapped = next.clone();
-    swapped.repository.git_directory = "/repo/.git/worktrees/other".into();
+    let GitOverview::Repository { repository, .. } = &mut swapped else {
+        unreachable!()
+    };
+    repository.git_directory = "/repo/.git/worktrees/other".into();
     assert!(
         rx.receive(change(
             &open,
@@ -476,4 +485,104 @@ fn session_detail_patch_fences_exact_session_and_both_cursor_domains() {
     rx.receive(baseline(&reopened, &current)).unwrap();
     assert!(rx.receive(late).is_err());
     assert_eq!(rx.value(), Some(&current));
+}
+
+#[test]
+fn session_detail_streaming_suffix_is_applied_through_the_receiver() {
+    use octarium_domain::session::{
+        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+        projection::StreamingMessage,
+        provenance::StreamEpoch,
+    };
+
+    let session = SessionKey {
+        workspace: workspace(),
+        session: SessionId::new("streaming-detail"),
+    };
+    let open = open(Interest::SessionDetail {
+        session: session.clone(),
+        timeline_limit: nz(9),
+    });
+    let mut before = octarium_api::snapshots::SessionSnapshot {
+        summary: SessionSummary {
+            id: session.session.clone(),
+            session_file: None,
+            workspace_root: "/tmp".into(),
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Idle,
+            unread_activity: false,
+        },
+        key: session,
+        opening: None,
+        generation: Some(1),
+        input_capabilities: None,
+        permissions: vec![],
+        permission_timeout: None,
+        commands: None,
+        transition_prepared: false,
+        extension_request_version: None,
+        editor_text: None,
+        revision: 2,
+        transcript: Default::default(),
+        conversation: (&octarium_domain::session::projection::ConversationState::default()).into(),
+        reading_window: None,
+        read_state: Default::default(),
+        settings: Default::default(),
+        runtime: RuntimeState::Idle,
+        queue: vec![],
+        queue_state: None,
+    };
+    let mut message =
+        NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
+    message.observation_sequence = Some(11);
+    let mut draft = StreamingMessage {
+        message: Some(message),
+        ..Default::default()
+    };
+    draft.blocks.insert(2, ContentBlock::Text("雪".repeat(512)));
+    before.conversation.streaming = Some(draft);
+    before.transcript.sources = 2;
+    before.transcript.stream = 3;
+    before.transcript.active = Some(StreamEpoch {
+        epoch: 3,
+        generation: before.generation,
+        producer_message_id: None,
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    });
+
+    let mut after = before.clone();
+    after.transcript.stream += 1;
+    after
+        .conversation
+        .streaming
+        .as_mut()
+        .unwrap()
+        .apply_delta(MessageDelta::Text {
+            index: 2,
+            delta: " 🦀".into(),
+        });
+
+    // The delivery cursor is the delta's own sequence, so the update is fenced
+    // on both ends of the interval.
+    let update = WireSessionUpdate::between_with_stream_delta(&before, &after, 0, Some(8)).unwrap();
+    assert!(update.stream_delta.is_some());
+
+    let mut rx = Receiver::new(open.clone()).unwrap();
+    rx.receive(roundtrip(&baseline(
+        &open,
+        &Baseline::SessionDetail(Box::new(before.clone())),
+    )))
+    .unwrap();
+    rx.receive(roundtrip(&change(
+        &open,
+        WireChange::SessionDetail(Box::new(update)),
+    )))
+    .unwrap();
+    assert_eq!(rx.value(), Some(&Baseline::SessionDetail(Box::new(after))));
 }

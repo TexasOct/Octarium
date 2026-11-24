@@ -70,7 +70,7 @@ pub struct WireTimelineSnapshot {
 impl From<&ConversationSnapshot> for WireTimelineSnapshot {
     fn from(value: &ConversationSnapshot) -> Self {
         Self {
-            entries: value.timeline.iter().map(Into::into).collect(),
+            entries: value.timeline.clone(),
             sequences: value.timeline_sequences.clone(),
         }
     }
@@ -127,13 +127,12 @@ impl WireTimelinePatch {
         }
 
         let sequence = (*before.timeline_sequences.last()?)?;
-        let last = WireTimelineItem::from(before.timeline.last()?);
-        let identity = wire_timeline_identity(&last)?;
+        let identity = wire_timeline_identity(before.timeline.last()?)?;
         let entries = after.timeline[prefix..]
             .iter()
             .zip(&after.timeline_sequences[prefix..])
             .map(|(item, sequence)| WireTimelineAppendEntry {
-                item: item.into(),
+                item: item.clone(),
                 sequence: *sequence,
             })
             .collect::<Vec<_>>();
@@ -177,7 +176,7 @@ impl WireTimelineAppend {
             .timeline
             .last()
             .ok_or_else(|| WireBackendError::invalid("timeline append has no baseline entry"))?;
-        let base_identity = wire_timeline_identity(&WireTimelineItem::from(base))
+        let base_identity = wire_timeline_identity(base)
             .ok_or_else(|| WireBackendError::invalid("timeline append baseline has no identity"))?;
         if self.after.identity != base_identity || self.after.sequence != base_sequence {
             return Err(WireBackendError::invalid(
@@ -237,10 +236,7 @@ fn validate_append_entries(
 fn timeline_identities(
     value: &ConversationSnapshot,
 ) -> impl Iterator<Item = WireTimelineEntryIdentity> + '_ {
-    value
-        .timeline
-        .iter()
-        .filter_map(|item| wire_timeline_identity(&WireTimelineItem::from(item)))
+    value.timeline.iter().filter_map(wire_timeline_identity)
 }
 
 /// A baseline with duplicate native identities cannot be extended safely: an
@@ -270,7 +266,7 @@ fn wire_timeline_identity(item: &WireTimelineItem) -> Option<WireTimelineEntryId
         WireTimelineItem::Unknown(item) => source_entry_identity(&item.source_entry_id),
         WireTimelineItem::Hook(_)
         | WireTimelineItem::Marker(_)
-        | WireTimelineItem::WorkDuration { .. }
+        | WireTimelineItem::WorkDuration(..)
         | WireTimelineItem::HookRetention(_)
         | WireTimelineItem::Notification { .. }
         | WireTimelineItem::Diagnostic { .. } => None,
@@ -344,23 +340,23 @@ macro_rules! conversation_fields {
 
 conversation_fields! {
     work_completion: Option<WireWorkCompletion>
-        => |value| Ok(value.map(Into::into)),
-        |value| value.map(TryInto::try_into).transpose();
+        => |value| Ok(*value),
+        |value| Ok(value);
     suspended_streams: Vec<WireStreamingMessage>
-        => |value| Ok(value.iter().map(Into::into).collect()),
-        |value| Ok(value.into_iter().map(Into::into).collect());
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     hook_retention: Option<WireHookRetention>
-        => |value| Ok(value.as_ref().map(Into::into)),
-        |value| Ok(value.map(Into::into));
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     plan: Option<WireSessionPlan>
-        => |value| Ok(value.as_ref().map(Into::into)),
-        |value| Ok(value.map(Into::into));
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     work_elapsed_ms as work_started_at: Option<WireElapsedMs>
         => |value| Ok(value.map(|started_at| WireElapsedMs::elapsed_since(started_at, Instant::now()))),
         |value| value.map(|elapsed| elapsed.started_at(Instant::now())).transpose();
     streaming: Option<WireStreamingMessage>
-        => |value| Ok(value.as_ref().map(Into::into)),
-        |value| Ok(value.map(Into::into));
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     streaming_hidden: bool
         => |value| Ok(*value),
         |value| Ok(value);
@@ -371,8 +367,8 @@ conversation_fields! {
         => |value| Ok(value.clone()),
         |value| Ok(value);
     activities: std::collections::BTreeMap<String, WireActivityItem>
-        => |value| Ok(value.iter().map(|(key, activity)| (key.clone(), activity.into())).collect()),
-        |value| Ok(value.into_iter().map(|(key, activity)| (key, activity.into())).collect());
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     tool_timings: std::collections::BTreeMap<String, WireObservedToolTiming>
         => |value| Ok(value.iter().map(|(key, timing)| (key.clone(), WireObservedToolTiming {
             tool_name: timing.tool_name.clone(),
@@ -381,8 +377,8 @@ conversation_fields! {
         |value| value.into_iter().map(|(key, timing)| Ok((key, timing.to_domain(Instant::now())?)))
             .collect::<Result<_, WireBackendError>>();
     pending_extension_request: Option<WireExtensionRequest>
-        => |value| Ok(value.as_ref().map(Into::into)),
-        |value| Ok(value.map(Into::into));
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     extension_deadline_remaining_ms as pending_extension_deadline: Option<WireRemainingMs>
         => |value| Ok(value.map(|deadline| WireRemainingMs::until(deadline, Instant::now()))),
         |value| value.map(|remaining| remaining.deadline(Instant::now())).transpose();
@@ -390,8 +386,8 @@ conversation_fields! {
         => |value| Ok(value.clone()),
         |value| Ok(value);
     extension_widgets: std::collections::BTreeMap<String, WireExtensionWidgetState>
-        => |value| Ok(value.iter().map(|(key, widget)| (key.clone(), widget.into())).collect()),
-        |value| Ok(value.into_iter().map(|(key, widget)| (key, widget.into())).collect());
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     subagents: Option<WireSubagentSnapshot>
         => |value| Ok(value.as_ref().map(Into::into)),
         |value| Ok(value.map(Into::into));
@@ -432,8 +428,8 @@ conversation_fields! {
         => |value| Ok(*value),
         |value| Ok(value);
     usage: Option<WireUsageSnapshot>
-        => |value| Ok(value.as_ref().map(Into::into)),
-        |value| Ok(value.map(Into::into));
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     history_entries: Vec<WireEntryMetadata>
         => |value| Ok(value.iter().map(WireEntryMetadata::from).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect());
@@ -441,8 +437,8 @@ conversation_fields! {
         => |value| Ok(value.iter().map(|raw| raw.value().into_owned()).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect::<Vec<_>>().into());
     hidden_live_messages: Vec<WireNormalizedMessage>
-        => |value| Ok(value.iter().map(Into::into).collect()),
-        |value| Ok(value.into_iter().map(Into::into).collect());
+        => |value| Ok(value.clone()),
+        |value| Ok(value);
     pending_appended_entries: Vec<WireSessionEntry>
         => |value| Ok(value.iter().map(Into::into).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect());

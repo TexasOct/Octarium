@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use super::invalid;
 use crate::{
     error::WireBackendError,
-    git::{WireGitRepository, WireGitStatus},
-    ids::{WireFileKey, WireWorkspaceFileId},
+    git::{WireGitRepository, WireGitStatus, WireGitTool, WireGitUnusable},
+    ids::{WireFileKey, WirePath, WireWorkspaceFileId},
 };
 
 pub(super) fn relative_file(
@@ -151,20 +151,46 @@ impl WireDirectoryPatch {
     }
 }
 
+/// Presence travels with the observation: absence is a rendered state, so the
+/// host never turns an ordinary project folder into an error.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WireGitOverview {
-    pub repository: WireGitRepository,
-    pub status: WireGitStatus,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireGitOverview {
+    Repository {
+        repository: WireGitRepository,
+        status: WireGitStatus,
+    },
+    Absent {
+        root: WirePath,
+    },
+    Unusable {
+        root: WirePath,
+        reason: WireGitUnusable,
+    },
+    Unavailable {
+        tool: WireGitTool,
+    },
 }
 
 impl TryFrom<&GitOverview> for WireGitOverview {
     type Error = WireBackendError;
     fn try_from(value: &GitOverview) -> Result<Self, Self::Error> {
         value.validate().map_err(invalid)?;
-        Ok(Self {
-            repository: (&value.repository).try_into()?,
-            status: (&value.status).try_into()?,
+        Ok(match value {
+            GitOverview::Repository { repository, status } => Self::Repository {
+                repository: repository.try_into()?,
+                status: status.try_into()?,
+            },
+            GitOverview::Absent { root } => Self::Absent {
+                root: WirePath::from_path(root)?,
+            },
+            GitOverview::Unusable { root, reason } => Self::Unusable {
+                root: WirePath::from_path(root)?,
+                reason: reason.try_into()?,
+            },
+            GitOverview::Unavailable { tool } => Self::Unavailable {
+                tool: tool.try_into()?,
+            },
         })
     }
 }
@@ -172,9 +198,21 @@ impl TryFrom<&GitOverview> for WireGitOverview {
 impl TryFrom<WireGitOverview> for GitOverview {
     type Error = WireBackendError;
     fn try_from(value: WireGitOverview) -> Result<Self, Self::Error> {
-        let value = Self {
-            repository: value.repository.try_into()?,
-            status: value.status.try_into()?,
+        let value = match value {
+            WireGitOverview::Repository { repository, status } => Self::Repository {
+                repository: repository.try_into()?,
+                status: status.try_into()?,
+            },
+            WireGitOverview::Absent { root } => Self::Absent {
+                root: root.to_path_buf(),
+            },
+            WireGitOverview::Unusable { root, reason } => Self::Unusable {
+                root: root.to_path_buf(),
+                reason: reason.try_into()?,
+            },
+            WireGitOverview::Unavailable { tool } => Self::Unavailable {
+                tool: tool.try_into()?,
+            },
         };
         value.validate().map_err(invalid)?;
         Ok(value)

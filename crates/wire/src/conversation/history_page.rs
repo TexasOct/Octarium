@@ -2,10 +2,10 @@
 use octarium_api::SessionHistoryPage;
 use serde::{Deserialize, Serialize};
 
-use super::WireSessionEntry;
+use super::{BorrowedSessionEntries, WireSessionEntry};
 use crate::{
     error::WireBackendError,
-    ids::{WireServiceId, WireSessionKey},
+    ids::{BorrowedServiceId, BorrowedSessionKey, WireServiceId, WireSessionKey},
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,6 +62,33 @@ impl TryFrom<WireSessionHistoryPage> for SessionHistoryPage {
             source_bytes: value.source_bytes,
             scanned_bytes: value.scanned_bytes,
         })
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct BorrowedSessionHistoryPage<'a> {
+    session: BorrowedSessionKey<'a>,
+    service: BorrowedServiceId<'a>,
+    incarnation: u64,
+    view: &'a str,
+    entries: BorrowedSessionEntries<'a>,
+    next_older: Option<&'a str>,
+    source_bytes: u64,
+    scanned_bytes: u64,
+}
+
+impl<'a> From<&'a SessionHistoryPage> for BorrowedSessionHistoryPage<'a> {
+    fn from(value: &'a SessionHistoryPage) -> Self {
+        Self {
+            session: (&value.session).into(),
+            service: (&value.service).into(),
+            incarnation: value.incarnation,
+            view: value.view.as_str(),
+            entries: BorrowedSessionEntries(&value.entries),
+            next_older: value.next_older.as_deref(),
+            source_bytes: value.source_bytes,
+            scanned_bytes: value.scanned_bytes,
+        }
     }
 }
 

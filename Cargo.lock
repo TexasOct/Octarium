@@ -4993,6 +4993,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -5097,6 +5098,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -5148,6 +5150,7 @@ dependencies = [
 name = "octarium-domain"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "ropey",
  "serde",
  "serde_json",
@@ -5234,6 +5237,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -5315,6 +5319,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
  "unicode-segmentation",
 ]
 
@@ -5461,6 +5466,7 @@ dependencies = [
  "octarium-ui-syntax",
  "octarium-ui-theme",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -5517,6 +5523,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

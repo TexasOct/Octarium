@@ -1,5 +1,8 @@
+pub mod clock;
 pub mod display;
 pub mod files;
+#[doc(hidden)]
+pub mod numeric_map;
 pub mod session;
 pub mod settings;
 pub mod workspace;

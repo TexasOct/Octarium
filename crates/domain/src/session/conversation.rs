@@ -11,7 +11,7 @@ use super::{
 /// translated label: a row can only offer an action its origin actually
 /// supports. A new retryable failure adds a variant here and tags its emission
 /// site; existing text keeps rendering unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DiagnosticOrigin {
     /// Model catalog discovery failed: the offline SDK read or a runtime
     /// `get_available_models` request. The panel can re-run it with
@@ -29,9 +29,10 @@ impl DiagnosticOrigin {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TimelineItem {
     /// Measured by the retained session owner, never inferred from message time.
+    #[serde(with = "crate::clock::work_duration_variant")]
     WorkDuration(std::time::Duration),
     Message(NormalizedMessage),
     HistoryMessage(NormalizedMessage),
@@ -52,7 +53,7 @@ pub enum TimelineItem {
 
 /// One context-compaction operation. Local ID is presentation correspondence,
 /// never an execution capability or a producer entry ID.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct CompactionItem {
     pub id: u64,
@@ -148,13 +149,13 @@ impl TimelineItem {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TimelineSource {
     History,
     Live,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MarkerKind {
     ModelChange,
     ThinkingLevelChange,
@@ -162,7 +163,7 @@ pub enum MarkerKind {
     Subagent,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TimelineMarker {
     pub id: String,
     pub kind: MarkerKind,
@@ -173,7 +174,7 @@ pub struct TimelineMarker {
     pub source: TimelineSource,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct UnknownTimelineItem {
     pub source_entry_id: Option<String>,
     pub label: String,
@@ -207,7 +208,7 @@ impl UnknownTimelineItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ConversationPhase {
     #[default]
     Settled,
@@ -364,7 +365,7 @@ impl ConversationDrafts {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ExtensionWidgetState {
     pub lines: Vec<String>,
     pub placement: Option<String>,

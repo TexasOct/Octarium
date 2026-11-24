@@ -417,6 +417,28 @@ pub enum WireQueryResult {
     RequestOutcome(WireRetainedOutcome),
 }
 
+/// Serialize-only view for large history replies, avoiding full DTO clones.
+#[derive(serde::Serialize)]
+#[serde(transparent)]
+pub struct BorrowedQueryResult<'a>(BorrowedQueryResultKind<'a>);
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+enum BorrowedQueryResultKind<'a> {
+    History(crate::conversation::BorrowedHistoryBatch<'a>),
+    SessionHistoryPage(crate::conversation::BorrowedSessionHistoryPage<'a>),
+}
+
+impl<'a> BorrowedQueryResult<'a> {
+    pub fn history(batch: &'a octarium_domain::session::history::HistoryBatch) -> Self {
+        Self(BorrowedQueryResultKind::History(batch.into()))
+    }
+
+    pub fn session_history_page(page: &'a api::SessionHistoryPage) -> Self {
+        Self(BorrowedQueryResultKind::SessionHistoryPage(page.into()))
+    }
+}
+
 impl TryFrom<&QueryResult> for WireQueryResult {
     type Error = WireBackendError;
 
@@ -3722,5 +3744,192 @@ mod tests {
         lease: &api::identity::RuntimeLease,
     ) -> crate::lifecycle::WireRuntimeLease {
         crate::lifecycle::WireRuntimeLease::from(lease)
+    }
+
+    #[test]
+    fn borrowed_history_serializers_match_owned_wire_bytes_across_every_entry_variant() {
+        use octarium_domain::session::{
+            history::{
+                CanonicalEntryKind, EntryMeta, HistoryBatch, HistoryRaw, SessionEntry,
+                SessionEntryKind,
+            },
+            hook::{HookEntry, HookEntryKind, HookObservation, HookRetention, HookState},
+            message::{MessageBlock, MessageRole, NormalizedMessage},
+            usage::UsageSnapshot,
+        };
+
+        let sample_message = |label: &str| {
+            NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![
+                    MessageBlock::Text(label.into()),
+                    MessageBlock::ToolCall {
+                        id: "call-1".into(),
+                        name: "bash".into(),
+                        arguments: serde_json::json!({"cmd": "ls", "nested": [1, true, "雪🦀"]}),
+                        argument_buffer: String::new(),
+                    },
+                ],
+                serde_json::json!({"role": "assistant", "label": label}),
+            )
+        };
+
+        let entries = vec![
+            SessionEntry {
+                meta: {
+                    let mut meta = EntryMeta::new(
+                        Some("e-0".into()),
+                        None,
+                        Some("2026-11-24T18:00:00Z".into()),
+                        HistoryRaw::compact(serde_json::json!({
+                            "type": "message",
+                            "blob": "雪🦀".repeat(1_500),
+                            "num": 42,
+                        })),
+                    );
+                    meta.canonical_kind = CanonicalEntryKind::Message;
+                    meta
+                },
+                kind: SessionEntryKind::Message(sample_message("msg")),
+            },
+            SessionEntry {
+                meta: EntryMeta::new(None, Some("e-0".into()), None, serde_json::json!({"k": 1})),
+                kind: SessionEntryKind::ModelChange {
+                    provider: Some("anthropic".into()),
+                    model_id: None,
+                },
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(Some("e-2".into()), Some("e-0".into()), None),
+                kind: SessionEntryKind::ThinkingLevelChange {
+                    level: Some("high".into()),
+                },
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(Some("e-3".into()), None, None),
+                kind: SessionEntryKind::Usage,
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(Some("e-4".into()), None, None),
+                kind: SessionEntryKind::ContextMetadata,
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(Some("e-5".into()), None, None),
+                kind: SessionEntryKind::CustomState {
+                    custom_type: Some("codemode-store".into()),
+                },
+            },
+            SessionEntry {
+                meta: {
+                    let mut meta = EntryMeta::without_raw(Some("e-6".into()), None, None);
+                    meta.canonical_kind = CanonicalEntryKind::Message;
+                    meta
+                },
+                kind: SessionEntryKind::CustomMessage(sample_message("custom")),
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(Some("e-7".into()), None, None),
+                kind: SessionEntryKind::Label,
+            },
+            SessionEntry {
+                meta: {
+                    let mut meta = EntryMeta::without_raw(Some("e-8".into()), None, None);
+                    meta.canonical_kind = CanonicalEntryKind::Other;
+                    meta
+                },
+                kind: SessionEntryKind::SessionInfo {
+                    name: Some("renamed".into()),
+                },
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(Some("e-9".into()), None, None),
+                kind: SessionEntryKind::BranchSummary(sample_message("branch")),
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(Some("e-10".into()), None, None),
+                kind: SessionEntryKind::Compaction(sample_message("compaction")),
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(Some("e-11".into()), None, None),
+                kind: SessionEntryKind::CompactionMarker,
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(None, None, Some("2026-11-24T00:00:00Z".into())),
+                kind: SessionEntryKind::SessionHeader,
+            },
+            SessionEntry {
+                meta: EntryMeta::without_raw(Some("e-13".into()), None, None),
+                kind: SessionEntryKind::Unknown {
+                    entry_type: Some("future_record".into()),
+                },
+            },
+        ];
+
+        let session = api::SessionKey {
+            workspace: api::WorkspaceKey {
+                backend: api::BackendId::parse("local").unwrap(),
+                workspace: WorkspaceId::parse("ws-1").unwrap(),
+            },
+            session: SessionId::new("sess-1"),
+        };
+        let service = api::ServiceId {
+            backend: api::BackendId::parse("local").unwrap(),
+            epoch: u128::MAX - 7,
+        };
+        let page = api::SessionHistoryPage {
+            session,
+            service,
+            incarnation: 42,
+            view: "hp-view".into(),
+            entries: entries.clone(),
+            next_older: Some("hp-older".into()),
+            source_bytes: 123_456,
+            scanned_bytes: 234_567,
+        };
+        let owned_page = WireQueryResult::SessionHistoryPage((&page).into());
+        let borrowed_page = BorrowedQueryResult::session_history_page(&page);
+        assert_eq!(
+            serde_json::to_vec(&borrowed_page).unwrap(),
+            serde_json::to_vec(&owned_page).unwrap()
+        );
+
+        let mut usage = UsageSnapshot::default();
+        usage.provider = Some("anthropic".into());
+        usage.model = Some("claude".into());
+        usage.context_tokens = Some(50);
+        usage.total.input = 10;
+        usage.total.output = 20;
+        usage.total.total = 30;
+        let batch = HistoryBatch {
+            entries,
+            leaf_id: Some("e-13".into()),
+            usage: Some(usage),
+            hooks: vec![HookObservation {
+                id: "1".into(),
+                event_name: "pre-tool".into(),
+                state: HookState::Running,
+                entries: vec![HookEntry {
+                    kind: HookEntryKind::Context,
+                    text: "done".into(),
+                }],
+                status_message: Some("running".into()),
+                duration: Some(std::time::Duration::from_millis(42)),
+                live: true,
+                raw: serde_json::json!({"hook": true}),
+            }],
+            hook_retention: Some(HookRetention {
+                source_id: "src-1".into(),
+                revision: 3,
+                retained_ids: vec!["1".into()],
+                omitted_observations: 2,
+                live: false,
+            }),
+        };
+        let owned_batch = WireQueryResult::History((&batch).into());
+        let borrowed_batch = BorrowedQueryResult::history(&batch);
+        assert_eq!(
+            serde_json::to_vec(&borrowed_batch).unwrap(),
+            serde_json::to_vec(&owned_batch).unwrap()
+        );
     }
 }

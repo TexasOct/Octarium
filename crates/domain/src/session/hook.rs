@@ -1,7 +1,7 @@
 //! Read-only source observations, not tool calls or execution authority.
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HookState {
     Running,
     Completed,
@@ -10,7 +10,7 @@ pub enum HookState {
     Stopped,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HookEntryKind {
     Warning,
     Stop,
@@ -19,7 +19,7 @@ pub enum HookEntryKind {
     Error,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HookEntry {
     pub kind: HookEntryKind,
     pub text: String,
@@ -27,13 +27,14 @@ pub struct HookEntry {
 
 /// Identity is a collision-safe opaque tuple supplied by the adapter. No
 /// consumer may extract a tool identity from its spelling.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HookObservation {
     pub id: String,
     pub event_name: String,
     pub state: HookState,
     pub entries: Vec<HookEntry>,
     pub status_message: Option<String>,
+    #[serde(rename = "duration_ms", with = "crate::clock::optional_elapsed_ms")]
     pub duration: Option<std::time::Duration>,
     /// Saved running observations are not proof of current execution.
     pub live: bool,
@@ -42,7 +43,7 @@ pub struct HookObservation {
 
 /// A complete bounded retained set from one source. Counts describe omitted
 /// observations, not distinct runs or missing execution outcomes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HookRetention {
     pub source_id: String,
     pub revision: u64,

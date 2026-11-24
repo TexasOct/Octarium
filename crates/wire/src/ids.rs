@@ -174,6 +174,65 @@ impl From<&api::SessionKey> for WireSessionKey {
     }
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct BorrowedBackendId<'a> {
+    value: &'a str,
+}
+
+impl<'a> From<&'a api::BackendId> for BorrowedBackendId<'a> {
+    fn from(value: &'a api::BackendId) -> Self {
+        Self {
+            value: value.as_str(),
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct BorrowedServiceId<'a> {
+    backend: BorrowedBackendId<'a>,
+    #[serde(with = "u128_text")]
+    epoch: u128,
+}
+
+impl<'a> From<&'a api::ServiceId> for BorrowedServiceId<'a> {
+    fn from(value: &'a api::ServiceId) -> Self {
+        Self {
+            backend: (&value.backend).into(),
+            epoch: value.epoch,
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct BorrowedWorkspaceKey<'a> {
+    backend: &'a str,
+    workspace: &'a str,
+}
+
+impl<'a> From<&'a api::WorkspaceKey> for BorrowedWorkspaceKey<'a> {
+    fn from(value: &'a api::WorkspaceKey) -> Self {
+        Self {
+            backend: value.backend.as_str(),
+            workspace: value.workspace.as_str(),
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct BorrowedSessionKey<'a> {
+    workspace: BorrowedWorkspaceKey<'a>,
+    session: &'a str,
+}
+
+impl<'a> From<&'a api::SessionKey> for BorrowedSessionKey<'a> {
+    fn from(value: &'a api::SessionKey) -> Self {
+        Self {
+            workspace: (&value.workspace).into(),
+            session: value.session.0.as_str(),
+        }
+    }
+}
+
 /// A workspace-relative file id. Never an absolute host path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
 #[serde(transparent)]

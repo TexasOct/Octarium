@@ -604,50 +604,51 @@ impl ConversationState {
         message.block_sequences = preview.block_sequences.clone();
     }
 
-    pub(super) fn capture_timeline_order(&self) -> Vec<(TimelineItem, Option<u64>)> {
-        self.timeline
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(index, item)| (item, self.timeline_sequences.get(index).copied().flatten()))
-            .collect()
+    pub(super) fn capture_timeline_order(&self) -> TimelineOrderCapture {
+        let mut capture = TimelineOrderCapture::default();
+        for (index, item) in self.timeline.iter().enumerate() {
+            let sequence = self.timeline_sequences.get(index).copied().flatten();
+            capture.push(item, sequence);
+        }
+        capture
     }
 
-    pub(super) fn restore_timeline_order(&mut self, previous: &[(TimelineItem, Option<u64>)]) {
+    pub(super) fn restore_timeline_order(&mut self, previous: &TimelineOrderCapture) {
         self.timeline_sequences.resize(self.timeline.len(), None);
-        for (index, item) in self.timeline.iter_mut().enumerate() {
-            let candidates = previous
-                .iter()
-                .filter(|(old, _)| match (&*item, old) {
-                    (
-                        TimelineItem::Message(next) | TimelineItem::HistoryMessage(next),
-                        TimelineItem::Message(old) | TimelineItem::HistoryMessage(old),
-                    ) => {
-                        ((next.source_entry_id.is_some()
-                            && next.source_entry_id == old.source_entry_id)
-                            || (next.producer_message_id.is_some()
-                                && next.producer_message_id == old.producer_message_id))
-                            && next.role == old.role
-                            && next.tool_call_id == old.tool_call_id
-                            && next.tool_name == old.tool_name
+        for index in 0..self.timeline.len() {
+            // Resolve against the capture only: the mutable borrow of the rebuilt
+            // timeline starts after every lookup has finished.
+            let resolved = previous.resolve(&self.timeline[index]);
+            let Some((order, sequence)) = resolved else {
+                continue;
+            };
+            match &mut self.timeline[index] {
+                TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
+                    // Writing order never needs the payload, but the payload may
+                    // be shared with a published snapshot. Only write when the
+                    // value actually differs so a shared body is not copied for
+                    // an unchanged sequence.
+                    if let Some(order) = order {
+                        let blocks_equal = match order.block_sequences.as_deref() {
+                            Some(blocks) => message.block_sequences == *blocks,
+                            None => message.block_sequences.is_empty(),
+                        };
+                        if message.observation_sequence != order.observation_sequence
+                            || !blocks_equal
+                        {
+                            message.observation_sequence = order.observation_sequence;
+                            message.block_sequences.clear();
+                            if let Some(blocks) = order.block_sequences.as_deref() {
+                                message
+                                    .block_sequences
+                                    .extend(blocks.iter().map(|(k, v)| (*k, *v)));
+                            }
+                        }
                     }
-                    (TimelineItem::Hook(next), TimelineItem::Hook(old)) => next.id == old.id,
-                    (TimelineItem::Compaction(next), TimelineItem::Compaction(old)) => {
-                        next.id == old.id
-                    }
-                    (TimelineItem::Marker(next), TimelineItem::Marker(old)) => next.id == old.id,
-                    (TimelineItem::Unknown(next), TimelineItem::Unknown(old))
-                        if next.source_entry_id.is_some() =>
-                    {
-                        next.source_entry_id == old.source_entry_id
-                    }
-                    _ => item == old,
-                })
-                .collect::<Vec<_>>();
-            if let [previous] = candidates.as_slice() {
-                Self::inherit_message_order(item, &previous.0);
-                self.timeline_sequences[index] = previous.1.or(self.timeline_sequences[index]);
+                }
+                _ => {}
             }
+            self.timeline_sequences[index] = sequence.or(self.timeline_sequences[index]);
         }
     }
 
@@ -685,5 +686,319 @@ impl ConversationState {
             self.timeline_sequences[index] = sequence;
         }
         self.stamp_preview_blocks();
+    }
+}
+/// One captured ordering fact. It holds identity keys and the two order values,
+/// never a message body: a published snapshot shares each message's `Arc`, so
+/// cloning the timeline here used to force `Arc::make_mut` to deep-copy the whole
+/// payload on the next order write. Resolving by key also replaces the previous
+/// per-row scan of the entire previous timeline with one hash lookup.
+#[derive(Default)]
+pub(super) struct TimelineOrderCapture {
+    entries: Vec<CapturedOrder>,
+    by_entry: HashMap<Box<str>, Candidates>,
+    by_producer: HashMap<Box<str>, Candidates>,
+    by_hook: HashMap<Box<str>, Candidates>,
+    by_marker: HashMap<Box<str>, Candidates>,
+    by_compaction: HashMap<u64, Candidates>,
+    by_unknown: HashMap<Box<str>, Candidates>,
+    /// Rows without source identity (durations, notices, anonymous rows). They
+    /// carry no payload authority, so cloning them stays bounded and small.
+    unkeyed: Vec<UnkeyedRow>,
+}
+
+enum Candidates {
+    One(usize),
+    Many(Vec<usize>),
+}
+
+impl Candidates {
+    fn insert(&mut self, slot: usize) {
+        match self {
+            Self::One(first) if *first == slot => {}
+            Self::One(first) => *self = Self::Many(vec![*first, slot]),
+            Self::Many(slots) => {
+                if !slots.contains(&slot) {
+                    slots.push(slot);
+                }
+            }
+        }
+    }
+
+    fn unique(&self) -> Option<usize> {
+        match self {
+            Self::One(slot) => Some(*slot),
+            Self::Many(_) => None,
+        }
+    }
+
+    fn slots(&self) -> &[usize] {
+        match self {
+            Self::One(slot) => std::slice::from_ref(slot),
+            Self::Many(slots) => slots.as_slice(),
+        }
+    }
+}
+
+/// A row the identity index cannot reach, kept only for the structural fallback.
+enum UnkeyedRow {
+    Item {
+        item: TimelineItem,
+        sequence: Option<u64>,
+    },
+    Message {
+        history: bool,
+        message: NormalizedMessage,
+        sequence: Option<u64>,
+    },
+}
+
+struct CapturedOrder {
+    kind: CapturedKind,
+    observation_sequence: Option<u64>,
+    /// Sparse slot order is absent for almost every message, so an empty map
+    /// costs nothing to capture or restore.
+    block_sequences: Option<Box<BTreeMap<usize, u64>>>,
+    sequence: Option<u64>,
+}
+
+enum CapturedKind {
+    Message {
+        role: MessageRole,
+        tool_call: Option<Box<str>>,
+        tool_name: Option<Box<str>>,
+    },
+    Identified,
+}
+
+impl TimelineOrderCapture {
+    fn push(&mut self, item: &TimelineItem, sequence: Option<u64>) {
+        let slot = self.entries.len();
+        let kind = match item {
+            TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => {
+                let entry = message.source_entry_id.as_deref();
+                let producer = message.producer_message_id.as_deref();
+                // A new row can only inherit order through an identifier the old
+                // row also had, so an identity-free row takes the structural path.
+                if entry.is_none() && producer.is_none() {
+                    self.unkeyed.push(UnkeyedRow::Message {
+                        history: matches!(item, TimelineItem::HistoryMessage(_)),
+                        message: message.clone(),
+                        sequence,
+                    });
+                    return;
+                }
+                self.entries.push(CapturedOrder {
+                    kind: CapturedKind::Message {
+                        role: message.role.clone(),
+                        tool_call: message.tool_call_id.as_deref().map(Box::from),
+                        tool_name: message.tool_name.as_deref().map(Box::from),
+                    },
+                    observation_sequence: message.observation_sequence,
+                    block_sequences: (!message.block_sequences.is_empty())
+                        .then(|| Box::new(message.block_sequences.clone())),
+                    sequence,
+                });
+                if let Some(entry) = entry {
+                    self.by_entry
+                        .entry(entry.into())
+                        .or_insert(Candidates::One(slot))
+                        .insert(slot);
+                }
+                if let Some(producer) = producer {
+                    self.by_producer
+                        .entry(producer.into())
+                        .or_insert(Candidates::One(slot))
+                        .insert(slot);
+                }
+                return;
+            }
+            TimelineItem::Hook(hook) => {
+                self.by_hook
+                    .entry(hook.id.as_str().into())
+                    .or_insert(Candidates::One(slot))
+                    .insert(slot);
+                CapturedKind::Identified
+            }
+            TimelineItem::Marker(marker) => {
+                self.by_marker
+                    .entry(marker.id.as_str().into())
+                    .or_insert(Candidates::One(slot))
+                    .insert(slot);
+                CapturedKind::Identified
+            }
+            TimelineItem::Compaction(compaction) => {
+                self.by_compaction
+                    .entry(compaction.id)
+                    .or_insert(Candidates::One(slot))
+                    .insert(slot);
+                CapturedKind::Identified
+            }
+            TimelineItem::Unknown(unknown) => {
+                let Some(id) = unknown.source_entry_id.as_deref() else {
+                    self.unkeyed.push(UnkeyedRow::Item {
+                        item: item.clone(),
+                        sequence,
+                    });
+                    return;
+                };
+                self.by_unknown
+                    .entry(id.into())
+                    .or_insert(Candidates::One(slot))
+                    .insert(slot);
+                CapturedKind::Identified
+            }
+            _ => {
+                self.unkeyed.push(UnkeyedRow::Item {
+                    item: item.clone(),
+                    sequence,
+                });
+                return;
+            }
+        };
+        self.entries.push(CapturedOrder {
+            kind,
+            observation_sequence: None,
+            block_sequences: None,
+            sequence,
+        });
+    }
+
+    fn resolve(&self, item: &TimelineItem) -> Option<(Option<&CapturedOrder>, Option<u64>)> {
+        match item {
+            TimelineItem::Message(message) => self.resolve_message(message, false),
+            TimelineItem::HistoryMessage(message) => self.resolve_message(message, true),
+            TimelineItem::Hook(hook) => self.resolve_identified(self.by_hook.get(hook.id.as_str())),
+            TimelineItem::Marker(marker) => {
+                self.resolve_identified(self.by_marker.get(marker.id.as_str()))
+            }
+            TimelineItem::Compaction(compaction) => {
+                self.resolve_identified(self.by_compaction.get(&compaction.id))
+            }
+            TimelineItem::Unknown(unknown) => match unknown.source_entry_id.as_deref() {
+                Some(id) => self.resolve_identified(self.by_unknown.get(id)),
+                None => self.resolve_unkeyed(item),
+            },
+            _ => self.resolve_unkeyed(item),
+        }
+    }
+
+    fn resolve_message(
+        &self,
+        message: &NormalizedMessage,
+        history: bool,
+    ) -> Option<(Option<&CapturedOrder>, Option<u64>)> {
+        let entry = message.source_entry_id.as_deref();
+        let producer = message.producer_message_id.as_deref();
+        if entry.is_none() && producer.is_none() {
+            // Identity-free rows never inherit message order; only their local
+            // timeline sequence may carry over from an identical row.
+            return self
+                .resolve_unkeyed_message(message, history)
+                .map(|sequence| (None, sequence));
+        }
+        let mut unique: Option<usize> = None;
+        let mut ambiguous = false;
+        let mut consider = |slot: usize| {
+            let CapturedKind::Message {
+                role,
+                tool_call,
+                tool_name,
+            } = &self.entries[slot].kind
+            else {
+                return;
+            };
+            // Role and invocation identity fence an identifier match, exactly as
+            // the previous scan did.
+            if *role == message.role
+                && tool_call.as_deref() == message.tool_call_id.as_deref()
+                && tool_name.as_deref() == message.tool_name.as_deref()
+            {
+                match unique {
+                    None => unique = Some(slot),
+                    Some(existing) if existing == slot => {}
+                    Some(_) => ambiguous = true,
+                }
+            }
+        };
+        for slot in self
+            .by_entry
+            .get(entry?)
+            .map(Candidates::slots)
+            .unwrap_or_default()
+        {
+            consider(*slot);
+        }
+        if let Some(producer) = producer
+            && let Some(candidates) = self.by_producer.get(producer)
+        {
+            for slot in candidates.slots() {
+                consider(*slot);
+            }
+        }
+        if ambiguous {
+            // Two prior rows own this identity: neither may lend its order.
+            return None;
+        }
+        let captured = &self.entries[unique?];
+        Some((Some(captured), captured.sequence))
+    }
+
+    fn resolve_identified(
+        &self,
+        candidates: Option<&Candidates>,
+    ) -> Option<(Option<&CapturedOrder>, Option<u64>)> {
+        let captured = &self.entries[candidates?.unique()?];
+        Some((Some(captured), captured.sequence))
+    }
+
+    fn resolve_unkeyed(
+        &self,
+        item: &TimelineItem,
+    ) -> Option<(Option<&CapturedOrder>, Option<u64>)> {
+        let mut matched = None;
+        for old in &self.unkeyed {
+            let UnkeyedRow::Item {
+                item: old,
+                sequence,
+            } = old
+            else {
+                continue;
+            };
+            if old == item {
+                if matched.is_some() {
+                    return None;
+                }
+                matched = Some(*sequence);
+            }
+        }
+        matched.map(|sequence| (None, sequence))
+    }
+
+    /// An identity-free message keeps its local sequence only when exactly one
+    /// prior row of the same variant carries byte-identical content.
+    fn resolve_unkeyed_message(
+        &self,
+        message: &NormalizedMessage,
+        history: bool,
+    ) -> Option<Option<u64>> {
+        let mut matched = None;
+        for old in &self.unkeyed {
+            let UnkeyedRow::Message {
+                history: old_history,
+                message: old_message,
+                sequence,
+            } = old
+            else {
+                continue;
+            };
+            if *old_history == history && old_message == message {
+                if matched.is_some() {
+                    return None;
+                }
+                matched = Some(*sequence);
+            }
+        }
+        matched
     }
 }

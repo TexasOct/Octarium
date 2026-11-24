@@ -363,14 +363,8 @@ fn timeline_appends_only_the_exact_delivered_tail() {
         panic!("expected append, got {:?}", patch.timeline);
     };
     assert_eq!(append.entries.len(), 2);
-    assert_eq!(
-        append.entries[0].item,
-        WireTimelineItem::from(&two.timeline[2])
-    );
-    assert_eq!(
-        append.entries[1].item,
-        WireTimelineItem::from(&two.timeline[3])
-    );
+    assert_eq!(append.entries[0].item, two.timeline[2]);
+    assert_eq!(append.entries[1].item, two.timeline[3]);
 }
 
 #[test]
@@ -625,7 +619,7 @@ fn timeline_append_rejects_bad_anchor_base_and_duplicates_without_mutation() {
     );
 
     let mut duplicate_old_identity = valid.clone();
-    duplicate_old_identity.entries[0].item = WireTimelineItem::from(&before.timeline[0]);
+    duplicate_old_identity.entries[0].item = before.timeline[0].clone();
     assert!(
         WireConversationPatch {
             timeline: WireTimelinePatch::Append(duplicate_old_identity),
@@ -647,7 +641,7 @@ fn timeline_append_rejects_bad_anchor_base_and_duplicates_without_mutation() {
     );
 
     let mut duplicate_anchor = valid.clone();
-    duplicate_anchor.entries[0].item = WireTimelineItem::from(before.timeline.last().unwrap());
+    duplicate_anchor.entries[0].item = before.timeline.last().unwrap().clone();
     assert!(
         WireConversationPatch {
             timeline: WireTimelinePatch::Append(duplicate_anchor),
@@ -658,8 +652,7 @@ fn timeline_append_rejects_bad_anchor_base_and_duplicates_without_mutation() {
     );
 
     let mut no_identity = valid.clone();
-    no_identity.entries[0].item =
-        WireTimelineItem::from(&TimelineItem::WorkDuration(Duration::from_millis(1)));
+    no_identity.entries[0].item = TimelineItem::WorkDuration(Duration::from_millis(1));
     assert!(
         WireConversationPatch {
             timeline: WireTimelinePatch::Append(no_identity),
@@ -743,9 +736,7 @@ fn timeline_append_rejects_bad_anchor_base_and_duplicates_without_mutation() {
     );
 
     let mut producer_only = valid.clone();
-    producer_only.entries[0].item = WireTimelineItem::from(&TimelineItem::Message(
-        producer_message("producer", "third", 3),
-    ));
+    producer_only.entries[0].item = TimelineItem::Message(producer_message("producer", "third", 3));
     assert!(
         WireConversationPatch {
             timeline: WireTimelinePatch::Append(producer_only),
@@ -756,7 +747,7 @@ fn timeline_append_rejects_bad_anchor_base_and_duplicates_without_mutation() {
     );
 
     let mut hook_entry = valid.clone();
-    hook_entry.entries[0].item = WireTimelineItem::from(&hook_item("hook"));
+    hook_entry.entries[0].item = hook_item("hook");
     assert!(
         WireConversationPatch {
             timeline: WireTimelinePatch::Append(hook_entry),
@@ -767,7 +758,7 @@ fn timeline_append_rejects_bad_anchor_base_and_duplicates_without_mutation() {
     );
 
     let mut marker_entry = valid.clone();
-    marker_entry.entries[0].item = WireTimelineItem::from(&marker_item("marker"));
+    marker_entry.entries[0].item = marker_item("marker");
     assert!(
         WireConversationPatch {
             timeline: WireTimelinePatch::Append(marker_entry),
@@ -778,7 +769,7 @@ fn timeline_append_rejects_bad_anchor_base_and_duplicates_without_mutation() {
     );
 
     let mut empty_entry = valid.clone();
-    empty_entry.entries[0].item = WireTimelineItem::from(&timeline_item("", "third", 3));
+    empty_entry.entries[0].item = timeline_item("", "third", 3);
     assert!(
         WireConversationPatch {
             timeline: WireTimelinePatch::Append(empty_entry),

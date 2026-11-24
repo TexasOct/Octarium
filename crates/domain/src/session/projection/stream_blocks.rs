@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use ropey::Rope;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::session::message::{ContentBlock, MessageBlock};
 
@@ -156,6 +157,36 @@ impl PartialEq for StreamingText {
     }
 }
 
+impl Serialize for StreamingText {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for StreamingText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TextVisitor;
+
+        impl serde::de::Visitor<'_> for TextVisitor {
+            type Value = StreamingText;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(value.into())
+            }
+
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(value.into())
+            }
+        }
+
+        deserializer.deserialize_str(TextVisitor)
+    }
+}
+
 impl StreamingBlock {
     pub fn to_content_block(&self) -> ContentBlock {
         self.clone().map_text(StreamingText::into_string)
@@ -209,6 +240,18 @@ pub struct StreamingBlocks(Arc<BTreeMap<usize, Arc<StreamingBlock>>>);
 impl PartialEq for StreamingBlocks {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl Serialize for StreamingBlocks {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        crate::numeric_map::serialize(&self.0, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for StreamingBlocks {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::numeric_map::deserialize(deserializer).map(|blocks| Self(Arc::new(blocks)))
     }
 }
 

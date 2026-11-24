@@ -1,15 +1,12 @@
 use domain::{ContentBlock, MessageRole, NormalizedMessage};
+use octarium_domain::session::message as domain;
 use serde_json::json;
 
 use super::*;
 use crate::conversation::WireNormalizedMessage;
 
 fn roundtrip(message: &NormalizedMessage) -> NormalizedMessage {
-    serde_json::from_value::<WireNormalizedMessage>(
-        serde_json::to_value(WireNormalizedMessage::from(message)).unwrap(),
-    )
-    .unwrap()
-    .into()
+    serde_json::from_value::<WireNormalizedMessage>(serde_json::to_value(message).unwrap()).unwrap()
 }
 
 fn message() -> NormalizedMessage {
@@ -92,7 +89,7 @@ fn supervisor_request_display_facts_survive_without_gaining_a_reply_capability()
 #[test]
 fn absent_optional_facts_and_unknown_source_fields_preserve_the_generic_message() {
     let message = message();
-    let mut encoded = serde_json::to_value(WireNormalizedMessage::from(&message)).unwrap();
+    let mut encoded = serde_json::to_value(&message).unwrap();
     assert!(encoded.get("notice").is_none());
     assert!(encoded.get("supervisor_notice").is_none());
     encoded["future_optional_display_field"] = json!({"unknown":true});
@@ -119,7 +116,7 @@ fn notice_duration_uses_existing_wire_bounds_and_unknown_tags_are_refused() {
             std::time::Duration::from_millis(u64::MAX),
         )],
     };
-    let encoded = serde_json::to_value(WireMessageNotice::from(&duration)).unwrap();
+    let encoded = serde_json::to_value(&duration).unwrap();
     assert_eq!(
         encoded["summary"][0]["elapsed_ms"],
         crate::clock::MAX_WIRE_ELAPSED_MS

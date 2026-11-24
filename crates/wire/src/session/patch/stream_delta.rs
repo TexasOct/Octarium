@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{conversation::WireStreamEpoch, error::WireBackendError};
 
-pub const FEATURE_STREAM_DELTA: &str = "session.stream_delta.v1";
-
 const MAX_OPS: usize = 64;
 const MAX_SUFFIX_BYTES: usize = 64 * 1024;
 
@@ -63,7 +61,7 @@ fn active(snapshot: &SessionSnapshot) -> Option<(WireStreamEpoch, u64, &Streamin
     {
         return None;
     }
-    Some((stream.into(), sequence, draft))
+    Some((stream.clone(), sequence, draft))
 }
 
 // `transcript.stream` advances on each provider update; it is an

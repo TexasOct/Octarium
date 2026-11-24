@@ -1,8 +1,15 @@
 # octarium-wire
 [Core index](../../docs/code-index/README.md)
 Typed business vocabulary shared by the client and the local daemon. It keeps
-`octarium-api` out of the envelope: DTOs are owned, tagged and validated, and
+`octarium-api` out of the envelope: DTOs are tagged and validated, and
 `octarium-api` conversions happen at the adapter edges.
+
+Message-stream leaves are not mirrored: a message element whose JSON shape and
+field types already match the domain (roles, states, kinds, targets, plans,
+notices, markers) derives serde on the domain type, and this crate re-exports it
+under its `Wire*` name. Mirrors survive only where the encoding is a decision:
+producer-relative clocks, integer-keyed maps, and the aggregates whose whole
+payload must be validated against a delivered baseline.
 | Entry | Purpose |
 | --- | --- |
 | [src/lib.rs](src/lib.rs) | `WireEnvelope` and the schema window (`MIN_WIRE_SCHEMA_VERSION`, `WIRE_SCHEMA_VERSION`, `schema_is_supported`, `check_schema`); module routes and nothing else |
@@ -22,7 +29,6 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 | [src/clock.rs](src/clock.rs) | Bounded elapsed/remaining millisecond values for producer-relative clocks |
 | [src/error.rs](src/error.rs) | Error codes, conflicts, limits and `WireBackendError` |
 | [src/ids.rs](src/ids.rs) | Validated backend/service/workspace/session/file identities and terminal agent snapshots |
-| [src/numeric_map.rs](src/numeric_map.rs) | Private JSON object encoding for maps keyed by integer block indexes |
 ## Module routes
 Every business domain is a module and every type is reached through its owner:
 `octarium_wire::catalog::WireCommand`,
@@ -50,7 +56,13 @@ Resolved Git worktree changes require a fresh baseline. A parsed DTO does not
 authorize or acquire any resource.
 
 ## Rules
-- Current schema/min is 21/21: upgrade client and daemon together.
+- Current schema/min is 28/28: upgrade client and daemon together.
+- Schema 28 delivers an active streaming draft as bounded UTF-8 suffix
+  appends (`WireStreamDelta`: source/stream identity, the delivered
+  revision and per-slot byte offsets) instead of resending the whole
+  draft. A start, end, structural change, incompatible peer or unprovable
+  suffix still uses the field patch or the full draft; the append is an
+  observation, never a canonical commit.
 - Schema 20 carries the fenced `switch_draft_agent` session settings action.
 - Schema 19 carries `WireSessionReadState` in snapshots and field patches plus
   the typed `mark_read` command. This is a service read-state batch, not the

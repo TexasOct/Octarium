@@ -6,9 +6,10 @@ use std::{
 use serde_json::Value;
 
 mod coverage;
+mod wire_serde;
 pub use coverage::PayloadCoverage;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExtensionNotificationLevel {
     Info,
     Warning,
@@ -35,7 +36,7 @@ impl ExtensionNotificationLevel {
 
 /// Adapter-validated informational request facts, not a reply capability or
 /// evidence that a historical request is still pending. No operation outcome.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SupervisorNotice {
     pub reason: SupervisorNoticeReason,
     pub expects_reply: Option<bool>,
@@ -43,7 +44,8 @@ pub struct SupervisorNotice {
     pub request_body: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SupervisorNoticeReason {
     Decision,
     Interview,
@@ -53,13 +55,14 @@ pub enum SupervisorNoticeReason {
 /// Optional, adapter-supplied information for a quiet transcript disclosure.
 /// Independent of producer schemas: plain messages need no notice metadata.
 /// These are delivered facts, never live execution state or control authority.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MessageNotice {
     pub kind: MessageNoticeKind,
     pub summary: Vec<MessageNoticeFact>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MessageNoticeKind {
     Info,
     Attention,
@@ -80,7 +83,8 @@ pub enum MessageNoticeFact {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MessageNoticeOutcome {
     Completed,
     Failed,
@@ -88,7 +92,7 @@ pub enum MessageNoticeOutcome {
     Stopped,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ExtensionRequest {
     pub id: String,
     pub method: ExtensionMethod,
@@ -101,7 +105,7 @@ pub struct ExtensionRequest {
     pub raw: Value,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExtensionMethod {
     Select,
     Confirm,
@@ -172,13 +176,13 @@ impl MessageDelta {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MessageVisibility {
     Visible,
     Hidden,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MessageRole {
     System,
     User,
@@ -210,8 +214,8 @@ impl MessageRole {
 pub type ContentBlock = MessageBlock<String>;
 
 /// Block shape shared by canonical messages and sparse streaming drafts.
-#[derive(Clone, Debug, PartialEq)]
-pub enum MessageBlock<T> {
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum MessageBlock<T = String> {
     Text(T),
     Thinking(T),
     ToolCall {
@@ -260,7 +264,7 @@ impl<T> MessageBlock<T> {
         }
     }
 
-    pub(super) fn map_text<U>(self, map: impl FnOnce(T) -> U) -> MessageBlock<U> {
+    pub fn map_text<U>(self, map: impl FnOnce(T) -> U) -> MessageBlock<U> {
         match self {
             Self::Text(text) => MessageBlock::Text(map(text)),
             Self::Thinking(text) => MessageBlock::Thinking(map(text)),
@@ -284,7 +288,10 @@ impl<T> MessageBlock<T> {
 /// Producer-reported wall-clock instant at which the message was created,
 /// Unix epoch milliseconds. Distinct from local observation order and from the
 /// saved entry's append timestamp.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
 pub struct MessageTimestamp(u64);
 
 impl MessageTimestamp {
@@ -307,7 +314,7 @@ pub enum MessageDuration {
 
 /// Source-validated boundary of the context being compacted. Equal summary
 /// prose alone cannot identify an operation across live/history observations.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompactionBoundary {
     pub first_kept_entry_id: String,
     pub tokens_before: u64,
@@ -315,7 +322,7 @@ pub struct CompactionBoundary {
 
 /// How a saved message may replace a live projection. Native record tags are
 /// interpreted by the source adapter, never by the generic conversation reducer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HistoryReconciliation {
     /// Ordinary messages require complete original-source equality.
     #[default]
@@ -327,7 +334,8 @@ pub enum HistoryReconciliation {
 
 /// An immutable message version shared by history, snapshots and presentation.
 /// Mutating a cloned message isolates that version through copy-on-write.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct NormalizedMessage(Arc<MessageData>);
 
 impl PartialEq for NormalizedMessage {
@@ -336,7 +344,7 @@ impl PartialEq for NormalizedMessage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct MessageData {
     /// Stable committed source entry identity, assigned by the source adapter.
@@ -350,10 +358,12 @@ pub struct MessageData {
     /// never a producer timestamp or canonical history position.
     pub observation_sequence: Option<u64>,
     /// First appearance of sparse content slots within this message.
+    #[serde(with = "crate::numeric_map")]
     pub block_sequences: std::collections::BTreeMap<usize, u64>,
     pub model_identity: Option<(String, Option<String>)>,
     /// Source-reported creation instant; absent when the producer omitted it or
     /// sent a value that is not a nonnegative safe integer.
+    #[serde(rename = "reported_at_ms")]
     pub reported_at: Option<MessageTimestamp>,
     pub reported_duration: Option<MessageDuration>,
     /// Adapter-normalized prompt context occupancy from this message's usage.
@@ -375,14 +385,18 @@ pub struct MessageData {
     pub tool_presentations: std::collections::BTreeMap<String, super::tool::ToolPresentation>,
     pub result_presentation: Option<super::tool::ToolPresentation>,
     /// Adapter-validated original text-block offsets, never execution receipts.
+    #[serde(with = "wire_serde::execution_ranges")]
     pub execution_ranges: std::collections::BTreeMap<usize, Vec<std::ops::Range<usize>>>,
     pub is_error: bool,
     /// Explicit terminal failure marker for an adapter that cannot recover
     /// its body. Kept local to the reducer; this is not a canonical receipt.
+    #[serde(skip)]
     pub terminal_body_unavailable: bool,
     pub stop_reason: Option<String>,
     pub error_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supervisor_notice: Option<SupervisorNotice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<MessageNotice>,
     pub custom_type: Option<String>,
     pub details: Option<Value>,
@@ -407,11 +421,38 @@ impl Deref for NormalizedMessage {
 
 impl DerefMut for NormalizedMessage {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        #[cfg(test)]
+        if Arc::strong_count(&self.0) > 1 {
+            MESSAGE_BODY_COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         Arc::make_mut(&mut self.0)
     }
 }
 
+/// Test-only count of payload copies forced by a write through a shared handle.
+#[cfg(test)]
+static MESSAGE_BODY_COPIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Copies observed so far; ordering is not part of the contract.
+#[cfg(test)]
+pub(crate) fn message_body_copies() -> usize {
+    MESSAGE_BODY_COPIES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl NormalizedMessage {
+    /// Shared hold count of the payload. Used by ordering tests to prove an
+    /// unchanged order never copies a body that a snapshot also holds.
+    #[cfg(test)]
+    pub(crate) fn payload_refs(&self) -> usize {
+        Arc::strong_count(&self.0)
+    }
+
+    /// Whether both handles address the same payload allocation.
+    #[cfg(test)]
+    pub(crate) fn shares_payload_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Retained payload bytes across the normalized blocks.
     pub fn payload_bytes(&self) -> usize {
         self.blocks

@@ -78,9 +78,13 @@ impl SubscriptionPatchState {
     pub(super) const fn revision(&self) -> u64 {
         self.revision
     }
+    /// `revision` is the delivered cursor of the event being encoded. It is the
+    /// delta's own sequence, so a receiving client can check both ends of the
+    /// interval before applying any field.
     pub(super) fn encode(
         &self,
         event: &BackendEvent,
+        revision: u64,
     ) -> Result<WireSubscriptionEventBody, WireBackendError> {
         if self.metadata {
             return match event {
@@ -101,11 +105,14 @@ impl SubscriptionPatchState {
             && let Some(before) = self.sessions.get(&next.key)
         {
             return Ok(WireSubscriptionEventBody::SessionUpdated {
-                update: Box::new(octarium_wire::session::WireSessionUpdate::between(
-                    before,
-                    next,
-                    self.revision,
-                )?),
+                update: Box::new(
+                    octarium_wire::session::WireSessionUpdate::between_with_stream_delta(
+                        before,
+                        next,
+                        self.revision,
+                        Some(revision),
+                    )?,
+                ),
             });
         }
         wire_event(event.clone())

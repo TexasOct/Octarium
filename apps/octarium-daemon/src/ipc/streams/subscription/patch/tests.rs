@@ -84,10 +84,10 @@ fn baselines_are_subscription_local_and_advance_only_after_delivery() {
     let mut catalog = before.clone();
     catalog.commands = Some(SessionCommandInventory::new(1, vec![]));
     let event = BackendEvent::SessionChanged(Arc::new(catalog.clone()));
-    let encoded = first.encode(&event).unwrap();
+    let encoded = first.encode(&event, 11).unwrap();
     assert_eq!(
         encoded,
-        first.encode(&event).unwrap(),
+        first.encode(&event, 11).unwrap(),
         "preparation does not commit delivery"
     );
     let WireSubscriptionEventBody::SessionUpdated { update } = encoded else {
@@ -102,7 +102,8 @@ fn baselines_are_subscription_local_and_advance_only_after_delivery() {
     let mut settings = catalog.clone();
     settings.settings.context = 2;
     let event = BackendEvent::SessionChanged(Arc::new(settings.clone()));
-    let WireSubscriptionEventBody::SessionUpdated { update } = first.encode(&event).unwrap() else {
+    let WireSubscriptionEventBody::SessionUpdated { update } = first.encode(&event, 15).unwrap()
+    else {
         panic!("patch")
     };
     assert_eq!(update.base_revision, 14);
@@ -111,7 +112,7 @@ fn baselines_are_subscription_local_and_advance_only_after_delivery() {
         octarium_wire::session::WireFieldUpdate::Unchanged
     );
     assert_eq!(update.apply(&catalog).unwrap(), settings);
-    let WireSubscriptionEventBody::SessionUpdated { update } = second.encode(&event).unwrap()
+    let WireSubscriptionEventBody::SessionUpdated { update } = second.encode(&event, 11).unwrap()
     else {
         panic!("patch")
     };
@@ -138,7 +139,7 @@ fn removing_or_releasing_a_baseline_requires_a_new_full_session() {
         );
         assert!(matches!(
             updates
-                .encode(&BackendEvent::SessionChanged(Arc::new(before)))
+                .encode(&BackendEvent::SessionChanged(Arc::new(before)), 12)
                 .unwrap(),
             WireSubscriptionEventBody::SessionChanged { .. }
         ));
@@ -162,7 +163,7 @@ fn workspace_controls_strip_body_before_diffing_and_preserve_completion() {
     after.revision += 1;
     let state = SubscriptionPatchState::workspace_control(&backend(before.clone()));
     let prepared = state.prepare(BackendEvent::SessionChanged(Arc::new(after.clone())));
-    let WireSubscriptionEventBody::SessionUpdated { update } = state.encode(&prepared).unwrap()
+    let WireSubscriptionEventBody::SessionUpdated { update } = state.encode(&prepared, 11).unwrap()
     else {
         panic!("expected patch")
     };
@@ -220,7 +221,8 @@ fn timeline_appends_only_against_the_delivered_session_baseline() {
     after.conversation.timeline.push(timeline_message("c"));
     after.conversation.timeline_sequences.push(Some(3));
     let event = BackendEvent::SessionChanged(Arc::new(after.clone()));
-    let WireSubscriptionEventBody::SessionUpdated { update } = state.encode(&event).unwrap() else {
+    let WireSubscriptionEventBody::SessionUpdated { update } = state.encode(&event, 11).unwrap()
+    else {
         panic!("patch")
     };
     assert_eq!(update.base_revision, 10);
@@ -235,7 +237,8 @@ fn timeline_appends_only_against_the_delivered_session_baseline() {
     third.conversation.timeline.push(timeline_message("d"));
     third.conversation.timeline_sequences.push(Some(4));
     let event = BackendEvent::SessionChanged(Arc::new(third.clone()));
-    let WireSubscriptionEventBody::SessionUpdated { update } = state.encode(&event).unwrap() else {
+    let WireSubscriptionEventBody::SessionUpdated { update } = state.encode(&event, 12).unwrap()
+    else {
         panic!("patch")
     };
     assert_eq!(update.base_revision, 11);
@@ -247,4 +250,79 @@ fn timeline_appends_only_against_the_delivered_session_baseline() {
         octarium_wire::conversation::WireTimelineEntryIdentity::SourceEntry("c".into())
     );
     assert_eq!(update.apply(&after).unwrap(), third);
+}
+
+#[test]
+fn a_streaming_token_append_is_delivered_as_a_suffix_delta() {
+    use octarium_domain::session::{
+        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+        projection::StreamingMessage,
+        provenance::StreamEpoch,
+    };
+    use octarium_wire::{conversation::WireConversationFieldUpdate, session::WireSessionUpdate};
+
+    let mut before = snapshot();
+    let mut message =
+        NormalizedMessage::new(MessageRole::Assistant, vec![], serde_json::Value::Null);
+    message.observation_sequence = Some(11);
+    let mut draft = StreamingMessage {
+        message: Some(message),
+        ..Default::default()
+    };
+    draft.blocks.insert(2, ContentBlock::Text("雪".repeat(512)));
+    before.conversation.streaming = Some(draft);
+    before.transcript.sources = 7;
+    before.transcript.stream = 3;
+    before.transcript.active = Some(StreamEpoch {
+        epoch: 3,
+        generation: before.generation,
+        producer_message_id: None,
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    });
+
+    // Encoding never changes the delivered baseline.
+    let state = SubscriptionPatchState::new(&backend(before.clone()));
+
+    let mut after = before.clone();
+    after.transcript.stream += 1;
+    after
+        .conversation
+        .streaming
+        .as_mut()
+        .unwrap()
+        .apply_delta(MessageDelta::Text {
+            index: 2,
+            delta: " 🦀".into(),
+        });
+
+    let event = BackendEvent::SessionChanged(Arc::new(after.clone()));
+    let WireSubscriptionEventBody::SessionUpdated { update } = state.encode(&event, 11).unwrap()
+    else {
+        panic!("patch")
+    };
+
+    let delta = update
+        .stream_delta
+        .as_ref()
+        .expect("a suffix, not the draft");
+    assert_eq!(delta.revision, 11);
+    assert_eq!(delta.ops.len(), 1);
+    assert_eq!(delta.ops[0].offset_bytes, "雪".len() * 512);
+    assert_eq!(delta.ops[0].suffix, " 🦀");
+    // The suffix replaces the whole-draft field, it does not accompany it.
+    let conversation = update.conversation.as_ref().expect("conversation fields");
+    assert_eq!(
+        conversation.fields.streaming,
+        WireConversationFieldUpdate::Unchanged
+    );
+    assert!(update.matches_delivery(10, 11));
+    let encoded = serde_json::to_vec(&update).unwrap();
+    assert_eq!(update.apply(&before).unwrap(), after);
+
+    let legacy = WireSessionUpdate::between(&before, &after, 10).unwrap();
+    assert!(legacy.stream_delta.is_none());
+    assert!(encoded.len() < serde_json::to_vec(&legacy).unwrap().len());
 }

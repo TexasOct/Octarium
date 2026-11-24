@@ -367,7 +367,15 @@ impl Observation {
             return Some((Arc::new(view), payload));
         };
         let view = SessionSnapshot::try_from(wire).ok()?;
-        let update = WireSessionUpdate::between(&before, &view, revision).ok()?;
+        // The delivered cursor is the delta's own sequence: the client checks
+        // both ends of the interval before applying any field.
+        let update = WireSessionUpdate::between_with_stream_delta(
+            &before,
+            &view,
+            revision,
+            Some(next_revision),
+        )
+        .ok()?;
         let delivery = WireDelivery::Change {
             base: Cursor(revision),
             cursor: Cursor(next_revision),

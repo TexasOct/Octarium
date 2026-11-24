@@ -3,7 +3,7 @@
 //! Cache/reasoning counts may be subsets of input/output. Consumers must not
 //! sum the breakdown to derive a total or accumulate repeated snapshots.
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct TokenUsage {
     pub input: u64,
@@ -16,7 +16,7 @@ pub struct TokenUsage {
 
 /// Adapter-owned observation ordering, not an execution receipt. Sequence is
 /// comparable only within the exact source; repeated reads must retain it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct UsageObservation {
     pub source: String,
@@ -28,7 +28,7 @@ impl UsageObservation {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct UsageSnapshot {
     pub observation: Option<UsageObservation>,

@@ -620,7 +620,7 @@ impl TryFrom<&api::snapshots::SessionSnapshot> for WireSessionSnapshot {
         Self::with_reading(
             value,
             WireConversationSnapshot::try_from(&value.conversation)?,
-            WireTranscriptSnapshot::from(&value.transcript),
+            value.transcript.clone(),
             value.reading_window.map(Into::into),
             WireSessionSummary::from(&value.summary),
         )

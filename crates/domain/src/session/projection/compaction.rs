@@ -88,7 +88,9 @@ impl ConversationState {
         appended: bool,
     ) {
         if summary.visibility == MessageVisibility::Hidden {
-            self.retain_hidden_history(summary.raw.clone());
+            self.retain_hidden_history(crate::session::history::HistoryRaw::compact(
+                summary.raw.clone(),
+            ));
             return;
         }
         let index = self.timeline.iter().rposition(|item| matches!(item,

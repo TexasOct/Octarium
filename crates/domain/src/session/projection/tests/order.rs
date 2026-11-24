@@ -1,6 +1,9 @@
 //! Ordering-authority controls: observation order is not a fabricated TurnId.
 use super::{super::*, *};
-use crate::session::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
+use crate::session::{
+    history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    message::message_body_copies,
+};
 
 fn message(role: MessageRole, id: &str, text: &str) -> NormalizedMessage {
     let mut message = NormalizedMessage::new(
@@ -101,4 +104,185 @@ fn cold_history_keeps_append_order_without_fabricating_local_sequences() {
         state.apply_history_batch(batch(entries.clone()), HistoryApplyMode::Incremental);
         assert_eq!(ids(&state), ["a", "b", "c"]);
     }
+}
+
+/// Capturing order must never hold a second reference to a message payload.
+/// A retained reference is what used to force `Arc::make_mut` to deep-copy the
+/// whole message body on the next order write.
+#[test]
+fn order_capture_keeps_no_payload_reference() {
+    let mut state = ConversationState::default();
+    let live = message(MessageRole::Assistant, "live", "long assistant body");
+    state.apply(SessionEvent::MessageEnd {
+        message: live.clone(),
+    });
+    // A published snapshot holds the same allocation.
+    let snapshot = live.clone();
+    let before = snapshot.payload_refs();
+    {
+        let capture = state.capture_timeline_order();
+        assert_eq!(
+            snapshot.payload_refs(),
+            before,
+            "capture must not clone timeline payloads"
+        );
+        drop(capture);
+    }
+    assert_eq!(snapshot.payload_refs(), before);
+}
+
+/// Restoring an unchanged order must leave a shared payload shared: no
+/// copy-on-write, and therefore no body copy, for the row it already matched.
+#[test]
+fn order_restore_does_not_copy_a_payload_that_keeps_its_order() {
+    let mut state = ConversationState::default();
+    let live = message(MessageRole::Assistant, "live", "long assistant body");
+    state.apply(SessionEvent::MessageEnd {
+        message: live.clone(),
+    });
+    let sequence = state.timeline_sequences[0];
+    assert!(sequence.is_some());
+    // The state's own handle is the one a later order write would copy, so the
+    // snapshot has to share exactly that allocation.
+    let TimelineItem::Message(owned) = &state.timeline[0] else {
+        panic!("live message retained");
+    };
+    let snapshot = owned.clone();
+    let before = snapshot.payload_refs();
+    assert!(before > 1);
+    let capture = state.capture_timeline_order();
+    state.restore_timeline_order(&capture);
+    assert_eq!(state.timeline_sequences[0], sequence);
+    assert_eq!(
+        snapshot.payload_refs(),
+        before,
+        "an unchanged order must not copy the shared payload"
+    );
+    let TimelineItem::Message(current) = &state.timeline[0] else {
+        panic!("live message retained");
+    };
+    assert!(current.shares_payload_with(&snapshot));
+}
+
+/// Two prior rows can own the same producer identity. Neither may lend its
+/// order, and the single-match rule must not silently pick one.
+#[test]
+fn duplicated_identity_lends_no_order_from_either_row() {
+    let mut state = ConversationState::default();
+    let first = message(MessageRole::Assistant, "dup", "first body");
+    let second = message(MessageRole::Assistant, "dup", "second body");
+    for message in [first, second] {
+        state.apply(SessionEvent::MessageEnd { message });
+    }
+    assert_eq!(state.timeline.len(), 2);
+    let capture = state.capture_timeline_order();
+    // A history row that reuses the same producer identity but a fresh entry ID.
+    let mut replay = message(MessageRole::Assistant, "dup", "third body");
+    replay.source_entry_id = Some("entry-1".into());
+    let mut probe = ConversationState::default();
+    probe.timeline = vec![TimelineItem::HistoryMessage(replay)];
+    probe.timeline_sequences = vec![None];
+    probe.restore_timeline_order(&capture);
+    let TimelineItem::HistoryMessage(restored) = &probe.timeline[0] else {
+        panic!("history row retained");
+    };
+    assert_eq!(
+        restored.observation_sequence, None,
+        "an ambiguous identity must not inherit order from either row"
+    );
+    assert_eq!(probe.timeline_sequences, [None]);
+}
+
+/// Either identifier may anchor a message: a retained live row and an incoming
+/// history row often share only one of the two.
+#[test]
+fn either_source_identity_reattaches_order() {
+    let mut state = ConversationState::default();
+    let mut live = message(MessageRole::Assistant, "producer-1", "body");
+    live.source_entry_id = Some("entry-1".into());
+    state.apply(SessionEvent::MessageEnd { message: live });
+    let expected = state.timeline_sequences[0];
+    let TimelineItem::Message(owned) = &state.timeline[0] else {
+        panic!("live message retained");
+    };
+    let expected_observation = owned.observation_sequence;
+    assert!(expected_observation.is_some());
+    let capture = state.capture_timeline_order();
+    // Same entry ID, no producer identity on the incoming row.
+    let mut replay = message(MessageRole::Assistant, "unused", "body");
+    replay.producer_message_id = None;
+    replay.source_entry_id = Some("entry-1".into());
+    assert_eq!(replay.observation_sequence, None);
+    let mut probe = ConversationState::default();
+    probe.timeline = vec![TimelineItem::HistoryMessage(replay)];
+    probe.timeline_sequences = vec![None];
+    probe.restore_timeline_order(&capture);
+    assert_eq!(probe.timeline_sequences, [expected]);
+    let TimelineItem::HistoryMessage(restored) = &probe.timeline[0] else {
+        panic!("history row retained");
+    };
+    assert_eq!(restored.observation_sequence, expected_observation);
+}
+
+/// A marker keeps its local sequence through identity alone, without any
+/// structural comparison of its retained payload.
+#[test]
+fn marker_identity_reattaches_its_sequence() {
+    let mut state = ConversationState::default();
+    let marker = TimelineMarker {
+        id: "marker-1".into(),
+        kind: MarkerKind::ModelChange,
+        title: "title".into(),
+        detail: None,
+        state: None,
+        raw: None,
+        source: TimelineSource::Live,
+    };
+    state.timeline = vec![TimelineItem::Marker(marker.clone())];
+    state.timeline_sequences = vec![Some(7)];
+    let capture = state.capture_timeline_order();
+    let mut replacement = marker;
+    replacement.title = "retitled".into();
+    let mut probe = ConversationState::default();
+    probe.timeline = vec![TimelineItem::Marker(replacement)];
+    probe.timeline_sequences = vec![None];
+    probe.restore_timeline_order(&capture);
+    assert_eq!(probe.timeline_sequences, [Some(7)]);
+}
+
+/// Reapplying history while a presentation snapshot still holds the timeline
+/// must not copy a single message body. Capturing order used to clone every
+/// timeline row, which made every later order write copy-on-write the payload.
+#[test]
+fn reapplying_history_with_a_retained_snapshot_copies_no_message_body() {
+    // Fresh entries per apply: a production batch is decoded per read, never
+    // handed over twice.
+    fn entries() -> Vec<SessionEntry> {
+        (0..64)
+            .map(|index| {
+                let id = format!("entry-{index}");
+                let mut message =
+                    message(MessageRole::Assistant, &format!("producer-{index}"), "body");
+                message.source_entry_id = Some(id.clone());
+                SessionEntry {
+                    meta: EntryMeta::new(Some(id), None, None, json!({})),
+                    kind: SessionEntryKind::Message(message),
+                }
+            })
+            .collect()
+    }
+    let mut state = ConversationState::default();
+    state.apply_history_batch(batch(entries()), HistoryApplyMode::Full);
+    assert_eq!(state.timeline.len(), 64);
+    // A published snapshot retains the same payload allocations.
+    let snapshot = state.timeline.clone();
+    assert_eq!(snapshot.len(), 64);
+    let before = message_body_copies();
+    state.apply_history_batch(batch(entries()), HistoryApplyMode::Incremental);
+    state.apply_history_batch(batch(entries()), HistoryApplyMode::Full);
+    assert_eq!(
+        message_body_copies(),
+        before,
+        "order bookkeeping copied a message body that a snapshot also holds"
+    );
 }

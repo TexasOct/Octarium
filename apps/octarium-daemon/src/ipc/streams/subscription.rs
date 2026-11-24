@@ -384,7 +384,7 @@ async fn poll_subscription_updates(
                     let resources = resources.clone();
                     let value = event.value;
                     move || {
-                        let body = match updates.encode(&value) {
+                        let body = match updates.encode(&value, revision) {
                             Ok(body) => body,
                             Err(_) => return (updates, value, Delivery::Unrepresentable),
                         };

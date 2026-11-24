@@ -64,6 +64,37 @@ fn message(id: &str, text: String) -> TimelineItem {
 }
 
 #[test]
+fn encoding_a_narrower_window_preserves_preexisting_history_coverage() {
+    let mut source = snapshot();
+    source.reading_window = Some(ReadingWindow {
+        timeline_start: 400,
+        omitted_entries: 500,
+    });
+    source.conversation.timeline = vec![
+        message("older", "older".into()),
+        message("newer", "newer".into()),
+    ];
+    source.conversation.history_entries = ["older", "newer"]
+        .into_iter()
+        .map(|id| EntryMeta::without_raw(Some(id.into()), None, None))
+        .collect();
+    let wire = WireSessionSnapshot::windowed(&source, 1).unwrap();
+    let client: SessionSnapshot = wire.try_into().unwrap();
+    assert_eq!(
+        client.reading_window,
+        Some(ReadingWindow {
+            timeline_start: 401,
+            omitted_entries: 501
+        })
+    );
+    assert_eq!(
+        client.conversation.timeline,
+        source.conversation.timeline[1..]
+    );
+    assert_eq!(client.conversation.history_entries.len(), 1);
+}
+
+#[test]
 fn large_retained_payloads_are_not_byte_truncated_and_metadata_stays_scoped() {
     let mut source = snapshot();
     source.summary.first_message = Some(std::sync::Arc::from("大".repeat(1024 * 1024)));

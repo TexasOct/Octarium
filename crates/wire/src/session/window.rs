@@ -42,7 +42,7 @@ impl WireSessionSnapshot {
         Self::with_reading(
             &windowed,
             crate::conversation::WireConversationSnapshot::try_from(&windowed.conversation)?,
-            crate::conversation::WireTranscriptSnapshot::from(&windowed.transcript),
+            windowed.transcript.clone(),
             windowed.reading_window.map(Into::into),
             // A title preview, not a second channel for the first full prompt.
             crate::catalog::WireSessionSummary::with_preview_limit(&value.summary, 1024),

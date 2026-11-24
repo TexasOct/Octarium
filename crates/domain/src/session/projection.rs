@@ -36,7 +36,7 @@ mod streaming;
 pub use admission::{PreviewAdmissionError, PreviewBudget, PreviewUsage};
 pub use stream_blocks::{StreamingBlock, StreamingBlocks, StreamingText};
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StreamingMessage {
     /// Local message identity and placement; content lives in sparse `blocks`.
     pub message: Option<NormalizedMessage>,
@@ -109,6 +109,38 @@ pub struct ConversationState {
 pub struct WorkCompletion {
     pub duration: Duration,
     pub failed: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkCompletionRepr {
+    seconds: u64,
+    nanos: u32,
+    failed: bool,
+}
+
+impl serde::Serialize for WorkCompletion {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        WorkCompletionRepr {
+            seconds: self.duration.as_secs(),
+            nanos: self.duration.subsec_nanos(),
+            failed: self.failed,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for WorkCompletion {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let repr = WorkCompletionRepr::deserialize(deserializer)?;
+        if repr.nanos >= 1_000_000_000 {
+            return Err(serde::de::Error::custom("invalid work completion duration"));
+        }
+        Ok(Self {
+            duration: Duration::new(repr.seconds, repr.nanos),
+            failed: repr.failed,
+        })
+    }
 }
 
 impl WorkCompletion {
@@ -1036,7 +1068,9 @@ impl ConversationState {
 
     fn retain_hidden_message(&mut self, message: NormalizedMessage, source: ProjectionSource) {
         match source {
-            ProjectionSource::History => self.retain_hidden_history(message.raw.clone()),
+            ProjectionSource::History => {
+                self.retain_hidden_history(HistoryRaw::compact(message.raw.clone()))
+            }
             ProjectionSource::Live => self.hidden_live_messages.push(message),
         }
     }

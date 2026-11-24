@@ -1,5 +1,7 @@
 //! Source-owned presentation facts. Categories never authorize execution.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum ToolCategory {
     Read,
     Write,
@@ -16,7 +18,7 @@ pub enum ToolCategory {
 }
 
 /// Observed terminal facts, not an execution or input-waiting authority.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TerminalObservation {
     /// Provider process handle, not necessarily an operating-system PID.
     pub process_id: Option<String>,
@@ -26,7 +28,7 @@ pub struct TerminalObservation {
     pub last_input: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TerminalOrigin {
     Agent,
     UserShell,
@@ -34,7 +36,7 @@ pub enum TerminalOrigin {
     Interaction,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct ToolPresentation {
     pub category: ToolCategory,

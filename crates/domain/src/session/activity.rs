@@ -5,7 +5,7 @@ use std::{
 
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DetachedActivityKind {
     BackgroundTask,
     Subagent,
@@ -27,7 +27,7 @@ impl DetachedActivityKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DetachedActivityState {
     Queued,
     Running,
@@ -37,7 +37,7 @@ pub enum DetachedActivityState {
     Interrupted,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DetachedActivitySnapshot {
     pub kind: DetachedActivityKind,
     pub external_id: String,
@@ -55,13 +55,13 @@ impl DetachedActivitySnapshot {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToolActivityProjection {
     pub snapshots: Vec<DetachedActivitySnapshot>,
     pub replaces_tool_activity: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ActivityState {
     Queued,
     Running,
@@ -72,7 +72,7 @@ pub enum ActivityState {
     Interrupted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ActivityKind {
     Tool,
     BackgroundTask,
@@ -97,7 +97,8 @@ impl ActivityKind {
 
 /// Shared observation version. Updating one activity isolates its payload from
 /// older snapshots without copying all other activities' output.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct ActivityItem(Arc<ActivityData>);
 
 impl PartialEq for ActivityItem {
@@ -106,7 +107,7 @@ impl PartialEq for ActivityItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct ActivityData {
     pub id: String,
@@ -125,11 +126,16 @@ pub struct ActivityData {
     pub history_derived: bool,
     /// Producer-reported tool execution only; not the local observation interval
     /// or the lifetime of any detached task launched by this invocation.
+    #[serde(
+        rename = "execution_duration_ms",
+        with = "crate::clock::optional_elapsed_ms"
+    )]
     pub execution_duration: Option<std::time::Duration>,
     pub presentation: Option<super::tool::ToolPresentation>,
     pub output: Option<Vec<super::message::ContentBlock>>,
     pub output_final: bool,
     /// The invocation returned, but its native process is still observed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_process_exit: bool,
 }
 

@@ -33,6 +33,15 @@ pub struct WireGitRequest {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireGitOperation {
     Observe,
+    /// Side-effect-free facts about the workspace root and installed tool. A
+    /// root without `.git` answers successfully with an absence state.
+    Probe,
+    /// Creates the repository, opens a controller and returns its first
+    /// observation. Never dispatched to an already-open controller, because
+    /// there is no repository to bind one to.
+    Init {
+        request: WireGitInitRequest,
+    },
     Mutate {
         mutation: WireGitMutation,
     },
@@ -51,6 +60,12 @@ pub enum WireGitResult {
         mutation: Option<Result<WireGitMutationReceipt, WireBackendError>>,
         observation: Result<WireGitObservation<WireGitSnapshot>, WireBackendError>,
     },
+    Probe {
+        probe: WireGitProbe,
+    },
+    Initialized {
+        observation: WireGitObservation<WireGitSnapshot>,
+    },
     CommitChanges {
         observation: WireGitObservation<WireGitCommitChanges>,
     },
@@ -65,6 +80,57 @@ pub struct WireGitRepository {
     pub git_directory: WirePath,
     pub worktree_root: WirePath,
     pub workspace_root: WirePath,
+}
+/// Presence is part of the answer, so a host renders guidance instead of an
+/// error for an ordinary project folder.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireGitRepositoryState {
+    Repository {
+        repository: WireGitRepository,
+    },
+    Absent {
+        root: WirePath,
+    },
+    Unusable {
+        root: WirePath,
+        reason: WireGitUnusable,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireGitUnusable {
+    BareRepository,
+    Metadata,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireGitTool {
+    Available {
+        version: String,
+    },
+    Missing,
+    TooOld {
+        version: String,
+        requirement: String,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireGitIdentity {
+    pub name: String,
+    pub email: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireGitProbe {
+    pub tool: WireGitTool,
+    pub state: Option<WireGitRepositoryState>,
+    pub identity: Option<WireGitIdentity>,
+    pub default_branch: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireGitInitRequest {
+    pub initial_branch: String,
+    pub identity: Option<WireGitIdentity>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WireGitObservation<T> {
@@ -235,6 +301,12 @@ pub enum WireGitMutation {
     },
     Unstage {
         paths: Vec<WireGitPath>,
+    },
+    Commit {
+        message: String,
+    },
+    SetIdentity {
+        identity: WireGitIdentity,
     },
     CreateBranch {
         name: String,
@@ -493,6 +565,23 @@ fields!(
         push_urls
     }
 );
+fields!(WireGitIdentity, GitIdentity { name, email });
+fields!(
+    WireGitInitRequest,
+    GitInitRequest {
+        initial_branch,
+        identity
+    }
+);
+fields!(
+    WireGitProbe,
+    GitProbe {
+        tool,
+        state,
+        identity,
+        default_branch
+    }
+);
 fields!(
     WireGitMutationReceipt,
     GitMutationReceipt {
@@ -512,7 +601,42 @@ macro_rules! variants {
 }
 variants!(WireGitChange, GitChange { Unchanged, Added, Modified, Deleted, Renamed, Copied, TypeChanged, Unmerged, Untracked; });
 variants!(WireGitWorktreeCheckout, GitWorktreeCheckout { ; ExistingBranch { name }, NewBranch { name, start_point }, Detached { start_point } });
-variants!(WireGitMutation, GitMutation { ; Stage { paths }, Unstage { paths }, CreateBranch { name, start_point }, SwitchBranch { name }, AddWorktree { path, checkout }, MoveWorktree { path, destination }, RemoveWorktree { path }, LockWorktree { path, reason }, UnlockWorktree { path } });
+variants!(WireGitMutation, GitMutation { ; Stage { paths }, Unstage { paths }, Commit { message }, SetIdentity { identity }, CreateBranch { name, start_point }, SwitchBranch { name }, AddWorktree { path, checkout }, MoveWorktree { path, destination }, RemoveWorktree { path }, LockWorktree { path, reason }, UnlockWorktree { path } });
+variants!(WireGitUnusable, GitUnusable { BareRepository, Metadata; });
+variants!(WireGitTool, GitTool { Missing; Available { version }, TooOld { version, requirement } });
+impl TryFrom<&api::GitRepositoryState> for WireGitRepositoryState {
+    type Error = WireBackendError;
+    fn try_from(v: &api::GitRepositoryState) -> Result<Self, Self::Error> {
+        Ok(match v {
+            api::GitRepositoryState::Repository(repository) => Self::Repository {
+                repository: repository.try_into()?,
+            },
+            api::GitRepositoryState::Absent { root } => Self::Absent { root: root.wire()? },
+            api::GitRepositoryState::Unusable { root, reason } => Self::Unusable {
+                root: root.wire()?,
+                reason: reason.wire()?,
+            },
+        })
+    }
+}
+impl TryFrom<WireGitRepositoryState> for api::GitRepositoryState {
+    type Error = WireBackendError;
+    fn try_from(v: WireGitRepositoryState) -> Result<Self, Self::Error> {
+        Ok(match v {
+            WireGitRepositoryState::Repository { repository } => {
+                Self::Repository(repository.try_into()?)
+            }
+            WireGitRepositoryState::Absent { root } => Self::Absent {
+                root: root.to_path_buf(),
+            },
+            WireGitRepositoryState::Unusable { root, reason } => Self::Unusable {
+                root: root.to_path_buf(),
+                reason: reason.native()?,
+            },
+        })
+    }
+}
+conversion!(api::GitRepositoryState, WireGitRepositoryState);
 impl TryFrom<&api::GitDiffContent> for WireGitDiffContent {
     type Error = WireBackendError;
     fn try_from(v: &api::GitDiffContent) -> Result<Self, Self::Error> {
@@ -616,5 +740,78 @@ impl<W: Decode<T>, T> TryFrom<WireGitObservation<W>> for api::GitObservation<T> 
             observed_at,
             value: v.value.native()?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn probe() -> api::GitProbe {
+        api::GitProbe {
+            tool: api::GitTool::Available {
+                version: "2.56.1".into(),
+            },
+            state: Some(api::GitRepositoryState::Absent {
+                root: "/tmp/project".into(),
+            }),
+            identity: Some(api::GitIdentity {
+                name: "Octarium".into(),
+                email: "octarium@example.invalid".into(),
+            }),
+            default_branch: "main".into(),
+        }
+    }
+
+    /// Presence crosses the protocol as a value in every state, so a host never
+    /// has to reconstruct guidance from an error string.
+    #[test]
+    fn probe_round_trips_every_presence_state() {
+        let cases = [
+            probe(),
+            api::GitProbe {
+                state: Some(api::GitRepositoryState::Unusable {
+                    root: "/tmp/bare".into(),
+                    reason: api::GitUnusable::BareRepository,
+                }),
+                ..probe()
+            },
+            api::GitProbe {
+                tool: api::GitTool::Missing,
+                state: None,
+                identity: None,
+                default_branch: "main".into(),
+            },
+            api::GitProbe {
+                tool: api::GitTool::TooOld {
+                    version: "2.20.1".into(),
+                    requirement: "Git 2.45 or newer".into(),
+                },
+                state: None,
+                identity: None,
+                default_branch: "main".into(),
+            },
+        ];
+        for native in cases {
+            let wire: WireGitProbe = (&native).try_into().unwrap();
+            let encoded = serde_json::to_value(&wire).unwrap();
+            let decoded: WireGitProbe = serde_json::from_value(encoded).unwrap();
+            let round: api::GitProbe = decoded.try_into().unwrap();
+            assert_eq!(round, native);
+        }
+    }
+
+    #[test]
+    fn overview_absence_survives_enumeration() {
+        let native = octarium_api::observe::resources::GitOverview::Absent {
+            root: "/tmp/project".into(),
+        };
+        let wire: crate::observe::WireGitOverview = (&native).try_into().unwrap();
+        let encoded = serde_json::to_value(&wire).unwrap();
+        let decoded: crate::observe::WireGitOverview = serde_json::from_value(encoded).unwrap();
+        let round: octarium_api::observe::resources::GitOverview = decoded.try_into().unwrap();
+        assert_eq!(round, native);
+        assert!(round.repository().is_none());
+        assert_eq!(round.root(), Some(std::path::Path::new("/tmp/project")));
     }
 }

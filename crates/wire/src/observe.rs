@@ -483,9 +483,21 @@ impl WireChange {
             ) => {
                 let next: octarium_api::observe::resources::GitOverview = next.try_into()?;
                 next.validate_scope(*scope).map_err(invalid)?;
-                if next.repository != before.repository {
+                // Presence may change under a live subscription (a repository
+                // appearing or disappearing), but the resolved subject may not:
+                // a different repository, worktree or root needs a reopen.
+                if let (Some(before), Some(after)) = (before.repository(), next.repository())
+                    && before != after
+                {
                     return Err(WireBackendError::invalid(
                         "resolved repository or worktree changed; reopen observation",
+                    ));
+                }
+                if let (Some(before), Some(after)) = (before.root(), next.root())
+                    && before != after
+                {
+                    return Err(WireBackendError::invalid(
+                        "resolved Git root changed; reopen observation",
                     ));
                 }
                 Ok(Baseline::GitOverview(next))

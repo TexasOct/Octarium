@@ -1,9 +1,11 @@
 use std::{
     borrow::Cow,
+    io::{Read as _, Write as _},
     ops::{Deref, DerefMut},
     sync::Arc,
 };
 
+use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use serde_json::Value;
 
 use super::message::NormalizedMessage;
@@ -71,12 +73,24 @@ pub struct HistoryRaw(Option<Arc<RawStorage>>);
 enum RawStorage {
     Value(Value),
     Json(Box<str>),
+    Deflate(Box<[u8]>),
 }
 
+const COMPACT_TEXT_THRESHOLD: usize = 128;
+const COMPACT_DEFLATE_THRESHOLD: usize = 512;
+
 impl HistoryRaw {
-    /// Pack large opaque records without changing the parsed JSON value. Fall
-    /// back if the configured JSON parser cannot round-trip an exact number.
+    /// Pack opaque records without changing the parsed JSON value. Fall back if
+    /// the configured JSON parser cannot round-trip an exact number.
     pub fn compact(value: Value) -> Self {
+        fn has_f64(value: &Value) -> bool {
+            match value {
+                Value::Number(number) => number.is_f64(),
+                Value::Array(items) => items.iter().any(has_f64),
+                Value::Object(fields) => fields.values().any(has_f64),
+                _ => false,
+            }
+        }
         fn exact(a: &Value, b: &Value) -> bool {
             match (a, b) {
                 (Value::Number(a), Value::Number(b)) if a.is_f64() && b.is_f64() => {
@@ -93,10 +107,25 @@ impl HistoryRaw {
                 _ => a == b,
             }
         }
+        if value.is_null() {
+            return Self(None);
+        }
         if let Ok(encoded) = serde_json::to_string(&value)
-            && encoded.len() >= 4096
-            && serde_json::from_str(&encoded).is_ok_and(|decoded| exact(&decoded, &value))
+            && encoded.len() >= COMPACT_TEXT_THRESHOLD
+            && (!has_f64(&value)
+                || serde_json::from_str(&encoded).is_ok_and(|decoded| exact(&decoded, &value)))
         {
+            if encoded.len() >= COMPACT_DEFLATE_THRESHOLD {
+                let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
+                if encoder.write_all(encoded.as_bytes()).is_ok()
+                    && let Ok(compressed) = encoder.finish()
+                    && compressed.len() <= encoded.len() * 3 / 4
+                {
+                    return Self(Some(Arc::new(RawStorage::Deflate(
+                        compressed.into_boxed_slice(),
+                    ))));
+                }
+            }
             return Self(Some(Arc::new(RawStorage::Json(encoded.into_boxed_str()))));
         }
         value.into()
@@ -108,6 +137,14 @@ impl HistoryRaw {
             Some(RawStorage::Value(value)) => Cow::Borrowed(value),
             Some(RawStorage::Json(json)) => {
                 Cow::Owned(serde_json::from_str(json).expect("verified history JSON"))
+            }
+            Some(RawStorage::Deflate(bytes)) => {
+                let mut decoder = DeflateDecoder::new(&bytes[..]);
+                let mut decoded = Vec::new();
+                decoder
+                    .read_to_end(&mut decoded)
+                    .expect("verified compressed history JSON");
+                Cow::Owned(serde_json::from_slice(&decoded).expect("verified history JSON"))
             }
         }
     }
@@ -145,6 +182,8 @@ impl PartialEq for HistoryRaw {
         self.ptr_eq(other)
             || matches!((self.0.as_deref(), other.0.as_deref()),
                 (Some(RawStorage::Json(a)), Some(RawStorage::Json(b))) if a == b)
+            || matches!((self.0.as_deref(), other.0.as_deref()),
+                (Some(RawStorage::Deflate(a)), Some(RawStorage::Deflate(b))) if a == b)
             || self.value() == other.value()
     }
 }
@@ -172,7 +211,8 @@ impl PartialEq for EntryMeta {
 }
 
 /// Proven classification of a native entry relative to the chat transcript.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CanonicalEntryKind {
     /// The producer type was not recognized, so branch completeness is unproven.
     #[default]
@@ -311,5 +351,85 @@ impl SessionEntryKind {
             | Self::SessionHeader => CanonicalEntryKind::Other,
             Self::Unknown { .. } => CanonicalEntryKind::Unknown,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn compact_selects_value_json_and_deflate_tiers_without_losing_exactness() {
+        let small = json!({"k": 1});
+        let compacted_small = HistoryRaw::compact(small.clone());
+        assert!(matches!(compacted_small.value(), Cow::Borrowed(_)));
+        assert_eq!(compacted_small, small);
+
+        let medium = json!({
+            "type": "message",
+            "id": "m-1",
+            "parentId": "m-0",
+            "message": {"role": "user", "content": "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz"}
+        });
+        let compacted_medium = HistoryRaw::compact(medium.clone());
+        assert!(matches!(
+            compacted_medium.0.as_deref(),
+            Some(RawStorage::Json(_))
+        ));
+        assert_eq!(compacted_medium, medium);
+        assert_eq!(compacted_medium, HistoryRaw::from(medium.clone()));
+
+        let large_compressible = json!({
+            "type": "message",
+            "payload": "hello-world-".repeat(200),
+            "neg_zero": -0.0,
+            "float": 0.125,
+            "u64_max": u64::MAX,
+            "i64_min": i64::MIN
+        });
+        let mut compacted_large = HistoryRaw::compact(large_compressible.clone());
+        assert!(matches!(
+            compacted_large.0.as_deref(),
+            Some(RawStorage::Deflate(_))
+        ));
+        assert_eq!(compacted_large, large_compressible);
+        assert_eq!(
+            compacted_large,
+            HistoryRaw::from(large_compressible.clone())
+        );
+        assert_eq!(
+            compacted_large.value()["neg_zero"]
+                .as_f64()
+                .unwrap()
+                .to_bits(),
+            (-0.0f64).to_bits()
+        );
+        compacted_large.value_mut()["payload"] = Value::Null;
+        assert_ne!(compacted_large, large_compressible);
+
+        let incompressible_payload: String = {
+            let mut state = 0x1234_5678_9abc_def0u64;
+            (0..540)
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    let mut ch = b'!' + ((state >> 32) % 90) as u8;
+                    if ch == b'"' || ch == b'\\' {
+                        ch = b'~';
+                    }
+                    ch as char
+                })
+                .collect()
+        };
+        let incompressible = json!({"blob": incompressible_payload});
+        let compacted_incompressible = HistoryRaw::compact(incompressible.clone());
+        assert!(matches!(
+            compacted_incompressible.0.as_deref(),
+            Some(RawStorage::Json(_))
+        ));
+        assert_eq!(compacted_incompressible, incompressible);
     }
 }
