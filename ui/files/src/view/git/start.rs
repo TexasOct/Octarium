@@ -386,6 +386,7 @@ fn card<M: FilesModel>(
                     .child(
                         view()
                             .flex_row()
+                            .items_center()
                             .gap(px(space::SM))
                             .child(
                                 style::action()
@@ -486,6 +487,7 @@ fn card<M: FilesModel>(
                     .child(
                         view()
                             .flex_row()
+                            .items_center()
                             .gap(px(space::SM))
                             .child(
                                 style::action()
