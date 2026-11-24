@@ -1009,6 +1009,7 @@ messages! {
     GitSetupRetry,
     GitSetupDetails,
     GitLocalOnly,
+    GitSetupRefused,
     GitSetupWorktreeTitle,
     GitSetupWorktreePath,
     GitSetupWorktreeBranch,

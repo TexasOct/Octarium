@@ -612,10 +612,20 @@ fn details<M: FilesModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> im
         .w_full()
         .gap(px(space::XS))
         .child(when(
-            move || model.with(|m| m.git().diagnostic.is_some()),
+            move || {
+                model.with(|m| {
+                    m.git().diagnostic.is_some() || m.git().setup.refusal.is_some()
+                })
+            },
             move || {
                 text(move || {
-                    let detail = model.with(|m| m.git().diagnostic.clone());
+                    let detail = model.with(|m| {
+                        m.git()
+                            .setup
+                            .refusal
+                            .clone()
+                            .or_else(|| m.git().diagnostic.clone())
+                    });
                     detail.map_or_else(
                         || tr(copy, MessageId::GitSetupDetails),
                         |detail| format!("{}: {detail}", tr(copy, MessageId::GitSetupDetails)),

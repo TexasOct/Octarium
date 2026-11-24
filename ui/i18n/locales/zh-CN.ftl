@@ -934,6 +934,7 @@ git-setup-remote-name = Remote 名称
 git-setup-remote-url = Remote 地址
 git-setup-remote-add = 添加 Remote
 git-setup-later = 稍后
+git-setup-refused = 操作未完成，详见下方。
 git-unborn = 尚无提交
 git-main-worktree = 主工作树
 git-context = 分支与 Worktree

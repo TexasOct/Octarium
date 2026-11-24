@@ -964,6 +964,7 @@ git-setup-remote-name = Remote name
 git-setup-remote-url = Remote URL
 git-setup-remote-add = Add remote
 git-setup-later = Later
+git-setup-refused = Action not completed. See details.
 git-unborn = No commits yet
 git-main-worktree = Main worktree
 git-context = Branch and worktree
