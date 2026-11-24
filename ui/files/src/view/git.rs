@@ -156,6 +156,7 @@ pub fn git_panel_localized<M: FilesModel>(
     });
     let drafts = start::Drafts::new();
     // Probe facts seed the drafts once; typed input always wins.
+    let seeded = drafts.clone();
     effect(move || {
         let (branch, name, email) = model.with(|m| {
             let setup = &m.git().setup;
@@ -165,14 +166,26 @@ pub fn git_panel_localized<M: FilesModel>(
                 setup.identity_email.clone(),
             )
         });
-        if drafts.branch.get().is_empty() && !branch.is_empty() {
-            drafts.branch.set(branch);
+        if seeded.branch.get().is_empty() && !branch.is_empty() {
+            seeded.branch.set(branch);
         }
-        if drafts.name.get().is_empty() && !name.is_empty() {
-            drafts.name.set(name);
+        if seeded.name.get().is_empty() && !name.is_empty() {
+            seeded.name.set(name);
         }
-        if drafts.email.get().is_empty() && !email.is_empty() {
-            drafts.email.set(email);
+        if seeded.email.get().is_empty() && !email.is_empty() {
+            seeded.email.set(email);
+        }
+        // The worktree card derives a sibling destination from the repository
+        // the pane already resolved.
+        if model.with(|m| {
+            m.git().setup_step() == Some(crate::git::setup::SetupStep::Worktree)
+        }) && let Some(root) = model.with(|m| {
+            m.git()
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.repository.worktree_root.clone())
+        }) {
+            seeded.seed_worktree(&root);
         }
     });
     // Facts for the guidance cards come from the probe, not from assumptions:

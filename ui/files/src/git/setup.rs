@@ -31,6 +31,10 @@ pub struct GitSetup {
     pub identity_name: String,
     pub identity_email: String,
     pub message: String,
+    /// Destination of a linked worktree; empty asks the pane for a sibling
+    /// default once the user types into it.
+    pub worktree_path: String,
+    pub worktree_branch: String,
     /// This panel created the repository, so the follow-up steps are offered
     /// here rather than interpreted as an existing repository's state.
     pub initialized: bool,

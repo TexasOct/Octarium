@@ -2,7 +2,7 @@
 //! Actions here are the only place the Git pane writes; every one is a single
 //! explicit intent owned by the reader.
 use nsh_core::element::{SubmitBehavior, input};
-use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation};
+use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation, GitWorktreeCheckout};
 use octarium_i18n::message::UiValue;
 use octarium_ui_theme::style::{ColorRole, shape};
 
@@ -18,6 +18,8 @@ pub(super) struct Drafts {
     pub name: Signal<String>,
     pub email: Signal<String>,
     pub message: Signal<String>,
+    pub worktree_path: Signal<String>,
+    pub worktree_branch: Signal<String>,
 }
 
 impl Drafts {
@@ -27,6 +29,8 @@ impl Drafts {
             name: signal(String::new()),
             email: signal(String::new()),
             message: signal(String::new()),
+            worktree_path: signal(String::new()),
+            worktree_branch: signal(String::new()),
         }
     }
 
@@ -39,6 +43,35 @@ impl Drafts {
     /// `init.defaultBranch` when the probe supplied one, otherwise the
     /// conventional default. Creating a repository must not be blocked on a
     /// probe that reports the same fallback.
+    /// Sibling destination for a linked worktree. Derived from the repository
+    /// root the pane already shows; never invented when the root is unknown.
+    pub fn seed_worktree(&self, root: &std::path::Path) {
+        if !self.worktree_path.get().is_empty() {
+            return;
+        }
+        let name = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("worktree");
+        let branch = self
+            .worktree_branch
+            .get_untracked()
+            .trim()
+            .to_owned();
+        let suffix = if branch.is_empty() {
+            "wt".to_owned()
+        } else {
+            branch.clone()
+        };
+        if let Some(parent) = root.parent() {
+            self.worktree_path
+                .set(parent.join(format!("{name}-{suffix}")).to_string_lossy().into_owned());
+        }
+        if branch.is_empty() {
+            self.worktree_branch.set(format!("{name}-wt"));
+        }
+    }
+
     fn branch_or_default(&self) -> String {
         let branch = self.branch.get().trim().to_owned();
         if branch.is_empty() {
@@ -109,6 +142,7 @@ fn heading<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
             GitPresence::Repository | GitPresence::Unknown => match view.setup_step() {
                 Some(SetupStep::Identity) => tr(copy, MessageId::GitSetupIdentityTitle),
                 Some(SetupStep::FirstCommit) => tr(copy, MessageId::GitSetupFirstCommitTitle),
+                Some(SetupStep::Worktree) => tr(copy, MessageId::GitSetupWorktreeTitle),
                 _ => String::new(),
             },
         }
@@ -138,6 +172,7 @@ fn explanation<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
             ),
             (GitPresence::Failed, _) => tr(copy, MessageId::GitSetupUnreadableBody),
             (_, Some(SetupStep::Identity)) => tr(copy, MessageId::GitSetupIdentityBody),
+            (_, Some(SetupStep::Worktree)) => tr(copy, MessageId::GitSetupWorktreeBody),
             (_, Some(SetupStep::FirstCommit)) => count(
                 copy,
                 MessageId::GitSetupFirstCommitBody,
@@ -161,6 +196,8 @@ fn card<M: FilesModel>(
     let commit_drafts = drafts.clone();
     let commit_submit = submit.clone();
     let tool_submit = submit.clone();
+    let worktree_drafts = drafts.clone();
+    let worktree_submit = submit.clone();
     view()
         .flex_col()
         .w_full()
@@ -309,6 +346,54 @@ fn card<M: FilesModel>(
                                 });
                             })
                             .child(text(move || tr(copy, MessageId::GitSetupCommitNow))),
+                    )
+                    .into_element()
+            },
+        ))
+        // Linked worktree: the last optional step of the onboarding flow.
+        .child(when(
+            move || model.with(|m| m.git().setup_step() == Some(SetupStep::Worktree)),
+            move || {
+                let drafts = worktree_drafts.clone();
+                let submit = worktree_submit.clone();
+                let later = worktree_submit.clone();
+                card_frame(copy)
+                    .child(field(copy, MessageId::GitSetupWorktreePath, drafts.worktree_path.clone(), false))
+                    .child(field(copy, MessageId::GitSetupWorktreeBranch, drafts.worktree_branch.clone(), false))
+                    .child(
+                        view()
+                            .flex_row()
+                            .gap(px(space::SM))
+                            .child(
+                                style::action()
+                                    .label(move || tr(copy, MessageId::GitSetupWorktreeCreate))
+                                    .disabled(move || model.with(|m| m.git().loading))
+                                    .on_press(move || {
+                                        let path = drafts.worktree_path.get_untracked().trim().to_owned();
+                                        let branch = drafts.worktree_branch.get_untracked().trim().to_owned();
+                                        if path.is_empty() || branch.is_empty() {
+                                            return;
+                                        }
+                                        admit(&model, &submit, || {
+                                            GitAction::Mutate(GitMutation::AddWorktree {
+                                                path: std::path::PathBuf::from(path.clone()),
+                                                checkout: GitWorktreeCheckout::NewBranch {
+                                                    name: branch.clone(),
+                                                    start_point: None,
+                                                },
+                                            })
+                                        });
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupWorktreeCreate))),
+                            )
+                            .child(
+                                style::action()
+                                    .label(move || tr(copy, MessageId::GitSetupWorktreeLater))
+                                    .on_press(move || {
+                                        admit(&model, &later, || GitAction::DismissSetup)
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupWorktreeLater))),
+                            ),
                     )
                     .into_element()
             },

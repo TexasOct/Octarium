@@ -1,4 +1,6 @@
-//! Read-only presentation coordination over the already acquired Git lane.
+//! Presentation coordination over the already acquired Git lane: one latest
+//! read, plus the explicit onboarding intents that create a repository or
+//! commit into it.
 //!
 //! Reads are prepared on the caller's thread through [`GitService`] (memory
 //! only) and run on this reader's one executor. The client adapts its Git lane
@@ -10,7 +12,11 @@ use std::sync::{
     mpsc,
 };
 
-use octarium_api::{BackendError, WorkspaceKey, git::*, observe::resources::GitOverview};
+use octarium_api::{
+    BackendError, ErrorCode, WorkspaceKey,
+    git::*,
+    observe::resources::GitOverview,
+};
 use octarium_sync::PoisonExt;
 
 use super::port::{GitCancel, GitCompletion, GitJob, GitProbeJob, GitReadJob, GitService};
@@ -32,6 +38,9 @@ pub enum GitAction {
     Init(GitInitRequest),
     /// One explicit local mutation on the open repository.
     Mutate(GitMutation),
+    /// Dismiss the optional step. Handled locally: it writes no repository
+    /// state and needs no daemon job.
+    DismissSetup,
     /// Stage every listed changed path, then commit the index. Two controller
     /// operations, one user action: the reader sequences them so the panel
     /// submits exactly one intent.
@@ -122,17 +131,28 @@ impl GitView {
                 // An unborn branch is the only repository state that needs a
                 // card, and it is a fact rather than a session flag: closing
                 // and reopening the pane keeps the guidance.
-                if !self.unborn() {
-                    return None;
+                if self.unborn() {
+                    if self
+                        .probe
+                        .as_deref()
+                        .is_some_and(|probe| probe.identity.is_none())
+                    {
+                        return Some(SetupStep::Identity);
+                    }
+                    return Some(SetupStep::FirstCommit);
                 }
-                if self
-                    .probe
-                    .as_deref()
-                    .is_some_and(|probe| probe.identity.is_none())
+                // Optional last step: a linked worktree exists exactly when the
+                // flow is done, so the card disappears by fact, not by a flag.
+                if self.setup.initialized
+                    && !self.setup.dismissed
+                    && self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.value.worktrees.iter().all(|tree| tree.main))
                 {
-                    return Some(SetupStep::Identity);
+                    return Some(SetupStep::Worktree);
                 }
-                Some(SetupStep::FirstCommit)
+                None
             }
         }
     }
@@ -301,6 +321,10 @@ impl GitReader {
         {
             return;
         }
+        if matches!(intent.action, GitAction::DismissSetup) {
+            self.view.setup.dismissed = true;
+            return;
+        }
         let Some(service) = self.service.clone() else {
             return;
         };
@@ -317,6 +341,7 @@ impl GitReader {
             | GitAction::Probe
             | GitAction::Init(_)
             | GitAction::Mutate(_)
+            | GitAction::DismissSetup
             | GitAction::FirstCommit { .. } => true,
             GitAction::Changes(target) => valid_target(target),
             GitAction::Diff(target, file) => {
@@ -350,6 +375,11 @@ impl GitReader {
                     paths: paths.clone(),
                 }))))
             }
+            // Dismissal returns above; no read is prepared for it.
+            GitAction::DismissSetup => Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "Git setup dismissal needs no read",
+            )),
             GitAction::Changes(target) => service
                 .prepare_commit_files(target.clone())
                 .map(Work::Changes),
@@ -373,9 +403,9 @@ impl GitReader {
         self.view.setup.refusal = None;
         self.view.setup.busy = None;
         let busy = match &intent.action {
-            GitAction::Init(_) | GitAction::Mutate(_) | GitAction::FirstCommit { .. } => {
-                self.view.setup_step()
-            }
+            GitAction::Mutate(_) | GitAction::FirstCommit { .. } => self.view.setup_step(),
+            GitAction::Init(_) => self.view.setup_step(),
+            GitAction::DismissSetup => None,
             _ => None,
         };
         self.view.setup.busy = busy;
@@ -384,6 +414,7 @@ impl GitReader {
             | GitAction::Probe
             | GitAction::Init(_)
             | GitAction::Mutate(_)
+            | GitAction::DismissSetup
             | GitAction::FirstCommit { .. } => {
                 self.view.target = None;
                 self.view.changes = None;
