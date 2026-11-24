@@ -11,10 +11,13 @@ use std::{
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, SyncSender},
     },
-    thread,
     time::{Duration, Instant},
+};
+
+use tokio::{
+    runtime::{Handle, Runtime},
+    sync::{Notify, mpsc},
 };
 
 use octarium_domain::settings::{
@@ -77,6 +80,9 @@ pub enum Update {
     /// original bytes intact; it does not authorize a default document write.
     LocalLoaded(Result<SettingsPreferences, String>),
     Loaded(SettingsPreferences),
+    /// Validated hydration after an earlier surface bootstrap failure; clears
+    /// the prior surface error and adopts the loaded snapshot.
+    Recovered(SettingsPreferences),
     Saved {
         category: Category,
         submission: u64,
@@ -138,12 +144,23 @@ enum Command {
     },
 }
 
+struct RetryOpen {
+    pending: AtomicBool,
+    wake: Arc<Notify>,
+}
+
+enum StoreOpener {
+    Once(Option<Box<dyn FnOnce() -> Result<ClientPreferenceStore, String> + Send>>),
+    Retry(Option<Box<dyn FnMut() -> Result<ClientPreferenceStore, String> + Send>>),
+}
+
 /// Non-consuming hydration and layout admission on the existing sole writer.
 /// A successful send is admission, not a durable save acknowledgement.
 #[derive(Clone)]
 pub struct LocalStateHandle {
-    commands: SyncSender<Command>,
+    commands: mpsc::Sender<Command>,
     state: Arc<Mutex<LocalState>>,
+    retry: Option<Arc<RetryOpen>>,
 }
 
 #[derive(Default)]
@@ -216,6 +233,25 @@ impl LocalStateHandle {
             .error
             .clone()
     }
+
+    /// Ask a retryable preference worker whose online store has not opened yet
+    /// to re-run its opener. No-op once hydrated or for one-shot workers.
+    pub fn retry_open(&self) {
+        let Some(retry) = &self.retry else {
+            return;
+        };
+        if self
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .document
+            .is_some()
+        {
+            return;
+        }
+        retry.pending.store(true, Ordering::Release);
+        retry.wake.notify_one();
+    }
 }
 
 type PreferenceCompletion = Arc<(Mutex<Option<Result<(), String>>>, Condvar)>;
@@ -226,6 +262,7 @@ type PreferenceCompletion = Arc<(Mutex<Option<Result<(), String>>>, Condvar)>;
 pub struct PreferenceShutdown {
     stop: Arc<AtomicBool>,
     deadline: Arc<Mutex<Option<Instant>>>,
+    wake: Arc<Notify>,
     completion: PreferenceCompletion,
 }
 
@@ -237,6 +274,7 @@ impl PreferenceShutdown {
             .unwrap_or_else(|p| p.into_inner())
             .get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
         self.stop.store(true, Ordering::Release);
+        self.wake.notify_one();
         deadline
     }
 
@@ -276,20 +314,41 @@ impl Drop for Completion {
 
 pub struct Preferences {
     local: LocalStateHandle,
-    commands: SyncSender<Command>,
+    commands: mpsc::Sender<Command>,
     latest: Arc<Mutex<VecDeque<Update>>>,
+    ui_wake: tokio::sync::watch::Sender<u64>,
     shutdown: PreferenceShutdown,
     activated: Arc<AtomicBool>,
 }
 
+fn standalone_runtime() -> Result<&'static Handle, String> {
+    static RUNTIME: std::sync::OnceLock<Result<Runtime, String>> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_time()
+                .thread_name("octarium-settings-tasks")
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map(Runtime::handle)
+        .map_err(Clone::clone)
+}
+
 impl Preferences {
-    /// Start the worker. `open` runs on the worker thread (connecting, import
+    /// Start the worker. `open` runs off the async scheduler (connecting, import
     /// and registry validation can block) and yields the store the coordinator
     /// writes; its failure is a surface [`Update::Error`], not a category result.
     pub fn start(
         open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
     ) -> Result<Self, String> {
-        Self::start_inner(None, open)
+        Self::start_inner(
+            standalone_runtime()?,
+            None,
+            StoreOpener::Once(Some(Box::new(open))),
+        )
     }
 
     /// Read all client-global preferences on the worker before opening any
@@ -299,27 +358,53 @@ impl Preferences {
         load: impl FnOnce() -> Result<SettingsPreferences, String> + Send + 'static,
         open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
     ) -> Result<Self, String> {
-        Self::start_inner(Some(Box::new(load)), open)
+        Self::start_with_local_on(standalone_runtime()?, load, open)
+    }
+
+    /// Use the host's shared background runtime (with timers enabled).
+    pub fn start_with_local_on(
+        runtime: &Handle,
+        load: impl FnOnce() -> Result<SettingsPreferences, String> + Send + 'static,
+        open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::start_inner(
+            runtime,
+            Some(Box::new(load)),
+            StoreOpener::Once(Some(Box::new(open))),
+        )
+    }
+
+    /// Use the host's shared background runtime and allow explicit reopen
+    /// retries via [`LocalStateHandle::retry_open`] after a bootstrap failure.
+    pub fn start_with_local_retry_on(
+        runtime: &Handle,
+        load: impl FnOnce() -> Result<SettingsPreferences, String> + Send + 'static,
+        open: impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::start_inner(
+            runtime,
+            Some(Box::new(load)),
+            StoreOpener::Retry(Some(Box::new(open))),
+        )
     }
 
     /// Release the online store opener. Idempotent; never performs IO here.
     pub fn activate(&self) {
         self.activated.store(true, Ordering::Release);
+        self.shutdown.wake.notify_one();
     }
 
     fn start_inner(
+        runtime: &Handle,
         load: Option<Box<dyn FnOnce() -> Result<SettingsPreferences, String> + Send>>,
-        open: impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static,
+        mut opener: StoreOpener,
     ) -> Result<Self, String> {
         let activated = Arc::new(AtomicBool::new(load.is_none()));
         let activation = activated.clone();
-        let (commands, receiver) = mpsc::sync_channel(8);
-        let local = LocalStateHandle {
-            commands: commands.clone(),
-            state: Arc::new(Mutex::new(LocalState::default())),
-        };
-        let local_output = local.state.clone();
+        let (commands, mut receiver) = mpsc::channel(8);
         let latest = Arc::new(Mutex::new(VecDeque::new()));
+        let (ui_wake, _) = tokio::sync::watch::channel(0u64);
+        let ui_notify = ui_wake.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let output = latest.clone();
         let stopped = stop.clone();
@@ -328,16 +413,29 @@ impl Preferences {
         let shutdown = PreferenceShutdown {
             stop,
             deadline,
+            wake: Arc::new(Notify::new()),
             completion: Arc::new((Mutex::new(None), Condvar::new())),
         };
-        let worker_shutdown = shutdown.clone();
-        thread::Builder::new()
-            .name("octarium-native-preferences".into())
-            .spawn(move || {
-                let mut completion = Completion {
-                    shutdown: worker_shutdown,
-                    result: Err("Client preference worker stopped without a persistence receipt".into()),
-                };
+        let wake = shutdown.wake.clone();
+        let retry_state = matches!(opener, StoreOpener::Retry(_)).then(|| {
+            Arc::new(RetryOpen {
+                pending: AtomicBool::new(false),
+                wake: wake.clone(),
+            })
+        });
+        let local = LocalStateHandle {
+            commands: commands.clone(),
+            state: Arc::new(Mutex::new(LocalState::default())),
+            retry: retry_state.clone(),
+        };
+        let local_output = local.state.clone();
+        let completion = Completion {
+            shutdown: shutdown.clone(),
+            result: Err("Client preference task stopped without a persistence receipt".into()),
+        };
+        let blocking = runtime.clone();
+        runtime.spawn(async move {
+                let mut completion = completion;
                 let publish = |update: Update| {
                     let mut updates = output.lock().unwrap_or_else(|p| p.into_inner());
                     // Keep category feedback independent without an unbounded UI mailbox.
@@ -388,59 +486,102 @@ impl Preferences {
                         _ => std::mem::discriminant(old) != std::mem::discriminant(&update),
                     });
                     updates.push_back(update);
+                    ui_notify.send_modify(|seq| *seq = seq.wrapping_add(1));
                 };
                 if let Some(load) = load {
-                    publish(Update::LocalLoaded(load()));
+                    let result = blocking.spawn_blocking(load).await
+                        .unwrap_or_else(|error| Err(error.to_string()));
+                    publish(Update::LocalLoaded(result));
                     // Mailbox consumption alone is not application: the UI
                     // acknowledges only after its reactive projections settle.
-                    while !activation.load(Ordering::Acquire) {
-                        if stopped.load(Ordering::Acquire) {
-                            completion.result = Ok(());
-                            return;
-                        }
-                        thread::sleep(Duration::from_millis(4));
+                    while !activation.load(Ordering::Acquire) && !stopped.load(Ordering::Acquire) {
+                        wake.notified().await;
                     }
                     if stopped.load(Ordering::Acquire) {
                         completion.result = Ok(());
                         return;
                     }
                 }
-                let store = match open() {
-                    Ok(store) => store,
-                    Err(error) => {
-                        local_output.lock().unwrap_or_else(|p| p.into_inner()).error =
-                            Some(error.clone());
-                        completion.result = Err(error.clone());
-                        publish(Update::Error(error));
-                        return;
+                let mut recovered = false;
+                let (store, backend, document) = loop {
+                    if let Some(retry) = &retry_state {
+                        retry.pending.store(false, Ordering::Release);
+                    }
+                    let opened = match &mut opener {
+                        StoreOpener::Once(once) => {
+                            let open = once.take().expect("one-shot opener runs once");
+                            blocking
+                                .spawn_blocking(move || {
+                                    let store = open()?;
+                                    let backend =
+                                        store.backend_id().map_err(|error| error.to_string())?;
+                                    let document =
+                                        store.load_document().map_err(|error| error.to_string())?;
+                                    Ok((store, backend, document))
+                                })
+                                .await
+                                .unwrap_or_else(|error| Err(error.to_string()))
+                        }
+                        StoreOpener::Retry(slot) => {
+                            let mut open = slot.take().expect("retryable opener available");
+                            let joined = blocking
+                                .spawn_blocking(move || {
+                                    let result = (|| {
+                                        let store = open()?;
+                                        let backend = store
+                                            .backend_id()
+                                            .map_err(|error| error.to_string())?;
+                                        let document = store
+                                            .load_document()
+                                            .map_err(|error| error.to_string())?;
+                                        Ok((store, backend, document))
+                                    })();
+                                    (open, result)
+                                })
+                                .await;
+                            match joined {
+                                Ok((open, result)) => {
+                                    *slot = Some(open);
+                                    result
+                                }
+                                Err(error) => Err(error.to_string()),
+                            }
+                        }
+                    };
+                    match opened {
+                        Ok(opened) => break opened,
+                        Err(error) => {
+                            recovered = true;
+                            local_output
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .error = Some(error.clone());
+                            completion.result = Err(error.clone());
+                            publish(Update::Error(error));
+                            let Some(retry) = &retry_state else {
+                                return;
+                            };
+                            if !matches!(&opener, StoreOpener::Retry(Some(_))) {
+                                return;
+                            }
+                            while !retry.pending.swap(false, Ordering::AcqRel) {
+                                if stopped.load(Ordering::Acquire) {
+                                    return;
+                                }
+                                wake.notified().await;
+                            }
+                        }
                     }
                 };
-                let backend = match store.backend_id() {
-                    Ok(backend) => backend,
-                    Err(error) => {
-                        completion.result = Err(error.to_string());
-                        local_output.lock().unwrap_or_else(|p| p.into_inner()).error =
-                            Some(error.to_string());
-                        publish(Update::Error(error.to_string()));
-                        return;
-                    }
-                };
-                let document = match store.load_document() {
-                    Ok(document) => document,
-                    Err(error) => {
-                        local_output.lock().unwrap_or_else(|p| p.into_inner()).error =
-                            Some(error.to_string());
-                        completion.result = Err(error.to_string());
-                        publish(Update::Error(error.to_string()));
-                        return;
-                    }
-                };
+                completion.result =
+                    Err("Client preference task stopped without a persistence receipt".into());
                 {
                     let mut local = local_output.lock().unwrap_or_else(|p| p.into_inner());
                     local.file_tree = Some(document.file_tree);
                     local.document = Some(document.clone());
+                    local.error = None;
                 }
-                publish(Update::Loaded(SettingsPreferences {
+                let snapshot = SettingsPreferences {
                     appearance: document.appearance,
                     theme_preset: document.theme_preset,
                     locale_override: document.locale_override,
@@ -448,14 +589,20 @@ impl Preferences {
                     shortcuts: document.shortcuts,
                     materials: document.materials,
                     syntax: document.syntax_themes,
-                }));
+                };
+                publish(if recovered {
+                    Update::Recovered(snapshot)
+                } else {
+                    Update::Loaded(snapshot)
+                });
                 // Do not overwrite hydration with later events before the UI consumes it.
                 while !output.lock().unwrap_or_else(|p| p.into_inner()).is_empty()
                     && !stopped.load(Ordering::Acquire)
                 {
-                    thread::sleep(Duration::from_millis(4));
+                    wake.notified().await;
                 }
-                let mut writer = ClientPreferenceCoordinator::new(store);
+                let mut writer = ClientPreferenceCoordinator::new_on(store, &blocking);
+                let mut writer_wake = writer.subscribe_wake();
                 // Separate category evidence survives coordinator coalescing. A persisted
                 // revision covers every earlier patch of its own category still in that
                 // batch, and no other category's receipt.
@@ -464,9 +611,23 @@ impl Preferences {
                 // Each explicit Flush keeps its own receipt, bounded so a UI fault
                 // cannot grow this queue without limit.
                 let mut flushes: VecDeque<(Category, u64, ClientFlushReceipt)> = VecDeque::new();
+                let mut local_pending = false;
                 loop {
-                    match receiver.recv_timeout(Duration::from_millis(8)) {
-                        Ok(Command::SaveFileTree(preferences)) => {
+                    if stopped.load(Ordering::Acquire) {
+                        receiver.close();
+                    }
+                    let command = tokio::select! {
+                        biased;
+                        command = receiver.recv() => match command {
+                            Some(command) => Some(command),
+                            None => break,
+                        },
+                        _ = writer_wake.changed(), if pending.iter().any(Option::is_some) || !flushes.is_empty() || local_pending => None,
+                        _ = wake.notified() => None,
+                    };
+                    writer_wake.borrow_and_update();
+                    match command {
+                        Some(Command::SaveFileTree(preferences)) => {
                             let result = writer.schedule_file_tree(preferences);
                             let mut local = local_output.lock().unwrap_or_else(|p| p.into_inner());
                             match result {
@@ -474,7 +635,7 @@ impl Preferences {
                                 Err(error) => local.error = Some(error),
                             }
                         }
-                        Ok(Command::SaveNavigation(navigation)) => {
+                        Some(Command::SaveNavigation(navigation)) => {
                             let result = if navigation.backend_id == backend {
                                 writer.schedule_navigation(navigation)
                             } else {
@@ -486,7 +647,7 @@ impl Preferences {
                                 Err(error) => local.error = Some(error),
                             }
                         }
-                        Ok(Command::Save {
+                        Some(Command::Save {
                             category,
                             submission,
                             preferences,
@@ -500,7 +661,7 @@ impl Preferences {
                                 error,
                             }),
                         },
-                        Ok(Command::SaveMaterials { submission, materials }) => {
+                        Some(Command::SaveMaterials { submission, materials }) => {
                             match writer.schedule_materials(materials) {
                                 Ok(revision) => {
                                     pending[Category::Materials.index()] = Some((revision, submission));
@@ -512,13 +673,13 @@ impl Preferences {
                                 }),
                             }
                         }
-                        Ok(Command::SaveShortcuts { submission, patch }) => {
+                        Some(Command::SaveShortcuts { submission, patch }) => {
                             match writer.schedule_shortcut_patch(patch) {
                                 Ok(revision) => pending[Category::Shortcuts.index()] = Some((revision, submission)),
                                 Err(error) => publish(Update::Rejected { category: Category::Shortcuts, submission, error }),
                             }
                         }
-                        Ok(Command::SaveFonts { submission, fonts }) => {
+                        Some(Command::SaveFonts { submission, fonts }) => {
                             match writer.schedule_fonts(fonts) {
                                 Ok(revision) => {
                                     pending[Category::Fonts.index()] = Some((revision, submission));
@@ -530,7 +691,7 @@ impl Preferences {
                                 }),
                             }
                         }
-                        Ok(Command::SaveSyntaxTheme {
+                        Some(Command::SaveSyntaxTheme {
                             category,
                             submission,
                             patch,
@@ -544,7 +705,7 @@ impl Preferences {
                                 error,
                             }),
                         },
-                        Ok(Command::Flush {
+                        Some(Command::Flush {
                             category,
                             submission,
                         }) => {
@@ -586,11 +747,7 @@ impl Preferences {
                                 }
                             }
                         }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Err(mpsc::RecvTimeoutError::Timeout) if stopped.load(Ordering::Acquire) => {
-                            break;
-                        }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        None => {}
                     }
                     while let Some(event) = writer.try_recv() {
                         let revision = event.revision();
@@ -629,6 +786,7 @@ impl Preferences {
                             }
                         }
                     }
+                    local_pending = local_output.lock().unwrap_or_else(|p| p.into_inner()).pending_revision.is_some();
                     let mut index = 0;
                     while index < flushes.len() {
                         match flushes[index].2.try_poll() {
@@ -661,21 +819,41 @@ impl Preferences {
                     .unwrap_or_else(|p| p.into_inner())
                     .unwrap_or_else(|| Instant::now() + Duration::from_secs(2));
                 let mut finalization = writer.begin_finalization(deadline);
+                let mut finalization_wake = finalization.subscribe_wake();
                 while !finalization.retirement_complete() {
+                    if let Some(wake) = finalization_wake.as_mut() {
+                        wake.borrow_and_update();
+                    }
                     completion.result = match finalization.poll() {
                         Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::Persisted { .. }) => Ok(()),
                         Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::Failed { error }) => Err(error),
                         Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::TimedOut) => Err("Client preference shutdown timed out".into()),
                         None => completion.result.clone(),
                     };
-                    thread::sleep(Duration::from_millis(4));
+                    if !finalization.retirement_complete() {
+                        let now = Instant::now();
+                        match (finalization_wake.as_mut(), now < deadline) {
+                            (Some(wake), true) => {
+                                tokio::select! {
+                                    _ = wake.changed() => {}
+                                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {}
+                                }
+                            }
+                            (Some(wake), false) => {
+                                let _ = wake.changed().await;
+                            }
+                            (None, _) => {
+                                tokio::time::sleep(Duration::from_millis(4)).await;
+                            }
+                        }
+                    }
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            });
         Ok(Self {
             local,
             commands,
             latest,
+            ui_wake,
             shutdown,
             activated,
         })
@@ -687,8 +865,28 @@ impl Preferences {
         self.local.clone()
     }
 
+    pub fn subscribe_updates(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.ui_wake.subscribe()
+    }
+
     pub fn take(&self) -> Option<Update> {
-        self.latest.try_lock().ok()?.pop_front()
+        let update = self.latest.try_lock().ok()?.pop_front();
+        if update.is_some() {
+            self.shutdown.wake.notify_one();
+        }
+        update
+    }
+
+    pub fn take_next(&self) -> Option<Update> {
+        let update = self
+            .latest
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pop_front();
+        if update.is_some() {
+            self.shutdown.wake.notify_one();
+        }
+        update
     }
     /// Schedule the store's appearance/preset/locale tuple for one category. The
     /// payload is the current snapshot, so a later category cannot overwrite an

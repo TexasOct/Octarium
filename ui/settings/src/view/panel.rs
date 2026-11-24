@@ -1,6 +1,6 @@
 //! Retained settings destination. Visual authority: modern.html settings page.
 //! Native controls use the original neutral selection and preference writer.
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
 use nsh_core::{platform::Appearance, prelude::*};
 use octarium_domain::settings::{
@@ -235,12 +235,29 @@ impl SettingsPanel {
                     .collect(),
             )
         });
-        let poll = panel.clone();
-        set_interval(Duration::from_millis(50), move || {
-            if let Some(update) = poll.worker.as_ref().and_then(|worker| worker.take()) {
-                poll.apply(update);
-            }
-        });
+        if let Some(mut wake) = panel
+            .worker
+            .as_ref()
+            .map(|worker| worker.subscribe_updates())
+        {
+            let poll = panel.clone();
+            let task = spawn(async move {
+                loop {
+                    wake.borrow_and_update();
+                    batch(|| {
+                        while let Some(update) =
+                            poll.worker.as_ref().and_then(|worker| worker.take_next())
+                        {
+                            poll.apply(update);
+                        }
+                    });
+                    if wake.changed().await.is_err() {
+                        break;
+                    }
+                }
+            });
+            cleanup(move || task.cancel());
+        }
         panel
     }
     /// Inject platform-enumerated family names. No preference revision is changed.

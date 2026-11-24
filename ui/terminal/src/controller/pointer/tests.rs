@@ -120,12 +120,12 @@ fn pressed_and_unknown_survive_remount_and_single_button_is_enforced() {
         .unwrap()
         .admit(id(3, 3), PointerEffect::Press(Button::Left))
         .unwrap();
-    let (completion, result) = super::super::operation::Completion::channel(id(3, 3));
+    let (completion, mut result) = super::super::operation::Completion::channel(id(3, 3));
     drop(completion.with_pointer(Settlement {
         custody: custody.clone(),
         id: id(3, 3),
     }));
-    assert!(result.recv().unwrap().result.is_err());
+    assert!(result.try_recv().unwrap().result.is_err());
     assert_eq!(lease(&custody, 3).view().remote, RemotePointer::Unknown);
     assert_eq!(
         custody.lock().unwrap().claim(3, 4).unwrap().remote,

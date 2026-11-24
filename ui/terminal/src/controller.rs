@@ -14,9 +14,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, SyncSender, TrySendError},
     },
-    thread,
     time::{Duration, Instant},
 };
 
@@ -45,6 +43,7 @@ use octarium_sync::PoisonExt;
 use operation::Completion;
 pub use operation::{AppliedResult, OperationId};
 use runtime::{CloseSettlement, Runtime, ScopedFactory};
+use tokio::sync::mpsc::{self, error::TrySendError};
 
 use self::lifecycle::ClosePending;
 
@@ -207,7 +206,7 @@ struct Admission {
 
 struct Inner {
     pointer: Arc<Mutex<pointer::Custody>>,
-    commands: SyncSender<Command>,
+    commands: mpsc::Sender<Command>,
     view: Arc<Mutex<Option<Arc<TerminalView>>>>,
     receipts: Arc<Mutex<TerminalReceipts>>,
     generation: Arc<AtomicU64>,
@@ -249,7 +248,7 @@ impl Drop for Inner {
 
 impl TerminalController {
     pub fn start() -> std::io::Result<Self> {
-        let (commands, queue) = mpsc::sync_channel(COMMAND_QUEUE);
+        let (commands, queue) = mpsc::channel(COMMAND_QUEUE);
         let view = Arc::new(Mutex::new(None));
         let receipts = Arc::new(Mutex::new(TerminalReceipts::default()));
         let generation = Arc::new(AtomicU64::new(0));
@@ -270,43 +269,42 @@ impl TerminalController {
         let worker_generation = generation.clone();
         let worker_admission = admission.clone();
         let worker_closed = closed.clone();
-        thread::Builder::new()
-            .name("octarium-nsh-terminal".into())
-            .spawn(move || {
-                Worker {
-                    pointer: worker_pointer,
-                    commands: queue,
-                    view: worker_view,
-                    receipts: worker_receipts,
-                    generation: worker_generation,
-                    admission: worker_admission,
-                    closed: worker_closed,
-                    display_active: worker_display,
-                    recapture: worker_recapture,
-                    memory: worker_memory,
-                    requested_colors: worker_colors,
-                    capture_pending: false,
-                    state: TerminalState::Idle,
-                    detail: None,
-                    no_process: false,
-                    title: String::new(),
-                    agent: None,
-                    resume_selection: None,
-                    size: TerminalSize::default(),
-                    exit: None,
-                    sequence: 0,
-                    frame: None,
-                    colors: [[0xdc, 0xdc, 0xdc], [0x14, 0x14, 0x14]],
-                    settlement: None,
-                    runtime: None,
-                    generation_value: 0,
-                    pending: None,
-                    closing: None,
-                    released: false,
-                    dirty: true,
-                }
-                .run();
-            })?;
+        crate::executor::runtime().spawn(async move {
+            Worker {
+                pointer: worker_pointer,
+                commands: queue,
+                view: worker_view,
+                receipts: worker_receipts,
+                generation: worker_generation,
+                admission: worker_admission,
+                closed: worker_closed,
+                display_active: worker_display,
+                recapture: worker_recapture,
+                memory: worker_memory,
+                requested_colors: worker_colors,
+                capture_pending: false,
+                state: TerminalState::Idle,
+                detail: None,
+                no_process: false,
+                title: String::new(),
+                agent: None,
+                resume_selection: None,
+                size: TerminalSize::default(),
+                exit: None,
+                sequence: 0,
+                frame: None,
+                colors: [[0xdc, 0xdc, 0xdc], [0x14, 0x14, 0x14]],
+                settlement: None,
+                runtime: None,
+                generation_value: 0,
+                pending: None,
+                closing: None,
+                released: false,
+                dirty: true,
+            }
+            .run()
+            .await;
+        });
         Ok(Self {
             inner: Arc::new(Inner {
                 pointer,
@@ -459,7 +457,7 @@ impl TerminalController {
         // rolled-back identity cannot overwrite retained remote state.
         sent.map_err(|error| match error {
             TrySendError::Full(_) => "Terminal command queue is full".to_owned(),
-            TrySendError::Disconnected(_) => "Terminal worker is unavailable".to_owned(),
+            TrySendError::Closed(_) => "Terminal worker is unavailable".to_owned(),
         })?;
         Ok(result)
     }
@@ -572,7 +570,7 @@ impl TerminalController {
             .try_send(command)
             .map_err(|error| match error {
                 TrySendError::Full(_) => "Terminal command queue is full".to_owned(),
-                TrySendError::Disconnected(_) => "Terminal worker is unavailable".to_owned(),
+                TrySendError::Closed(_) => "Terminal worker is unavailable".to_owned(),
             })?;
         if entry {
             admission.entry_used = true;
@@ -619,8 +617,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(mut self) {
-        let (_wake, readiness) = wait::channel();
+    async fn run(mut self) {
         loop {
             let stopped = self.admission.lock_or_recover().stopped;
             if stopped {
@@ -635,11 +632,10 @@ impl Worker {
                     self.release();
                 }
             } else {
-                match self.commands.recv_timeout(TURN) {
-                    Ok(Command::Dispose) => self.release(),
-                    Ok(command) => self.handle(command),
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => self.release(),
+                match tokio::time::timeout(TURN, self.commands.recv()).await {
+                    Ok(Some(Command::Dispose) | None) => self.release(),
+                    Ok(Some(command)) => self.handle(command),
+                    Err(_) => {}
                 }
             }
             self.adopt();
@@ -676,7 +672,7 @@ impl Worker {
             // Released pending custody has no command producer to wait on. Sleep
             // a bounded readiness turn instead of spinning until launch settles.
             if stopped {
-                readiness.wait(Instant::now() + TURN);
+                tokio::time::sleep(TURN).await;
             }
             // An accepted close keeps its custody until the real settlement.
             if self.released && self.custody_idle() {

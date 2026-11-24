@@ -9,7 +9,6 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::{self, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -25,6 +24,7 @@ use alacritty_terminal::{
 };
 use octarium_api::terminal_agents::TerminalAgentSnapshot;
 use octarium_sync::PoisonExt;
+use tokio::sync::mpsc::{self, Sender, error::TrySendError};
 
 use super::{TerminalScope, operation::Completion, wait};
 use crate::{
@@ -158,7 +158,7 @@ pub(super) struct Runtime {
     state: Arc<State>,
     input: InputSender,
     worker: Mutex<Option<JoinHandle<()>>>,
-    control: Mutex<Option<JoinHandle<()>>>,
+    control: Mutex<Option<tokio::task::JoinHandle<()>>>,
     detached: Arc<AtomicBool>,
 }
 
@@ -181,7 +181,7 @@ impl Runtime {
         terminal: octarium_domain::workspace::WorkspaceTerminalId,
     ) -> Result<Arc<Self>, TerminalStartError> {
         let size = TerminalSize::default();
-        let (queue, receive) = mpsc::sync_channel(INPUT_QUEUE);
+        let (queue, receive) = mpsc::channel(INPUT_QUEUE);
         let (wake, readiness) = wait::channel();
         let output_wake = wake.clone();
         remote.set_wake(Arc::new(move || {
@@ -243,31 +243,25 @@ impl Runtime {
             let term = term.clone();
             let detached = detached.clone();
             let wake = input.wake.clone();
-            control_worker_handle = Some(
-                thread::Builder::new()
-                    .name(format!("terminal-control-{}", remote.id()))
-                    .spawn(move || {
-                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            control_worker(
-                                control,
-                                receive,
-                                state.clone(),
-                                term,
-                                detached,
-                                wake.clone(),
-                            );
-                        }));
-                        if result.is_err() {
-                            *state.control_error.lock_or_recover() =
-                                Some("Terminal control worker panicked".into());
-                            *state.close_receipt.lock_or_recover() = Some(Err(
-                                "Terminal control worker panicked; close outcome unknown".into(),
-                            ));
-                            let _ = wake.notify();
-                        }
-                    })
-                    .map_err(|error| TerminalStartError::new("writer", "io", error.to_string()))?,
-            );
+            control_worker_handle = Some(crate::executor::runtime().spawn(async move {
+                let result = tokio::spawn(control_worker(
+                    control,
+                    receive,
+                    state.clone(),
+                    term,
+                    detached,
+                    wake.clone(),
+                ))
+                .await;
+                if result.is_err() {
+                    *state.control_error.lock_or_recover() =
+                        Some("Terminal control worker panicked".into());
+                    *state.close_receipt.lock_or_recover() = Some(Err(
+                        "Terminal control worker panicked; close outcome unknown".into(),
+                    ));
+                    let _ = wake.notify();
+                }
+            }));
         }
         let worker_queue = if parser_receive.is_none() {
             Some(input.queue.clone())
@@ -422,10 +416,11 @@ impl TerminalRuntime for Runtime {
         self.worker
             .try_lock()
             .is_ok_and(|worker| worker.as_ref().is_none_or(JoinHandle::is_finished))
-            && self
-                .control
-                .try_lock()
-                .is_ok_and(|worker| worker.as_ref().is_none_or(JoinHandle::is_finished))
+            && self.control.try_lock().is_ok_and(|worker| {
+                worker
+                    .as_ref()
+                    .is_none_or(tokio::task::JoinHandle::is_finished)
+            })
     }
 
     fn write(&self, bytes: Vec<u8>) -> Result<(), String> {
@@ -513,9 +508,8 @@ impl Runtime {
                     .min(Duration::from_millis(5)),
             );
         }
-        if let Some(control) = control.take() {
-            let _ = control.join();
-        }
+        // The completion flag is set only after the task and its owned lane have exited.
+        control.take();
         CloseSettlement::Settled(match self.close_receipt() {
             Some(receipt) => receipt,
             // A process the daemon already reported exited has nothing left to close.

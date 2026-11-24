@@ -147,10 +147,17 @@ impl Worker {
             if progressed || handled > 0 {
                 continue;
             }
-            match self.commands.recv_timeout(IDLE_POLL) {
-                Ok(command) => self.handle(command),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
+            if self.bindings.is_empty() {
+                match self.commands.recv() {
+                    Ok(command) => self.handle(command),
+                    Err(_) => break,
+                }
+            } else {
+                match self.commands.recv_timeout(IDLE_POLL) {
+                    Ok(command) => self.handle(command),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
             }
         }
     }

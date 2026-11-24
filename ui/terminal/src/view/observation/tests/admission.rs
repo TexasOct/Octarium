@@ -1,7 +1,7 @@
 use super::*;
 
 fn queued_worker() -> (Worker, mpsc::Receiver<Admitted>) {
-    let (sender, receiver) = mpsc::sync_channel(COMMAND_QUEUE);
+    let (sender, receiver) = mpsc::channel(COMMAND_QUEUE);
     let worker = Worker {
         sender,
         output: Arc::new(Mutex::new(Output::default())),
@@ -24,7 +24,7 @@ fn queued_worker() -> (Worker, mpsc::Receiver<Admitted>) {
 
 #[test]
 fn large_queued_input_moves_its_owned_allocation_into_the_worker() {
-    let (worker, receiver) = queued_worker();
+    let (worker, mut receiver) = queued_worker();
     // Queue admission and worker dequeue must move, not deep-clone, the owned
     // large input. Compare allocation identity without depending on RSS noise.
     for (sequence, command) in [
@@ -60,7 +60,7 @@ fn large_queued_input_moves_its_owned_allocation_into_the_worker() {
 
 #[test]
 fn queued_payload_bytes_are_bounded_independently_of_slots() {
-    let (worker, receiver) = queued_worker();
+    let (worker, mut receiver) = queued_worker();
     let event = |sequence, command| Event {
         mount: 41,
         generation: 7,
@@ -91,12 +91,12 @@ fn queued_payload_bytes_are_bounded_independently_of_slots() {
             },
         ))
         .unwrap();
-    assert_eq!(receiver.try_iter().count(), 2);
+    assert_eq!(std::iter::from_fn(|| receiver.try_recv().ok()).count(), 2);
 }
 
 #[test]
 fn identical_pointer_bursts_merge_only_while_queued_and_without_crossing_barriers() {
-    let (worker, receiver) = queued_worker();
+    let (worker, mut receiver) = queued_worker();
     let motion = |sequence| Event {
         mount: 41,
         generation: 7,
@@ -143,12 +143,12 @@ fn identical_pointer_bursts_merge_only_while_queued_and_without_crossing_barrier
             ..motion(260)
         })
         .unwrap();
-    assert_eq!(receiver.try_iter().count(), 4);
+    assert_eq!(std::iter::from_fn(|| receiver.try_recv().ok()).count(), 4);
 }
 
 #[test]
 fn queued_wheel_burst_coalesces_without_overtaking_text_or_changing_route() {
-    let (worker, receiver) = queued_worker();
+    let (worker, mut receiver) = queued_worker();
     let wheel = |sequence, shift| Event {
         mount: 41,
         generation: 7,
@@ -186,8 +186,7 @@ fn queued_wheel_burst_coalesces_without_overtaking_text_or_changing_route() {
         8,
         "mode change fences merging"
     );
-    let queued: Vec<_> = receiver
-        .try_iter()
+    let queued: Vec<_> = std::iter::from_fn(|| receiver.try_recv().ok())
         .map(|a| a.event.lock_or_recover().clone())
         .collect();
     assert_eq!(queued.len(), 8);
@@ -270,7 +269,7 @@ fn wheel_merge_preserves_direction_route_source_and_per_turn_bound() {
 #[test]
 fn saturated_input_reserves_release_capacity_without_bypassing_source_or_failure_fences() {
     // Deliberately no consumer: deterministic admission-only saturation.
-    let (sender, receiver) = mpsc::sync_channel(COMMAND_QUEUE);
+    let (sender, mut receiver) = mpsc::channel(COMMAND_QUEUE);
     let worker = Worker {
         sender,
         output: Arc::new(Mutex::new(Output::default())),
@@ -353,7 +352,7 @@ fn saturated_input_reserves_release_capacity_without_bypassing_source_or_failure
             .message,
         "Pointer release was not admitted; local stroke reset required"
     );
-    let queued: Vec<_> = receiver.try_iter().collect();
+    let queued: Vec<_> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
     assert_eq!(queued.len(), COMMAND_QUEUE);
     assert_eq!(queued.last().unwrap().event.lock_or_recover().sequence, 65);
     assert_eq!(queued.last().unwrap().epoch, COMMAND_QUEUE as u64);

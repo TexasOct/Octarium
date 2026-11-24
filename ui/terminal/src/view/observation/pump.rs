@@ -14,7 +14,7 @@ use super::{
 /// receive side.
 pub(super) struct Parts<'a> {
     pub(super) controller: &'a TerminalController,
-    pub(super) receiver: &'a mpsc::Receiver<Admitted>,
+    pub(super) receiver: mpsc::Receiver<Admitted>,
     pub(super) published: &'a Mutex<Output>,
     pub(super) meta: &'a Mutex<Meta>,
     pub(super) mailbox: &'a Mailbox,
@@ -24,10 +24,10 @@ pub(super) struct Parts<'a> {
     pub(super) mount: u64,
 }
 
-pub(super) fn run(parts: Parts<'_>) {
+pub(super) async fn run(parts: Parts<'_>) {
     let Parts {
         controller,
-        receiver,
+        mut receiver,
         published,
         meta: admission_meta,
         mailbox: frames,
@@ -136,8 +136,8 @@ pub(super) fn run(parts: Parts<'_>) {
         } else {
             custody_wait = None;
         }
-        match receiver.recv_timeout(TURN) {
-            Ok(admitted) => {
+        match tokio::time::timeout(TURN, receiver.recv()).await {
+            Ok(Some(admitted)) => {
                 if stop.load(Ordering::Acquire) {
                     break;
                 }
@@ -203,7 +203,8 @@ pub(super) fn run(parts: Parts<'_>) {
                     &mut admission,
                     event,
                     mode,
-                );
+                )
+                .await;
                 if let Some(geometry) = geometry {
                     admission_meta.lock_or_recover().geometry_result(
                         &geometry,
@@ -218,8 +219,8 @@ pub(super) fn run(parts: Parts<'_>) {
                     published.lock_or_recover().fail(admission_meta, error);
                 }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(None) => break,
+            Err(_) => {}
         }
         {
             let mut meta = admission_meta.lock_or_recover();

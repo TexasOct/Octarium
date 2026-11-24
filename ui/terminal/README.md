@@ -47,6 +47,11 @@ reset/prelude rules, input encoding, frame capture or the grid protocol.
 
 ## Binary output and parser progress
 
+The controller, mounted view and ordered control queue run as tasks on the
+shared background executor. The VT observer keeps its dedicated parsing
+thread. Client Unix socket readers and PTY writers share a separate I/O
+executor so NSH or synchronous business operations cannot stall socket drains.
+
 Production observers use nonblocking `try_pull`, a registered wake and asynchronous
 `parsed(next)` credit. Socket receipt and dequeue do not return credit. Progress
 is fed bytes minus VTE synchronized pending bytes; prelude is excluded, and gap

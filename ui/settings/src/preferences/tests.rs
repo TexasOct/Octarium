@@ -3,6 +3,7 @@ use octarium_domain::settings::appearance::{AppearancePreference, ThemePreset};
 
 use super::*;
 use crate::selection::Selection;
+use std::{sync::mpsc as std_mpsc, thread};
 
 fn store(path: &std::path::Path) -> ClientPreferenceStore {
     ClientPreferenceStore::remote(
@@ -380,7 +381,7 @@ fn full_command_queue_keeps_latest_explicit_intent_and_rejects_stale_success() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir.path().join("client-state-v4.json"));
     let document = store.load_document().unwrap();
-    let (release, wait) = mpsc::sync_channel(1);
+    let (release, wait) = std_mpsc::sync_channel(1);
     let worker = Preferences::start(move || {
         wait.recv_timeout(Duration::from_secs(3)).unwrap();
         Ok(store)
@@ -440,7 +441,7 @@ fn full_command_queue_keeps_latest_explicit_intent_and_rejects_stale_success() {
 fn actual_worker_drop_captures_one_deadline_before_blocked_bootstrap_finishes() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir.path().join("client-state-v4.json"));
-    let (release, wait) = mpsc::sync_channel(1);
+    let (release, wait) = std_mpsc::sync_channel(1);
     let worker = Preferences::start(move || {
         wait.recv_timeout(Duration::from_secs(3)).unwrap();
         Ok(store)
@@ -601,6 +602,7 @@ fn shutdown_completion_survives_expiry_and_missing_receipt_does_not_renew_deadli
     let shutdown = PreferenceShutdown {
         stop: Arc::new(AtomicBool::new(false)),
         deadline: Arc::new(Mutex::new(Some(deadline))),
+        wake: Arc::new(Notify::new()),
         completion: Arc::new((Mutex::new(Some(Ok(()))), Condvar::new())),
     };
     assert_eq!(shutdown.wait(), Ok(()));

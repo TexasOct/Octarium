@@ -83,16 +83,20 @@ impl Worker {
             .runtime
             .as_ref()
             .expect("runtime checked above")
-            .close_until(closing.deadline);
+            .close_until(Instant::now());
         match result {
             CloseSettlement::Settled(result) => self.finish_close(closing, Some(result)),
             CloseSettlement::JoinPending => {
-                self.detail = Some("Terminal observer join is still pending".into());
-                self.closing = Some(ClosePending {
-                    deadline: Instant::now() + CLOSE_GRACE,
-                    ..closing
+                self.closing = Some(if Instant::now() >= closing.deadline {
+                    self.detail = Some("Terminal observer join is still pending".into());
+                    self.dirty = true;
+                    ClosePending {
+                        deadline: Instant::now() + CLOSE_GRACE,
+                        ..closing
+                    }
+                } else {
+                    closing
                 });
-                self.dirty = true;
             }
         }
     }

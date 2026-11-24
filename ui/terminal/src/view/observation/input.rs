@@ -92,7 +92,7 @@ pub(super) fn merge_wheel(tail: &mut Event, next: &Event) -> bool {
 
 /// Apply one admitted native command through the controller. No IO happens here:
 /// the controller owns the bounded worker queues.
-pub(super) fn apply(
+pub(super) async fn apply(
     operations: &mut Operations<'_>,
     admission: &mut Admission,
     event: Event,
@@ -102,10 +102,10 @@ pub(super) fn apply(
     let id = operations.id;
     match event.command {
         Command::Dispose | Command::StrokeAck { .. } => Ok(()),
-        Command::Text(text) => operations.write(text.into_bytes()),
+        Command::Text(text) => operations.write(text.into_bytes()).await,
         Command::Paste(text) => {
             let bytes = input_protocol::encode_paste(mode, &text);
-            operations.write(bytes)
+            operations.write(bytes).await
         }
         Command::Key {
             key,
@@ -140,7 +140,7 @@ pub(super) fn apply(
             };
             let modifiers = Modifiers::new(shift, alt, control, platform);
             match input_protocol::encode_key(mode, key, modifiers, character.as_deref()) {
-                Some(bytes) => operations.write(bytes),
+                Some(bytes) => operations.write(bytes).await,
                 // Unmapped keys are not an IO failure and must not cancel input.
                 None => Ok(()),
             }
@@ -153,17 +153,20 @@ pub(super) fn apply(
             shift,
             alt,
             control,
-        } => pointer(
-            operations,
-            admission,
-            mode,
-            PointerInput {
-                cell: PointerCell::new(column, row),
-                kind,
-                button,
-                modifiers: Modifiers::new(shift, alt, control, false),
-            },
-        ),
+        } => {
+            pointer(
+                operations,
+                admission,
+                mode,
+                PointerInput {
+                    cell: PointerCell::new(column, row),
+                    kind,
+                    button,
+                    modifiers: Modifiers::new(shift, alt, control, false),
+                },
+            )
+            .await
+        }
         Command::Wheel {
             column,
             row,
@@ -172,17 +175,22 @@ pub(super) fn apply(
             shift,
             alt,
             control,
-        } => wheel(
-            operations,
-            admission,
-            mode,
-            PointerCell::new(column, row),
-            [dx, dy],
-            Modifiers::new(shift, alt, control, false),
-        ),
-        Command::Select { start, end, block } => controller
-            .select(id, start, end, block)
-            .and_then(|receipt| operations.completed(receipt)),
+        } => {
+            wheel(
+                operations,
+                admission,
+                mode,
+                PointerCell::new(column, row),
+                [dx, dy],
+                Modifiers::new(shift, alt, control, false),
+            )
+            .await
+        }
+        Command::Select { start, end, block } => {
+            operations
+                .completed(controller.select(id, start, end, block)?)
+                .await
+        }
         Command::Resize {
             rows,
             columns,
@@ -198,9 +206,7 @@ pub(super) fn apply(
             if admission.last_size == Some(size) {
                 return Ok(());
             }
-            let result = controller
-                .resize(id, size)
-                .and_then(|receipt| operations.completed(receipt));
+            let result = operations.completed(controller.resize(id, size)?).await;
             if result.is_ok() {
                 admission.last_size = Some(size);
             }
@@ -221,7 +227,7 @@ struct PointerInput {
 /// Terminal mouse reporting. A captured stroke is settled before the current
 /// Shift/tracking decision, so holding Shift mid-stroke cannot swallow its
 /// release; coordinates outside the grid are clamped by the native view.
-fn pointer(
+async fn pointer(
     operations: &mut Operations<'_>,
     admission: &mut Admission,
     mode: TermMode,
@@ -280,7 +286,7 @@ fn pointer(
             let receipt = operations
                 .controller
                 .write_pointer(operations.id, effect, bytes)?;
-            let result = operations.completed(receipt);
+            let result = operations.completed(receipt).await;
             admission.refresh_remote();
             result
         }
@@ -290,7 +296,7 @@ fn pointer(
 
 /// Wheel routing: Shift always scrolls the local display and never enters the
 /// alternate-screen key fallback. Tracking keeps priority otherwise.
-fn wheel(
+async fn wheel(
     operations: &mut Operations<'_>,
     admission: &mut Admission,
     mode: TermMode,
@@ -311,13 +317,11 @@ fn wheel(
         return Ok(());
     }
     if modifiers.shift() {
-        return controller
-            .scroll(id, steps[1])
-            .and_then(|receipt| operations.completed(receipt));
+        return operations.completed(controller.scroll(id, steps[1])?).await;
     }
     if mode.intersects(TermMode::MOUSE_MODE) {
         let bytes = input_protocol::encode_mouse_wheel(mode, cell, steps, modifiers);
-        return operations.write(bytes);
+        return operations.write(bytes).await;
     }
     if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
         // Alternate scroll reuses the terminal's own key encoding, never a guess.
@@ -331,11 +335,9 @@ fn wheel(
         };
         // One bounded payload and original receipt, not a synchronous transport
         // round-trip for every arrow in a high-resolution wheel turn.
-        return operations.write(bytes.repeat(count));
+        return operations.write(bytes.repeat(count)).await;
     }
-    controller
-        .scroll(id, steps[1])
-        .and_then(|receipt| operations.completed(receipt))
+    operations.completed(controller.scroll(id, steps[1])?).await
 }
 
 /// Exactly one original operation in flight. Waiting never prevents output
@@ -343,27 +345,28 @@ fn wheel(
 pub(super) struct Operations<'a> {
     pub(super) controller: &'a TerminalController,
     pub(super) id: OperationId,
-    pub(super) progress: &'a mut dyn FnMut(),
+    pub(super) progress: &'a mut (dyn FnMut() + Send),
 }
 
 impl Operations<'_> {
-    fn write(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+    async fn write(&mut self, bytes: Vec<u8>) -> Result<(), String> {
         if bytes.is_empty() {
             return Err("Empty terminal input was not sent".into());
         }
         for chunk in bytes.chunks(WRITE_LIMIT) {
-            self.completed(self.controller.write(self.id, chunk.to_vec())?)?;
+            self.completed(self.controller.write(self.id, chunk.to_vec())?)
+                .await?;
             (self.progress)();
         }
         Ok(())
     }
 
-    fn completed(&mut self, receipt: AppliedResult) -> Result<(), String> {
+    async fn completed(&mut self, mut receipt: AppliedResult) -> Result<(), String> {
         let applied = loop {
-            match receipt.recv_timeout(TURN) {
-                Ok(applied) => break applied,
-                Err(mpsc::RecvTimeoutError::Timeout) => (self.progress)(),
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
+            match tokio::time::timeout(TURN, receipt.recv()).await {
+                Ok(Some(applied)) => break applied,
+                Err(_) => (self.progress)(),
+                Ok(None) => {
                     return Err("Terminal operation outcome is unknown: receipt disconnected; do not replay".into());
                 }
             }

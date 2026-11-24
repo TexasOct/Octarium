@@ -1,5 +1,5 @@
 //! One bounded original-operation receipt, retained until its source consumes it.
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use tokio::sync::mpsc::{self, Receiver, Sender};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OperationId {
@@ -18,13 +18,13 @@ pub type AppliedResult = Receiver<Applied>;
 
 pub(super) struct Completion {
     id: OperationId,
-    sender: Option<SyncSender<Applied>>,
+    sender: Option<Sender<Applied>>,
     pointer: Option<super::pointer::Settlement>,
 }
 
 impl Completion {
     pub(super) fn channel(id: OperationId) -> (Self, AppliedResult) {
-        let (sender, receiver) = mpsc::sync_channel(1);
+        let (sender, receiver) = mpsc::channel(1);
         (
             Self {
                 id,

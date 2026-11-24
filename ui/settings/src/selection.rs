@@ -260,17 +260,8 @@ impl Selection {
                 }
                 self.local_loaded = true;
             }
-            Update::Loaded(loaded) => {
-                self.state.adopt(loaded);
-                self.loaded = true;
-                // Early explicit choices, including an explicit reset, win over the
-                // late validated snapshot: only the still-dirty categories resubmit.
-                for category in Category::ALL {
-                    if self.checked(category).unsaved {
-                        self.schedule(category, worker);
-                    }
-                }
-            }
+            Update::Loaded(loaded) => self.adopt_online(loaded, false, worker),
+            Update::Recovered(loaded) => self.adopt_online(loaded, true, worker),
             Update::Saved {
                 category,
                 submission,
@@ -337,6 +328,26 @@ impl Selection {
                 }
             }
             Update::Error(error) => self.state.save_failed(error),
+        }
+    }
+
+    fn adopt_online(
+        &mut self,
+        loaded: crate::SettingsPreferences,
+        clear_surface_error: bool,
+        worker: Option<&Preferences>,
+    ) {
+        if clear_surface_error {
+            self.state.clear_error();
+        }
+        self.state.adopt(loaded);
+        self.loaded = true;
+        // Early explicit choices, including an explicit reset, win over the
+        // late validated snapshot: only the still-dirty categories resubmit.
+        for category in Category::ALL {
+            if self.checked(category).unsaved {
+                self.schedule(category, worker);
+            }
         }
     }
 

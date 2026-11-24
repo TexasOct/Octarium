@@ -16,7 +16,6 @@ use std::{
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, SyncSender, TrySendError},
     },
     time::{Duration, Instant},
 };
@@ -52,6 +51,8 @@ const COMMAND_QUEUE: usize = 64;
 /// maximum paste may wait, not 63 maximum pastes (plus one in flight).
 const QUEUED_INPUT_BYTES: usize = 1 << 20;
 /// Daemon write limit for one accepted request.
+use tokio::sync::mpsc::{self, error::TrySendError};
+
 const TURN: Duration = Duration::from_millis(16);
 /// Ordinary mount handoff should not flash an alarming diagnostic.
 const CUSTODY_NOTICE_DELAY: Duration = Duration::from_millis(500);
@@ -178,7 +179,7 @@ impl Admitted {
 /// Retained observation for one native mount. Dropping it releases this view
 /// only; the App-owned controller (and the daemon process) keep running.
 pub(super) struct Worker {
-    sender: SyncSender<Admitted>,
+    sender: mpsc::Sender<Admitted>,
     output: Arc<Mutex<Output>>,
     meta: Arc<Mutex<Meta>>,
     stopped: Arc<AtomicBool>,
@@ -260,29 +261,27 @@ impl Worker {
         let displaying = display_active.clone();
         let refresh_display = Arc::new(AtomicBool::new(false));
         let refreshing = refresh_display.clone();
-        let (sender, receiver) = mpsc::sync_channel::<Admitted>(COMMAND_QUEUE);
+        let (sender, receiver) = mpsc::channel::<Admitted>(COMMAND_QUEUE);
         let output = Arc::new(Mutex::new(Output::default()));
         let meta = Arc::new(Mutex::new(Meta::default()));
         let stopped = Arc::new(AtomicBool::new(false));
         let published = output.clone();
         let admission_meta = meta.clone();
         let stop = stopped.clone();
-        std::thread::Builder::new()
-            .name("octarium-nsh-terminal-view".into())
-            .spawn(move || {
-                pump::run(pump::Parts {
-                    controller: &controller,
-                    receiver: &receiver,
-                    published: &published,
-                    meta: &admission_meta,
-                    mailbox: &frames,
-                    displaying: &displaying,
-                    refreshing: &refreshing,
-                    stopped: &stop,
-                    mount,
-                });
+        crate::executor::runtime().spawn(async move {
+            pump::run(pump::Parts {
+                controller: &controller,
+                receiver,
+                published: &published,
+                meta: &admission_meta,
+                mailbox: &frames,
+                displaying: &displaying,
+                refreshing: &refreshing,
+                stopped: &stop,
+                mount,
             })
-            .map_err(|error| error.to_string())?;
+            .await;
+        });
         Ok(Rc::new(Self {
             sender,
             output,
@@ -440,7 +439,7 @@ impl Worker {
                     TrySendError::Full(_) => {
                         "Terminal input queue is full. Input was not sent.".into()
                     }
-                    TrySendError::Disconnected(_) => {
+                    TrySendError::Closed(_) => {
                         "Terminal view worker is unavailable. Input was not sent.".into()
                     }
                 });
@@ -721,7 +720,7 @@ mod tests {
             },
         };
         assert_eq!(
-            apply(
+            crate::executor::runtime().block_on(apply(
                 &mut Operations {
                     controller: &controller,
                     id,
@@ -730,7 +729,7 @@ mod tests {
                 &mut Admission::default(),
                 event,
                 TermMode::empty()
-            ),
+            )),
             Ok(())
         );
     }

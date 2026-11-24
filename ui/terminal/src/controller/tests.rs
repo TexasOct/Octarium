@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicUsize;
+use std::{sync::atomic::AtomicUsize, thread};
 
 use super::*;
 use crate::pty::{Pty, PtyOpen};

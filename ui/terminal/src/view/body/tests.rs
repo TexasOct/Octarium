@@ -1032,7 +1032,7 @@ fn hidden_display_release_keeps_scroll_history_selection_and_original_receipt() 
         controller
             .scroll(id, 3)
             .unwrap()
-            .recv()
+            .blocking_recv()
             .unwrap()
             .result
             .is_ok()
@@ -1041,7 +1041,7 @@ fn hidden_display_release_keeps_scroll_history_selection_and_original_receipt() 
         controller
             .select(id, (-3, 0), (-2, 0), false)
             .unwrap()
-            .recv()
+            .blocking_recv()
             .unwrap()
             .result
             .is_ok()

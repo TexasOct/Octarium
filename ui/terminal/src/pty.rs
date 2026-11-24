@@ -1,11 +1,12 @@
 //! The one PTY I/O seam between the terminal runtime and its transport.
 //!
 //! The daemon owns the process. A [`Pty`] is one attached lane to it; the
-//! runtime calls it only on its own observer thread, so every method may block.
+//! runtime isolates legacy blocking methods from the shared executor. Production
+//! output is nonblocking and control operations await original receipts.
 //! The client adapts its acquired workspace lane (Wire size, status and agent
 //! encoding, stream validation) to these types; nothing here names a transport.
 //! Dropping a lane detaches; only [`Pty::close`] ends the daemon process.
-use std::sync::Arc;
+use std::{future::Future, pin::Pin, sync::Arc};
 
 use octarium_api::terminal_agents::TerminalAgentSnapshot;
 use octarium_domain::workspace::WorkspaceTerminalId;
@@ -38,6 +39,8 @@ pub struct PtyRead {
     pub agent: Option<TerminalAgentSnapshot>,
 }
 
+pub type ControlResult<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+
 /// One attached daemon PTY lane.
 pub trait Pty: Send + 'static {
     /// The daemon terminal id, scoped to its epoch and workspace.
@@ -67,6 +70,18 @@ pub trait Pty: Send + 'static {
     fn resize(&self, size: TerminalSize) -> Result<(), String>;
     /// Explicit process shutdown, attempted once by its caller.
     fn close(&self) -> Result<(), String>;
+
+    // Legacy adapters may block for a single operation; production overrides
+    // these methods so waiting for the remote receipt yields the executor.
+    fn write_async<'a>(&'a mut self, bytes: &'a [u8]) -> ControlResult<'a> {
+        Box::pin(async move { tokio::task::block_in_place(|| self.write(bytes)) })
+    }
+    fn resize_async(&mut self, size: TerminalSize) -> ControlResult<'_> {
+        Box::pin(async move { tokio::task::block_in_place(|| self.resize(size)) })
+    }
+    fn close_async(&mut self) -> ControlResult<'_> {
+        Box::pin(async move { tokio::task::block_in_place(|| self.close()) })
+    }
 }
 
 /// The memory-only opening capability captured from an acquired workspace.

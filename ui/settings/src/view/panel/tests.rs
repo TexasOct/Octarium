@@ -1,4 +1,9 @@
-use std::{cell::RefCell, collections::HashMap, sync::mpsc, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 use nsh_base::button;
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};

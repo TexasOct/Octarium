@@ -90,6 +90,11 @@ impl SettingsState {
     pub fn save_failed(&mut self, error: String) {
         self.error = Some(error);
     }
+
+    /// Clear any surface bootstrap/read error once validated hydration succeeds.
+    pub fn clear_error(&mut self) {
+        self.error = None;
+    }
 }
 
 #[derive(Default)]

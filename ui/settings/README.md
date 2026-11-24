@@ -35,8 +35,11 @@ page layout.
   Flush of the original revision; a refused choice resubmits its current value.
 - The worker never chooses a connection: the client injects the opener
   (`apps/octarium-client/src/preferences.rs::open_profile_preferences`).
-  Production uses `Preferences::start_with_local(load, open)`: bounded local
-  reading publishes `LocalLoaded` before the opener can run. The shell applies
+  Production uses `Preferences::start_with_local_on(runtime, load, open)`.
+  The shared background task waits for activation and routes bounded commands
+  and wake-driven receipts without polling timers; the local read, store opener
+  and coordinator write turns run on the blocking pool. The local read publishes
+  `LocalLoaded` before the opener can run. The shell applies
   all global projections, then calls `activate_preferences` after its answer
   commit. `local_ready` is separate from online validated/write-ready hydration;
   offline choices remain pending until that hydration. `start(open)` retains

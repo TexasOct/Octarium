@@ -1,6 +1,6 @@
 //! Bounded input queue into the daemon PTY.
 //!
-//! Only the control worker performs blocking control RPCs. User input, resize
+//! The control task awaits original control receipts. User input, resize
 //! and formatted replies share one bounded FIFO, and a saturated queue rejects
 //! input instead of blocking the caller.
 
@@ -19,12 +19,12 @@ fn fail_input(input: Input, message: &str) {
     }
 }
 
-/// Only this worker performs blocking control RPCs. Parser and parsed credit
+/// Only this task drives remote control operations. Parser and parsed credit
 /// remain live even while a child cannot accept input. Admission order is the
 /// one bounded FIFO shared by user input, resize and formatted replies.
-pub(super) fn control_worker(
-    remote: Box<dyn Pty>,
-    receive: mpsc::Receiver<Input>,
+pub(super) async fn control_worker(
+    mut remote: Box<dyn Pty>,
+    mut receive: mpsc::Receiver<Input>,
     state: Arc<State>,
     term: Arc<Mutex<Term<TerminalEvents>>>,
     detached: Arc<AtomicBool>,
@@ -35,7 +35,7 @@ pub(super) fn control_worker(
             break;
         }
         if state.closing.load(Ordering::Acquire) {
-            let receipt = remote.close();
+            let receipt = remote.close_async().await;
             if let Err(error) = &receipt {
                 *state.error.lock_or_recover() = Some(error.clone());
             }
@@ -44,10 +44,10 @@ pub(super) fn control_worker(
             let _ = wake.notify();
             break;
         }
-        let input = match receive.recv_timeout(TURN) {
-            Ok(input) => input,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        let input = match tokio::time::timeout(TURN, receive.recv()).await {
+            Ok(Some(input)) => input,
+            Err(_) => continue,
+            Ok(None) => break,
         };
         if let Some(error) = state.control_error.lock_or_recover().clone() {
             fail_input(input, &error);
@@ -55,14 +55,14 @@ pub(super) fn control_worker(
         }
         let result = match input {
             Input::Write(bytes, completion) => {
-                let result = remote.write(&bytes);
+                let result = remote.write_async(&bytes).await;
                 if let Some(completion) = completion {
                     completion.finish(result.clone());
                 }
                 result
             }
             Input::Resize(size, completion) => {
-                let result = remote.resize(size);
+                let result = remote.resize_async(size).await;
                 if result.is_ok() {
                     *state.size.lock_or_recover() = size;
                     term.lock_or_recover().resize(size);
@@ -73,9 +73,16 @@ pub(super) fn control_worker(
                 }
                 result
             }
-            Input::Replies(bytes) => bytes
-                .chunks(WRITE_LIMIT)
-                .try_for_each(|bytes| remote.write(bytes)),
+            Input::Replies(bytes) => {
+                let mut result = Ok(());
+                for bytes in bytes.chunks(WRITE_LIMIT) {
+                    result = remote.write_async(bytes).await;
+                    if result.is_err() {
+                        break;
+                    }
+                }
+                result
+            }
             Input::Barrier => {
                 state.replies_drained.store(true, Ordering::Release);
                 Ok(())
@@ -97,7 +104,7 @@ pub(super) fn control_worker(
 
 #[derive(Clone)]
 pub(super) struct InputSender {
-    pub(super) queue: SyncSender<Input>,
+    pub(super) queue: Sender<Input>,
     pub(super) wake: wait::Wake,
 }
 
@@ -106,7 +113,7 @@ impl InputSender {
         self.queue.try_send(input).map_err(|error| {
             let (input, message) = match error {
                 TrySendError::Full(input) => (input, "Terminal input queue is full"),
-                TrySendError::Disconnected(input) => (input, "Terminal input queue is closed"),
+                TrySendError::Closed(input) => (input, "Terminal input queue is closed"),
             };
             fail_input(input, message);
             message.to_owned()

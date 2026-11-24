@@ -11,19 +11,19 @@ fn id() -> OperationId {
 
 #[test]
 fn finish_delivers_exact_original_id_once() {
-    let (completion, result) = Completion::channel(id());
+    let (completion, mut result) = Completion::channel(id());
     completion.finish(Ok(()));
-    let receipt = result.recv().unwrap();
+    let receipt = result.try_recv().unwrap();
     assert_eq!(receipt.id, id());
     assert_eq!(receipt.result, Ok(()));
-    assert!(result.recv().is_err());
+    assert!(result.try_recv().is_err());
 }
 
 #[test]
 fn dropped_completion_is_unknown_not_replayable_success() {
-    let (completion, result) = Completion::channel(id());
+    let (completion, mut result) = Completion::channel(id());
     drop(completion);
-    let receipt = result.recv().unwrap();
+    let receipt = result.try_recv().unwrap();
     assert_eq!(receipt.id, id());
     assert_eq!(
         receipt.result,
@@ -32,5 +32,5 @@ fn dropped_completion_is_unknown_not_replayable_success() {
                 .into()
         )
     );
-    assert!(result.recv().is_err());
+    assert!(result.try_recv().is_err());
 }

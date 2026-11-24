@@ -13,6 +13,7 @@ octarium-store.workspace      = true
 octarium-ui-surface.workspace = true
 octarium-ui-syntax.workspace  = true
 octarium-ui-theme.workspace   = true
+tokio.workspace                = true
 
 [dev-dependencies]
 octarium-api.workspace = true

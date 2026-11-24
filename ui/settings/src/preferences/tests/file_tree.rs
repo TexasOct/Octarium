@@ -1,3 +1,5 @@
+use std::sync::atomic::AtomicUsize;
+
 use octarium_domain::settings::file_tree::{
     FileTreePreferences, FileTreeSortDirection as Direction, FileTreeSortField as Field,
 };
@@ -18,8 +20,8 @@ fn file_tree_choices_wait_for_hydration_and_share_the_existing_preference_writer
     let store = store(&dir.path().join("client-state-v4.json"));
     store.apply_file_tree(choice()).unwrap();
     let original = store.clone();
-    let (entered, blocked) = mpsc::channel();
-    let (release, gate) = mpsc::channel();
+    let (entered, blocked) = std_mpsc::channel();
+    let (release, gate) = std_mpsc::channel();
     let worker = Preferences::start(move || {
         entered.send(()).unwrap();
         gate.recv().unwrap();
@@ -96,10 +98,11 @@ fn backend_identity_failure_reaches_nonconsuming_file_tree_hydration() {
 
 #[test]
 fn full_or_disconnected_file_tree_queue_never_changes_the_effective_choice() {
-    let (commands, receiver) = mpsc::sync_channel(8);
+    let (commands, mut receiver) = mpsc::channel(8);
     let local = LocalStateHandle {
         commands,
         state: Arc::new(Mutex::new(LocalState::default())),
+        retry: None,
     };
     assert!(local.save_file_tree(choice()).is_err());
     assert!(receiver.try_recv().is_err());
@@ -148,4 +151,76 @@ fn refused_file_tree_write_retains_choice_and_original_bytes_and_reports_error()
         worker.take().is_none(),
         "Files failure is not a settings-category success or failure"
     );
+}
+
+#[test]
+fn retryable_opener_recovers_file_tree_and_clears_surface_error_on_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir.path().join("client-state-v4.json"));
+    store.apply_file_tree(choice()).unwrap();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempt_count = attempts.clone();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    let worker = Preferences::start_with_local_retry_on(
+        runtime.handle(),
+        || Ok(SettingsPreferences::default()),
+        move || {
+            if attempt_count.fetch_add(1, Ordering::AcqRel) == 0 {
+                Err("daemon management connect: external daemon is unavailable; this profile has no start authority".into())
+            } else {
+                Ok(store.clone())
+            }
+        },
+    )
+    .unwrap();
+    let local = worker.local_state();
+    let mut selection = Selection::default();
+    selection.apply(next(&worker), Some(&worker));
+    assert!(selection.local_loaded);
+    worker.activate();
+    selection.apply(next(&worker), Some(&worker));
+    assert!(!selection.loaded);
+    assert!(selection.surface_error().is_some());
+    assert!(local.file_tree().is_none());
+    assert!(local.error().is_some());
+
+    local.retry_open();
+    selection.apply(next(&worker), Some(&worker));
+    assert!(selection.loaded);
+    assert!(selection.surface_error().is_none());
+    assert_eq!(local.file_tree(), Some(choice()));
+    assert!(local.document().is_some());
+    assert!(local.error().is_none());
+
+    // Subsequent retries after hydration are no-ops.
+    local.retry_open();
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+    let shutdown = worker.shutdown_handle();
+    drop(worker);
+    shutdown.wait().unwrap();
+}
+
+#[test]
+fn retryable_opener_shutdown_preserves_bootstrap_error_without_blocking() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    let worker = Preferences::start_with_local_retry_on(
+        runtime.handle(),
+        || Ok(SettingsPreferences::default()),
+        || Err("bootstrap unavailable".into()),
+    )
+    .unwrap();
+    assert!(matches!(next(&worker), Update::LocalLoaded(Ok(_))));
+    worker.activate();
+    assert!(matches!(next(&worker), Update::Error(_)));
+    let shutdown = worker.shutdown_handle();
+    drop(worker);
+    assert_eq!(shutdown.wait(), Err("bootstrap unavailable".into()));
 }

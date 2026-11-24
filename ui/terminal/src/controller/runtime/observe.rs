@@ -14,7 +14,7 @@ pub(super) struct Parts<'a> {
     pub(super) detached: &'a Arc<AtomicBool>,
     pub(super) readiness: wait::Wait,
     pub(super) receive: Option<mpsc::Receiver<Input>>,
-    pub(super) writer: Option<SyncSender<Input>>,
+    pub(super) writer: Option<Sender<Input>>,
 }
 
 /// Returns `Ok` when the observation ended (detached, exited, or closed).
@@ -26,7 +26,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
         replies,
         detached,
         readiness,
-        receive,
+        mut receive,
         writer,
     } = parts;
     let mut parser: Processor = Processor::new();
@@ -75,7 +75,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             return Ok(());
         }
         for _ in 0..INPUT_QUEUE {
-            let Some(receive) = &receive else {
+            let Some(receive) = &mut receive else {
                 break;
             };
             match receive.try_recv() {
@@ -99,8 +99,8 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                     result?;
                 }
                 Ok(Input::Replies(_)) | Ok(Input::Barrier) => unreachable!("legacy input only"),
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+                Err(mpsc::error::TryRecvError::Empty) => break,
+                Err(mpsc::error::TryRecvError::Disconnected) => return Ok(()),
             }
         }
         // A full control FIFO must not suppress synchronized-update
@@ -299,7 +299,7 @@ fn check_parser(state: &State) -> Result<(), String> {
 /// The parser never waits for a blocking control RPC.
 fn drain_replies(
     remote: &dyn Pty,
-    writer: Option<&SyncSender<Input>>,
+    writer: Option<&Sender<Input>>,
     replies: &Arc<Mutex<Vec<u8>>>,
     state: &Arc<State>,
 ) -> Result<bool, String> {
