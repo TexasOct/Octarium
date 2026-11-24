@@ -9,6 +9,7 @@ use octarium_ui_theme::style::{ColorRole, shape};
 use super::*;
 use crate::git::reader::GitPresence;
 use crate::git::setup::{SetupStep, commit_paths};
+use crate::view::git::GitWorkspaceOpen;
 
 /// Panel-local drafts. They live with the mounted pane, not in the reader: a
 /// half-typed branch name is presentation state, not repository state.
@@ -96,6 +97,7 @@ pub(super) fn body<M: FilesModel>(
     copy: GitCopy,
     drafts: Drafts,
     submit: Submit,
+    open: Option<GitWorkspaceOpen>,
 ) -> impl IntoElement {
     view()
         .flex_col()
@@ -109,7 +111,7 @@ pub(super) fn body<M: FilesModel>(
                 .w_full(),
         )
         .child(text(move || explanation(&model, copy)).modern_secondary())
-        .child(card(model, copy, drafts, submit.clone()))
+        .child(card(model, copy, drafts, submit.clone(), open))
         // A refused setup action stays beside the card that caused it, with the
         // original detail; it is never a window-level interruption.
         .child(when(
@@ -188,6 +190,7 @@ fn card<M: FilesModel>(
     copy: GitCopy,
     drafts: Drafts,
     submit: Submit,
+    open: Option<GitWorkspaceOpen>,
 ) -> impl IntoElement {
     let init_drafts = drafts.clone();
     let init_submit = submit.clone();
@@ -196,6 +199,9 @@ fn card<M: FilesModel>(
     let commit_drafts = drafts.clone();
     let commit_submit = submit.clone();
     let tool_submit = submit.clone();
+    let panel_open = open.clone();
+    let has_open = open.is_some();
+    let opened_submit = submit.clone();
     let worktree_drafts = drafts.clone();
     let worktree_submit = submit.clone();
     view()
@@ -398,6 +404,58 @@ fn card<M: FilesModel>(
                     .into_element()
             },
         ))
+        // The created worktree is offered as a workspace, not as a path to copy.
+        .child(when(
+            move || {
+                model.with(|m| {
+                    m.git().setup.initialized
+                        && m
+                            .git()
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.value.worktrees.iter().any(|t| !t.main))
+                })
+            },
+            move || {
+                let open = panel_open.clone();
+                let submit = opened_submit.clone();
+                card_frame(copy)
+                    .child(text(move || created_worktree(&model)).modern_secondary())
+                    // No host callback means no button: the pane never offers an
+                    // action it cannot complete.
+                    .child(when(
+                        move || has_open,
+                        move || {
+                            let open = open.clone();
+                            let submit = submit.clone();
+                            style::action()
+                                .label(move || tr(copy, MessageId::GitSetupWorktreeOpen))
+                                .on_press(move || {
+                                    let Some(path) = worktree_path(&model) else {
+                                        return;
+                                    };
+                                    match &open {
+                                        Some(open) => {
+                                            if let Err(error) = (open.0)(path) {
+                                                let _ = submit(GitIntent {
+                                                    scope: model
+                                                        .with_untracked(|m| m.git().scope.clone())
+                                                        .expect("pane scope"),
+                                                    generation: model
+                                                        .with_untracked(|m| m.git().generation),
+                                                    action: GitAction::ReportSetupRefusal(error),
+                                                });
+                                            }
+                                        }
+                                        None => {}
+                                    }
+                                })
+                                .child(text(move || tr(copy, MessageId::GitSetupWorktreeOpen)))
+                        },
+                    ))
+                    .into_element()
+            },
+        ))
         // Tool and unusable states explain only; a retry belongs to the panel
         // toolbar so both read and presence share one action.
         .child(when(
@@ -421,6 +479,8 @@ fn card<M: FilesModel>(
         ))
 }
 
+/// One quiet group per step: a single flat surface, no edge lines. Groups are
+/// separated by spacing, matching the pane's other secondary content.
 fn card_frame(copy: GitCopy) -> View {
     let _ = copy;
     view()
@@ -430,8 +490,31 @@ fn card_frame(copy: GitCopy) -> View {
         .p(px(space::SM))
         .rounded(px(shape::CONTROL))
         .bg(style::color(ColorRole::Inset))
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::Border))
+}
+
+/// The linked worktree this pane created, from the last observation.
+fn worktree_path<M: FilesModel>(model: &Signal<M>) -> Option<std::path::PathBuf> {
+    model.with_untracked(|m| {
+        m.git()
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                snapshot
+                    .value
+                    .worktrees
+                    .iter()
+                    .rev()
+                    .find(|tree| !tree.main)
+                    .map(|tree| tree.path.clone())
+            })
+    })
+}
+
+fn created_worktree<M: FilesModel>(model: &Signal<M>) -> String {
+    worktree_path(model).map_or_else(
+        || String::new(),
+        |path| path.to_string_lossy().into_owned(),
+    )
 }
 
 fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) -> View {

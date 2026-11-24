@@ -962,6 +962,7 @@ git-setup-worktree-branch = New branch
 git-setup-worktree-create = Create worktree
 git-setup-worktree-later = Later
 git-setup-worktree-created = The worktree is created. Add this folder as a project to open it.
+git-setup-worktree-open = Open as workspace
 git-unborn = No commits yet
 git-main-worktree = Main worktree
 git-context = Branch and worktree

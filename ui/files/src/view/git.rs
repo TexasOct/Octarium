@@ -38,6 +38,12 @@ use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
 use super::FilesModel;
 use crate::git::reader::{GitAction, GitIntent, GitPresence, GitScope, GitView};
 
+/// Opens a linked worktree the pane just created as an application workspace.
+/// Registration and navigation belong to the host; the pane knows only the
+/// exact path it asked Git to create.
+#[derive(Clone)]
+pub struct GitWorkspaceOpen(pub Rc<dyn Fn(std::path::PathBuf) -> Result<(), String>>);
+
 /// Admits one exact Git intent into the reader; `Err` is shown as refusal.
 pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;
 
@@ -154,6 +160,7 @@ pub fn git_panel_localized<M: FilesModel>(
             view.error.clone()
         })
     });
+    let open = use_context::<GitWorkspaceOpen>();
     let drafts = start::Drafts::new();
     // Probe facts seed the drafts once; typed input always wins.
     let seeded = drafts.clone();
@@ -287,7 +294,15 @@ pub fn git_panel_localized<M: FilesModel>(
                                 !repository(&model)
                                     || model.with(|m| m.git().setup_step().is_some())
                             },
-                            move || start::body(model, copy, drafts.clone(), setup_submit.clone()),
+                            move || {
+                                start::body(
+                                    model,
+                                    copy,
+                                    drafts.clone(),
+                                    setup_submit.clone(),
+                                    open.clone(),
+                                )
+                            },
                         ))
                         .child(when(
                             move || repository(&model),

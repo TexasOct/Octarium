@@ -46,7 +46,9 @@ python3 scripts/test_client_daemon.py -- cargo test -p octarium-client --lib -- 
 - 卡片：`SetupStep::Worktree` 在"已有提交且尚未存在链接工作树"时出现，目标路径由已解析的仓库根推导为同级 `<repo>-<branch>`，分支默认 `<repo>-wt`；主操作派发既有 `GitMutation::AddWorktree { NewBranch }`，"稍后"只收起卡片（`GitAction::DismissSetup`，本地处理不发任务）。
 - 消失条件基于事实：一旦快照里出现非 main 工作树，卡片不再渲染。
 - 用例：`ui/files view::git::tests::onboarding_offers_a_linked_worktree_only_until_one_exists`。
-- 未做：创建后的一键"打开为工作区"（需要把宿主回调从 client 传进 `ui/files`），以及 remote 卡片。
+- 打开为工作区：`ui/files` 定义宿主上下文 `GitWorkspaceOpen`，client 在 Git 抽屉挂载处 `provide_context`（`ViewState::git_workspace_callback` → 既有 `register_project`）；卡片显示实际创建的路径并提供主操作。未提供回调时不渲染该按钮。
+- 视觉：引导分组改为单层扁平表面（`ColorRole::Inset` + `shape::CONTROL`，无描边），分组靠间距分隔，与面板其余次级内容一致。
+- 未做：remote 卡片；打开为工作区的原生走查。
 
 ## 已存在的失败（非本次改动）
 

@@ -38,6 +38,8 @@ pub enum GitAction {
     Init(GitInitRequest),
     /// One explicit local mutation on the open repository.
     Mutate(GitMutation),
+    /// Surface a host refusal for the current setup step in the pane.
+    ReportSetupRefusal(String),
     /// Dismiss the optional step. Handled locally: it writes no repository
     /// state and needs no daemon job.
     DismissSetup,
@@ -325,6 +327,10 @@ impl GitReader {
             self.view.setup.dismissed = true;
             return;
         }
+        if let GitAction::ReportSetupRefusal(error) = &intent.action {
+            self.view.setup.refusal = Some(error.clone());
+            return;
+        }
         let Some(service) = self.service.clone() else {
             return;
         };
@@ -342,6 +348,7 @@ impl GitReader {
             | GitAction::Init(_)
             | GitAction::Mutate(_)
             | GitAction::DismissSetup
+            | GitAction::ReportSetupRefusal(_)
             | GitAction::FirstCommit { .. } => true,
             GitAction::Changes(target) => valid_target(target),
             GitAction::Diff(target, file) => {
@@ -375,8 +382,8 @@ impl GitReader {
                     paths: paths.clone(),
                 }))))
             }
-            // Dismissal returns above; no read is prepared for it.
-            GitAction::DismissSetup => Err(BackendError::new(
+            // Local steps return above; no read is prepared for them.
+            GitAction::DismissSetup | GitAction::ReportSetupRefusal(_) => Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "Git setup dismissal needs no read",
             )),
@@ -405,7 +412,7 @@ impl GitReader {
         let busy = match &intent.action {
             GitAction::Mutate(_) | GitAction::FirstCommit { .. } => self.view.setup_step(),
             GitAction::Init(_) => self.view.setup_step(),
-            GitAction::DismissSetup => None,
+            GitAction::DismissSetup | GitAction::ReportSetupRefusal(_) => None,
             _ => None,
         };
         self.view.setup.busy = busy;
@@ -415,6 +422,7 @@ impl GitReader {
             | GitAction::Init(_)
             | GitAction::Mutate(_)
             | GitAction::DismissSetup
+            | GitAction::ReportSetupRefusal(_)
             | GitAction::FirstCommit { .. } => {
                 self.view.target = None;
                 self.view.changes = None;

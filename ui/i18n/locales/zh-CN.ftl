@@ -932,6 +932,7 @@ git-setup-worktree-branch = 新分支
 git-setup-worktree-create = 创建工作树
 git-setup-worktree-later = 稍后
 git-setup-worktree-created = 工作树已创建。把此文件夹添加为项目即可打开它。
+git-setup-worktree-open = 打开为工作区
 git-unborn = 尚无提交
 git-main-worktree = 主工作树
 git-context = 分支与 Worktree

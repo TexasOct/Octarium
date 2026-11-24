@@ -1019,6 +1019,7 @@ messages! {
     GitSetupWorktreeCreate,
     GitSetupWorktreeLater,
     GitSetupWorktreeCreated,
+    GitSetupWorktreeOpen,
     GitStale,
     GitClean,
     GitStaged,
