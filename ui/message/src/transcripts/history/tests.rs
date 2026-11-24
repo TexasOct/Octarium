@@ -451,3 +451,80 @@ fn rolling_projection_inserts_an_explicit_gap_before_the_canonical_suffix() {
         owner.project_paged_window(&service, &snapshot, &[entry("older-1", None, "one")], 2, 9);
     assert!(std::sync::Arc::ptr_eq(&rows, &same));
 }
+
+#[test]
+fn sliding_downward_advances_verified_leaf_and_clears_gap_at_boundary() {
+    let (service, snapshot) = window();
+    let mut owner = Transcripts::default();
+    let e0 = entry("older-0", None, "zero");
+    let e1 = entry("older-1", Some("older-0"), "one");
+    let e2 = entry("older-2", Some("older-1"), "two");
+
+    // Full initial window joined to live boundary (parent = older-2).
+    let (_, join) =
+        owner.project_paged_window(&service, &snapshot, &[e1.clone(), e2.clone()], 1, 9);
+    assert_eq!(join, HistoryJoin::Joined { missing: true });
+    assert!(owner.gap_row(&snapshot.key).is_none());
+
+    // Record the verified checkpoint in the newer chunk before evicting e2.
+    let checkpoint = owner
+        .newest_verified_in(&snapshot.key, std::slice::from_ref(&e2))
+        .expect("e2 was verified before eviction");
+    assert_eq!(checkpoint, ("older-2".into(), Some("older-1".into())));
+
+    // Slide upward: prepend e0, evict e2 -> Windowed with an explicit gap row.
+    let (_, join) =
+        owner.project_paged_window(&service, &snapshot, &[e0.clone(), e1.clone()], 2, 9);
+    assert_eq!(join, HistoryJoin::Windowed { missing: false });
+    assert!(owner.gap_row(&snapshot.key).is_some());
+
+    // Slide downward: reload e2, evict e0, advance verified leaf -> Joined, gap gone.
+    owner.advance_verified_leaf(&snapshot.key, checkpoint, 9);
+    let (_, join) =
+        owner.project_paged_window(&service, &snapshot, &[e1.clone(), e2.clone()], 3, 9);
+    assert_eq!(join, HistoryJoin::Joined { missing: true });
+    assert!(owner.gap_row(&snapshot.key).is_none());
+}
+
+#[test]
+fn retained_window_continues_walking_older_ancestors_after_live_suffix_advances() {
+    let (service, mut snapshot) = window();
+    let mut owner = Transcripts::default();
+    let e0 = entry("older-0", None, "zero");
+    let e1 = entry("older-1", Some("older-0"), "one");
+    let e2 = entry("older-2", Some("older-1"), "two");
+
+    let (_, join) =
+        owner.project_paged_window(&service, &snapshot, &[e1.clone(), e2.clone()], 1, 9);
+    assert_eq!(join, HistoryJoin::Joined { missing: true });
+
+    // Live suffix jumps far ahead beyond the recent metadata bridge while the
+    // user is sliding further into older history (e2 evicted, e0 prepended).
+    snapshot.revision += 1;
+    snapshot.transcript.sources += 1;
+    snapshot.conversation.history_entries.clear();
+    let TimelineItem::HistoryMessage(first) = &mut snapshot.conversation.timeline[0] else {
+        unreachable!()
+    };
+    first.source_entry_id = Some("far-live-entry".into());
+    snapshot.conversation.history_entries.push(EntryMeta::new(
+        Some("far-live-entry".into()),
+        Some("unloaded-parent".into()),
+        None,
+        json!({}),
+    ));
+
+    let (rows, join) =
+        owner.project_paged_window(&service, &snapshot, &[e0.clone(), e1.clone()], 2, 9);
+    assert_eq!(join, HistoryJoin::Retained);
+    assert!(owner.gap_row(&snapshot.key).is_some());
+    assert!(
+        owner.proves_paged_entry(&snapshot.key, "older-0"),
+        "newly prepended strict ancestor must be projected even in Retained mode"
+    );
+    assert!(
+        rows.len() >= 4,
+        "expected older-0, older-1, gap, and live rows; got {}",
+        rows.len()
+    );
+}

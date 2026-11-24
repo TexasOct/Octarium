@@ -259,16 +259,17 @@ fn a_changed_source_view_preserves_the_prefix_until_a_connected_tail_arrives() {
 }
 
 #[test]
-fn full_window_does_not_consume_an_unretained_page() {
+fn full_window_slides_older_by_evicting_newer_and_slides_back_down() {
     let (service, key) = identity();
     let mut lane = lane(&key, &service);
-    use octarium_ui_message::window::MAX_WINDOW_ENTRIES;
+    use super::admission::MAX_WINDOW_ENTRIES;
 
     lane.entries = (1..=MAX_WINDOW_ENTRIES)
         .map(|i| entry(&i.to_string(), Some(&(i - 1).to_string())))
         .collect();
     lane.view = Some(page(&key, &service, 1, Vec::new(), None).view);
     lane.next_older = Some("before-one".into());
+    lane.tail_anchor = Some((MAX_WINDOW_ENTRIES + 1).to_string());
     lane.pages = 8;
     lane.revision = 8;
     let older = page(
@@ -279,21 +280,73 @@ fn full_window_does_not_consume_an_unretained_page() {
         None,
     );
 
-    assert_eq!(
-        lane.apply_page(older.clone()).unwrap_err().code,
-        ErrorCode::Backpressure
-    );
-    assert_eq!(lane.next_older.as_deref(), Some("before-one"));
-    assert_eq!(lane.revision, 8);
-    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
-    assert_eq!(ids(&lane)[0], "1");
-
-    // Releasing the window makes the original older records admissible.
-    let mut lane = PagedSession::new(key.clone(), service.clone(), 1, 0);
+    // Loading older at the window ceiling evicts from the newer end instead of
+    // failing with Backpressure.
     lane.apply_page(older).unwrap();
     assert_eq!(lane.next_older, None);
-    assert_eq!(lane.revision, 1);
-    assert_eq!(ids(&lane), ["0", "1"]);
+    assert_eq!(lane.revision, 9);
+    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
+    assert_eq!(ids(&lane)[0], "0");
+    assert_eq!(
+        ids(&lane)[MAX_WINDOW_ENTRIES - 1],
+        (MAX_WINDOW_ENTRIES - 1).to_string()
+    );
+    assert!(lane.has_newer(), "evicted newer slice must be reloadable");
+    assert!(!lane.has_older(), "older cursor reached root");
+    assert_eq!(
+        lane.newer_anchors.last().unwrap().anchor.as_deref(),
+        Some((MAX_WINDOW_ENTRIES + 1).to_string().as_str())
+    );
+
+    // Loading the evicted newer slice back appends it and evicts the oldest
+    // entry from the front, re-enabling upward loading via anchored reopen.
+    let newer = page(
+        &key,
+        &service,
+        1,
+        vec![
+            entry(
+                &(MAX_WINDOW_ENTRIES - 1).to_string(),
+                Some(&(MAX_WINDOW_ENTRIES - 2).to_string()),
+            ),
+            entry(
+                &MAX_WINDOW_ENTRIES.to_string(),
+                Some(&(MAX_WINDOW_ENTRIES - 1).to_string()),
+            ),
+        ],
+        None,
+    );
+    assert_eq!(lane.install_newer_page(newer).unwrap(), false);
+    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
+    assert_eq!(ids(&lane)[0], "1");
+    assert_eq!(
+        ids(&lane)[MAX_WINDOW_ENTRIES - 1],
+        MAX_WINDOW_ENTRIES.to_string()
+    );
+    assert!(!lane.has_newer(), "back at live boundary");
+    assert!(
+        lane.has_older(),
+        "evicting oldest entries must re-enable older loading"
+    );
+    assert!(lane.older_evicted);
+    assert_eq!(lane.next_older, None);
+    assert_eq!(lane.view, None);
+
+    // Scrolling back up reopens under a fresh view anchored before entries[1]
+    // and proves exact overlap with entries[0].
+    let mut reopened = page(
+        &key,
+        &service,
+        1,
+        vec![entry("0", None), entry("1", Some("0"))],
+        None,
+    );
+    reopened.view = "reopened-view".into();
+    lane.install_older_page(reopened, false, |_| None).unwrap();
+    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
+    assert_eq!(ids(&lane)[0], "0");
+    assert!(!lane.older_evicted);
+    assert!(lane.has_newer());
 }
 
 #[test]
@@ -307,7 +360,7 @@ fn parking_and_opening_epoch_changes_keep_the_reading_but_drop_pending_io() {
     session.read = ReadState::Waiting {
         due: pager.clock.now(),
         generation: 1,
-        tail: true,
+        direction: HistoryRequest::Tail,
     };
     pager.park(&key);
     assert!(matches!(pager.sessions[&key].read, ReadState::Idle));

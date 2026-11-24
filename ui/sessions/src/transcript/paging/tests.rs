@@ -176,18 +176,6 @@ fn one_measurement_at_a_time_blocks_overlapping_demands() {
 }
 
 #[test]
-fn tail_append_keeps_the_measured_row_and_a_replaced_row_invalidates_it() {
-    let measured = [11_u64, 12, 13];
-    let appended = [11_u64, 12, 13, 14];
-    assert!(anchor_row_preserved(&measured, &appended, 1));
-    let replaced = [11_u64, 99, 13];
-    assert!(!anchor_row_preserved(&measured, &replaced, 1));
-    let shrunk = [11_u64, 12];
-    assert!(!anchor_row_preserved(&measured, &shrunk, 2));
-    assert!(!anchor_row_preserved::<u64>(&measured, &appended, 9));
-}
-
-#[test]
 fn continuous_upward_input_stays_consumed_until_an_idle_gap_or_reversal() {
     use std::time::{Duration, Instant};
 
@@ -207,14 +195,6 @@ fn continuous_upward_input_stays_consumed_until_an_idle_gap_or_reversal() {
     burst.reverse();
     burst.observe(start + Duration::from_millis(651));
     assert!(burst.available());
-}
-
-#[test]
-fn reaching_the_hard_top_allows_one_bounded_remeasurement() {
-    assert!(needs_remeasurement(60.0, 0.0, false));
-    assert!(!needs_remeasurement(60.0, 0.0, true));
-    assert!(!needs_remeasurement(0.0, 0.0, false));
-    assert!(!needs_remeasurement(60.0, 30.0, false));
 }
 
 #[test]
@@ -369,5 +349,219 @@ fn pending_reads_coalesce_and_failure_requires_explicit_retry() {
         Some(HistoryLoad::Idle)
     ));
     assert!(HistoryLoad::Loading.is_loading());
+    assert!(HistoryLoad::Loading.is_loading_earlier());
+    assert!(HistoryLoad::LoadingNewer.is_loading());
+    assert!(!HistoryLoad::LoadingNewer.is_loading_earlier());
     assert!(!HistoryLoad::Idle.is_loading());
+}
+
+#[test]
+fn top_edge_covers_parent_list_inset_dead_zone_and_overscroll() {
+    assert!(at_top_edge(-20.0));
+    assert!(at_top_edge(0.0));
+    assert!(at_top_edge(10.0));
+    assert!(at_top_edge(space::LG));
+    assert!(!at_top_edge(space::LG + 4.0));
+
+    assert_eq!(top_edge_intra(-20.0), -space::LG);
+    assert_eq!(top_edge_intra(0.0), -space::LG);
+    assert_eq!(top_edge_intra(10.0), 10.0 - space::LG);
+}
+
+#[test]
+fn negative_overscroll_rebound_is_not_a_downward_reversal() {
+    assert!(!is_downward_reversal(-20.0, -5.0));
+    assert!(!is_downward_reversal(-5.0, 0.0));
+    assert!(!is_downward_reversal(0.0, 0.5));
+    assert!(is_downward_reversal(0.0, 10.0));
+    assert!(is_downward_reversal(50.0, 60.0));
+    assert!(!is_downward_reversal(60.0, 50.0));
+}
+
+#[test]
+fn downward_prefetch_targets_gap_boundary_or_tail_edge() {
+    assert!(!near_newer_edge(Some((0, 10)), Some(30), 2000.0, 500.0));
+    assert!(near_newer_edge(Some((15, 22)), Some(30), 2000.0, 500.0));
+    assert!(near_newer_edge(None, None, 200.0, 500.0));
+    assert!(!near_newer_edge(None, None, 800.0, 500.0));
+
+    assert!(should_prefetch_newer(
+        true,
+        100.0,
+        140.0,
+        true,
+        true,
+        Some(HistoryLoad::Idle)
+    ));
+    assert!(!should_prefetch_newer(
+        true,
+        -15.0,
+        0.0,
+        true,
+        true,
+        Some(HistoryLoad::Idle)
+    ));
+    assert!(!should_prefetch_newer(
+        true,
+        140.0,
+        100.0,
+        true,
+        true,
+        Some(HistoryLoad::Idle)
+    ));
+    assert!(!should_prefetch_newer(
+        true,
+        100.0,
+        140.0,
+        true,
+        true,
+        Some(HistoryLoad::LoadingNewer)
+    ));
+}
+
+#[test]
+fn resolve_anchor_index_falls_back_through_sources_and_next_row() {
+    use octarium_domain::{
+        ConversationState,
+        session::message::{ContentBlock, MessageRole, NormalizedMessage},
+    };
+    use octarium_ui_message::{
+        groups::ActivityGroups,
+        input::{TranscriptRead, TranscriptRevision},
+        locale::SessionLocale,
+        presentation::Presentation,
+        rows,
+    };
+
+    let mut conversation = ConversationState::default();
+    for index in 0..4 {
+        let mut msg = NormalizedMessage::new(
+            if index % 2 == 0 {
+                MessageRole::User
+            } else {
+                MessageRole::Assistant
+            },
+            vec![ContentBlock::Text(format!("msg {index}"))],
+            serde_json::json!({"id": format!("m-{index}")}),
+        );
+        msg.source_entry_id = Some(format!("m-{index}"));
+        conversation
+            .timeline
+            .push(octarium_domain::TimelineItem::Message(msg));
+    }
+    let mut presentation = Presentation::default();
+    presentation.update_read(
+        TranscriptRead::new(
+            &conversation.timeline,
+            conversation.streaming.as_ref(),
+            conversation.streaming_hidden,
+            &conversation.phase,
+            &conversation.activities,
+            TranscriptRevision::Canonical(1),
+            TranscriptRevision::NoStream,
+            None,
+            None,
+            &[],
+            conversation.work_started_at,
+        ),
+        |_, _| true,
+    );
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&presentation.rows, |_| false);
+    let projected = rows::project(
+        rows::next_namespace(),
+        &groups,
+        &SessionLocale::new(Default::default()),
+        None,
+    );
+    assert!(projected.len() >= 4);
+
+    // Exact RowId match wins first.
+    let anchor = edge_anchor_at(&projected, 1, -4.0, 12.0).unwrap();
+    assert_eq!(resolve_anchor_index(&projected, anchor), Some(1));
+
+    // If the original RowId disappeared (e.g. merged activity group), match by source key.
+    let mut merged = anchor;
+    merged.row = projected[0].id; // simulate a stale id by swapping to an unrelated row not in slice
+    let tail = &projected[1..];
+    assert_eq!(resolve_anchor_index(tail, merged), Some(0));
+
+    // If neither RowId nor source exists, fall back to next_row.
+    let mut no_source = merged;
+    no_source.source = Some((999_999, 999_999));
+    assert_eq!(resolve_anchor_index(tail, no_source), Some(1));
+}
+
+#[test]
+fn fast_scroll_through_unmeasured_rows_counts_as_user_movement_while_clamps_do_not() {
+    use nsh_core::prelude::px;
+
+    let geom = |content_h: f32, viewport_h: f32| ScrollGeometry {
+        content: Size::new(px(800.0), px(content_h)),
+        viewport: Size::new(px(800.0), px(viewport_h)),
+        zoom_scale: 1.0,
+    };
+
+    // Fast upward scroll while newly visible rows simultaneously adjust content height.
+    assert!(is_user_scroll_move(
+        Some(geom(4000.0, 800.0)),
+        geom(3970.0, 800.0),
+        600.0,
+        450.0,
+    ));
+
+    // Pure above-viewport height measurement + matching ScrollBy delta is NOT user movement.
+    assert!(!is_user_scroll_move(
+        Some(geom(4000.0, 800.0)),
+        geom(4120.0, 800.0),
+        600.0,
+        720.0,
+    ));
+    assert!(!is_user_scroll_move(
+        Some(geom(4000.0, 800.0)),
+        geom(3880.0, 800.0),
+        600.0,
+        480.0,
+    ));
+
+    // Content shrinking at the bottom edge clamps offset without user movement.
+    assert!(!is_user_scroll_move(
+        Some(geom(3000.0, 800.0)),
+        geom(2600.0, 800.0),
+        2000.0,
+        1800.0,
+    ));
+
+    // Viewport resize is NOT user movement.
+    assert!(!is_user_scroll_move(
+        Some(geom(4000.0, 800.0)),
+        geom(4000.0, 700.0),
+        600.0,
+        500.0,
+    ));
+
+    // Unchanged offset is NOT user movement.
+    assert!(!is_user_scroll_move(
+        Some(geom(4000.0, 800.0)),
+        geom(4200.0, 800.0),
+        600.0,
+        600.0,
+    ));
+}
+
+#[test]
+fn leaving_the_edge_rearms_a_continuous_upward_scroll_gesture() {
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut burst = UpwardBurst::default();
+    burst.observe(start);
+    burst.consume_current();
+    // Staying at the edge keeps continuous ticks consumed.
+    burst.observe(start + Duration::from_millis(50));
+    assert!(!burst.available());
+    // Leaving the edge (e.g. shifted down by a prepended page) re-arms the next approach.
+    burst.leave_edge();
+    burst.observe(start + Duration::from_millis(100));
+    assert!(burst.available());
 }

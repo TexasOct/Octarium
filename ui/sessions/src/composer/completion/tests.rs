@@ -59,6 +59,86 @@ fn menu() -> (Binding, Completion, Scope, CompletionView) {
 }
 
 #[test]
+fn compact_is_an_application_row_independent_of_discovery_and_is_capability_gated() {
+    let (_, mut completion, mut scope, mut view) = menu();
+    scope.snapshot.text = "/comp".into();
+    scope.snapshot.selection = Selection { anchor: 5, head: 5 };
+    view.compaction = true;
+    let inventory = view.inventory.take();
+    view.state = DiscoveryState::Pending;
+    assert!(!completion.sync(Some(scope.clone()), &view));
+    let row = completion.rows()[0].clone();
+    assert_eq!(row.label(), "compact");
+    assert!(row.description.starts_with("Application"));
+
+    view.inventory = inventory;
+    Arc::make_mut(view.inventory.as_mut().unwrap()).commands = vec![
+        SessionCommand::from("compact"),
+        SessionCommand::from("compare"),
+    ];
+    view.state = DiscoveryState::Ready;
+    completion.sync(Some(scope.clone()), &view);
+    assert_eq!(
+        completion
+            .rows()
+            .iter()
+            .map(Intent::label)
+            .collect::<Vec<_>>(),
+        ["compact", "compare"]
+    );
+
+    view.compaction = false;
+    completion.sync(Some(scope.clone()), &view);
+    assert_eq!(
+        completion
+            .rows()
+            .iter()
+            .map(Intent::label)
+            .collect::<Vec<_>>(),
+        ["compare"]
+    );
+    assert!(completion.accept(&row).is_none());
+
+    view.compaction = true;
+    scope.snapshot.text = "See /comp".into();
+    scope.snapshot.selection = Selection { anchor: 9, head: 9 };
+    completion.sync(Some(scope), &view);
+    assert_eq!(
+        completion
+            .rows()
+            .iter()
+            .map(Intent::label)
+            .collect::<Vec<_>>(),
+        ["compare"]
+    );
+}
+
+#[test]
+fn only_failed_or_uncertain_discoveries_surface_a_warning() {
+    let (_, mut completion, mut scope, mut view) = menu();
+    scope.snapshot.text = "/nomatch".into();
+    scope.snapshot.selection = Selection { anchor: 8, head: 8 };
+    view.status = "Discovery notice".into();
+    for state in [
+        DiscoveryState::Idle,
+        DiscoveryState::Pending,
+        DiscoveryState::Ready,
+    ] {
+        view.state = state;
+        completion.sync(Some(scope.clone()), &view);
+        assert!(completion.rows().is_empty());
+        assert!(completion.warning.is_empty(), "{state:?}");
+    }
+    for state in [DiscoveryState::Refused, DiscoveryState::Uncertain] {
+        view.state = state;
+        completion.sync(Some(scope.clone()), &view);
+        assert_eq!(completion.warning, view.status);
+    }
+    completion.refuse_admission("Could not submit discovery".into());
+    assert_eq!(completion.warning, "Could not submit discovery");
+}
+
+#[test]
 fn unchanged_catalog_reuses_filtered_rows_and_selection_without_rediscovery() {
     let (binding, mut completion, scope, view) = menu();
     let policy = completion.policy(&binding).unwrap();

@@ -608,6 +608,135 @@ fn queue_mailbox_projects_backend_cards_dispatches_all_actions_and_fences_stale_
 }
 
 #[test]
+fn compact_uses_native_command_and_clears_draft_only_after_success() {
+    use octarium_api::{Command as BackendCommand, CommandResult, snapshots::InputCapabilities};
+    use octarium_domain::ConversationDrafts;
+
+    let mut f = Fixture::new();
+    let key = f.rows[0].key.clone();
+    let backend: BackendHandle = f.backend.clone();
+    let directory = tempfile::tempdir().unwrap();
+    let store = octarium_store::persistence::SessionDraftStore::new(
+        directory.path(),
+        octarium_store::persistence::DraftScope::new(
+            key.workspace.backend.clone(),
+            key.workspace.workspace.clone(),
+        ),
+    );
+    let text = "/compact  保留测试细节 ";
+    let saved = store
+        .commit(
+            &key,
+            0,
+            ConversationDrafts {
+                prompt: text.into(),
+                ..Default::default()
+            },
+            vec![],
+        )
+        .unwrap();
+    f.handle
+        .with(|owner| {
+            owner
+                .composers
+                .insert_loaded_test_draft(key.clone(), store.start().unwrap(), saved)
+        })
+        .unwrap();
+    f.handle.reconcile(
+        f.snapshots.get(&key).unwrap(),
+        Some(&f.backend.service),
+        false,
+    );
+    f.handle.focus(&backend, &key).unwrap();
+    f.backend
+        .try_next()
+        .unwrap()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(key.clone())))
+        .unwrap();
+    f.owner.poll_draft_receipts();
+
+    for submission in 1..=3 {
+        Arc::make_mut(f.snapshots.get_mut(&key).unwrap()).input_capabilities =
+            Some(InputCapabilities::new(false, false, submission != 1));
+        let view = f
+            .handle
+            .composer_view(&f.snapshots[&key], Some(&f.backend.service));
+        assert!(view.sendable, "{:?}", view.status);
+        assert_eq!(view.text, text);
+        f.mailbox
+            .send(
+                1,
+                SendIntent {
+                    submission,
+                    key: key.clone(),
+                    service: f.backend.service.clone(),
+                    generation: Some(1),
+                    incarnation: Some(1),
+                    slot: view.slot,
+                    mode: view.mode.unwrap(),
+                    text: view.text,
+                    images: view.images,
+                    files: view.files,
+                    occurrences: vec![],
+                    binding: view.binding,
+                    restoration: view.restoration,
+                    durable_revision: view.durable_revision.unwrap(),
+                },
+            )
+            .unwrap();
+        let outcome = f.inbox.dispatch(
+            &mut f.handle,
+            Admission {
+                request: 1,
+                published: 1,
+                backend: Some(&backend),
+                owner: Some(&mut f.owner),
+                snapshots: &f.snapshots,
+                project: &|_| None,
+            },
+        );
+        assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        let view = f
+            .handle
+            .composer_view(&f.snapshots[&key], Some(&f.backend.service));
+        assert_eq!(view.text, text);
+        if submission == 1 {
+            assert!(f.backend.try_next().is_none());
+            assert!(view.notice.is_some());
+            continue;
+        }
+        let send = f.backend.try_next().expect("native compact request");
+        let BackendCommand::CompactSession {
+            lease,
+            custom_instructions,
+        } = &send.payload
+        else {
+            panic!("/compact must not be submitted as a prompt");
+        };
+        assert_eq!(lease.session, key);
+        assert_eq!(lease.service, f.backend.service);
+        assert_eq!(lease.generation, 1);
+        assert_eq!(custom_instructions.as_deref(), Some("保留测试细节"));
+        assert!(f.backend.try_next().is_none());
+        send.completion
+            .complete(if submission == 2 {
+                Err(BackendError::new(ErrorCode::Busy, "Runtime is busy"))
+            } else {
+                Ok(CommandResult::Applied { revision: 0 })
+            })
+            .unwrap();
+        f.owner.poll_draft_receipts();
+    }
+    assert!(
+        f.handle
+            .composer_view(&f.snapshots[&key], Some(&f.backend.service))
+            .text
+            .is_empty()
+    );
+}
+
+#[test]
 fn multiple_sends_enqueue_exact_files_images_caption_and_keep_new_unsent_occurrences() {
     use octarium_api::{
         Command as BackendCommand, CommandResult,
@@ -1776,7 +1905,7 @@ fn load_older_reports_the_real_mailbox_capacity_and_carries_only_the_follow_paus
                 action: Navigation::Follow(false),
                 ..
             }),
-            false,
+            HistoryRequest::Older,
         ))
     ));
 

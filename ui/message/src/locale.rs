@@ -1,5 +1,5 @@
 //! Per-panel localization and presentation-only mapping of semantic states.
-use std::{cell::RefCell, rc::Rc};
+use std::sync::{Arc, Mutex};
 
 use octarium_domain::session::message::{ExtensionMethod, MessageRole};
 
@@ -12,19 +12,22 @@ use crate::{
 };
 
 #[derive(Clone)]
-pub struct SessionLocale(Rc<RefCell<I18n>>);
+pub struct SessionLocale(Arc<Mutex<I18n>>);
 
 impl SessionLocale {
     pub fn new(locale: SupportedLocale) -> Self {
-        Self(Rc::new(RefCell::new(I18n::new(locale))))
+        Self(Arc::new(Mutex::new(I18n::new(locale))))
     }
 
     pub fn set_locale(&self, locale: SupportedLocale) {
-        self.0.borrow_mut().set_locale(locale);
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_locale(locale);
     }
 
     pub fn locale(&self) -> SupportedLocale {
-        self.0.borrow().locale()
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).locale()
     }
 
     pub fn text(&self, id: MessageId) -> String {
@@ -32,11 +35,17 @@ impl SessionLocale {
     }
 
     pub fn tr(&self, id: MessageId, args: &[(&'static str, UiValue)]) -> String {
-        self.0.borrow_mut().tr(id, args)
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tr(id, args)
     }
 
     pub fn render(&self, text: &UiText) -> String {
-        self.0.borrow_mut().render(text)
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .render(text)
     }
 }
 

@@ -7,10 +7,8 @@
 //! ledger. The drafts, queue, actions and inspections modules each add their
 //! own operations to the handle.
 use std::{
-    cell::RefCell,
     collections::HashMap,
-    rc::{Rc, Weak},
-    sync::Arc,
+    sync::{Arc, Mutex, Weak},
 };
 
 use octarium_api::{BackendError, ErrorCode, SessionKey, snapshots::SessionSnapshot};
@@ -36,9 +34,9 @@ pub(super) struct Custody {
 }
 
 impl Custody {
-    fn open(factory: DraftFactory) -> Rc<RefCell<Self>> {
+    fn open(factory: DraftFactory) -> Arc<Mutex<Self>> {
         let open = factory.open;
-        Rc::new(RefCell::new(Self {
+        Arc::new(Mutex::new(Self {
             composers: Composers::new(move |key| open(key)),
             actions: Actions::default(),
             inspections: Inspections::default(),
@@ -76,7 +74,7 @@ impl Custody {
 /// every controller owner revokes it.
 #[derive(Clone, Default)]
 pub struct SessionHandle {
-    owner: Weak<RefCell<Custody>>,
+    owner: Weak<Mutex<Custody>>,
 }
 
 impl SessionHandle {
@@ -86,9 +84,7 @@ impl SessionHandle {
 
     pub(super) fn with<R>(&self, operation: impl FnOnce(&mut Custody) -> R) -> Result<R, String> {
         let owner = self.owner.upgrade().ok_or("Session owner is unavailable")?;
-        let mut owner = owner
-            .try_borrow_mut()
-            .map_err(|_| "Session owner is busy")?;
+        let mut owner = owner.try_lock().map_err(|_| "Session owner is busy")?;
         Ok(operation(&mut owner))
     }
 
@@ -96,7 +92,7 @@ impl SessionHandle {
     /// owner is settled: there is nothing left that this handle could drain.
     pub fn is_settled(&self) -> bool {
         match self.owner.upgrade() {
-            Some(owner) => owner.try_borrow().is_ok_and(|owner| owner.is_settled()),
+            Some(owner) => owner.try_lock().is_ok_and(|owner| owner.is_settled()),
             None => true,
         }
     }
@@ -110,7 +106,11 @@ impl SessionHandle {
 impl SessionController {
     pub fn handle(&self) -> SessionHandle {
         SessionHandle {
-            owner: self.custody.as_ref().map(Rc::downgrade).unwrap_or_default(),
+            owner: self
+                .custody
+                .as_ref()
+                .map(Arc::downgrade)
+                .unwrap_or_default(),
         }
     }
 
@@ -130,9 +130,7 @@ impl SessionController {
         let withdrawn = previous.iter().all(|owner| {
             owner.observation_withdrawn()
                 && owner.custody.as_ref().is_none_or(|custody| {
-                    custody
-                        .try_borrow()
-                        .is_ok_and(|custody| custody.withdrawn())
+                    custody.try_lock().is_ok_and(|custody| custody.withdrawn())
                 })
         });
         if !withdrawn
@@ -175,7 +173,13 @@ impl SessionController {
     pub fn poll_draft_changes(&mut self) -> Vec<SessionKey> {
         self.custody
             .as_ref()
-            .map(|owner| owner.borrow_mut().composers.tick())
+            .map(|owner| {
+                owner
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .composers
+                    .tick()
+            })
             .unwrap_or_default()
     }
 }

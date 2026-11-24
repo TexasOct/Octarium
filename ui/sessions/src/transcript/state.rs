@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use nsh_core::prelude::*;
 
 use super::ReadingSource;
-use crate::{
-    rows::{TranscriptRow, find_row},
+use octarium_ui_message::{
+    rows::{RowId, TranscriptRow, find_row},
     view::Disclosures,
 };
 
@@ -37,7 +37,7 @@ pub(super) fn retire_disclosures(
     namespace: u64,
     previous: Option<u64>,
 ) {
-    let keep = |id: crate::rows::RowId| {
+    let keep = |id: RowId| {
         if previous.is_some_and(|old| old != namespace && id.namespace() == old) {
             return false;
         }

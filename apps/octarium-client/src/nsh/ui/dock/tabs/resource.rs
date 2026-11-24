@@ -12,6 +12,10 @@ type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 pub(super) struct Context<'a> {
     pub(super) copy: Locale,
     pub(super) model: &'a Model,
+    pub(super) saved_session_labels: Option<&'a (
+        octarium_api::WorkspaceKey,
+        Rc<octarium_store::workspaces::layout::SessionTabLabels>,
+    )>,
     pub(super) file_label: Option<&'a FileTabLabel>,
     pub(super) terminals: Signal<HashMap<u64, Projection>>,
 }

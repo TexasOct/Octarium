@@ -1,11 +1,70 @@
-//! History demand and prepend anchoring follow upward reading intent.
+//! History demand, scroll classification and prepend anchoring.
+use nsh_core::prelude::{Points, Size};
+use octarium_ui_message::rows::{RowId, TranscriptRow};
 use octarium_ui_theme::style::space;
 
 use super::HistoryLoad;
 
+/// Scroll offsets up to the list's top padding (`space::LG`) are within the
+/// top-edge zone where row 0 starts below the viewport top. Add 1 pt slack for
+/// floating-point rounding and layout boundaries.
+pub(super) const TOP_EDGE_OFFSET: f32 = space::LG + 1.0;
+
+/// Prefetch the next newer sliding-window chunk once the reader approaches
+/// within this many rows of the `SessionHistoryGap` boundary.
+pub(super) const NEWER_PREFETCH_ROWS: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ScrollGeometry {
+    pub content: Size<Points>,
+    pub viewport: Size<Points>,
+    pub zoom_scale: f32,
+}
+
+/// Whether an `on_scroll` offset change reflects genuine user/input motion
+/// rather than viewport resizing, native above-viewport height-measurement
+/// `ScrollBy` compensation, or shrinking content clamping the bottom edge.
+pub(super) fn is_user_scroll_move(
+    previous: Option<ScrollGeometry>,
+    current: ScrollGeometry,
+    old_y: f32,
+    new_y: f32,
+) -> bool {
+    let Some(previous) = previous else {
+        return false;
+    };
+    let delta_y = new_y - old_y;
+    if delta_y.abs() <= f32::EPSILON {
+        return false;
+    }
+    if previous.viewport != current.viewport
+        || (previous.zoom_scale - current.zoom_scale).abs() > f32::EPSILON
+    {
+        return false;
+    }
+    let delta_h = current.content.height.0 - previous.content.height.0;
+    let remaining = current.content.height.0 - current.viewport.height.0 - new_y;
+    let pure_compensation = delta_h.abs() > 0.5 && (delta_y - delta_h).abs() <= 1.0;
+    let bottom_clamped =
+        delta_h < -0.5 && delta_y < 0.0 && remaining <= 1.0 && delta_y >= delta_h - 1.0;
+    !pure_compensation && !bottom_clamped
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PageDirection {
+    Earlier,
+    Newer,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct EdgeAnchor {
-    pub row: crate::rows::RowId,
+    pub row: RowId,
+    /// First source key of `row` so an activity group that merges across a page
+    /// boundary (changing its header `RowId`) still resolves to the merged row.
+    pub source: Option<(u64, u64)>,
+    /// Next row after `row` before the splice as a final fallback if `row`
+    /// disappeared without a matching source.
+    pub next_row: Option<RowId>,
     pub intra: f32,
     pub scroll_y: f32,
 }
@@ -13,22 +72,72 @@ pub(super) struct EdgeAnchor {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Prepend {
     pub id: u64,
+    pub direction: PageDirection,
     pub fence: DemandFence,
     pub anchor: Option<EdgeAnchor>,
+    pub first_row: Option<EdgeAnchor>,
     pub retrying_failure: bool,
 }
 
-/// The row at the measured index must still be the row the reader held when
-/// measurement began. An unrelated tail append or layout change keeps the
-/// anchor valid; a replaced row at that index invalidates it.
-pub(super) fn anchor_row_preserved<T: PartialEq>(
-    measured: &[T],
-    current: &[T],
+pub(super) fn edge_anchor_at(
+    rows: &[TranscriptRow],
     index: usize,
-) -> bool {
-    measured
-        .get(index)
-        .is_some_and(|row| current.get(index) == Some(row))
+    intra: f32,
+    scroll_y: f32,
+) -> Option<EdgeAnchor> {
+    let row = rows.get(index)?;
+    Some(EdgeAnchor {
+        row: row.id,
+        source: row.sources.first().copied(),
+        next_row: rows.get(index + 1).map(|next| next.id),
+        intra,
+        scroll_y,
+    })
+}
+
+pub(super) fn visible_edge_anchor(
+    rows: &[TranscriptRow],
+    viewable: Option<(usize, usize)>,
+    scroll_y: f32,
+) -> Option<EdgeAnchor> {
+    if at_top_edge(scroll_y) {
+        edge_anchor_at(rows, 0, top_edge_intra(scroll_y), scroll_y.max(0.0))
+    } else {
+        let index = viewable.map_or(0, |(start, _)| start);
+        edge_anchor_at(rows, index, 0.0, scroll_y)
+    }
+}
+
+pub(super) fn resolve_anchor_index(rows: &[TranscriptRow], anchor: EdgeAnchor) -> Option<usize> {
+    rows.iter()
+        .position(|row| row.id == anchor.row)
+        .or_else(|| {
+            anchor
+                .source
+                .and_then(|source| rows.iter().position(|row| row.sources.contains(&source)))
+        })
+        .or_else(|| {
+            anchor
+                .next_row
+                .and_then(|next| rows.iter().position(|row| row.id == next))
+        })
+}
+
+pub(super) fn at_top_edge(scroll_y: f32) -> bool {
+    scroll_y <= TOP_EDGE_OFFSET
+}
+
+/// Exact intra-row offset of row 0 when the outer scroll is within the top edge
+/// zone (`scroll_y <= space::LG`). Matches `ListState::scroll_position()` for a
+/// parent-viewport list starting at `outer_start = space::LG`.
+pub(super) fn top_edge_intra(scroll_y: f32) -> f32 {
+    scroll_y.max(0.0) - space::LG
+}
+
+/// Negative overscroll rebound (e.g. macOS rubber-band returning from `-20` to
+/// `0`) increases `y`, but is not a downward reading reversal.
+pub(super) fn is_downward_reversal(old_y: f32, new_y: f32) -> bool {
+    new_y > old_y && new_y > 1.0
 }
 
 pub(super) fn can_request(
@@ -72,6 +181,13 @@ impl UpwardBurst {
 
     pub fn consume_current(&mut self) {
         self.consumed = Some(self.id);
+    }
+
+    /// Leaving the trigger edge (for instance after a prepended page moves the
+    /// viewport away from the top) arms the next approach even within a single
+    /// continuous scroll gesture.
+    pub fn leave_edge(&mut self) {
+        self.consumed = None;
     }
 }
 
@@ -149,13 +265,6 @@ pub(super) fn demand_accepted(
             || (at_start && admitted.direction_revision == current.direction_revision))
 }
 
-/// A sample taken while the reader was still moving can name a row from the
-/// old offset. Reaching the hard top is the one case without native splice
-/// compensation, so allow one remeasurement there and no more.
-pub(super) fn needs_remeasurement(before_y: f32, current_y: f32, remeasured: bool) -> bool {
-    !remeasured && current_y <= 1.0 && (current_y - before_y).abs() > 1.0
-}
-
 /// One admitted demand per source may be measuring. Dropping the guard is the
 /// only clear path, so a cancelled or failed attempt cannot keep the next
 /// demand out.
@@ -193,6 +302,34 @@ pub(super) fn should_prefetch(
         && y < previous_y
         && y <= (viewport_height * 0.75).max(space::LG * 4.0)
         && has_earlier
+        && !load.is_some_and(|load| load.is_loading() || matches!(load, HistoryLoad::Failed(_)))
+}
+
+pub(super) fn near_newer_edge(
+    viewable: Option<(usize, usize)>,
+    gap_index: Option<usize>,
+    remaining: f32,
+    viewport_height: f32,
+) -> bool {
+    if let (Some((_, end)), Some(gap_index)) = (viewable, gap_index) {
+        end.saturating_add(NEWER_PREFETCH_ROWS) >= gap_index
+    } else {
+        remaining <= (viewport_height * 0.75).max(space::LG * 4.0)
+    }
+}
+
+pub(super) fn should_prefetch_newer(
+    stable_geometry: bool,
+    previous_y: f32,
+    y: f32,
+    near_edge: bool,
+    has_newer: bool,
+    load: Option<HistoryLoad>,
+) -> bool {
+    stable_geometry
+        && is_downward_reversal(previous_y, y)
+        && near_edge
+        && has_newer
         && !load.is_some_and(|load| load.is_loading() || matches!(load, HistoryLoad::Failed(_)))
 }
 

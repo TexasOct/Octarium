@@ -187,7 +187,7 @@ isolated pasteboard probes are not native IME, physical Cmd-V, AX or screenshots
 | [queue.rs](src/controller/queue.rs), [queue/](src/controller/queue/) | Stop originals, successful-clear restoration, recovery consumer and claim/ACK observers, with the source snapshots restoration needs |
 | [actions.rs](src/controller/actions.rs), [actions/](src/controller/actions/) | Original `SessionSettings`, atomic `CreateSessionWithProjectAgent` and command `Discoveries`, with handles, created-session receipts, catalogs and watermarks |
 | [inspections.rs](src/controller/inspections.rs) | Original child Inspect/Refresh requests: exact scope/generation/target revalidation, the original handle, unknown-outcome tombstones, correlated reply adoption and the retained `ui-subagents` `Reader` per request |
-| [history.rs](src/controller/history.rs) | Per-session saved-history paging and navigation: opaque cursor, bounded prefix, source-view fence, `MessageWindow`-style viewport validation, Follow/JumpLatest, and live-snapshot projection. `SessionMailbox::load_older`/`navigate_messages` are the UI entries |
+| [history.rs](src/controller/history.rs) | Per-session saved-history paging and navigation: opaque cursor, bounded prefix, source-view fence, the retained entry window, its admission bound and check ([admission.rs](src/controller/history/admission.rs)), Follow/JumpLatest, and live-snapshot projection. `SessionMailbox::load_older`/`navigate_messages` are the UI entries |
 | [mailbox.rs](src/controller/mailbox.rs) | The UI↔worker crossing. `SessionMailbox` (UI) implements `SessionPort` plus focus, inspection and created-session receipts and only queues. `SessionInbox` (worker) applies the latest edit per draft slot with bounded EditAck storage, dispatches intents against the connection's request fence, the published model's request and the current snapshots (composition gates, refusal text, stale intents never retargeted), records `Watermarks` and projects only source- or locally-dirty rows' session views (returning exact rebuilt keys; unchanged rows keep their published row handle). The worker supplies Backend, observing controller, snapshots and registry project lookup; App-level errors return as `Outcome::error` |
 
 Views and the connection worker receive only a `SessionHandle`. Cloning or
@@ -222,8 +222,10 @@ Sessions mailbox: missing snapshots can admit an original Open once per service
 identity. Stale or not-yet-published attempts release their queue marker so the
 next reconciliation can retry admission; admitted outcomes are not replayed.
 
-The NSH reading column mounts [`history_feedback`](src/history_feedback.rs)
-with the transcript’s paging state and retry action.
+The NSH reading column mounts [`transcript`](src/transcript.rs) (own-viewport
+virtual list scrolling, follow/pause, paging demand, prepend anchoring,
+[`jump_latest`](src/transcript.rs) and passive excerpt preview) together with
+[`history_feedback`](src/history_feedback.rs) for paging state and retry actions.
 
 History paging is mounted here: [`controller/history.rs`](src/controller/history.rs)
 owns the per-session page cursor, bounded saved-history prefix and in-flight

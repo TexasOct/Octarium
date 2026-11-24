@@ -1,4 +1,4 @@
-//! Agent-only slash completion: the query scope, the menu rows and the insertion
+//! Slash completion: the query scope, the menu rows and the insertion
 //! the menu proposes to the composer binding.
 //!
 //! Catalog authority remains with the original controller-owned Discoveries in
@@ -22,7 +22,7 @@ mod query;
 #[cfg(test)]
 mod tests;
 
-/// One advertised command row.
+/// One Agent or application command row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intent {
     pub command: String,
@@ -63,11 +63,11 @@ pub struct Insertion {
     pub version: u64,
 }
 
-/// The completion surface's state. Rows are advertised commands, never demo data.
+/// The completion surface's state. Application rows are not Agent inventory.
 #[derive(Clone, Default, PartialEq)]
 pub struct Completion {
     pub insertion: Option<Insertion>,
-    pub status: String,
+    pub warning: String,
     pub retry: bool,
     pub refusal: Option<String>,
     rows: Vec<Intent>,
@@ -75,6 +75,8 @@ pub struct Completion {
     scope: Option<Scope>,
     blocked: bool,
     inventory: Option<Arc<CommandInventory>>,
+    inventory_usable: bool,
+    offer_compact: bool,
     query: Option<Query>,
     menu: u64,
     sequence: u64,
@@ -153,6 +155,7 @@ impl Completion {
     }
 
     pub fn refuse_admission(&mut self, error: String) {
+        self.warning.clone_from(&error);
         self.refusal = Some(error);
         self.discovery = None;
     }
@@ -181,7 +184,36 @@ impl Completion {
         let query = scope
             .as_ref()
             .and_then(|scope| Query::capture(&scope.snapshot));
-        let changed = self.scope != scope || self.inventory != view.inventory;
+        let original_unsettled = matches!(
+            view.state,
+            DiscoveryState::Pending | DiscoveryState::Refused | DiscoveryState::Uncertain
+        );
+        let offer_compact = view.compaction
+            && scope
+                .as_ref()
+                .zip(query.as_ref())
+                .is_some_and(|(scope, query)| {
+                    scope.snapshot.text[..query.start].trim().is_empty()
+                        && crate::COMPACT_COMMAND.starts_with(&query.prefix)
+                });
+        let inventory_usable = view.inventory.as_ref().is_some_and(|inventory| {
+            scope
+                .as_ref()
+                .and_then(|scope| scope.target.as_ref())
+                .is_some_and(|target| {
+                    inventory.lease.service == target.service
+                        && inventory.lease.session == target.session
+                        && Some(inventory.lease.generation) == target.generation
+                        && inventory.incarnation == target.incarnation
+                        && (!original_unsettled || inventory.version.is_some())
+                })
+        });
+        let changed = self.scope != scope
+            || self.inventory != view.inventory
+            || self.offer_compact != offer_compact
+            || self.inventory_usable != inventory_usable;
+        self.offer_compact = offer_compact;
+        self.inventory_usable = inventory_usable;
         if changed {
             self.menu = self.menu.saturating_add(1);
             self.selected = 0;
@@ -191,19 +223,8 @@ impl Completion {
         self.query = query;
         self.inventory = view.inventory.clone();
         let previous_rows = std::mem::take(&mut self.rows);
-        self.status = if self.query.is_some() {
-            self.refusal.clone().unwrap_or_else(|| {
-                if self.discovery.is_some() && view.state == DiscoveryState::Idle {
-                    "Awaiting command discovery admission…".into()
-                } else {
-                    view.status.clone()
-                }
-            })
-        } else {
-            String::new()
-        };
+        self.warning.clear();
         if self.scope.is_some() && self.dismissed == self.scope {
-            self.status.clear();
             return false;
         }
         let Some(scope) = self
@@ -216,65 +237,59 @@ impl Completion {
         let Some(query) = self.query.as_ref() else {
             return false;
         };
-        let original_unsettled = matches!(
-            view.state,
-            DiscoveryState::Pending | DiscoveryState::Refused | DiscoveryState::Uncertain
-        );
-        // Discoveries independently selects the current versioned inventory and
-        // retains the original request's status. Neither is authority for the other.
-        if let Some(inventory) = &view.inventory {
-            let valid = scope.target.as_ref().is_some_and(|target| {
-                scope.source.key.as_ref() == Some(&target.session)
-                    && inventory.lease.service == target.service
-                    && inventory.lease.session == target.session
-                    && Some(inventory.lease.generation) == target.generation
-                    && inventory.incarnation == target.incarnation
-                    && (!original_unsettled || inventory.version.is_some())
-            });
-            if valid {
-                // Frame publications often change unrelated session facts. Keep
-                // the advertised/filter result and selection without rescanning
-                // the catalog while this exact scope and inventory are unchanged.
-                self.rows = if !changed && !previous_rows.is_empty() {
-                    previous_rows
-                } else {
-                    inventory
-                        .commands
-                        .iter()
-                        .filter(|command| {
-                            !command.name.is_empty()
-                                && !command.name.starts_with('/')
-                                && !command.name.chars().any(char::is_whitespace)
-                                && command.name.starts_with(&query.prefix)
-                        })
-                        .map(|command| Intent {
-                            command: command.name.clone(),
+        if let Some(warning) = self.refusal.as_ref().or_else(|| {
+            matches!(
+                view.state,
+                DiscoveryState::Refused | DiscoveryState::Uncertain
+            )
+            .then_some(&view.status)
+        }) {
+            self.warning.clone_from(warning);
+        }
+        let Some(target) = scope
+            .target
+            .as_ref()
+            .filter(|target| scope.source.key.as_ref() == Some(&target.session))
+        else {
+            return false;
+        };
+        // Frame publications often change unrelated facts. Reuse filtered rows
+        // while the exact scope, catalog and capability are unchanged.
+        if !changed && !previous_rows.is_empty() {
+            self.rows = previous_rows;
+        } else {
+            if offer_compact {
+                self.rows.push(Intent {
+                    command: crate::COMPACT_COMMAND.into(),
+                    description: "Application · Compact conversation context".into(),
+                    menu: self.menu,
+                });
+            }
+            if let Some(inventory) = view.inventory.as_ref().filter(|_| inventory_usable) {
+                self.rows
+                    .extend(inventory.commands.iter().filter_map(|command| {
+                        let name = &command.name;
+                        (!name.is_empty()
+                            && !name.starts_with('/')
+                            && !name.chars().any(char::is_whitespace)
+                            && name != crate::COMPACT_COMMAND
+                            && name.starts_with(&query.prefix))
+                        .then(|| Intent {
+                            command: name.clone(),
                             description: command.description.clone().unwrap_or_default(),
                             menu: self.menu,
                         })
-                        .collect()
-                };
-                if self.rows.is_empty() {
-                    let empty = if inventory.commands.is_empty() {
-                        "No advertised agent commands"
-                    } else {
-                        "No matching agent commands"
-                    };
-                    if !self.status.is_empty() {
-                        self.status.push('\n');
-                    }
-                    self.status.push_str(empty);
-                }
+                    }));
             }
+        }
+        if view.inventory.is_some() {
             return false;
         }
         if original_unsettled {
             return false;
         }
         if view.state == DiscoveryState::Idle && view.enabled && !self.blocked {
-            let Some(target) = scope.target.clone() else {
-                return false;
-            };
+            let target = target.clone();
             if !self.attempted.contains(&(scope.request, target.clone())) {
                 let Some(submission) = self.sequence.checked_add(1) else {
                     return false;
@@ -282,7 +297,6 @@ impl Completion {
                 self.sequence = submission;
                 self.attempted.push((scope.request, target.clone()));
                 self.discovery = Some((scope.request, target, submission));
-                self.status = "Discovering advertised agent commands…".into();
                 return true;
             }
         }

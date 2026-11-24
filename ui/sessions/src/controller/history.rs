@@ -19,12 +19,13 @@ use octarium_domain::session::history::SessionEntry;
 use octarium_logging::Logger;
 use octarium_ui_message::{
     navigation::{Navigation, NavigationIntent, NavigationView, ViewportSample},
-    rows::TranscriptRow,
+    rows::{RowId, TranscriptRow},
     transcripts::{CapturedViewport, HistoryJoin, Transcripts},
-    window::{AdmissionError, checked_entries},
 };
 
+mod admission;
 mod logging;
+use admission::{AdmissionError, MAX_WINDOW_ENTRIES, checked_entries};
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +39,32 @@ const READ_STATE_GRACE: Duration = Duration::from_millis(150);
 /// Bound retry admissions in one command pass so many overdue lanes cannot
 /// monopolize the backend queue. Remaining due lanes wait for the next pass.
 const MAX_RETRY_ADMISSIONS: usize = 4;
+/// Default maximum entries per evicted newer chunk (half of the 512-entry
+/// page budget so an anchored reload overlaps the retained tail).
+const DEFAULT_NEWER_CHUNK_ENTRIES: usize = 256;
+/// Safety cap on tracked newer-chunk anchors for one sliding lane.
+const MAX_NEWER_CHUNKS: usize = 4096;
+
+/// Direction of one saved-history page request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryRequest {
+    Tail,
+    Older,
+    Newer,
+}
+
+/// One evicted newer slice recorded when sliding upward at the window cap.
+/// `anchor` is the exclusive upper native entry ID immediately following this
+/// slice (`read_tail_before(anchor)` reads strictly older than `anchor`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NewerChunk {
+    anchor: Option<String>,
+    expected_first: Option<String>,
+    expected_last: Option<String>,
+    /// Newest verified active-branch `(id, parent_id)` inside this chunk at
+    /// eviction time, used to advance the projector seed when sliding back down.
+    verified_leaf: Option<(String, Option<String>)>,
+}
 
 /// Local read admission for one lane. A lane owns at most one receipt or one
 /// scheduled retry, so loading is derived instead of stored separately.
@@ -47,12 +74,12 @@ enum ReadState {
         request: RequestHandle<QueryResult>,
         generation: u64,
         retry_spent: bool,
-        tail: bool,
+        direction: HistoryRequest,
     },
     Waiting {
         due: Instant,
         generation: u64,
-        tail: bool,
+        direction: HistoryRequest,
     },
 }
 
@@ -103,6 +130,19 @@ struct PagedSession {
     revision: u64,
     read: ReadState,
     next_older: Option<String>,
+    /// Older entries were evicted from the front while sliding downward, so
+    /// scrolling back up must reopen anchored at the second retained entry.
+    older_evicted: bool,
+    /// Stack of evicted newer slices (top = immediately newer than `entries.last()`).
+    newer_anchors: Vec<NewerChunk>,
+    /// Largest page entry count observed from this adapter; sizes newer chunks
+    /// so reloads overlap the retained tail.
+    observed_page_entries: usize,
+    /// Verified leaf checkpoint restored by a newer-page install, applied to
+    /// `Transcripts` on the next projection.
+    pending_newer_leaf: Option<(String, Option<String>)>,
+    /// RowId of the projected `SessionHistoryGap` notice, if present.
+    gap_row: Option<RowId>,
     tail_available: bool,
     tail_anchor: Option<String>,
     stale: bool,
@@ -187,6 +227,11 @@ impl PagedSession {
             revision: 0,
             read: ReadState::Idle,
             next_older: None,
+            older_evicted: false,
+            newer_anchors: Vec::new(),
+            observed_page_entries: 0,
+            pending_newer_leaf: None,
+            gap_row: None,
             tail_available: false,
             tail_anchor: None,
             stale: false,
@@ -213,7 +258,19 @@ impl PagedSession {
         if self.pages == 0 {
             self.tail_available
         } else {
-            self.next_older.is_some() || (self.stale && self.tail_available)
+            self.next_older.is_some() || self.older_evicted || (self.stale && self.tail_available)
+        }
+    }
+
+    fn has_newer(&self) -> bool {
+        self.pages > 0 && !self.newer_anchors.is_empty()
+    }
+
+    fn newer_chunk_limit(&self) -> usize {
+        if self.observed_page_entries > 0 {
+            (self.observed_page_entries / 2).clamp(1, DEFAULT_NEWER_CHUNK_ENTRIES)
+        } else {
+            DEFAULT_NEWER_CHUNK_ENTRIES
         }
     }
 
@@ -233,6 +290,15 @@ impl PagedSession {
     }
 
     fn install_page(&mut self, page: SessionHistoryPage, tail: bool) -> Result<(), BackendError> {
+        self.install_older_page(page, tail, |_| None)
+    }
+
+    fn install_older_page(
+        &mut self,
+        page: SessionHistoryPage,
+        tail: bool,
+        verified_leaf: impl Fn(&[SessionEntry]) -> Option<(String, Option<String>)>,
+    ) -> Result<(), BackendError> {
         if page.session != self.key
             || page.service != self.service
             || page.incarnation != self.incarnation
@@ -242,12 +308,13 @@ impl PagedSession {
                 "history page belongs to another session, service or incarnation",
             ));
         }
-        if !tail && self.view.as_ref().is_some_and(|view| *view != page.view) {
+        let anchored_reopen = tail || (self.older_evicted && self.next_older.is_none());
+        if !anchored_reopen && self.view.as_ref().is_some_and(|view| *view != page.view) {
             return Err(reset_required());
         }
 
         let incoming = checked_entries(page.entries.iter()).map_err(admission_error)?;
-        let recovering = tail && !self.entries.is_empty();
+        let recovering = anchored_reopen && !self.entries.is_empty();
         // A fresh view may reuse native IDs after a rewrite. Proof requires
         // an identical retained record, not merely an incoming parent ID.
         let old_ids: HashSet<_> = self
@@ -276,17 +343,51 @@ impl PagedSession {
                 admission_error(AdmissionError::Disconnected)
             });
         }
-        if !tail
+        if !anchored_reopen
             && page.next_older.is_some()
             && (prepend == 0 || page.next_older == self.next_older)
         {
             return Err(admission_error(AdmissionError::Disconnected));
         }
-        // The viewport sample can be out of date while a request is in
-        // flight. Never evict from either edge based on that sample. The
-        // complete candidate must fit or neither its rows nor cursor commit.
-        self.entries = checked_entries(incoming[..prepend].iter().chain(&self.entries))
+        // Sliding window: when prepending older entries exceeds the window
+        // ceiling, evict the excess from the newer end and record exclusive
+        // anchors so downward scrolling can slide back through those entries.
+        let prepend_slice = &incoming[..prepend];
+        let total = prepend_slice.len().saturating_add(self.entries.len());
+        let evict_newer = total.saturating_sub(MAX_WINDOW_ENTRIES);
+        let keep_old = self.entries.len().saturating_sub(evict_newer);
+        let next_entries = checked_entries(prepend_slice.iter().chain(&self.entries[..keep_old]))
             .map_err(admission_error)?;
+        if !incoming.is_empty() {
+            self.observed_page_entries = self.observed_page_entries.max(incoming.len());
+        }
+        if evict_newer > 0 {
+            let evicted = &self.entries[keep_old..];
+            let chunk_limit = self.newer_chunk_limit();
+            let mut upper_anchor = self
+                .newer_anchors
+                .last()
+                .and_then(|top| top.expected_first.clone())
+                .or_else(|| self.tail_anchor.clone());
+            let mut end = evicted.len();
+            while end > 0 {
+                let start = end.saturating_sub(chunk_limit);
+                let chunk = &evicted[start..end];
+                let expected_first = chunk.first().and_then(|entry| entry.meta.id.clone());
+                let expected_last = chunk.last().and_then(|entry| entry.meta.id.clone());
+                if self.newer_anchors.len() < MAX_NEWER_CHUNKS {
+                    self.newer_anchors.push(NewerChunk {
+                        anchor: upper_anchor,
+                        expected_first: expected_first.clone(),
+                        expected_last,
+                        verified_leaf: verified_leaf(chunk),
+                    });
+                }
+                upper_anchor = expected_first;
+                end = start;
+            }
+        }
+        self.entries = next_entries;
         self.view = Some(page.view);
         self.pages = self.pages.saturating_add(1);
         self.revision = self.revision.saturating_add(1);
@@ -295,8 +396,117 @@ impl PagedSession {
             self.excerpt_requires_fresh_pages = false;
         }
         self.next_older = page.next_older;
+        self.older_evicted = false;
         self.stale = false;
         Ok(())
+    }
+
+    fn install_newer_page(&mut self, page: SessionHistoryPage) -> Result<bool, BackendError> {
+        if page.session != self.key
+            || page.service != self.service
+            || page.incarnation != self.incarnation
+        {
+            return Err(BackendError::new(
+                ErrorCode::ReadFailed,
+                "history page belongs to another session, service or incarnation",
+            ));
+        }
+        let Some(step) = self.newer_anchors.last().cloned() else {
+            return Ok(false);
+        };
+        let incoming = checked_entries(page.entries.iter()).map_err(admission_error)?;
+        if incoming.is_empty() {
+            return Err(reset_required());
+        }
+        let old_ids: HashSet<_> = self
+            .entries
+            .iter()
+            .filter_map(|entry| entry.meta.id.as_deref())
+            .collect();
+        let last_overlap = incoming.iter().rposition(|entry| {
+            entry
+                .meta
+                .id
+                .as_deref()
+                .is_some_and(|id| old_ids.contains(id))
+        });
+        let Some(last_overlap) = last_overlap else {
+            // If an adapter returned a short strict suffix of this chunk without
+            // reaching our retained tail, narrow the top anchor and retry once.
+            let split_id = incoming.first().and_then(|entry| entry.meta.id.clone());
+            let matches_end = step.expected_last.is_none()
+                || incoming.last().and_then(|entry| entry.meta.id.as_deref())
+                    == step.expected_last.as_deref();
+            if matches_end
+                && let Some(split) = split_id
+                && step.expected_first.as_deref() != Some(split.as_str())
+                && step.anchor.as_deref() != Some(split.as_str())
+                && self.newer_anchors.len() < MAX_NEWER_CHUNKS
+            {
+                if let Some(top) = self.newer_anchors.last_mut() {
+                    top.expected_first = Some(split.clone());
+                }
+                self.newer_anchors.push(NewerChunk {
+                    anchor: Some(split),
+                    expected_first: step.expected_first,
+                    expected_last: None,
+                    verified_leaf: None,
+                });
+                self.observed_page_entries = incoming.len();
+                return Ok(true);
+            }
+            return Err(reset_required());
+        };
+        let shared_prefix = &incoming[..=last_overlap];
+        let matched = if shared_prefix.len() > self.entries.len() {
+            shared_prefix.ends_with(&self.entries)
+        } else {
+            self.entries.ends_with(shared_prefix)
+        };
+        if !matched {
+            return Err(reset_required());
+        }
+        let append_slice = &incoming[last_overlap + 1..];
+        let total = self.entries.len().saturating_add(append_slice.len());
+        let evict_older = total.saturating_sub(MAX_WINDOW_ENTRIES);
+        let next_entries = checked_entries(self.entries[evict_older..].iter().chain(append_slice))
+            .map_err(admission_error)?;
+        let restored_leaf = step.verified_leaf.filter(|(leaf_id, leaf_parent)| {
+            next_entries.iter().any(|entry| {
+                entry.meta.id.as_deref() == Some(leaf_id.as_str())
+                    && entry.meta.parent_id == *leaf_parent
+            })
+        });
+        self.entries = next_entries;
+        self.newer_anchors.pop();
+        if self.newer_anchors.is_empty()
+            && let Some(live_anchor) = self.tail_anchor.as_deref()
+            && step.anchor.as_deref() != Some(live_anchor)
+            && !self
+                .entries
+                .iter()
+                .any(|entry| entry.meta.id.as_deref() == Some(live_anchor))
+        {
+            self.newer_anchors.push(NewerChunk {
+                anchor: Some(live_anchor.to_owned()),
+                expected_first: None,
+                expected_last: None,
+                verified_leaf: None,
+            });
+        }
+        if evict_older > 0 {
+            self.older_evicted = true;
+            self.next_older = None;
+            self.view = None;
+        }
+        if restored_leaf.is_some() {
+            self.pending_newer_leaf = restored_leaf;
+        }
+        self.pages = self.pages.saturating_add(1);
+        self.revision = self.revision.saturating_add(1);
+        self.invalidate_viewport();
+        self.stale = false;
+        Ok(false)
     }
 
     fn clear_measurement(&mut self) {
@@ -321,12 +531,15 @@ impl PagedSession {
 pub struct PagingView {
     pub pages: usize,
     pub has_older: bool,
+    pub has_newer: bool,
     pub loading: bool,
     pub loading_tail: bool,
+    pub loading_newer: bool,
     pub stale: bool,
     pub error: Option<ErrorCode>,
     /// Content revision; changes on every installed page and JumpLatest.
     pub revision: u64,
+    pub gap_row: Option<RowId>,
 }
 
 /// Controller-owned paging state, one lane per observed session.
@@ -374,6 +587,7 @@ impl HistoryPager {
     /// call while an attempt or scheduled retry is live is a no-op, not a
     /// second episode. `generation` is the dispatching connection fence; a
     /// scheduled retry is only admitted while that fence is still current.
+    #[cfg(test)]
     pub(super) fn request(
         &mut self,
         backend: &BackendHandle,
@@ -381,6 +595,27 @@ impl HistoryPager {
         snapshot: &SessionSnapshot,
         generation: u64,
         reload_tail: bool,
+    ) -> Result<(), BackendError> {
+        self.request_direction(
+            backend,
+            service,
+            snapshot,
+            generation,
+            if reload_tail {
+                HistoryRequest::Tail
+            } else {
+                HistoryRequest::Older
+            },
+        )
+    }
+
+    pub(super) fn request_direction(
+        &mut self,
+        backend: &BackendHandle,
+        service: &ServiceId,
+        snapshot: &SessionSnapshot,
+        generation: u64,
+        requested: HistoryRequest,
     ) -> Result<(), BackendError> {
         let key = &snapshot.key;
         let incarnation = opening_incarnation(snapshot);
@@ -417,12 +652,25 @@ impl HistoryPager {
             .get_mut(key)
             .expect("paging lane inserted above");
         session.update_tail(snapshot);
-        let tail = reload_tail || session.stale || session.pages == 0;
-        if session.read.loading()
-            || (!tail && !session.has_older())
-            || (tail && session.pages == 0 && !session.tail_available)
-        {
+        let direction = match requested {
+            HistoryRequest::Newer => HistoryRequest::Newer,
+            HistoryRequest::Tail => HistoryRequest::Tail,
+            HistoryRequest::Older => {
+                if session.stale || session.pages == 0 {
+                    HistoryRequest::Tail
+                } else {
+                    HistoryRequest::Older
+                }
+            }
+        };
+        if session.read.loading() {
             return Ok(());
+        }
+        match direction {
+            HistoryRequest::Newer if !session.has_newer() => return Ok(()),
+            HistoryRequest::Older if !session.has_older() => return Ok(()),
+            HistoryRequest::Tail if session.pages == 0 && !session.tail_available => return Ok(()),
+            _ => {}
         }
         admit_page(
             self.logger.as_ref(),
@@ -430,7 +678,7 @@ impl HistoryPager {
             backend,
             session,
             generation,
-            tail,
+            direction,
             false,
             self.clock.now(),
         )
@@ -463,7 +711,7 @@ impl HistoryPager {
             let ReadState::Waiting {
                 due,
                 generation: waiting_generation,
-                tail,
+                direction,
             } = session.read
             else {
                 continue;
@@ -473,7 +721,12 @@ impl HistoryPager {
                 && backend.is_some_and(|backend| backend.identity() == session.service)
                 && snapshots.get(key).is_some_and(|snapshot| {
                     opening_incarnation(snapshot) == session.incarnation
-                        && (session.pages > 0 || tail_available(snapshot))
+                        && match direction {
+                            HistoryRequest::Newer => session.has_newer(),
+                            HistoryRequest::Tail | HistoryRequest::Older => {
+                                session.pages > 0 || tail_available(snapshot)
+                            }
+                        }
                 });
             if !current {
                 session.read = ReadState::Idle;
@@ -488,7 +741,9 @@ impl HistoryPager {
             session.update_tail(&snapshots[key]);
             // The retry is the last attempt of this episode: a refusal or a
             // failed receipt now publishes the lane's error.
-            let _ = admit_page(logger, wake, backend, session, generation, tail, true, now);
+            let _ = admit_page(
+                logger, wake, backend, session, generation, direction, true, now,
+            );
             affected.push(key.clone());
         }
         affected
@@ -518,14 +773,22 @@ impl HistoryPager {
         key: &SessionKey,
         poll: impl FnOnce(&RequestHandle<QueryResult>) -> Result<RequestPoll<QueryResult>, BackendError>,
     ) -> bool {
-        let Some(session) = self.sessions.get_mut(key) else {
+        let Self {
+            sessions,
+            transcripts,
+            logger,
+            clock,
+            wake,
+            ..
+        } = self;
+        let Some(session) = sessions.get_mut(key) else {
             return false;
         };
         let ReadState::InFlight {
             request,
             generation,
             retry_spent,
-            tail,
+            direction,
         } = &session.read
         else {
             return false;
@@ -540,19 +803,51 @@ impl HistoryPager {
         };
         let generation = *generation;
         let retry_spent = *retry_spent;
-        let tail = *tail;
+        let direction = *direction;
         session.read = ReadState::Idle;
         match polled {
             Ok(QueryResult::SessionHistoryPage(page)) => {
                 let received = page.entries.len() as u64;
                 let source_bytes = page.source_bytes;
                 let scanned_bytes = page.scanned_bytes;
-                let has_older = page.next_older.is_some();
-                match session.install_page((*page).clone(), tail) {
-                    Ok(()) => {
+                let install = match direction {
+                    HistoryRequest::Newer => session.install_newer_page((*page).clone()),
+                    HistoryRequest::Tail | HistoryRequest::Older => session
+                        .install_older_page(
+                            (*page).clone(),
+                            direction == HistoryRequest::Tail,
+                            |chunk| transcripts.newest_verified_in(key, chunk),
+                        )
+                        .map(|()| false),
+                };
+                match install {
+                    Ok(true) if !retry_spent => {
+                        session.read = ReadState::Waiting {
+                            due: clock.now(),
+                            generation,
+                            direction,
+                        };
+                        session.error = None;
+                        true
+                    }
+                    Ok(true) => {
+                        let error = reset_required();
+                        logging::page_failed(
+                            logger.as_ref(),
+                            &session.service,
+                            &session.key,
+                            session.incarnation,
+                            "adopt",
+                            Some(error.code),
+                        );
+                        session.stale = true;
+                        session.error = Some(error);
+                        true
+                    }
+                    Ok(false) => {
                         session.error = None;
                         logging::page_installed(
-                            self.logger.as_ref(),
+                            logger.as_ref(),
                             &session.service,
                             &session.key,
                             session.incarnation,
@@ -563,14 +858,33 @@ impl HistoryPager {
                                 scanned_bytes,
                                 pages: session.pages,
                                 revision: session.revision,
-                                has_older,
+                                has_older: session.has_older(),
                             },
                         );
                         true
                     }
+                    Err(error)
+                        if direction == HistoryRequest::Older
+                            && !retry_spent
+                            && !session.entries.is_empty()
+                            && error.code == ErrorCode::HistoryResetRequired =>
+                    {
+                        // Silently re-anchor against the current oldest entry
+                        // instead of exposing cursor/view invalidation to the UI.
+                        session.read = ReadState::Waiting {
+                            due: clock.now(),
+                            generation,
+                            direction: HistoryRequest::Tail,
+                        };
+                        session.error = None;
+                        if let Some(wake) = wake.as_ref() {
+                            wake();
+                        }
+                        true
+                    }
                     Err(error) => {
                         logging::page_failed(
-                            self.logger.as_ref(),
+                            logger.as_ref(),
                             &session.service,
                             &session.key,
                             session.incarnation,
@@ -589,7 +903,7 @@ impl HistoryPager {
                     "history query returned an unexpected result",
                 );
                 logging::page_failed(
-                    self.logger.as_ref(),
+                    logger.as_ref(),
                     &session.service,
                     &session.key,
                     session.incarnation,
@@ -599,20 +913,40 @@ impl HistoryPager {
                 session.error = Some(error);
                 true
             }
+            Err(error)
+                if direction == HistoryRequest::Older
+                    && !retry_spent
+                    && !session.entries.is_empty()
+                    && error.code == ErrorCode::HistoryResetRequired =>
+            {
+                // The reader cursor expired or the source appended a new entry:
+                // silently reopen anchored at the oldest retained entry while
+                // keeping the lane loading with no user-visible disruption.
+                session.read = ReadState::Waiting {
+                    due: clock.now(),
+                    generation,
+                    direction: HistoryRequest::Tail,
+                };
+                session.error = None;
+                if let Some(wake) = wake.as_ref() {
+                    wake();
+                }
+                true
+            }
             Err(error) if retryable(error.code) && !retry_spent => {
                 // The failed attempt is not the operation's outcome yet. Stay
                 // loading and publish neither an error nor a page failure.
                 session.read = ReadState::Waiting {
-                    due: self.clock.now() + RETRY_DELAY,
+                    due: clock.now() + RETRY_DELAY,
                     generation,
-                    tail,
+                    direction,
                 };
                 session.error = None;
                 true
             }
             Err(error) => {
                 logging::page_failed(
-                    self.logger.as_ref(),
+                    logger.as_ref(),
                     &session.service,
                     &session.key,
                     session.incarnation,
@@ -952,6 +1286,11 @@ impl HistoryPager {
                 session.view = None;
                 session.pages = 0;
                 session.next_older = None;
+                session.older_evicted = false;
+                session.newer_anchors.clear();
+                session.observed_page_entries = 0;
+                session.pending_newer_leaf = None;
+                session.gap_row = None;
                 session.revision = session.revision.saturating_add(1);
                 session.join = HistoryJoin::NoBoundary;
                 session.jump_pending = true;
@@ -1026,14 +1365,32 @@ impl HistoryPager {
         Some(PagingView {
             pages: session.pages as usize,
             has_older: session.has_older() || session.stale,
+            has_newer: session.has_newer(),
             loading: session.read.loading(),
             loading_tail: matches!(
                 session.read,
-                ReadState::InFlight { tail: true, .. } | ReadState::Waiting { tail: true, .. }
+                ReadState::InFlight {
+                    direction: HistoryRequest::Tail,
+                    ..
+                } | ReadState::Waiting {
+                    direction: HistoryRequest::Tail,
+                    ..
+                }
+            ),
+            loading_newer: matches!(
+                session.read,
+                ReadState::InFlight {
+                    direction: HistoryRequest::Newer,
+                    ..
+                } | ReadState::Waiting {
+                    direction: HistoryRequest::Newer,
+                    ..
+                }
             ),
             stale: session.stale,
             error: session.error.as_ref().map(|error| error.code),
             revision: session.revision,
+            gap_row: session.gap_row,
         })
     }
 
@@ -1149,22 +1506,24 @@ impl HistoryPager {
         session.update_tail(snapshot);
         let previous_summary = session.summary;
         let previous_join = session.join;
+        let reader = if session.pages == 0 {
+            0
+        } else {
+            session.identity.saturating_add(1)
+        };
+        if let Some(leaf) = session.pending_newer_leaf.take() {
+            self.transcripts.advance_verified_leaf(key, leaf, reader);
+        }
         let (rows, join) = self.transcripts.project_message_window(
             service,
             snapshot,
             &session.entries,
             // Exact overlap keeps this trail continuous across page installs.
-            (
-                session.revision,
-                if session.pages == 0 {
-                    0
-                } else {
-                    session.identity.saturating_add(1)
-                },
-            ),
+            (session.revision, reader),
             session.identity,
         );
         session.join = join;
+        session.gap_row = self.transcripts.gap_row(key);
         session.rows = rows.clone();
         let namespace = self
             .transcripts
@@ -1277,24 +1636,57 @@ fn admit_page(
     backend: &BackendHandle,
     session: &mut PagedSession,
     generation: u64,
-    tail: bool,
+    direction: HistoryRequest,
     retry: bool,
     now: Instant,
 ) -> Result<(), BackendError> {
-    let before = (!tail).then(|| session.next_older.clone()).flatten();
-    let direction = if tail { "tail" } else { "older" };
+    let (before, anchor, direction_label) = match direction {
+        HistoryRequest::Tail => (
+            None,
+            match session.entries.as_slice() {
+                [] => session.tail_anchor.clone(),
+                // Anchors are exclusive. Request before the first identified
+                // record after `entries[0]` so the reopened page can prove the
+                // first record is unchanged.
+                [_, rest @ ..] => rest
+                    .iter()
+                    .find_map(|entry| entry.meta.id.clone())
+                    .or_else(|| session.tail_anchor.clone()),
+            },
+            "tail",
+        ),
+        HistoryRequest::Older => {
+            if let Some(cursor) = session.next_older.clone() {
+                (Some(cursor), None, "older")
+            } else if session.older_evicted {
+                (
+                    None,
+                    session
+                        .entries
+                        .iter()
+                        .skip(1)
+                        .find_map(|entry| entry.meta.id.clone()),
+                    "older",
+                )
+            } else {
+                (None, None, "older")
+            }
+        }
+        HistoryRequest::Newer => (
+            None,
+            session
+                .newer_anchors
+                .last()
+                .and_then(|step| step.anchor.clone()),
+            "newer",
+        ),
+    };
     let pages = session.pages;
     let entries = session.entries.len() as u64;
     let revision = session.revision;
     match backend.query(Query::SessionHistoryPage {
         session: session.key.clone(),
-        anchor: match (tail, session.entries.as_slice()) {
-            (true, []) => session.tail_anchor.clone(),
-            // Anchors are exclusive. Request before the second retained record
-            // so the reopened page can prove the first record is unchanged.
-            (true, [_, after, ..]) => after.meta.id.clone(),
-            _ => None,
-        },
+        anchor,
         before,
     }) {
         Ok(request) => {
@@ -1305,7 +1697,7 @@ fn admit_page(
                 request,
                 generation,
                 retry_spent: retry,
-                tail,
+                direction,
             };
             session.error = None;
             logging::page_requested(
@@ -1313,7 +1705,7 @@ fn admit_page(
                 &session.service,
                 &session.key,
                 session.incarnation,
-                direction,
+                direction_label,
                 pages,
                 entries,
                 revision,
@@ -1321,11 +1713,28 @@ fn admit_page(
             );
             Ok(())
         }
+        Err(error)
+            if !retry
+                && direction == HistoryRequest::Older
+                && !session.entries.is_empty()
+                && error.code == ErrorCode::HistoryResetRequired =>
+        {
+            session.read = ReadState::Waiting {
+                due: now,
+                generation,
+                direction: HistoryRequest::Tail,
+            };
+            session.error = None;
+            if let Some(wake) = wake {
+                wake();
+            }
+            Ok(())
+        }
         Err(error) if !retry && retryable(error.code) => {
             session.read = ReadState::Waiting {
                 due: now + RETRY_DELAY,
                 generation,
-                tail,
+                direction,
             };
             session.error = None;
             Ok(())

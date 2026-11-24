@@ -2,7 +2,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_ui_theme::style;
+use octarium_ui_theme::style::{self, ColorRole, dimension};
 
 use crate::nsh::{
     ui::{
@@ -46,6 +46,8 @@ pub(in crate::nsh::ui) fn pane_card(
                 .items_center()
                 .w_full()
                 .flex_none()
+                .border_b(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder))
                 .child(when(
                     move || {
                         back_layout.compact.get()
@@ -55,22 +57,24 @@ pub(in crate::nsh::ui) fn pane_card(
                         let state = back_state.clone();
                         let disabled = state.clone();
                         let layout = back_layout.clone();
-                        style::icon_action("chevron-left")
-                            .disabled_style(|s| s.opacity(1.0))
-                            .accessibility_label(move || {
-                                Some(
-                                    back_copy
-                                        .with(|i18n| {
-                                            i18n.borrow_mut().tr(
-                                                octarium_i18n::message::MessageId::ShellBack,
-                                                &[],
-                                            )
-                                        })
-                                        .into(),
-                                )
-                            })
-                            .disabled(move || disabled.navigation_blocked())
-                            .on_press(move || layout.back(&state))
+                        view().flex_none().pl(px(dimension::TAB_INSET_Y)).child(
+                            style::icon_action("chevron-left")
+                                .disabled_style(|s| s.opacity(1.0))
+                                .accessibility_label(move || {
+                                    Some(
+                                        back_copy
+                                            .with(|i18n| {
+                                                i18n.borrow_mut().tr(
+                                                    octarium_i18n::message::MessageId::ShellBack,
+                                                    &[],
+                                                )
+                                            })
+                                            .into(),
+                                    )
+                                })
+                                .disabled(move || disabled.navigation_blocked())
+                                .on_press(move || layout.back(&state)),
+                        )
                     },
                 ))
                 .child(view().flex_1().min_w(px(0.0)).child(super::tabs::tabs(

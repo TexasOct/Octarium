@@ -8,14 +8,15 @@ mod tests;
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_message::{
-    navigation::PublishedProjection,
-    view::transcript::{
+use octarium_ui_message::navigation::PublishedProjection;
+use octarium_ui_sessions::{
+    composer::view::panel,
+    history_feedback::history_feedback,
+    transcript::{
         HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation, ReadingState,
         TranscriptContext, admitted_source, captured_reading, jump_latest, transcript_with_handoff,
     },
 };
-use octarium_ui_sessions::{composer::view::panel, history_feedback::history_feedback};
 use octarium_ui_theme::style::{self, ModernStyled};
 
 use crate::nsh::{
@@ -163,6 +164,21 @@ pub(crate) fn conversation_reading(
             })
         })
     });
+    let history_has_newer = computed(move || {
+        history_key.get().is_some_and(|source| {
+            model.with(|model| {
+                model
+                    .history
+                    .get(&source.0)
+                    .is_some_and(|view| view.has_newer)
+            })
+        })
+    });
+    let history_gap_row = computed(move || {
+        history_key.get().and_then(|source| {
+            model.with(|model| model.history.get(&source.0).and_then(|view| view.gap_row))
+        })
+    });
     let navigation_view = computed(move || {
         history_key.get().and_then(|source| {
             model.with(|model| model.history.get(&source.0).map(|view| view.navigation))
@@ -184,6 +200,7 @@ pub(crate) fn conversation_reading(
         }
     });
     let history_request = state.clone();
+    let history_newer_request = state.clone();
     let request_generation = computed(move || model.with(|model| model.request));
     let paging = HistoryPaging {
         status: computed(move || {
@@ -193,6 +210,7 @@ pub(crate) fn conversation_reading(
                     crate::HistoryLoad::LoadingTail | crate::HistoryLoad::LoadingOlder => {
                         HistoryLoad::Loading
                     }
+                    crate::HistoryLoad::LoadingNewer => HistoryLoad::LoadingNewer,
                     crate::HistoryLoad::Failed(code) => HistoryLoad::Failed(code),
                 },
                 stale: status.stale,
@@ -201,6 +219,8 @@ pub(crate) fn conversation_reading(
             })
         }),
         has_earlier: history_has_earlier,
+        has_newer: history_has_newer,
+        gap_row: history_gap_row,
         request_generation,
         // A history request carries its dispatch generation: the worker must
         // not enqueue a demand admitted under an older publication.
@@ -217,6 +237,15 @@ pub(crate) fn conversation_reading(
                 _ => crate::HistoryDemand::Tail,
             };
             history_request.request_history(&source, demand, generation)
+        }),
+        request_newer: std::rc::Rc::new(move |generation: u64| {
+            let Some(source) = history_key
+                .get_untracked()
+                .filter(|_| reading_active.get_untracked())
+            else {
+                return Err(octarium_api::ErrorCode::StaleGeneration);
+            };
+            history_newer_request.request_history(&source, crate::HistoryDemand::Newer, generation)
         }),
     };
     let registering = state.clone();

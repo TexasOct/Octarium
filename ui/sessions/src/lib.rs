@@ -1,5 +1,6 @@
 //! The Sessions feature: one [`controller::SessionController`] per workspace,
-//! plus the composer's UI-thread protocol in [`composer`].
+//! the retained transcript scroll/paging/follow view in [`transcript`], and the
+//! composer's UI-thread protocol in [`composer`].
 //!
 //! The controller owns the workspace observation, permission responding
 //! interest and the single draft/queue/action/inspection custody for its
@@ -10,3 +11,6 @@ pub mod composer;
 pub mod controller;
 pub mod history_feedback;
 pub mod row;
+pub mod transcript;
+
+pub(crate) const COMPACT_COMMAND: &str = "compact";

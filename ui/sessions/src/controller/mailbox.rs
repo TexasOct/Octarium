@@ -91,7 +91,12 @@ enum Command {
     DiscoverCommands(u64, DiscoveryIntent),
     Bound(u64, SessionKey, u64, u64),
     InspectChild(u64, InspectionIntent),
-    LoadOlder(u64, SessionKey, Option<NavigationIntent>, bool),
+    LoadOlder(
+        u64,
+        SessionKey,
+        Option<NavigationIntent>,
+        super::history::HistoryRequest,
+    ),
     NavigateMessages(u64, SessionKey, NavigationIntent),
 }
 
@@ -296,8 +301,27 @@ impl SessionMailbox {
         intent: Option<NavigationIntent>,
         reload_tail: bool,
     ) -> Result<(), ErrorCode> {
+        self.request_history_direction(
+            request,
+            key,
+            intent,
+            if reload_tail {
+                super::history::HistoryRequest::Tail
+            } else {
+                super::history::HistoryRequest::Older
+            },
+        )
+    }
+
+    pub fn request_history_direction(
+        &self,
+        request: u64,
+        key: SessionKey,
+        intent: Option<NavigationIntent>,
+        direction: super::history::HistoryRequest,
+    ) -> Result<(), ErrorCode> {
         self.commands
-            .try_send(Command::LoadOlder(request, key, intent, reload_tail))
+            .try_send(Command::LoadOlder(request, key, intent, direction))
             .map_err(|error| match error {
                 mpsc::TrySendError::Full(_) => ErrorCode::QueueFull,
                 mpsc::TrySendError::Disconnected(_) => ErrorCode::Closed,
@@ -531,7 +555,7 @@ impl Outcome {
 }
 
 /// The worker half.
-pub use super::history::PagingView;
+pub use super::history::{HistoryRequest, PagingView};
 
 pub struct SessionInbox {
     edits: Arc<Mutex<Vec<Edit>>>,
@@ -557,6 +581,35 @@ pub struct SessionInbox {
 }
 
 impl SessionInbox {
+    /// Re-admit a selected saved tab under the worker's current workspace
+    /// observation. Acquisition and dock reconciliation share one attempt per
+    /// service and the same composer-owned Open receipt.
+    pub fn restore_session(
+        &mut self,
+        session: &mut SessionHandle,
+        admission: &Admission<'_>,
+        request: u64,
+        service: &ServiceId,
+        key: SessionKey,
+    ) -> Result<bool, String> {
+        let Some(backend) = admission.backend.filter(|backend| {
+            request == admission.request
+                && request == admission.published
+                && backend.identity() == *service
+        }) else {
+            return Ok(false);
+        };
+        if self.restored.get(&key) == Some(service)
+            || admission.snapshots.contains_key(&key)
+            || (admission.project)(&key.workspace).is_none()
+        {
+            return Ok(false);
+        }
+        self.restored.insert(key.clone(), service.clone());
+        session.focus(backend, &key)?;
+        Ok(true)
+    }
+
     pub fn update_detail_reading(
         &mut self,
         key: SessionKey,
@@ -832,7 +885,7 @@ impl SessionInbox {
             let snapshots = admission.snapshots;
             let readings = &self.reading_details;
             match command {
-                Command::LoadOlder(request, key, intent, reload_tail) => {
+                Command::LoadOlder(request, key, intent, direction) => {
                     let Some(snapshot) = readings.get(&key) else {
                         continue;
                     };
@@ -842,7 +895,7 @@ impl SessionInbox {
                     // would duplicate an error the row already publishes.
                     let _ = self
                         .history
-                        .request(backend, &service, snapshot, request, reload_tail);
+                        .request_direction(backend, &service, snapshot, request, direction);
                     // The follow pause rides this admission: the page request
                     // opened the lane, so the pause only lowers its mode. A
                     // Follow action cannot refuse, so it never becomes a
@@ -882,15 +935,9 @@ impl SessionInbox {
                 }
                 Command::Focus(..) => {}
                 Command::Restore(_, service, key) => {
-                    if backend.identity() != service
-                        || self.restored.get(&key) == Some(&service)
-                        || snapshots.contains_key(&key)
-                        || (admission.project)(&key.workspace).is_none()
+                    if let Err(error) =
+                        self.restore_session(session, &admission, request, &service, key)
                     {
-                        continue;
-                    }
-                    self.restored.insert(key.clone(), service);
-                    if let Err(error) = session.focus(backend, &key) {
                         outcome.fail(error);
                     }
                 }
@@ -1334,16 +1381,22 @@ impl SessionInbox {
             }
             self.history.fence_source(snapshot);
             let reading = self.reading_details.get(&row.key);
-            if let (Some(service), Some(snapshot)) = (service, reading)
-                && let Some((transcript, namespace)) =
-                    self.history.project(&row.key, service, snapshot)
+            let (transcript, namespace) = if let (Some(service), Some(snapshot)) =
+                (service, reading)
             {
-                row.transcript = transcript;
-                row.reading_namespace = namespace;
+                self.history
+                    .project(&row.key, service, snapshot)
+                    .unwrap_or_else(|| self.history.parked(&row.key, service).unwrap_or_default())
             } else {
-                let (transcript, namespace) = service
+                service
                     .and_then(|service| self.history.parked(&row.key, service))
-                    .unwrap_or_default();
+                    .unwrap_or_default()
+            };
+            // A missing reading is not an authoritative empty transcript. Keep
+            // the last rendered rows until a real reading or a new row replaces
+            // them; otherwise a link or detail-lane close blanks the transcript
+            // before the workspace owner can mark the observation stale.
+            if !transcript.is_empty() || row.transcript.is_empty() {
                 row.transcript = transcript;
                 row.reading_namespace = namespace;
             }

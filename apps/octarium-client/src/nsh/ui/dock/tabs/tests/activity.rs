@@ -52,6 +52,7 @@ fn ActivityFixture() -> impl IntoElement {
                 key(name),
                 NativeTab {
                     settings_agent: None,
+                    history_loading: false,
                     agent: Some(octarium_api::terminal_agents::TerminalAgentKind::Pi),
                     completion: None,
                     unread: false,

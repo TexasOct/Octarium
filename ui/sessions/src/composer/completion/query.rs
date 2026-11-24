@@ -3,7 +3,7 @@ use super::super::protocol::EditorSnapshot;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Query {
-    start: usize,
+    pub(super) start: usize,
     end: usize,
     pub(super) prefix: String,
 }

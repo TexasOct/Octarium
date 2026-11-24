@@ -894,8 +894,9 @@ impl<M: ComposerModel> Composer<M> {
         self.completion.with(Completion::is_blocked)
     }
 
-    pub fn completion_status(&self) -> String {
-        self.completion.with(|completion| completion.status.clone())
+    pub fn completion_warning(&self) -> String {
+        self.completion
+            .with(|completion| completion.warning.clone())
     }
 
     pub fn completion_retry_scope(&self) -> Option<Scope> {

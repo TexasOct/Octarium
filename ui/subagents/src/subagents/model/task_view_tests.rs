@@ -174,7 +174,10 @@ fn child_observables_follow_active_history_and_do_not_invent_runtime_defaults() 
         facts.thinking.is_none(),
         "missing thinking evidence is not Off or a parent's default"
     );
-    inspection.history.as_mut().unwrap().entries[1].meta.raw.value_mut()["parentId"] = json!("virtual");
+    inspection.history.as_mut().unwrap().entries[1]
+        .meta
+        .raw
+        .value_mut()["parentId"] = json!("virtual");
     assert_eq!(
         child_observables(&inspection),
         facts,

@@ -421,8 +421,28 @@ fn paging_diagnostics_are_bounded_scoped_and_never_serialize_source_data() {
     )))));
     assert!(pager.poll(&key));
 
-    request(&mut pager, &handle, &key, &service2, 2).unwrap();
-    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+    let mut snap2 = paging_snapshot(&key);
+    snap2.opening.as_mut().unwrap().incarnation = 2;
+    let snapshots2 = HashMap::from([(key.clone(), Arc::new(snap2))]);
+    let backend2 = TestBackend::start(&service2);
+    let handle2: BackendHandle = backend2.clone();
+    request(&mut pager, &handle2, &key, &service2, 2).unwrap();
+    backend2.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service2,
+        2,
+        "SECRET-view",
+        vec![entry("other", None)],
+        None,
+    )))));
+    assert!(pager.poll(&key));
+    // First view mismatch triggers one silent anchored reopen; a second
+    // mismatch on the reopened page terminates as a failed adopt.
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle2), &snapshots2),
+        vec![key.clone()]
+    );
+    backend2.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
         &key,
         &service2,
         2,
@@ -470,8 +490,8 @@ fn paging_diagnostics_are_bounded_scoped_and_never_serialize_source_data() {
         .filter(|record| record["target"] == TARGET)
         .collect::<Vec<_>>();
     // No owner event is dropped from the scoped set: 2 lane.opened +
-    // 1 lane.replaced + 7 page.requested + 3 page.installed + 5 page.failed.
-    assert_eq!(owner_events.len(), 18);
+    // 1 lane.replaced + 8 page.requested + 3 page.installed + 5 page.failed.
+    assert_eq!(owner_events.len(), 19);
     assert!(owner_events.iter().all(|record| {
         record["context"]
             .as_object()
@@ -491,9 +511,10 @@ fn paging_diagnostics_are_bounded_scoped_and_never_serialize_source_data() {
 
     let requested = records(&json, "ui.history.page.requested");
     // Admitted queries: tail+older on the first service; then tail, wrong
-    // view, wrong incarnation, poll error and unexpected result on the second.
-    // The immediate request refusal is not admitted and logs only page.failed.
-    assert_eq!(requested.len(), 7);
+    // view + its silent anchored reopen, wrong incarnation, poll error and
+    // unexpected result on the second. The immediate request refusal is not
+    // admitted and logs only page.failed.
+    assert_eq!(requested.len(), 8);
     assert!(requested.iter().all(|record| record["level"] == "DEBUG"));
     assert_eq!(requested[0]["context"], opened[0]["context"]);
     assert_eq!(requested[2]["context"], opened[1]["context"]);
@@ -864,11 +885,12 @@ fn terminal_busy_retries_once_then_publishes_and_explicit_demand_reopens() {
 }
 
 #[test]
-fn stale_older_receipt_reopens_tail_without_clearing_the_window() {
+fn stale_older_receipt_silently_reopens_tail_without_clearing_the_window() {
     let (service, key) = identity();
     let backend = TestBackend::start(&service);
     let handle: BackendHandle = backend.clone();
     let mut pager = HistoryPager::default();
+    let snapshots = snapshots(&key);
     request(&mut pager, &handle, &key, &service, 1).unwrap();
     backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
         &key,
@@ -881,16 +903,28 @@ fn stale_older_receipt_reopens_tail_without_clearing_the_window() {
     assert!(pager.poll(&key));
     let before = pager.view(&key).unwrap();
 
+    // When an older cursor hits `HistoryResetRequired` (e.g. file append or
+    // 120s reader TTL expiry), the lane must NOT surface `stale` or an error;
+    // it silently schedules an anchored tail reopen while staying loading.
     request(&mut pager, &handle, &key, &service, 1).unwrap();
     backend.answer(Err(BackendError::new(
         ErrorCode::HistoryResetRequired,
         "stale view",
     )));
     assert!(pager.poll(&key));
-    assert!(pager.view(&key).unwrap().stale);
-    assert_eq!(pager.view(&key).unwrap().revision, before.revision);
+    let mid = pager.view(&key).unwrap();
+    assert!(!mid.stale, "silent re-anchor must not expose stale to UI");
+    assert!(
+        mid.error.is_none(),
+        "silent re-anchor must not expose an error"
+    );
+    assert!(mid.loading && mid.loading_tail);
+    assert_eq!(mid.revision, before.revision);
 
-    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
     let retry = backend.receiver.lock().unwrap().try_recv().unwrap();
     assert!(matches!(
         &retry.payload,
@@ -924,7 +958,153 @@ fn stale_older_receipt_reopens_tail_without_clearing_the_window() {
     assert_eq!(state.entries.len(), 2);
     assert_eq!(state.view.as_deref(), Some("fresh"));
     assert!(!pager.view(&key).unwrap().stale);
+    assert!(pager.view(&key).unwrap().error.is_none());
     assert_eq!(state.next_older, None);
+}
+
+#[test]
+fn silent_reanchor_retries_when_the_fresh_reader_is_invalidated_during_the_read() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default();
+    let ticks = install_clock(&mut pager);
+    let snapshots = snapshots(&key);
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "original",
+        vec![entry("two", Some("one")), entry("three", Some("two"))],
+        Some("old-cursor"),
+    )))));
+    assert!(pager.poll(&key));
+    let revision = pager.view(&key).unwrap().revision;
+    let source_changed = || BackendError::new(ErrorCode::HistoryResetRequired, "source appended");
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Err(source_changed()));
+    assert!(pager.poll(&key));
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
+    backend.answer(Err(source_changed()));
+    assert!(pager.poll(&key));
+
+    let view = pager.view(&key).unwrap();
+    assert!(
+        view.loading && view.loading_tail,
+        "keep the current reading while reconnecting"
+    );
+    assert_eq!(view.error, None);
+    assert!(!view.stale);
+    assert_eq!(view.revision, revision);
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+
+    ticks.store(150, Ordering::SeqCst);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
+    let reopened = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(
+        matches!(&reopened.payload, Query::SessionHistoryPage { before: None, anchor: Some(anchor), .. } if anchor == "three")
+    );
+    assert!(reopened.completion.begin_execution().unwrap());
+    reopened
+        .completion
+        .complete(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+            &key,
+            &service,
+            1,
+            "fresh",
+            vec![entry("one", None), entry("two", Some("one"))],
+            None,
+        )))))
+        .unwrap();
+    assert!(pager.poll(&key));
+    let state = &pager.sessions[&key];
+    assert!(state.entries.iter().map(|e| e.meta.id.as_deref()).eq([
+        Some("one"),
+        Some("two"),
+        Some("three")
+    ]));
+    assert_eq!(state.view.as_deref(), Some("fresh"));
+    let view = pager.view(&key).unwrap();
+    assert!(!view.loading && !view.stale);
+    assert_eq!(view.error, None);
+    assert_eq!(view.revision, revision + 1);
+}
+
+#[test]
+fn silent_reanchor_does_not_retry_when_overlap_proves_the_source_was_rewritten() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default();
+    let snapshots = snapshots(&key);
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "original",
+        vec![entry("one", Some("zero")), entry("two", Some("one"))],
+        Some("old-cursor"),
+    )))));
+    assert!(pager.poll(&key));
+
+    // First HistoryResetRequired triggers silent anchored reopen at "two".
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Err(BackendError::new(
+        ErrorCode::HistoryResetRequired,
+        "source appended",
+    )));
+    assert!(pager.poll(&key));
+    assert!(!pager.view(&key).unwrap().stale);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
+    let retry = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(
+        &retry.payload,
+        Query::SessionHistoryPage {
+            before: None,
+            anchor: Some(anchor),
+            ..
+        } if anchor == "two"
+    ));
+
+    // A successful read whose overlap record differs is evidence of a rewrite.
+    // Never adopt it or keep retrying as if this were an I/O race.
+    assert!(retry.completion.begin_execution().unwrap());
+    retry
+        .completion
+        .complete(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+            &key,
+            &service,
+            1,
+            "rewritten",
+            vec![entry("one", Some("different-parent"))],
+            None,
+        )))))
+        .unwrap();
+    assert!(pager.poll(&key));
+    let view = pager.view(&key).unwrap();
+    assert!(!view.loading);
+    assert!(view.error.is_some());
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
 }
 
 #[test]

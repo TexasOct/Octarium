@@ -2,7 +2,6 @@
 use std::{
     collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
-    rc::Rc,
     sync::Arc,
 };
 
@@ -316,7 +315,7 @@ struct Atom {
 }
 #[derive(Clone)]
 struct CachedItem {
-    value: Rc<TimelineItem>,
+    value: Arc<TimelineItem>,
     atoms: Vec<Atom>,
 }
 
@@ -1827,7 +1826,7 @@ impl Presentation {
             self.committed.push(CachedItem {
                 value: matching
                     .filter(|index| old[*index].value.as_ref() == item)
-                    .map_or_else(|| Rc::new(item.clone()), |index| old[index].value.clone()),
+                    .map_or_else(|| Arc::new(item.clone()), |index| old[index].value.clone()),
                 atoms,
             });
         }

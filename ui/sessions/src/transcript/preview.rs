@@ -4,7 +4,7 @@ use std::sync::Arc;
 use nsh_core::prelude::*;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
-use crate::transcripts::{CapturedViewport, ProseSpeaker};
+use octarium_ui_message::transcripts::{CapturedViewport, ProseSpeaker};
 
 pub fn captured_reading(
     excerpt: Arc<CapturedViewport>,
@@ -94,7 +94,10 @@ pub fn captured_reading(
                                                         .border_color(style::color(
                                                             ColorRole::UserMessageBorder,
                                                         ))
-                                                        .rounded(px(style::shape::MESSAGE))
+                                                        .rounded_tl(px(16.0))
+                                                        .rounded_tr(px(16.0))
+                                                        .rounded_bl(px(16.0))
+                                                        .rounded_br(px(5.0))
                                                 },
                                             )
                                             .child(body),

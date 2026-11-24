@@ -30,11 +30,11 @@ use driver::{Action, Driver, Geometry};
 use metrics::{MemorySample, Metrics, Phase};
 use nsh_core::{element::ScrollEvent, prelude::*};
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_message::{
-    transcripts::Transcripts,
-    view::transcript::{ReadingState, TranscriptContext, TranscriptProbe, transcript},
+use octarium_ui_message::transcripts::Transcripts;
+use octarium_ui_sessions::{
+    history_feedback::history_feedback,
+    transcript::{ReadingState, TranscriptContext, TranscriptProbe, transcript},
 };
-use octarium_ui_sessions::history_feedback::history_feedback;
 use octarium_ui_theme::style;
 use serde_json::json;
 

@@ -400,10 +400,10 @@ pub fn composer_picker(
                     .px(px(dimension::COMPOSER_PICKER_INSET_X))
                     .py(px(dimension::COMPOSER_PICKER_INSET_Y))
                     .gap(px(dimension::COMPOSER_PICKER_GAP))
-                    .rounded(px(style::shape::CONTROL))
+                    .rounded(px(style::shape::COMPOSER_CONTROL))
                     .bg(move || {
                         if open.get() {
-                            style::color(ColorRole::Hover).into()
+                            style::hover_surface()
                         } else {
                             AdaptiveColor::TRANSPARENT
                         }
@@ -635,18 +635,14 @@ pub fn composer_picker(
 /// Agent and Model row lists are capped (see [`picker_list`]).
 fn picker_menu(thinking: impl Fn() -> bool + Copy + 'static) -> nsh_base::MenuElement {
     octarium_ui_theme::occlusion::menu().popup_style(move |s| {
-        s.modern_overlay_card()
-            .w(move || {
-                px(if thinking() {
-                    dimension::COMPOSER_THINKING_POPUP
-                } else {
-                    dimension::COMPOSER_PICKER_POPUP
-                }
-                .min((window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0)))
-            })
-            .p(px(dimension::COMPOSER_POPUP_INSET))
-            .rounded(px(style::shape::CONTROL))
-            .bg(style::color(ColorRole::Overlay))
+        s.modern_menu_card().w(move || {
+            px(if thinking() {
+                dimension::COMPOSER_THINKING_POPUP
+            } else {
+                dimension::COMPOSER_PICKER_POPUP
+            }
+            .min((window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0)))
+        })
     })
 }
 
@@ -699,6 +695,7 @@ fn picker_row_ref(selected: bool, item: ElementRef) -> nsh_base::MenuItemElement
         style::icon("check")
             .w(px(14.25))
             .h(px(14.25))
+            .text_color(style::color(ColorRole::Accent))
             .opacity(if selected { 1.0 } else { 0.0 }),
     )
 }

@@ -17,8 +17,12 @@ impl DockTab for SessionTab<'_> {
             service: model.service.clone(),
             incarnation: row.incarnation,
         });
-        let close_title = row.map(|row| row.title.clone()).unwrap_or_default();
-        let title = session_title(cx.copy, &close_title);
+        let cached = cx
+            .saved_session_labels
+            .filter(|(workspace, _)| workspace == &key.workspace)
+            .and_then(|(_, labels)| labels.get(&key.session.0));
+        let (close_title, agent) = model.session_tab_label(key, cached);
+        let title = session_title(cx.copy, close_title);
         let status = row
             .map(|row| tr(cx.copy, octarium_ui_message::locale::runtime(&row.state)))
             .unwrap_or_default();
@@ -34,9 +38,9 @@ impl DockTab for SessionTab<'_> {
         (
             Presentation {
                 title,
-                close_title,
+                close_title: close_title.to_owned(),
                 accessibility,
-                mark: Mark::Session(model.session_tabs.get(key).and_then(|facts| facts.agent)),
+                mark: Mark::Session(agent),
                 dirty: false,
             },
             Menu::Session(identity),

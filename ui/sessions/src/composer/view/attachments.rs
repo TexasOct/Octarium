@@ -198,7 +198,7 @@ pub fn composer_attachment_tile(
                 .element_ref(&trigger)
                 .w_full()
                 .h_full()
-                .rounded(px(style::shape::INPUT))
+                .rounded(px(style::shape::COMPOSER_CONTROL))
                 .bg(style::color(ColorRole::Inset))
                 .accessibility_label(move || Some(metadata.get().into()))
                 .on_press(move || open.set(true))
@@ -209,7 +209,7 @@ pub fn composer_attachment_tile(
                             .w_full()
                             .h_full()
                             .object_fit(ResizeMode::Cover)
-                            .rounded(px(style::shape::INPUT))
+                            .rounded(px(style::shape::COMPOSER_CONTROL))
                             .into_element()
                     } else {
                         let loading = matches!(attachment.content, AttachmentContent::Loading);
@@ -362,6 +362,8 @@ pub(super) fn add_button(
     unavailable: Memo<bool>,
 ) -> nsh_base::ButtonElement {
     style::icon_action_with_availability("paperclip", unavailable)
+        .rounded(px(style::shape::COMPOSER_CONTROL))
+        .bg(AdaptiveColor::TRANSPARENT)
         .accessibility_label(move || Some(tr(copy, label, &[]).into()))
 }
 

@@ -143,7 +143,12 @@ pub(super) fn header(
                 .px(px(dimension::TOOL_ROW_INSET_X))
                 .py(px(dimension::TOOL_ROW_INSET_Y))
                 .gap(px(dimension::TOOL_ROW_GAP))
+                .rounded(px(style::shape::COMPOSER_CONTROL))
                 .modern_type(typography::TOOL)
+                .style_when(
+                    move || !open.get() && !hovered.get() && !row.with(|row| row.work_footer),
+                    |s| s.bg(style::color(ColorRole::Inset)),
+                )
                 .text_color(move || {
                     style::color(if running.get() {
                         ColorRole::Accent

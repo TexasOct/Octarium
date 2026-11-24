@@ -10,7 +10,7 @@ use std::{
 use octarium_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll,
     ServiceId, SessionDraft, SessionDraftPersistence, SessionKey, commands::PromptMode,
-    session_delivery, snapshots::SessionSnapshot,
+    identity::RuntimeLease, session_delivery, snapshots::SessionSnapshot,
 };
 use octarium_domain::{
     ConversationDrafts,
@@ -123,7 +123,49 @@ impl SendIntent {
         }
         Ok(())
     }
-    fn command(&self) -> Command {
+    fn compact_instructions(&self) -> Option<Option<&str>> {
+        let input = self.text.trim_start().strip_prefix('/')?;
+        let end = input.find(char::is_whitespace).unwrap_or(input.len());
+        if &input[..end] != crate::COMPACT_COMMAND {
+            return None;
+        }
+        let instructions = input[end..].trim();
+        Some((!instructions.is_empty()).then_some(instructions))
+    }
+
+    fn compact_command(
+        &self,
+        snapshot: &SessionSnapshot,
+        instructions: Option<&str>,
+    ) -> Result<Command, UiText> {
+        let Some(generation) = self
+            .generation
+            .filter(|generation| *generation != 0 && snapshot.generation == Some(*generation))
+        else {
+            return Err(UiText::message(MessageId::SessionCompactUnsupported));
+        };
+        if !snapshot
+            .input_capabilities
+            .is_some_and(|capabilities| capabilities.compaction)
+        {
+            return Err(UiText::message(MessageId::SessionCompactUnsupported));
+        }
+        if !self.files.is_empty() || !self.images.is_empty() || !self.occurrences.is_empty() {
+            return Err(UiText::verbatim(
+                "Remove attachments before running /compact. Your draft was kept.",
+            ));
+        }
+        Ok(Command::CompactSession {
+            lease: RuntimeLease {
+                service: self.service.clone(),
+                session: self.key.clone(),
+                generation,
+            },
+            custom_instructions: instructions.map(str::to_owned),
+        })
+    }
+
+    fn prompt_command(&self) -> Command {
         Command::PromptWithImages {
             session: self.key.clone(),
             text: delivery_text(&self.text, &self.files),
@@ -135,6 +177,7 @@ impl SendIntent {
 struct PendingSend {
     handle: RequestHandle<CommandResult>,
     intent: SendIntent,
+    compact: bool,
     terminal: bool,
 }
 struct PendingDisk {
@@ -777,27 +820,41 @@ impl Composers {
         intent: SendIntent,
     ) -> Result<(), String> {
         self.acknowledge_submission(&intent.key, intent.submission);
-        let view = self.view(snapshot, Some(&backend.identity()));
-        intent.validate(snapshot, &backend.identity(), &view)?;
-        if let Some(policy) = snapshot
-            .settings
-            .confirmed_lease
-            .as_ref()
-            .filter(|lease| {
-                lease.service == intent.service
-                    && lease.session == intent.key
-                    && Some(lease.generation) == snapshot.generation
-            })
-            .and(snapshot.settings.session_settings.as_ref())
-            .and_then(|facts| facts.input)
+        let service = backend.identity();
+        let view = self.view(snapshot, Some(&service));
+        intent.validate(snapshot, &service, &view)?;
+        let state = self.states.get_mut(&intent.key).expect("validated draft");
+        let command = if let Some(instructions) = intent.compact_instructions() {
+            match intent.compact_command(snapshot, instructions) {
+                Ok(command) => command,
+                Err(message) => {
+                    state.feedback = Some(message);
+                    return Ok(());
+                }
+            }
+        } else {
+            intent.prompt_command()
+        };
+        let compact = matches!(command, Command::CompactSession { .. });
+        if !compact
+            && let Some(policy) = snapshot
+                .settings
+                .confirmed_lease
+                .as_ref()
+                .filter(|lease| {
+                    lease.service == intent.service
+                        && lease.session == intent.key
+                        && Some(lease.generation) == snapshot.generation
+                })
+                .and(snapshot.settings.session_settings.as_ref())
+                .and_then(|facts| facts.input)
         {
             policy
                 .validate(&delivery_text(&intent.text, &intent.files), &intent.images)
                 .map_err(|error| format!("Input refused: {error:?}"))?;
         }
-        let state = self.states.get_mut(&intent.key).expect("validated draft");
         let handle = backend
-            .command(intent.command())
+            .command(command)
             .map_err(|error| error.to_string())?;
         let foreign = handle.id().service != intent.service;
         state.uncertain |= foreign;
@@ -805,6 +862,7 @@ impl Composers {
         state.send = Some(PendingSend {
             handle,
             intent,
+            compact,
             terminal: false,
         });
         Ok(())
@@ -1182,8 +1240,15 @@ impl DraftState {
         };
         let mut pending = self.send.take().expect("polled original");
         match result {
+            Ok(CommandResult::Applied { revision: 0 })
+                if pending.compact && pending.handle.id().service == pending.intent.service =>
+            {
+                self.accept_sent(&pending.intent);
+                self.feedback = None;
+            }
             Ok(CommandResult::Delivered(receipt))
-                if receipt.request == *pending.handle.id()
+                if !pending.compact
+                    && receipt.request == *pending.handle.id()
                     && pending.handle.id().service == pending.intent.service
                     && receipt.lease.service == pending.intent.service
                     && receipt.lease.session == pending.intent.key

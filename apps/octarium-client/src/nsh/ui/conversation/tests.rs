@@ -8,8 +8,8 @@ use octarium_ui_message::{
     locale::SessionLocale,
     presentation::Presentation,
     rows::{self, TranscriptRow},
-    view::transcript::{ReadingSource, transcript},
 };
+use octarium_ui_sessions::transcript::{ReadingSource, transcript};
 
 use super::*;
 
@@ -235,12 +235,15 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
                                     stale: false,
                                     pages: 0,
                                     has_older: false,
+                                    has_newer: false,
                                     cached_bytes: 0,
                                     cache_revision: 0,
                                     reader_revision: 1,
                                 },
                                 join: octarium_ui_message::transcripts::HistoryJoin::NoBoundary,
                                 has_earlier: false,
+                                has_newer: false,
+                                gap_row: None,
                                 restore_failure: None,
                                 navigation: Default::default(),
                             },
@@ -404,6 +407,7 @@ fn mounted_live_handoff_restores_a_middle_row_instead_of_following_the_tail() {
 
 thread_local! {
     static PAGING_REQUESTS: Cell<usize> = const { Cell::new(0) };
+    static NEWER_REQUESTS: Cell<usize> = const { Cell::new(0) };
 }
 
 const OLDER_ROWS: usize = 8;
@@ -479,12 +483,15 @@ fn paging_fixture(short: bool, following: bool) -> impl IntoElement {
                         })
                     }),
                     has_earlier: computed(|| true),
+                    has_newer: computed(|| false),
+                    gap_row: computed(|| None),
                     request_generation: computed(|| 1),
                     request: Rc::new(|generation| {
                         assert_eq!(generation, 1);
                         PAGING_REQUESTS.with(|requests| requests.set(requests.get() + 1));
                         Ok(())
                     }),
+                    request_newer: Rc::new(|_| Ok(())),
                 }),
                 message_navigation: None,
                 inset: computed(|| 0.0),
@@ -557,8 +564,8 @@ fn mounted_paging_survives_tail_append_while_measuring() {
     app.core.run_component_tasks();
     assert_eq!(
         PAGING_REQUESTS.with(Cell::get),
-        0,
-        "the page request still awaits list measurement"
+        1,
+        "overlapping upward wheels must dispatch exactly one immediate page request"
     );
     let append = app.labels["Append paging tail"];
     assert!(app.core.component_event(
@@ -570,7 +577,7 @@ fn mounted_paging_survives_tail_append_while_measuring() {
     assert_eq!(
         PAGING_REQUESTS.with(Cell::get),
         1,
-        "tail append dropped the pending page request"
+        "tail append must preserve the in-flight page request without duplicating it"
     );
 
     let retained_text = format!("Synthetic reading {OLDER_ROWS}");
@@ -667,6 +674,225 @@ fn prefetch_arriving_after_reader_reaches_hard_top_keeps_first_row() {
     let drift = anchor_y(&app) - before;
     assert!(drift.abs() <= 1., "hard-top anchor drifted by {drift}pt");
     assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+}
+
+#[test]
+fn top_inset_dead_zone_prepend_keeps_first_row_in_place() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    PAGING_REQUESTS.with(|v| v.set(0));
+    let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let go = |app: &mut MenuHarness, y| {
+        let point = point(px(0.), px(y));
+        app.scroll_offsets.insert(scroll, point);
+        app.core.set_scroll_offset(scroll, point, 0);
+        assert!(
+            app.core
+                .component_event(scroll, EventKind::Scroll, &EventPayload::Scroll(point))
+        );
+        app.settle();
+    };
+    go(&mut app, 0.);
+    go(&mut app, 300.);
+    // Stop at y = 10.0, inside the `space::LG` (16pt) top inset dead zone where
+    // `ListState::offset <= 0.0` skips NSH's native splice compensation.
+    go(&mut app, 10.);
+    let wheel = WheelEvent::new(
+        point(px(10.), px(10.)),
+        point(px(10.), px(10.)),
+        WheelDelta::Lines(point(0., -1.)),
+        Default::default(),
+    );
+    assert!(
+        app.core
+            .component_event(scroll, EventKind::Wheel, &EventPayload::Wheel(wheel))
+    );
+    app.settle();
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+
+    let label = format!("Synthetic reading {OLDER_ROWS}");
+    let anchor_y = |app: &MenuHarness| {
+        app.texts
+            .iter()
+            .find_map(|(node, value)| {
+                (value == &label)
+                    .then(|| app.core.measure(*node))
+                    .flatten()
+                    .map(|m| m.page.y.0)
+            })
+            .expect("first old row must remain visible, not jump into newly loaded older rows")
+    };
+    let before = anchor_y(&app);
+    assert!(app.core.component_event(
+        app.labels["Publish older page"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    let drift = anchor_y(&app) - before;
+    assert!(
+        drift.abs() <= 1.,
+        "dead-zone (y=10) prepend drifted anchor by {drift}pt"
+    );
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+}
+
+#[test]
+fn negative_overscroll_rebound_at_top_still_keeps_first_row() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    PAGING_REQUESTS.with(|v| v.set(0));
+    let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let go = |app: &mut MenuHarness, y| {
+        let point = point(px(0.), px(y));
+        app.scroll_offsets.insert(scroll, point);
+        app.core.set_scroll_offset(scroll, point, 0);
+        assert!(
+            app.core
+                .component_event(scroll, EventKind::Scroll, &EventPayload::Scroll(point))
+        );
+        app.settle();
+    };
+    go(&mut app, 0.);
+    go(&mut app, 300.);
+    go(&mut app, 0.);
+    let wheel = WheelEvent::new(
+        point(px(10.), px(10.)),
+        point(px(10.), px(10.)),
+        WheelDelta::Lines(point(0., -1.)),
+        Default::default(),
+    );
+    assert!(
+        app.core
+            .component_event(scroll, EventKind::Wheel, &EventPayload::Wheel(wheel))
+    );
+    app.settle();
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+
+    // Simulate macOS rubber-band overscroll and elastic rebound back to 0.0
+    // while the page request is in flight.
+    go(&mut app, -24.);
+    go(&mut app, -8.);
+    go(&mut app, 0.);
+
+    let label = format!("Synthetic reading {OLDER_ROWS}");
+    let anchor_y = |app: &MenuHarness| {
+        app.texts
+            .iter()
+            .find_map(|(node, value)| {
+                (value == &label)
+                    .then(|| app.core.measure(*node))
+                    .flatten()
+                    .map(|m| m.page.y.0)
+            })
+            .expect("first old row must remain visible after rubber-band rebound")
+    };
+    let before = anchor_y(&app);
+    assert!(app.core.component_event(
+        app.labels["Publish older page"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    let drift = anchor_y(&app) - before;
+    assert!(
+        drift.abs() <= 1.,
+        "overscroll rebound drifted hard-top anchor by {drift}pt"
+    );
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+}
+
+/// An offset-only `Scroll` payload reads as "at the tail" (zero content), so
+/// reader-realistic gestures report the sizes the platform would.
+fn report_scroll(
+    app: &mut crate::nsh::ui::shell::menu::tests::MenuHarness,
+    scroll: nsh_core::NodeId,
+    y: f32,
+) {
+    use nsh_core::{EventKind, EventPayload, PayloadValue};
+    let point = point(px(0.), px(y));
+    app.scroll_offsets.insert(scroll, point);
+    app.core.set_scroll_offset(scroll, point, 0);
+    let (_, content, size, _) = app.core.scroll_listener(scroll).unwrap();
+    let payload = EventPayload::Map(vec![
+        ("offset", PayloadValue::Point(point)),
+        ("contentSize", PayloadValue::Size(content)),
+        ("size", PayloadValue::Size(size)),
+    ]);
+    assert!(
+        app.core
+            .component_event(scroll, EventKind::Scroll, &payload)
+    );
+    app.settle();
+}
+
+#[test]
+fn top_arrival_keeps_position_whatever_the_reader_does_while_loading() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    // (offset the reader parks at when the request fires, offsets visited
+    // while the page is in flight)
+    let cases: [(f32, &[f32]); 7] = [
+        (0., &[]),
+        (10., &[]),
+        (0., &[6.]),
+        (0., &[3., 9., 14.]),
+        (0., &[-24., -8., 0.]),
+        (10., &[0., 5.]),
+        (0., &[40., 4.]),
+    ];
+    for (park, wander) in cases {
+        PAGING_REQUESTS.with(|v| v.set(0));
+        let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
+        let scroll = *app.vertical_scrolls.iter().next().unwrap();
+        report_scroll(&mut app, scroll, 0.);
+        report_scroll(&mut app, scroll, 300.);
+        report_scroll(&mut app, scroll, park);
+        let wheel = WheelEvent::new(
+            point(px(10.), px(10.)),
+            point(px(10.), px(10.)),
+            WheelDelta::Lines(point(0., -1.)),
+            Default::default(),
+        );
+        assert!(
+            app.core
+                .component_event(scroll, EventKind::Wheel, &EventPayload::Wheel(wheel))
+        );
+        app.settle();
+        assert_eq!(PAGING_REQUESTS.with(Cell::get), 1, "case {park} {wander:?}");
+        for y in wander {
+            report_scroll(&mut app, scroll, *y);
+        }
+        let label = format!("Synthetic reading {OLDER_ROWS}");
+        let anchor_y = |app: &MenuHarness| {
+            app.texts
+                .iter()
+                .find_map(|(node, value)| {
+                    (value == &label)
+                        .then(|| app.core.measure(*node))
+                        .flatten()
+                        .map(|m| m.page.y.0)
+                })
+                .expect("first old row is mounted")
+        };
+        let before = anchor_y(&app);
+        assert!(app.core.component_event(
+            app.labels["Publish older page"],
+            EventKind::Press,
+            &EventPayload::None
+        ));
+        app.settle();
+        let drift = anchor_y(&app) - before;
+        assert!(
+            drift.abs() <= 1.,
+            "case park={park} wander={wander:?}: anchor drifted by {drift}pt"
+        );
+    }
 }
 
 #[test]
@@ -783,4 +1009,959 @@ fn tail_follow_survives_resize_and_append_but_not_reading_upward() {
         end(&app) - offset(&app) > 100.,
         "new layout pulled a history reader to the tail"
     );
+}
+
+#[component]
+fn SlidingNewerReading() -> impl IntoElement {
+    let captured = source("sliding-newer");
+    let transcript_source = captured.clone();
+    let complete = projected_with_roles(
+        rows::next_namespace(),
+        [MessageRole::User, MessageRole::Assistant]
+            .into_iter()
+            .cycle()
+            .take(36),
+    );
+    // Initial windowed view: older[0..20] + gap[20] + live[28..36] (omitting 21..28).
+    let gap_id = complete[20].id;
+    let mut initial = complete[0..20].to_vec();
+    initial.push(complete[20].clone());
+    initial.extend_from_slice(&complete[28..36]);
+    // Slid downward view: evict older[0..7], load newer[21..28], gap disappears.
+    let slid = complete[7..36].to_vec();
+
+    let published = signal(initial);
+    let cache_revision = signal(1_u64);
+    let has_newer = signal(true);
+    let gap_row = signal(Some(gap_id));
+    let reading = ReadingState::new(element_ref());
+    reading.set_follow(captured.clone(), false);
+    let copy = signal_with(
+        Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
+            Default::default(),
+        ))),
+        SignalEquals::Never,
+    );
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(transcript(
+            captured,
+            TranscriptContext {
+                active: None,
+                source: computed(move || Some(transcript_source.clone())),
+                rows: computed(move || published.get()),
+                reading,
+                paging: Some(HistoryPaging {
+                    status: computed(move || {
+                        let revision = cache_revision.get();
+                        Some(HistoryReadStatus {
+                            load: HistoryLoad::Idle,
+                            stale: false,
+                            cache_revision: revision,
+                            reader_revision: 1,
+                        })
+                    }),
+                    has_earlier: computed(|| true),
+                    has_newer: computed(move || has_newer.get()),
+                    gap_row: computed(move || gap_row.get()),
+                    request_generation: computed(|| 1),
+                    request: Rc::new(|_| {
+                        PAGING_REQUESTS.with(|requests| requests.set(requests.get() + 1));
+                        Ok(())
+                    }),
+                    request_newer: Rc::new(|generation| {
+                        assert_eq!(generation, 1);
+                        NEWER_REQUESTS.with(|requests| requests.set(requests.get() + 1));
+                        Ok(())
+                    }),
+                }),
+                message_navigation: None,
+                inset: computed(|| 0.0),
+                copy: copy.read_only(),
+                probe: None,
+            },
+            history_feedback,
+        ))
+        .child(
+            view()
+                .optional_label(Some("Publish newer slide".into()))
+                .on_press(move || {
+                    // The revision lands last: the pager treats "no newer
+                    // history" at the old revision as a cancelled demand.
+                    published.set(slid.clone());
+                    gap_row.set(None);
+                    cache_revision.set(2);
+                    has_newer.set(false);
+                }),
+        )
+}
+
+#[test]
+fn tab_switch_at_top_keeps_pre_fetch_row_across_large_prepend() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+    use octarium_ui_message::navigation::{Navigation, NavigationView, ViewportAnchor};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    #[component]
+    fn TabSwitchAtTopFixture() -> impl IntoElement {
+        let captured = source("tab-switch-top");
+        let transcript_source = captured.clone();
+        let complete = projected_with_roles(
+            rows::next_namespace(),
+            [MessageRole::User, MessageRole::Assistant]
+                .into_iter()
+                .cycle()
+                .take(80),
+        );
+        let initial = complete[60..80].to_vec();
+        let published = signal(initial.clone());
+        let cache_revision = signal(0_u64);
+        let active = signal(true);
+        let visible = signal(true);
+        let nav_state = signal(Some(NavigationView {
+            following: false,
+            anchor: Some(ViewportAnchor {
+                row: initial[0].id,
+                intra: -16.0,
+            }),
+            latest_revision: 0,
+        }));
+        let reading = ReadingState::new(element_ref());
+        let copy = signal_with(
+            Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
+                Default::default(),
+            ))),
+            SignalEquals::Never,
+        );
+        let nav = MessageNavigation::new(
+            computed(move || nav_state.get()),
+            computed(|| None),
+            move |action| {
+                if let Navigation::Follow(f) = action {
+                    nav_state.update(|s| {
+                        if let Some(s) = s {
+                            s.following = f;
+                        }
+                    });
+                }
+            },
+        );
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(
+                view()
+                    .style_when(move || !visible.get(), |s| s.hidden())
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(transcript(
+                        captured,
+                        TranscriptContext {
+                            active: Some(computed(move || active.get())),
+                            source: computed(move || Some(transcript_source.clone())),
+                            rows: computed(move || published.get()),
+                            reading,
+                            paging: Some(HistoryPaging {
+                                status: computed(move || {
+                                    Some(HistoryReadStatus {
+                                        load: HistoryLoad::Idle,
+                                        stale: false,
+                                        cache_revision: cache_revision.get(),
+                                        reader_revision: 1,
+                                    })
+                                }),
+                                has_earlier: computed(|| true),
+                                has_newer: computed(|| false),
+                                gap_row: computed(|| None),
+                                request_generation: computed(|| 1),
+                                request: Rc::new(|_| {
+                                    PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
+                                    Ok(())
+                                }),
+                                request_newer: Rc::new(|_| Ok(())),
+                            }),
+                            message_navigation: Some(nav),
+                            inset: computed(|| 0.0),
+                            copy: copy.read_only(),
+                            probe: None,
+                        },
+                        history_feedback,
+                    )),
+            )
+            .child(
+                view()
+                    .optional_label(Some("Park tab".into()))
+                    .on_press(move || {
+                        visible.set(false);
+                        active.set(false);
+                    }),
+            )
+            .child(
+                view()
+                    .optional_label(Some("Reveal tab".into()))
+                    .on_press(move || {
+                        visible.set(true);
+                        active.set(true);
+                    }),
+            )
+            .child(
+                view()
+                    .optional_label(Some("Publish older".into()))
+                    .on_press(move || {
+                        published.set(complete.clone());
+                        cache_revision.set(1);
+                    }),
+            )
+    }
+
+    PAGING_REQUESTS.with(|v| v.set(0));
+    let mut app = MenuHarness::new(&Root::new::<TabSwitchAtTopFixture>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    assert!(app.core.component_event(
+        app.labels["Park tab"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    assert!(app.core.component_event(
+        app.labels["Reveal tab"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+
+    let row_y = |app: &MenuHarness| {
+        app.texts.iter().find_map(|(node, text)| {
+            (text == "Synthetic reading 60")
+                .then(|| app.core.measure(*node))
+                .flatten()
+                .map(|m| m.page.y.0)
+        })
+    };
+    let before = row_y(&app).expect("pre-fetch top row visible after tab switch");
+    let wheel = WheelEvent::new(
+        point(px(10.), px(10.)),
+        point(px(10.), px(10.)),
+        WheelDelta::Lines(point(0., -1.)),
+        Default::default(),
+    );
+    assert!(
+        app.core
+            .component_event(scroll, EventKind::Wheel, &EventPayload::Wheel(wheel))
+    );
+    app.settle();
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+
+    assert!(app.core.component_event(
+        app.labels["Publish older"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    let after = row_y(&app).expect("pre-fetch top row remains visible after large prepend");
+    let drift = after - before;
+    assert!(
+        drift.abs() <= 1.,
+        "tab-switch top prepend drifted anchor by {drift}pt (before={before}, after={after})"
+    );
+}
+
+#[test]
+fn tab_switch_without_saved_anchor_at_top_keeps_pre_fetch_row_and_does_not_jump_to_new_top() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+    use octarium_ui_message::navigation::{Navigation, NavigationView};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    #[component]
+    fn TopWithoutAnchorTab() -> impl IntoElement {
+        let captured = source("top-without-anchor");
+        let transcript_source = captured.clone();
+        let complete = projected_with_roles(
+            rows::next_namespace(),
+            [MessageRole::User, MessageRole::Assistant]
+                .into_iter()
+                .cycle()
+                .take(80),
+        );
+        let initial = complete[60..80].to_vec();
+        let published = signal(initial);
+        let cache_revision = signal(0_u64);
+        let nav_state = signal(Some(NavigationView {
+            following: false,
+            anchor: None,
+            latest_revision: 0,
+        }));
+        let reading = ReadingState::new(element_ref());
+        let copy = signal_with(
+            Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
+                Default::default(),
+            ))),
+            SignalEquals::Never,
+        );
+        let nav = MessageNavigation::new(
+            computed(move || nav_state.get()),
+            computed(|| None),
+            move |action| {
+                if let Navigation::Follow(f) = action {
+                    nav_state.update(|s| {
+                        if let Some(s) = s {
+                            s.following = f;
+                        }
+                    });
+                }
+            },
+        );
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(transcript(
+                captured,
+                TranscriptContext {
+                    active: None,
+                    source: computed(move || Some(transcript_source.clone())),
+                    rows: computed(move || published.get()),
+                    reading,
+                    paging: Some(HistoryPaging {
+                        status: computed(move || {
+                            Some(HistoryReadStatus {
+                                load: HistoryLoad::Idle,
+                                stale: false,
+                                cache_revision: cache_revision.get(),
+                                reader_revision: 1,
+                            })
+                        }),
+                        has_earlier: computed(|| true),
+                        has_newer: computed(|| false),
+                        gap_row: computed(|| None),
+                        request_generation: computed(|| 1),
+                        request: Rc::new(|_| {
+                            PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
+                            Ok(())
+                        }),
+                        request_newer: Rc::new(|_| Ok(())),
+                    }),
+                    message_navigation: Some(nav),
+                    inset: computed(|| 0.0),
+                    copy: copy.read_only(),
+                    probe: None,
+                },
+                history_feedback,
+            ))
+            .child(
+                view()
+                    .optional_label(Some("Publish older".into()))
+                    .on_press(move || {
+                        published.set(complete.clone());
+                        cache_revision.set(1);
+                    }),
+            )
+    }
+
+    PAGING_REQUESTS.with(|v| v.set(0));
+    let mut app = MenuHarness::new(&Root::new::<TopWithoutAnchorTab>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let row_y = |app: &MenuHarness| {
+        app.texts.iter().find_map(|(node, text)| {
+            (text == "Synthetic reading 60")
+                .then(|| app.core.measure(*node))
+                .flatten()
+                .map(|m| m.page.y.0)
+        })
+    };
+    let before = row_y(&app).expect("row 60 visible at top");
+    let wheel = WheelEvent::new(
+        point(px(10.), px(10.)),
+        point(px(10.), px(10.)),
+        WheelDelta::Lines(point(0., -1.)),
+        Default::default(),
+    );
+    assert!(
+        app.core
+            .component_event(scroll, EventKind::Wheel, &EventPayload::Wheel(wheel))
+    );
+    app.settle();
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+    assert!(app.core.component_event(
+        app.labels["Publish older"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    let after = row_y(&app).expect("row 60 remains pinned after prepend");
+    let drift = after - before;
+    assert!(
+        drift.abs() <= 1.,
+        "tab at top without saved anchor drifted by {drift}pt"
+    );
+}
+
+#[test]
+fn downward_scroll_near_gap_requests_newer_page_and_keeps_position() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    PAGING_REQUESTS.with(|v| v.set(0));
+    NEWER_REQUESTS.with(|v| v.set(0));
+    let mut app = MenuHarness::new(&Root::new::<SlidingNewerReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let initial_nums: Vec<_> = app
+        .texts
+        .values()
+        .filter_map(|t| t.strip_prefix("Synthetic reading "))
+        .collect();
+    assert!(
+        initial_nums.contains(&"2"),
+        "initial mounted texts missing row 2: offset={:?}, nums={initial_nums:?}",
+        app.scroll_offsets.get(&scroll)
+    );
+    let go = |app: &mut MenuHarness, y| {
+        use nsh_core::PayloadValue;
+        let point = point(px(0.), px(y));
+        app.scroll_offsets.insert(scroll, point);
+        app.core.set_scroll_offset(scroll, point, 0);
+        // A full report: the pager derives distance-to-tail from the sizes, so
+        // an offset-only payload would read as "at the tail" and re-pin follow.
+        let (_, content, size, _) = app.core.scroll_listener(scroll).unwrap();
+        let payload = EventPayload::Map(vec![
+            ("offset", PayloadValue::Point(point)),
+            ("contentSize", PayloadValue::Size(content)),
+            ("size", PayloadValue::Size(size)),
+        ]);
+        assert!(
+            app.core
+                .component_event(scroll, EventKind::Scroll, &payload)
+        );
+        app.settle();
+    };
+    go(&mut app, 0.);
+    // Scroll downward incrementally until approaching the gap triggers newer-page prefetch.
+    let mut y = 0.;
+    while NEWER_REQUESTS.with(Cell::get) == 0 && y < 2000. {
+        y += 80.;
+        go(&mut app, y);
+    }
+    assert_eq!(
+        NEWER_REQUESTS.with(Cell::get),
+        1,
+        "approaching gap downward must request newer history"
+    );
+    assert_eq!(
+        PAGING_REQUESTS.with(Cell::get),
+        0,
+        "downward sliding must not trigger older requests"
+    );
+
+    // Find a currently visible kept row above the gap and verify evicting older
+    // rows from the top keeps that visible row steady on screen.
+    let viewport_rect = app.core.measure(scroll).expect("viewport");
+    let visible_kept = app
+        .texts
+        .iter()
+        .filter_map(|(node, text)| {
+            let num: usize = text.strip_prefix("Synthetic reading ")?.parse().ok()?;
+            Some((
+                num,
+                text.clone(),
+                app.core.measure(*node).map(|m| m.page.y.0),
+            ))
+        })
+        .collect::<Vec<_>>();
+    let (kept_label, before_y) = visible_kept
+        .iter()
+        .find_map(|(num, text, py)| {
+            let py = (*py)?;
+            ((7..20).contains(num)
+                && py >= viewport_rect.page.y.0
+                && py < viewport_rect.page.y.0 + viewport_rect.frame.size.height.0)
+                .then(|| (text.clone(), py))
+        })
+        .unwrap_or_else(|| {
+            let sample: Vec<_> = app
+                .texts
+                .values()
+                .filter(|t| !t.is_empty())
+                .take(30)
+                .cloned()
+                .collect();
+            panic!(
+                "a kept row above the gap must be visible (y={y}, vp={:?}, all_texts={}, non_empty={sample:?}, texts={visible_kept:?})",
+                viewport_rect.page.y.0..viewport_rect.page.y.0 + viewport_rect.frame.size.height.0,
+                app.texts.len()
+            )
+        });
+
+    assert!(app.core.component_event(
+        app.labels["Publish newer slide"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    let after_y = app
+        .texts
+        .iter()
+        .find_map(|(node, text)| {
+            (text == &kept_label)
+                .then(|| app.core.measure(*node))
+                .flatten()
+                .map(|m| m.page.y.0)
+        })
+        .expect("kept row remains mounted after downward slide");
+    let drift = after_y - before_y;
+    assert!(
+        drift.abs() <= 1.,
+        "downward slide (evicting top older rows) drifted visible row by {drift}pt"
+    );
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 0);
+    assert_eq!(NEWER_REQUESTS.with(Cell::get), 1);
+}
+
+#[test]
+fn fast_upward_flick_arriving_mid_rubber_band_keeps_first_row_at_top() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    PAGING_REQUESTS.with(|v| v.set(0));
+    let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    report_scroll(&mut app, scroll, 900.);
+    // Simulate a rapid upward flick crossing the prefetch threshold and hitting
+    // macOS negative rubber-band overscroll before the page arrives.
+    report_scroll(&mut app, scroll, 420.);
+    report_scroll(&mut app, scroll, 120.);
+    report_scroll(&mut app, scroll, 0.);
+    report_scroll(&mut app, scroll, -24.);
+    assert_eq!(
+        PAGING_REQUESTS.with(Cell::get),
+        1,
+        "fast upward flick must trigger exactly one immediate older-page request"
+    );
+
+    let viewport = app.core.measure(scroll).expect("viewport");
+    let label = format!("Synthetic reading {OLDER_ROWS}");
+    assert!(app.core.component_event(
+        app.labels["Publish older page"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    let after_y = app
+        .texts
+        .iter()
+        .find_map(|(node, value)| {
+            (value == &label)
+                .then(|| app.core.measure(*node))
+                .flatten()
+                .map(|m| m.page.y.0)
+        })
+        .expect("old first row must remain visible after mid-overscroll arrival");
+    // Old row 0 rests cleanly at the top edge (`viewport.top + space::LG`),
+    // never yanked upward off screen when the newly prepended row above measures.
+    assert!(
+        after_y >= viewport.page.y.0 && after_y <= viewport.page.y.0 + 40.,
+        "mid-rubber-band arrival displaced old first row to y={after_y} (viewport top={})",
+        viewport.page.y.0
+    );
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+}
+
+#[test]
+fn following_tab_keeps_latest_message_when_older_history_prepends() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    let mut app = MenuHarness::new(&Root::new::<FollowingReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let offset = |app: &MenuHarness| app.scroll_offsets.get(&scroll).map_or(0., |p| p.y.0);
+    let end = |app: &MenuHarness| {
+        let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+        (content.height.0 - viewport.height.0).max(0.0)
+    };
+    assert!((end(&app) - offset(&app)).abs() < 1.);
+
+    // Prepending older saved history while following must keep the latest row
+    // pinned at the bottom instead of jumping to the newly prepended top.
+    assert!(app.core.component_event(
+        app.labels["Publish older page"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    assert!(
+        (end(&app) - offset(&app)).abs() < 1.,
+        "prepend while following moved away from latest: offset={} end={}",
+        offset(&app),
+        end(&app)
+    );
+}
+
+#[test]
+fn untracked_prepend_after_hitting_top_and_overscroll_keeps_global_position() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    // Test both hard-top (0.0) and negative rubber-band (-24.0) arrivals when
+    // no tracked `prepend` was initiated (e.g. prefetch didn't fire before
+    // hitting top, or older rows arrived from a background reload/retry).
+    for arrival_y in [0.0_f32, -24.0] {
+        PAGING_REQUESTS.with(|v| v.set(0));
+        let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
+        let scroll = *app.vertical_scrolls.iter().next().unwrap();
+        report_scroll(&mut app, scroll, arrival_y);
+        assert_eq!(
+            PAGING_REQUESTS.with(Cell::get),
+            0,
+            "this test exercises an untracked prepend without an active prefetch"
+        );
+        let viewport = app.core.measure(scroll).expect("viewport");
+        let label = format!("Synthetic reading {OLDER_ROWS}");
+        assert!(app.core.component_event(
+            app.labels["Publish older page"],
+            EventKind::Press,
+            &EventPayload::None
+        ));
+        app.settle();
+        let after_y = app
+            .texts
+            .iter()
+            .find_map(|(node, value)| {
+                (value == &label)
+                    .then(|| app.core.measure(*node))
+                    .flatten()
+                    .map(|m| m.page.y.0)
+            })
+            .expect("pre-prepend top row must remain visible");
+        assert!(
+            after_y >= viewport.page.y.0 && after_y <= viewport.page.y.0 + 40.,
+            "untracked prepend at arrival_y={arrival_y} displaced top row to y={after_y} (viewport top={})",
+            viewport.page.y.0
+        );
+    }
+}
+
+#[test]
+fn continuous_upward_scroll_across_pages_rearms_prefetch_and_keeps_top_position() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    #[component]
+    fn TwoPageReading() -> impl IntoElement {
+        let captured = source("two-page");
+        let transcript_source = captured.clone();
+        let complete = projected_with_roles(
+            rows::next_namespace(),
+            [MessageRole::User, MessageRole::Assistant]
+                .into_iter()
+                .cycle()
+                .take(32),
+        );
+        let page0 = complete[20..32].to_vec();
+        let page1 = complete[10..32].to_vec();
+        let page2 = complete;
+        let published = signal(page0);
+        let cache_revision = signal(1_u64);
+        let reading = ReadingState::new(element_ref());
+        reading.set_follow(captured.clone(), false);
+        let copy = signal_with(
+            Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
+                Default::default(),
+            ))),
+            SignalEquals::Never,
+        );
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(transcript(
+                captured,
+                TranscriptContext {
+                    active: None,
+                    source: computed(move || Some(transcript_source.clone())),
+                    rows: computed(move || published.get()),
+                    reading,
+                    paging: Some(HistoryPaging {
+                        status: computed(move || {
+                            Some(HistoryReadStatus {
+                                load: HistoryLoad::Idle,
+                                stale: false,
+                                cache_revision: cache_revision.get(),
+                                reader_revision: 1,
+                            })
+                        }),
+                        has_earlier: computed(move || cache_revision.get() < 3),
+                        has_newer: computed(|| false),
+                        gap_row: computed(|| None),
+                        request_generation: computed(|| 1),
+                        request: Rc::new(|_| {
+                            PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
+                            Ok(())
+                        }),
+                        request_newer: Rc::new(|_| Ok(())),
+                    }),
+                    message_navigation: None,
+                    inset: computed(|| 0.0),
+                    copy: copy.read_only(),
+                    probe: None,
+                },
+                history_feedback,
+            ))
+            .child(
+                view()
+                    .optional_label(Some("Publish page 1".into()))
+                    .on_press(move || {
+                        published.set(page1.clone());
+                        cache_revision.set(2);
+                    }),
+            )
+            .child(
+                view()
+                    .optional_label(Some("Publish page 2".into()))
+                    .on_press(move || {
+                        published.set(page2.clone());
+                        cache_revision.set(3);
+                    }),
+            )
+    }
+
+    PAGING_REQUESTS.with(|v| v.set(0));
+    let mut app = MenuHarness::new(&Root::new::<TwoPageReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    report_scroll(&mut app, scroll, 600.);
+    // Prefetch fires while scrolling up, then scroll reaches hard top BEFORE
+    // page 1 arrives (prefetch hadn't finished yet).
+    report_scroll(&mut app, scroll, 300.);
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+    report_scroll(&mut app, scroll, 0.);
+
+    let row20 = "Synthetic reading 20";
+    let find_y = |app: &MenuHarness, label: &str| {
+        app.texts
+            .iter()
+            .find_map(|(node, value)| {
+                (value == label)
+                    .then(|| app.core.measure(*node))
+                    .flatten()
+                    .map(|m| m.page.y.0)
+            })
+            .unwrap_or_else(|| panic!("{label} must be visible"))
+    };
+    let before_page1 = find_y(&app, row20);
+    assert!(app.core.component_event(
+        app.labels["Publish page 1"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    let drift1 = (find_y(&app, row20) - before_page1).abs();
+    assert!(
+        drift1 <= 1.,
+        "page 1 arriving after hitting top drifted global row 20 by {drift1}pt"
+    );
+
+    // Without waiting 250ms, keep scrolling upward in the SAME continuous burst:
+    // leaving the top edge after page 1 settled must have re-armed prefetch so
+    // page 2 triggers immediately on approaching the new top.
+    let settled_y = app.scroll_offsets.get(&scroll).map_or(0., |p| p.y.0);
+    assert!(
+        settled_y > 400.,
+        "page 1 should have moved offset away from top: {settled_y}"
+    );
+    report_scroll(&mut app, scroll, 250.);
+    assert_eq!(
+        PAGING_REQUESTS.with(Cell::get),
+        2,
+        "continuous upward scroll after page 1 settled must immediately prefetch page 2"
+    );
+    report_scroll(&mut app, scroll, 0.);
+    let row10 = "Synthetic reading 10";
+    let before_page2 = find_y(&app, row10);
+    assert!(app.core.component_event(
+        app.labels["Publish page 2"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    app.settle();
+    let drift2 = (find_y(&app, row10) - before_page2).abs();
+    assert!(
+        drift2 <= 1.,
+        "page 2 arriving after hitting top drifted global row 10 by {drift2}pt"
+    );
+}
+
+#[test]
+fn earlier_pages_stop_old_glide_without_interrupting_an_active_drag() {
+    use nsh_core::{EventKind, EventPayload, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    #[component]
+    fn FastScrollReading() -> impl IntoElement {
+        let captured = source("fast-momentum");
+        let transcript_source = captured.clone();
+        let complete = projected_with_roles(
+            rows::next_namespace(),
+            [MessageRole::User, MessageRole::Assistant]
+                .into_iter()
+                .cycle()
+                .take(36),
+        );
+        let page0 = complete[24..36].to_vec();
+        let page1 = complete[12..36].to_vec();
+        let page2 = complete;
+        let published = signal(page0);
+        let cache_revision = signal(1_u64);
+        let reading = ReadingState::new(element_ref());
+        reading.set_follow(captured.clone(), false);
+        let copy = signal_with(
+            Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
+                Default::default(),
+            ))),
+            SignalEquals::Never,
+        );
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(transcript(
+                captured,
+                TranscriptContext {
+                    active: None,
+                    source: computed(move || Some(transcript_source.clone())),
+                    rows: computed(move || published.get()),
+                    reading,
+                    paging: Some(HistoryPaging {
+                        status: computed(move || {
+                            Some(HistoryReadStatus {
+                                load: HistoryLoad::Idle,
+                                stale: false,
+                                cache_revision: cache_revision.get(),
+                                reader_revision: 1,
+                            })
+                        }),
+                        has_earlier: computed(move || cache_revision.get() < 3),
+                        has_newer: computed(|| false),
+                        gap_row: computed(|| None),
+                        request_generation: computed(|| 1),
+                        request: Rc::new(|_| {
+                            PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
+                            Ok(())
+                        }),
+                        request_newer: Rc::new(|_| Ok(())),
+                    }),
+                    message_navigation: None,
+                    inset: computed(|| 0.0),
+                    copy: copy.read_only(),
+                    probe: None,
+                },
+                history_feedback,
+            ))
+            .child(
+                view()
+                    .optional_label(Some("Publish page 1".into()))
+                    .on_press(move || {
+                        published.set(page1.clone());
+                        cache_revision.set(2);
+                    }),
+            )
+            .child(
+                view()
+                    .optional_label(Some("Publish page 2".into()))
+                    .on_press(move || {
+                        published.set(page2.clone());
+                        cache_revision.set(3);
+                    }),
+            )
+    }
+
+    PAGING_REQUESTS.with(|v| v.set(0));
+    let mut app = MenuHarness::new(&Root::new::<FastScrollReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    report_scroll(&mut app, scroll, 600.);
+
+    app.enable_scroll_physics(scroll);
+    app.begin_trackpad_scroll(scroll);
+    app.move_trackpad_scroll(scroll, -340.);
+    app.end_trackpad_scroll(scroll, -4_000.);
+    app.advance_scroll_frame(scroll);
+    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
+    let arrival = app.scroll_offsets[&scroll].y.0;
+    assert!(
+        (0. ..260.).contains(&arrival) && arrival > 20.,
+        "a glide must still be moving when the page arrives: {arrival}"
+    );
+
+    let find_visible_label_y = |app: &MenuHarness| {
+        let viewport = app.core.measure(scroll).expect("scroll viewport");
+        app.texts
+            .iter()
+            .filter_map(|(node, value)| {
+                let y = app.core.measure(*node)?.page.y.0;
+                (value.starts_with("Synthetic reading ")
+                    && y >= viewport.page.y.0
+                    && y < viewport.page.y.0 + viewport.frame.size.height.0)
+                    .then(|| (value.clone(), y))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("a visible reading row must be measured")
+    };
+    let assert_anchor = |app: &MenuHarness, (label, before): &(String, f32)| {
+        let after = app
+            .texts
+            .iter()
+            .find_map(|(node, value)| {
+                (value == label)
+                    .then(|| app.core.measure(*node))
+                    .flatten()
+                    .map(|m| m.page.y.0)
+            })
+            .unwrap_or_else(|| panic!("reading row {label} must still be visible"));
+        assert!(
+            (after - before).abs() <= 1.,
+            "{label} drifted from {before} to {after}"
+        );
+    };
+    let publish = |app: &mut MenuHarness, label| {
+        assert!(
+            app.core
+                .component_event(app.labels[label], EventKind::Press, &EventPayload::None)
+        );
+        app.settle();
+    };
+
+    let anchor = find_visible_label_y(&app);
+    publish(&mut app, "Publish page 1");
+    assert_anchor(&app, &anchor);
+    // ScrollBy alone preserves the old glide. Advance real NSH physics after
+    // acknowledging the splice to verify no residual glide moves this row.
+    for _ in 0..8 {
+        app.advance_scroll_frame(scroll);
+        assert_anchor(&app, &anchor);
+    }
+
+    let settled = app.scroll_offsets[&scroll].y.0;
+    assert!(
+        settled > 400.,
+        "page 1 must open room for the next upward gesture"
+    );
+    app.begin_trackpad_scroll(scroll);
+    app.move_trackpad_scroll(scroll, 260. - settled);
+    assert_eq!(
+        PAGING_REQUESTS.with(Cell::get),
+        2,
+        "fresh drag must be able to prefetch"
+    );
+    let anchor = find_visible_label_y(&app);
+    publish(&mut app, "Publish page 2");
+    assert_anchor(&app, &anchor);
+    // This time the reader's fingers were still down at publication. Releasing
+    // them should start a glide, which a redundant ScrollTo would silently kill.
+    let before_release = app.scroll_offsets[&scroll].y.0;
+    app.end_trackpad_scroll(scroll, -1_000.);
+    app.advance_scroll_frame(scroll);
+    assert!(app.scroll_offsets[&scroll].y.0 < before_release - 1.);
 }

@@ -15,15 +15,15 @@ pub(super) fn panel<M: ComposerModel>(
     available_height: Signal<f32>,
 ) -> impl IntoElement {
     let rows = state.clone();
-    let status_state = state.clone();
-    let status = computed(move || status_state.completion_status());
+    let warning_state = state.clone();
+    let warning = computed(move || warning_state.completion_warning());
     let current = state.current();
     super::observe_feedback(move || {
         (
             current.get().map(|row| row.key.clone()),
             vec![(
-                octarium_i18n::message::UiText::verbatim(status.get()),
-                octarium_ui_theme::design::FeedbackLevel::Info,
+                octarium_i18n::message::UiText::verbatim(warning.get()),
+                octarium_ui_theme::design::FeedbackLevel::Warning,
             )],
         )
     });
@@ -49,6 +49,7 @@ pub(super) fn panel<M: ComposerModel>(
                 .bg(style::color(ColorRole::Overlay))
                 .border_color(style::color(ColorRole::Border))
                 .rounded(px(style::shape::COMPLETION))
+                .shadow_md()
                 .child(
                     octarium_ui_theme::style::quiet_scroll()
                         .element_ref(&viewport)
@@ -134,6 +135,7 @@ fn preview(selection: Memo<Option<Intent>>) -> View {
         .bg(style::color(ColorRole::Overlay))
         .border_color(style::color(ColorRole::Border))
         .rounded(px(style::shape::COMPLETION))
+        .shadow_md()
         .style_when(move || selection.get().is_none(), |s| s.hidden())
         .child(
             text(move || {

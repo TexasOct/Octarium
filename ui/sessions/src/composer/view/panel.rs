@@ -258,7 +258,7 @@ fn reading_chip<C: IntoElement>(control: C) -> impl IntoElement {
         .items_center()
         .h(px(dimension::COMPOSER_ACTION))
         .rounded(px(style::shape::CONTROL))
-        .bg(style::color(ColorRole::Inset))
+        .bg(style::surface_tint())
         .child(control)
 }
 

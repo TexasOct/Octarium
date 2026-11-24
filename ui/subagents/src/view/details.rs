@@ -272,6 +272,12 @@ impl Details {
                 view()
                     .flex_col()
                     .my(px(dimension::AGENT_DETAIL_GAP))
+                    .px(px(style::space::MD))
+                    .py(px(style::space::XS))
+                    .bg(style::color(ColorRole::Chrome))
+                    .border(px(dimension::BORDER))
+                    .border_color(style::color(ColorRole::SoftBorder))
+                    .rounded(px(style::shape::CONTROL + style::space::XXS))
                     .child(self.fact(copy, MessageId::SubagentsDetailRole))
                     .child(self.fact(copy, MessageId::SubagentsDetailSource))
                     .child(self.fact(copy, MessageId::SubagentsDetailModel))
@@ -337,6 +343,13 @@ impl Details {
                     .child(
                         view()
                             .flex_row()
+                            .items_center()
+                            .gap(px(dimension::SEGMENTED_GROUP_GAP))
+                            .p(px(style::space::XXS))
+                            .rounded(px(style::shape::CONTROL + style::space::XXS))
+                            .bg(style::color(ColorRole::Inset))
+                            .border(px(dimension::BORDER))
+                            .border_color(style::color(ColorRole::SoftBorder))
                             .child(segment(
                                 copy,
                                 composing,
@@ -391,12 +404,40 @@ impl Details {
                     .child(reading::child_conversation(conversation, copy)),
             )
             .child(
-                text(move || {
-                    self.current.get().map_or_else(String::new, |current| {
-                        evidence_text(copy, &current.source, &current.selected, self.tab.get())
-                    })
-                })
-                .text_color(style::color(ColorRole::Muted)),
+                view()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .mt(px(style::space::SM))
+                    .modern_inset()
+                    .border(px(dimension::BORDER))
+                    .border_color(style::color(ColorRole::SoftBorder))
+                    .rounded(px(style::shape::CODE))
+                    .p(px(style::space::SM))
+                    .style_when(
+                        move || self.tab.get() == Tab::Transcript,
+                        |style| style.hidden(),
+                    )
+                    .child(
+                        text(move || {
+                            self.current.get().map_or_else(String::new, |current| {
+                                evidence_text(
+                                    copy,
+                                    &current.source,
+                                    &current.selected,
+                                    self.tab.get(),
+                                )
+                            })
+                        })
+                        .style_when(
+                            move || self.tab.get() == Tab::Raw,
+                            |style| {
+                                style
+                                    .modern_type(typography::TOOL_COMMAND)
+                                    .font_family(typography::FILE_TREE_FAMILY)
+                            },
+                        )
+                        .text_color(style::color(ColorRole::Muted)),
+                    ),
             )
     }
 
@@ -490,7 +531,7 @@ fn segment(
     label: MessageId,
     icon: &'static str,
 ) -> impl IntoElement {
-    style::label_action(icon)
+    style::segmented_option(icon)
         .selected(move || selected.get() == value)
         .disabled(move || composing.get())
         .accessibility_label(move || Some(SharedString::from(tr(copy, label))))

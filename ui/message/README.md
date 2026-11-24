@@ -20,11 +20,12 @@ It has no session host, command dispatch or prompt authority.
 | The one native row DTO and its projection, shared by parent and child readings | [rows.rs](src/rows.rs) |
 | Retained per-session parent projector (namespace per service/opening) | [transcripts.rs](src/transcripts.rs) |
 | Exact-parent older-page joining and bounded rollover proof | [transcripts/history.rs](src/transcripts/history.rs) |
-| Saved-history window admission, custody, viewport and reader continuity | [window.rs](src/window.rs) |
 | The one NSH message-row renderer (`RowStyle::Session` / `RowStyle::Child`) | [view.rs](src/view.rs) |
-| Retained transcript, follow, viewport and prepend anchoring over injected rows, history status and commands | [view/transcript.rs](src/view/transcript.rs) |
 | Single-owner activity disclosure, source revalidation and factual running clock | [view/header.rs](src/view/header.rs) |
 | Per-document Modern typography, headings, links and code/quote parts | [view/reading.rs](src/view/reading.rs) |
+
+Retained transcript scrolling, follow/pause, paging demand and prepend anchoring
+belong to `octarium-ui-sessions` (`transcript`), not this crate.
 
 Parent sessions project through `transcripts::Transcripts` on the client worker;
 child conversations project through `octarium_ui_subagents::reading::Reader`.
@@ -50,21 +51,17 @@ only mounts the rows; it owns the scroll, follow/pause and composer layout.
 reading. Mounted NSH views own focus, disclosure, measurement and scrolling;
 source correspondence does not move into those views.
 
-`window::MessageWindow` is the one retained saved-history window state machine:
-entries, display custody, observed proofs, reader continuity, viewport selection
-and older-page merges. The client supplies fetched pages, entry-count allowances
-and logging, and keeps request scheduling and cache policy; the crate decides
-whether a candidate may replace the displayed reading. Admission failures are
-typed and leave the displayed payload untouched. `window::MessageWindow` does no
-I/O and owns no transport cursor. Display retention is entry-count-only; the
-window neither serializes wire DTOs nor computes transport-byte telemetry. Wire
-round-trip fixtures use a test-only dependency, not a production feature edge.
+Saved-history retention is not this crate's: the entry window, its admission
+bound and the typed failure live in
+`octarium_ui_sessions::controller::history`. This crate projects the pages it is
+given, performs no history I/O, keeps no transport cursor and computes no
+transport-byte telemetry.
 
 Parent `Transcripts::project_message_window` is called by the client's
 message-window adapter. Its display identity is independent of native composer
-runtime/opening epochs; the legacy `project_paged_window` entry point retains its
-existing source semantics for other callers. Fetched records join by exact native
-parent IDs, not append-order adjacency. Its proof retains only IDs/parents for one
+runtime/opening epochs; the test-only `project_paged_window` entry point retains
+its existing source semantics for projection tests. Fetched records join by exact
+native parent IDs, not append-order adjacency. Its proof retains only IDs/parents for one
 current window and a bounded recent-boundary bridge. When newer cached pages roll out, verified
 older messages can remain with an explicit gap before the canonical recent
 suffix; no evicted payloads accumulate in the proof. Missing or exhausted native

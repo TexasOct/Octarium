@@ -19,7 +19,6 @@ mod header;
 mod media;
 mod reading;
 mod reply;
-pub mod transcript;
 
 use crate::rows::{
     ActivityVisual, RowId, RowPresentation, Section, SectionPresentation, TranscriptRow,
@@ -516,7 +515,10 @@ fn user_message(
                 .border(px(dimension::BORDER))
                 .border_color(style::color(ColorRole::UserMessageBorder))
                 .text_color(style::color(ColorRole::Text))
-                .rounded(px(style::shape::MESSAGE))
+                .rounded_tl(px(16.0))
+                .rounded_tr(px(16.0))
+                .rounded_bl(px(16.0))
+                .rounded_br(px(5.0))
                 .style_when(
                     move || style_kind == RowStyle::Session,
                     |s| {

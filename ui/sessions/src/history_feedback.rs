@@ -1,8 +1,8 @@
 //! History feedback is outside the transcript extent to keep prepend geometry stable.
 
+use crate::transcript::{HistoryLoad, PagingFeedback};
 use nsh_core::{element::timer, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_message::view::transcript::{HistoryLoad, PagingFeedback};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space};
 
 pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
@@ -18,7 +18,7 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
         at_start.get()
             && status
                 .and_then(|status| status.get())
-                .is_some_and(|status| status.load.is_loading())
+                .is_some_and(|status| status.load.is_loading_earlier())
     });
     // This overlay is a sibling of the scroll, not part of its extent. Fast
     // reads have no visual loading flash. Ending a request disposes its delay.
@@ -87,21 +87,7 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                     .child(
                         text(move || {
                             copy.with(|i18n| {
-                                let message = match status.and_then(|status| status.get()) {
-                                    Some(status)
-                                        if status.load
-                                            == HistoryLoad::Failed(
-                                                octarium_api::ErrorCode::Backpressure,
-                                            ) =>
-                                    {
-                                        MessageId::SessionHistoryWindowFull
-                                    }
-                                    Some(status) if status.stale => {
-                                        MessageId::SessionHistoryResetRequired
-                                    }
-                                    _ => MessageId::SessionHistoryFailed,
-                                };
-                                i18n.borrow_mut().tr(message, &[])
+                                i18n.borrow_mut().tr(MessageId::SessionHistoryFailed, &[])
                             })
                         })
                         .modern_secondary(),

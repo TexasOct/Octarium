@@ -303,11 +303,13 @@ impl SessionController {
     /// Poll observation, then owned draft and permission originals.
     pub fn poll(&mut self) -> DrainResult {
         // Terminal item operations request fresh authority, never a business retry.
-        if self
-            .custody
-            .as_ref()
-            .is_some_and(|owner| owner.borrow_mut().items.take_refresh())
-            && !self.client.closed
+        if self.custody.as_ref().is_some_and(|owner| {
+            owner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .items
+                .take_refresh()
+        }) && !self.client.closed
         {
             self.client.refresh_observations();
         }

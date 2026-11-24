@@ -125,7 +125,7 @@ fn unchanged_sources_reuse_cached_owners_across_revision_changes() {
     let mut next = read(&timeline, &activities);
     next.sources = TranscriptRevision::Canonical(1);
     presentation.update_read(next, |_, _| true);
-    assert!(std::rc::Rc::ptr_eq(
+    assert!(std::sync::Arc::ptr_eq(
         &cached,
         &presentation.committed[0].value
     ));

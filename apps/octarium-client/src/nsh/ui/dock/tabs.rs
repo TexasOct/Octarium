@@ -74,9 +74,43 @@ struct TabRow {
     indicator: Indicator,
 }
 
+#[cfg(test)]
+pub(in crate::nsh) fn session_tab_presentation(
+    state: &ViewState,
+    key: &SessionKey,
+) -> (
+    String,
+    Option<octarium_api::terminal_agents::TerminalAgentKind>,
+    bool,
+) {
+    let copy = signal_with(
+        Rc::new(RefCell::new(octarium_i18n::I18n::new(
+            octarium_domain::settings::locale::SupportedLocale::EnUs,
+        ))),
+        SignalEquals::Never,
+    );
+    state.model.with_untracked(|model| {
+        let saved = state.saved_session_tab_labels.get_untracked();
+        let (presentation, menu) = resource::project(
+            &PaneItem::Session(key.clone()),
+            &resource::Context {
+                copy: copy.read_only(),
+                model,
+                file_label: None,
+                saved_session_labels: saved.as_ref(),
+                terminals: state.terminal_projection,
+            },
+        );
+        let resource::Mark::Session(agent) = presentation.mark else {
+            unreachable!()
+        };
+        (presentation.title, agent, menu.identity().is_some())
+    })
+}
+
 pub(crate) fn tabs(
     state: ViewState,
-    _layout: Layout,
+    layout: Layout,
     pane: Pane,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -91,6 +125,7 @@ pub(crate) fn tabs(
         connection.as_ref()?.editor(&workspace)
     }));
     let rows = computed(move || {
+        let saved = activity.saved_session_tab_labels.get();
         items.with(|items| {
             model.with(|model| {
                 let label = file_label.get();
@@ -98,6 +133,7 @@ pub(crate) fn tabs(
                     copy,
                     model,
                     file_label: label.as_ref(),
+                    saved_session_labels: saved.as_ref(),
                     terminals: terminal_projection,
                 };
                 items
@@ -197,12 +233,20 @@ pub(crate) fn tabs(
                                     .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                                     .style_when(
                                         move || selected.get().as_ref() == Some(&row.get().item),
-                                        |s| s.bg(style::color(ColorRole::Raised)),
+                                        |s| s.bg(style::raised_surface()),
+                                    )
+                                    .style_when(
+                                        move || {
+                                            hovered.get()
+                                                && selected.get().as_ref() != Some(&row.get().item)
+                                        },
+                                        |s| s.bg(style::hover_surface()),
                                     )
                                     .child(commands::context(
                                         state.clone(),
                                         pane.clone(),
                                         row,
+                                        layout.compact,
                                         tab_ref,
                                         crate::nsh::window::drag::tab(
                                             state.clone(),
@@ -270,7 +314,7 @@ pub(crate) fn tabs(
                                                     if selected.get().as_ref()
                                                         == Some(&row.get().item)
                                                     {
-                                                        ColorRole::Raised
+                                                        ColorRole::Hover
                                                     } else {
                                                         ColorRole::Pane
                                                     },
@@ -285,18 +329,28 @@ pub(crate) fn tabs(
                                                     if selected.get().as_ref()
                                                         == Some(&row.get().item)
                                                     {
-                                                        ColorRole::Raised
+                                                        ColorRole::Hover
                                                     } else {
                                                         ColorRole::Pane
                                                     },
                                                 )
                                             })
                                             .opacity(move || {
-                                                if hovered.get() { 1.0_f32 } else { 0.0_f32 }
+                                                let compact_selected = layout.compact.get()
+                                                    && selected.get().as_ref()
+                                                        == Some(&row.get().item);
+                                                if hovered.get() || compact_selected {
+                                                    1.0_f32
+                                                } else {
+                                                    0.0_f32
+                                                }
                                             })
                                             .group_focus_within(|s| s.opacity(1.0_f32))
                                             .pointer_events(move || {
-                                                if hovered.get() {
+                                                let compact_selected = layout.compact.get()
+                                                    && selected.get().as_ref()
+                                                        == Some(&row.get().item);
+                                                if hovered.get() || compact_selected {
                                                     PointerEvents::Auto
                                                 } else {
                                                     PointerEvents::None
@@ -360,6 +414,7 @@ pub(crate) fn tabs(
                     options_state.clone(),
                     options.clone(),
                     rows,
+                    layout.compact,
                     copy,
                     options_capture.clone(),
                 )
@@ -374,6 +429,7 @@ fn options_menu(
     options_state: ViewState,
     options: Pane,
     rows: Memo<Vec<TabRow>>,
+    compact: Memo<bool>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     popup: octarium_ui_theme::occlusion::Popup,
 ) -> Vec<AnyElement> {
@@ -388,7 +444,16 @@ fn options_menu(
             let trigger = options_state
                 .dock_drag
                 .tab_ref(options_state.leaf_id(), Some(&row.item));
-            commands::inventory(options_state, options, row, true, trigger, copy, popup)
+            commands::inventory(
+                options_state,
+                options,
+                row,
+                true,
+                trigger,
+                copy,
+                popup,
+                compact,
+            )
         }
         None => vec![
             menu::action("close", tr(copy, MessageId::ShellCloseCurrentTab))

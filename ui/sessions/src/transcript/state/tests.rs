@@ -5,7 +5,7 @@ use octarium_api::{BackendId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, session::message::MessageRole, workspace::WorkspaceId};
 
 use super::*;
-use crate::{
+use octarium_ui_message::{
     groups::ActivityGroups,
     input::{TranscriptRead, TranscriptRevision},
     locale::SessionLocale,

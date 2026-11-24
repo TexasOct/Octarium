@@ -1,9 +1,6 @@
 //! Logical session status from the authenticated member feed. The sidebar must
 //! not acquire a workspace, attach a detail driver or read a transcript.
-use std::{
-    collections::{HashMap, HashSet},
-    num::NonZeroUsize,
-};
+use std::collections::{HashMap, HashSet};
 
 use octarium_api::{
     SessionKey, WorkspaceKey,
@@ -13,18 +10,12 @@ use octarium_sync::PoisonExt;
 
 use super::SessionDirectory;
 
-// This adapter has no detail or command payload. Those endpoint lifetimes are
+// This adapter owns only member facts. Detail and command endpoint lifetimes are
 // independent of a member publication and of membership withdrawal.
 #[derive(Default)]
 pub(crate) struct ActivityLanes {
-    directory: SessionDirectory<(), (), (), ()>,
+    directory: SessionDirectory,
     observed: HashSet<SessionKey>,
-}
-
-impl Default for SessionDirectory<(), (), (), ()> {
-    fn default() -> Self {
-        Self::new(NonZeroUsize::MIN, NonZeroUsize::MIN)
-    }
 }
 
 impl ActivityLanes {

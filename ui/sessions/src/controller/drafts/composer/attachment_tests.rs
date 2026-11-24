@@ -65,7 +65,7 @@ fn files_freeze_into_real_command_without_polluting_caption_and_keep_duplicate_o
     let frozen = intent(&key, &state);
     assert_eq!(frozen.occurrences.len(), 2);
     assert_ne!(frozen.occurrences[0], frozen.occurrences[1]);
-    let Command::PromptWithImages { text, images, .. } = frozen.command() else {
+    let Command::PromptWithImages { text, images, .. } = frozen.prompt_command() else {
         panic!("real prompt command")
     };
     assert!(
@@ -114,6 +114,7 @@ fn rejected_and_unknown_original_receipts_keep_files_and_unknown_cannot_replay()
         state.send = Some(PendingSend {
             handle,
             intent: frozen,
+            compact: false,
             terminal: false,
         });
         assert!(state.poll_send());
@@ -158,6 +159,7 @@ fn correlated_delivered_removes_only_frozen_files_not_new_equal_file() {
     state.send = Some(PendingSend {
         handle,
         intent: frozen,
+        compact: false,
         terminal: false,
     });
     let id = state.attachments.allocate();

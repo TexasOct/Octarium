@@ -5,7 +5,10 @@
 //! session of that workspace. Backend owns execution, history, reducers, leases,
 //! deadlines and release; dropping a view or an observation never releases
 //! backend execution. Views receive only a weak [`SessionHandle`].
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 const EVENT_BUDGET: Duration = Duration::from_millis(4);
 const EVENT_QUOTA: usize = 64;
@@ -22,7 +25,7 @@ pub struct SessionController {
     client: workspace::client::WorkspaceClient,
     workspace_state: workspace::WorkspaceState,
     permission_decisions: permissions::PermissionDecisions,
-    custody: Option<Rc<RefCell<custody::Custody>>>,
+    custody: Option<Arc<Mutex<custody::Custody>>>,
 }
 
 mod actions;

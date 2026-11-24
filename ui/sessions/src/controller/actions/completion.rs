@@ -80,6 +80,7 @@ pub struct CompletionView {
     pub state: DiscoveryState,
     pub enabled: bool,
     pub command_targets: bool,
+    pub compaction: bool,
     /// Worker click-processing watermark, not proof of discovery success.
     pub submission: u64,
     pub status: String,
@@ -296,6 +297,10 @@ impl Discoveries {
             },
         );
         CompletionView {
+            compaction: target.generation.is_some()
+                && snapshot
+                    .input_capabilities
+                    .is_some_and(|capabilities| capabilities.compaction),
             target: Some(target),
             inventory,
             state,
@@ -344,7 +349,7 @@ impl Discoveries {
             terminal: false,
             adoptable: true,
             state: DiscoveryState::Pending,
-            status: "Awaiting the original command discovery receipt…".into(),
+            status: String::new(),
             inventory: None,
             observed_generation: None,
         });
@@ -397,7 +402,7 @@ impl Discoveries {
                         commands,
                     }));
                     original.state = DiscoveryState::Ready;
-                    original.status = "Command discovery completed.".into();
+                    original.status.clear();
                 }
                 Err(error) if correlated && definitive_refusal(error.code) => {
                     original.state = DiscoveryState::Refused;

@@ -437,13 +437,14 @@ impl Panel {
             )
             .child(
                 style::agent_row()
+                    .relative()
                     .flex_col()
                     .items_start()
                     .flex_1()
                     .h(auto())
                     .min_w(px(0.0))
                     .px(px(dimension::AGENT_ROW_INSET_X))
-                    .py(px(dimension::AGENT_ROW_INSET_Y))
+                    .py(px(space::SM))
                     .gap(px(dimension::AGENT_TITLE_GAP))
                     .role(AccessibilityRole::Button)
                     .disabled(move || composing.get())
@@ -458,6 +459,22 @@ impl Panel {
                             self.select(&identity, generation);
                         }
                     })
+                    .child(
+                        view()
+                            .absolute()
+                            .left(px(2.0))
+                            .top(px(7.0))
+                            .bottom(px(7.0))
+                            .w(px(dimension::SELECTED_MARK))
+                            .rounded(px(dimension::SELECTED_MARK))
+                            .bg(move || {
+                                if selected.get() {
+                                    style::color(ColorRole::Accent).into()
+                                } else {
+                                    AdaptiveColor::TRANSPARENT
+                                }
+                            }),
+                    )
                     .child(
                         text(move || row.get().label)
                             .modern_type(typography::AGENT_TITLE)

@@ -61,7 +61,7 @@ static PAGE_REQUESTED: EventSpec = EventSpec::new(
     "ui.history.page.requested",
     "Saved-history page requested",
     &[
-        FieldSpec::new("direction", FieldKind::Label(&["tail", "older"])),
+        FieldSpec::new("direction", FieldKind::Label(&["tail", "older", "newer"])),
         FieldSpec::new("pages", FieldKind::Unsigned),
         FieldSpec::new("entries", FieldKind::Unsigned),
         FieldSpec::new("revision", FieldKind::Unsigned),

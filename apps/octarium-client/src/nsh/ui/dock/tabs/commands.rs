@@ -94,6 +94,7 @@ pub(super) fn context(
     state: ViewState,
     pane: Pane,
     row: ReadSignal<TabRow>,
+    compact: Memo<bool>,
     trigger: ElementRef,
     button: impl IntoElement,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
@@ -114,6 +115,7 @@ pub(super) fn context(
             open.set(false);
         }
     });
+    let content_height = signal(None::<f32>);
     octarium_ui_theme::occlusion::context_menu(move |event| {
         if let nsh_base::ContextMenuEvents::Position(_, bounds, _) = event {
             positioned.set_bounds(bounds);
@@ -131,14 +133,22 @@ pub(super) fn context(
     .on_close(move || closed.closed())
     .on_cancel(move || canceled.canceled())
     .disabled(move || blocked.navigation_blocked())
-    .popup_style(|s| s.modern_overlay_card())
+    .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+    .popup_style(move |s| {
+        octarium_ui_surface::menu::fit_menu_popup_style(
+            s,
+            content_height,
+            dimension::MENU_MIN_WIDTH,
+            320.0,
+        )
+    })
     .trigger(button)
     // The popup-content owner retains this lease through animated exit.
     .child(popup.guard())
     .child(dynamic(move || {
         // The lazy context-menu child is mounted once per opening. Do not
         // read the live row in any of the resulting command callbacks.
-        view().flex_col().children(untracked(|| {
+        octarium_ui_surface::menu::fit_menu_body(content_height).children(untracked(|| {
             inventory(
                 state.clone(),
                 pane.clone(),
@@ -147,6 +157,7 @@ pub(super) fn context(
                 Some(trigger),
                 copy,
                 popup.clone(),
+                compact,
             )
         }))
     }))
@@ -160,6 +171,7 @@ pub(super) fn inventory(
     trigger: Option<ElementRef>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     popup: octarium_ui_theme::occlusion::Popup,
+    compact: Memo<bool>,
 ) -> Vec<AnyElement> {
     let target = Target::capture(&state, row);
     let close_state = state.clone();
@@ -217,7 +229,15 @@ pub(super) fn inventory(
         );
     }
     let capture = state.capture_tab_drag(target.row.item.clone());
-    for (edge, caption) in tab_edges() {
+    // Splitting is a desktop composition tool; compact navigation keeps one pane.
+    let split_edges: Vec<_> = tab_edges()
+        .into_iter()
+        .filter(|_| !compact.get_untracked())
+        .collect();
+    if !split_edges.is_empty() {
+        items.push(menu::separator().into_element());
+    }
+    for (edge, caption) in split_edges {
         let origin = state.clone();
         let pane = pane.clone();
         let target = target.clone();

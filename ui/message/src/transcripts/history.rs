@@ -115,9 +115,13 @@ impl Trail {
         !self.links.is_empty()
     }
 
-    /// Reconstruct only previously proven records still owned by the bounded
-    /// reading window. The proof never retains an evicted record's payload.
-    pub(super) fn retained_prefix(&self, entries: &[SessionEntry]) -> ConversationState {
+    /// Find the newest previously verified `(id, parent_id)` inside `entries`
+    /// so a sliding window can record a single verified checkpoint when evicting
+    /// newer entries without keeping evicted payloads or unbounded ID trails.
+    pub(super) fn newest_verified_in(
+        &self,
+        entries: &[SessionEntry],
+    ) -> Option<(String, Option<String>)> {
         let mut by_id = HashMap::new();
         for entry in entries {
             if let Some(id) = entry.meta.id.as_deref() {
@@ -127,18 +131,119 @@ impl Trail {
                     .or_insert(Some(entry));
             }
         }
-        let retained = self
-            .links
-            .iter()
-            .filter_map(|(id, parent)| {
+        self.links.iter().rev().find_map(|(id, parent)| {
+            by_id
+                .get(id.as_str())
+                .copied()
+                .flatten()
+                .filter(|entry| entry.meta.parent_id == *parent)
+                .map(|_| (id.clone(), parent.clone()))
+        })
+    }
+
+    /// Restore one previously verified descendant checkpoint under the same
+    /// reader so a downward window slide can extend its projected ancestry
+    /// toward the live boundary.
+    pub(super) fn advance_verified_leaf(&mut self, leaf: (String, Option<String>), reader: u64) {
+        if reader != 0
+            && self.reader == reader
+            && !self
+                .links
+                .iter()
+                .any(|(id, parent)| id == &leaf.0 && parent == &leaf.1)
+        {
+            self.links.push(leaf);
+        }
+    }
+
+    /// Reconstruct previously proven records still owned by the bounded reading
+    /// window, and when `walk_ancestors` is set, continue walking strict native
+    /// `parent_id` links backward from the newest surviving proven record so
+    /// sliding older still reveals newly prepended ancestors even after the
+    /// live suffix moves beyond the recent metadata bridge.
+    pub(super) fn retained_prefix(
+        &mut self,
+        entries: &[SessionEntry],
+        walk_ancestors: bool,
+    ) -> ConversationState {
+        let mut by_id = HashMap::new();
+        for entry in entries {
+            if let Some(id) = entry.meta.id.as_deref() {
                 by_id
+                    .entry(id)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(entry));
+            }
+        }
+        let retained = if walk_ancestors {
+            let seed = self.links.iter().rev().find_map(|(id, parent)| {
+                if by_id
                     .get(id.as_str())
                     .copied()
                     .flatten()
-                    .filter(|entry| entry.meta.parent_id == *parent)
-                    .cloned()
-            })
-            .collect::<Vec<_>>();
+                    .is_some_and(|entry| entry.meta.parent_id == *parent)
+                {
+                    Some(id.as_str())
+                } else {
+                    parent
+                        .as_deref()
+                        .filter(|p| by_id.get(p).copied().flatten().is_some())
+                }
+            });
+            let mut walked = Vec::new();
+            let mut visited = HashSet::new();
+            let mut current = seed;
+            let mut cyclic = false;
+            while let Some(id) = current {
+                if !visited.insert(id) {
+                    cyclic = true;
+                    break;
+                }
+                let Some(entry) = by_id.get(id).copied().flatten() else {
+                    break;
+                };
+                walked.push(entry.clone());
+                current = entry.meta.parent_id.as_deref();
+            }
+            if !cyclic && !walked.is_empty() {
+                walked.reverse();
+                self.links = walked
+                    .iter()
+                    .filter_map(|entry| {
+                        entry
+                            .meta
+                            .id
+                            .clone()
+                            .map(|id| (id, entry.meta.parent_id.clone()))
+                    })
+                    .collect();
+                walked
+            } else {
+                self.links
+                    .iter()
+                    .filter_map(|(id, parent)| {
+                        by_id
+                            .get(id.as_str())
+                            .copied()
+                            .flatten()
+                            .filter(|entry| entry.meta.parent_id == *parent)
+                            .cloned()
+                    })
+                    .collect()
+            }
+        } else {
+            self.links
+                .iter()
+                .filter_map(|(id, parent)| {
+                    by_id
+                        .get(id.as_str())
+                        .copied()
+                        .flatten()
+                        .filter(|entry| entry.meta.parent_id == *parent)
+                        .cloned()
+                })
+                .collect()
+        };
         let leaf_id = retained.last().and_then(|entry| entry.meta.id.clone());
         let mut conversation = ConversationState::default();
         let _ = conversation.apply_history_batch(
