@@ -7,7 +7,7 @@ use std::{
 use octarium_daemon_manager::LocalProfile;
 use octarium_protocol::ClientIdentity;
 
-use super::connector::{LocalConnectionFactory, LocalSocketConnector};
+use super::connector::{LocalConnectionFactory, LocalSocketConnector, RemoteSocketConnector};
 use crate::ipc::{ClientControl, RemoteError, RemoteWorkspace};
 
 impl ClientControl {
@@ -37,6 +37,26 @@ impl ClientControl {
                 version: client_version.into(),
             },
         )))
+    }
+
+    /// Connect to a remote daemon endpoint (`tcp://` / `octarium://`) with an
+    /// optional pinned backend identity and empty auth stub.
+    pub fn connect_remote(
+        host: impl Into<String>,
+        port: u16,
+        expected_backend: Option<String>,
+        client_name: impl Into<String>,
+        client_version: impl Into<String>,
+    ) -> Result<Self, RemoteError> {
+        Self::connect_with_connector(Arc::new(RemoteSocketConnector {
+            host: host.into(),
+            port,
+            expected_backend,
+            identity: ClientIdentity {
+                name: client_name.into(),
+                version: client_version.into(),
+            },
+        }))
     }
 }
 

@@ -24,8 +24,13 @@ mod session;
 mod transport;
 
 pub use lane::{DuplexTransport, FrameLane};
-pub use lanes::{MemoryTransport, UnixAcceptor, UnixTransport, connect_unix, duplex};
-pub use output::{OutputConnector, OutputLane, OutputSignal, UnixOutputConnector};
+pub use lanes::{
+    MemoryTransport, TcpAcceptor, TcpTransport, UnixAcceptor, UnixTransport, connect_tcp,
+    connect_unix, duplex,
+};
+pub use output::{
+    OutputConnector, OutputLane, OutputSignal, TcpOutputConnector, UnixOutputConnector,
+};
 pub use session::{
     HandshakeError, Session, accept, accept_first_frame, accept_with, connect, connect_with,
     prepare_accept,

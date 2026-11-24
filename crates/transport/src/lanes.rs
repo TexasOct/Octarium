@@ -4,7 +4,10 @@
 //! modules add IO and credential handling only; they do not change framing,
 //! versioning or limits.
 mod memory;
+mod stream;
+mod tcp;
 mod unix;
 
 pub use memory::{MemoryTransport, duplex};
+pub use tcp::{TcpAcceptor, TcpTransport, connect as connect_tcp};
 pub use unix::{UnixAcceptor, UnixTransport, connect as connect_unix};

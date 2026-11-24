@@ -24,14 +24,18 @@ use backend::{
     host::{Host, lock::StoreLock},
     state::DaemonState,
 };
-use ipc::{auth, control, unix::UnixHalf};
+use ipc::{
+    auth::{self, AdmissionPolicy},
+    control,
+    unix::UnixHalf,
+};
 use octarium_bootstrap::LocalPaths;
 use octarium_host::{RuntimeDependencies, StartupConfig};
 use octarium_logging::LoggingGuard;
 use octarium_protocol::{Epoch, FrameHeader, FrameKind, Limits, PROTOCOL_VERSION, ServerIdentity};
 use octarium_transport::{
-    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError, UnixAcceptor,
-    UnixTransport, prepare_accept,
+    DuplexTransport, FrameLane, HandshakeError, TcpAcceptor, Transport, TransportError,
+    UnixAcceptor, prepare_accept,
 };
 use tokio::{
     io::{Interest, unix::AsyncFd},
@@ -46,7 +50,7 @@ fn main() -> Result<()> {
     if octarium_terminal_agents::run_hook_helper() || octarium_terminal_agents::run_shell_helper() {
         return Ok(());
     }
-    let path = listen_path()?;
+    let listen = listen_config()?;
 
     // `--help` and native hooks exit above without creating log files. A
     // failed logging start degrades to stderr rather than blocking the daemon.
@@ -69,7 +73,19 @@ fn main() -> Result<()> {
             .enable_time()
             .build()
             .context("starting daemon Tokio runtime")?;
-        let result = serve(path, &runtime);
+        // Agent runtime polls are bounded one-shot jobs: share the daemon's
+        // blocking pool instead of holding a thread per open workspace.
+        octarium_host::install_runtime_poll_spawner({
+            let handle = runtime.handle().clone();
+            move |job: octarium_host::RuntimePollJob| {
+                // A panic must not escape the pool thread or skip the job's
+                // producer accounting; the serial lane caught it the same way.
+                drop(handle.spawn_blocking(move || {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                }));
+            }
+        });
+        let result = serve(listen, &runtime);
         // Service shutdown already gave accepted work a bounded drain window.
         runtime.shutdown_background();
         result
@@ -80,13 +96,13 @@ fn main() -> Result<()> {
     result
 }
 
-fn serve(path: PathBuf, runtime: &Runtime) -> Result<()> {
+fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     // Open the backend before the socket exists: a client that can connect
     // must never reach a daemon that has not finished taking ownership.
     let config = StartupConfig::from_environment();
     let store_lock = StoreLock::acquire(&config.metadata_path)
         .inspect_err(|_| logging::start_failed("store_lock"))?;
-    let mut dependencies: RuntimeDependencies = agents::dependencies();
+    let mut dependencies: RuntimeDependencies = agents::dependencies_on(runtime.handle().clone());
     if let Some(logger) = logging::logger() {
         dependencies = dependencies.with_logger(logger.clone());
     }
@@ -119,24 +135,45 @@ fn serve(path: PathBuf, runtime: &Runtime) -> Result<()> {
         MAX_CONNECTIONS,
     );
 
-    if let Some(parent) = path.parent() {
-        ensure_private_dir(parent).inspect_err(|_| logging::start_failed("socket_directory"))?;
-    }
-    let expected_token = auth::load_or_create(&path)
-        .with_context(|| format!("publishing the user token beside {}", path.display()))
-        .inspect_err(|_| logging::start_failed("token"))?;
-    let acceptor = UnixAcceptor::bind(&path)
-        .with_context(|| format!("binding {}", path.display()))
-        .inspect_err(|_| logging::start_failed("socket_bind"))?;
-    // The parent directory is private, and the socket itself is owner-only:
-    // local clients never need group or world access.
-    fs::set_permissions(acceptor.path(), fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("making {} owner-only", acceptor.path().display()))
-        .inspect_err(|_| logging::start_failed("socket_permissions"))?;
-    acceptor
-        .set_nonblocking(true)
-        .context("making the listening socket pollable")
-        .inspect_err(|_| logging::start_failed("socket_nonblocking"))?;
+    let (unix_acceptor, local_policy) = if let Some(path) = listen.unix {
+        if let Some(parent) = path.parent() {
+            ensure_private_dir(parent)
+                .inspect_err(|_| logging::start_failed("socket_directory"))?;
+        }
+        let expected_token = auth::load_or_create(&path)
+            .with_context(|| format!("publishing the user token beside {}", path.display()))
+            .inspect_err(|_| logging::start_failed("token"))?;
+        let acceptor = UnixAcceptor::bind(&path)
+            .with_context(|| format!("binding {}", path.display()))
+            .inspect_err(|_| logging::start_failed("socket_bind"))?;
+        // The parent directory is private, and the socket itself is owner-only:
+        // local clients never need group or world access.
+        fs::set_permissions(acceptor.path(), fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("making {} owner-only", acceptor.path().display()))
+            .inspect_err(|_| logging::start_failed("socket_permissions"))?;
+        acceptor
+            .set_nonblocking(true)
+            .context("making the listening socket pollable")
+            .inspect_err(|_| logging::start_failed("socket_nonblocking"))?;
+        (
+            Some(acceptor),
+            Some(AdmissionPolicy::LocalToken(expected_token.into())),
+        )
+    } else {
+        (None, None)
+    };
+    let remote_acceptor = if let Some(addr) = listen.remote {
+        let acceptor = TcpAcceptor::bind(&addr)
+            .with_context(|| format!("binding remote listener {addr}"))
+            .inspect_err(|_| logging::start_failed("socket_bind"))?;
+        acceptor
+            .set_nonblocking(true)
+            .context("making the remote listener pollable")
+            .inspect_err(|_| logging::start_failed("socket_nonblocking"))?;
+        Some(acceptor)
+    } else {
+        None
+    };
     let identity = ServerIdentity {
         backend_id: state.info().backend_id.clone(),
         epoch: state.info().epoch,
@@ -146,12 +183,18 @@ fn serve(path: PathBuf, runtime: &Runtime) -> Result<()> {
     let context = Connections {
         state: state.clone(),
         identity,
-        token: expected_token.into(),
         tasks: control::IpcTasks::new(runtime.handle().clone()),
     };
     let mut peers = JoinSet::new();
-    let accept_result =
-        runtime.block_on(context.accept(acceptor, term, interrupt, &stop, &mut peers));
+    let accept_result = runtime.block_on(context.accept(
+        unix_acceptor,
+        local_policy,
+        remote_acceptor,
+        term,
+        interrupt,
+        &stop,
+        &mut peers,
+    ));
     logging::shutdown_started();
     let shutdown_started = Instant::now();
     stop.send_replace(true);
@@ -187,22 +230,35 @@ const MAX_CONNECTIONS: usize = 256;
 struct Connections {
     state: Arc<DaemonState>,
     identity: ServerIdentity,
-    token: Arc<str>,
     tasks: control::IpcTasks,
 }
 
 impl Connections {
+    #[allow(clippy::too_many_arguments)]
     async fn accept(
         self,
-        acceptor: UnixAcceptor,
+        unix_acceptor: Option<UnixAcceptor>,
+        local_policy: Option<AdmissionPolicy>,
+        remote_acceptor: Option<TcpAcceptor>,
         mut term: tokio::signal::unix::Signal,
         mut interrupt: tokio::signal::unix::Signal,
         stop: &watch::Sender<bool>,
         peers: &mut JoinSet<()>,
     ) -> Result<()> {
-        let listener = AsyncFd::with_interest(acceptor, Interest::READABLE)
-            .context("registering the listening socket")
-            .inspect_err(|_| logging::start_failed("socket_registration"))?;
+        let unix_listener = unix_acceptor
+            .map(|acceptor| {
+                AsyncFd::with_interest(acceptor, Interest::READABLE)
+                    .context("registering the listening socket")
+                    .inspect_err(|_| logging::start_failed("socket_registration"))
+            })
+            .transpose()?;
+        let remote_listener = remote_acceptor
+            .map(|acceptor| {
+                AsyncFd::with_interest(acceptor, Interest::READABLE)
+                    .context("registering the remote listener")
+                    .inspect_err(|_| logging::start_failed("socket_registration"))
+            })
+            .transpose()?;
         logging::listening(PROTOCOL_VERSION);
         let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         loop {
@@ -211,23 +267,41 @@ impl Connections {
                 _ = term.recv() => return Ok(()),
                 _ = interrupt.recv() => return Ok(()),
                 Some(result) = peers.join_next(), if !peers.is_empty() => log_connection_task(result),
-                socket = listener.async_io(Interest::READABLE, |listener| {
-                    listener.try_accept()?.ok_or_else(|| std::io::ErrorKind::WouldBlock.into())
-                }) => {
+                socket = async {
+                    let listener = unix_listener.as_ref().expect("guarded by branch condition");
+                    listener.async_io(Interest::READABLE, |listener| {
+                        listener.try_accept()?.ok_or_else(|| std::io::ErrorKind::WouldBlock.into())
+                    }).await
+                }, if unix_listener.is_some() => {
                     let socket = socket.context("accepting a client").inspect_err(|_| logging::accept_failed())?;
                     let Ok(slot) = slots.clone().try_acquire_owned() else {
                         logging::connection_refused(MAX_CONNECTIONS, MAX_CONNECTIONS);
                         continue;
                     };
-                    peers.spawn(self.clone().serve(socket, stop.subscribe(), slot));
+                    let policy = local_policy.clone().expect("unix listener carries local policy");
+                    peers.spawn(self.clone().serve(socket, policy, stop.subscribe(), slot));
+                }
+                socket = async {
+                    let listener = remote_listener.as_ref().expect("guarded by branch condition");
+                    listener.async_io(Interest::READABLE, |listener| {
+                        listener.try_accept()?.ok_or_else(|| std::io::ErrorKind::WouldBlock.into())
+                    }).await
+                }, if remote_listener.is_some() => {
+                    let socket = socket.context("accepting a remote client").inspect_err(|_| logging::accept_failed())?;
+                    let Ok(slot) = slots.clone().try_acquire_owned() else {
+                        logging::connection_refused(MAX_CONNECTIONS, MAX_CONNECTIONS);
+                        continue;
+                    };
+                    peers.spawn(self.clone().serve(socket, AdmissionPolicy::RemoteNoAuth, stop.subscribe(), slot));
                 }
             }
         }
     }
 
-    async fn serve(
+    async fn serve<T: DuplexTransport>(
         self,
-        socket: UnixTransport,
+        socket: T,
+        policy: AdmissionPolicy,
         mut stop: watch::Receiver<bool>,
         slot: OwnedSemaphorePermit,
     ) {
@@ -250,16 +324,9 @@ impl Connections {
         let _slot = slot;
         if FrameHeader::decode(&first).is_ok_and(|header| header.kind == FrameKind::OutputBind) {
             // Keep the async halves and native decoder, including read-ahead.
-            if let Err(error) = ipc::pty_lane::serve(
-                reader,
-                writer,
-                cancel,
-                &first,
-                &self.token,
-                self.state,
-                stop,
-            )
-            .await
+            if let Err(error) =
+                ipc::pty_lane::serve(reader, writer, cancel, &first, &policy, self.state, stop)
+                    .await
             {
                 logging::connection_failed(
                     logging::Lane::PtyOutput,
@@ -279,7 +346,7 @@ impl Connections {
                     octarium_wire::MIN_WIRE_SCHEMA_VERSION,
                     octarium_wire::WIRE_SCHEMA_VERSION,
                 ),
-                |hello| auth::authorize(&self.token, hello.credential.as_deref()),
+                |hello| policy.authorize_handshake(hello.credential.as_deref()),
             )?;
             writer.send(&reply, Duration::from_secs(2)).await?;
             session.map_err(HandshakeError::Refused)
@@ -303,8 +370,8 @@ impl Connections {
     }
 }
 
-fn split(
-    socket: UnixTransport,
+fn split<T: DuplexTransport>(
+    socket: T,
 ) -> Result<(UnixHalf, UnixHalf, Box<dyn Transport>), TransportError> {
     let FrameLane {
         reader,
@@ -336,24 +403,79 @@ fn ensure_private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn listen_path() -> Result<PathBuf> {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let default = || LocalPaths::discover().socket().to_path_buf();
+struct ListenConfig {
+    unix: Option<PathBuf>,
+    remote: Option<String>,
+}
 
-    match arguments.as_slice() {
-        [] => Ok(default()),
-        [flag] if flag == "--listen" => bail!("--listen needs a socket path"),
-        [flag, path] if flag == "--listen" => Ok(PathBuf::from(path)),
-        [flag] if flag == "--help" || flag == "-h" => {
-            println!(
-                "usage: octarium-daemon [--listen <socket path>]\n\
-                 \n\
-                 Runs the local backend daemon. The default socket lives in\n\
-                 the private per-user runtime directory (or a per-uid\n\
-                 temporary fallback)."
+fn parse_remote_listen_target(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    let addr = if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if !matches!(scheme, "tcp" | "octarium") {
+            bail!(
+                "unsupported remote listen scheme `{scheme}`; expected tcp://host:port or octarium://host:port"
             );
-            std::process::exit(0);
         }
-        flags => bail!("unknown arguments {flags:?}; try --help"),
+        rest.trim_end_matches('/')
+    } else {
+        trimmed
+    };
+    if addr.is_empty() || !addr.contains(':') {
+        bail!("remote listen address must be host:port or scheme://host:port");
     }
+    Ok(addr.to_owned())
+}
+
+fn listen_config() -> Result<ListenConfig> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let default_unix = || LocalPaths::discover().socket().to_path_buf();
+    let mut unix = None;
+    let mut remote = None;
+    let mut explicit_listen = false;
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "usage: octarium-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <tcp://host:port | host:port>]\n\
+                     \n\
+                     Runs the backend daemon. The default socket lives in the\n\
+                     private per-user runtime directory (or a per-uid temporary fallback)."
+                );
+                std::process::exit(0);
+            }
+            "--listen" => {
+                let value = arguments
+                    .get(index + 1)
+                    .ok_or_else(|| anyhow!("--listen needs a socket path or URL"))?;
+                explicit_listen = true;
+                if value.starts_with("tcp://") || value.starts_with("octarium://") {
+                    remote = Some(parse_remote_listen_target(value)?);
+                } else if let Some(path) = value.strip_prefix("unix://") {
+                    unix = Some(PathBuf::from(path));
+                } else {
+                    unix = Some(PathBuf::from(value));
+                }
+                index += 2;
+            }
+            "--listen-remote" => {
+                let value = arguments.get(index + 1).ok_or_else(|| {
+                    anyhow!("--listen-remote needs host:port or scheme://host:port")
+                })?;
+                remote = Some(parse_remote_listen_target(value)?);
+                index += 2;
+            }
+            other => bail!("unknown argument {other:?}; try --help"),
+        }
+    }
+    if !explicit_listen {
+        unix = Some(default_unix());
+    }
+    if remote.is_none()
+        && let Ok(env_remote) = std::env::var("OCTARIUM_LISTEN_REMOTE")
+        && !env_remote.trim().is_empty()
+    {
+        remote = Some(parse_remote_listen_target(&env_remote)?);
+    }
+    Ok(ListenConfig { unix, remote })
 }

@@ -14,7 +14,7 @@ use octarium_daemon_manager::{
     Connector, DaemonManager, FailureKind, LocalProfile, ManagementError,
 };
 use octarium_protocol::ClientIdentity;
-use octarium_transport::{TransportError, connect_unix};
+use octarium_transport::{TcpOutputConnector, TransportError, connect_tcp, connect_unix};
 
 use crate::ipc::{BusinessConnection, BusinessConnector, RemoteClient, RemoteError, hello};
 
@@ -78,6 +78,51 @@ fn connect_local(
     ));
     let (client, bootstrap) = RemoteClient::connect_with_output(transport, &hello, Some(output))?;
     Ok(BusinessConnection { client, bootstrap })
+}
+
+fn connect_remote(
+    host: &str,
+    port: u16,
+    expected_backend: Option<&str>,
+    identity: &ClientIdentity,
+) -> Result<BusinessConnection, RemoteError> {
+    let transport = connect_tcp(host, port).map_err(RemoteError::Transport)?;
+    // Remote authentication is intentionally an empty stub for now.
+    let hello = hello(&identity.name, &identity.version);
+    let output = Arc::new(TcpOutputConnector::new(host.to_owned(), port));
+    let (client, bootstrap) = RemoteClient::connect_with_output(transport, &hello, Some(output))?;
+    if let Some(expected) = expected_backend
+        && client.server().backend_id != expected
+    {
+        return Err(RemoteError::Operation(octarium_api::BackendError::new(
+            octarium_api::ErrorCode::WrongBackend,
+            format!(
+                "remote endpoint {host}:{port} is backend {}, expected {expected}",
+                client.server().backend_id
+            ),
+        )));
+    }
+    Ok(BusinessConnection { client, bootstrap })
+}
+
+/// Remote `scheme://host:port` attachment over TCP (with empty auth stub).
+pub(crate) struct RemoteSocketConnector {
+    pub host: String,
+    pub port: u16,
+    pub expected_backend: Option<String>,
+    pub identity: ClientIdentity,
+}
+impl BusinessConnector for RemoteSocketConnector {
+    fn connect(&self) -> Result<BusinessConnection, RemoteError> {
+        let connection = connect_remote(
+            &self.host,
+            self.port,
+            self.expected_backend.as_deref(),
+            &self.identity,
+        )?;
+        crate::logging::connected();
+        Ok(connection)
+    }
 }
 
 /// Explicit local attachment, preserving the original typed connection errors.

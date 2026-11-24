@@ -102,6 +102,14 @@ impl Connection {
         Self { transport, session }
     }
 
+    pub(super) fn has_unix_fd(&self) -> bool {
+        self.transport.raw_fd().is_some()
+    }
+
+    pub(super) fn into_unix_reader(self) -> std::io::Result<super::unix::UnixHalf> {
+        super::unix::UnixHalf::new(self.transport)
+    }
+
     /// Send one typed payload under the negotiated limit for `channel`.
     pub fn send<T: Serialize>(
         &mut self,
@@ -131,21 +139,6 @@ impl Connection {
         let frame = self.transport.receive_timeout(timeout)?;
         let (header, payload) = decode_payload(&frame, &self.session.limits)?;
         Ok((header, payload.to_vec()))
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
-        self.transport.raw_fd()
-    }
-
-    pub(crate) fn try_receive(
-        &mut self,
-    ) -> Result<Option<(FrameHeader, Vec<u8>)>, ConnectionError> {
-        let Some(frame) = self.transport.try_receive()? else {
-            return Ok(None);
-        };
-        let (header, payload) = decode_payload(&frame, &self.session.limits)?;
-        Ok(Some((header, payload.to_vec())))
     }
 
     /// Send one named operation and wait for its result.

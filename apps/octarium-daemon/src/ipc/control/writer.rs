@@ -3,11 +3,17 @@
 //! Scheduling is at complete-frame boundaries. Subscription events, bootstrap
 //! replies and all chunked transfers stay on the regular FIFO.
 //!
+//! Frames also carry a write class. Control keeps the physical lane's lifetime;
+//! a zero-byte event timeout becomes a resync for that subscription, and a
+//! zero-byte history/chunk timeout becomes an error result for that request.
+//! A partially written frame still terminates the lane because the peer can no
+//! longer decode a frame boundary.
+//!
 //! Business frames are serialized once, then either encoded as one control
 //! frame or split into bounded chunks. Every terminal outcome is owned by the
 //! first close reason recorded here.
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -18,17 +24,17 @@ use std::{
 };
 
 use octarium_protocol::{
-    ChannelId, ChunkTarget, CodecError, FrameKind, HistoryData, Limits, OperationResult, Outcome,
-    RequestId, encode_payload, serialize, split_borrowed,
+    ChannelId, ChunkTarget, CodecError, FrameHeader, FrameKind, HistoryData, Limits,
+    OperationResult, Outcome, RequestId, decode_chunk, decode_payload, encode, encode_payload,
+    serialize, split_borrowed,
 };
 use octarium_sync::PoisonExt;
 use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError};
 use octarium_wire::error::{WireBackendError, WireErrorCode};
-#[cfg(test)]
-use octarium_wire::lifecycle::WireSubscriptionEvent;
+use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 use tokio::sync::{Notify, mpsc};
 #[cfg(test)]
-use {octarium_protocol::encode, octarium_transport::send_frame, std::sync::mpsc as test_mpsc};
+use {octarium_transport::send_frame, std::sync::mpsc as test_mpsc};
 
 use crate::ipc::{outcome, unix::UnixHalf};
 
@@ -80,6 +86,10 @@ pub(crate) struct Writer {
     shutdown: Arc<Mutex<Option<Box<dyn Transport>>>>,
     queued_bytes: Arc<AtomicUsize>,
     next_transfer: Arc<AtomicU64>,
+    /// History pages currently streaming, keyed by request sequence. A write
+    /// timeout has only the frame bytes, so this map supplies the request id
+    /// needed to fail that page without closing the connection.
+    history_targets: Arc<Mutex<HashMap<u64, RequestId>>>,
 }
 
 /// Keep the serialized object when it needs chunking instead of serializing
@@ -182,6 +192,54 @@ impl CloseReason {
         }
     }
 }
+/// Frame classes share one physical socket but have independent write
+/// deadlines and failure domains. A zero-byte event or bulk timeout fails only
+/// that subscription/transfer; only control (or a partially written frame)
+/// terminates the lane.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum WriteClass {
+    Control,
+    Event,
+    Bulk,
+}
+
+impl WriteClass {
+    const fn timeout(self) -> Duration {
+        match self {
+            Self::Control => FRAME_WRITE_TIMEOUT,
+            Self::Event => Duration::from_secs(2),
+            Self::Bulk => Duration::from_secs(5),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct WriteProgress {
+    frame_kind: &'static str,
+    queued_bytes: u64,
+    wait: Duration,
+}
+
+fn frame_class(frame: &[u8]) -> WriteClass {
+    match FrameHeader::decode(frame).map(|header| header.kind) {
+        Ok(FrameKind::Event) => WriteClass::Event,
+        Ok(FrameKind::HistoryData | FrameKind::Chunk) => WriteClass::Bulk,
+        _ => WriteClass::Control,
+    }
+}
+
+fn frame_kind_label(frame: &[u8]) -> &'static str {
+    match FrameHeader::decode(frame).map(|header| header.kind) {
+        Ok(FrameKind::Result) => "result",
+        Ok(FrameKind::Event) => "event",
+        Ok(FrameKind::Resync) => "resync",
+        Ok(FrameKind::Pong) => "pong",
+        Ok(FrameKind::Chunk) => "chunk",
+        Ok(FrameKind::HistoryData) => "history_data",
+        _ => "other",
+    }
+}
+
 impl Writer {
     /// One FIFO and two priority reserves, drained by a single socket task.
     pub(super) fn start(
@@ -203,6 +261,7 @@ impl Writer {
             shutdown: Arc::new(Mutex::new(Some(shutdown_lane))),
             queued_bytes: Arc::default(),
             next_transfer: Arc::new(AtomicU64::new(1)),
+            history_targets: Arc::default(),
         };
         let driver = writer.clone();
         (writer, tokio::spawn(driver.run(lane, receiver)))
@@ -254,12 +313,41 @@ impl Writer {
                     }
                 }
             };
+            let class = frame_class(&frame);
+            let started = Instant::now();
             tokio::select! {
                 biased;
                 () = self.terminated() => return,
-                result = lane.send(&frame, FRAME_WRITE_TIMEOUT) => {
+                result = lane.send(&frame, class.timeout()) => {
+                    if result.is_ok()
+                        && class == WriteClass::Bulk
+                        && let Ok((header, payload)) = decode_payload(&frame, &self.limits)
+                        && header.kind == FrameKind::HistoryData
+                        && let Some(fragment) = HistoryData::decode(payload)
+                        && fragment.bytes.is_empty()
+                    {
+                        // The empty fragment is the page's terminal marker.
+                        self.history_targets
+                            .lock_or_recover()
+                            .remove(&fragment.sequence);
+                    }
                     if let Err(error) = result {
-                        self.close_with(CloseReason::WriteTransport, Some(&error));
+                        let progress = WriteProgress {
+                            frame_kind: frame_kind_label(&frame),
+                            queued_bytes: self.queued_bytes.load(Ordering::Acquire) as u64,
+                            wait: started.elapsed(),
+                        };
+                        // Zero bytes written means no partial frame reached the
+                        // peer. Fail only this event/transfer and keep the lane
+                        // for control traffic. A partial frame always closes.
+                        if self.recover_write_timeout(class, &frame, &error) {
+                            continue;
+                        }
+                        self.close_with_progress(
+                            CloseReason::WriteTransport,
+                            Some(&error),
+                            progress,
+                        );
                         return;
                     }
                 }
@@ -291,6 +379,7 @@ impl Writer {
             shutdown: Arc::new(Mutex::new(None)),
             queued_bytes: Arc::new(AtomicUsize::new(queued_bytes)),
             next_transfer: Arc::new(AtomicU64::new(1)),
+            history_targets: Arc::default(),
         }
     }
 
@@ -432,7 +521,7 @@ impl Writer {
     pub(super) fn send_history_page(
         &self,
         id: &RequestId,
-        page: &octarium_wire::catalog::WireQueryResult,
+        page: &(impl serde::Serialize + ?Sized),
     ) {
         use std::io::Write as _;
 
@@ -443,6 +532,12 @@ impl Writer {
             crate::logging::history_delivery(id.sequence, false, 0, started.elapsed());
             return;
         }
+        // The writer sees only frame bytes on timeout. Keep the request
+        // identity beside the stream so a zero-byte bulk timeout can fail this
+        // page instead of the whole business lane.
+        self.history_targets
+            .lock_or_recover()
+            .insert(id.sequence, id.clone());
         let mut stream = std::io::BufWriter::with_capacity(
             capacity,
             HistoryStream {
@@ -458,6 +553,9 @@ impl Writer {
         // Do not retry a buffered fragment on drop after a partial transfer.
         let (stream, _) = stream.into_parts();
         if !sent {
+            // No terminal fragment can retire this page. Drop the transfer
+            // identity with the failed lane.
+            self.history_targets.lock_or_recover().remove(&id.sequence);
             // A prefix could already be on the wire. Invalidate partial reads.
             self.close(CloseReason::SerializeResult);
         }
@@ -824,11 +922,128 @@ impl Writer {
     /// Close on behalf of a caller that holds the transport error which caused
     /// the transition, so the durable log keeps the original cause.
     pub(crate) fn close_with(&self, reason: CloseReason, error: Option<&TransportError>) -> bool {
-        let first = close_lane(&self.closed, &self.shutdown, reason, error);
+        self.close_with_progress(reason, error, WriteProgress::default())
+    }
+
+    fn close_with_progress(
+        &self,
+        reason: CloseReason,
+        error: Option<&TransportError>,
+        progress: WriteProgress,
+    ) -> bool {
+        let first = close_lane(&self.closed, &self.shutdown, reason, error, progress);
         if first {
             self.terminated.notify_waiters();
         }
         first
+    }
+
+    /// On a zero-byte event/bulk timeout, queue only the targeted failure and
+    /// keep the physical lane open. Control frames and partial writes still
+    /// terminate the lane at the caller.
+    fn recover_write_timeout(
+        &self,
+        class: WriteClass,
+        frame: &[u8],
+        error: &TransportError,
+    ) -> bool {
+        if !matches!(error, TransportError::WriteTimeout { written: 0, .. })
+            || class == WriteClass::Control
+        {
+            return false;
+        }
+        let Some(abort) = self.abort_frame(frame) else {
+            return false;
+        };
+        if self.priority.receipts.push(abort).is_err() {
+            return false;
+        }
+        self.ready.notify_one();
+        true
+    }
+
+    /// Build the targeted failure for a zero-byte event/bulk timeout. Events
+    /// become a resync barrier; history and chunked results become an error
+    /// result for exactly that request.
+    fn abort_frame(&self, frame: &[u8]) -> Option<Vec<u8>> {
+        let (header, payload) = decode_payload(frame, &self.limits).ok()?;
+        match header.kind {
+            FrameKind::Event => {
+                let event: WireSubscriptionEvent = serde_json::from_slice(payload).ok()?;
+                self.abort_event(event.subscription, event.revision)
+            }
+            FrameKind::Chunk => {
+                let chunk = decode_chunk(payload, &self.limits).ok()?;
+                match chunk.target {
+                    ChunkTarget::Event(subscription) => self.abort_event(subscription, 0),
+                    ChunkTarget::Result(id) => self.abort_result(id),
+                    ChunkTarget::Request(_) => None,
+                }
+            }
+            FrameKind::HistoryData => {
+                let fragment = HistoryData::decode(payload)?;
+                let id = self
+                    .history_targets
+                    .lock_or_recover()
+                    .get(&fragment.sequence)
+                    .cloned()?;
+                let result = self.abort_result(id);
+                if fragment.bytes.is_empty() {
+                    // The terminal fragment cannot be followed by more frames
+                    // for this page, so retire its transfer identity here.
+                    self.history_targets
+                        .lock_or_recover()
+                        .remove(&fragment.sequence);
+                }
+                result
+            }
+            _ => None,
+        }
+    }
+
+    fn abort_event(&self, subscription: u64, revision: u64) -> Option<Vec<u8>> {
+        let resync = WireResync {
+            subscription,
+            revision,
+            reason: "write backpressure; resnapshot this subscription".to_owned(),
+        };
+        encode(FrameKind::Resync, ChannelId::CONTROL, &resync, &self.limits).ok()
+    }
+
+    fn abort_result(&self, id: RequestId) -> Option<Vec<u8>> {
+        let result = OperationResult::new(
+            id,
+            outcome::failed(WireBackendError::new(
+                WireErrorCode::Backpressure,
+                "transfer aborted after a write timeout",
+            )),
+        );
+        encode(FrameKind::Result, self.channel, &result, &self.limits).ok()
+    }
+
+    #[cfg(test)]
+    pub(super) fn abort_frame_for_test(&self, frame: &[u8]) -> Option<Vec<u8>> {
+        self.abort_frame(frame)
+    }
+
+    #[cfg(test)]
+    pub(super) fn recover_write_timeout_for_test(
+        &self,
+        class: WriteClass,
+        frame: &[u8],
+        error: &TransportError,
+    ) -> bool {
+        self.recover_write_timeout(class, frame, error)
+    }
+
+    #[cfg(test)]
+    pub(super) fn pop_receipt_for_test(&self) -> Option<Vec<u8>> {
+        self.priority.receipts.pop()
+    }
+
+    #[cfg(test)]
+    pub(super) fn register_history_for_test(&self, sequence: u64, id: RequestId) {
+        self.history_targets.lock_or_recover().insert(sequence, id);
     }
 }
 
@@ -965,6 +1180,7 @@ fn writer_loop(
         if closed.load(Ordering::Acquire) {
             return;
         }
+        let started = Instant::now();
         if let Err(error) = send_frame(lane.as_mut(), &frame, FRAME_WRITE_TIMEOUT) {
             // First terminal transition owns the durable reason. Accepted work
             // continues; an undelivered outcome is unknown to this peer.
@@ -973,6 +1189,11 @@ fn writer_loop(
                 &shutdown,
                 CloseReason::WriteTransport,
                 Some(&error),
+                WriteProgress {
+                    frame_kind: frame_kind_label(&frame),
+                    queued_bytes: queued_bytes.load(Ordering::Acquire) as u64,
+                    wait: started.elapsed(),
+                },
             );
             return;
         }
@@ -984,6 +1205,7 @@ fn close_lane(
     shutdown: &Mutex<Option<Box<dyn Transport>>>,
     reason: CloseReason,
     error: Option<&TransportError>,
+    progress: WriteProgress,
 ) -> bool {
     if closed.swap(true, Ordering::AcqRel) {
         return false;
@@ -994,7 +1216,14 @@ fn close_lane(
     ) {
         crate::logging::client_disconnected(crate::logging::Lane::Business, reason.label());
     } else {
-        crate::logging::connection_failed(crate::logging::Lane::Business, reason.label(), error);
+        crate::logging::connection_failed_with_write(
+            crate::logging::Lane::Business,
+            reason.label(),
+            error,
+            progress.frame_kind,
+            progress.queued_bytes,
+            progress.wait,
+        );
     }
     if let Some(mut lane) = shutdown.lock_or_recover().take() {
         let _ = lane.shutdown();
@@ -1009,5 +1238,5 @@ pub(super) fn close_lane_for_test(
     reason: CloseReason,
     error: Option<&TransportError>,
 ) -> bool {
-    close_lane(closed, shutdown, reason, error)
+    close_lane(closed, shutdown, reason, error, WriteProgress::default())
 }

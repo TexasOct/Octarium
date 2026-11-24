@@ -280,6 +280,78 @@ fn history_page_has_only_one_body_and_retains_a_refusal_to_replay() {
 }
 
 #[test]
+fn exact_history_is_delivered_once_and_never_replayed() {
+    let (_dir, state, workspace, received) = fixture();
+    let runtime = runtime();
+    let tasks = IpcTasks::new(runtime.handle().clone());
+    let (send, replies) = mpsc::sync_channel(8);
+    let writer = Writer::for_test(send, Limits::default());
+    let session = SessionKey {
+        workspace: workspace.clone(),
+        session: octarium_domain::SessionId("history-fixture".into()),
+    };
+    let operation = request(
+        &state,
+        1,
+        OPERATION_QUERY,
+        serde_json::to_value(WireQueryRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(&workspace),
+            query: WireQuery::History {
+                session: WireSessionKey::from(&session),
+                since: None,
+            },
+        })
+        .unwrap(),
+    );
+    admit(&state, &tasks, ORIGIN, operation.clone(), writer.clone());
+    let completion = received.recv_timeout(WAIT).unwrap().completion;
+    admit(&state, &tasks, ORIGIN, operation.clone(), writer.clone());
+    assert!(completion.begin_execution().unwrap());
+    assert!(
+        completion
+            .complete(Ok(QueryResult::History(
+                octarium_domain::session::history::HistoryBatch {
+                    entries: Vec::new(),
+                    leaf_id: None,
+                    usage: None,
+                    hooks: Vec::new(),
+                    hook_retention: None,
+                }
+            )))
+            .unwrap()
+    );
+
+    // A non-paged exact history is one ordinary result envelope, not chunks.
+    let frame = replies.recv_timeout(WAIT).unwrap();
+    let (header, payload) = decode_payload(&frame, &Limits::default()).unwrap();
+    assert_eq!(header.kind, FrameKind::Result);
+    let value: serde_json::Value = deserialize(payload).unwrap();
+    assert_eq!(value["outcome"]["status"], "completed");
+    assert_eq!(value["outcome"]["body"]["kind"], "history");
+    state.quiesce(WAIT);
+    assert!(matches!(
+        state.ledger().outcome(ORIGIN, &operation.id),
+        Some(Retained::Completed(_, WorkKind::HistoryPage))
+    ));
+    assert!(
+        replies.try_recv().is_err(),
+        "no reply for the pending duplicate"
+    );
+    let duplicate = OperationRequest {
+        name: OperationName::new(octarium_wire::catalog::OPERATION_COMMAND).unwrap(),
+        ..operation
+    };
+    admit(&state, &tasks, ORIGIN, duplicate, writer);
+    let Outcome::Failed { error } = receive(&replies).outcome else {
+        panic!("exact history must not replay")
+    };
+    assert_eq!(error.code, "result_not_retained");
+    assert!(received.try_recv().is_err(), "history must not re-execute");
+    state.shutdown().unwrap();
+}
+
+#[test]
 fn history_around_keeps_only_status_or_the_actual_delivery_error() {
     let (_dir, state, workspace, received) = fixture();
     let runtime = runtime();

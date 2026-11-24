@@ -11,9 +11,35 @@ use std::{
     io::{Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
+    sync::Arc,
 };
 
 use octarium_protocol::{Refusal, RefusalReason};
+
+/// Listener admission policy: local Unix sockets require the owner-only `0600`
+/// token, while remote URL listeners temporarily keep an empty auth stub.
+#[derive(Clone)]
+pub(crate) enum AdmissionPolicy {
+    LocalToken(Arc<str>),
+    RemoteNoAuth,
+}
+
+impl AdmissionPolicy {
+    pub(crate) fn authorize_handshake(&self, presented: Option<&str>) -> Result<(), Refusal> {
+        match self {
+            Self::LocalToken(expected) => authorize(expected, presented),
+            Self::RemoteNoAuth => Ok(()),
+        }
+    }
+
+    pub(crate) fn is_authorized_bytes(&self, presented: &[u8]) -> bool {
+        match self {
+            Self::LocalToken(expected) => std::str::from_utf8(presented)
+                .is_ok_and(|token| authorize(expected, Some(token)).is_ok()),
+            Self::RemoteNoAuth => true,
+        }
+    }
+}
 
 /// Read the token the daemon published, creating it on first start.
 pub(crate) fn load_or_create(socket: &Path) -> std::io::Result<String> {

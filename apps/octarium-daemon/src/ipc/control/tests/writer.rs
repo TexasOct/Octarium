@@ -5,13 +5,14 @@ use std::{
 };
 
 use octarium_protocol::{
-    ChannelId, Epoch, FrameKind, HEADER_BYTES, Limits, OperationResult, Outcome, RequestId,
-    deserialize, encode_payload,
+    ChannelId, Epoch, FrameKind, HEADER_BYTES, HistoryData, Limits, OperationResult, Outcome,
+    RequestId, deserialize, encode, encode_payload,
 };
 use octarium_transport::{Transport, TransportError};
+use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent, WireSubscriptionEventBody};
 
 use super::{
-    super::writer::{TestPongQueue, WRITER_QUEUE, WRITER_QUEUE_BYTES, Writer},
+    super::writer::{TestPongQueue, WRITER_QUEUE, WRITER_QUEUE_BYTES, WriteClass, Writer},
     decoded,
 };
 
@@ -354,4 +355,96 @@ fn a_full_business_byte_budget_does_not_consume_the_pong_reserve() {
     );
     assert_eq!(writer.queued_bytes(), WRITER_QUEUE_BYTES);
     assert!(!writer.is_closed());
+}
+
+#[test]
+fn zero_byte_event_timeout_builds_a_resync_instead_of_closing() {
+    let limits = Limits::default();
+    let (sender, _receiver) = mpsc::sync_channel(1);
+    let writer = Writer::for_test(sender, limits);
+    let event = WireSubscriptionEvent {
+        subscription: 9,
+        revision: 42,
+        event: WireSubscriptionEventBody::QueueRecoveriesChanged,
+    };
+    let frame = encode(FrameKind::Event, ChannelId::CONTROL, &event, &limits).unwrap();
+    let abort = writer.abort_frame_for_test(&frame).expect("resync frame");
+    let (kind, payload) = decoded(&abort);
+    assert_eq!(kind, FrameKind::Resync);
+    let resync: WireResync = deserialize(&payload).unwrap();
+    assert_eq!(resync.subscription, 9);
+    assert_eq!(resync.revision, 42);
+    assert!(!writer.is_closed());
+}
+
+#[test]
+fn zero_byte_history_timeout_fails_only_that_request() {
+    let limits = Limits::default();
+    let (sender, _receiver) = mpsc::sync_channel(1);
+    let writer = Writer::for_test(sender, limits);
+    let id = RequestId::new("backend", Epoch(1), 7);
+    writer.register_history_for_test(7, id.clone());
+    let frame = HistoryData {
+        sequence: 7,
+        offset: 0,
+        bytes: b"x",
+    }
+    .encode(ChannelId::CONTROL, &limits)
+    .unwrap();
+    let abort = writer.abort_frame_for_test(&frame).expect("result frame");
+    let (kind, payload) = decoded(&abort);
+    assert_eq!(kind, FrameKind::Result);
+    let result: OperationResult = deserialize(&payload).unwrap();
+    assert_eq!(result.id, id);
+    assert!(matches!(result.outcome, Outcome::Failed { .. }));
+    assert!(!writer.is_closed());
+}
+
+#[test]
+fn zero_byte_event_timeout_recovers_and_queues_only_a_resync() {
+    let limits = Limits::default();
+    let (sender, _receiver) = mpsc::sync_channel(1);
+    let writer = Writer::for_test(sender, limits);
+    let event = WireSubscriptionEvent {
+        subscription: 9,
+        revision: 42,
+        event: WireSubscriptionEventBody::QueueRecoveriesChanged,
+    };
+    let frame = encode(FrameKind::Event, ChannelId::CONTROL, &event, &limits).unwrap();
+    let error = TransportError::WriteTimeout {
+        written: 0,
+        total: frame.len(),
+    };
+    assert!(writer.recover_write_timeout_for_test(WriteClass::Event, &frame, &error));
+    assert!(!writer.is_closed());
+    let abort = writer.pop_receipt_for_test().expect("queued resync");
+    let (kind, payload) = decoded(&abort);
+    assert_eq!(kind, FrameKind::Resync);
+    let resync: WireResync = deserialize(&payload).unwrap();
+    assert_eq!(resync.subscription, 9);
+    assert_eq!(resync.revision, 42);
+}
+
+#[test]
+fn partial_or_control_timeout_is_not_recoverable() {
+    let limits = Limits::default();
+    let (sender, _receiver) = mpsc::sync_channel(1);
+    let writer = Writer::for_test(sender, limits);
+    let event = WireSubscriptionEvent {
+        subscription: 9,
+        revision: 42,
+        event: WireSubscriptionEventBody::QueueRecoveriesChanged,
+    };
+    let frame = encode(FrameKind::Event, ChannelId::CONTROL, &event, &limits).unwrap();
+    let partial = TransportError::WriteTimeout {
+        written: 1,
+        total: frame.len(),
+    };
+    assert!(!writer.recover_write_timeout_for_test(WriteClass::Event, &frame, &partial));
+    let zero = TransportError::WriteTimeout {
+        written: 0,
+        total: frame.len(),
+    };
+    assert!(!writer.recover_write_timeout_for_test(WriteClass::Control, &frame, &zero));
+    assert!(writer.pop_receipt_for_test().is_none());
 }

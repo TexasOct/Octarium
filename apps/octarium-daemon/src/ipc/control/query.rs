@@ -7,7 +7,7 @@ use std::{
 
 use octarium_protocol::{OperationRequest, OperationResult, Outcome};
 use octarium_wire::{
-    catalog::WireQueryResult,
+    catalog::BorrowedQueryResult,
     error::{WireBackendError, WireErrorCode},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -15,7 +15,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use super::{serve::retain_outcome, tasks::run_blocking, writer::Writer};
 use crate::{
     backend::state::{DaemonState, OperationActivity},
-    ipc::{dispatch, outcome},
+    ipc::{dispatch, dispatch::EncodedQueryResult, outcome},
 };
 
 pub(super) struct QueryJob {
@@ -86,7 +86,7 @@ impl QueryJob {
                 .ok();
                 (Some(sequence), None, waited)
             }
-            Ok(Ok(Ready(result))) => (None, Some(Ok(*result)), None),
+            Ok(Ok(Ready(result))) => (None, Some(Ok(EncodedQueryResult::Wire(*result))), None),
             Ok(Err(outcome)) => (None, Some(Err(outcome)), None),
             Err(_) => (None, None, None),
         };
@@ -106,9 +106,23 @@ impl QueryJob {
         .await;
     }
 
+    fn send_history_payload(
+        &self,
+        payload: &(impl serde::Serialize + ?Sized),
+    ) -> Result<(), WireBackendError> {
+        if self.paged_delivery {
+            self.writer.send_history_page(&self.request.id, payload);
+            Ok(())
+        } else {
+            self.writer
+                .deliver_history_result(self.request.id.clone(), payload)
+                .map(|_| ())
+        }
+    }
+
     fn finish(
         self,
-        result: Result<WireQueryResult, Outcome>,
+        result: Result<EncodedQueryResult, Outcome>,
         started: Instant,
         stage: &'static str,
         backend_sequence: Option<u64>,
@@ -123,13 +137,17 @@ impl QueryJob {
             );
         }
         match result {
-            Ok(page) if self.history => {
-                if self.paged_delivery {
-                    self.writer.send_history_page(&self.request.id, &page);
-                } else if let Err(error) = self
-                    .writer
-                    .deliver_history_result(self.request.id.clone(), &page)
-                {
+            Ok(reply) if self.history => {
+                let delivered = match &reply {
+                    EncodedQueryResult::Wire(page) => self.send_history_payload(page),
+                    EncodedQueryResult::History(batch) => {
+                        self.send_history_payload(&BorrowedQueryResult::history(batch))
+                    }
+                    EncodedQueryResult::SessionHistoryPage(page) => self.send_history_payload(
+                        &BorrowedQueryResult::session_history_page(page.as_ref()),
+                    ),
+                };
+                if let Err(error) = delivered {
                     self.reply(outcome::failed(error));
                     return;
                 }
@@ -139,7 +157,13 @@ impl QueryJob {
                 ));
                 retain_outcome(&self.state, self.origin, &self.request.id, &unavailable);
             }
-            Ok(result) => self.reply(outcome::completed(&result)),
+            Ok(EncodedQueryResult::Wire(result)) => self.reply(outcome::completed(&result)),
+            Ok(EncodedQueryResult::History(batch)) => {
+                self.reply(outcome::completed(&BorrowedQueryResult::history(&batch)))
+            }
+            Ok(EncodedQueryResult::SessionHistoryPage(page)) => self.reply(outcome::completed(
+                &BorrowedQueryResult::session_history_page(page.as_ref()),
+            )),
             Err(outcome) => self.reply(outcome),
         }
     }

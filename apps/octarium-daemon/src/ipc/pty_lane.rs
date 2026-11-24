@@ -5,7 +5,10 @@ use anyhow::Result;
 use octarium_transport::Transport;
 use tokio::sync::watch;
 
-use crate::{backend::state::DaemonState, ipc::unix::UnixHalf};
+use crate::{
+    backend::state::DaemonState,
+    ipc::{auth::AdmissionPolicy, unix::UnixHalf},
+};
 
 mod admission;
 mod pump;
@@ -17,7 +20,7 @@ pub(crate) async fn serve(
     mut writer: UnixHalf,
     cancel: Box<dyn Transport>,
     first_frame: &[u8],
-    expected_token: &str,
+    policy: &AdmissionPolicy,
     state: Arc<DaemonState>,
     mut stop: watch::Receiver<bool>,
 ) -> Result<()> {
@@ -26,7 +29,7 @@ pub(crate) async fn serve(
     let mut lease = None;
     let _cancel = CancelOnDrop(cancel);
     let run = async {
-        lease = admission::accept(&mut writer, first_frame, expected_token, &state.outputs).await?;
+        lease = admission::accept_with(&mut writer, first_frame, policy, &state.outputs).await?;
         let Some(lease) = &lease else {
             return Ok(());
         };

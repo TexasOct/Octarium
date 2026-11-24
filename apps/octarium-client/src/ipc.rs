@@ -14,6 +14,7 @@ mod framed_connection;
 mod git;
 mod pty;
 pub(crate) mod remote;
+mod unix;
 mod workspace;
 
 pub use backend::{HistoryDemand, HistoryLoad, HistoryStatus, RemoteBackend, RemoteWorkspace};

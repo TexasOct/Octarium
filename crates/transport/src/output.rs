@@ -7,7 +7,7 @@ use std::{
 
 use octarium_protocol::{OutputGrant, OutputMessage};
 
-use crate::{DuplexTransport, Transport, TransportError, connect_unix};
+use crate::{DuplexTransport, Transport, TransportError, connect_tcp, connect_unix};
 
 #[cfg(test)]
 mod tests;
@@ -86,6 +86,31 @@ impl OutputConnector for UnixOutputConnector {
         .encode()
         .map_err(|_| TransportError::Closed)?;
         let lane = connect_unix(&self.path)?.into_lane(Duration::from_secs(2))?;
+        send_bind(lane, &frame)
+    }
+}
+
+/// Remote TCP PTY output connector (no-op auth stub until remote pairing lands).
+pub struct TcpOutputConnector {
+    host: String,
+    port: u16,
+}
+
+impl TcpOutputConnector {
+    pub fn new(host: String, port: u16) -> Self {
+        Self { host, port }
+    }
+}
+
+impl OutputConnector for TcpOutputConnector {
+    fn connect(&self, grant: OutputGrant) -> Result<OutputLane, TransportError> {
+        let frame = OutputMessage::Bind {
+            grant,
+            credential: Vec::new(),
+        }
+        .encode()
+        .map_err(|_| TransportError::Closed)?;
+        let lane = connect_tcp(&self.host, self.port)?.into_lane(Duration::from_secs(2))?;
         send_bind(lane, &frame)
     }
 }

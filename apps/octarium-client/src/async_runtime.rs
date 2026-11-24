@@ -54,6 +54,21 @@ impl SharedRuntime {
 
 static RUNTIME: SharedRuntime = SharedRuntime::new();
 
+// A single shared reactor keeps control-lane reads independent of NSH work
+// and synchronous client adapters, without dedicating a thread to each lane.
+pub(crate) fn io_runtime() -> &'static Handle {
+    static IO: OnceLock<Runtime> = OnceLock::new();
+    IO.get_or_init(|| {
+        Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("octarium-client-io")
+            .enable_all()
+            .build()
+            .expect("client socket runtime")
+    })
+    .handle()
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn is_initialized() -> bool {
     RUNTIME.is_initialized()
