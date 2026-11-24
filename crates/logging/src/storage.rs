@@ -446,6 +446,7 @@ pub(crate) fn file_worker(delivery: Arc<Delivery>, mut storage: Storage, shared:
     storage.apply_errors(&delivery);
     let mut flushed = Instant::now();
     let mut cleaned = Instant::now();
+    let mut housekept = Instant::now();
     loop {
         if let Some(record) = delivery.receive(Duration::from_millis(100)) {
             if let Err(error) = storage.prepare((record.text.len() + record.json.len()) as u64) {
@@ -484,7 +485,15 @@ pub(crate) fn file_worker(delivery: Arc<Delivery>, mut storage: Storage, shared:
                 break;
             }
         }
-        shared.expire_diagnostic();
+        // Periodic control work shares this worker's 100 ms idle tick instead
+        // of a dedicated thread with its own timer. Throttled so a busy stream
+        // does not take the health lock per record.
+        if housekept.elapsed() >= Duration::from_millis(100) {
+            shared.expire_diagnostic();
+            shared.report_advisories(false);
+            shared.report_drops();
+            housekept = Instant::now();
+        }
         if flushed.elapsed() >= Duration::from_secs(1) || delivery.is_drained() {
             // File writes are unbuffered; flush each live rendering separately.
             if !text.failed.load(Ordering::Acquire) {

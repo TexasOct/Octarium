@@ -35,6 +35,14 @@ The UI/desktop caller owns asynchronous request/page identity and publication.
 a separate explicit durable mutation. Workspace-scoped `Query::ProjectAgentSettings`
 runs through retained background opening producers, never on the event pump.
 
+The `octarium-local-backend` owner thread is wake-driven: request admission
+(every queue sharing the service's `RequestSequence`), runtime events and
+shutdown raise one coalescing generation, and the wait is bounded by the
+worker's own next deadline (preparation probes, read-registry refresh) or a
+50 ms cap. An idle workspace host therefore sleeps instead of pumping every few
+milliseconds; admission is notified after the request is already queued, so no
+wake can be lost, and a refused admission never notifies.
+
 `LocalBackendOwner::workspace_reservation_preflight` captures the directory’s
 bounded cached project settings and static, default-denied product input policy.
 Validation never discovers models, spawns a runtime, acquires a workspace or

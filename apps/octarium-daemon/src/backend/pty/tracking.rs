@@ -225,3 +225,70 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
     });
     pty.drain(Instant::now() + Duration::from_secs(3)).unwrap();
 }
+
+/// Inside a daemon runtime the terminal owner is a task, not a thread: one
+/// fewer OS thread per open terminal, and the same finish/join contract.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_owner_is_a_runtime_task_when_a_runtime_is_current() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    super::fixture::install(&root);
+    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
+    store.save(&metadata(&root)).unwrap();
+    let drafts = DraftStore::for_metadata_path(store.path());
+    let adopted = octarium_host::activate_for_desktop(&store, &drafts).unwrap();
+    let workspace = WorkspaceKey {
+        backend: adopted.backend_id,
+        workspace: WorkspaceId::parse("ws-terminal-tracking").unwrap(),
+    };
+    let host = octarium_host::LocalBackendHost::open_with_session_root_override(
+        &store,
+        &drafts,
+        Some(workspace.clone()),
+        Some(directory.path().join("sessions")),
+        crate::agents::dependencies(),
+    )
+    .unwrap();
+    let service = host.service_id().unwrap();
+    let pty = PtyService::default();
+    let id = pty
+        .open(
+            workspace.clone(),
+            service.clone(),
+            root.clone(),
+            WirePtySize {
+                rows: 24,
+                columns: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+            Some("term-task".to_owned()),
+            AgentLaunch {
+                request: None,
+                admission: host.terminal_agent_admission().unwrap(),
+            },
+        )
+        .unwrap();
+    let mut cursor = 0;
+    wait_for(&pty, &workspace, &service, id, &mut cursor, |output| {
+        matches!(output.status, WirePtyStatus::Running)
+    });
+    let terminal = pty.get(&workspace, &service, id).unwrap();
+    assert!(
+        terminal.runs_as_runtime_task(),
+        "a current runtime must own the terminal on a task"
+    );
+    pty.close(&workspace, &service, id).unwrap();
+    terminal
+        .join_until(Instant::now() + Duration::from_secs(5))
+        .unwrap();
+    assert!(
+        !matches!(
+            terminal.output.lock_or_recover().status,
+            WirePtyStatus::Starting | WirePtyStatus::Running
+        ),
+        "a closed task-owned terminal settles its status"
+    );
+}

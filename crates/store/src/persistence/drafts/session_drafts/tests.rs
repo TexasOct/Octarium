@@ -166,6 +166,85 @@ fn accepted_worker_commit_survives_observer_and_port_drop() {
 }
 
 #[test]
+fn blocked_document_preserves_fifo_across_ports_without_blocking_another_session() {
+    use octarium_api::requests::RequestPoll;
+
+    let directory = tempdir().unwrap();
+    let (store, a, receipt) = fixture(directory.path());
+    let mut b = a.clone();
+    b.session = SessionId::new("other-draft-session");
+    let blocked_runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    let (release, gate) = std::sync::mpsc::channel();
+    let (entered, occupied) = std::sync::mpsc::channel();
+    blocked_runtime.spawn_blocking(move || {
+        entered.send(()).unwrap();
+        let _ = gate.recv();
+    });
+    let timeout = Duration::from_secs(5);
+    occupied.recv_timeout(timeout).unwrap();
+    let stalled = store.clone().start_on(blocked_runtime.handle()).unwrap();
+    let ready = store.clone().start().unwrap();
+
+    let write_a = stalled
+        .commit(a.clone(), 0, payload(), vec![receipt.clone()])
+        .unwrap();
+    let read_a = ready.load(a.clone()).unwrap();
+    let write_a_again = ready
+        .commit(a.clone(), 1, ConversationDrafts::default(), vec![])
+        .unwrap();
+    let write_b = ready.commit(b.clone(), 0, payload(), vec![]).unwrap();
+    let read_b = ready.load(b.clone()).unwrap();
+    assert!(
+        matches!(write_b.wait_timeout(timeout).unwrap(), RequestPoll::Ready(Ok(d)) if d.revision() == 1)
+    );
+    assert!(
+        matches!(read_b.wait_timeout(timeout).unwrap(), RequestPoll::Ready(Ok(d)) if d.drafts() == &payload())
+    );
+    assert!(matches!(read_a.try_poll().unwrap(), RequestPoll::Pending));
+    release.send(()).unwrap();
+
+    assert!(
+        matches!(write_a.wait_timeout(timeout).unwrap(), RequestPoll::Ready(Ok(d)) if d.revision() == 1)
+    );
+    assert!(
+        matches!(read_a.wait_timeout(timeout).unwrap(), RequestPoll::Ready(Ok(d)) if d.revision() == 1 && d.imported() == std::slice::from_ref(&receipt))
+    );
+    assert!(
+        matches!(write_a_again.wait_timeout(timeout).unwrap(), RequestPoll::Ready(Ok(d)) if d.revision() == 2)
+    );
+    assert_eq!(store.load(&a).unwrap().revision(), 2);
+    assert_eq!(store.load(&b).unwrap().revision(), 1);
+}
+
+#[test]
+fn stopped_executor_reports_original_failure_and_releases_document_lane() {
+    use octarium_api::requests::RequestPoll;
+
+    let directory = tempdir().unwrap();
+    let (store, key, _) = fixture(directory.path());
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .unwrap();
+    let stopped = store.clone().start_on(runtime.handle()).unwrap();
+    drop(runtime);
+    let timeout = Duration::from_secs(5);
+    let write = stopped.commit(key.clone(), 0, payload(), vec![]).unwrap();
+    assert!(
+        matches!(write.wait_timeout(timeout).unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::WorkerFailed)
+    );
+    assert_eq!(store.load(&key).unwrap().revision(), 0);
+    let load = store.start().unwrap().load(key).unwrap();
+    assert!(
+        matches!(load.wait_timeout(timeout).unwrap(), RequestPoll::Ready(Ok(d)) if d.revision() == 0)
+    );
+}
+
+#[test]
 fn unreadable_and_foreign_documents_are_not_replaced_or_adopted() {
     let directory = tempdir().unwrap();
     let (store, key, receipt) = fixture(directory.path());

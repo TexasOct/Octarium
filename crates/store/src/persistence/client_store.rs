@@ -11,7 +11,9 @@ pub use layout::{
     DockEdge, InspectorPage, LayoutEpoch, LayoutRecord, PaneId, PaneTree, Region, RegionId,
     SplitAxis, SplitId, Tab, TabContent, TabId, WorkspaceLayout,
 };
-pub use writer::{ClientStore, FlushOutcome, SaveStatus, SaveTicket, Watch, WriteFailure};
+pub use writer::{
+    ClientStore, FlushOutcome, PreparedClientStore, SaveStatus, SaveTicket, Watch, WriteFailure,
+};
 
 #[cfg(test)]
 mod tests;

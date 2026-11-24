@@ -1173,6 +1173,7 @@ fn stepped_fixture() -> SteppedFixture {
         backend: Some(backend),
         worker: Some(thread),
         stop,
+        wake: WorkerWake::default(),
         paths: f.host.paths.clone(),
         generation: f.host.generation.clone(),
         backend_id: f.host.backend_id.clone(),

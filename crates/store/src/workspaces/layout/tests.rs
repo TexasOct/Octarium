@@ -17,6 +17,7 @@ fn layout() -> DesktopLayout {
             second: Box::new(leaf(1)),
         },
         closed_session_tab_ids: Vec::new(),
+        session_tab_labels: Default::default(),
         active_leaf: 1,
         focus: Some(LayoutFocus {
             leaf: 1,

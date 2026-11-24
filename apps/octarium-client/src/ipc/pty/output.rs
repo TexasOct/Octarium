@@ -2,14 +2,16 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
-    thread,
     time::Duration,
 };
 
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES, OutputGrant, OutputMessage};
 use octarium_sync::PoisonExt;
-use octarium_transport::{OutputSignal, Transport};
+use octarium_transport::Transport;
+use tokio::sync::Notify;
+
+use crate::ipc::unix::UnixHalf;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{
@@ -47,7 +49,7 @@ struct Inbox {
 }
 struct Shared {
     inbox: Mutex<Inbox>,
-    credit: OutputSignal,
+    credit: Notify,
     cancel: Mutex<Box<dyn Transport>>,
     input: input::InputFlow,
 }
@@ -72,7 +74,7 @@ impl Shared {
             inbox.wake.clone()
         };
         self.input.stop();
-        self.credit.notify();
+        self.credit.notify_one();
         let _ = self.cancel.lock_or_recover().shutdown();
         wake
     }
@@ -177,7 +179,7 @@ impl OutputStream {
             .map_err(|_| BackendError::new(ErrorCode::Closed, "PTY output connect failed"))?;
         let octarium_transport::OutputLane {
             mut reader,
-            mut writer,
+            writer,
             cancel,
         } = lane;
         let mut cancel = CancelOnDrop(Some(cancel));
@@ -228,7 +230,7 @@ impl OutputStream {
                     agent: None,
                 },
             }),
-            credit: OutputSignal::default(),
+            credit: Notify::new(),
             cancel: Mutex::new(cancel.0.take().expect("output cancellation handle")),
             input: input::InputFlow::new(grant.binary_input),
         });
@@ -236,176 +238,163 @@ impl OutputStream {
             shared.revoke(error.clone());
             return Err(BackendError::new(ErrorCode::Closed, error));
         }
-        let receive = shared.clone();
-        thread::Builder::new()
-            .name("pty-output-reader".into())
-            .spawn(move || {
-                let result = (|| -> Result<(), String> {
-                    let mut ended = false;
-                    loop {
-                        let bytes = match reader.receive() {
-                            Ok(bytes) => bytes,
-                            Err(octarium_transport::TransportError::Closed) if ended => {
-                                // End seals the byte stream. Preserve queued tail and
-                                // End on a clean EOF; control/scope revocation still
-                                // clears them immediately through Shared::revoke.
-                                let wake = {
-                                    let mut inbox = receive.inbox.lock_or_recover();
-                                    inbox.clean_eof = true;
-                                    inbox.wake.clone()
-                                };
-                                receive.input.stop();
-                                receive.credit.notify();
-                                if let Some(wake) = wake {
-                                    wake();
-                                }
-                                return Ok(());
-                            }
-                            Err(_) => return Err("PTY output disconnected".into()),
-                        };
-                        let message = OutputMessage::decode(&bytes)
-                            .map_err(|_| "invalid PTY output frame")?;
-                        if let OutputMessage::InputResult { sequence, result } = message {
-                            receive.input.settle(sequence, result)?;
-                            continue;
-                        }
-                        match &message {
-                            OutputMessage::Data {
-                                generation: g,
-                                offset,
-                                bytes,
-                            } if !ended && *g == generation && *offset == next => {
-                                next += bytes.len() as u64
-                            }
-                            OutputMessage::Gap {
-                                generation: g,
-                                from,
-                                next: start,
-                                ..
-                            } if !ended
-                                && *g == generation + 1
-                                && *from == next
-                                && *start >= next =>
-                            {
-                                generation = *g;
-                                next = *start;
-                            }
-                            OutputMessage::Metadata(bytes) => {
-                                let metadata: WirePtyOutputMetadata = serde_json::from_slice(bytes)
-                                    .map_err(|_| "invalid PTY output metadata")?;
-                                if !schema_is_supported(metadata.schema) {
-                                    return Err("PTY output metadata schema mismatch".into());
-                                }
-                            }
-                            OutputMessage::End {
-                                generation: g,
-                                next: end,
-                            } if !ended && *g == generation && *end == next => ended = true,
-                            OutputMessage::Error(code) => {
-                                return Err(format!("PTY output refused: {code:?}"));
-                            }
-                            _ => return Err("PTY output cursor or message order violation".into()),
-                        }
-                        let wake = {
-                            let mut inbox = receive.inbox.lock_or_recover();
-                            if inbox.stopping {
-                                return Ok(());
-                            }
-                            if matches!(message, OutputMessage::End { .. }) {
-                                inbox.received_end = true;
-                            }
-                            if let OutputMessage::Data { bytes, .. } = &message {
-                                if inbox.outstanding + bytes.len() > OUTPUT_WINDOW_BYTES as usize {
-                                    return Err("PTY output receive window exceeded".into());
-                                }
-                                inbox.outstanding += bytes.len();
-                            }
-                            // A gap deliberately discards old-generation queued bytes.
-                            // A parser-owned batch is released when the gap is pulled.
-                            if let OutputMessage::Gap { .. } = &message {
-                                // Retain the latest semantic metadata even when the
-                                // byte history is explicitly skipped.
-                                let metadata = inbox
-                                    .queue
-                                    .iter()
-                                    .rev()
-                                    .find(|event| matches!(event, OutputMessage::Metadata(_)))
-                                    .cloned();
-                                inbox.queue.clear();
-                                if let Some(metadata) = metadata {
-                                    inbox.queue.push_back(metadata);
-                                }
-                                inbox.received_generation = generation;
-                                inbox.outstanding = 0;
-                            }
-                            // Pending bytes stay charged until the parser acknowledges
-                            // them. Only the daemon can advance the gap generation.
-                            enqueue_output(&mut inbox.queue, message);
-                            inbox.wake.clone()
-                        };
-                        if let Some(wake) = wake {
-                            wake();
-                        }
-                    }
-                })();
-                if let Err(error) = result {
-                    fail(&receive, error);
-                }
-            })
+        let (mut reader, mut writer) = UnixHalf::new(reader)
+            .and_then(|reader| UnixHalf::new(writer).map(|writer| (reader, writer)))
             .map_err(|_| {
-                shared.revoke("starting PTY output reader failed".into());
-                BackendError::new(ErrorCode::Closed, "starting PTY output reader failed")
+                shared.revoke("registering PTY output lane failed".into());
+                BackendError::new(ErrorCode::Closed, "registering PTY output lane failed")
             })?;
-        let credit = shared.clone();
-        if thread::Builder::new()
-            .name("pty-output-consumed".into())
-            .spawn(move || {
+        let receive = shared.clone();
+        crate::async_runtime::io_runtime().spawn(async move {
+            let result: Result<(), String> = async {
+                let mut ended = false;
                 loop {
-                    credit.credit.wait(None);
-                    let ack = {
-                        let mut inbox = credit.inbox.lock_or_recover();
-                        if inbox.stopping || inbox.clean_eof {
-                            return;
-                        }
-                        inbox.ack.take()
-                    };
-                    let ack =
-                        ack.map(|(generation, next)| OutputMessage::Consumed { generation, next });
-                    // Credit cannot wait behind a PTY write; input is separately
-                    // bounded to one original operation and shares no JSON RPC.
-                    for message in [ack, credit.input.take()].into_iter().flatten() {
-                        let result = message.encode().map_err(|_| ()).and_then(|frame| {
-                            octarium_transport::send_frame(
-                                writer.as_mut(),
-                                &frame,
-                                octarium_transport::FRAME_WRITE_TIMEOUT,
-                            )
-                            .map_err(|_| ())
-                        });
-                        if result.is_err() {
-                            // A sealed byte stream must not lose its queued tail
-                            // merely because its final credit raced a clean EOF.
-                            // The reader still handles Error/revocation/reset.
-                            if !credit.inbox.lock_or_recover().received_end {
-                                fail(&credit, "PTY output credit disconnected".into());
-                            } else {
-                                // Keep a sealed output tail, but never strand an
-                                // input receipt after its only writer has exited.
-                                credit.input.stop();
+                    let bytes = match reader.receive().await {
+                        Ok(bytes) => bytes,
+                        Err(octarium_transport::TransportError::Closed) if ended => {
+                            // End seals the byte stream. Preserve queued tail and
+                            // End on a clean EOF; control/scope revocation still
+                            // clears them immediately through Shared::revoke.
+                            let wake = {
+                                let mut inbox = receive.inbox.lock_or_recover();
+                                inbox.clean_eof = true;
+                                inbox.wake.clone()
+                            };
+                            receive.input.stop();
+                            receive.credit.notify_one();
+                            if let Some(wake) = wake {
+                                wake();
                             }
-                            return;
+                            return Ok(());
                         }
+                        Err(_) => return Err("PTY output disconnected".into()),
+                    };
+                    let message =
+                        OutputMessage::decode(&bytes).map_err(|_| "invalid PTY output frame")?;
+                    if let OutputMessage::InputResult { sequence, result } = message {
+                        receive.input.settle(sequence, result)?;
+                        continue;
+                    }
+                    match &message {
+                        OutputMessage::Data {
+                            generation: g,
+                            offset,
+                            bytes,
+                        } if !ended && *g == generation && *offset == next => {
+                            next += bytes.len() as u64
+                        }
+                        OutputMessage::Gap {
+                            generation: g,
+                            from,
+                            next: start,
+                            ..
+                        } if !ended && *g == generation + 1 && *from == next && *start >= next => {
+                            generation = *g;
+                            next = *start;
+                        }
+                        OutputMessage::Metadata(bytes) => {
+                            let metadata: WirePtyOutputMetadata = serde_json::from_slice(bytes)
+                                .map_err(|_| "invalid PTY output metadata")?;
+                            if !schema_is_supported(metadata.schema) {
+                                return Err("PTY output metadata schema mismatch".into());
+                            }
+                        }
+                        OutputMessage::End {
+                            generation: g,
+                            next: end,
+                        } if !ended && *g == generation && *end == next => ended = true,
+                        OutputMessage::Error(code) => {
+                            return Err(format!("PTY output refused: {code:?}"));
+                        }
+                        _ => return Err("PTY output cursor or message order violation".into()),
+                    }
+                    let wake = {
+                        let mut inbox = receive.inbox.lock_or_recover();
+                        if inbox.stopping {
+                            return Ok(());
+                        }
+                        if matches!(message, OutputMessage::End { .. }) {
+                            inbox.received_end = true;
+                        }
+                        if let OutputMessage::Data { bytes, .. } = &message {
+                            if inbox.outstanding + bytes.len() > OUTPUT_WINDOW_BYTES as usize {
+                                return Err("PTY output receive window exceeded".into());
+                            }
+                            inbox.outstanding += bytes.len();
+                        }
+                        // A gap deliberately discards old-generation queued bytes.
+                        // A parser-owned batch is released when the gap is pulled.
+                        if let OutputMessage::Gap { .. } = &message {
+                            // Retain the latest semantic metadata even when the
+                            // byte history is explicitly skipped.
+                            let metadata = inbox
+                                .queue
+                                .iter()
+                                .rev()
+                                .find(|event| matches!(event, OutputMessage::Metadata(_)))
+                                .cloned();
+                            inbox.queue.clear();
+                            if let Some(metadata) = metadata {
+                                inbox.queue.push_back(metadata);
+                            }
+                            inbox.received_generation = generation;
+                            inbox.outstanding = 0;
+                        }
+                        // Pending bytes stay charged until the parser acknowledges
+                        // them. Only the daemon can advance the gap generation.
+                        enqueue_output(&mut inbox.queue, message);
+                        inbox.wake.clone()
+                    };
+                    if let Some(wake) = wake {
+                        wake();
+                    }
+                    tokio::task::consume_budget().await;
+                }
+            }
+            .await;
+            if let Err(error) = result {
+                fail(&receive, error);
+            }
+        });
+        let credit = shared.clone();
+        crate::async_runtime::io_runtime().spawn(async move {
+            loop {
+                credit.credit.notified().await;
+                let ack = {
+                    let mut inbox = credit.inbox.lock_or_recover();
+                    if inbox.stopping || inbox.clean_eof {
+                        return;
+                    }
+                    inbox.ack.take()
+                };
+                let ack =
+                    ack.map(|(generation, next)| OutputMessage::Consumed { generation, next });
+                // Credit cannot wait behind a PTY write; input is separately
+                // bounded to one original operation and shares no JSON RPC.
+                for message in [ack, credit.input.take()].into_iter().flatten() {
+                    let sent = match message.encode() {
+                        Ok(frame) => writer
+                            .send(&frame, octarium_transport::FRAME_WRITE_TIMEOUT)
+                            .await
+                            .is_ok(),
+                        Err(_) => false,
+                    };
+                    if !sent {
+                        // A sealed byte stream must not lose its queued tail
+                        // merely because its final credit raced a clean EOF.
+                        // The reader still handles Error/revocation/reset.
+                        if !credit.inbox.lock_or_recover().received_end {
+                            fail(&credit, "PTY output credit disconnected".into());
+                        } else {
+                            // Keep a sealed output tail, but never strand an
+                            // input receipt after its only writer has exited.
+                            credit.input.stop();
+                        }
+                        return;
                     }
                 }
-            })
-            .is_err()
-        {
-            shared.revoke("starting PTY credit writer failed".into());
-            return Err(BackendError::new(
-                ErrorCode::Closed,
-                "starting PTY credit writer failed",
-            ));
-        }
+            }
+        });
         Ok(Self { shared })
     }
     pub(super) fn input_writer(&self) -> InputWriter {
@@ -524,7 +513,7 @@ impl OutputStream {
             inbox.ack = Some((generation, next));
         }
         drop(inbox);
-        self.shared.credit.notify();
+        self.shared.credit.notify_one();
         Ok(())
     }
 }

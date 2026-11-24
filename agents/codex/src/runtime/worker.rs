@@ -1,15 +1,14 @@
-//! One event-driven I/O owner per app-server process. Unix poll waits for actual
-//! pipe/command/exit readiness; no transport polling timer drives notifications.
+//! One event-driven async I/O owner per app-server process. Async readiness
+//! waits for pipe/command/exit events; no transport polling timer drives notifications.
 use std::{
     collections::{HashMap, VecDeque},
     io::{Read, Write},
     os::{
-        fd::AsRawFd,
-        unix::{net::UnixStream, process::CommandExt},
+        fd::{AsRawFd, OwnedFd, RawFd},
+        unix::process::CommandExt,
     },
-    process::{ChildStderr, ChildStdin, ChildStdout, Command as ProcessCommand, Stdio},
-    sync::{Arc, Mutex, mpsc},
-    thread,
+    process::{Child, Command as ProcessCommand, Stdio},
+    sync::{Arc, Condvar, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -17,8 +16,16 @@ use octarium_agent_protocol::{intent::ExtensionAnswer, *};
 use octarium_domain::session::event::SessionEvent;
 use octarium_sync::PoisonExt;
 use serde_json::{Value, json};
+use tokio::{
+    io::{
+        Interest,
+        unix::{AsyncFd, AsyncFdReadyGuard},
+    },
+    signal::unix::{Signal, SignalKind},
+    sync::Notify,
+};
 
-use super::{COMMAND_CAPACITY, Command, Completion, Emitter, Handle, Physical};
+use super::{AsyncTaskHandle, COMMAND_CAPACITY, Command, Completion, Emitter, Handle, Physical};
 use crate::{
     CodexConfig,
     protocol::{self, Projection},
@@ -74,6 +81,185 @@ impl Drop for TerminalReservation {
     }
 }
 
+struct PipeFd(std::fs::File);
+
+impl AsRawFd for PipeFd {
+    fn as_raw_fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+}
+
+fn into_async_fd<T: Into<OwnedFd>>(fd: T, interest: Interest) -> std::io::Result<AsyncFd<PipeFd>> {
+    let file = std::fs::File::from(fd.into());
+    nonblocking(&file)?;
+    AsyncFd::with_interest(PipeFd(file), interest)
+}
+
+fn prepare_shutdown(
+    worker: &mut Worker,
+    terminal: &mut Option<TerminalReservation>,
+    outcome: Result<(), String>,
+) {
+    if let Err(error) = outcome {
+        if let Some(startup) = worker.startup.take() {
+            let _ = startup.send(Err(failure(error.clone(), "handshake")));
+        }
+        if let Some(terminal) = terminal.as_mut() {
+            terminal.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                code: "codex_transport".into(),
+                detail: error,
+            }));
+        }
+    }
+    // Close admission before cleanup, even when an OS reap error may
+    // keep physical ownership unresolved beyond the caller's deadline.
+    *worker.physical.admission.lock_or_recover() = false;
+    worker
+        .physical
+        .stop
+        .lock_or_recover()
+        .get_or_insert(Instant::now());
+    worker.pending.clear();
+    while worker.commands.try_recv().is_ok() {}
+    // Any protocol failure abandons producers and physically reaps before
+    // reporting completion.
+    if worker.exit.is_none() {
+        worker.forced = true;
+    }
+    // The owned group can retain descendants/inherited pipes after its
+    // leader exits. Release those producers as part of this generation.
+    terminate(worker.pid);
+}
+
+fn complete_shutdown(
+    mut worker: Worker,
+    mut terminal: Option<TerminalReservation>,
+    physical: &Arc<Physical>,
+    done: &Arc<(Mutex<bool>, Condvar)>,
+) {
+    let code = worker.exit.flatten();
+    if let Some(startup) = worker.startup.take() {
+        let _ = startup.send(Err(failure(
+            "Codex exited during initialization",
+            "handshake",
+        )));
+    }
+    physical
+        .running
+        .store(false, std::sync::atomic::Ordering::Release);
+    if let Some(terminal) = terminal.as_mut() {
+        terminal.emit(AgentEvent::Exited { code });
+    }
+    let forced = worker.forced;
+    drop(worker);
+    drop(terminal);
+    physical.finish(forced, code);
+    *done.0.lock_or_recover() = true;
+    done.1.notify_all();
+}
+
+fn reap_child_blocking(child: &mut Child, exit: &mut Option<Option<i32>>) {
+    if exit.is_some() {
+        return;
+    }
+    loop {
+        match child.wait() {
+            Ok(status) => {
+                *exit = Some(status.code());
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
+async fn reap_child_async(
+    child: &mut Child,
+    exit: &mut Option<Option<i32>>,
+    mut sigchld: Option<&mut Signal>,
+) {
+    if exit.is_some() {
+        return;
+    }
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                *exit = Some(status.code());
+                break;
+            }
+            Ok(None) => {
+                if let Some(signal) = sigchld.as_deref_mut() {
+                    let _ = tokio::time::timeout(Duration::from_millis(20), signal.recv()).await;
+                } else {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
+struct WorkerGuard {
+    worker: Option<Worker>,
+    terminal: Option<TerminalReservation>,
+    physical: Arc<Physical>,
+    done: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl WorkerGuard {
+    async fn finalize(mut self, outcome: Result<(), String>, sigchld: Option<&mut Signal>) {
+        let mut worker = self.worker.take().expect("worker owned until finalize");
+        prepare_shutdown(&mut worker, &mut self.terminal, outcome);
+        reap_child_async(&mut worker.child, &mut worker.exit, sigchld).await;
+        complete_shutdown(worker, self.terminal.take(), &self.physical, &self.done);
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        if let Some(mut worker) = self.worker.take() {
+            prepare_shutdown(
+                &mut worker,
+                &mut self.terminal,
+                Err("Codex protocol worker panicked".into()),
+            );
+            reap_child_blocking(&mut worker.child, &mut worker.exit);
+            complete_shutdown(worker, self.terminal.take(), &self.physical, &self.done);
+        }
+    }
+}
+
+async fn wait_readable(fd: &AsyncFd<PipeFd>) -> std::io::Result<AsyncFdReadyGuard<'_, PipeFd>> {
+    fd.readable().await
+}
+
+async fn wait_writable(
+    fd: Option<&AsyncFd<PipeFd>>,
+) -> std::io::Result<AsyncFdReadyGuard<'_, PipeFd>> {
+    match fd {
+        Some(fd) => fd.writable().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn wait_child_signal(sigchld: Option<&mut Signal>) {
+    match sigchld {
+        Some(signal) => {
+            let _ = signal.recv().await;
+        }
+        None => tokio::time::sleep(Duration::from_millis(20)).await,
+    }
+}
+
+async fn wait_deadline(next: Option<Instant>) {
+    match next {
+        Some(deadline) => tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await,
+        None => std::future::pending().await,
+    }
+}
+
 pub(super) struct Ready {
     pub(super) home: std::path::PathBuf,
     pub(super) native: Option<NativeSessionIdentity>,
@@ -84,6 +270,7 @@ pub(super) fn spawn(
     config: &CodexConfig,
     request: AgentLaunchRequest,
     emitter: Emitter,
+    runtime: &tokio::runtime::Handle,
 ) -> Result<(Handle, StartupReceiver), AgentStartError> {
     let catalog_only = config.catalog_only;
     let resume = request
@@ -134,74 +321,22 @@ pub(super) fn spawn(
     let stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
-    let (wake, wake_read) = match UnixStream::pair() {
-        Ok(pair) => pair,
-        Err(error) => {
-            terminate(pid);
-            let _ = child.wait();
-            return Err(failure(error.to_string(), "pipes"));
-        }
-    };
-    for result in [
-        nonblocking(&stdin),
-        nonblocking(&stdout),
-        nonblocking(&stderr),
-        nonblocking(&wake),
-        nonblocking(&wake_read),
-    ] {
-        if let Err(error) = result {
-            terminate(pid);
-            let _ = child.wait();
-            return Err(failure(error.to_string(), "pipes"));
-        }
-    }
-    let exit = Arc::new(Mutex::new(None));
-    let report = exit.clone();
-    let wait_failure = Arc::new(Mutex::new(None));
-    let reaper_failure = wait_failure.clone();
-    let mut exit_wake = match wake.try_clone() {
-        Ok(wake) => wake,
-        Err(error) => {
-            terminate(pid);
-            let _ = child.wait();
-            return Err(failure(error.to_string(), "pipes"));
-        }
-    };
-    let child_slot = Arc::new(Mutex::new(Some(child)));
-    let reaper_child = child_slot.clone();
-    let reaper = match thread::Builder::new()
-        .name("codex-reaper".into())
-        .spawn(move || {
-            let mut child = reaper_child.lock_or_recover().take().expect("owned child");
-            loop {
-                match child.wait() {
-                    Ok(status) => {
-                        *report.lock_or_recover() = Some(status.code());
-                        let _ = exit_wake.write(&[1]);
-                        break;
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(error) => {
-                        // A wait error is not an observed exit. Keep Child
-                        // ownership and retry only the failed reap operation.
-                        *reaper_failure.lock_or_recover() = Some(error.to_string());
-                        let _ = exit_wake.write(&[1]);
-                        thread::sleep(Duration::from_millis(20));
-                    }
-                }
-            }
-        }) {
-        Ok(reaper) => reaper,
-        Err(error) => {
-            terminate(pid);
-            if let Some(mut child) = child_slot.lock_or_recover().take() {
+    let (stdin, stdout, stderr) = {
+        let _enter = runtime.enter();
+        match (
+            into_async_fd(stdin, Interest::WRITABLE),
+            into_async_fd(stdout, Interest::READABLE),
+            into_async_fd(stderr, Interest::READABLE),
+        ) {
+            (Ok(stdin), Ok(stdout), Ok(stderr)) => (stdin, stdout, stderr),
+            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+                terminate(pid);
                 let _ = child.wait();
+                return Err(failure(error.to_string(), "pipes"));
             }
-            return Err(failure(error.to_string(), "reaper"));
         }
     };
-    let reaper_slot = Arc::new(Mutex::new(Some(reaper)));
-    let worker_reaper = reaper_slot.clone();
+    let wake = Arc::new(Notify::new());
     let (commands, receive) = mpsc::sync_channel(COMMAND_CAPACITY);
     let (catalog_requests, catalog_receive) = mpsc::sync_channel(1);
     let (replies, receive_replies) = mpsc::sync_channel(16);
@@ -214,108 +349,65 @@ pub(super) fn spawn(
     *physical.admission.lock_or_recover() = true;
     let worker_physical = physical.clone();
     let timeout = config.startup_timeout;
-    let worker = thread::Builder::new()
-        .name("codex-stdio".into())
-        .spawn(move || {
-            let mut worker = Worker {
-                stdin: Some(stdin),
-                stdout,
-                stderr,
-                wake: wake_read,
-                commands: receive,
-                catalog_requests: catalog_receive,
-                catalog_pending: HashMap::new(),
-                replies: receive_replies,
-                workspace_write,
-                approval: None,
-                emitter,
-                physical: worker_physical.clone(),
-                startup: Some(started),
-                startup_deadline: Instant::now() + timeout,
-                request,
-                pid,
-                exit,
-                wait_failure,
-                writes: VecDeque::new(),
-                write_offset: 0,
-                write_bytes: 0,
-                stdout_buffer: vec![],
-                stderr_buffer: vec![],
-                output_eof: false,
-                error_eof: false,
-                projection: None,
-                settings_baseline: None,
-                resume,
-                codex_home: None,
-                hydrate_seen: std::collections::HashSet::new(),
-                native_claim,
-                catalog_only,
-                hydration_notifications: VecDeque::new(),
-                hydration_bytes: 0,
-                initialized: false,
-                pending: HashMap::new(),
-                next: 2,
-                forced: false,
-                closing_at: None,
-                transport_closed: None,
-            };
-            let mut terminal = terminal;
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.drive()));
-            if let Err(error) =
-                outcome.unwrap_or_else(|_| Err("Codex protocol worker panicked".into()))
-            {
-                if let Some(startup) = worker.startup.take() {
-                    let _ = startup.send(Err(failure(error.clone(), "handshake")));
-                }
-                terminal.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
-                    code: "codex_transport".into(),
-                    detail: error,
-                }));
-            }
-            // Close admission before cleanup, even when an OS reap error may
-            // keep physical ownership unresolved beyond the caller's deadline.
-            *worker.physical.admission.lock_or_recover() = false;
-            worker
-                .physical
-                .stop
-                .lock_or_recover()
-                .get_or_insert(Instant::now());
-            worker.pending.clear();
-            while worker.commands.try_recv().is_ok() {}
-            // Any protocol failure abandons producers and physically reaps before
-            // reporting completion. The reaper is independent of inherited pipes.
-            if worker.exit.lock_or_recover().is_none() {
-                worker.forced = true;
-            }
-            // The owned group can retain descendants/inherited pipes after its
-            // leader exits. Release those producers as part of this generation.
-            terminate(pid);
-            if let Some(reaper) = worker_reaper.lock_or_recover().take() {
-                let _ = reaper.join();
-            }
-            let code = worker.exit.lock_or_recover().as_ref().copied().flatten();
-            if let Some(startup) = worker.startup.take() {
-                let _ = startup.send(Err(failure(
-                    "Codex exited during initialization",
-                    "handshake",
-                )));
-            }
-            worker_physical
-                .running
-                .store(false, std::sync::atomic::Ordering::Release);
-            terminal.emit(AgentEvent::Exited { code });
-            let forced = worker.forced;
-            drop(worker);
-            drop(terminal);
-            worker_physical.finish(forced, code);
-        })
-        .map_err(|e| {
-            terminate(pid);
-            if let Some(reaper) = reaper_slot.lock_or_recover().take() {
-                let _ = reaper.join();
-            }
-            failure(e.to_string(), "worker")
-        })?;
+    let worker_wake = wake.clone();
+    let done = Arc::new((Mutex::new(false), Condvar::new()));
+    let worker_done = done.clone();
+    let worker = Worker {
+        stdin: Some(stdin),
+        stdout,
+        stderr,
+        wake: worker_wake,
+        commands: receive,
+        catalog_requests: catalog_receive,
+        catalog_pending: HashMap::new(),
+        replies: receive_replies,
+        workspace_write,
+        approval: None,
+        emitter,
+        physical: worker_physical.clone(),
+        startup: Some(started),
+        startup_deadline: Instant::now() + timeout,
+        request,
+        pid,
+        child,
+        exit: None,
+        writes: VecDeque::new(),
+        write_offset: 0,
+        write_bytes: 0,
+        stdout_buffer: vec![],
+        stderr_buffer: vec![],
+        output_eof: false,
+        error_eof: false,
+        projection: None,
+        settings_baseline: None,
+        resume,
+        codex_home: None,
+        hydrate_seen: std::collections::HashSet::new(),
+        native_claim,
+        catalog_only,
+        hydration_notifications: VecDeque::new(),
+        hydration_bytes: 0,
+        initialized: false,
+        pending: HashMap::new(),
+        next: 2,
+        forced: false,
+        closing_at: None,
+        transport_closed: None,
+    };
+    let mut guard = WorkerGuard {
+        worker: Some(worker),
+        terminal: Some(terminal),
+        physical: worker_physical,
+        done: worker_done,
+    };
+    let task = runtime.spawn(async move {
+        let mut sigchld = tokio::signal::unix::signal(SignalKind::child()).ok();
+        let outcome = match guard.worker.as_mut() {
+            Some(worker) => worker.drive_async(sigchld.as_mut()).await,
+            None => unreachable!("worker is initialized before task starts"),
+        };
+        guard.finalize(outcome, sigchld.as_mut()).await;
+    });
     let handle = Handle {
         generation: 0,
         native: None,
@@ -324,7 +416,7 @@ pub(super) fn spawn(
         replies,
         physical,
         emitter: handle_emitter,
-        thread: Some(worker),
+        thread: Some(AsyncTaskHandle { handle: task, done }),
         wake,
     };
     Ok((handle, startup))
@@ -370,10 +462,10 @@ fn withdraw_server_reply(
 }
 
 struct Worker {
-    stdin: Option<ChildStdin>,
-    stdout: ChildStdout,
-    stderr: ChildStderr,
-    wake: UnixStream,
+    stdin: Option<AsyncFd<PipeFd>>,
+    stdout: AsyncFd<PipeFd>,
+    stderr: AsyncFd<PipeFd>,
+    wake: Arc<Notify>,
     commands: mpsc::Receiver<Command>,
     replies: mpsc::Receiver<ExtensionReply>,
     workspace_write: bool,
@@ -386,8 +478,8 @@ struct Worker {
     startup_deadline: Instant,
     request: AgentLaunchRequest,
     pid: u32,
-    exit: Arc<Mutex<Option<Option<i32>>>>,
-    wait_failure: Arc<Mutex<Option<String>>>,
+    child: Child,
+    exit: Option<Option<i32>>,
     writes: VecDeque<PendingWrite>,
     write_offset: usize,
     write_bytes: usize,
@@ -443,12 +535,34 @@ impl Worker {
         }
         Ok(())
     }
-    fn drive(&mut self) -> Result<(), String> {
+    fn close_transport(&mut self) {
+        self.stdin.take();
+        *self.physical.admission.lock_or_recover() = false;
+        self.transport_closed
+            .get_or_insert(Instant::now() + Duration::from_millis(100));
+    }
+    fn poll_exit(&mut self) -> Result<bool, String> {
+        if self.exit.is_some() {
+            return Ok(true);
+        }
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => {
+                    self.exit = Some(status.code());
+                    return Ok(true);
+                }
+                Ok(None) => return Ok(false),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    return Err(format!("Codex process exit could not be observed: {error}"));
+                }
+            }
+        }
+    }
+    async fn drive_async(&mut self, mut sigchld: Option<&mut Signal>) -> Result<(), String> {
         self.queue(json!({"id":"initialize","method":"initialize","params":{"clientInfo":{"name":"octarium","title":"Octarium","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":!self.catalog_only}}}))?;
         loop {
-            if let Some(error) = self.wait_failure.lock_or_recover().take() {
-                return Err(format!("Codex process exit could not be observed: {error}"));
-            }
+            self.poll_exit()?;
             let now = Instant::now();
             let stop = *self.physical.stop.lock_or_recover();
             if let Some(deadline) = stop {
@@ -462,7 +576,7 @@ impl Worker {
                     && self
                         .closing_at
                         .is_some_and(|time| now >= time.min(deadline))
-                    && self.exit.lock_or_recover().is_none()
+                    && !self.poll_exit()?
                 {
                     terminate(self.pid);
                     self.forced = true;
@@ -484,7 +598,7 @@ impl Worker {
                     self.cancel_approval()?;
                 }
             }
-            let exited = self.exit.lock_or_recover().is_some();
+            let _ = self.poll_exit()?;
             let mut commands_processed = 0;
             for _ in 0..16 {
                 if self.physical.stop.lock_or_recover().is_some() || self.transport_closed.is_some()
@@ -521,7 +635,7 @@ impl Worker {
             if self
                 .transport_closed
                 .is_some_and(|deadline| now >= deadline)
-                && self.exit.lock_or_recover().is_none()
+                && !self.poll_exit()?
             {
                 return Err("Codex closed its transport without exiting".into());
             }
@@ -530,6 +644,42 @@ impl Worker {
             }
             if self.pending.values().any(|pending| now >= pending.deadline) {
                 return Err("Codex request deadline exceeded; delivery is uncertain".into());
+            }
+            let stdout_drained = if self.output_eof {
+                true
+            } else {
+                self.read_stdout()?
+            };
+            let stderr_drained = if self.error_eof {
+                true
+            } else {
+                self.read_stderr()?
+            };
+            if self.output_eof {
+                self.close_transport();
+            } else if self.stdin.is_some() && !self.writes.is_empty() {
+                self.write_ready()?;
+            }
+            // Process exit is observed by try_wait(), not inferred from stdout EOF.
+            // Drain immediately available bytes once, then abandon inherited pipes.
+            if self.poll_exit()? {
+                // A finite final drain preserves immediately available terminal
+                // frames; inherited writers cannot keep this worker alive.
+                for _ in 0..8 {
+                    if self.output_eof {
+                        break;
+                    }
+                    let _ = self.read_stdout()?;
+                }
+                if !self.output_eof {
+                    self.emitter
+                        .event(AgentEvent::Diagnostic(AgentDiagnostic::TruncatedTail));
+                }
+                return Ok(());
+            }
+            if !stdout_drained || !stderr_drained || commands_processed == 16 {
+                tokio::task::yield_now().await;
+                continue;
             }
             let next = self
                 .pending
@@ -541,102 +691,36 @@ impl Worker {
                 .chain(self.transport_closed)
                 .chain(self.approval.as_ref().map(|approval| approval.deadline))
                 .min();
-            let timeout = if exited || commands_processed == 16 {
-                0
-            } else {
-                next.map(|time| {
-                    time.saturating_duration_since(now)
-                        .as_millis()
-                        .saturating_add(1)
-                        .min(i32::MAX as u128) as i32
-                })
-                .unwrap_or(-1)
-            };
-            let mut fds = [
-                libc::pollfd {
-                    fd: self.wake.as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-                libc::pollfd {
-                    fd: if self.output_eof {
-                        -1
-                    } else {
-                        self.stdout.as_raw_fd()
-                    },
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-                libc::pollfd {
-                    fd: if self.error_eof {
-                        -1
-                    } else {
-                        self.stderr.as_raw_fd()
-                    },
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-                libc::pollfd {
-                    fd: self.stdin.as_ref().map_or(-1, AsRawFd::as_raw_fd),
-                    events: if self.writes.is_empty() {
-                        0
-                    } else {
-                        libc::POLLOUT
-                    },
-                    revents: 0,
-                },
-            ];
-            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, timeout) };
-            if ready < 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err("Codex readiness wait failed".into());
-            }
-            if fds[0].revents != 0 {
-                let mut bytes = [0; 1024];
-                while self.wake.read(&mut bytes).is_ok_and(|n| n > 0) {}
-            }
-            if fds[1].revents != 0 {
-                self.read_stdout()?;
-            }
-            if fds[2].revents != 0 {
-                self.read_stderr()?;
-            }
-            if fds[3].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0
-                || self.output_eof
-            {
-                self.stdin.take();
-                *self.physical.admission.lock_or_recover() = false;
-                self.transport_closed
-                    .get_or_insert(Instant::now() + Duration::from_millis(100));
-            } else if fds[3].revents & libc::POLLOUT != 0 {
-                self.write_ready()?;
-            }
-            let exited = self.exit.lock_or_recover().is_some();
-            // Process exit is observed by wait(), not inferred from stdout EOF.
-            // Drain immediately available bytes once, then abandon inherited pipes.
-            if exited {
-                // A finite final drain preserves immediately available terminal
-                // frames; inherited writers cannot keep this worker alive.
-                for _ in 0..8 {
-                    if self.output_eof {
-                        break;
+            tokio::select! {
+                () = self.wake.notified() => {}
+                res = wait_readable(&self.stdout), if !self.output_eof => {
+                    if let Ok(mut guard) = res {
+                        guard.clear_ready();
                     }
-                    self.read_stdout()?;
                 }
-                if !self.output_eof {
-                    self.emitter
-                        .event(AgentEvent::Diagnostic(AgentDiagnostic::TruncatedTail));
+                res = wait_readable(&self.stderr), if !self.error_eof => {
+                    if let Ok(mut guard) = res {
+                        guard.clear_ready();
+                    }
                 }
-                return Ok(());
+                res = wait_writable(self.stdin.as_ref()), if self.stdin.is_some() && !self.writes.is_empty() => {
+                    if let Ok(mut guard) = res {
+                        if guard.ready().is_write_closed() || guard.ready().is_error() {
+                            self.close_transport();
+                        } else {
+                            guard.clear_ready();
+                        }
+                    }
+                }
+                () = wait_child_signal(sigchld.as_deref_mut()) => {}
+                () = wait_deadline(next), if next.is_some() => {}
             }
         }
     }
     fn write_ready(&mut self) -> Result<(), String> {
-        while let (Some(stdin), Some(write)) = (&mut self.stdin, self.writes.front()) {
+        while let (Some(stdin), Some(write)) = (self.stdin.as_ref(), self.writes.front()) {
             let bytes = &write.bytes;
-            match stdin.write(&bytes[self.write_offset..]) {
+            match (&stdin.get_ref().0).write(&bytes[self.write_offset..]) {
                 Ok(0) => return Err("Codex stdin closed".into()),
                 Ok(count) => {
                     self.write_offset += count;
@@ -648,26 +732,30 @@ impl Worker {
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                    self.close_transport();
+                    break;
+                }
                 Err(_) => return Err("Codex stdin failed".into()),
             }
         }
         Ok(())
     }
-    fn read_stdout(&mut self) -> Result<(), String> {
+    fn read_stdout(&mut self) -> Result<bool, String> {
         let mut bytes = [0; 8192];
         // Bound each readiness drain; a noisy producer cannot starve stop.
         for _ in 0..128 {
-            match self.stdout.read(&mut bytes) {
+            match (&self.stdout.get_ref().0).read(&mut bytes) {
                 Ok(0) => {
                     self.output_eof = true;
                     if !self.stdout_buffer.is_empty() {
                         self.emitter
                             .event(AgentEvent::Diagnostic(AgentDiagnostic::TruncatedTail));
                     }
-                    break;
+                    return Ok(true);
                 }
                 Ok(count) => self.stdout_buffer.extend_from_slice(&bytes[..count]),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(true),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => return Err("Codex stdout failed".into()),
             }
@@ -684,18 +772,18 @@ impl Worker {
                 return Err("Codex incomplete frame exceeds bound".into());
             }
         }
-        Ok(())
+        Ok(false)
     }
-    fn read_stderr(&mut self) -> Result<(), String> {
+    fn read_stderr(&mut self) -> Result<bool, String> {
         let mut bytes = [0; 4096];
         for _ in 0..16 {
-            match self.stderr.read(&mut bytes) {
+            match (&self.stderr.get_ref().0).read(&mut bytes) {
                 Ok(0) => {
                     self.error_eof = true;
-                    break;
+                    return Ok(true);
                 }
                 Ok(count) => self.stderr_buffer.extend_from_slice(&bytes[..count]),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(true),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => return Err("Codex stderr failed".into()),
             }
@@ -707,7 +795,7 @@ impl Worker {
                 }
             }
         }
-        Ok(())
+        Ok(false)
     }
     fn frame(&mut self, frame: Value) -> Result<(), String> {
         if let Some(method) = frame["method"].as_str() {

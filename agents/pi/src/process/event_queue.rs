@@ -29,6 +29,7 @@ pub(super) struct EventQueue<T> {
     state: Mutex<State<T>>,
     /// Signals producers when a slot frees or the queue closes.
     space: Condvar,
+    space_wake: tokio::sync::watch::Sender<u64>,
     ready: Condvar,
 }
 
@@ -112,6 +113,7 @@ impl<T> EventQueue<T> {
         history_byte_capacity: usize,
     ) -> Self {
         assert!(byte_capacity.checked_add(history_byte_capacity).is_some());
+        let (space_wake, _) = tokio::sync::watch::channel(0u64);
         Self {
             state: Mutex::new(State {
                 items: VecDeque::with_capacity(capacity.min(64)),
@@ -125,8 +127,15 @@ impl<T> EventQueue<T> {
                 closed: false,
             }),
             space: Condvar::new(),
+            space_wake,
             ready: Condvar::new(),
         }
+    }
+
+    fn notify_space(&self) {
+        self.space.notify_all();
+        self.space_wake
+            .send_modify(|seq| *seq = seq.wrapping_add(1));
     }
 
     fn lock(&self) -> MutexGuard<'_, State<T>> {
@@ -166,6 +175,7 @@ impl<T> EventQueue<T> {
 
     /// Extra admission for a decoded history reply. It is appended to the same
     /// FIFO, so normal polling and same-session ordering are unchanged.
+    #[cfg(any(not(unix), test))]
     pub(super) fn send_blocking_with_history_reserve(
         &self,
         item: T,
@@ -199,6 +209,41 @@ impl<T> EventQueue<T> {
         }
     }
 
+    #[cfg(unix)]
+    pub(super) async fn send_async_with_history_reserve(
+        &self,
+        item: T,
+        bytes: usize,
+        history_reply: bool,
+        mut abort: impl FnMut(&T) -> bool,
+    ) -> Result<(), SendError<T>> {
+        let mut space_rx = self.space_wake.subscribe();
+        loop {
+            space_rx.borrow_and_update();
+            {
+                let mut state = self.lock();
+                if state.closed {
+                    return Err(SendError(item));
+                }
+                if bytes > state.byte_capacity {
+                    return Err(SendError(item));
+                }
+                let ordinary = state.fits(bytes);
+                if ordinary || (history_reply && state.fits_history_reserve(bytes)) {
+                    state.push(item, bytes, !ordinary);
+                    self.ready.notify_one();
+                    return Ok(());
+                }
+                if abort(&item) {
+                    return Err(SendError(item));
+                }
+            }
+            if space_rx.changed().await.is_err() {
+                return Err(SendError(item));
+            }
+        }
+    }
+
     /// Dequeue without blocking. Frees one slot and releases every producer.
     ///
     /// A wake can select a producer whose larger item still cannot fit while a
@@ -218,7 +263,7 @@ impl<T> EventQueue<T> {
             };
         };
         drop(state);
-        self.space.notify_all();
+        self.notify_space();
         Ok(item)
     }
 
@@ -244,7 +289,7 @@ impl<T> EventQueue<T> {
         let admitted = Self::admit_front(&mut state, admit);
         drop(state);
         if admitted.is_some() {
-            self.space.notify_all();
+            self.notify_space();
         }
         Ok(admitted)
     }
@@ -259,17 +304,17 @@ impl<T> EventQueue<T> {
     /// Called when a process is reaped and when the consumer goes away.
     pub(super) fn wake_producers(&self) {
         // The abort flag lives outside this queue. Serialize notification with
-        // the predicate check and Condvar::wait's atomic unlock, or a reap can
-        // notify between those operations and leave the producer asleep.
+        // the predicate check and wait's atomic release, or a reap can notify
+        // between those operations and leave the producer asleep.
         let _state = self.lock();
-        self.space.notify_all();
+        self.notify_space();
     }
 
     /// Close the queue and release blocked producers. Buffered items can still
     /// be drained by the consumer.
     pub(super) fn close(&self) {
         self.lock().closed = true;
-        self.space.notify_all();
+        self.notify_space();
         self.ready.notify_all();
     }
 }
@@ -319,7 +364,7 @@ impl<T> EventReceiver<T> {
         let (item, bytes, reserved) = state.items.remove(index)?;
         state.debit(bytes, reserved);
         drop(state);
-        self.queue.space.notify_all();
+        self.queue.notify_space();
         Some(item)
     }
 
@@ -355,7 +400,7 @@ impl<T> EventReceiver<T> {
         let admitted = EventQueue::admit_front(&mut state, admit);
         drop(state);
         if admitted.is_some() {
-            self.queue.space.notify_all();
+            self.queue.notify_space();
         }
         Ok(admitted)
     }

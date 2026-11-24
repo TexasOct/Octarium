@@ -385,3 +385,105 @@ mod configured_discovery {
         }
     }
 }
+
+mod worker_wake {
+    use std::time::{Duration, Instant};
+
+    use super::super::WorkerWake;
+
+    #[test]
+    fn idle_wait_times_out_but_a_notification_ends_it_immediately() {
+        let wake = WorkerWake::default();
+        let mut seen = 0;
+        let started = Instant::now();
+        wake.wait(&mut seen, Duration::from_millis(30));
+        assert!(
+            started.elapsed() >= Duration::from_millis(20),
+            "an idle owner must actually sleep: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(seen, 0, "a timeout is not a wake");
+
+        wake.notify();
+        let started = Instant::now();
+        wake.wait(&mut seen, Duration::from_secs(5));
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "a notification must end the wait"
+        );
+        assert_eq!(seen, 1);
+    }
+
+    #[test]
+    fn a_wake_raised_before_the_wait_is_not_lost() {
+        let wake = WorkerWake::default();
+        let mut seen = 0;
+        // Admission can arrive between the pump and the wait.
+        wake.notify();
+        let started = Instant::now();
+        wake.wait(&mut seen, Duration::from_secs(5));
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "a pending wake must be observed without sleeping"
+        );
+        assert_eq!(seen, 1);
+
+        // Coalesced notifications collapse into one generation step each.
+        wake.notify();
+        wake.notify();
+        wake.wait(&mut seen, Duration::from_secs(5));
+        assert_eq!(seen, 3);
+    }
+}
+
+mod runtime_poll_spawner {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use super::super::runtime_poll_spawner;
+
+    #[test]
+    fn the_poll_lane_falls_back_to_one_thread_when_no_executor_is_installed() {
+        // No embedding installs a pool in this crate's tests, so the lane must
+        // still work: one serial worker owns every job.
+        let executor = runtime_poll_spawner().unwrap();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let threads = Arc::new(AtomicUsize::new(0));
+        let mut seen = Vec::new();
+        for index in 0..4 {
+            let order = Arc::clone(&order);
+            let threads = Arc::clone(&threads);
+            executor.spawn(Box::new(move || {
+                threads.fetch_add(1, Ordering::AcqRel);
+                order
+                    .lock()
+                    .unwrap()
+                    .push((index, std::thread::current().id()));
+            }));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if order.lock().unwrap().len() == 4 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "poll jobs did not run"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        seen.extend(order.lock().unwrap().iter().copied());
+        assert_eq!(
+            seen.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        let worker = seen[0].1;
+        assert!(
+            seen.iter().all(|(_, thread)| *thread == worker),
+            "the fallback lane must be one serial thread"
+        );
+        assert_eq!(threads.load(Ordering::Acquire), 4);
+    }
+}

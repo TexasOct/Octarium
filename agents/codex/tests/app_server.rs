@@ -345,3 +345,29 @@ fn stop_forces_only_the_owned_process_when_stdin_close_does_not_exit() {
     );
     assert!(start.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn injected_runtime_drives_codex_worker_task_and_stops_cleanly() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("codex-test-injected")
+        .enable_all()
+        .build()
+        .unwrap();
+    let (root, host_without_rt, session, wake) = host("normal");
+    let mut host = host_without_rt.with_runtime(runtime.handle().clone());
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    let receipt = host.send(&session, prompt()).unwrap();
+    let events = wait(&mut host, &wake, settled);
+    assert!(
+        events.iter().any(
+            |e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(receipt.as_str()) && r.success),
+        )
+    );
+    let outcome = host.stop(&session, Duration::from_secs(1));
+    assert!(
+        matches!(outcome, AgentStopOutcome::Stopped { .. }),
+        "{outcome:?}"
+    );
+}

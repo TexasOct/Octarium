@@ -1,11 +1,10 @@
 use std::{
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
-    thread::JoinHandle,
     time::Duration,
 };
 
@@ -164,14 +163,53 @@ pub struct AcpConnection {
     wake: Arc<Mutex<Option<EventWake>>>,
     sequence: AtomicU64,
     finished: mpsc::Receiver<()>,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<AsyncTaskHandle>,
     physical_exit: Arc<Mutex<Option<Option<i32>>>>,
+}
+
+struct AsyncTaskHandle {
+    handle: tokio::task::JoinHandle<()>,
+    done: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl AsyncTaskHandle {
+    fn join(self) {
+        let guard = self.done.0.lock().unwrap_or_else(|e| e.into_inner());
+        drop(
+            self.done
+                .1
+                .wait_while(guard, |done| !*done && !self.handle.is_finished())
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+    }
+}
+
+fn standalone_runtime() -> &'static tokio::runtime::Handle {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("octarium-acp-tasks")
+                .enable_all()
+                .build()
+                .expect("octarium-acp Tokio runtime must start")
+        })
+        .handle()
 }
 
 impl AcpConnection {
     pub fn connect(
         config: AcpAgentConfig,
         options: SessionOptions,
+    ) -> Result<Self, ConnectionError> {
+        Self::connect_on(config, options, standalone_runtime())
+    }
+
+    pub fn connect_on(
+        config: AcpAgentConfig,
+        options: SessionOptions,
+        runtime: &tokio::runtime::Handle,
     ) -> Result<Self, ConnectionError> {
         if !options.workspace.is_absolute() || !options.workspace.is_dir() {
             return Err(ConnectionError::InvalidWorkspace);
@@ -212,37 +250,62 @@ impl AcpConnection {
         let terminal = closed.clone();
         let exiting = shared.clone();
         let timeout = options.startup_timeout;
-        let worker = std::thread::Builder::new()
-            .name("octarium-acp".into())
-            .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    futures_lite::future::block_on(driver::run(
-                        config,
-                        options,
-                        driver::DriverChannels {
-                            requests,
-                            cancelling,
-                            stopping,
-                            fatal: fatal_rx,
-                            ready: ready_tx,
-                            shared,
-                        },
-                    ))
-                }))
-                .unwrap_or_else(|_| Err("ACP connection worker panicked".into()));
-                let pending = exiting.pending.swap(0, Ordering::AcqRel);
-                let configuration = exiting.configuration.swap(0, Ordering::AcqRel);
-                *terminal.lock().unwrap_or_else(|e| e.into_inner()) = Some(Terminal {
-                    result,
-                    pending,
-                    configuration,
-                });
-                // A wake must make both terminal evidence and the zero-time
-                // join observable; otherwise custody can wait without a wake.
-                let _ = finished_tx.send(());
-                exiting.signal();
-            })
-            .map_err(|error| ConnectionError::Transport(error.to_string()))?;
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
+        let task_done = Arc::clone(&done);
+        let handle = runtime.spawn(async move {
+            struct Cleanup {
+                terminal: Arc<Mutex<Option<Terminal>>>,
+                exiting: Shared,
+                finished_tx: Option<mpsc::SyncSender<()>>,
+                done: Arc<(Mutex<bool>, Condvar)>,
+                result: Option<Result<(), String>>,
+            }
+            impl Drop for Cleanup {
+                fn drop(&mut self) {
+                    let result = self
+                        .result
+                        .take()
+                        .unwrap_or_else(|| Err("ACP connection worker panicked".into()));
+                    let pending = self.exiting.pending.swap(0, Ordering::AcqRel);
+                    let configuration = self.exiting.configuration.swap(0, Ordering::AcqRel);
+                    *self.terminal.lock().unwrap_or_else(|e| e.into_inner()) = Some(Terminal {
+                        result,
+                        pending,
+                        configuration,
+                    });
+                    // A wake must make both terminal evidence and the zero-time
+                    // join observable; otherwise custody can wait without a wake.
+                    if let Some(tx) = self.finished_tx.take() {
+                        let _ = tx.send(());
+                    }
+                    self.exiting.signal();
+                    *self.done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    self.done.1.notify_all();
+                }
+            }
+            let mut cleanup = Cleanup {
+                terminal,
+                exiting: exiting.clone(),
+                finished_tx: Some(finished_tx),
+                done: task_done,
+                result: None,
+            };
+            let result = driver::run(
+                config,
+                options,
+                driver::DriverChannels {
+                    requests,
+                    cancelling,
+                    stopping,
+                    fatal: fatal_rx,
+                    ready: ready_tx,
+                    shared,
+                },
+            )
+            .await;
+            cleanup.result = Some(result);
+        });
+        let worker = AsyncTaskHandle { handle, done };
         match ready_rx.recv_timeout(timeout) {
             Ok(Ok((initialized, session_response, history))) => Ok(Self {
                 session_id: session_response.session_id.clone(),
@@ -273,7 +336,7 @@ impl AcpConnection {
             outcome => {
                 let _ = stop.try_send(());
                 if finished.recv_timeout(Duration::from_secs(2)).is_ok() {
-                    let _ = worker.join();
+                    worker.join();
                 }
                 match outcome {
                     Ok(Err(error)) => Err(ConnectionError::Transport(error)),
@@ -584,7 +647,7 @@ impl AcpConnection {
         match self.finished.recv_timeout(timeout) {
             Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 if let Some(worker) = self.worker.take() {
-                    let _ = worker.join();
+                    worker.join();
                 }
                 Ok(())
             }

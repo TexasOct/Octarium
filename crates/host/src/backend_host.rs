@@ -141,10 +141,88 @@ impl HostClock {
 
 /// A desktop-owned local backend: identity, split store, composed service and
 /// its worker thread.
+/// Longest an idle backend owner sleeps without a wake. Only deadlines this
+/// worker does not model (an external lane that pushes without notifying) fall
+/// back to it, so it trades idle wakeups against unmodelled latency.
+const IDLE_WAIT: Duration = Duration::from_millis(50);
+
+/// One runtime-poll job. The embedder decides which executor runs it.
+pub type RuntimePollJob = Box<dyn FnOnce() + Send + 'static>;
+
+static RUNTIME_POLL_SPAWNER: std::sync::OnceLock<
+    std::sync::Arc<dyn Fn(RuntimePollJob) + Send + Sync>,
+> = std::sync::OnceLock::new();
+static RUNTIME_POLL_FALLBACK: std::sync::OnceLock<Result<crate::sessions::WorkerSpawner, String>> =
+    std::sync::OnceLock::new();
+
+/// Install the executor for agent runtime polls before any host is opened.
+///
+/// A host may run several hundred polls during a burst, and each one holds only
+/// the runtime mutex while it drains a bounded batch, so a shared blocking pool
+/// is sufficient and avoids one dedicated thread per open workspace. Returns
+/// `false` when a spawner was already installed or already materialized.
+pub fn install_runtime_poll_spawner<F>(spawn: F) -> bool
+where
+    F: Fn(RuntimePollJob) + Send + Sync + 'static,
+{
+    if RUNTIME_POLL_FALLBACK.get().is_some() {
+        return false;
+    }
+    RUNTIME_POLL_SPAWNER.set(std::sync::Arc::new(spawn)).is_ok()
+}
+
+fn runtime_poll_spawner() -> Result<crate::sessions::WorkerSpawner, HostError> {
+    if let Some(spawn) = RUNTIME_POLL_SPAWNER.get() {
+        let spawn = std::sync::Arc::clone(spawn);
+        return Ok(crate::sessions::WorkerSpawner::new(move |job| spawn(job)));
+    }
+    RUNTIME_POLL_FALLBACK
+        .get_or_init(|| {
+            crate::sessions::WorkerSpawner::serial("octarium-runtime-poll")
+                .map_err(|error| error.to_string())
+        })
+        .clone()
+        .map_err(|error| HostError::Backend(format!("starting runtime poll worker: {error}")))
+}
+
+/// Coalescing wake for the backend owner thread.
+///
+/// Admission, runtime events and stop all raise one generation; the owner then
+/// waits until its next internal deadline instead of polling every few
+/// milliseconds. A generation counter, not a bool, so no wake is lost between
+/// a check and the wait.
+#[derive(Clone, Default)]
+struct WorkerWake(std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>);
+
+impl WorkerWake {
+    fn notify(&self) {
+        let (lock, ready) = &*self.0;
+        let mut generation = lock.lock().unwrap_or_else(|error| error.into_inner());
+        *generation = generation.wrapping_add(1);
+        drop(generation);
+        ready.notify_all();
+    }
+
+    /// Wait for a generation newer than `seen`, at most `timeout`.
+    fn wait(&self, seen: &mut u64, timeout: Duration) {
+        let (lock, ready) = &*self.0;
+        let generation = lock.lock().unwrap_or_else(|error| error.into_inner());
+        if *generation != *seen {
+            *seen = *generation;
+            return;
+        }
+        let (generation, _) = ready
+            .wait_timeout(generation, timeout)
+            .unwrap_or_else(|error| error.into_inner());
+        *seen = *generation;
+    }
+}
+
 pub struct LocalBackendHost {
     backend: Option<LocalBackend>,
     worker: Option<JoinHandle<()>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    wake: WorkerWake,
     paths: SplitStorePaths,
     generation: String,
     backend_id: BackendId,
@@ -339,12 +417,10 @@ impl LocalBackendHost {
                     },
                     runtime_policy.catalog(),
                 );
-                // Poll also advances runtime cleanup, so retain its cadence
-                // without creating a new thread for every turn.
-                let poll_executor = crate::sessions::WorkerSpawner::serial("octarium-runtime-poll")
-                    .map_err(|error| {
-                        HostError::Backend(format!("starting runtime poll worker: {error}"))
-                    })?;
+                // Poll also advances runtime cleanup. Each poll is one bounded
+                // job, so the embedder can run it on a shared blocking pool;
+                // without an installed spawner the lane keeps its own thread.
+                let poll_executor = runtime_poll_spawner()?;
                 let runtime = runtime
                     .with_poll_executor(poll_executor)
                     .with_logger(runtime_policy.logger().cloned())
@@ -432,6 +508,7 @@ impl LocalBackendHost {
                 backend: None,
                 worker: None,
                 stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                wake: WorkerWake::default(),
                 paths,
                 generation: adopted.generation,
                 backend_id: adopted.backend_id,
@@ -529,19 +606,22 @@ impl LocalBackendHost {
         let worker_stop = std::sync::Arc::clone(&stop);
         let finished_at = std::sync::Arc::new(std::sync::Mutex::new(None));
         let worker_finished_at = std::sync::Arc::clone(&finished_at);
+        let wake = WorkerWake::default();
+        let worker_wake = wake.clone();
+        worker.set_worker_wake(std::sync::Arc::new(move || worker_wake.notify()));
+        let handle_wake = wake.clone();
         let worker_handle = thread::Builder::new()
             .name("octarium-local-backend".to_owned())
             .spawn(move || {
+                // Admission, runtime events and stop raise the wake; the next
+                // internal deadline bounds the wait. An idle worker therefore
+                // sleeps instead of polling every few milliseconds.
+                let mut seen = 0;
                 loop {
                     if worker_stop.load(Ordering::Acquire) {
                         worker.begin_retirement();
                     }
-                    if worker.pump() == 0 {
-                        // No admitted work and no lifecycle progress: park
-                        // briefly so the loop does not spin. The desktop wakes
-                        // it by submitting through the handle.
-                        thread::sleep(Duration::from_millis(5));
-                    }
+                    let worked = worker.pump() != 0;
                     if worker_stop.load(Ordering::Acquire) {
                         match worker.finish_retirement() {
                             Ok(true) => break,
@@ -549,6 +629,16 @@ impl LocalBackendHost {
                             Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
                             Err(error) => panic!("backend retirement failed: {error}"),
                         }
+                        continue;
+                    }
+                    if !worked {
+                        let wait = worker
+                            .next_wake()
+                            .map(|deadline| {
+                                deadline.saturating_duration_since(std::time::Instant::now())
+                            })
+                            .map_or(IDLE_WAIT, |due| due.min(IDLE_WAIT));
+                        handle_wake.wait(&mut seen, wait);
                     }
                 }
                 drop(worker);
@@ -562,6 +652,7 @@ impl LocalBackendHost {
             backend: Some(backend),
             worker: Some(worker_handle),
             stop,
+            wake,
             paths,
             generation: adopted.generation,
             backend_id: adopted.backend_id,
@@ -740,6 +831,7 @@ impl LocalBackendHost {
             }
         }
         self.stop.store(true, Ordering::Release);
+        self.wake.notify();
         Ok(())
     }
 
@@ -787,6 +879,7 @@ impl Drop for LocalBackendHost {
     fn drop(&mut self) {
         // Best effort: signal the worker even if shutdown was never called.
         self.stop.store(true, Ordering::Release);
+        self.wake.notify();
         if let Some(backend) = &self.backend {
             let _ = backend.begin_retirement();
         }

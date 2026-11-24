@@ -224,27 +224,45 @@ fn observe(
     }
 }
 
+/// Admission is refusable while the owner thread holds its lifecycle gate; a
+/// `Busy` with no request handle is retryable, exactly as the daemon dispatch
+/// treats it.
+fn admit<T>(mut attempt: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match attempt() {
+            Ok(value) => return value,
+            Err(error)
+                if error.code == octarium_api::ErrorCode::Busy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => panic!("admission failed: {error}"),
+        }
+    }
+}
+
 fn attach(host: &LocalBackendHost) -> octarium_api::SessionKey {
     let handle = host.handle().unwrap();
-    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(key))) = handle
-        .command(Command::CreateSession {
+    let created = admit(|| {
+        handle.command(Command::CreateSession {
             workspace: host.workspace().unwrap().clone(),
         })
-        .unwrap()
-        .wait_timeout(Duration::from_secs(2))
-        .unwrap()
+    });
+    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(key))) =
+        created.wait_timeout(Duration::from_secs(2)).unwrap()
     else {
         panic!("create did not complete")
     };
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        let RequestPoll::Ready(Ok(QueryResult::Settings(settings))) = handle
-            .query(Query::Settings {
+        let query = admit(|| {
+            handle.query(Query::Settings {
                 session: key.clone(),
             })
-            .unwrap()
-            .wait_timeout(Duration::from_secs(2))
-            .unwrap()
+        });
+        let RequestPoll::Ready(Ok(QueryResult::Settings(settings))) =
+            query.wait_timeout(Duration::from_secs(2)).unwrap()
         else {
             panic!("settings query did not complete")
         };

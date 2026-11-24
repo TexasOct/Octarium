@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 mod daily_identity;
 
 use super::{
-    super::event_queue::EventQueue, EventSender, ExitReport, FORCED_STOP_TIMEOUT, ProcessControl,
-    RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeHandle, RuntimeStopOutcome,
-    RuntimeSupervisor, RuntimeWorker, count_stderr_records, send_until_reaped,
+    super::event_queue::EventQueue, CommandSender, ControlSender, EventSender, ExitReport,
+    FORCED_STOP_TIMEOUT, ProcessControl, RuntimeCommandError, RuntimeEvent, RuntimeEventKind,
+    RuntimeHandle, RuntimeStopOutcome, RuntimeSupervisor, RuntimeWorker, WorkerHandle,
+    count_stderr_records, send_until_reaped,
 };
 use crate::{
     domain::SessionId,
@@ -33,8 +34,8 @@ fn channel_runtime(generation: u64, capacity: usize) -> (RuntimeHandle, Receiver
         generation,
         events,
         command_capacity: capacity,
-        command_tx,
-        control_tx,
+        command_tx: CommandSender::Sync(command_tx),
+        control_tx: ControlSender::Sync(control_tx),
         worker: RuntimeWorker {
             done_rx,
             report: None,

@@ -1,9 +1,14 @@
 use std::{
     path::PathBuf,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::{
+        Arc, Condvar, Mutex,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+use super::finalization::{AsyncWorkerHandle, WorkerHandle};
 
 use crate::persistence::{
     ClientPreferenceStore, ClientPreferences, UiMetadataStore, UiStateV3,
@@ -144,6 +149,24 @@ impl PersistenceCoordinator {
                     .clone(),
             ),
         )
+    }
+
+    #[cfg(test)]
+    fn test_fixture(
+        commands: Option<Sender<WorkerCommand>>,
+        events: Receiver<PersistenceEvent>,
+        worker: Option<JoinHandle<()>>,
+        next_revision: u64,
+    ) -> Self {
+        Self {
+            logger: Default::default(),
+            commands,
+            events,
+            worker,
+            next_revision,
+            shutdown_reply: None,
+            shutdown_result: None,
+        }
     }
 
     pub fn new(store: UiMetadataStore) -> Self {
@@ -492,13 +515,30 @@ enum ClientPreferenceCommand {
 /// [`PersistenceCoordinator`]: schedule coalesces the newest preferences, and
 /// every encode/write/fsync/rename runs on the worker thread rather than the
 /// GPUI thread.
+enum ClientCommandSender {
+    #[cfg(test)]
+    Sync(Sender<ClientPreferenceCommand>),
+    Async(tokio::sync::mpsc::UnboundedSender<ClientPreferenceCommand>),
+}
+
+impl ClientCommandSender {
+    fn send(&self, command: ClientPreferenceCommand) -> Result<(), ()> {
+        match self {
+            #[cfg(test)]
+            Self::Sync(sender) => sender.send(command).map_err(|_| ()),
+            Self::Async(sender) => sender.send(command).map_err(|_| ()),
+        }
+    }
+}
+
 pub struct ClientPreferenceCoordinator {
     #[cfg(any(test, feature = "test-support"))]
     snapshot_registry: Option<crate::workspaces::WorkspaceRegistryAdapter>,
     logger: std::sync::Arc<std::sync::Mutex<WriterEvidence>>,
-    commands: Option<Sender<ClientPreferenceCommand>>,
+    commands: Option<ClientCommandSender>,
     events: Receiver<PersistenceEvent>,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<WorkerHandle>,
+    wake: tokio::sync::watch::Sender<u64>,
     next_revision: u64,
     shutdown_reply: Option<Receiver<Result<u64, String>>>,
     shutdown_result: Option<Result<u64, String>>,
@@ -677,13 +717,14 @@ impl ClientPreferenceCoordinator {
         }
         self.commands = None;
         super::finalization::ClientPreferenceFinalization(
-            super::finalization::WriterRetirement::new(
+            super::finalization::WriterRetirement::new_with_handle(
                 self.worker.take(),
                 self.shutdown_reply.take(),
                 self.shutdown_result.take(),
                 deadline,
                 self.next_revision.saturating_sub(1),
                 "client preference",
+                Some(self.wake.clone()),
             )
             .with_writer_evidence(
                 self.logger
@@ -753,32 +794,82 @@ impl ClientPreferenceCoordinator {
         Ok(revision)
     }
 
+    #[cfg(test)]
+    fn test_fixture(
+        commands: Option<Sender<ClientPreferenceCommand>>,
+        events: Receiver<PersistenceEvent>,
+        worker: Option<JoinHandle<()>>,
+        next_revision: u64,
+    ) -> Self {
+        let (wake, _) = tokio::sync::watch::channel(0u64);
+        Self {
+            #[cfg(any(test, feature = "test-support"))]
+            snapshot_registry: None,
+            logger: Default::default(),
+            commands: commands.map(ClientCommandSender::Sync),
+            events,
+            worker: worker.map(WorkerHandle::Thread),
+            wake,
+            next_revision,
+            shutdown_reply: None,
+            shutdown_result: None,
+        }
+    }
+
     pub fn new(store: ClientPreferenceStore) -> Self {
         Self::with_debounce(store, DEFAULT_PERSISTENCE_DEBOUNCE)
     }
 
+    pub fn new_on(store: ClientPreferenceStore, runtime: &tokio::runtime::Handle) -> Self {
+        Self::with_debounce_on(store, DEFAULT_PERSISTENCE_DEBOUNCE, runtime)
+    }
+
     pub fn with_debounce(store: ClientPreferenceStore, debounce: Duration) -> Self {
+        Self::with_debounce_on(
+            store,
+            debounce,
+            crate::persistence::standalone_runtime().expect("client preference runtime must start"),
+        )
+    }
+
+    pub fn with_debounce_on(
+        store: ClientPreferenceStore,
+        debounce: Duration,
+        runtime: &tokio::runtime::Handle,
+    ) -> Self {
         let logger = std::sync::Arc::new(std::sync::Mutex::new(WriterEvidence::default()));
         let worker_logger = logger.clone();
-        let (command_tx, command_rx) = mpsc::channel();
+        let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::channel();
-        let worker = thread::Builder::new()
-            .name("octarium-client-preference".into())
-            .spawn(move || {
-                client_preference_worker(store, debounce, command_rx, event_tx, worker_logger)
-            })
-            .expect("client preference worker thread must start");
+        let (wake, _) = tokio::sync::watch::channel(0u64);
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
+        let handle = runtime.spawn(client_preference_worker_async(
+            store,
+            debounce,
+            command_rx,
+            event_tx,
+            worker_logger,
+            wake.clone(),
+            runtime.clone(),
+            done.clone(),
+        ));
         Self {
             #[cfg(any(test, feature = "test-support"))]
             snapshot_registry: None,
             logger,
-            commands: Some(command_tx),
+            commands: Some(ClientCommandSender::Async(command_tx)),
             events: event_rx,
-            worker: Some(worker),
+            worker: Some(WorkerHandle::Task(AsyncWorkerHandle { handle, done })),
+            wake,
             next_revision: 1,
             shutdown_reply: None,
             shutdown_result: None,
         }
+    }
+
+    /// Subscribe to coalesced event/flush/retirement readiness notifications.
+    pub fn subscribe_wake(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.wake.subscribe()
     }
 
     pub fn schedule(&mut self, preferences: ClientPreferences) -> Result<u64, String> {
@@ -1054,26 +1145,47 @@ impl Drop for ClientPreferenceCoordinator {
     }
 }
 
-fn client_preference_worker(
-    store: ClientPreferenceStore,
+#[expect(clippy::too_many_arguments)]
+async fn client_preference_worker_async(
+    mut store: ClientPreferenceStore,
     debounce: Duration,
-    commands: Receiver<ClientPreferenceCommand>,
-    events: Sender<PersistenceEvent>,
-    logger: std::sync::Arc<std::sync::Mutex<WriterEvidence>>,
+    mut commands: tokio::sync::mpsc::UnboundedReceiver<ClientPreferenceCommand>,
+    mut events: Sender<PersistenceEvent>,
+    mut logger: Arc<Mutex<WriterEvidence>>,
+    wake: tokio::sync::watch::Sender<u64>,
+    runtime: tokio::runtime::Handle,
+    done: Arc<(Mutex<bool>, Condvar)>,
 ) {
+    struct CompletionGuard {
+        done: Arc<(Mutex<bool>, Condvar)>,
+        wake: tokio::sync::watch::Sender<u64>,
+    }
+    impl Drop for CompletionGuard {
+        fn drop(&mut self) {
+            *self.done.0.lock().unwrap_or_else(|p| p.into_inner()) = true;
+            self.done.1.notify_all();
+            self.wake.send_modify(|seq| *seq = seq.wrapping_add(1));
+        }
+    }
+    let _guard = CompletionGuard {
+        done,
+        wake: wake.clone(),
+    };
     let mut pending: Option<(u64, ClientStateUpdate)> = None;
     let mut last_persisted = 0;
-    let mut deadline: Option<Instant> = None;
+    let mut deadline: Option<tokio::time::Instant> = None;
     loop {
         let command = match deadline {
-            Some(at) => match commands.recv_timeout(at.saturating_duration_since(Instant::now())) {
-                Ok(command) => Some(command),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => break,
+            Some(at) => tokio::select! {
+                maybe = commands.recv() => match maybe {
+                    Some(command) => Some(command),
+                    None => break,
+                },
+                _ = tokio::time::sleep_until(at) => None,
             },
-            None => match commands.recv() {
-                Ok(command) => Some(command),
-                Err(_) => break,
+            None => match commands.recv().await {
+                Some(command) => Some(command),
+                None => break,
             },
         };
         match command {
@@ -1085,34 +1197,48 @@ fn client_preference_worker(
                 // Preserve earlier ordinary patch ordering. This removal itself
                 // is not retained in pending on any failure and cannot replay.
                 deadline = None;
-                let result = persist_client_preferences(
-                    &store,
-                    &events,
-                    &mut pending,
-                    &mut last_persisted,
-                    &logger,
-                )
-                .map_err(|error| crate::persistence::ClientRemovalFailure {
-                    error,
-                    effect_uncertain: false,
-                })
-                .and_then(|_| store.apply_captured_removal(&removal))
-                .map(|()| {
-                    last_persisted = revision;
-                    logger
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .persisted_revision = revision;
-                    revision
-                });
+                let Ok((s, e, p, lp, l, result)) = runtime
+                    .spawn_blocking(move || {
+                        let result = persist_client_preferences(
+                            &store,
+                            &events,
+                            &mut pending,
+                            &mut last_persisted,
+                            &logger,
+                        )
+                        .map_err(|error| crate::persistence::ClientRemovalFailure {
+                            error,
+                            effect_uncertain: false,
+                        })
+                        .and_then(|_| store.apply_captured_removal(&removal))
+                        .map(|()| {
+                            last_persisted = revision;
+                            logger
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .persisted_revision = revision;
+                            revision
+                        });
+                        (store, events, pending, last_persisted, logger, result)
+                    })
+                    .await
+                else {
+                    return;
+                };
+                store = s;
+                events = e;
+                pending = p;
+                last_persisted = lp;
+                logger = l;
                 let _ = reply.send(result);
+                wake.send_modify(|seq| *seq = seq.wrapping_add(1));
             }
             Some(ClientPreferenceCommand::ScheduleWorkspaceRemoval { revision, removal }) => {
                 let (pending_revision, update) =
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.workspace_removals.push(removal);
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleSyntaxTheme { revision, patch }) => {
                 let (pending_revision, update) =
@@ -1126,7 +1252,7 @@ fn client_preference_worker(
                         update.syntax_dark = Some(id)
                     }
                 }
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleMaterials {
                 revision,
@@ -1136,7 +1262,7 @@ fn client_preference_worker(
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.materials = Some(materials);
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleFileTree {
                 revision,
@@ -1146,21 +1272,21 @@ fn client_preference_worker(
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.file_tree = Some(preferences);
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleShortcutPatch { revision, patch }) => {
                 let (pending_revision, update) =
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.shortcuts.extend(patch);
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleFonts { revision, fonts }) => {
                 let (pending_revision, update) =
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.fonts = Some(fonts);
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleFileLanguage { revision, patch }) => {
                 let (pending_revision, update) =
@@ -1169,7 +1295,7 @@ fn client_preference_worker(
                 update
                     .file_languages
                     .insert((patch.workspace_id.clone(), patch.file_id.clone()), patch);
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::Schedule {
                 revision,
@@ -1179,7 +1305,7 @@ fn client_preference_worker(
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.preferences = Some(*preferences);
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             #[cfg(any(test, feature = "test-support"))]
             Some(ClientPreferenceCommand::ScheduleSnapshot {
@@ -1197,7 +1323,7 @@ fn client_preference_worker(
                     (*snapshot, owned_sessions, authority),
                 );
                 update.snapshot_registry = registry;
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleNavigation {
                 revision,
@@ -1207,39 +1333,76 @@ fn client_preference_worker(
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 update.navigation = Some(*navigation);
-                deadline = Some(Instant::now() + debounce);
+                deadline = Some(tokio::time::Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::Flush(reply)) => {
                 deadline = None;
-                let result = persist_client_preferences(
-                    &store,
-                    &events,
-                    &mut pending,
-                    &mut last_persisted,
-                    &logger,
-                );
+                let Ok((s, e, p, lp, l, result)) = runtime
+                    .spawn_blocking(move || {
+                        let result = persist_client_preferences(
+                            &store,
+                            &events,
+                            &mut pending,
+                            &mut last_persisted,
+                            &logger,
+                        );
+                        (store, events, pending, last_persisted, logger, result)
+                    })
+                    .await
+                else {
+                    return;
+                };
+                store = s;
+                events = e;
+                pending = p;
+                last_persisted = lp;
+                logger = l;
                 let _ = reply.send(result);
+                wake.send_modify(|seq| *seq = seq.wrapping_add(1));
             }
             Some(ClientPreferenceCommand::Shutdown(reply)) => {
-                let result = persist_client_preferences(
-                    &store,
-                    &events,
-                    &mut pending,
-                    &mut last_persisted,
-                    &logger,
-                );
+                let Ok((_, _, _, _, _, result)) = runtime
+                    .spawn_blocking(move || {
+                        let result = persist_client_preferences(
+                            &store,
+                            &events,
+                            &mut pending,
+                            &mut last_persisted,
+                            &logger,
+                        );
+                        (store, events, pending, last_persisted, logger, result)
+                    })
+                    .await
+                else {
+                    return;
+                };
                 let _ = reply.send(result);
+                wake.send_modify(|seq| *seq = seq.wrapping_add(1));
                 break;
             }
             None => {
                 deadline = None;
-                let _ = persist_client_preferences(
-                    &store,
-                    &events,
-                    &mut pending,
-                    &mut last_persisted,
-                    &logger,
-                );
+                let Ok((s, e, p, lp, l, _)) = runtime
+                    .spawn_blocking(move || {
+                        let result = persist_client_preferences(
+                            &store,
+                            &events,
+                            &mut pending,
+                            &mut last_persisted,
+                            &logger,
+                        );
+                        (store, events, pending, last_persisted, logger, result)
+                    })
+                    .await
+                else {
+                    return;
+                };
+                store = s;
+                events = e;
+                pending = p;
+                last_persisted = lp;
+                logger = l;
+                wake.send_modify(|seq| *seq = seq.wrapping_add(1));
             }
         }
     }

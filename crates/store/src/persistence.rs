@@ -52,5 +52,26 @@ pub use state::{
     workspace_user_text_candidate,
 };
 pub(crate) static SPLIT_STORE_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn standalone_runtime()
+-> Result<&'static tokio::runtime::Handle, octarium_api::BackendError> {
+    static RUNTIME: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
+        std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_time()
+                .thread_name("octarium-store-tasks")
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map(tokio::runtime::Runtime::handle)
+        .map_err(|error| {
+            octarium_api::BackendError::new(octarium_api::ErrorCode::WorkerFailed, error.as_str())
+        })
+}
+
 #[cfg(test)]
 mod tests;

@@ -36,13 +36,23 @@ impl AgentProfile for Profile {
             .with(Capability::ExtensionUi)
     }
 }
-struct Factory(CodexConfig);
+struct Factory(CodexConfig, Option<tokio::runtime::Handle>);
 impl AgentFactory for Factory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
-        Box::new(CodexHost::new(self.0.clone()))
+        let host = CodexHost::new(self.0.clone());
+        match &self.1 {
+            Some(runtime) => Box::new(host.with_runtime(runtime.clone())),
+            None => Box::new(host),
+        }
     }
 }
-pub(crate) fn registration(config: CodexConfig) -> AgentRegistration {
-    AgentRegistration::new(Arc::new(Profile), Arc::new(Factory(config.clone())))
-        .with_catalog(Arc::new(CodexCatalog::new(config)))
+pub(crate) fn registration_on(
+    config: CodexConfig,
+    runtime: Option<tokio::runtime::Handle>,
+) -> AgentRegistration {
+    AgentRegistration::new(
+        Arc::new(Profile),
+        Arc::new(Factory(config.clone(), runtime)),
+    )
+    .with_catalog(Arc::new(CodexCatalog::new(config)))
 }

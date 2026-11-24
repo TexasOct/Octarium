@@ -73,7 +73,7 @@ for line in sys.stdin:
             continue
         assert frame["params"]["clientCapabilities"]["session"]["configOptions"]["boolean"] == {}
         result(request_id, {"protocolVersion": 1, "agentCapabilities": {
-            "loadSession": mode != "no-load",
+            "loadSession": mode not in ("no-load", "history-no-load"),
             "sessionCapabilities": {"list": {}} if mode.startswith("history") else {},
             "promptCapabilities": {"image": mode in ("images", "command-targets")},
         }, "authMethods": [], "agentInfo": {"name": "fixture", "version": "1"}})
@@ -136,6 +136,7 @@ for line in sys.stdin:
         else:
             result(request_id, {"sessionId": session})
     elif method == "session/load":
+        assert mode != "history-no-load", "load must respect native capability"
         requested_session = frame["params"]["sessionId"]
         if isolated:
             # A restored native session keeps its old ID even though its

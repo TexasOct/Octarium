@@ -51,7 +51,7 @@ impl OutputFixture {
                 received_end: false,
                 stopping: false,
             }),
-            credit: OutputSignal::default(),
+            credit: Notify::new(),
             cancel: Mutex::new(Box::new(Cancel)),
             input: input::InputFlow::new(true),
         });

@@ -4,20 +4,24 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::{Receiver, RecvTimeoutError},
     },
-    thread::{self, JoinHandle},
     time::Instant,
+};
+#[cfg(not(unix))]
+use std::{
+    sync::mpsc::{Receiver, RecvTimeoutError},
+    thread::{self, JoinHandle},
 };
 
 use serde_json::Value;
 
+#[cfg(not(unix))]
+use super::super::transport::{send_charged_until_reaped, send_until_reaped, write_command};
+#[cfg(unix)]
+use super::super::transport::{send_charged_until_reaped_async, send_until_reaped_async};
 use super::{
-    super::transport::{
-        count_decoder_tail, count_stderr_records, send_charged_until_reaped, send_until_reaped,
-        write_command,
-    },
-    EventSender, RuntimeEvent, RuntimeEventKind, WORKER_POLL_INTERVAL,
+    super::transport::{count_decoder_tail, count_stderr_records},
+    EventSender, RuntimeEvent, RuntimeEventKind, WORKER_POLL_INTERVAL, WorkerHandle, spawn_task,
 };
 use crate::{
     domain::SessionId,
@@ -53,7 +57,17 @@ pub(super) struct PipeContext {
 
 /// Serialize commands onto Pi's stdin until the sender closes or the process is
 /// reaped.
+#[cfg(not(unix))]
 pub(super) fn spawn_writer(
+    mut stdin: ChildStdin,
+    command_rx: Receiver<Value>,
+    context: PipeContext,
+) -> WorkerHandle {
+    WorkerHandle::Thread(spawn_writer_thread(stdin, command_rx, context))
+}
+
+#[cfg(not(unix))]
+fn spawn_writer_thread(
     mut stdin: ChildStdin,
     command_rx: Receiver<Value>,
     context: PipeContext,
@@ -157,8 +171,537 @@ pub(super) fn spawn_writer(
     })
 }
 
+#[cfg(unix)]
+struct PipeFd(std::fs::File);
+
+#[cfg(unix)]
+impl std::os::fd::AsRawFd for PipeFd {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.0.as_raw_fd()
+    }
+}
+
+#[cfg(unix)]
+async fn write_command_async(
+    stdin: &mut tokio::io::unix::AsyncFd<PipeFd>,
+    bytes: &[u8],
+    reaped: &AtomicBool,
+    reaped_rx: &mut tokio::sync::watch::Receiver<bool>,
+) -> io::Result<()> {
+    use std::io::Write as _;
+    let mut remaining = bytes;
+    while !remaining.is_empty() {
+        if reaped.load(Ordering::Acquire) {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "Pi process exited",
+            ));
+        }
+        let mut guard = tokio::select! {
+            res = stdin.writable() => res?,
+            _ = reaped_rx.changed() => continue,
+        };
+        let write_res = guard.try_io(|inner| (&inner.get_ref().0).write(remaining));
+        drop(guard);
+        match write_res {
+            Err(_would_block) => continue,
+            Ok(Ok(0)) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(Ok(n)) => remaining = &remaining[n..],
+            Ok(Err(error)) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+pub(super) fn spawn_writer_async(
+    runtime: &tokio::runtime::Handle,
+    stdin: ChildStdin,
+    mut command_rx: tokio::sync::mpsc::Receiver<Value>,
+    context: PipeContext,
+    mut reaped_rx: tokio::sync::watch::Receiver<bool>,
+) -> io::Result<WorkerHandle> {
+    use std::os::fd::OwnedFd;
+    let file = std::fs::File::from(OwnedFd::from(stdin));
+    let mut async_stdin =
+        tokio::io::unix::AsyncFd::with_interest(PipeFd(file), tokio::io::Interest::WRITABLE)?;
+    let PipeContext {
+        reaped,
+        events,
+        session_id,
+        generation,
+        image_records,
+        ..
+    } = context;
+    Ok(WorkerHandle::Task(spawn_task(runtime, async move {
+        loop {
+            let _ = *reaped_rx.borrow_and_update();
+            if reaped.load(Ordering::Acquire) {
+                break;
+            }
+            let command = tokio::select! {
+                biased;
+                _ = reaped_rx.changed() => continue,
+                maybe = command_rx.recv() => match maybe {
+                    Some(command) => command,
+                    None => break,
+                },
+            };
+            if reaped.load(Ordering::Acquire) {
+                break;
+            }
+            if command_has_images(&command) {
+                image_records.store(true, Ordering::Release);
+            }
+            let write_started = Instant::now();
+            let safe_kind = crate::instrumentation::command_kind(
+                command
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown"),
+            );
+            let write_context = events.logger.as_ref().map(|logger| {
+                let mut context = events.producer.context(logger, &session_id.0, generation);
+                let parent = logger
+                    .reference(
+                        octarium_logging::IdentityKind::RuntimeOwner,
+                        None,
+                        &events.producer.owner_key(),
+                    )
+                    .expect("bounded owner");
+                if let Some(id) = command.get("id").and_then(Value::as_str).and_then(|id| {
+                    logger.reference(
+                        octarium_logging::IdentityKind::RpcRequest,
+                        Some(&parent),
+                        id,
+                    )
+                }) {
+                    context =
+                        context.with_reference(octarium_logging::IdentityKind::RpcRequest, id);
+                }
+                context
+            });
+            let result = serde_json::to_vec(&command).and_then(|mut bytes| {
+                bytes.push(b'\n');
+                Ok(bytes)
+            });
+            let result = match result {
+                Ok(bytes) => write_command_async(&mut async_stdin, &bytes, &reaped, &mut reaped_rx)
+                    .await
+                    .map_err(serde_json::Error::io),
+                Err(error) => Err(error),
+            };
+            if let (Some(logger), Some(context)) = (&events.logger, &write_context) {
+                logger.emit(
+                    if result.is_ok() {
+                        &crate::instrumentation::COMMAND_WRITTEN
+                    } else {
+                        &crate::instrumentation::COMMAND_WRITE_FAILED
+                    },
+                    context,
+                    |f| {
+                        f.label("kind", safe_kind);
+                        f.label("reason", if result.is_ok() { "none" } else { "io" });
+                        f.unsigned(
+                            "duration_ms",
+                            write_started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                        );
+                    },
+                );
+            }
+            if let Err(error) = result {
+                let observation = events
+                    .producer
+                    .observe(octarium_agent_protocol::ObservationOrigin::Synthetic);
+                observation.trace(
+                    events.logger.as_ref(),
+                    &session_id.0,
+                    generation,
+                    "created",
+                    "received",
+                    ("unknown", "unknown"),
+                );
+                let _ = events.try_send(RuntimeEvent {
+                    observation,
+                    session_id: session_id.clone(),
+                    generation,
+                    kind: RuntimeEventKind::Stderr(format!(
+                        "failed to write Pi RPC command: {error}"
+                    )),
+                });
+                break;
+            }
+        }
+    })))
+}
+
+#[cfg(unix)]
+pub(super) fn spawn_stdout_reader_async(
+    runtime: &tokio::runtime::Handle,
+    stdout: ChildStdout,
+    context: PipeContext,
+    mut reaped_rx: tokio::sync::watch::Receiver<bool>,
+) -> io::Result<WorkerHandle> {
+    use std::os::fd::OwnedFd;
+    let file = std::fs::File::from(OwnedFd::from(stdout));
+    let async_stdout =
+        tokio::io::unix::AsyncFd::with_interest(PipeFd(file), tokio::io::Interest::READABLE)?;
+    let PipeContext {
+        reaped,
+        events,
+        session_id,
+        generation,
+        image_records,
+        dropped_output,
+    } = context;
+    Ok(WorkerHandle::Task(spawn_task(runtime, async move {
+        let mut buffer = [0_u8; 8192];
+        let mut decoder = JsonlDecoder::default();
+        let mut waiting = false;
+        loop {
+            let _ = *reaped_rx.borrow_and_update();
+            let read_res = if waiting {
+                if reaped.load(Ordering::Acquire) {
+                    if !events.protects_generation(&session_id, generation) {
+                        break;
+                    }
+                    tokio::select! {
+                        res = async_stdout.readable() => match res {
+                            Ok(mut guard) => {
+                                let res = guard.try_io(|inner| (&inner.get_ref().0).read(&mut buffer));
+                                drop(guard);
+                                match res {
+                                    Ok(io) => io,
+                                    Err(_would_block) => continue,
+                                }
+                            }
+                            Err(_) => break,
+                        },
+                        _ = tokio::time::sleep(WORKER_POLL_INTERVAL) => continue,
+                    }
+                } else {
+                    tokio::select! {
+                        res = async_stdout.readable() => match res {
+                            Ok(mut guard) => {
+                                let res = guard.try_io(|inner| (&inner.get_ref().0).read(&mut buffer));
+                                drop(guard);
+                                match res {
+                                    Ok(io) => io,
+                                    Err(_would_block) => continue,
+                                }
+                            }
+                            Err(_) => break,
+                        },
+                        _ = reaped_rx.changed() => {
+                            waiting = false;
+                            continue;
+                        }
+                    }
+                }
+            } else {
+                (&async_stdout.get_ref().0).read(&mut buffer)
+            };
+            match read_res {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if reaped.load(Ordering::Acquire)
+                        && !events.protects_generation(&session_id, generation)
+                    {
+                        break;
+                    }
+                    waiting = true;
+                }
+                Ok(0) => break,
+                Ok(read) => {
+                    waiting = false;
+                    if image_records.load(Ordering::Acquire) {
+                        decoder.permit_image_records();
+                    }
+                    let frames = decoder.push_charged(&buffer[..read]);
+                    let frame_count = frames.len();
+                    for (index, (frame, source_bytes)) in frames.into_iter().enumerate() {
+                        if let Some(logger) = &events.logger {
+                            let invalid = match &frame {
+                                FrameResult::Malformed { .. } => Some("malformed"),
+                                FrameResult::Oversized => Some("oversized"),
+                                _ => None,
+                            };
+                            if let Some(kind) = invalid {
+                                let context =
+                                    events.producer.context(logger, &session_id.0, generation);
+                                let outcome = logger.emit(
+                                    &crate::instrumentation::PROTOCOL_INVALID,
+                                    &context,
+                                    |f| {
+                                        f.label("kind", kind);
+                                        f.unsigned("count", 1);
+                                        match &frame {
+                                            FrameResult::Malformed { raw_bytes, .. } => {
+                                                f.unsigned("size_bytes", *raw_bytes as u64);
+                                            }
+                                            FrameResult::Oversized => {
+                                                f.unsigned(
+                                                    "size_lower_bound_bytes",
+                                                    decoder.max_record_bytes().saturating_add(1)
+                                                        as u64,
+                                                );
+                                            }
+                                            _ => {}
+                                        }
+                                    },
+                                );
+                                #[cfg(test)]
+                                events.observe_emission(
+                                    "runtime.protocol.invalid",
+                                    context,
+                                    outcome,
+                                );
+                                #[cfg(not(test))]
+                                let _ = outcome;
+                            }
+                        }
+                        let kind = match frame {
+                            FrameResult::Record(record) => RuntimeEventKind::Record(record),
+                            FrameResult::Malformed { line, error, .. } => {
+                                RuntimeEventKind::MalformedRecord { line, error }
+                            }
+                            FrameResult::Oversized => RuntimeEventKind::Stderr(format!(
+                                "Pi RPC record exceeded the {} MiB limit",
+                                decoder.max_record_bytes() / (1024 * 1024)
+                            )),
+                        };
+                        let bytes = match &kind {
+                            RuntimeEventKind::Stderr(text) if source_bytes == 0 => text.len(),
+                            _ => source_bytes,
+                        };
+                        if !send_charged_until_reaped_async(
+                            &events,
+                            &reaped,
+                            RuntimeEvent {
+                                observation: events
+                                    .producer
+                                    .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                                session_id: session_id.clone(),
+                                generation,
+                                kind,
+                            },
+                            bytes,
+                        )
+                        .await
+                        {
+                            if events.protects_generation(&session_id, generation) {
+                                dropped_output.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
+                            dropped_output.fetch_add(
+                                frame_count - index + count_decoder_tail(&mut decoder),
+                                Ordering::Relaxed,
+                            );
+                            return;
+                        }
+                    }
+                }
+                Err(error) => {
+                    if !send_until_reaped_async(
+                        &events,
+                        &reaped,
+                        RuntimeEvent {
+                            observation: events
+                                .producer
+                                .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                            session_id: session_id.clone(),
+                            generation,
+                            kind: RuntimeEventKind::Stderr(format!(
+                                "failed to read Pi RPC stdout: {error}"
+                            )),
+                        },
+                    )
+                    .await
+                    {
+                        dropped_output.fetch_add(1, Ordering::Relaxed);
+                    }
+                    break;
+                }
+            }
+        }
+        let tail_size = decoder.buffered_bytes();
+        if let Some((frame, source_bytes)) = decoder.push_charged(b"\n").pop() {
+            let delivered = match frame {
+                FrameResult::Record(record) => {
+                    send_charged_until_reaped_async(
+                        &events,
+                        &reaped,
+                        RuntimeEvent {
+                            observation: events
+                                .producer
+                                .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                            session_id,
+                            generation,
+                            kind: RuntimeEventKind::Record(record),
+                        },
+                        source_bytes,
+                    )
+                    .await
+                }
+                FrameResult::Malformed { .. } | FrameResult::Oversized => {
+                    if let Some(logger) = &events.logger {
+                        let context = events.producer.context(logger, &session_id.0, generation);
+                        let outcome =
+                            logger.emit(&crate::instrumentation::PROTOCOL_INVALID, &context, |f| {
+                                f.label("kind", "unterminated");
+                                f.unsigned("count", 1);
+                                f.unsigned("size_bytes", tail_size as u64);
+                            });
+                        #[cfg(test)]
+                        events.observe_emission("runtime.protocol.invalid", context, outcome);
+                        #[cfg(not(test))]
+                        let _ = outcome;
+                    }
+                    false
+                }
+            };
+            if !delivered {
+                dropped_output.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    })))
+}
+
+#[cfg(unix)]
+pub(super) fn spawn_stderr_reader_async(
+    runtime: &tokio::runtime::Handle,
+    stderr: ChildStderr,
+    context: PipeContext,
+    mut reaped_rx: tokio::sync::watch::Receiver<bool>,
+) -> io::Result<WorkerHandle> {
+    use std::os::fd::OwnedFd;
+    let file = std::fs::File::from(OwnedFd::from(stderr));
+    let async_stderr =
+        tokio::io::unix::AsyncFd::with_interest(PipeFd(file), tokio::io::Interest::READABLE)?;
+    let PipeContext {
+        reaped,
+        events,
+        session_id,
+        generation,
+        dropped_output,
+        ..
+    } = context;
+    Ok(WorkerHandle::Task(spawn_task(runtime, async move {
+        let send_stderr = |line: String| {
+            send_until_reaped_async(
+                &events,
+                &reaped,
+                RuntimeEvent {
+                    observation: events
+                        .producer
+                        .observe(octarium_agent_protocol::ObservationOrigin::Synthetic),
+                    session_id: session_id.clone(),
+                    generation,
+                    kind: RuntimeEventKind::Stderr(line),
+                },
+            )
+        };
+        let mut buffer = [0_u8; 8192];
+        let mut partial = Vec::new();
+        let mut discarding = false;
+        let mut read_error = None;
+        let mut waiting = false;
+        loop {
+            let _ = *reaped_rx.borrow_and_update();
+            let read_res = if waiting {
+                if reaped.load(Ordering::Acquire) {
+                    break;
+                }
+                tokio::select! {
+                    res = async_stderr.readable() => match res {
+                        Ok(mut guard) => {
+                            let res = guard.try_io(|inner| (&inner.get_ref().0).read(&mut buffer));
+                            drop(guard);
+                            match res {
+                                Ok(io) => io,
+                                Err(_would_block) => continue,
+                            }
+                        }
+                        Err(_) => break,
+                    },
+                    _ = reaped_rx.changed() => {
+                        waiting = false;
+                        continue;
+                    }
+                }
+            } else {
+                (&async_stderr.get_ref().0).read(&mut buffer)
+            };
+            match read_res {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if reaped.load(Ordering::Acquire) {
+                        break;
+                    }
+                    waiting = true;
+                }
+                Ok(0) => break,
+                Ok(n) => {
+                    waiting = false;
+                    for (index, &byte) in buffer[..n].iter().enumerate() {
+                        if byte == b'\n' {
+                            let line = if discarding {
+                                discarding = false;
+                                STDERR_LINE_TOO_LONG.to_owned()
+                            } else {
+                                let line = String::from_utf8_lossy(&partial)
+                                    .trim_end_matches('\r')
+                                    .to_owned();
+                                partial.clear();
+                                line
+                            };
+                            if !send_stderr(line).await {
+                                let remaining = count_stderr_records(&buffer[index + 1..n]);
+                                dropped_output.fetch_add(1 + remaining, Ordering::Relaxed);
+                                return;
+                            }
+                        } else if discarding {
+                        } else if partial.len() >= MAX_STDERR_LINE_BYTES {
+                            partial = Vec::new();
+                            discarding = true;
+                        } else {
+                            partial.push(byte);
+                        }
+                    }
+                }
+                Err(error) => {
+                    read_error = Some(error);
+                    break;
+                }
+            }
+        }
+        let tail = if discarding {
+            Some(STDERR_LINE_TOO_LONG.to_owned())
+        } else if partial.is_empty() {
+            None
+        } else {
+            Some(String::from_utf8_lossy(&partial).to_string())
+        };
+        if let Some(tail) = tail
+            && !send_stderr(tail).await
+        {
+            dropped_output.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if let Some(error) = read_error
+            && !send_stderr(format!("failed to read Pi RPC stderr: {error}")).await
+        {
+            dropped_output.fetch_add(1, Ordering::Relaxed);
+        }
+    })))
+}
+
 /// Decode Pi's stdout JSONL frames into runtime events.
-pub(super) fn spawn_stdout_reader(mut stdout: ChildStdout, context: PipeContext) -> JoinHandle<()> {
+#[cfg(not(unix))]
+pub(super) fn spawn_stdout_reader(mut stdout: ChildStdout, context: PipeContext) -> WorkerHandle {
+    WorkerHandle::Thread(spawn_stdout_reader_thread(stdout, context))
+}
+
+#[cfg(not(unix))]
+fn spawn_stdout_reader_thread(mut stdout: ChildStdout, context: PipeContext) -> JoinHandle<()> {
     let PipeContext {
         reaped,
         events,
@@ -340,7 +883,13 @@ pub(super) fn spawn_stdout_reader(mut stdout: ChildStdout, context: PipeContext)
 }
 
 /// Forward Pi's stderr lines as diagnostic events.
-pub(super) fn spawn_stderr_reader(mut stderr: ChildStderr, context: PipeContext) -> JoinHandle<()> {
+#[cfg(not(unix))]
+pub(super) fn spawn_stderr_reader(mut stderr: ChildStderr, context: PipeContext) -> WorkerHandle {
+    WorkerHandle::Thread(spawn_stderr_reader_thread(stderr, context))
+}
+
+#[cfg(not(unix))]
+fn spawn_stderr_reader_thread(mut stderr: ChildStderr, context: PipeContext) -> JoinHandle<()> {
     let PipeContext {
         reaped,
         events,

@@ -1,7 +1,7 @@
 use super::super::*;
 
 macro_rules! exercise_original_handle {
-    ($owner:ident, $command:ident, $outcome:ident, $already_stopping:expr, $expire:expr $(, $field:ident: $value:expr)*) => {{
+    ($owner:ident, $command:ident, $outcome:ident, $already_stopping:expr, $expire:expr) => {{
         let (commands, receiver) = mpsc::channel();
         let (_, events) = mpsc::channel();
         let (ready, acknowledged) = mpsc::channel();
@@ -20,16 +20,7 @@ macro_rules! exercise_original_handle {
                 "no Drop retry or second shutdown may be submitted"
             );
         });
-        let mut owner = $owner {
-            $($field: $value,)*
-            logger: Default::default(),
-            commands: Some(commands),
-            events,
-            worker: Some(worker),
-            next_revision: 4,
-            shutdown_reply: None,
-            shutdown_result: None,
-        };
+        let mut owner = $owner::test_fixture(Some(commands), events, Some(worker), 4);
         if $already_stopping {
             assert!(owner.shutdown(Duration::ZERO).is_err());
         }
@@ -70,8 +61,7 @@ fn original_client_and_metadata_handles_are_joined_before_success() {
         ClientPreferenceCommand,
         ClientPreferenceFinalizeOutcome,
         false,
-        false,
-        snapshot_registry: None
+        false
     );
     exercise_original_handle!(
         PersistenceCoordinator,
@@ -89,8 +79,7 @@ fn existing_shutdown_transfers_without_resubmission_and_late_join_cannot_change_
         ClientPreferenceCommand,
         ClientPreferenceFinalizeOutcome,
         true,
-        true,
-        snapshot_registry: None
+        true
     );
     exercise_original_handle!(
         PersistenceCoordinator,
@@ -102,7 +91,7 @@ fn existing_shutdown_transfers_without_resubmission_and_late_join_cannot_change_
 }
 
 macro_rules! exercise_send_failure {
-    ($owner:ident, $command:ident, $outcome:ident $(, $field:ident: $value:expr)*) => {{
+    ($owner:ident, $command:ident, $outcome:ident) => {{
         let (commands, receiver) = mpsc::channel::<$command>();
         let (_, events) = mpsc::channel();
         let (ready, stopped_receiving) = mpsc::channel();
@@ -115,16 +104,7 @@ macro_rules! exercise_send_failure {
         stopped_receiving
             .recv_timeout(Duration::from_secs(1))
             .unwrap();
-        let owner = $owner {
-            $($field: $value,)*
-            logger: Default::default(),
-            commands: Some(commands),
-            events,
-            worker: Some(worker),
-            next_revision: 1,
-            shutdown_reply: None,
-            shutdown_result: None,
-        };
+        let owner = $owner::test_fixture(Some(commands), events, Some(worker), 1);
         let mut finalization = owner.begin_finalization(Instant::now() + Duration::from_secs(1));
         let terminal = finalization.poll().unwrap();
         assert!(matches!(terminal, $outcome::Failed { .. }));
@@ -144,8 +124,7 @@ fn shutdown_send_failure_keeps_both_original_threads_until_actual_join() {
     exercise_send_failure!(
         ClientPreferenceCoordinator,
         ClientPreferenceCommand,
-        ClientPreferenceFinalizeOutcome,
-        snapshot_registry: None
+        ClientPreferenceFinalizeOutcome
     );
     exercise_send_failure!(
         PersistenceCoordinator,

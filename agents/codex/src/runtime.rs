@@ -2,11 +2,10 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -324,6 +323,42 @@ impl Physical {
         self.finished.notify_all();
     }
 }
+#[cfg(unix)]
+pub(super) fn standalone_runtime() -> &'static tokio::runtime::Handle {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("octarium-codex-tasks")
+                .enable_all()
+                .build()
+                .expect("octarium-codex Tokio runtime must start")
+        })
+        .handle()
+}
+
+pub(super) struct AsyncTaskHandle {
+    pub(super) handle: tokio::task::JoinHandle<()>,
+    pub(super) done: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl AsyncTaskHandle {
+    fn is_finished(&self) -> bool {
+        *self.done.0.lock_or_recover() || self.handle.is_finished()
+    }
+
+    fn join(self) {
+        let guard = self.done.0.lock_or_recover();
+        drop(
+            self.done
+                .1
+                .wait_while(guard, |done| !*done && !self.handle.is_finished())
+                .unwrap_or_else(|p| p.into_inner()),
+        );
+    }
+}
+
 struct Handle {
     generation: Generation,
     native: Option<NativeSessionIdentity>,
@@ -332,17 +367,14 @@ struct Handle {
     replies: mpsc::SyncSender<ExtensionReply>,
     physical: Arc<Physical>,
     emitter: Emitter,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<AsyncTaskHandle>,
     #[cfg(unix)]
-    wake: std::os::unix::net::UnixStream,
+    wake: Arc<tokio::sync::Notify>,
 }
 impl Handle {
     fn signal(&mut self) {
         #[cfg(unix)]
-        {
-            use std::io::Write as _;
-            let _ = self.wake.write(&[1]);
-        }
+        self.wake.notify_one();
     }
     fn stop(&mut self, timeout: Duration) -> Option<(bool, Option<i32>)> {
         let deadline = Instant::now() + timeout;
@@ -364,7 +396,7 @@ impl Handle {
         if outcome.is_some()
             && let Some(thread) = self.thread.take()
         {
-            let _ = thread.join();
+            thread.join();
         }
         outcome
     }
@@ -373,6 +405,7 @@ impl Handle {
 /// Native Codex host. Construction/identity reads perform no subprocess work.
 pub struct CodexHost {
     config: CodexConfig,
+    runtime: Option<tokio::runtime::Handle>,
     handles: HashMap<SessionId, Handle>,
     generations: HashMap<SessionId, Generation>,
     started_sessions: HashSet<SessionId>,
@@ -384,6 +417,7 @@ impl CodexHost {
     pub fn new(config: CodexConfig) -> Self {
         Self {
             config,
+            runtime: None,
             handles: HashMap::new(),
             generations: HashMap::new(),
             started_sessions: HashSet::new(),
@@ -395,6 +429,20 @@ impl CodexHost {
             receipt: 0,
         }
     }
+
+    /// Share the caller's Tokio runtime for Codex session tasks.
+    pub fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
+        self.runtime = Some(runtime);
+        self
+    }
+
+    #[cfg(unix)]
+    fn task_runtime(&self) -> &tokio::runtime::Handle {
+        self.runtime
+            .as_ref()
+            .unwrap_or_else(|| standalone_runtime())
+    }
+
     #[cfg(unix)]
     fn start_catalog(&mut self, request: AgentLaunchRequest) -> Result<std::path::PathBuf, String> {
         let session = request.session.clone();
@@ -404,8 +452,8 @@ impl CodexHost {
             generation: 1,
             producer: Default::default(),
         };
-        let (handle, startup) =
-            worker::spawn(&self.config, request, emitter).map_err(|error| error.to_string())?;
+        let (handle, startup) = worker::spawn(&self.config, request, emitter, self.task_runtime())
+            .map_err(|error| error.to_string())?;
         self.handles.insert(session.clone(), handle);
         match startup.recv_timeout(self.config.startup_timeout) {
             Ok(Ok(ready)) => Ok(ready.home),
@@ -426,11 +474,11 @@ impl CodexHost {
         if self
             .handles
             .get(session)
-            .is_some_and(|h| h.thread.as_ref().is_some_and(JoinHandle::is_finished))
+            .is_some_and(|h| h.thread.as_ref().is_some_and(AsyncTaskHandle::is_finished))
             && let Some(mut old) = self.handles.remove(session)
             && let Some(thread) = old.thread.take()
         {
-            let _ = thread.join();
+            thread.join();
         }
     }
 }
@@ -532,7 +580,8 @@ impl AgentRuntimeHost for CodexHost {
         }
         #[cfg(unix)]
         {
-            let (handle, startup) = worker::spawn(&self.config, request, emitter)?;
+            let (handle, startup) =
+                worker::spawn(&self.config, request, emitter, self.task_runtime())?;
             // Retain physical ownership before waiting for initialization. A
             // failed start with unfinished cleanup still blocks replacement.
             self.handles.insert(

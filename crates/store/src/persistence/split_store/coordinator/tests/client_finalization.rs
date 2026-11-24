@@ -16,16 +16,12 @@ fn syntax_scheduling_rejects_missing_and_disconnected_workers() {
         let (sender, receiver) = mpsc::channel();
         drop(receiver);
         let (_, events) = mpsc::channel();
-        let mut coordinator = ClientPreferenceCoordinator {
-            snapshot_registry: None,
-            logger: Default::default(),
-            commands: disconnected.then_some(sender),
+        let mut coordinator = ClientPreferenceCoordinator::test_fixture(
+            disconnected.then_some(sender),
             events,
-            worker: None,
-            next_revision: 1,
-            shutdown_reply: None,
-            shutdown_result: None,
-        };
+            None,
+            1,
+        );
         assert!(
             coordinator
                 .schedule_syntax_theme(SyntaxThemePatch::Light(None))
@@ -58,16 +54,8 @@ fn client_finalize_times_out_without_drop_retry_or_join() {
         );
         finished.send(()).unwrap();
     });
-    let coordinator = ClientPreferenceCoordinator {
-        snapshot_registry: None,
-        logger: Default::default(),
-        commands: Some(commands),
-        events,
-        worker: Some(worker),
-        next_revision: 1,
-        shutdown_reply: None,
-        shutdown_result: None,
-    };
+    let coordinator =
+        ClientPreferenceCoordinator::test_fixture(Some(commands), events, Some(worker), 1);
     let started = Instant::now();
     let outcome = coordinator.finalize(Duration::from_millis(10));
     release.send(()).unwrap();

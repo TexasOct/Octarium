@@ -1,7 +1,9 @@
 //! Device-local desktop layout values. No native handles or runtime epochs.
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
-use octarium_domain::workspace::{MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES, MAX_OPEN_TABS};
+use octarium_domain::workspace::{
+    MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES, MAX_OPEN_TABS, TerminalAgentKind,
+};
 use serde::{Deserialize, Serialize};
 
 /// Separate from the legacy dock wire format; adapters rebuild live UI owners.
@@ -15,6 +17,44 @@ pub struct DesktopLayout {
     /// Closed history remains discoverable, but is not automatically reopened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed_session_tab_ids: Vec<octarium_domain::SessionId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub session_tab_labels: SessionTabLabels,
+}
+
+/// Workspace-relative session IDs and last observed labels. Display only:
+/// these do not authorize opening a session or identify a live incarnation.
+pub type SessionTabLabels = BTreeMap<String, SessionTabLabel>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionTabLabel {
+    pub title: String,
+    pub agent: Option<TerminalAgentKind>,
+}
+
+impl SessionTabLabel {
+    pub const MAX_TITLE_BYTES: usize = 256;
+
+    pub fn new(title: &str, agent: Option<TerminalAgentKind>) -> Option<Self> {
+        let title = title.trim();
+        let title = if title == "Untitled session" {
+            ""
+        } else {
+            title
+        };
+        let title = &title[..title.floor_char_boundary(Self::MAX_TITLE_BYTES)];
+        (!title.is_empty() || agent.is_some()).then(|| Self {
+            title: title.to_owned(),
+            agent,
+        })
+    }
+}
+
+pub(crate) fn valid_session_tab_labels(labels: &SessionTabLabels) -> bool {
+    labels.len() <= MAX_OPEN_TABS
+        && labels
+            .values()
+            .all(|label| label.title.len() <= SessionTabLabel::MAX_TITLE_BYTES)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -76,6 +116,9 @@ impl DesktopLayout {
                 != self.closed_session_tab_ids.len()
         {
             return Err("invalid closed desktop session tabs".into());
+        }
+        if !valid_session_tab_labels(&self.session_tab_labels) {
+            return Err("invalid desktop session tab labels".into());
         }
         let mut ids = HashSet::new();
         let mut nodes = 0;

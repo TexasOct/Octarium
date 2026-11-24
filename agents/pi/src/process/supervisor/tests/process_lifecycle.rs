@@ -418,3 +418,51 @@ fn late_exit_events_from_a_released_generation_do_not_touch_the_replacement() {
 
     supervisor.release(&session);
 }
+
+#[cfg(unix)]
+#[test]
+fn with_runtime_drives_stdio_and_process_tasks_on_injected_tokio_runtime() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("test-pi-ipc")
+        .enable_all()
+        .build()
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let script = directory.path().join("echo-pi");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nIFS= read -r _line\nprintf '%s\\n' '{\"type\":\"response\",\"id\":\"gui-1\",\"command\":\"prompt\",\"success\":true}'\ncat > /dev/null\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut supervisor =
+        RuntimeSupervisor::new(script.as_path()).with_runtime(runtime.handle().clone());
+    let session = SessionId::new("injected-runtime");
+    let generation = fake_process::start(&mut supervisor, directory.path(), &session);
+    let id = supervisor
+        .send_command(&session, json!({"type":"prompt","message":"ping"}))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_reply = false;
+    while !saw_reply {
+        for event in supervisor.poll() {
+            if let RuntimeEventKind::Record(DecodedRecord::Response(reply)) = event.kind
+                && event.session_id == session
+                && event.generation == generation
+                && reply.id.as_deref() == Some(id.as_str())
+            {
+                saw_reply = true;
+            }
+        }
+        assert!(Instant::now() < deadline, "did not receive echo reply");
+        if !saw_reply {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(matches!(
+        supervisor.stop(&session, Duration::from_secs(5)),
+        RuntimeStopOutcome::Stopped { code: Some(0), .. }
+    ));
+}

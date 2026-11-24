@@ -278,6 +278,12 @@ pub struct AdmittedRequest<P, T> {
     pub payload: P,
     pub completion: Completion<T>,
 }
+
+/// Coalescing notification that one service lifetime admitted a new request.
+/// It only schedules a later worker drain; it must return promptly and never
+/// block on the queue or touch a UI entity.
+pub type RequestWake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// One service lifetime's request namespace, shared across command/query queues.
 /// Identity and sequence travel together, so queues cannot mix service ownership.
 #[derive(Clone)]
@@ -287,6 +293,9 @@ pub struct RequestSequence {
 struct ServiceSequence {
     service: ServiceId,
     next: Mutex<u64>,
+    /// Installed by the owning worker so an admission never waits for a poll
+    /// interval before it is seen.
+    wake: Mutex<Option<RequestWake>>,
 }
 impl RequestSequence {
     pub fn new(service: ServiceId) -> Self {
@@ -294,7 +303,30 @@ impl RequestSequence {
             inner: Arc::new(ServiceSequence {
                 service,
                 next: Mutex::new(0),
+                wake: Mutex::new(None),
             }),
+        }
+    }
+
+    /// Install (or remove) the drain wake for every queue sharing this sequence.
+    pub fn set_wake(&self, wake: Option<RequestWake>) {
+        *self
+            .inner
+            .wake
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = wake;
+    }
+
+    fn notified(&self) {
+        // Never invoke the callback under the lock.
+        let wake = self
+            .inner
+            .wake
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        if let Some(wake) = wake {
+            wake();
         }
     }
 }
@@ -362,6 +394,10 @@ impl<P, T: Clone> RequestQueue<P, T> {
                 }
             })?;
         *next = sequence;
+        drop(next);
+        // The request is already in the queue: the wake only ends the worker's
+        // idle wait so it can drain it now instead of at the next poll tick.
+        self.sequence.notified();
         Ok((handle, retained))
     }
 }

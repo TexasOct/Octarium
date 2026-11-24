@@ -1,18 +1,19 @@
 //! One original input at a time, independently of parser/output credit.
 use std::{
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{INPUT_DATA_BYTES, InputResult, OutputMessage};
 use octarium_sync::PoisonExt;
+use tokio::sync::oneshot;
 
 use super::Shared;
 
 struct Pending {
     sequence: u64,
-    result: mpsc::SyncSender<Result<(), BackendError>>,
+    result: oneshot::Sender<Result<(), BackendError>>,
 }
 #[derive(Default)]
 struct State {
@@ -35,7 +36,7 @@ impl InputFlow {
     fn submit(
         &self,
         bytes: &[u8],
-    ) -> Result<mpsc::Receiver<Result<(), BackendError>>, BackendError> {
+    ) -> Result<oneshot::Receiver<Result<(), BackendError>>, BackendError> {
         if !self.enabled {
             return Err(BackendError::new(
                 ErrorCode::Unsupported,
@@ -65,7 +66,7 @@ impl InputFlow {
             .next
             .checked_add(1)
             .ok_or_else(|| BackendError::new(ErrorCode::Closed, "PTY input sequence exhausted"))?;
-        let (send, receive) = mpsc::sync_channel(1);
+        let (send, receive) = oneshot::channel();
         state.next = sequence;
         state.pending = Some(Pending {
             sequence,
@@ -105,7 +106,7 @@ impl InputFlow {
                 "PTY input failed; some bytes may have been written; do not replay",
             )),
         };
-        let _ = pending.result.try_send(result);
+        let _ = pending.result.send(result);
         Ok(())
     }
     pub(super) fn stop(&self) {
@@ -113,7 +114,7 @@ impl InputFlow {
         state.stopped = true;
         state.outgoing = None;
         if let Some(pending) = state.pending.take() {
-            let _ = pending.result.try_send(Err(BackendError::new(
+            let _ = pending.result.send(Err(BackendError::new(
                 ErrorCode::UnknownOutcome,
                 "PTY input connection lost; do not replay the original write",
             )));
@@ -130,11 +131,14 @@ impl InputWriter {
         Self { shared }
     }
     pub(in crate::ipc::pty) fn write(&self, bytes: &[u8]) -> Result<(), BackendError> {
+        crate::async_runtime::block_on(self.write_async(bytes))
+    }
+    pub(in crate::ipc::pty) async fn write_async(&self, bytes: &[u8]) -> Result<(), BackendError> {
         let result = self.shared.input.submit(bytes)?;
-        self.shared.credit.notify();
-        match result.recv_timeout(Duration::from_secs(130)) {
-            Ok(result) => result,
-            Err(_) => {
+        self.shared.credit.notify_one();
+        match tokio::time::timeout(Duration::from_secs(130), result).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) | Err(_) => {
                 self.shared
                     .revoke("PTY input original result unavailable".into());
                 Err(BackendError::new(
@@ -153,7 +157,7 @@ mod tests {
     #[test]
     fn original_write_requires_matching_result_and_no_concurrent_input() {
         let input = InputFlow::new(true);
-        let receive = input.submit(b"one").unwrap();
+        let mut receive = input.submit(b"one").unwrap();
         assert_eq!(input.submit(b"two").unwrap_err().code, ErrorCode::QueueFull);
         assert!(receive.try_recv().is_err());
         assert!(input.settle(1, InputResult::Written).is_err());
@@ -163,7 +167,7 @@ mod tests {
         ));
         assert!(input.settle(2, InputResult::Written).is_err());
         input.settle(1, InputResult::Written).unwrap();
-        receive.recv().unwrap().unwrap();
+        receive.blocking_recv().unwrap().unwrap();
         assert!(input.settle(1, InputResult::Written).is_err());
     }
 
@@ -174,7 +178,7 @@ mod tests {
         input.take();
         input.stop();
         assert_eq!(
-            receive.recv().unwrap().unwrap_err().code,
+            receive.blocking_recv().unwrap().unwrap_err().code,
             ErrorCode::UnknownOutcome
         );
         assert!(input.take().is_none());

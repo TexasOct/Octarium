@@ -1,10 +1,11 @@
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::{
-    io::{self, Write},
+    io,
     sync::atomic::{AtomicBool, Ordering},
-    thread,
 };
+#[cfg(not(unix))]
+use std::{io::Write, thread};
 
 use super::supervisor::{EventSender, RuntimeEvent};
 use crate::pi::protocol::JsonlDecoder;
@@ -34,6 +35,7 @@ fn os_error(error: nix::errno::Errno) -> io::Error {
 /// Events without a retained wire payload are charged by the diagnostic text
 /// they carry; stdout frames use [`send_charged_until_reaped`] with the source
 /// size their producer measured.
+#[cfg(any(not(unix), test))]
 pub(super) fn send_until_reaped(
     sender: &EventSender,
     reaped: &AtomicBool,
@@ -43,11 +45,22 @@ pub(super) fn send_until_reaped(
     send_charged_until_reaped(sender, reaped, event, bytes)
 }
 
+#[cfg(unix)]
+pub(super) async fn send_until_reaped_async(
+    sender: &EventSender,
+    reaped: &AtomicBool,
+    event: RuntimeEvent,
+) -> bool {
+    let bytes = event.diagnostic_bytes();
+    send_charged_until_reaped_async(sender, reaped, event, bytes).await
+}
+
 /// Enqueue `event` with an explicit residency charge.
 ///
 /// A record's charge is the wire size that produced it, which can exceed the
 /// retained payload; the diagnostic bytes of an oversized record are charged as
 /// the notice that is actually queued.
+#[cfg(any(not(unix), test))]
 pub(super) fn send_charged_until_reaped(
     sender: &EventSender,
     reaped: &AtomicBool,
@@ -71,6 +84,32 @@ pub(super) fn send_charged_until_reaped(
     })
 }
 
+#[cfg(unix)]
+pub(super) async fn send_charged_until_reaped_async(
+    sender: &EventSender,
+    reaped: &AtomicBool,
+    event: RuntimeEvent,
+    bytes: usize,
+) -> bool {
+    event.observation.trace(
+        sender.logger(),
+        &event.session_id.0,
+        event.generation,
+        if event.observation.is_stdout() {
+            "decoded"
+        } else {
+            "created"
+        },
+        "received",
+        ("unknown", "unknown"),
+    );
+    sender
+        .send_async(event, bytes, |event| {
+            reaped.load(Ordering::Acquire) && !sender.protects_response(event)
+        })
+        .await
+}
+
 /// A synthetic delimiter reveals whether stdout ended with a buffered line.
 /// It is only used for accounting after delivery of earlier frames fails;
 /// incomplete JSON must never be delivered as a fabricated malformed frame.
@@ -85,6 +124,7 @@ pub(super) fn count_stderr_records(bytes: &[u8]) -> usize {
     complete + usize::from(!bytes.is_empty() && bytes.last() != Some(&b'\n'))
 }
 
+#[cfg(not(unix))]
 pub(super) fn write_command(
     stdin: &mut impl Write,
     bytes: &[u8],

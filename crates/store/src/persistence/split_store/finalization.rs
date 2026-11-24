@@ -1,10 +1,49 @@
 use std::{
-    sync::mpsc::{Receiver, TryRecvError},
+    sync::{
+        Arc, Condvar, Mutex,
+        mpsc::{Receiver, TryRecvError},
+    },
     thread::JoinHandle,
     time::Instant,
 };
 
 use super::coordinator::{ClientPreferenceFinalizeOutcome, PersistenceFinalizeOutcome};
+
+pub(super) struct AsyncWorkerHandle {
+    pub(super) handle: tokio::task::JoinHandle<()>,
+    pub(super) done: Arc<(Mutex<bool>, Condvar)>,
+}
+
+pub(super) enum WorkerHandle {
+    Thread(JoinHandle<()>),
+    Task(AsyncWorkerHandle),
+}
+
+impl WorkerHandle {
+    pub(super) fn is_finished(&self) -> bool {
+        match self {
+            Self::Thread(handle) => handle.is_finished(),
+            Self::Task(handle) => {
+                *handle.done.0.lock().unwrap_or_else(|p| p.into_inner())
+                    || handle.handle.is_finished()
+            }
+        }
+    }
+
+    pub(super) fn join(self) -> Result<(), ()> {
+        match self {
+            Self::Thread(handle) => handle.join().map_err(|_| ()),
+            Self::Task(handle) => {
+                let (lock, cvar) = &*handle.done;
+                let done = lock.lock().unwrap_or_else(|p| p.into_inner());
+                let done = cvar
+                    .wait_while(done, |done| !*done && !handle.handle.is_finished())
+                    .unwrap_or_else(|p| p.into_inner());
+                if *done { Ok(()) } else { Err(()) }
+            }
+        }
+    }
+}
 
 /// Owns the original writer independently of its shutdown acknowledgement.
 /// Callers retain this state through terminal delivery and late cleanup.
@@ -14,7 +53,8 @@ pub(super) struct WriterRetirement {
     original_context: Option<octarium_logging::LogContext>,
     logged: bool,
     started: Instant,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<WorkerHandle>,
+    wake: Option<tokio::sync::watch::Sender<u64>>,
     reply: Option<Receiver<Result<u64, String>>>,
     acknowledged: Option<Result<u64, String>>,
     outcome: Option<PersistenceFinalizeOutcome>,
@@ -32,6 +72,26 @@ impl WriterRetirement {
         revision: u64,
         name: &'static str,
     ) -> Self {
+        Self::new_with_handle(
+            worker.map(WorkerHandle::Thread),
+            reply,
+            acknowledged,
+            deadline,
+            revision,
+            name,
+            None,
+        )
+    }
+
+    pub(super) fn new_with_handle(
+        worker: Option<WorkerHandle>,
+        reply: Option<Receiver<Result<u64, String>>>,
+        acknowledged: Option<Result<u64, String>>,
+        deadline: Instant,
+        revision: u64,
+        name: &'static str,
+        wake: Option<tokio::sync::watch::Sender<u64>>,
+    ) -> Self {
         let outcome = acknowledged
             .as_ref()
             .and_then(|result| result.as_ref().err())
@@ -46,6 +106,7 @@ impl WriterRetirement {
             logged: false,
             started: Instant::now(),
             worker,
+            wake,
             reply,
             acknowledged,
             outcome,
@@ -153,8 +214,11 @@ impl WriterRetirement {
                 _ => {}
             }
         }
-        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+        if self.worker.as_ref().is_some_and(WorkerHandle::is_finished) {
             let joined = self.worker.take().expect("finished original writer").join();
+            if let Some(wake) = &self.wake {
+                wake.send_modify(|seq| *seq = seq.wrapping_add(1));
+            }
             if self.outcome.is_none() {
                 self.outcome = if joined.is_err() {
                     Some(PersistenceFinalizeOutcome::Failed {
@@ -200,6 +264,12 @@ impl PersistenceFinalization {
 pub struct ClientPreferenceFinalization(pub(super) WriterRetirement);
 
 impl ClientPreferenceFinalization {
+    pub fn subscribe_wake(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.0
+            .wake
+            .as_ref()
+            .map(tokio::sync::watch::Sender::subscribe)
+    }
     pub fn poll(&mut self) -> Option<ClientPreferenceFinalizeOutcome> {
         self.0.poll().map(|outcome| match outcome {
             PersistenceFinalizeOutcome::Persisted { revision } => {

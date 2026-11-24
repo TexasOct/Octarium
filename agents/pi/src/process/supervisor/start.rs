@@ -6,19 +6,22 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
-    thread,
 };
 
 use anyhow::{Context as _, Result};
 use serde_json::Value;
 
+#[cfg(not(unix))]
+use super::worker::run_process_worker;
+#[cfg(unix)]
+use super::worker::run_process_worker_async;
 use super::{
     super::{
         lifecycle::RuntimeStartError, liveness_bridge::LivenessBridge, transport::set_nonblocking,
     },
-    CHANNEL_CAPACITY, ExitReport, MAX_RUNTIME_SLOTS, ProcessControl, RuntimeHandle,
-    RuntimeSupervisor, RuntimeWorker, StoppingRuntime, stdio,
-    worker::run_process_worker,
+    CHANNEL_CAPACITY, CommandSender, ControlSender, ExitReport, MAX_RUNTIME_SLOTS, ProcessControl,
+    RuntimeHandle, RuntimeSupervisor, RuntimeWorker, StoppingRuntime, WorkerHandle, spawn_task,
+    stdio,
 };
 use crate::domain::SessionId;
 
@@ -219,27 +222,191 @@ impl RuntimeSupervisor {
             .map_err(|error| {
                 super::super::lifecycle::RuntimeStartPhaseError::wrap(error, "pipe_setup", "io")
             })?;
+        let task_runtime = self.task_runtime().clone();
+
         // Nonblocking Unix pipes let readers finish after reap even if an
         // unrelated descendant inherited their write ends. Never close an
         // fd from another thread to try to interrupt a blocked read.
         #[cfg(unix)]
-        if let Err(error) = set_nonblocking(&stdin)
-            .and_then(|()| set_nonblocking(&stdout))
-            .and_then(|()| set_nonblocking(&stderr))
         {
-            // A failed pipe setup still owns a spawned process. Reserve this
-            // session until its kill/reap worker confirms exit. Otherwise
-            // repeated failed starts could create unbounded detached workers.
-            let (control_tx, control_rx) = mpsc::channel();
-            let (done_tx, done_rx) = mpsc::channel();
+            let reader_reaped = Arc::new(AtomicBool::new(false));
+            let image_records = Arc::new(AtomicBool::new(session_file.is_some()));
+            let dropped_output = Arc::new(AtomicUsize::new(0));
+            let (reaped_tx, reaped_rx) = tokio::sync::watch::channel(false);
+            let pipes = stdio::PipeContext {
+                reaped: Arc::clone(&reader_reaped),
+                events: events.clone(),
+                session_id: session_id.clone(),
+                generation,
+                image_records: Arc::clone(&image_records),
+                dropped_output: Arc::clone(&dropped_output),
+            };
+            let (command_tx, command_rx) = tokio::sync::mpsc::channel::<Value>(CHANNEL_CAPACITY);
+            let io_setup = set_nonblocking(&stdin)
+                .and_then(|()| set_nonblocking(&stdout))
+                .and_then(|()| set_nonblocking(&stderr))
+                .and_then(|()| {
+                    let _entered = task_runtime.enter();
+                    let writer = stdio::spawn_writer_async(
+                        &task_runtime,
+                        stdin,
+                        command_rx,
+                        pipes.clone(),
+                        reaped_rx.clone(),
+                    )?;
+                    let stdout_reader = stdio::spawn_stdout_reader_async(
+                        &task_runtime,
+                        stdout,
+                        pipes.clone(),
+                        reaped_rx.clone(),
+                    )?;
+                    let stderr_reader =
+                        stdio::spawn_stderr_reader_async(&task_runtime, stderr, pipes, reaped_rx)?;
+                    Ok((writer, stdout_reader, stderr_reader))
+                });
+            let (writer, stdout_reader, stderr_reader) = match io_setup {
+                Ok(io) => io,
+                Err(error) => {
+                    let (control_tx, control_rx) =
+                        tokio::sync::mpsc::unbounded_channel::<ProcessControl>();
+                    let (done_tx, done_rx) = mpsc::channel();
+                    let reaped = Arc::new(AtomicBool::new(false));
+                    let worker_reaped = Arc::clone(&reaped);
+                    let process_logger = events.logger.clone();
+                    let worker_events = events.clone();
+                    let process_context = process_logger
+                        .as_ref()
+                        .map(|logger| events.producer.context(logger, &session_id.0, generation));
+                    let worker = WorkerHandle::Task(spawn_task(&task_runtime, async move {
+                        let _liveness_bridge = liveness_bridge;
+                        let report = run_process_worker_async(child, control_rx).await;
+                        if let (Some(logger), Some(context)) = (&process_logger, &process_context) {
+                            logger.emit(&crate::instrumentation::PROCESS_EXITED, context, |f| {
+                                f.boolean("forced", matches!(report, ExitReport::Killed { .. }));
+                                f.boolean("has_exit_code", report.code().is_some());
+                                if let Some(code) = report.code() {
+                                    f.unsigned("exit_code_magnitude", code.unsigned_abs() as u64);
+                                    f.boolean("exit_code_negative", code < 0);
+                                }
+                            });
+                        }
+                        let _ = done_tx.send(report);
+                        worker_reaped.store(true, Ordering::Release);
+                        let _ = reaped_tx.send(true);
+                        worker_events.wake_producers();
+                    }));
+                    let _ = control_tx.send(ProcessControl::Kill);
+                    self.stopping.insert(
+                        session_id,
+                        StoppingRuntime {
+                            generation,
+                            events: events.clone(),
+                            deliver_exit: false,
+                            control_tx: ControlSender::Async(control_tx),
+                            worker: RuntimeWorker {
+                                done_rx,
+                                report: None,
+                                reaped,
+                                dropped_output: Arc::new(AtomicUsize::new(0)),
+                                handle: Some(worker),
+                                readers: Vec::new(),
+                                writer: None,
+                            },
+                        },
+                    );
+                    return Err(error)
+                        .context("failed to configure Pi RPC pipes")
+                        .map_err(|error| {
+                            super::super::lifecycle::RuntimeStartPhaseError::wrap(
+                                error,
+                                "pipe_setup",
+                                "io",
+                            )
+                        });
+                }
+            };
+            let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel::<ProcessControl>();
+            let (done_tx, done_rx) = mpsc::channel::<ExitReport>();
             let reaped = Arc::new(AtomicBool::new(false));
             let worker_reaped = Arc::clone(&reaped);
+            let worker_reader_reaped = Arc::clone(&reader_reaped);
             let process_logger = events.logger.clone();
             let worker_events = events.clone();
             let process_context = process_logger
                 .as_ref()
                 .map(|logger| events.producer.context(logger, &session_id.0, generation));
-            let worker = thread::spawn(move || {
+            let worker = WorkerHandle::Task(spawn_task(&task_runtime, async move {
+                let _liveness_bridge = liveness_bridge;
+                let report = run_process_worker_async(child, control_rx).await;
+                if let (Some(logger), Some(context)) = (&process_logger, &process_context) {
+                    logger.emit(&crate::instrumentation::PROCESS_EXITED, context, |f| {
+                        f.boolean("forced", matches!(report, ExitReport::Killed { .. }));
+                        f.boolean("has_exit_code", report.code().is_some());
+                        if let Some(code) = report.code() {
+                            f.unsigned("exit_code_magnitude", code.unsigned_abs() as u64);
+                            f.boolean("exit_code_negative", code < 0);
+                        }
+                    });
+                }
+                let _ = done_tx.send(report);
+                worker_reaped.store(true, Ordering::Release);
+                worker_reader_reaped.store(true, Ordering::Release);
+                let _ = reaped_tx.send(true);
+                worker_events.wake_producers();
+            }));
+
+            self.completions.remove(&session_id);
+            self.runtimes.insert(
+                session_id,
+                RuntimeHandle {
+                    generation,
+                    events,
+                    command_tx: CommandSender::Async(command_tx),
+                    command_capacity: CHANNEL_CAPACITY,
+                    control_tx: ControlSender::Async(control_tx),
+                    worker: RuntimeWorker {
+                        done_rx,
+                        report: None,
+                        reaped,
+                        dropped_output,
+                        handle: Some(worker),
+                        readers: vec![stdout_reader, stderr_reader],
+                        writer: Some(writer),
+                    },
+                },
+            );
+        }
+
+        #[cfg(not(unix))]
+        {
+            let _ = task_runtime;
+            let (command_tx, command_rx) = mpsc::sync_channel::<Value>(CHANNEL_CAPACITY);
+            let reader_reaped = Arc::new(AtomicBool::new(false));
+            let image_records = Arc::new(AtomicBool::new(session_file.is_some()));
+            let dropped_output = Arc::new(AtomicUsize::new(0));
+            let pipes = stdio::PipeContext {
+                reaped: Arc::clone(&reader_reaped),
+                events: events.clone(),
+                session_id: session_id.clone(),
+                generation,
+                image_records: Arc::clone(&image_records),
+                dropped_output: Arc::clone(&dropped_output),
+            };
+            let writer = stdio::spawn_writer(stdin, command_rx, pipes.clone());
+            let stdout_reader = stdio::spawn_stdout_reader(stdout, pipes.clone());
+            let stderr_reader = stdio::spawn_stderr_reader(stderr, pipes);
+
+            let (control_tx, control_rx) = mpsc::channel::<ProcessControl>();
+            let (done_tx, done_rx) = mpsc::channel::<ExitReport>();
+            let reaped = Arc::new(AtomicBool::new(false));
+            let worker_reaped = Arc::clone(&reaped);
+            let worker_reader_reaped = Arc::clone(&reader_reaped);
+            let process_logger = events.logger.clone();
+            let worker_events = events.clone();
+            let process_context = process_logger
+                .as_ref()
+                .map(|logger| events.producer.context(logger, &session_id.0, generation));
+            let worker = WorkerHandle::Thread(std::thread::spawn(move || {
                 let _liveness_bridge = liveness_bridge;
                 let report = run_process_worker(&mut child, &control_rx);
                 if let (Some(logger), Some(context)) = (&process_logger, &process_context) {
@@ -254,108 +421,31 @@ impl RuntimeSupervisor {
                 }
                 let _ = done_tx.send(report);
                 worker_reaped.store(true, Ordering::Release);
-                // A reader may be parked on a full queue. Reaping is the event
-                // that lets it abandon its undeliverable tail.
+                worker_reader_reaped.store(true, Ordering::Release);
                 worker_events.wake_producers();
-            });
-            let _ = control_tx.send(ProcessControl::Kill);
-            self.stopping.insert(
+            }));
+
+            self.completions.remove(&session_id);
+            self.runtimes.insert(
                 session_id,
-                StoppingRuntime {
+                RuntimeHandle {
                     generation,
-                    events: events.clone(),
-                    deliver_exit: false,
-                    control_tx,
+                    events,
+                    command_tx: CommandSender::Sync(command_tx),
+                    command_capacity: CHANNEL_CAPACITY,
+                    control_tx: ControlSender::Sync(control_tx),
                     worker: RuntimeWorker {
                         done_rx,
                         report: None,
                         reaped,
-                        dropped_output: Arc::new(AtomicUsize::new(0)),
+                        dropped_output,
                         handle: Some(worker),
-                        readers: Vec::new(),
-                        writer: None,
+                        readers: vec![stdout_reader, stderr_reader],
+                        writer: Some(writer),
                     },
                 },
             );
-            return Err(error)
-                .context("failed to configure Pi RPC pipes")
-                .map_err(|error| {
-                    super::super::lifecycle::RuntimeStartPhaseError::wrap(error, "pipe_setup", "io")
-                });
         }
-        let (command_tx, command_rx) = mpsc::sync_channel::<Value>(CHANNEL_CAPACITY);
-
-        // The writer owns stdin, so dropping the last command sender closes Pi's
-        // input, which is Pi's documented request to dispose its runtime and exit.
-        let reader_reaped = Arc::new(AtomicBool::new(false));
-        // Resumed history may return image records before any new prompt is written.
-        let image_records = Arc::new(AtomicBool::new(session_file.is_some()));
-        let dropped_output = Arc::new(AtomicUsize::new(0));
-
-        let pipes = stdio::PipeContext {
-            reaped: Arc::clone(&reader_reaped),
-            events: events.clone(),
-            session_id: session_id.clone(),
-            generation,
-            image_records: Arc::clone(&image_records),
-            dropped_output: Arc::clone(&dropped_output),
-        };
-        let writer = stdio::spawn_writer(stdin, command_rx, pipes.clone());
-        let stdout_reader = stdio::spawn_stdout_reader(stdout, pipes.clone());
-        let stderr_reader = stdio::spawn_stderr_reader(stderr, pipes);
-
-        let (control_tx, control_rx) = mpsc::channel::<ProcessControl>();
-        let (done_tx, done_rx) = mpsc::channel::<ExitReport>();
-        let reaped = Arc::new(AtomicBool::new(false));
-        let worker_reaped = Arc::clone(&reaped);
-        let worker_reader_reaped = Arc::clone(&reader_reaped);
-        let process_logger = events.logger.clone();
-        let worker_events = events.clone();
-        let process_context = process_logger
-            .as_ref()
-            .map(|logger| events.producer.context(logger, &session_id.0, generation));
-        let worker = thread::spawn(move || {
-            let _liveness_bridge = liveness_bridge;
-            let report = run_process_worker(&mut child, &control_rx);
-            if let (Some(logger), Some(context)) = (&process_logger, &process_context) {
-                logger.emit(&crate::instrumentation::PROCESS_EXITED, context, |f| {
-                    f.boolean("forced", matches!(report, ExitReport::Killed { .. }));
-                    f.boolean("has_exit_code", report.code().is_some());
-                    if let Some(code) = report.code() {
-                        f.unsigned("exit_code_magnitude", code.unsigned_abs() as u64);
-                        f.boolean("exit_code_negative", code < 0);
-                    }
-                });
-            }
-            // The process owner and stop result cannot wait for the UI queue.
-            let _ = done_tx.send(report);
-            worker_reaped.store(true, Ordering::Release);
-            worker_reader_reaped.store(true, Ordering::Release);
-            // A reader may be parked on a full queue; reaping releases it so the
-            // abort predicate can abandon undeliverable output.
-            worker_events.wake_producers();
-        });
-
-        self.completions.remove(&session_id);
-        self.runtimes.insert(
-            session_id,
-            RuntimeHandle {
-                generation,
-                events,
-                command_tx,
-                command_capacity: CHANNEL_CAPACITY,
-                control_tx,
-                worker: RuntimeWorker {
-                    done_rx,
-                    report: None,
-                    reaped,
-                    dropped_output,
-                    handle: Some(worker),
-                    readers: vec![stdout_reader, stderr_reader],
-                    writer: Some(writer),
-                },
-            },
-        );
         Ok(generation)
     }
 }

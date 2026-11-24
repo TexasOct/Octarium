@@ -138,3 +138,81 @@ fn failed_write_retries_latest_without_reapplying_a_patch() {
     assert_eq!(watch.try_changed(), Ok(None));
     assert!(!store.save_status().is_dirty());
 }
+
+#[test]
+fn prepare_and_start_on_runs_writes_on_injected_runtime_and_flushes() {
+    let dir = tempfile::tempdir().unwrap();
+    let prepared = ClientStore::prepare(dir.path()).unwrap();
+    assert_eq!(
+        ClientStore::prepare(dir.path()).err().unwrap().code,
+        ErrorCode::Busy
+    );
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("test-client-store")
+        .build()
+        .unwrap();
+    let store = prepared.start_on(runtime.handle()).unwrap();
+    let a = workspace("local", "a");
+    let selector = Selector::layout(a.clone());
+    let ticket = store
+        .submit(layout_patch(&a, &store.read(&selector), 480))
+        .unwrap();
+    assert_eq!(
+        ticket.wait(WAIT),
+        FlushOutcome::Durable {
+            through: ticket.accepted_revision()
+        }
+    );
+    drop(store);
+    let reopened = loop {
+        match ClientStore::open_on(dir.path(), runtime.handle()) {
+            Ok(store) => break store,
+            Err(error) if error.code == ErrorCode::Busy => {
+                std::thread::sleep(Duration::from_millis(1))
+            }
+            Err(error) => panic!("reopen after drop: {error}"),
+        }
+    };
+    assert_eq!(
+        reopened.read(&selector).value.layout.regions[2].preferred_extent,
+        480
+    );
+}
+
+#[test]
+fn start_on_uses_injected_runtime_and_closes_on_save_panic() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("test-presentation-pool")
+        .build()
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let store = ClientStore::start_on(Document::default(), runtime.handle(), move |_| {
+        tx.send((
+            tokio::runtime::Handle::try_current().is_ok(),
+            std::thread::current().name().map(str::to_owned),
+        ))
+        .unwrap();
+        panic!("simulated save panic");
+    })
+    .unwrap();
+    let a = workspace("local", "a");
+    let selector = Selector::layout(a.clone());
+    let (_, mut watch) = store.watch(selector.clone());
+    let ticket = store
+        .submit(layout_patch(&a, &store.read(&selector), 440))
+        .unwrap();
+    let (in_runtime, thread_name) = rx.recv_timeout(WAIT).unwrap();
+    assert!(in_runtime);
+    assert_eq!(thread_name.as_deref(), Some("test-presentation-pool"));
+    assert!(matches!(ticket.wait(WAIT), FlushOutcome::Failed(_)));
+    assert_eq!(
+        watch.recv_timeout(WAIT).unwrap().revision,
+        ticket.accepted_revision()
+    );
+    assert_eq!(
+        watch.recv_timeout(WAIT),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+}

@@ -33,7 +33,7 @@ fn retained_old_response_crosses_replacement_only_after_actual_reader_delivery_a
     });
     let mut old = supervisor.runtimes.remove(&session).unwrap();
     old.worker.reaped.store(true, Ordering::Release);
-    old.worker.readers.push(reader);
+    old.worker.readers.push(WorkerHandle::Thread(reader));
     old.worker.report = Some(ExitReport::Exited { code: Some(0) });
     supervisor.stopping.insert(session.clone(), old.into());
     let (replacement, replacement_commands) = channel_runtime(2, 2);
@@ -357,7 +357,7 @@ fn reaped_reader_waiting_on_full_queue_preserves_record_and_exit() {
     // real reader finishes after reap by reporting a discarded tail.
     readers.insert(
         0,
-        std::thread::spawn(move || {
+        WorkerHandle::Thread(std::thread::spawn(move || {
             let outcome = reader.join();
             // Dropping the sender on test panic also releases this wait.
             let _ = reader_release_rx.recv();
@@ -365,7 +365,7 @@ fn reaped_reader_waiting_on_full_queue_preserves_record_and_exit() {
                 Ok(outcome) => outcome,
                 Err(panic) => std::panic::resume_unwind(panic),
             }
-        }),
+        })),
     );
     assert!(fake_process::wait_for_marker_path(
         &directory.path().join("ready"),

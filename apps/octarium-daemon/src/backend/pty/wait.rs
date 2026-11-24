@@ -1,11 +1,20 @@
-//! PTY readiness and coalescing ingress wakeups. This owns no child/process state.
-use std::{io, time::Instant};
+//! Coalescing ingress wakeups and their async readiness registration. This owns
+//! no child/process state.
+use std::io;
 #[cfg(unix)]
-use std::{
-    io::{Read, Write},
-    os::{fd::AsRawFd, unix::net::UnixStream},
-    sync::Arc,
-};
+use std::{io::Write, os::unix::net::UnixStream, sync::Arc};
+
+/// The wake socket as an owned descriptor for async readiness.
+#[cfg(unix)]
+pub(super) struct PipeFd(pub(super) std::fs::File);
+#[cfg(unix)]
+impl std::os::fd::AsRawFd for PipeFd {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(&self.0)
+    }
+}
+#[cfg(not(unix))]
+pub(super) struct PipeFd;
 
 #[derive(Clone)]
 pub(super) struct Wake {
@@ -54,84 +63,21 @@ impl Wake {
 }
 
 impl Wait {
-    /// The caller checks child/sync/close deadlines on every bounded work turn.
-    /// `read_open` is latched off after EOF so persistent POLLHUP cannot spin.
-    pub(super) fn wait(
-        &mut self,
-        #[cfg(unix)] pty: std::os::fd::RawFd,
-        read_open: bool,
-        writing: bool,
-        deadline: Instant,
-    ) -> io::Result<()> {
+    /// Hand the wake socket to async readiness. The socket is already
+    /// nonblocking, and a full socket keeps containing a wake.
+    pub(super) fn into_async(self) -> std::io::Result<tokio::io::unix::AsyncFd<PipeFd>> {
         #[cfg(unix)]
         {
-            let mut fds = [
-                libc::pollfd {
-                    fd: self.reader.as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-                libc::pollfd {
-                    fd: if read_open || writing { pty } else { -1 },
-                    events: if read_open { libc::POLLIN } else { 0 }
-                        | if writing { libc::POLLOUT } else { 0 },
-                    revents: 0,
-                },
-            ];
-            loop {
-                // Ceiling avoids a sub-ms busy loop before a real deadline.
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                let millis = remaining.as_millis().saturating_add(u128::from(
-                    !remaining.subsec_nanos().is_multiple_of(1_000_000),
-                ));
-                let timeout = millis.min(i32::MAX as u128) as i32;
-                let result = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, timeout) };
-                if result < 0 {
-                    let error = io::Error::last_os_error();
-                    if error.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    return Err(error);
-                }
-                if fds.iter().any(|fd| fd.revents & libc::POLLNVAL != 0) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::BrokenPipe,
-                        "Terminal descriptor closed",
-                    ));
-                }
-                // Bounded drain: a continuously active producer must not keep
-                // the worker here instead of servicing PTY/close deadlines.
-                // Remaining bytes keep the next poll ready. Producers enqueue
-                // first; remaining bounded queue work is tracked separately.
-                if fds[0].revents != 0 {
-                    let mut bytes = [0; 256];
-                    for _ in 0..16 {
-                        match self.reader.read(&mut bytes) {
-                            Ok(0) => {
-                                return Err(io::Error::new(
-                                    io::ErrorKind::BrokenPipe,
-                                    "Terminal wake channel closed",
-                                ));
-                            }
-                            Ok(_) => {}
-                            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                            Err(error) => return Err(error),
-                        }
-                    }
-                }
-                return Ok(());
-            }
+            let file = std::fs::File::from(std::os::fd::OwnedFd::from(self.reader));
+            tokio::io::unix::AsyncFd::with_interest(PipeFd(file), tokio::io::Interest::READABLE)
         }
         #[cfg(not(unix))]
         {
-            let _ = (read_open, writing);
-            std::thread::sleep(
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(std::time::Duration::from_millis(8)),
-            );
-            Ok(())
+            let _ = self;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "PTY wake requires Unix",
+            ))
         }
     }
 }

@@ -676,3 +676,29 @@ fn abrupt_exit_preserves_accepted_updates_then_reports_connection_failure() {
     assert!(events.iter().any(|event| matches!(event, Event::Update(_))));
     connection.shutdown(Duration::from_secs(3)).unwrap();
 }
+
+#[test]
+fn injected_runtime_drives_acp_connection_and_closes_cleanly() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("acp-test-injected")
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut connection = AcpConnection::connect_on(
+        config("normal"),
+        SessionOptions::new(std::env::current_dir().unwrap()),
+        runtime.handle(),
+    )
+    .unwrap();
+    let prompt_id = prompt(&connection);
+    let events = wait(&connection, |events| {
+        events
+            .iter()
+            .any(|event| matches!(event, Event::PromptFinished { id, result: Ok(_) } if *id == prompt_id))
+    });
+    assert!(events.iter().any(|event| matches!(event, Event::Update(_))));
+    connection.shutdown(Duration::from_secs(3)).unwrap();
+    let events = connection.poll();
+    assert!(matches!(events.last(), Some(Event::Closed(Ok(())))));
+}

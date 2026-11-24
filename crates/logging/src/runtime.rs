@@ -445,7 +445,7 @@ impl Shared {
         }
     }
 
-    fn report_advisories(&self, all: bool) {
+    pub(crate) fn report_advisories(&self, all: bool) {
         let summaries = self
             .advisories
             .lock()
@@ -474,7 +474,7 @@ impl Shared {
         }
     }
 
-    fn report_drops(&self) {
+    pub(crate) fn report_drops(&self) {
         let health = self.health();
         let count = health.text().dropped() + health.json().dropped() + health.stderr().dropped();
         let previous = self.last_reported_drops.load(Ordering::Relaxed);
@@ -883,14 +883,17 @@ fn start_with_stderr(
     let guard = LoggingGuard { logger };
     // Queue startup metadata before workers can contend on admission.
     shared.emit(&STARTED, &LogContext::new(), |_| {});
+    let mut files_worker_started = false;
     if let Some(storage) = storage {
         let worker_shared = shared.clone();
         let delivery = files.clone();
         if std::thread::Builder::new()
             .name("octarium-log-files".into())
             .spawn(move || crate::storage::file_worker(delivery, storage, worker_shared))
-            .is_err()
+            .is_ok()
         {
+            files_worker_started = true;
+        } else {
             files
                 .states
                 .iter()
@@ -914,24 +917,29 @@ fn start_with_stderr(
     } else {
         stderr.finish();
     }
-    let weak = Arc::downgrade(&shared);
-    std::thread::Builder::new()
-        .name("octarium-log-control".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_millis(100));
-                let Some(shared) = weak.upgrade() else {
-                    break;
-                };
-                if shared.closed.load(Ordering::Acquire) {
-                    break;
+    // The file worker already wakes every 100 ms to flush and clean up, so it
+    // owns the periodic control work instead of a third thread with its own
+    // timer. A sink without files still needs that timer.
+    if !files_worker_started {
+        let weak = Arc::downgrade(&shared);
+        std::thread::Builder::new()
+            .name("octarium-log-control".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let Some(shared) = weak.upgrade() else {
+                        break;
+                    };
+                    if shared.closed.load(Ordering::Acquire) {
+                        break;
+                    }
+                    shared.expire_diagnostic();
+                    shared.report_advisories(false);
+                    shared.report_drops();
                 }
-                shared.expire_diagnostic();
-                shared.report_advisories(false);
-                shared.report_drops();
-            }
-        })
-        .map_err(|_| InitError::WorkerUnavailable)?;
+            })
+            .map_err(|_| InitError::WorkerUnavailable)?;
+    }
     if let Some(diagnostic) = options.diagnostic {
         let _ = guard.logger.start_diagnostic(diagnostic);
     }

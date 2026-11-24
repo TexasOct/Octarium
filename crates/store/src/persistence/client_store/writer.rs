@@ -1,13 +1,14 @@
 use std::{
+    fs::File,
     io::{Read, Write},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     sync::{Arc, Condvar, Mutex, Weak, mpsc},
-    thread,
     time::{Duration, Instant},
 };
 
 use octarium_api::{BackendError, ErrorCode};
 use octarium_sync::PoisonExt;
+use tokio::{runtime::Handle, sync::Notify};
 
 use super::{Patch, Revision, Selector, Versioned, document::Document};
 use crate::persistence::private_directory::Directory;
@@ -62,15 +63,50 @@ impl SaveTicket {
     }
 }
 
+/// Locked and validated presentation state ready to attach to a runtime.
+pub struct PreparedClientStore {
+    document: Document,
+    path: PathBuf,
+    directory: Directory,
+    lock: File,
+}
+
+impl PreparedClientStore {
+    /// Attach the writer task to `runtime` without leaving an idle writer thread parked.
+    pub fn start_on(self, runtime: &Handle) -> Result<ClientStore, BackendError> {
+        let Self {
+            document,
+            path,
+            directory,
+            lock,
+        } = self;
+        ClientStore::start_on(document, runtime, move |doc| {
+            let _lock = &lock;
+            let mut bytes = BoundedBytes(Vec::new());
+            serde_json::to_writer(&mut bytes, doc).map_err(|error| {
+                if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
+                    oversized()
+                } else {
+                    BackendError::new(ErrorCode::WriteFailed, error.to_string())
+                }
+            })?;
+            directory.verify_path(&path)?;
+            directory.write(STEM, &bytes.0)?;
+            directory.verify_path(&path)
+        })
+    }
+}
+
 /// Per-process presentation owner. Open once per directory and clone the handle
 /// for windows/Settings. Disk work is confined to the writer after `open`.
 #[derive(Clone)]
 pub struct ClientStore(Arc<Owner>);
 
 impl ClientStore {
-    /// Blocking startup, with no legacy reads. `data_dir` is the absolute client
-    /// data root; the writer owns only its dedicated private child namespace.
-    pub fn open(data_dir: &Path) -> Result<Self, BackendError> {
+    /// Blocking lock and document validation, without starting the background writer yet.
+    /// Hosts can call this before their shared Tokio runtime is adopted, then finish
+    /// startup with `PreparedClientStore::start_on`.
+    pub fn prepare(data_dir: &Path) -> Result<PreparedClientStore, BackendError> {
         if !data_dir.is_absolute() || data_dir.components().any(|c| c == Component::ParentDir) {
             return Err(super::document::invalid(
                 "presentation data directory must be absolute and contain no parent traversal",
@@ -103,24 +139,36 @@ impl ClientStore {
             Document::default()
         };
         directory.verify_path(&path)?;
-        Self::start(document, move |doc| {
-            let _lock = &lock;
-            let mut bytes = BoundedBytes(Vec::new());
-            serde_json::to_writer(&mut bytes, doc).map_err(|error| {
-                if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
-                    oversized()
-                } else {
-                    BackendError::new(ErrorCode::WriteFailed, error.to_string())
-                }
-            })?;
-            directory.verify_path(&path)?;
-            directory.write(STEM, &bytes.0)?;
-            directory.verify_path(&path)
+        Ok(PreparedClientStore {
+            document,
+            path,
+            directory,
+            lock,
         })
     }
 
+    /// Blocking startup, with no legacy reads. `data_dir` is the absolute client
+    /// data root; the writer owns only its dedicated private child namespace.
+    pub fn open(data_dir: &Path) -> Result<Self, BackendError> {
+        Self::open_on(data_dir, crate::persistence::standalone_runtime()?)
+    }
+
+    /// Blocking startup using the caller-supplied Tokio runtime for write turns.
+    pub fn open_on(data_dir: &Path, runtime: &Handle) -> Result<Self, BackendError> {
+        Self::prepare(data_dir)?.start_on(runtime)
+    }
+
+    #[cfg(test)]
     pub(super) fn start(
         document: Document,
+        save: impl FnMut(&Document) -> Result<(), BackendError> + Send + 'static,
+    ) -> Result<Self, BackendError> {
+        Self::start_on(document, crate::persistence::standalone_runtime()?, save)
+    }
+
+    pub(super) fn start_on(
+        document: Document,
+        runtime: &Handle,
         save: impl FnMut(&Document) -> Result<(), BackendError> + Send + 'static,
     ) -> Result<Self, BackendError> {
         let revision = document.revision;
@@ -137,12 +185,10 @@ impl ClientStore {
                 closed: false,
             }),
             changed: Condvar::new(),
+            wake: Notify::new(),
         });
         let worker_shared = shared.clone();
-        thread::Builder::new()
-            .name("client-presentation-writer".into())
-            .spawn(move || worker(worker_shared, save))
-            .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.to_string()))?;
+        runtime.spawn(worker(worker_shared, runtime.clone(), save));
         Ok(Self(Arc::new(Owner { shared })))
     }
 
@@ -200,6 +246,7 @@ impl ClientStore {
         }
         if !keys.is_empty() {
             shared.changed.notify_all();
+            shared.wake.notify_one();
         }
         Ok(SaveTicket {
             revision: state.document.revision,
@@ -223,6 +270,7 @@ impl ClientStore {
         let mut state = shared.state.lock_or_recover();
         state.receipts.failure = None;
         shared.changed.notify_all();
+        shared.wake.notify_one();
         SaveTicket {
             revision: state.document.revision,
             shared: shared.clone(),
@@ -334,12 +382,14 @@ impl Drop for Owner {
     fn drop(&mut self) {
         self.shared.state.lock_or_recover().closing = true;
         self.shared.changed.notify_all();
+        self.shared.wake.notify_one();
     }
 }
 
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
+    wake: Notify,
 }
 
 impl Shared {
@@ -417,7 +467,11 @@ impl Receipts {
     }
 }
 
-fn worker(shared: Arc<Shared>, save: impl FnMut(&Document) -> Result<(), BackendError>) {
+async fn worker(
+    shared: Arc<Shared>,
+    runtime: Handle,
+    save: impl FnMut(&Document) -> Result<(), BackendError> + Send + 'static,
+) {
     // Close receipt/watcher waits even if the worker unwinds. Release the writer
     // resource first so a new owner can open as soon as closure is visible.
     struct Close(Arc<Shared>);
@@ -438,32 +492,60 @@ fn worker(shared: Arc<Shared>, save: impl FnMut(&Document) -> Result<(), Backend
         }
     }
     let _close = Close(shared.clone());
-    let mut save = save;
+    let mut save = Some(save);
     loop {
-        let mut state = shared.state.lock_or_recover();
-        let ready = |state: &State| {
-            state.receipts.failure.is_none() && state.document.revision > state.receipts.durable
+        let notified = shared.wake.notified();
+        let next = {
+            let mut state = shared.state.lock_or_recover();
+            let ready = state.receipts.failure.is_none()
+                && state.document.revision > state.receipts.durable;
+            if ready {
+                let snapshot = state.document.clone();
+                let revision = snapshot.revision;
+                state.receipts.writing = Some(revision);
+                Some((snapshot, revision))
+            } else if state.closing {
+                return;
+            } else {
+                None
+            }
         };
-        while !ready(&state) {
-            if state.closing {
+        let Some((snapshot, revision)) = next else {
+            notified.await;
+            continue;
+        };
+        let mut writer = save.take().expect("presentation save closure");
+        match runtime
+            .spawn_blocking(move || {
+                let outcome = writer(&snapshot);
+                (writer, outcome)
+            })
+            .await
+        {
+            Ok((writer, outcome)) => {
+                save = Some(writer);
+                shared
+                    .state
+                    .lock_or_recover()
+                    .receipts
+                    .complete(revision, outcome);
+                shared.changed.notify_all();
+            }
+            Err(join_error) => {
+                let error = if join_error.is_panic() {
+                    BackendError::new(ErrorCode::WorkerFailed, "presentation writer panicked")
+                } else {
+                    BackendError::new(ErrorCode::Closed, "presentation writer cancelled")
+                };
+                shared
+                    .state
+                    .lock_or_recover()
+                    .receipts
+                    .complete(revision, Err(error));
+                shared.changed.notify_all();
                 return;
             }
-            state = shared
-                .changed
-                .wait(state)
-                .unwrap_or_else(|poison| poison.into_inner());
         }
-        let snapshot = state.document.clone();
-        let revision = snapshot.revision;
-        state.receipts.writing = Some(revision);
-        drop(state);
-        let outcome = save(&snapshot);
-        shared
-            .state
-            .lock_or_recover()
-            .receipts
-            .complete(revision, outcome);
-        shared.changed.notify_all();
     }
 }
 

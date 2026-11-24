@@ -188,3 +188,50 @@ fn a_failed_observer_cannot_strand_other_clients_or_change_the_outcome() {
         RequestPoll::Ready(Ok(7))
     ));
 }
+
+fn scheduling_sequence() -> RequestSequence {
+    RequestSequence::new(ServiceId {
+        backend: crate::BackendId::parse("admission-wake").unwrap(),
+        epoch: 1,
+    })
+}
+
+#[test]
+fn admission_wakes_the_owner_and_a_refused_admission_does_not() {
+    let sequence = scheduling_sequence();
+    let calls = Arc::new(AtomicUsize::new(0));
+    sequence.set_wake(Some(counter(&calls)));
+    let (queue, receiver) = RequestQueue::<u8, u8>::bounded_with_sequence(
+        sequence.clone(),
+        NonZeroUsize::new(1).unwrap(),
+    );
+    queue.submit(7_u8).unwrap();
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "admission must wake the owner"
+    );
+    // A full queue refuses without admitting anything, so it must not wake.
+    assert!(queue.submit(8_u8).is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(receiver.try_recv().unwrap().payload, 7);
+    queue.submit(9_u8).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn removing_the_wake_stops_admission_notifications() {
+    let sequence = scheduling_sequence();
+    let calls = Arc::new(AtomicUsize::new(0));
+    sequence.set_wake(Some(counter(&calls)));
+    let (queue, receiver) = RequestQueue::<u8, u8>::bounded_with_sequence(
+        sequence.clone(),
+        NonZeroUsize::new(2).unwrap(),
+    );
+    queue.submit(1_u8).unwrap();
+    sequence.set_wake(None);
+    queue.submit(2_u8).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(receiver.try_recv().unwrap().payload, 1);
+    assert_eq!(receiver.try_recv().unwrap().payload, 2);
+}

@@ -3,12 +3,16 @@ use std::{
     fmt,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::{Receiver, Sender, SyncSender, TrySendError},
+        mpsc::{Receiver, TrySendError},
     },
+    time::{Duration, Instant},
+};
+#[cfg(any(not(unix), test))]
+use std::{
+    sync::mpsc::{Sender, SyncSender},
     thread::JoinHandle,
-    time::Duration,
 };
 
 use serde_json::Value;
@@ -16,6 +20,8 @@ use serde_json::Value;
 pub use self::commands::RuntimeCommandError;
 #[cfg(test)]
 use self::stdio::command_has_images;
+#[cfg(not(unix))]
+use self::worker::run_process_worker;
 use self::worker::{ExitReport, ProcessControl};
 #[cfg(test)]
 use self::worker::{ProcessObservation, run_process_worker};
@@ -205,6 +211,7 @@ impl EventSender {
     /// is re-evaluated whenever space frees or the process is reaped. Unlike
     /// [`Self::try_send`] this path may block, so it is only used by producers
     /// (pipe readers) and never by a caller on a UI thread.
+    #[cfg(any(not(unix), test))]
     pub(super) fn send_blocking(
         &self,
         event: RuntimeEvent,
@@ -227,10 +234,176 @@ impl EventSender {
         true
     }
 
+    #[cfg(unix)]
+    pub(super) async fn send_async(
+        &self,
+        event: RuntimeEvent,
+        bytes: usize,
+        abort: impl FnMut(&RuntimeEvent) -> bool,
+    ) -> bool {
+        let is_history_reply = matches!(
+            &event.kind,
+            RuntimeEventKind::Record(DecodedRecord::Response(reply))
+                if reply.id.is_some() && reply.command.as_deref() == Some("get_entries")
+        );
+        if self
+            .queue
+            .send_async_with_history_reserve(event, bytes, is_history_reply, abort)
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        self.notify();
+        true
+    }
+
     /// Release producers waiting on a full queue so they can re-evaluate their
     /// abort predicate. Called when this generation's process is reaped.
     pub(super) fn wake_producers(&self) {
         self.queue.wake_producers();
+    }
+}
+
+fn standalone_runtime() -> &'static tokio::runtime::Handle {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("octarium-pi-tasks")
+                .enable_all()
+                .build()
+                .expect("octarium-pi Tokio runtime must start")
+        })
+        .handle()
+}
+
+#[derive(Debug)]
+pub(super) struct AsyncTaskHandle {
+    handle: tokio::task::JoinHandle<()>,
+    done: Arc<(Mutex<bool>, Condvar)>,
+}
+
+pub(super) fn spawn_task<F>(runtime: &tokio::runtime::Handle, future: F) -> AsyncTaskHandle
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let done = Arc::new((Mutex::new(false), Condvar::new()));
+    let task_done = Arc::clone(&done);
+    let handle = runtime.spawn(async move {
+        struct Guard(Arc<(Mutex<bool>, Condvar)>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                *self.0.0.lock().unwrap_or_else(|p| p.into_inner()) = true;
+                self.0.1.notify_all();
+            }
+        }
+        let _guard = Guard(task_done);
+        future.await;
+    });
+    AsyncTaskHandle { handle, done }
+}
+
+#[derive(Debug)]
+pub(super) enum WorkerHandle {
+    #[cfg(any(not(unix), test))]
+    Thread(JoinHandle<()>),
+    Task(AsyncTaskHandle),
+}
+
+impl WorkerHandle {
+    pub(super) fn is_finished(&self) -> bool {
+        match self {
+            #[cfg(any(not(unix), test))]
+            Self::Thread(handle) => handle.is_finished(),
+            Self::Task(handle) => {
+                *handle.done.0.lock().unwrap_or_else(|p| p.into_inner())
+                    || handle.handle.is_finished()
+            }
+        }
+    }
+
+    fn wait_until(&self, deadline: Instant) -> bool {
+        match self {
+            #[cfg(any(not(unix), test))]
+            Self::Thread(handle) => handle.is_finished(),
+            Self::Task(handle) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let guard = handle.done.0.lock().unwrap_or_else(|p| p.into_inner());
+                let (guard, _) = handle
+                    .done
+                    .1
+                    .wait_timeout_while(guard, remaining, |done| {
+                        !*done && !handle.handle.is_finished()
+                    })
+                    .unwrap_or_else(|p| p.into_inner());
+                *guard || handle.handle.is_finished()
+            }
+        }
+    }
+
+    pub(super) fn join(self) -> std::thread::Result<()> {
+        match self {
+            #[cfg(any(not(unix), test))]
+            Self::Thread(handle) => handle.join(),
+            Self::Task(handle) => {
+                let guard = handle.done.0.lock().unwrap_or_else(|p| p.into_inner());
+                let guard = handle
+                    .done
+                    .1
+                    .wait_while(guard, |done| !*done && !handle.handle.is_finished())
+                    .unwrap_or_else(|p| p.into_inner());
+                if *guard {
+                    Ok(())
+                } else {
+                    Err(Box::new("Pi async task ended abnormally"))
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+enum CommandSender {
+    #[cfg(any(not(unix), test))]
+    Sync(SyncSender<Value>),
+    #[cfg(unix)]
+    Async(tokio::sync::mpsc::Sender<Value>),
+}
+
+impl CommandSender {
+    fn try_send(&self, command: Value) -> std::result::Result<(), TrySendError<Value>> {
+        match self {
+            #[cfg(any(not(unix), test))]
+            Self::Sync(sender) => sender.try_send(command),
+            #[cfg(unix)]
+            Self::Async(sender) => sender.try_send(command).map_err(|error| match error {
+                tokio::sync::mpsc::error::TrySendError::Full(value) => TrySendError::Full(value),
+                tokio::sync::mpsc::error::TrySendError::Closed(value) => {
+                    TrySendError::Disconnected(value)
+                }
+            }),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum ControlSender {
+    #[cfg(any(not(unix), test))]
+    Sync(Sender<ProcessControl>),
+    #[cfg(unix)]
+    Async(tokio::sync::mpsc::UnboundedSender<ProcessControl>),
+}
+
+impl ControlSender {
+    fn send(&self, control: ProcessControl) -> Result<(), ()> {
+        match self {
+            #[cfg(any(not(unix), test))]
+            Self::Sync(sender) => sender.send(control).map_err(|_| ()),
+            #[cfg(unix)]
+            Self::Async(sender) => sender.send(control).map_err(|_| ()),
+        }
     }
 }
 
@@ -244,9 +417,9 @@ struct RuntimeWorker {
     report: Option<ExitReport>,
     reaped: Arc<AtomicBool>,
     dropped_output: Arc<AtomicUsize>,
-    handle: Option<JoinHandle<()>>,
-    readers: Vec<JoinHandle<()>>,
-    writer: Option<JoinHandle<()>>,
+    handle: Option<WorkerHandle>,
+    readers: Vec<WorkerHandle>,
+    writer: Option<WorkerHandle>,
 }
 
 impl fmt::Debug for RuntimeWorker {
@@ -275,8 +448,25 @@ impl RuntimeWorker {
     }
 
     fn io_finished(&self) -> bool {
-        self.readers.iter().all(JoinHandle::is_finished)
-            && self.writer.as_ref().is_none_or(JoinHandle::is_finished)
+        self.readers.iter().all(WorkerHandle::is_finished)
+            && self.writer.as_ref().is_none_or(WorkerHandle::is_finished)
+    }
+
+    fn wait_io_finished(&self, deadline: Instant) {
+        for reader in &self.readers {
+            if !reader.is_finished() && Instant::now() < deadline {
+                let _ = reader.wait_until(deadline);
+            }
+        }
+        if let Some(writer) = &self.writer
+            && !writer.is_finished()
+            && Instant::now() < deadline
+        {
+            let _ = writer.wait_until(deadline);
+        }
+        while !self.io_finished() && Instant::now() < deadline {
+            std::thread::sleep(WORKER_POLL_INTERVAL);
+        }
     }
 
     fn join(&mut self) {
@@ -296,9 +486,9 @@ impl RuntimeWorker {
 struct RuntimeHandle {
     generation: u64,
     events: EventSender,
-    command_tx: SyncSender<Value>,
+    command_tx: CommandSender,
     command_capacity: usize,
-    control_tx: Sender<ProcessControl>,
+    control_tx: ControlSender,
     worker: RuntimeWorker,
 }
 
@@ -308,7 +498,7 @@ struct StoppingRuntime {
     events: EventSender,
     /// True only when a naturally exited generation still owes Exited delivery.
     deliver_exit: bool,
-    control_tx: Sender<ProcessControl>,
+    control_tx: ControlSender,
     worker: RuntimeWorker,
 }
 
@@ -339,6 +529,7 @@ impl From<RuntimeHandle> for StoppingRuntime {
 pub struct RuntimeSupervisor {
     pi_path: PathBuf,
     shared_runtime: bool,
+    task_runtime: Option<tokio::runtime::Handle>,
     #[cfg(test)]
     resolved_runtime: Option<crate::runtime::ResolvedRuntime>,
     liveness_bridge: Option<Arc<LivenessBridge>>,
@@ -383,6 +574,7 @@ impl RuntimeSupervisor {
         Self {
             pi_path: pi_path.into(),
             shared_runtime: false,
+            task_runtime: None,
             #[cfg(test)]
             resolved_runtime: None,
             liveness_bridge: None,
@@ -417,6 +609,18 @@ impl RuntimeSupervisor {
         let mut supervisor = Self::new("pi");
         supervisor.shared_runtime = true;
         supervisor
+    }
+
+    /// Share the caller's Tokio runtime for Pi child stdio and process supervision tasks.
+    pub fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
+        self.task_runtime = Some(runtime);
+        self
+    }
+
+    fn task_runtime(&self) -> &tokio::runtime::Handle {
+        self.task_runtime
+            .as_ref()
+            .unwrap_or_else(|| standalone_runtime())
     }
 
     pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {

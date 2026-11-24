@@ -92,8 +92,11 @@ order branch entries and introduce no second metadata or draft file. See
 [cursor regressions](src/workspaces/api/tests/session_read_cursors.rs).
 
 Composer documents atomically replace all three text/image/UTF-8 file slots plus imported
-queue-transfer receipts in a private client-local namespace. The bounded worker
-performs IO off the caller; accepted commits survive observer/port destruction.
+queue-transfer receipts in a private client-local namespace, one JSON file per
+backend/workspace/session. The client supplies its shared executor. Bounded
+queues preserve load/commit order for the same destination across ports; up to
+four document jobs can run on the blocking pool at once. Accepted commits
+survive observer/port destruction. No format migration is required.
 Revision CAS uses a stable process lock, and an identical transaction can retry
 an uncertain post-rename receipt. Directory durability is retried even when mkdir
 already succeeded. Sending/clearing payloads retains import proofs. Independent
@@ -178,9 +181,12 @@ confirmation, and current project membership/visibility; the Store does not infe
 any of those facts. A window's accepted navigation revision can fence its own
 pending navigation; it is not a service or observation generation.
 
-`submit` accepts into memory immediately. The single writer coalesces full
-snapshots and confirms `SaveTicket` revisions only after successful atomic
-replacement and sync. An older write cannot mark a newer revision durable.
+`submit` accepts into memory immediately. Hosts can pre-lock and validate
+via `ClientStore::prepare`, then attach the writer to their shared Tokio
+runtime (`start_on` / `open_on`) so disk turns run on its blocking pool
+without parking an idle thread. The single writer coalesces full snapshots
+and confirms `SaveTicket` revisions only after successful atomic replacement
+and sync. An older write cannot mark a newer revision durable.
 A failure leaves accepted values dirty and pauses saves until explicit `retry`,
 which saves the latest snapshot without resubmitting the patch. Stop submissions
 before a deadline-bounded exit `flush`; timeout does not cancel accepted work or

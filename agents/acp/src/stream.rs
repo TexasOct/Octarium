@@ -678,6 +678,26 @@ impl AcpStream {
         options: SessionOptions,
         scope: String,
     ) -> Result<Self, StreamError> {
+        Self::connect_with(config, options, scope, AcpConnection::connect)
+    }
+
+    pub fn connect_on(
+        config: AcpAgentConfig,
+        options: SessionOptions,
+        scope: String,
+        runtime: &tokio::runtime::Handle,
+    ) -> Result<Self, StreamError> {
+        Self::connect_with(config, options, scope, |config, options| {
+            AcpConnection::connect_on(config, options, runtime)
+        })
+    }
+
+    fn connect_with(
+        config: AcpAgentConfig,
+        options: SessionOptions,
+        scope: String,
+        open: impl FnOnce(AcpAgentConfig, SessionOptions) -> Result<AcpConnection, ConnectionError>,
+    ) -> Result<Self, StreamError> {
         use sha2::{Digest, Sha256};
         let history_scope = options.history_scope.clone().unwrap_or_else(|| {
             format!(
@@ -688,7 +708,7 @@ impl AcpStream {
                 )
             )
         });
-        let connection = AcpConnection::connect(config, options)?;
+        let connection = open(config, options)?;
         let mut projection = StreamProjection::new(connection.session_id().clone(), scope);
         let (history, replay_events) =
             projection.replay(connection.take_startup_history(), history_scope)?;

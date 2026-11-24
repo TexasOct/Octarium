@@ -10,7 +10,12 @@ use octarium_agent_protocol::{AgentKey, AgentRegistry};
 use octarium_host::RuntimeDependencies;
 
 /// Builds the registry the daemon executes.
+#[cfg(test)]
 pub fn registry() -> AgentRegistry {
+    registry_with_runtime(None)
+}
+
+fn registry_with_runtime(runtime: Option<tokio::runtime::Handle>) -> AgentRegistry {
     let mut registry = AgentRegistry::new();
     if fixture::requested() {
         registry
@@ -19,28 +24,39 @@ pub fn registry() -> AgentRegistry {
         return registry;
     }
     registry
-        .register(products::pi::registration())
+        .register(products::pi::registration_on(runtime.clone()))
         .expect("unique built-in agent");
     registry
-        .register(products::codex::registration(
+        .register(products::codex::registration_on(
             octarium_codex::CodexConfig::default(),
+            runtime.clone(),
         ))
         .expect("unique built-in agent");
     registry
-        .register(products::acp::registration())
+        .register(products::acp::registration_on(runtime))
         .expect("unique built-in agent");
     registry
 }
 
 /// Builds the runtime that executes the daemon registry. Sessions open with Pi
 /// unless the caller selects another registered agent.
+#[cfg(test)]
 pub fn dependencies() -> RuntimeDependencies {
+    dependencies_with_runtime(None)
+}
+
+pub fn dependencies_on(runtime: tokio::runtime::Handle) -> RuntimeDependencies {
+    dependencies_with_runtime(Some(runtime))
+}
+
+fn dependencies_with_runtime(runtime: Option<tokio::runtime::Handle>) -> RuntimeDependencies {
     let legacy = if fixture::requested() {
         AgentKey::new(fixture::KEY)
     } else {
         AgentKey::new(octarium_pi::agent::KEY)
     };
-    RuntimeDependencies::from_registry(registry(), legacy).expect("built-in agents have catalogs")
+    RuntimeDependencies::from_registry(registry_with_runtime(runtime), legacy)
+        .expect("built-in agents have catalogs")
 }
 
 #[cfg(test)]

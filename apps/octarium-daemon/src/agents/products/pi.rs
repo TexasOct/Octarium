@@ -90,9 +90,17 @@ impl AgentProfile for PiProfile {
         octarium_pi::tools::profile()
     }
 }
-impl AgentFactory for PiProfile {
+struct PiFactory {
+    runtime: Option<tokio::runtime::Handle>,
+}
+
+impl AgentFactory for PiFactory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
-        Box::new(octarium_pi::process::RuntimeSupervisor::with_shared_runtime())
+        let supervisor = octarium_pi::process::RuntimeSupervisor::with_shared_runtime();
+        match &self.runtime {
+            Some(runtime) => Box::new(supervisor.with_runtime(runtime.clone())),
+            None => Box::new(supervisor),
+        }
     }
 }
 fn availability_from(
@@ -121,9 +129,16 @@ fn availability_from(
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 pub(crate) fn registration() -> AgentRegistration {
-    AgentRegistration::new(Arc::new(PiProfile), Arc::new(PiProfile)).with_catalog(Arc::new(
-        octarium_pi::agent::catalog::PiCatalog::default()
-            .with_logger(crate::logging::logger().cloned()),
-    ))
+    registration_on(None)
+}
+
+pub(crate) fn registration_on(runtime: Option<tokio::runtime::Handle>) -> AgentRegistration {
+    AgentRegistration::new(Arc::new(PiProfile), Arc::new(PiFactory { runtime })).with_catalog(
+        Arc::new(
+            octarium_pi::agent::catalog::PiCatalog::default()
+                .with_logger(crate::logging::logger().cloned()),
+        ),
+    )
 }

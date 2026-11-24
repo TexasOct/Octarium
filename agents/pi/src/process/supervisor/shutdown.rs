@@ -1,13 +1,12 @@
 use std::{
     sync::atomic::Ordering,
-    thread,
     time::{Duration, Instant},
 };
 
 use super::{
     super::lifecycle::RuntimeStopOutcome, ExitReport, FORCED_STOP_TIMEOUT, GRACEFUL_STOP_TIMEOUT,
     MAX_KILL_AFTER, ProcessControl, RuntimeEvent, RuntimeEventKind, RuntimeSupervisor,
-    StoppingRuntime, WORKER_POLL_INTERVAL,
+    StoppingRuntime,
 };
 use crate::domain::SessionId;
 
@@ -166,10 +165,9 @@ session_id: session_id.clone(),
         if let Some(report) = report {
             // The child is reaped; I/O may still be delivering to a full queue.
             let drain_deadline = Instant::now() + FORCED_STOP_TIMEOUT;
-            while !self.stopping[session_id].worker.io_finished() && Instant::now() < drain_deadline
-            {
-                thread::sleep(WORKER_POLL_INTERVAL);
-            }
+            self.stopping[session_id]
+                .worker
+                .wait_io_finished(drain_deadline);
             if self.stopping[session_id].worker.io_finished() {
                 let mut handle = self.stopping.remove(session_id).expect("reserved above");
                 handle.worker.join();

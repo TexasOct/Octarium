@@ -155,6 +155,21 @@ pub(crate) static CLIENT_FAILED: EventSpec = EventSpec::new(
         ),
         FieldSpec::new("written_bytes", FieldKind::Unsigned),
         FieldSpec::new("frame_bytes", FieldKind::Unsigned),
+        FieldSpec::new(
+            "frame_kind",
+            FieldKind::Label(&[
+                "none",
+                "result",
+                "event",
+                "resync",
+                "pong",
+                "chunk",
+                "history_data",
+                "other",
+            ]),
+        ),
+        FieldSpec::new("queued_bytes", FieldKind::Unsigned),
+        FieldSpec::new("write_wait_ms", FieldKind::Unsigned),
     ],
 );
 static HEARTBEAT_DELAYED: EventSpec = EventSpec::new(
@@ -486,11 +501,31 @@ pub(crate) fn client_disconnected(lane: Lane, reason: &'static str) {
 }
 
 pub(crate) fn connection_failed(lane: Lane, reason: &'static str, error: Option<&TransportError>) {
+    connection_failed_with_write(lane, reason, error, "none", 0, std::time::Duration::ZERO);
+}
+
+/// A failed business write also records what was in flight and how much queued
+/// work was behind it. `written_bytes = 0` alone cannot distinguish a slow
+/// consumer from a writer that never reached the socket.
+pub(crate) fn connection_failed_with_write(
+    lane: Lane,
+    reason: &'static str,
+    error: Option<&TransportError>,
+    frame_kind: &'static str,
+    queued_bytes: u64,
+    write_wait: std::time::Duration,
+) {
     emit(&CLIENT_FAILED, |fields| {
         fields
             .label("lane", lane.label())
             .label("reason", reason)
-            .label("transport", error.map(transport_reason).unwrap_or("none"));
+            .label("transport", error.map(transport_reason).unwrap_or("none"))
+            .label("frame_kind", frame_kind)
+            .unsigned("queued_bytes", queued_bytes)
+            .unsigned(
+                "write_wait_ms",
+                write_wait.as_millis().min(u64::MAX as u128) as u64,
+            );
         write_progress(fields, error);
     });
 }
@@ -628,6 +663,17 @@ mod tests {
                 written: 4096,
                 total: 8192,
             }),
+        );
+        connection_failed_with_write(
+            Lane::Business,
+            "write_transport",
+            Some(&TransportError::WriteTimeout {
+                written: 0,
+                total: 2379,
+            }),
+            "event",
+            1_048_576,
+            Duration::from_millis(10_000),
         );
         for reason in [
             "setup",

@@ -43,7 +43,8 @@ mod tests;
 pub use backend_host::{
     AdoptedSplit, HostBinding, HostError, HostRebindPhase, HostRebindPoll, HostTransition,
     LocalBackendHost, LocalBackendOwner, OwnerAdmissionToken, OwnerShutdownPoll,
-    RuntimeDependencies, WorkspaceAcquirePoll, WorkspaceAcquireToken, activate,
+    RuntimeDependencies, RuntimePollJob, WorkspaceAcquirePoll, WorkspaceAcquireToken, activate,
+    install_runtime_poll_spawner,
 };
 pub use config::StartupConfig;
 pub use services::{AppServices, BACKEND_SHUTDOWN_TIMEOUT};

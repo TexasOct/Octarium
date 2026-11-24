@@ -1,10 +1,12 @@
+#[cfg(any(not(unix), test))]
 use std::{
     io,
-    process::{Child, ExitStatus},
+    process::ExitStatus,
     sync::mpsc::{Receiver, RecvTimeoutError},
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
+use std::{process::Child, time::Duration};
 
 use super::{GRACEFUL_STOP_TIMEOUT, MAX_KILL_AFTER, WORKER_POLL_INTERVAL};
 
@@ -32,11 +34,13 @@ impl ExitReport {
     }
 }
 
+#[cfg(any(not(unix), test))]
 pub(super) trait ProcessObservation {
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>>;
     fn kill(&mut self) -> io::Result<()>;
 }
 
+#[cfg(any(not(unix), test))]
 impl ProcessObservation for Child {
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         Child::try_wait(self)
@@ -49,6 +53,7 @@ impl ProcessObservation for Child {
 
 /// Own the child process: detect exit, honor a graceful stop, and force a kill
 /// once the graceful window lapses.
+#[cfg(any(not(unix), test))]
 pub(super) fn run_process_worker(
     child: &mut impl ProcessObservation,
     control_rx: &Receiver<ProcessControl>,
@@ -102,6 +107,7 @@ pub(super) fn run_process_worker(
     }
 }
 
+#[cfg(any(not(unix), test))]
 fn kill_now(child: &mut impl ProcessObservation) -> ExitReport {
     loop {
         // A failed kill can mean the child just exited, or an OS error. Only
@@ -114,6 +120,94 @@ fn kill_now(child: &mut impl ProcessObservation) -> ExitReport {
                 };
             }
             Ok(None) | Err(_) => thread::sleep(WORKER_POLL_INTERVAL),
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(super) async fn run_process_worker_async(
+    mut child: Child,
+    mut control_rx: tokio::sync::mpsc::UnboundedReceiver<ProcessControl>,
+) -> ExitReport {
+    use tokio::signal::unix::{Signal, SignalKind, signal};
+
+    let mut sigchld: Option<Signal> = signal(SignalKind::child()).ok();
+    let mut graceful_deadline: Option<tokio::time::Instant> = None;
+    let mut control_disconnected = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return ExitReport::Exited {
+                    code: status.code(),
+                };
+            }
+            Ok(None) => {}
+            Err(_) => {
+                return kill_now_async(&mut child, sigchld.as_mut()).await;
+            }
+        }
+
+        if graceful_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+            return kill_now_async(&mut child, sigchld.as_mut()).await;
+        }
+
+        tokio::select! {
+            ctrl = control_rx.recv(), if !control_disconnected => match ctrl {
+                Some(ProcessControl::Stop { kill_after }) => {
+                    graceful_deadline = Some(
+                        tokio::time::Instant::now() + kill_after.min(MAX_KILL_AFTER),
+                    );
+                }
+                Some(ProcessControl::Kill) => {
+                    return kill_now_async(&mut child, sigchld.as_mut()).await;
+                }
+                None => {
+                    control_disconnected = true;
+                    graceful_deadline
+                        .get_or_insert_with(|| tokio::time::Instant::now() + GRACEFUL_STOP_TIMEOUT);
+                }
+            },
+            _ = wait_child_signal(sigchld.as_mut()) => {}
+            _ = async {
+                if let Some(deadline) = graceful_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }, if graceful_deadline.is_some() => {}
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn wait_child_signal(sigchld: Option<&mut tokio::signal::unix::Signal>) {
+    match sigchld {
+        Some(signal) => {
+            let _ = signal.recv().await;
+        }
+        None => tokio::time::sleep(WORKER_POLL_INTERVAL).await,
+    }
+}
+
+#[cfg(unix)]
+async fn kill_now_async(
+    child: &mut Child,
+    mut sigchld: Option<&mut tokio::signal::unix::Signal>,
+) -> ExitReport {
+    loop {
+        let _ = child.kill();
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return ExitReport::Killed {
+                    code: status.code(),
+                };
+            }
+            Ok(None) | Err(_) => {
+                tokio::select! {
+                    _ = wait_child_signal(sigchld.as_deref_mut()) => {}
+                    _ = tokio::time::sleep(WORKER_POLL_INTERVAL) => {}
+                }
+            }
         }
     }
 }

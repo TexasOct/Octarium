@@ -40,13 +40,17 @@ impl AgentProfile for Profile {
         SettingsDiscovery::Session
     }
 }
-struct Factory(AcpAgentConfig, Catalog);
+struct Factory(AcpAgentConfig, Catalog, Option<tokio::runtime::Handle>);
 impl AgentFactory for Factory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
-        Box::new(AcpHost::with_catalog(self.0.clone(), self.1.clone()))
+        let host = AcpHost::with_catalog(self.0.clone(), self.1.clone());
+        match &self.2 {
+            Some(runtime) => Box::new(host.with_runtime(runtime.clone())),
+            None => Box::new(host),
+        }
     }
 }
-pub(crate) fn registration() -> AgentRegistration {
+pub(crate) fn registration_on(runtime: Option<tokio::runtime::Handle>) -> AgentRegistration {
     let config = AcpAgentConfig::new(
         std::env::var_os("OCTARIUM_CODEX_ACP_PATH")
             .map(std::path::PathBuf::from)
@@ -55,7 +59,7 @@ pub(crate) fn registration() -> AgentRegistration {
     let catalog = Catalog::new(config.clone());
     AgentRegistration::new(
         Arc::new(Profile),
-        Arc::new(Factory(config, catalog.clone())),
+        Arc::new(Factory(config, catalog.clone(), runtime)),
     )
     .with_catalog(Arc::new(catalog))
 }

@@ -139,6 +139,55 @@ impl Pty for RemotePty {
     fn close(&self) -> Result<(), String> {
         RemotePty::close(self).map_err(|error| error.to_string())
     }
+    fn write_async<'a>(
+        &'a mut self,
+        bytes: &'a [u8],
+    ) -> octarium_ui_terminal::pty::ControlResult<'a> {
+        Box::pin(async move {
+            self.scope.check()?;
+            self.input
+                .write_async(bytes)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+    fn resize_async(&mut self, size: TerminalSize) -> octarium_ui_terminal::pty::ControlResult<'_> {
+        Box::pin(async move {
+            self.scope.check()?;
+            let args = serde_json::to_value(super::WirePtyResize {
+                target: self.target.clone(),
+                size: wire_size(size),
+            })
+            .map_err(|e| e.to_string())?;
+            pty_command(self.client.clone(), super::OPERATION_PTY_RESIZE, args).await
+        })
+    }
+    fn close_async(&mut self) -> octarium_ui_terminal::pty::ControlResult<'_> {
+        Box::pin(async move {
+            self.scope.check()?;
+            let args = serde_json::to_value(&self.target).map_err(|e| e.to_string())?;
+            pty_command(self.client.clone(), super::OPERATION_PTY_CLOSE, args).await
+        })
+    }
+}
+
+// Only the bounded send runs in the blocking pool, never the wait for a reply.
+async fn pty_command(
+    client: std::sync::Arc<super::RemoteClient>,
+    operation: &'static str,
+    args: serde_json::Value,
+) -> Result<(), String> {
+    let sender = client.clone();
+    let receipt = crate::async_runtime::spawn_blocking(move || {
+        let id = sender.reserve_request()?;
+        sender.start_call_at(id.sequence, operation, args, None)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    std::future::poll_fn(move |cx| receipt.poll_result(&client, cx))
+        .await
+        .map_err(|e| e.to_string())
 }
 fn convert(output: super::PtyOutput) -> Result<PtyRead, String> {
     let agent = output

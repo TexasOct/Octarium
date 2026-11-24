@@ -5,6 +5,7 @@ use octarium_domain::workspace::{WorkspaceFileId, WorkspaceTabKey};
 use serde::{Deserialize, Serialize};
 
 use super::document::invalid;
+use crate::workspaces::layout::{SessionTabLabels, valid_session_tab_labels};
 
 macro_rules! layout_id {
     ($name:ident) => {
@@ -40,6 +41,8 @@ pub struct WorkspaceLayout {
     pub active_pane: PaneId,
     pub content_focus: Option<crate::workspaces::layout::FocusTarget>,
     pub closed_sessions: Vec<octarium_domain::SessionId>,
+    #[serde(default, skip_serializing_if = "SessionTabLabels::is_empty")]
+    pub session_tab_labels: SessionTabLabels,
     pub parked: Vec<Tab>,
     /// Order among regions on the same edge. Content itself always fills the center.
     pub regions: Vec<Region>,
@@ -150,6 +153,7 @@ impl Default for WorkspaceLayout {
             active_pane: PaneId(NonZeroU64::MIN),
             content_focus: None,
             closed_sessions: Vec::new(),
+            session_tab_labels: SessionTabLabels::new(),
             parked: Vec::new(),
             regions: vec![
                 Region {
@@ -208,6 +212,7 @@ impl LayoutRecord {
         self.layout.parked.clear();
         self.layout.content_focus = None;
         self.layout.closed_sessions.clear();
+        self.layout.session_tab_labels.clear();
     }
 }
 
@@ -275,6 +280,11 @@ fn validate(layout: &WorkspaceLayout, cleared: bool) -> Result<(), BackendError>
         || (cleared && (!layout.closed_sessions.is_empty() || layout.content_focus.is_some()))
     {
         return Err(invalid("invalid layout focus or closed session inventory"));
+    }
+    if !valid_session_tab_labels(&layout.session_tab_labels)
+        || (cleared && !layout.session_tab_labels.is_empty())
+    {
+        return Err(invalid("invalid session tab labels"));
     }
     if (cleared && !layout.parked.is_empty())
         || layout.parked.iter().any(|tab| !tabs.insert(tab.id))

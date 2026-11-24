@@ -20,6 +20,7 @@ octarium-sync.workspace           = true
 serde.workspace                   = true
 serde_json.workspace              = true
 sha2.workspace                    = true
+tokio.workspace                   = true
 unicode-segmentation              = "=1.13.3"
 
 [dev-dependencies]
