@@ -42,7 +42,7 @@ pub enum GitAction {
     ReportSetupRefusal(String),
     /// Dismiss the optional step. Handled locally: it writes no repository
     /// state and needs no daemon job.
-    DismissSetup,
+    DismissSetup(SetupStep),
     /// Stage every listed changed path, then commit the index. Two controller
     /// operations, one user action: the reader sequences them so the panel
     /// submits exactly one intent.
@@ -145,14 +145,17 @@ impl GitView {
                 }
                 // Optional last step: a linked worktree exists exactly when the
                 // flow is done, so the card disappears by fact, not by a flag.
-                if self.setup.initialized
-                    && !self.setup.dismissed
-                    && self
-                        .snapshot
-                        .as_ref()
-                        .is_some_and(|snapshot| snapshot.value.worktrees.iter().all(|tree| tree.main))
-                {
+                if !self.setup.initialized {
+                    return None;
+                }
+                let snapshot = self.snapshot.as_deref();
+                let has_linked = snapshot.is_some_and(|s| s.value.worktrees.iter().any(|t| !t.main));
+                if !has_linked && !self.setup.dismissed_worktree {
                     return Some(SetupStep::Worktree);
+                }
+                let no_remote = snapshot.is_some_and(|s| s.value.remotes.is_empty());
+                if no_remote && !self.setup.dismissed_remote {
+                    return Some(SetupStep::Remote);
                 }
                 None
             }
@@ -323,8 +326,12 @@ impl GitReader {
         {
             return;
         }
-        if matches!(intent.action, GitAction::DismissSetup) {
-            self.view.setup.dismissed = true;
+        if let GitAction::DismissSetup(step) = intent.action {
+            match step {
+                SetupStep::Worktree => self.view.setup.dismissed_worktree = true,
+                SetupStep::Remote => self.view.setup.dismissed_remote = true,
+                _ => self.view.setup.dismissed_worktree = true,
+            }
             return;
         }
         if let GitAction::ReportSetupRefusal(error) = &intent.action {
@@ -347,7 +354,7 @@ impl GitReader {
             | GitAction::Probe
             | GitAction::Init(_)
             | GitAction::Mutate(_)
-            | GitAction::DismissSetup
+            | GitAction::DismissSetup(_)
             | GitAction::ReportSetupRefusal(_)
             | GitAction::FirstCommit { .. } => true,
             GitAction::Changes(target) => valid_target(target),
@@ -383,7 +390,7 @@ impl GitReader {
                 }))))
             }
             // Local steps return above; no read is prepared for them.
-            GitAction::DismissSetup | GitAction::ReportSetupRefusal(_) => Err(BackendError::new(
+            GitAction::DismissSetup(_) | GitAction::ReportSetupRefusal(_) => Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "Git setup dismissal needs no read",
             )),
@@ -412,7 +419,7 @@ impl GitReader {
         let busy = match &intent.action {
             GitAction::Mutate(_) | GitAction::FirstCommit { .. } => self.view.setup_step(),
             GitAction::Init(_) => self.view.setup_step(),
-            GitAction::DismissSetup | GitAction::ReportSetupRefusal(_) => None,
+            GitAction::DismissSetup(_) | GitAction::ReportSetupRefusal(_) => None,
             _ => None,
         };
         self.view.setup.busy = busy;
@@ -421,7 +428,7 @@ impl GitReader {
             | GitAction::Probe
             | GitAction::Init(_)
             | GitAction::Mutate(_)
-            | GitAction::DismissSetup
+            | GitAction::DismissSetup(_)
             | GitAction::ReportSetupRefusal(_)
             | GitAction::FirstCommit { .. } => {
                 self.view.target = None;
@@ -530,7 +537,8 @@ impl GitReader {
                 self.accept_snapshot(&scope, completion)?;
                 self.view.presence = GitPresence::Repository;
                 self.view.setup.initialized = true;
-                self.view.setup.dismissed = false;
+                self.view.setup.dismissed_worktree = false;
+                self.view.setup.dismissed_remote = false;
                 // Identity and the default branch are probe facts; the created
                 // repository's configuration decides the next card.
                 self.submit(GitIntent {

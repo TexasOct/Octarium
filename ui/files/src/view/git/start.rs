@@ -21,6 +21,8 @@ pub(super) struct Drafts {
     pub message: Signal<String>,
     pub worktree_path: Signal<String>,
     pub worktree_branch: Signal<String>,
+    pub remote_name: Signal<String>,
+    pub remote_url: Signal<String>,
 }
 
 impl Drafts {
@@ -32,6 +34,8 @@ impl Drafts {
             message: signal(String::new()),
             worktree_path: signal(String::new()),
             worktree_branch: signal(String::new()),
+            remote_name: signal(String::new()),
+            remote_url: signal(String::new()),
         }
     }
 
@@ -70,6 +74,15 @@ impl Drafts {
         }
         if branch.is_empty() {
             self.worktree_branch.set(format!("{name}-wt"));
+        }
+    }
+
+    fn remote_name_or_default(&self) -> String {
+        let name = self.remote_name.get().trim().to_owned();
+        if name.is_empty() {
+            "origin".to_owned()
+        } else {
+            name
         }
     }
 
@@ -145,6 +158,7 @@ fn heading<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
                 Some(SetupStep::Identity) => tr(copy, MessageId::GitSetupIdentityTitle),
                 Some(SetupStep::FirstCommit) => tr(copy, MessageId::GitSetupFirstCommitTitle),
                 Some(SetupStep::Worktree) => tr(copy, MessageId::GitSetupWorktreeTitle),
+                Some(SetupStep::Remote) => tr(copy, MessageId::GitSetupRemoteTitle),
                 _ => String::new(),
             },
         }
@@ -175,6 +189,7 @@ fn explanation<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
             (GitPresence::Failed, _) => tr(copy, MessageId::GitSetupUnreadableBody),
             (_, Some(SetupStep::Identity)) => tr(copy, MessageId::GitSetupIdentityBody),
             (_, Some(SetupStep::Worktree)) => tr(copy, MessageId::GitSetupWorktreeBody),
+            (_, Some(SetupStep::Remote)) => tr(copy, MessageId::GitSetupRemoteBody),
             (_, Some(SetupStep::FirstCommit)) => count(
                 copy,
                 MessageId::GitSetupFirstCommitBody,
@@ -204,6 +219,9 @@ fn card<M: FilesModel>(
     let opened_submit = submit.clone();
     let worktree_drafts = drafts.clone();
     let worktree_submit = submit.clone();
+    let remote_drafts = drafts.clone();
+    let remote_submit = submit.clone();
+    let remote_later = submit.clone();
     view()
         .flex_col()
         .w_full()
@@ -396,7 +414,7 @@ fn card<M: FilesModel>(
                                 style::action()
                                     .label(move || tr(copy, MessageId::GitSetupWorktreeLater))
                                     .on_press(move || {
-                                        admit(&model, &later, || GitAction::DismissSetup)
+                                        admit(&model, &later, || GitAction::DismissSetup(SetupStep::Worktree))
                                     })
                                     .child(text(move || tr(copy, MessageId::GitSetupWorktreeLater))),
                             ),
@@ -453,6 +471,53 @@ fn card<M: FilesModel>(
                                 .child(text(move || tr(copy, MessageId::GitSetupWorktreeOpen)))
                         },
                     ))
+                    .into_element()
+            },
+        ))
+        // Remote: named destination only. No fetch, no reachability claim.
+        .child(when(
+            move || model.with(|m| m.git().setup_step() == Some(SetupStep::Remote)),
+            move || {
+                let drafts = remote_drafts.clone();
+                let submit = remote_submit.clone();
+                let later = remote_later.clone();
+                card_frame(copy)
+                    .child(field(copy, MessageId::GitSetupRemoteName, drafts.remote_name.clone(), false))
+                    .child(field(copy, MessageId::GitSetupRemoteUrl, drafts.remote_url.clone(), false))
+                    .child(
+                        view()
+                            .flex_row()
+                            .gap(px(space::SM))
+                            .child(
+                                style::action()
+                                    .label(move || tr(copy, MessageId::GitSetupRemoteAdd))
+                                    .disabled(move || model.with(|m| m.git().loading))
+                                    .on_press(move || {
+                                        let name = drafts.remote_name_or_default();
+                                        let url = drafts.remote_url.get_untracked().trim().to_owned();
+                                        if url.is_empty() {
+                                            return;
+                                        }
+                                        admit(&model, &submit, || {
+                                            GitAction::Mutate(GitMutation::AddRemote {
+                                                name: name.clone(),
+                                                url: url.clone(),
+                                            })
+                                        });
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupRemoteAdd))),
+                            )
+                            .child(
+                                style::action()
+                                    .label(move || tr(copy, MessageId::GitSetupLater))
+                                    .on_press(move || {
+                                        admit(&model, &later, || {
+                                            GitAction::DismissSetup(SetupStep::Remote)
+                                        })
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupLater))),
+                            ),
+                    )
                     .into_element()
             },
         ))

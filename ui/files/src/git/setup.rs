@@ -13,6 +13,7 @@ pub enum SetupStep {
     Identity,
     FirstCommit,
     Worktree,
+    Remote,
 }
 
 impl SetupStep {
@@ -35,6 +36,8 @@ pub struct GitSetup {
     /// default once the user types into it.
     pub worktree_path: String,
     pub worktree_branch: String,
+    pub remote_name: String,
+    pub remote_url: String,
     /// This panel created the repository, so the follow-up steps are offered
     /// here rather than interpreted as an existing repository's state.
     pub initialized: bool,
@@ -43,7 +46,10 @@ pub struct GitSetup {
     pub busy: Option<SetupStep>,
     /// Refusal of the current step, shown beside it instead of as a toast.
     pub refusal: Option<String>,
-    pub dismissed: bool,
+    /// Optional steps are dismissed one at a time: skipping the worktree must
+    /// still leave the remote card reachable.
+    pub dismissed_worktree: bool,
+    pub dismissed_remote: bool,
 }
 
 impl GitSetup {

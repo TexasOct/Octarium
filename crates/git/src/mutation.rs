@@ -90,6 +90,17 @@ impl GitController {
                 )?
                 .success()?;
             }
+            GitMutation::AddRemote { name, url } => {
+                super::validate_remote(&name, &url, op.options.output_limit)?;
+                // `remote add` refuses a name that already exists; never fall
+                // back to `set-url`, which would silently rewrite a destination.
+                op.run(
+                    root,
+                    &process::arguments(&["remote", "add", "--", &name, &url]),
+                    &[],
+                )?
+                .success()?;
+            }
             GitMutation::SetIdentity { identity } => {
                 super::write_identity(op, root, &identity)?;
             }

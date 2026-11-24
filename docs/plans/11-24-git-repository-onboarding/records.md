@@ -48,7 +48,8 @@ python3 scripts/test_client_daemon.py -- cargo test -p octarium-client --lib -- 
 - 用例：`ui/files view::git::tests::onboarding_offers_a_linked_worktree_only_until_one_exists`。
 - 打开为工作区：`ui/files` 定义宿主上下文 `GitWorkspaceOpen`，client 在 Git 抽屉挂载处 `provide_context`（`ViewState::git_workspace_callback` → 既有 `register_project`）；卡片显示实际创建的路径并提供主操作。未提供回调时不渲染该按钮。
 - 视觉：引导分组改为单层扁平表面（`ColorRole::Inset` + `shape::CONTROL`，无描边），分组靠间距分隔，与面板其余次级内容一致。
-- 未做：remote 卡片；打开为工作区的原生走查。
+- P3：`GitMutation::AddRemote { name, url }`（不 fetch、不校验可达性、重名由 Git 拒绝且不回退 `set-url`；名称/地址本地校验）；remote 卡片在"已有提交、无 remote"时出现，添加后按事实消失；两个可选步骤各自可"稍后"（`DismissSetup(step)`），跳过工作树不会吞掉 remote。
+- 未做：remote 卡片的 UI 用例、诊断详情面的等宽/复制、原生走查。
 
 ## 已存在的失败（非本次改动）
 
