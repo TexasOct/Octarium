@@ -169,7 +169,10 @@ fn explanation<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
     model.with(|m| {
         let view = m.git();
         match (&view.presence, view.setup_step()) {
-            (GitPresence::Absent, _) => tr(copy, MessageId::GitSetupBody),
+            // Setup steps state only what they need: a heading, the fields and
+            // one action. Explanations belong to states the user cannot fix by
+            // filling a form.
+            (GitPresence::Absent, _) => String::new(),
             (GitPresence::ToolMissing, _) => arg(
                 copy,
                 MessageId::GitSetupToolMissingBody,
@@ -187,14 +190,10 @@ fn explanation<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
                 &[("version", version), ("requirement", requirement)],
             ),
             (GitPresence::Failed, _) => tr(copy, MessageId::GitSetupUnreadableBody),
-            (_, Some(SetupStep::Identity)) => tr(copy, MessageId::GitSetupIdentityBody),
-            (_, Some(SetupStep::Worktree)) => tr(copy, MessageId::GitSetupWorktreeBody),
-            (_, Some(SetupStep::Remote)) => tr(copy, MessageId::GitSetupRemoteBody),
-            (_, Some(SetupStep::FirstCommit)) => count(
-                copy,
-                MessageId::GitSetupFirstCommitBody,
-                view.status().map_or(0, |status| commit_paths(status).len()),
-            ),
+            (_, Some(SetupStep::Identity))
+            | (_, Some(SetupStep::Worktree))
+            | (_, Some(SetupStep::Remote))
+            | (_, Some(SetupStep::FirstCommit)) => String::new(),
             _ => String::new(),
         }
     })
