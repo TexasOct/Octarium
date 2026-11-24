@@ -4,7 +4,9 @@ use status::{Group, Row};
 use super::*;
 
 fn overview_status(view: &GitView) -> Option<&octarium_api::git::GitStatus> {
-    view.overview.as_ref().map(|overview| &overview.status)
+    view.overview
+        .as_ref()
+        .and_then(|overview| overview.status())
 }
 
 pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {

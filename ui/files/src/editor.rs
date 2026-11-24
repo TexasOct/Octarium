@@ -249,62 +249,63 @@ impl Editor {
             actor
         };
 
-        let step_actor = |actor: &mut Actor,
-                          receiver: &mpsc::Receiver<Command>,
-                          outcomes: &mpsc::Receiver<Outcome>,
-                          weak: &std::sync::Weak<Shared>,
-                          final_edits: &Mutex<HashMap<WorkspaceFileId, Edit>>| {
-            let shared = weak.upgrade();
-            let archived = shared.as_ref().is_some_and(|shared| {
-                *shared.archive.lock_or_recover() == ArchiveAdmission::Archived
-            });
-            let mut processed_any = false;
-            let mut attaching = false;
-            let mut edits = final_edits.lock_or_recover();
-            actor.apply_edits(&mut edits);
-            if archived {
-                actor.scope = None;
-                actor.execute = Arc::new(|_| Err("Workspace is archived".into()));
-            }
-            while let Ok(command) = receiver.try_recv() {
-                processed_any = true;
-                attaching |= matches!(&command, Command::Attach(..));
-                actor.command(command);
-            }
-            while let Ok(outcome) = outcomes.try_recv() {
-                processed_any = true;
-                actor.source_in_flight -= 1;
-                actor.outcome(outcome);
-            }
-            for document in &mut actor.documents {
-                document.tick();
-            }
-            actor.remove_closed();
-            if let Some(shared) = shared {
-                *shared.view.lock_or_recover() = actor.view();
-                for (pending, value) in actor.preparation_results.drain(..) {
-                    pending.complete(value);
+        let step_actor =
+            |actor: &mut Actor,
+             receiver: &mpsc::Receiver<Command>,
+             outcomes: &mpsc::Receiver<Outcome>,
+             weak: &std::sync::Weak<Shared>,
+             final_edits: &Mutex<HashMap<WorkspaceFileId, Edit>>| {
+                let shared = weak.upgrade();
+                let archived = shared.as_ref().is_some_and(|shared| {
+                    *shared.archive.lock_or_recover() == ArchiveAdmission::Archived
+                });
+                let mut processed_any = false;
+                let mut attaching = false;
+                let mut edits = final_edits.lock_or_recover();
+                actor.apply_edits(&mut edits);
+                if archived {
+                    actor.scope = None;
+                    actor.execute = Arc::new(|_| Err("Workspace is archived".into()));
                 }
-                for (result, value) in actor.activation_results.drain(..) {
-                    *result.lock_or_recover() = Some(value);
-                }
-                drop(edits);
-                if attaching && actor.scope.is_some() {
-                    let mut admission = shared.archive.lock_or_recover();
-                    if *admission == ArchiveAdmission::Archived {
-                        *admission = ArchiveAdmission::Open;
-                    }
-                }
-                let _ = processed_any;
-                true
-            } else {
                 while let Ok(command) = receiver.try_recv() {
+                    processed_any = true;
+                    attaching |= matches!(&command, Command::Attach(..));
                     actor.command(command);
                 }
-                actor.apply_edits(&mut edits);
-                false
-            }
-        };
+                while let Ok(outcome) = outcomes.try_recv() {
+                    processed_any = true;
+                    actor.source_in_flight -= 1;
+                    actor.outcome(outcome);
+                }
+                for document in &mut actor.documents {
+                    document.tick();
+                }
+                actor.remove_closed();
+                if let Some(shared) = shared {
+                    *shared.view.lock_or_recover() = actor.view();
+                    for (pending, value) in actor.preparation_results.drain(..) {
+                        pending.complete(value);
+                    }
+                    for (result, value) in actor.activation_results.drain(..) {
+                        *result.lock_or_recover() = Some(value);
+                    }
+                    drop(edits);
+                    if attaching && actor.scope.is_some() {
+                        let mut admission = shared.archive.lock_or_recover();
+                        if *admission == ArchiveAdmission::Archived {
+                            *admission = ArchiveAdmission::Open;
+                        }
+                    }
+                    let _ = processed_any;
+                    true
+                } else {
+                    while let Ok(command) = receiver.try_recv() {
+                        actor.command(command);
+                    }
+                    actor.apply_edits(&mut edits);
+                    false
+                }
+            };
 
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let task_handle = handle.clone();

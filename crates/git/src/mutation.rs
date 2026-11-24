@@ -59,6 +59,40 @@ impl GitController {
                 };
                 op.run(root, &args, &input)?.success()?;
             }
+            GitMutation::Commit { message } => {
+                let message = commit_message(op, &message)?;
+                // An empty index is a caller error, not a Git refusal to
+                // translate: refuse before Git writes a commit object.
+                let staged = op.read(
+                    &self.repository.worktree_root,
+                    &["diff", "--cached", "--name-only", "-z", "--no-renames"],
+                )?;
+                if staged.is_empty() {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "no staged changes to commit",
+                    ));
+                }
+                // Hooks are already disabled for every command; --no-verify
+                // states that intent. Signing is never required from a host.
+                op.run(
+                    root,
+                    &process::arguments(&[
+                        "commit",
+                        "--quiet",
+                        "--no-verify",
+                        "--no-gpg-sign",
+                        "--cleanup=whitespace",
+                        "-F",
+                        "-",
+                    ]),
+                    message.as_bytes(),
+                )?
+                .success()?;
+            }
+            GitMutation::SetIdentity { identity } => {
+                super::write_identity(op, root, &identity)?;
+            }
             GitMutation::CreateBranch { name, start_point } => {
                 validate_branch(op, root, &name)?;
                 let start = resolve_commit(op, root, start_point.as_deref())?;
@@ -377,4 +411,19 @@ fn resolve_commit(
         return Err(super::parse::malformed());
     }
     Ok(oid.to_owned())
+}
+
+/// A commit message is user data, not a path: bound it, never trim it into
+/// something the user did not write.
+fn commit_message(op: &Operation<'_>, message: &str) -> Result<String, BackendError> {
+    if message.trim().is_empty() || message.contains('\0') {
+        return Err(process::invalid("commit message must be non-empty text"));
+    }
+    if message.len() > op.options.output_limit {
+        return Err(BackendError::new(
+            ErrorCode::Oversized,
+            "commit message exceeds the configured input limit",
+        ));
+    }
+    Ok(message.to_owned())
 }

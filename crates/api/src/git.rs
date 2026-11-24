@@ -15,6 +15,71 @@ pub struct GitRepository {
     pub workspace_root: PathBuf,
 }
 
+/// Whether this workspace root can be used as a repository at all. Absence is
+/// a value, not a failure: a project folder without `.git` is a normal state
+/// that a host can offer to initialize. Only an undeterminable state (missing
+/// or too old installed Git) is absent here, and `GitTool` explains it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GitRepositoryState {
+    Repository(GitRepository),
+    /// No repository at or above the root; Git itself confirmed this.
+    Absent {
+        root: PathBuf,
+    },
+    Unusable {
+        root: PathBuf,
+        reason: GitUnusable,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GitUnusable {
+    BareRepository,
+    /// A `.git` entry exists but cannot be resolved as a worktree of this root.
+    Metadata,
+}
+
+/// Installed-tool facts. A missing or outdated Git is an environment state to
+/// explain, not a transport failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GitTool {
+    Available {
+        version: String,
+    },
+    Missing,
+    /// Present, but it refuses the required commands or options.
+    TooOld {
+        version: String,
+        requirement: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitIdentity {
+    pub name: String,
+    pub email: String,
+}
+
+/// One bounded, side-effect-free read of workspace Git facts. `state` is None
+/// when the installed tool cannot answer; identity and default branch are read
+/// from configuration and do not require a repository.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitProbe {
+    pub tool: GitTool,
+    pub state: Option<GitRepositoryState>,
+    pub identity: Option<GitIdentity>,
+    pub default_branch: String,
+}
+
+/// Creation request for a workspace root that has no repository yet.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitInitRequest {
+    pub initial_branch: String,
+    /// Written to repository-local configuration only when that configuration
+    /// does not already define an identity.
+    pub identity: Option<GitIdentity>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitObservation<T> {
     /// Fresh controller-service incarnation, including when the same workspace
@@ -235,7 +300,9 @@ pub enum GitWorktreeCheckout {
 }
 
 /// No raw Git arguments, implicit network access, force/reset-hard/clean,
-/// discard, commit or push operation is exposed by this first controller.
+/// discard or push operation is exposed by this controller. Repository creation
+/// is not a mutation: it needs `GitController::init`, which has no repository
+/// to open first.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GitMutation {
     /// Explicit changed files only; rename pairs are staged together.
@@ -245,6 +312,15 @@ pub enum GitMutation {
     /// Leaves worktree bytes untouched, including in an unborn repository.
     Unstage {
         paths: Vec<GitPath>,
+    },
+    /// Commits exactly the current index. Never stages, amends or forces.
+    Commit {
+        message: String,
+    },
+    /// Writes the repository-local author identity. Never global configuration
+    /// and never over a value already set in that scope.
+    SetIdentity {
+        identity: GitIdentity,
     },
     CreateBranch {
         name: String,

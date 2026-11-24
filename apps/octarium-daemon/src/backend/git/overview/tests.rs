@@ -24,6 +24,14 @@ fn workspace() -> WorkspaceKey {
     }
 }
 
+fn repository(value: &GitOverview) -> &octarium_api::git::GitRepository {
+    value.repository().expect("repository overview")
+}
+
+fn status(value: &GitOverview) -> &octarium_api::git::GitStatus {
+    value.status().expect("repository overview")
+}
+
 fn wait_for(source: &Source, predicate: impl Fn(&GitOverview) -> bool) -> Arc<GitOverview> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -56,7 +64,7 @@ async fn native_change_wakes_each_git_observer() {
     .await
     .expect("native change wakes both observers without sampling");
     wait_for(&source, |value| {
-        value.status.head.branch.as_deref() == Some("another")
+        status(value).head.branch.as_deref() == Some("another")
     });
 }
 
@@ -95,16 +103,19 @@ fn git_overview_shares_equal_roots_but_isolates_linked_worktrees() {
     let main = wait_for(&first, |_| true);
     let side = wait_for(&linked, |_| true);
     assert_eq!(
-        main.repository.common_directory,
-        side.repository.common_directory
+        repository(&main).common_directory,
+        repository(&side).common_directory
     );
-    assert_ne!(main.repository.git_directory, side.repository.git_directory);
+    assert_ne!(
+        repository(&main).git_directory,
+        repository(&side).git_directory
+    );
     git(&linked_root, &["switch", "-c", "side-next"]);
     wait_for(&linked, |value| {
-        value.status.head.branch.as_deref() == Some("side-next")
+        status(value).head.branch.as_deref() == Some("side-next")
     });
     assert_eq!(
-        wait_for(&same, |_| true).status.head.branch.as_deref(),
+        status(&wait_for(&same, |_| true)).head.branch.as_deref(),
         Some("main")
     );
     let source = Arc::downgrade(&first);
@@ -117,4 +128,41 @@ fn git_overview_shares_equal_roots_but_isolates_linked_worktrees() {
     drop(b_hold);
     assert!(!pool.has_holds(&b));
     assert!(source.upgrade().is_none());
+}
+
+#[test]
+fn a_root_without_a_repository_reports_absence_and_promotes_after_init() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let source = Pool::default().subscribe(&workspace(), &root).unwrap();
+    let absent = wait_for(&source, |value| matches!(value, GitOverview::Absent { .. }));
+    assert!(matches!(absent.as_ref(), GitOverview::Absent { .. }));
+    assert!(
+        !root.join(".git").exists(),
+        "observing absence must not create a repository"
+    );
+    // A repository appearing on disk is picked up by the native watch without
+    // requiring a new subscription.
+    git(&root, &["init", "-b", "main"]);
+    let promoted = wait_for(&source, |value| {
+        matches!(value, GitOverview::Repository { .. })
+    });
+    assert_eq!(repository(&promoted).workspace_root, root);
+}
+
+#[test]
+fn invalidating_a_cached_absence_promotes_the_live_source() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let pool = Pool::default();
+    let source = pool.subscribe(&workspace(), &root).unwrap();
+    wait_for(&source, |value| matches!(value, GitOverview::Absent { .. }));
+    git(&root, &["init", "-b", "main"]);
+    // Creation through the daemon invalidates the root instead of waiting for
+    // the recheck interval; a live subscriber must promote without reopening.
+    pool.invalidate(&root);
+    let promoted = wait_for(&source, |value| {
+        matches!(value, GitOverview::Repository { .. })
+    });
+    assert_eq!(repository(&promoted).workspace_root, root);
 }

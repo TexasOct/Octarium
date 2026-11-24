@@ -14,6 +14,7 @@ use octarium_i18n::{
 };
 
 mod presentation;
+mod start;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -35,7 +36,7 @@ use octarium_ui_surface::{DrawerPage, Page, PageDescriptor, PageId};
 use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
 
 use super::FilesModel;
-use crate::git::reader::{GitAction, GitIntent, GitScope, GitView};
+use crate::git::reader::{GitAction, GitIntent, GitPresence, GitScope, GitView};
 
 /// Admits one exact Git intent into the reader; `Err` is shown as refusal.
 pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;
@@ -114,6 +115,10 @@ fn history_available(view: &GitView, identity: &HistoryIdentity) -> bool {
         })
 }
 
+fn repository<M: FilesModel>(model: &Signal<M>) -> bool {
+    model.with(|m| matches!(m.git().presence, GitPresence::Repository))
+}
+
 fn file_available(view: &GitView, identity: &FileIdentity) -> bool {
     history_available(view, &identity.0)
         && view.target.as_ref() == Some(&identity.0.1)
@@ -132,22 +137,64 @@ pub fn git_panel_localized<M: FilesModel>(
     copy: GitCopy,
 ) -> impl IntoElement {
     let refused = signal(None::<(GitScope, String)>);
-    let submit = Rc::new(move |intent: GitIntent| {
+    let submit: Rc<dyn Fn(GitIntent) -> Result<(), String>> = Rc::new(move |intent: GitIntent| {
         let scope = intent.scope.clone();
         let result = admit(intent);
-        refused.set(result.err().map(|error| (scope, error)));
+        refused.set(result.as_ref().err().map(|error| (scope, error.clone())));
+        result
     });
+    // Only a real failure is an error worth interrupting for. Absence, an
+    // unusable repository and setup refusals stay inside the pane.
     super::observe_error(move || {
         model.with(|m| {
-            refused
-                .get()
-                .filter(|(scope, _)| m.git().scope.as_ref() == Some(scope))
-                .map(|(_, error)| error)
-                .or_else(|| m.git().overview_error.clone())
-                .or_else(|| m.git().error.clone())
+            let view = m.git();
+            if matches!(view.presence, GitPresence::Failed) {
+                return view.diagnostic.clone().or_else(|| view.error.clone());
+            }
+            view.error.clone()
         })
     });
+    let drafts = start::Drafts::new();
+    // Probe facts seed the drafts once; typed input always wins.
+    effect(move || {
+        let (branch, name, email) = model.with(|m| {
+            let setup = &m.git().setup;
+            (
+                setup.branch.clone(),
+                setup.identity_name.clone(),
+                setup.identity_email.clone(),
+            )
+        });
+        if drafts.branch.get().is_empty() && !branch.is_empty() {
+            drafts.branch.set(branch);
+        }
+        if drafts.name.get().is_empty() && !name.is_empty() {
+            drafts.name.set(name);
+        }
+        if drafts.email.get().is_empty() && !email.is_empty() {
+            drafts.email.set(email);
+        }
+    });
+    // Facts for the guidance cards come from the probe, not from assumptions:
+    // a root without a repository has no status to read. A refusal or an
+    // in-flight read stops this from repeating.
+    let probe_submit = submit.clone();
+    effect(move || {
+        let needs = model.with(|m| {
+            let view = m.git();
+            !matches!(
+                view.presence,
+                GitPresence::Repository | GitPresence::Unknown
+            ) && view.probe.is_none()
+                && !view.loading
+                && view.setup.refusal.is_none()
+        });
+        if needs {
+            let _ = start::admit(&model, &probe_submit, || GitAction::Probe);
+        }
+    });
     let refresh = submit.clone();
+    let setup_submit = submit.clone();
     let history = submit.clone();
     let files = submit;
     let disabled = computed(move || {
@@ -165,9 +212,9 @@ pub fn git_panel_localized<M: FilesModel>(
                 .flex_row()
                 .items_center()
                 .min_h(px(dimension::CONTROL_HEIGHT))
-                .px(px(space::SM))
+                .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                 .child(
-                    text(move || tr(copy, MessageId::ShellReadOnly))
+                    text(move || tr(copy, MessageId::GitLocalOnly))
                         .modern_secondary()
                         .flex_1(),
                 )
@@ -183,10 +230,18 @@ pub fn git_panel_localized<M: FilesModel>(
                             }
                             let view = model.with_untracked(|m| m.git().clone());
                             if let Some(scope) = view.scope {
-                                refresh(GitIntent {
+                                // Presence and history are separate reads; a
+                                // missing repository must not submit a history
+                                // read that can only fail.
+                                let action = if matches!(view.presence, GitPresence::Repository) {
+                                    GitAction::Observe
+                                } else {
+                                    GitAction::Probe
+                                };
+                                let _ = refresh(GitIntent {
                                     scope,
                                     generation: view.generation,
-                                    action: GitAction::Observe,
+                                    action,
                                 });
                             }
                         }),
@@ -198,7 +253,8 @@ pub fn git_panel_localized<M: FilesModel>(
                 .min_h(px(0.0))
                 .child(
                     view()
-                        .p(px(space::SM))
+                        .px(px(dimension::FILE_TREE_INSET_X))
+                        .pb(px(space::SM))
                         .gap(px(space::SM))
                         .child(
                             text(move || {
@@ -210,12 +266,33 @@ pub fn git_panel_localized<M: FilesModel>(
                             })
                             .modern_secondary(),
                         )
-                        .child(presentation::status(model, copy))
-                        .child(
-                            text(move || tr(copy, MessageId::GitLog))
-                                .modern_type(style::typography::HEADING),
-                        )
-                        .child(text(move || tr(copy, MessageId::GitLogLimit)).modern_secondary())
+                        .child(when(
+                            move || {
+                                // Presence without a repository needs guidance,
+                                // and so does a repository that has none of its
+                                // own commits yet.
+                                !repository(&model)
+                                    || model.with(|m| m.git().setup_step().is_some())
+                            },
+                            move || start::body(model, copy, drafts.clone(), setup_submit.clone()),
+                        ))
+                        .child(when(
+                            move || repository(&model),
+                            move || presentation::status(model, copy),
+                        ))
+                        .child(when(
+                            move || repository(&model),
+                            move || {
+                                text(move || tr(copy, MessageId::GitLog))
+                                    .modern_type(style::typography::HEADING)
+                            },
+                        ))
+                        .child(when(
+                            move || repository(&model),
+                            move || {
+                                text(move || tr(copy, MessageId::GitLogLimit)).modern_secondary()
+                            },
+                        ))
                         .child(
                             text(move || {
                                 model.with(|m| {
@@ -309,7 +386,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                         // Activation captures one immutable intent. A queued intent
                                         // never rereads generation;
                                         // native pre-callback press timing is not a token.
-                                        history(GitIntent {
+                                        let _ = history(GitIntent {
                                             scope: identity.0.clone(),
                                             generation: current.generation,
                                             action: GitAction::Changes(identity.1.clone()),
@@ -454,7 +531,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                         {
                                             return;
                                         }
-                                        files(GitIntent {
+                                        let _ = files(GitIntent {
                                             scope: identity.0.0.clone(),
                                             generation: current.generation,
                                             action: GitAction::Diff(
@@ -475,15 +552,29 @@ pub fn git_panel_localized<M: FilesModel>(
                             },
                         ))
                         .child(
-                            text(move || {
-                                model.with(|m| {
-                                    m.git().diff.as_ref().map_or_else(String::new, |diff| {
-                                        presentation::diff_text(&diff.content, copy)
+                            view()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .modern_inset()
+                                .border(px(dimension::BORDER))
+                                .border_color(style::color(style::ColorRole::SoftBorder))
+                                .rounded(px(style::shape::CODE))
+                                .p(px(space::SM))
+                                .style_when(
+                                    move || model.with(|m| m.git().diff.is_none()),
+                                    |s| s.hidden(),
+                                )
+                                .child(
+                                    text(move || {
+                                        model.with(|m| {
+                                            m.git().diff.as_ref().map_or_else(String::new, |diff| {
+                                                presentation::diff_text(&diff.content, copy)
+                                            })
+                                        })
                                     })
-                                })
-                            })
-                            .modern_type(style::typography::CODE)
-                            .font_family("monospace"),
+                                    .modern_type(style::typography::CODE)
+                                    .font_family("monospace"),
+                                ),
                         ),
                 ),
         )
@@ -495,10 +586,11 @@ fn read_button() -> nsh_base::ButtonElement {
         .min_w(px(0.0))
         .min_h(px(dimension::CONTROL_HEIGHT))
         .px(px(space::SM))
-        .modern_type(style::typography::UI)
+        .rounded(px(style::shape::CONTROL))
+        .modern_type(style::typography::TAB)
         .text_color(style::color(style::ColorRole::Text))
         .hover(|s| s.bg(style::color(style::ColorRole::Hover)))
         .active(|s| s.bg(style::color(style::ColorRole::Raised)))
         .disabled_style(|s| s.text_color(style::color(style::ColorRole::Quiet)))
-        .selected_style(|s| s.bg(style::color(style::ColorRole::Raised)))
+        .selected_style(|s| s.bg(style::color(style::ColorRole::Selection)))
 }

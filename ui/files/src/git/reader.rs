@@ -13,7 +13,8 @@ use std::sync::{
 use octarium_api::{BackendError, WorkspaceKey, git::*, observe::resources::GitOverview};
 use octarium_sync::PoisonExt;
 
-use super::port::{GitCancel, GitCompletion, GitJob, GitReadJob, GitService};
+use super::port::{GitCancel, GitCompletion, GitJob, GitProbeJob, GitReadJob, GitService};
+use super::setup::{GitSetup, SetupStep};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitScope {
@@ -25,8 +26,39 @@ pub struct GitScope {
 #[derive(Clone)]
 pub enum GitAction {
     Observe,
+    /// Presence facts; answers successfully for a root without a repository.
+    Probe,
+    /// Creates the repository and returns its first observation.
+    Init(GitInitRequest),
+    /// One explicit local mutation on the open repository.
+    Mutate(GitMutation),
+    /// Stage every listed changed path, then commit the index. Two controller
+    /// operations, one user action: the reader sequences them so the panel
+    /// submits exactly one intent.
+    FirstCommit {
+        paths: Vec<GitPath>,
+        message: String,
+    },
     Changes(GitCommitTarget),
     Diff(GitCommitTarget, GitCommitFile),
+}
+
+/// Whether this root can be used as a repository at all. Absence is a rendered
+/// state with an onboarding path, not a failure.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum GitPresence {
+    #[default]
+    Unknown,
+    Repository,
+    Absent,
+    Unusable(GitUnusable),
+    ToolMissing,
+    ToolTooOld {
+        version: String,
+        requirement: String,
+    },
+    /// A real failure: transport, daemon or an unreadable root.
+    Failed,
 }
 
 #[derive(Clone)]
@@ -41,14 +73,69 @@ pub struct GitView {
     pub scope: Option<GitScope>,
     pub generation: u64,
     pub loading: bool,
+    /// Non-presence read failures (history, commit inspection).
     pub error: Option<String>,
+    pub presence: GitPresence,
+    /// Raw backend detail for the collapsed row; never the primary copy.
+    pub diagnostic: Option<String>,
+    pub probe: Option<Arc<GitProbe>>,
+    pub setup: GitSetup,
+    /// Live status for a repository; `None` for every other presence.
     pub overview: Option<Arc<GitOverview>>,
-    pub overview_error: Option<String>,
     pub overview_pending: bool,
     pub snapshot: Option<Arc<GitObservation<GitSnapshot>>>,
     pub target: Option<GitCommitTarget>,
     pub changes: Option<Arc<GitCommitChanges>>,
     pub diff: Option<Arc<GitCommitDiff>>,
+}
+
+impl GitView {
+    pub fn status(&self) -> Option<&GitStatus> {
+        self.overview
+            .as_ref()
+            .and_then(|overview| overview.status())
+    }
+
+    /// A repository with no commit yet. The last observation stands in until
+    /// the live overview for the new repository arrives.
+    pub fn unborn(&self) -> bool {
+        self.status()
+            .map(|status| status.head.oid.is_none())
+            .or_else(|| {
+                self.snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.value.status.head.oid.is_none())
+            })
+            .unwrap_or(false)
+    }
+
+    /// Which onboarding card this workspace needs, derived from observed facts.
+    /// `None` means the panel shows its normal status and history.
+    pub fn setup_step(&self) -> Option<SetupStep> {
+        match &self.presence {
+            GitPresence::Unknown | GitPresence::Failed => None,
+            GitPresence::ToolMissing => Some(SetupStep::Tool),
+            GitPresence::ToolTooOld { .. } => Some(SetupStep::Tool),
+            GitPresence::Unusable(_) => None,
+            GitPresence::Absent => Some(SetupStep::Init),
+            GitPresence::Repository => {
+                // An unborn branch is the only repository state that needs a
+                // card, and it is a fact rather than a session flag: closing
+                // and reopening the pane keeps the guidance.
+                if !self.unborn() {
+                    return None;
+                }
+                if self
+                    .probe
+                    .as_deref()
+                    .is_some_and(|probe| probe.identity.is_none())
+                {
+                    return Some(SetupStep::Identity);
+                }
+                Some(SetupStep::FirstCommit)
+            }
+        }
+    }
 }
 
 /// One admitted read's cancellation: the local flag the executor checks and
@@ -78,6 +165,8 @@ impl Cancel {
 
 enum Work {
     Observe(Box<dyn GitJob>),
+    Init(Box<dyn GitJob>),
+    Probe(Box<dyn GitProbeJob>),
     Changes(Box<dyn GitReadJob<GitCommitChanges>>),
     Diff(Box<dyn GitReadJob<GitCommitDiff>>),
 }
@@ -85,13 +174,16 @@ impl Work {
     fn cancellation(&self) -> GitCancel {
         match self {
             Self::Observe(job) => job.cancellation(),
+            Self::Init(job) => job.cancellation(),
+            Self::Probe(job) => job.cancellation(),
             Self::Changes(job) => job.cancellation(),
             Self::Diff(job) => job.cancellation(),
         }
     }
     fn run(self) -> Outcome {
         match self {
-            Self::Observe(job) => Outcome::Snapshot(job.run()),
+            Self::Observe(job) | Self::Init(job) => Outcome::Snapshot(job.run()),
+            Self::Probe(job) => Outcome::Probe(job.run()),
             Self::Changes(job) => Outcome::Changes(job.run()),
             Self::Diff(job) => Outcome::Diff(job.run()),
         }
@@ -100,6 +192,7 @@ impl Work {
 
 enum Outcome {
     Snapshot(GitCompletion),
+    Probe(Result<GitProbe, BackendError>),
     Changes(Result<GitObservation<GitCommitChanges>, BackendError>),
     Diff(Result<GitObservation<GitCommitDiff>, BackendError>),
 }
@@ -220,7 +313,11 @@ impl GitReader {
             })
         };
         let valid = match &intent.action {
-            GitAction::Observe => true,
+            GitAction::Observe
+            | GitAction::Probe
+            | GitAction::Init(_)
+            | GitAction::Mutate(_)
+            | GitAction::FirstCommit { .. } => true,
             GitAction::Changes(target) => valid_target(target),
             GitAction::Diff(target, file) => {
                 valid_target(target)
@@ -243,6 +340,16 @@ impl GitReader {
         // the current read and view untouched.
         let work = match &intent.action {
             GitAction::Observe => Ok(Work::Observe(service.prepare(None))),
+            GitAction::Probe => service.prepare_probe().map(Work::Probe),
+            GitAction::Init(request) => service.prepare_init(request.clone()).map(Work::Init),
+            GitAction::Mutate(mutation) => {
+                Ok(Work::Observe(service.prepare(Some(mutation.clone()))))
+            }
+            GitAction::FirstCommit { paths, .. } => {
+                Ok(Work::Observe(service.prepare(Some(GitMutation::Stage {
+                    paths: paths.clone(),
+                }))))
+            }
             GitAction::Changes(target) => service
                 .prepare_commit_files(target.clone())
                 .map(Work::Changes),
@@ -263,8 +370,21 @@ impl GitReader {
         self.view.generation = generation;
         self.view.loading = true;
         self.view.error = None;
+        self.view.setup.refusal = None;
+        self.view.setup.busy = None;
+        let busy = match &intent.action {
+            GitAction::Init(_) | GitAction::Mutate(_) | GitAction::FirstCommit { .. } => {
+                self.view.setup_step()
+            }
+            _ => None,
+        };
+        self.view.setup.busy = busy;
         match &intent.action {
-            GitAction::Observe => {
+            GitAction::Observe
+            | GitAction::Probe
+            | GitAction::Init(_)
+            | GitAction::Mutate(_)
+            | GitAction::FirstCommit { .. } => {
                 self.view.target = None;
                 self.view.changes = None;
                 self.view.diff = None;
@@ -333,43 +453,66 @@ impl GitReader {
             changed = true;
             self.view.loading = false;
             self.active = None;
+            self.view.setup.busy = None;
+            let setup_scoped = matches!(
+                &done.action,
+                GitAction::Probe
+                    | GitAction::Init(_)
+                    | GitAction::Mutate(_)
+                    | GitAction::FirstCommit { .. }
+            );
             if let Err(error) = self.accept(done) {
-                self.view.error = Some(error);
+                if setup_scoped {
+                    self.view.setup.refusal = Some(error);
+                } else {
+                    self.view.error = Some(error);
+                }
             }
         }
         changed
     }
 
     fn accept(&mut self, done: Completed) -> Result<(), String> {
+        let scope = done.scope.clone();
+        // FirstCommit's job is its stage half; the commit is the same action.
+        let follow_up = match &done.action {
+            GitAction::FirstCommit { message, .. } => {
+                Some(GitAction::Mutate(GitMutation::Commit {
+                    message: message.clone(),
+                }))
+            }
+            _ => None,
+        };
         match (done.action, done.result) {
+            (GitAction::Probe, Outcome::Probe(probe)) => {
+                self.apply_probe(probe.map_err(|e| e.to_string())?)?;
+            }
+            (GitAction::Init(_), Outcome::Snapshot(completion)) => {
+                self.accept_snapshot(&scope, completion)?;
+                self.view.presence = GitPresence::Repository;
+                self.view.setup.initialized = true;
+                self.view.setup.dismissed = false;
+                // Identity and the default branch are probe facts; the created
+                // repository's configuration decides the next card.
+                self.submit(GitIntent {
+                    scope,
+                    generation: self.view.generation,
+                    action: GitAction::Probe,
+                });
+            }
+            (GitAction::Observe, Outcome::Snapshot(completion)) => {
+                self.accept_snapshot(&scope, completion)?;
+            }
             (
-                GitAction::Observe,
-                Outcome::Snapshot(GitCompletion {
-                    mutation: None,
-                    observation,
-                }),
+                GitAction::Mutate(_) | GitAction::FirstCommit { .. },
+                Outcome::Snapshot(completion),
             ) => {
-                let observation = observation.map_err(|e| e.to_string())?;
-                if observation.workspace != done.scope.workspace
-                    || observation.service.backend != done.scope.workspace.backend
-                    || self.workspace_root.as_ref() != Some(&observation.repository.workspace_root)
-                {
-                    return Err("Foreign Git workspace authority refused".into());
-                }
-                // Authority first: revisions from another Git incarnation are incomparable.
-                if let Some(previous) = &self.view.snapshot {
-                    if previous.service != observation.service
-                        || previous.repository != observation.repository
-                    {
-                        return Err(
-                            "Git repository or service changed; select the workspace again".into(),
-                        );
-                    }
-                    if observation.revision < previous.revision {
-                        return Err("Stale Git observation refused".into());
-                    }
-                }
-                self.view.snapshot = Some(Arc::new(observation));
+                self.accept_mutation(&scope, completion)?;
+                self.submit(GitIntent {
+                    scope,
+                    generation: self.view.generation,
+                    action: follow_up.unwrap_or(GitAction::Probe),
+                });
             }
             (GitAction::Changes(target), Outcome::Changes(observation)) => {
                 let observation = observation.map_err(|e| e.to_string())?;
@@ -397,6 +540,135 @@ impl GitReader {
         Ok(())
     }
 
+    /// Adopt one observation as the current repository snapshot, keeping the
+    /// authority rules that already guarded history reads.
+    fn accept_snapshot(
+        &mut self,
+        scope: &GitScope,
+        completion: GitCompletion,
+    ) -> Result<(), String> {
+        let GitCompletion {
+            mutation: None,
+            observation,
+        } = completion
+        else {
+            return Err("Unexpected Git mutation receipt refused".into());
+        };
+        self.apply_observation(scope, observation.map_err(|e| e.to_string())?)
+    }
+
+    /// A mutation is proven by its receipt; the follow-up observation is an
+    /// independent result and a failed refresh must not hide a completed write.
+    fn accept_mutation(
+        &mut self,
+        scope: &GitScope,
+        completion: GitCompletion,
+    ) -> Result<(), String> {
+        let GitCompletion {
+            mutation,
+            observation,
+        } = completion;
+        let receipt = mutation
+            .ok_or_else(|| "Git mutation receipt missing".to_owned())?
+            .map_err(|error| error.to_string())?;
+        if receipt.workspace != scope.workspace
+            || receipt.service.backend != scope.workspace.backend
+            || self.workspace_root.as_ref() != Some(&receipt.repository.workspace_root)
+        {
+            return Err("Foreign Git mutation authority refused".into());
+        }
+        if let Ok(observation) = observation {
+            self.apply_observation(scope, observation)?;
+        }
+        Ok(())
+    }
+
+    fn apply_observation(
+        &mut self,
+        scope: &GitScope,
+        observation: GitObservation<GitSnapshot>,
+    ) -> Result<(), String> {
+        if observation.workspace != scope.workspace
+            || observation.service.backend != scope.workspace.backend
+            || self.workspace_root.as_ref() != Some(&observation.repository.workspace_root)
+        {
+            return Err("Foreign Git workspace authority refused".into());
+        }
+        // Authority first: revisions from another Git incarnation are incomparable.
+        if let Some(previous) = &self.view.snapshot {
+            if previous.service != observation.service
+                || previous.repository != observation.repository
+            {
+                return Err("Git repository or service changed; select the workspace again".into());
+            }
+            if observation.revision < previous.revision {
+                return Err("Stale Git observation refused".into());
+            }
+        }
+        self.view.snapshot = Some(Arc::new(observation));
+        self.view.overview_pending = true;
+        Ok(())
+    }
+
+    /// Presence, tool and configuration facts. A root without a repository is
+    /// an ordinary answer, so this also lowers presence when a repository
+    /// disappears instead of keeping a stale one.
+    fn apply_probe(&mut self, probe: GitProbe) -> Result<(), String> {
+        let root = self.root_path()?;
+        let presence = match (&probe.tool, &probe.state) {
+            (GitTool::Missing, _) => GitPresence::ToolMissing,
+            (
+                GitTool::TooOld {
+                    version,
+                    requirement,
+                },
+                _,
+            ) => GitPresence::ToolTooOld {
+                version: version.clone(),
+                requirement: requirement.clone(),
+            },
+            (GitTool::Available { .. }, Some(GitRepositoryState::Repository(_))) => {
+                GitPresence::Repository
+            }
+            (
+                _,
+                Some(GitRepositoryState::Unusable {
+                    root: reported,
+                    reason,
+                }),
+            ) => {
+                if reported != &root {
+                    return Err("Foreign Git workspace root refused".into());
+                }
+                GitPresence::Unusable(*reason)
+            }
+            (_, Some(GitRepositoryState::Absent { root: reported })) => {
+                if reported != &root {
+                    return Err("Foreign Git workspace root refused".into());
+                }
+                GitPresence::Absent
+            }
+            (GitTool::Available { .. }, None) => GitPresence::Failed,
+        };
+        self.view
+            .setup
+            .adopt(&probe.default_branch, probe.identity.as_ref());
+        if self.view.presence != presence {
+            // Status observed under another presence is not comparable.
+            self.view.overview = None;
+        }
+        self.view.presence = presence;
+        self.view.diagnostic = None;
+        self.view.probe = Some(Arc::new(probe));
+        Ok(())
+    }
+
+    fn root_path(&self) -> Result<std::path::PathBuf, String> {
+        self.workspace_root
+            .clone()
+            .ok_or_else(|| "Git setup without a bound workspace".to_owned())
+    }
+
     fn validate<T>(
         &self,
         target: &GitCommitTarget,
@@ -419,10 +691,7 @@ impl GitReader {
         Ok(())
     }
 }
-fn run_pending_git_job(
-    pending: &Mutex<Option<Job>>,
-    results: &Mutex<Option<Completed>>,
-) {
+fn run_pending_git_job(pending: &Mutex<Option<Job>>, results: &Mutex<Option<Completed>>) {
     let Some(job) = pending.lock_or_recover().take() else {
         return;
     };

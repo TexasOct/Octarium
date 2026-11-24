@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use octarium_api::{
     BackendError,
-    git::{GitMutation, GitMutationReceipt, GitObservation, GitSnapshot},
+    git::{GitInitRequest, GitMutation, GitMutationReceipt, GitObservation, GitProbe, GitSnapshot},
 };
 
 pub type GitCancel = Arc<dyn Fn() + Send + Sync>;
@@ -45,9 +45,38 @@ pub trait GitReadJob<T>: Send + 'static {
     }
 }
 
+/// Repository presence facts. A root without `.git` answers successfully, so
+/// this job reports absence instead of failing.
+pub trait GitProbeJob: Send + 'static {
+    fn cancellation(&self) -> GitCancel;
+    fn run(self: Box<Self>) -> Result<GitProbe, BackendError>;
+    fn into_future(
+        self: Box<Self>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<GitProbe, BackendError>> + Send>>
+    {
+        Box::pin(async move { self.run() })
+    }
+}
+
 pub trait GitService: Send + Sync {
     /// Allocate an operation, without filesystem/process work or locking a worker.
     fn prepare(&self, mutation: Option<GitMutation>) -> Box<dyn GitJob>;
+    /// Allocate a side-effect-free presence probe.
+    fn prepare_probe(&self) -> Result<Box<dyn GitProbeJob>, BackendError> {
+        Err(BackendError::new(
+            octarium_api::ErrorCode::Unsupported,
+            "Git probing is unavailable",
+        ))
+    }
+    /// Allocate repository creation. Its completion carries the first
+    /// observation instead of a mutation receipt: there was no repository to
+    /// mutate.
+    fn prepare_init(&self, _request: GitInitRequest) -> Result<Box<dyn GitJob>, BackendError> {
+        Err(BackendError::new(
+            octarium_api::ErrorCode::Unsupported,
+            "Git repository creation is unavailable",
+        ))
+    }
     fn prepare_commit_files(
         &self,
         _target: octarium_api::git::GitCommitTarget,

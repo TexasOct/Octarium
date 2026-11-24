@@ -47,6 +47,12 @@ impl RemoteGit {
         }
         let operation = match operation {
             RemoteGitOperation::Observe => WireGitOperation::Observe,
+            RemoteGitOperation::Probe => WireGitOperation::Probe,
+            RemoteGitOperation::Init(request) => WireGitOperation::Init {
+                request: (&request)
+                    .try_into()
+                    .map_err(|e: WireBackendError| e.to_api())?,
+            },
             RemoteGitOperation::Mutate(v) => WireGitOperation::Mutate {
                 mutation: (&v).try_into().map_err(|e: WireBackendError| e.to_api())?,
             },
@@ -85,6 +91,14 @@ impl RemoteGit {
                     .map_err(|e| e.to_api())
                     .and_then(|v| v.try_into().map_err(|e: WireBackendError| e.to_api())),
             }),
+            WireGitResult::Probe { probe } => Ok(RemoteGitResult::Probe(
+                probe.try_into().map_err(|e: WireBackendError| e.to_api())?,
+            )),
+            WireGitResult::Initialized { observation } => Ok(RemoteGitResult::Initialized(
+                observation
+                    .try_into()
+                    .map_err(|e: WireBackendError| e.to_api())?,
+            )),
             WireGitResult::CommitChanges { observation } => Ok(RemoteGitResult::CommitChanges(
                 observation
                     .try_into()
@@ -100,11 +114,15 @@ impl RemoteGit {
 }
 pub enum RemoteGitOperation {
     Observe,
+    Probe,
+    Init(GitInitRequest),
     Mutate(GitMutation),
     CommitChanges(GitCommitTarget),
     CommitDiff(GitCommitTarget, GitCommitFile),
 }
 pub enum RemoteGitResult {
+    Probe(GitProbe),
+    Initialized(GitObservation<GitSnapshot>),
     Snapshot {
         mutation: Option<Result<GitMutationReceipt, BackendError>>,
         observation: Result<GitObservation<GitSnapshot>, BackendError>,

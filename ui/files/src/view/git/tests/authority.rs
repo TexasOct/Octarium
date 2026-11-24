@@ -69,28 +69,44 @@ fn byte_paths_remain_distinct_even_when_display_is_lossy() {
 }
 
 #[test]
-fn localized_diff_outcomes_and_unavailable_states_are_not_empty() {
+fn absence_is_a_pane_state_and_only_failures_interrupt_the_window() {
     let mut ui = Mounted::new();
+    // A project folder without `.git` is ordinary: the pane explains it and the
+    // window shows no error.
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
                 m.git.snapshot = None;
-                m.git.error = Some(
-                    "NotFound: no supported Git worktree at workspace root: unknown option".into(),
-                );
+                m.git.presence = GitPresence::Absent;
             })
         })
     });
-    assert!(!ui.has("Check the folder and installed Git version"));
+    assert!(
+        FEEDBACK.with(|slot| slot.borrow().is_empty()),
+        "absence must not reach window feedback"
+    );
+    assert!(ui.has("This folder is not a Git repository"));
+    assert!(!ui.has("Commit"));
+
+    // A real failure keeps its detail, and only that interrupts the window.
+    FEEDBACK.with(|slot| slot.borrow_mut().clear());
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.snapshot = None;
+                m.git.presence = GitPresence::Failed;
+                m.git.diagnostic = Some("Workspace root is unavailable".into());
+            })
+        })
+    });
     FEEDBACK.with(|slot| {
         assert!(
             slot.borrow()
                 .contains(&octarium_i18n::message::UiText::verbatim(
-                    "NotFound: no supported Git worktree at workspace root: unknown option"
+                    "Workspace root is unavailable"
                 ))
         )
     });
-    assert!(!ui.has("This folder is not a Git worktree"));
     ui.update(|| {
         let copy = COPY.with(|slot| slot.borrow().unwrap().read_only());
         assert!(

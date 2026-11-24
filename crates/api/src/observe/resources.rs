@@ -1,5 +1,8 @@
 //! Files and Git observations, separate from editor and Git content queries.
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use octarium_domain::workspace::WorkspaceFileId;
 
@@ -7,7 +10,7 @@ use super::{GitScope, ObservationError, validate_relative_file};
 use crate::{
     FileKey, WorkspaceKey,
     files::DirectoryEntry,
-    git::{GitRepository, GitStatus},
+    git::{GitRepository, GitStatus, GitTool, GitUnusable},
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -104,39 +107,90 @@ impl Directory {
     }
 }
 
-/// No commit lists, blobs or diffs. The resolved repository includes the
-/// linked worktree's own git directory and root, not just the common gitdir.
+/// No commit lists, blobs or diffs. A workspace without a repository is a
+/// first-class observation: hosts render guidance instead of an error. The
+/// resolved repository includes the linked worktree's own git directory and
+/// root, not just the common gitdir.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GitOverview {
-    pub repository: GitRepository,
-    pub status: GitStatus,
+pub enum GitOverview {
+    Repository {
+        repository: GitRepository,
+        status: GitStatus,
+    },
+    Absent {
+        root: PathBuf,
+    },
+    Unusable {
+        root: PathBuf,
+        reason: GitUnusable,
+    },
+    Unavailable {
+        tool: GitTool,
+    },
 }
 
 impl GitOverview {
-    pub fn validate(&self) -> Result<(), ObservationError> {
-        let repo = &self.repository;
-        if [
-            &repo.common_directory,
-            &repo.git_directory,
-            &repo.worktree_root,
-            &repo.workspace_root,
-        ]
-        .iter()
-        .any(|path| {
-            !path.is_absolute()
-                || path
-                    .components()
-                    .any(|part| matches!(part, std::path::Component::ParentDir))
-        }) || !repo.workspace_root.starts_with(&repo.worktree_root)
-        {
-            return Err(ObservationError::InvalidPayload);
+    pub fn repository(&self) -> Option<&GitRepository> {
+        match self {
+            Self::Repository { repository, .. } => Some(repository),
+            Self::Absent { .. } | Self::Unusable { .. } | Self::Unavailable { .. } => None,
         }
-        let mut paths = HashSet::new();
-        if self
-            .status
-            .paths
-            .iter()
-            .any(|entry| !paths.insert(entry.path.as_bytes()))
+    }
+
+    pub fn status(&self) -> Option<&GitStatus> {
+        match self {
+            Self::Repository { status, .. } => Some(status),
+            Self::Absent { .. } | Self::Unusable { .. } | Self::Unavailable { .. } => None,
+        }
+    }
+
+    /// The workspace root that answered for a non-repository state. A change
+    /// that alters either the resolved repository or this root must reopen the
+    /// observation instead of patching a different subject.
+    pub fn root(&self) -> Option<&Path> {
+        match self {
+            Self::Absent { root } | Self::Unusable { root, .. } => Some(root),
+            Self::Repository { .. } | Self::Unavailable { .. } => None,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), ObservationError> {
+        let root = match self {
+            Self::Repository { repository, status } => {
+                let repo = repository;
+                if [
+                    &repo.common_directory,
+                    &repo.git_directory,
+                    &repo.worktree_root,
+                    &repo.workspace_root,
+                ]
+                .iter()
+                .any(|path| {
+                    !path.is_absolute()
+                        || path
+                            .components()
+                            .any(|part| matches!(part, std::path::Component::ParentDir))
+                }) || !repo.workspace_root.starts_with(&repo.worktree_root)
+                {
+                    return Err(ObservationError::InvalidPayload);
+                }
+                let mut paths = HashSet::new();
+                if status
+                    .paths
+                    .iter()
+                    .any(|entry| !paths.insert(entry.path.as_bytes()))
+                {
+                    return Err(ObservationError::InvalidPayload);
+                }
+                return Ok(());
+            }
+            Self::Absent { root } | Self::Unusable { root, .. } => root,
+            Self::Unavailable { .. } => return Ok(()),
+        };
+        if !root.is_absolute()
+            || root
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
         {
             return Err(ObservationError::InvalidPayload);
         }
@@ -145,13 +199,16 @@ impl GitOverview {
 
     pub fn validate_scope(&self, scope: GitScope) -> Result<(), ObservationError> {
         self.validate()?;
+        let Self::Repository { repository, status } = self else {
+            // No paths exist outside a repository, so every scope is valid.
+            return Ok(());
+        };
         if scope == GitScope::Repository {
             return Ok(());
         }
-        let prefix = self
-            .repository
+        let prefix = repository
             .workspace_root
-            .strip_prefix(&self.repository.worktree_root)
+            .strip_prefix(&repository.worktree_root)
             .map_err(|_| ObservationError::InvalidPayload)?;
         let inside = |path: &crate::git::GitPath| {
             let mut parts = path.as_bytes().split(|&byte| byte == b'/');
@@ -161,8 +218,7 @@ impl GitOverview {
         };
         // A rename crossing the workspace boundary remains relevant when
         // either endpoint is inside, as in the canonical Git projection.
-        if self
-            .status
+        if status
             .paths
             .iter()
             .any(|entry| !inside(&entry.path) && !entry.original_path.as_ref().is_some_and(inside))

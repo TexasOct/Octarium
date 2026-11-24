@@ -20,8 +20,9 @@ use std::{
 use octarium_api::{
     error::{BackendError, ErrorCode},
     git::{
-        GitBranch, GitMutation, GitMutationReceipt, GitObservation, GitRemote, GitRepository,
-        GitSnapshot, GitStatus, GitWorktree,
+        GitBranch, GitIdentity, GitInitRequest, GitMutation, GitMutationReceipt, GitObservation,
+        GitProbe, GitRemote, GitRepository, GitRepositoryState, GitSnapshot, GitStatus, GitTool,
+        GitUnusable, GitWorktree,
     },
     identity::{ResourceKey, ServiceId, WorkspaceKey, allocate_service_id},
 };
@@ -85,6 +86,98 @@ impl GitController {
     }
     pub fn repository(&self) -> &GitRepository {
         &self.repository
+    }
+
+    /// Read repository and installed-tool facts without opening a controller.
+    /// A root without `.git` is `GitRepositoryState::Absent`, never an error:
+    /// a host can then offer to create one. Blocking: run it on a background
+    /// worker. The probe performs no writes and allocates no service identity.
+    pub fn probe(
+        root: impl AsRef<Path>,
+        options: GitOptions,
+        cancel: &GitCancellation,
+    ) -> Result<GitProbe, BackendError> {
+        if options.output_limit == 0 || options.timeout.is_zero() {
+            return Err(process::invalid("Git limits must be positive"));
+        }
+        let root = canonical_directory(root.as_ref())?;
+        let op = Operation::new(&options, cancel);
+        let tool = probe_tool(&op, &root)?;
+        if !matches!(tool, GitTool::Available { .. }) {
+            // Without a usable tool no repository fact can be read.
+            return Ok(GitProbe {
+                tool,
+                state: None,
+                identity: None,
+                default_branch: DEFAULT_BRANCH.to_owned(),
+            });
+        }
+        let state = match discover(&op, &root) {
+            Ok(repository) => Some(GitRepositoryState::Repository(repository)),
+            Err(error) if error.code == ErrorCode::NotFound => Some(classify_absence(&op, &root)?),
+            Err(error) => return Err(error),
+        };
+        Ok(GitProbe {
+            tool,
+            state,
+            identity: read_identity(&op, &root)?,
+            default_branch: read_config(&op, &root, "init.defaultBranch")?
+                .unwrap_or_else(|| DEFAULT_BRANCH.to_owned()),
+        })
+    }
+
+    /// Create a repository at the workspace root and open its controller.
+    /// Refuses instead of writing over an existing `.git` entry or a root that
+    /// already belongs to another worktree: a nested repository is never a
+    /// sensible onboarding result. Identity is written to repository-local
+    /// configuration only when that scope does not define one.
+    pub fn init(
+        workspace: WorkspaceKey,
+        root: impl AsRef<Path>,
+        request: GitInitRequest,
+        options: GitOptions,
+        cancel: &GitCancellation,
+    ) -> Result<Self, BackendError> {
+        if options.output_limit == 0 || options.timeout.is_zero() {
+            return Err(process::invalid("Git limits must be positive"));
+        }
+        let root = canonical_directory(root.as_ref())?;
+        let op = Operation::new(&options, cancel);
+        if !matches!(probe_tool(&op, &root)?, GitTool::Available { .. }) {
+            return Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "installed Git cannot create a repository",
+            ));
+        }
+        let branch = request.initial_branch;
+        validate_ref(&op, &root, &branch)?;
+        let inside = op.run(
+            &root,
+            &process::arguments(&["rev-parse", "--is-inside-work-tree"]),
+            &[],
+        )?;
+        if inside.code == Some(0) && process::text(&inside.stdout)?.trim_end() == "true" {
+            return Err(BackendError::new(
+                ErrorCode::Conflict,
+                "workspace already belongs to a Git worktree",
+            ));
+        }
+        if std::fs::symlink_metadata(root.join(".git")).is_ok() {
+            return Err(BackendError::new(
+                ErrorCode::Conflict,
+                "workspace already has a .git entry",
+            ));
+        }
+        op.run(
+            &root,
+            &process::arguments(&["init", "-q", "-b", &branch]),
+            &[],
+        )?
+        .success()?;
+        if let Some(identity) = request.identity {
+            write_identity(&op, &root, &identity)?;
+        }
+        Self::open(workspace, root, options, cancel)
     }
 
     pub fn observe(
@@ -422,4 +515,158 @@ fn read_remotes(
         return Ok(Vec::new());
     }
     parse::remotes(&output.success()?)
+}
+
+/// Used when configuration does not name a preferred initial branch.
+const DEFAULT_BRANCH: &str = "main";
+/// Every command runs with `--no-lazy-fetch`; a tool that rejects it cannot be
+/// used safely. Version is advisory copy for the host, not the capability test.
+const MINIMUM_GIT: &str = "Git 2.45 or newer";
+
+fn probe_tool(op: &Operation<'_>, root: &Path) -> Result<GitTool, BackendError> {
+    // Ask the version without the prelude: an outdated tool rejects the
+    // prelude, and its version is exactly what the host needs to explain.
+    let version = match op.run_unprefixed(root, &["--version"], &[]) {
+        Ok(output) => output,
+        // A missing executable is an environment state, not a Git failure.
+        Err(error) if error.code == ErrorCode::NotFound => return Ok(GitTool::Missing),
+        Err(error) => return Err(error),
+    };
+    if version.code != Some(0) {
+        return Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "installed Git cannot report its version",
+        ));
+    }
+    let version = parse_version(process::text(&version.stdout)?);
+    // Global options are only validated before a subcommand starts, so this
+    // exercises the same flag every controller command already depends on.
+    let capability = op.run(
+        root,
+        &process::arguments(&["--no-lazy-fetch", "--version"]),
+        &[],
+    )?;
+    if capability.code == Some(0) {
+        return Ok(GitTool::Available { version });
+    }
+    Ok(GitTool::TooOld {
+        version,
+        requirement: MINIMUM_GIT.to_owned(),
+    })
+}
+
+fn parse_version(stdout: &str) -> String {
+    stdout
+        .split_whitespace()
+        .last()
+        .unwrap_or("unknown")
+        .to_owned()
+}
+
+/// Distinguish a workspace that has no repository from one whose repository
+/// entry exists but cannot be used. The two need different host guidance and
+/// only the first may be initialized.
+fn classify_absence(op: &Operation<'_>, root: &Path) -> Result<GitRepositoryState, BackendError> {
+    let bare = op.run(
+        root,
+        &process::arguments(&["rev-parse", "--is-bare-repository"]),
+        &[],
+    )?;
+    if bare.code == Some(0) && process::text(&bare.stdout)?.trim_end() == "true" {
+        return Ok(GitRepositoryState::Unusable {
+            root: root.to_path_buf(),
+            reason: GitUnusable::BareRepository,
+        });
+    }
+    // `discover` already failed, so a `.git` entry that exists here is one Git
+    // refuses to resolve. Creating another repository over it would hide the
+    // damage instead of reporting it.
+    if std::fs::symlink_metadata(root.join(".git")).is_ok() {
+        return Ok(GitRepositoryState::Unusable {
+            root: root.to_path_buf(),
+            reason: GitUnusable::Metadata,
+        });
+    }
+    Ok(GitRepositoryState::Absent {
+        root: root.to_path_buf(),
+    })
+}
+
+fn read_config(op: &Operation<'_>, root: &Path, key: &str) -> Result<Option<String>, BackendError> {
+    let output = op.run(root, &process::arguments(&["config", "--get", key]), &[])?;
+    if output.code != Some(0) {
+        // Exit 1 means "unset"; any other refusal leaves the value unknown to
+        // a probe, and the onboarding step re-checks before writing.
+        return Ok(None);
+    }
+    let value = process::text(&output.stdout)?
+        .trim_end_matches(['\n', '\r'])
+        .to_owned();
+    Ok((!value.is_empty()).then_some(value))
+}
+
+fn read_identity(op: &Operation<'_>, root: &Path) -> Result<Option<GitIdentity>, BackendError> {
+    let name = read_config(op, root, "user.name")?;
+    let email = read_config(op, root, "user.email")?;
+    Ok(match (name, email) {
+        (Some(name), Some(email)) => Some(GitIdentity { name, email }),
+        _ => None,
+    })
+}
+
+fn validate_ref(op: &Operation<'_>, root: &Path, branch: &str) -> Result<(), BackendError> {
+    if branch.is_empty() || branch.starts_with('-') || branch.contains('\0') {
+        return Err(process::invalid("invalid initial branch name"));
+    }
+    let output = op.run(
+        root,
+        &process::arguments(&["check-ref-format", &format!("refs/heads/{branch}")]),
+        &[],
+    )?;
+    if output.code != Some(0) {
+        return Err(process::invalid("invalid initial branch name"));
+    }
+    Ok(())
+}
+
+/// Write repository-local identity only into unset local keys. A value that is
+/// already configured, locally or globally, is left exactly as it is.
+pub(crate) fn write_identity(
+    op: &Operation<'_>,
+    root: &Path,
+    identity: &GitIdentity,
+) -> Result<(), BackendError> {
+    for (key, value) in [
+        ("user.name", &identity.name),
+        ("user.email", &identity.email),
+    ] {
+        if value.trim().is_empty() || value.contains('\0') || value.contains(['\n', '\r']) {
+            return Err(process::invalid(
+                "repository identity must be non-empty single-line text",
+            ));
+        }
+        let local = op.run(
+            root,
+            &process::arguments(&["config", "--local", "--get", key]),
+            &[],
+        )?;
+        if local.code == Some(0) && !local.stdout.is_empty() {
+            return Err(BackendError::new(
+                ErrorCode::Conflict,
+                "repository identity is already configured",
+            ));
+        }
+    }
+    for (key, value) in [
+        ("user.name", &identity.name),
+        ("user.email", &identity.email),
+    ] {
+        op.run(
+            root,
+            &process::arguments(&["config", "--local", key, value]),
+            &[],
+        )?
+        .success()?;
+    }
+    Ok(())
 }

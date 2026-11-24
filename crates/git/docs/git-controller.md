@@ -12,12 +12,16 @@ workspace `tempfile` dependency for private, automatically removed blob snapshot
 
 | Capability | Public entrypoint / mutation |
 | --- | --- |
+| Repository presence, installed-tool facts, configured identity, default branch | `GitController::probe` |
+| Create a repository and open its controller | `GitController::init` |
 | Combined observation | `observe` → status, local/remote-tracking branches, worktrees, remotes and bounded local log |
 | Captured commit manifest / per-file source sides and patch | `commit_changes` / `commit_diff`: full-OID target, first-parent or root comparison, no workspace/index reads |
 | Local commit history | `GitSnapshot::log`: up to 100 commits from captured HEAD, OID/parents/author/time/subject; unborn history is empty |
 | Current branch, OID, upstream, local ahead/behind, changed files | `status` |
 | Branch refs and symbolic targets | `branches` |
 | Stage/unstage explicit changed files | `GitMutation::Stage` / `Unstage` |
+| Commit exactly the current index | `GitMutation::Commit` |
+| Write repository-local author identity | `GitMutation::SetIdentity` |
 | Create and safely switch a local branch | `CreateBranch` / `SwitchBranch` |
 | Worktree list | `worktrees` |
 | Inspect another listed worktree's status | `worktree_status` |
@@ -56,6 +60,29 @@ fixes quotePath. Temporary data is removed on return, including cancellation.
 It does not touch index, refs or worktree files. The UI aligns original sides
 for presentation; raw patch Copy remains independent. This is per-file commit
 inspection, not working-tree diff or graph paging.
+
+## Presence, creation and absence
+
+`probe` is side-effect free and answers successfully for a root without `.git`:
+`GitRepositoryState::Absent` is a value, not a failure. `state` is `None` only
+when the installed tool cannot answer, which `GitTool::{Missing, TooOld}`
+explains; every command runs under a fixed prelude (`--no-lazy-fetch`, no
+hooks, no lazy fetch), so the tool-version answer is a real capability test
+rather than a version-string guess. `identity` and `default_branch` come from
+configuration and do not require a repository.
+
+`init` refuses a root that already has a `.git` entry or already belongs to
+another worktree: a nested repository is never a usable onboarding result. The
+requested branch is validated with `check-ref-format`; identity is written with
+`--local` only into keys that scope does not already set, so global
+configuration is untouched and an existing local identity is never overwritten.
+Creation is not transactional: a failure after `git init` leaves the repository
+in place, and the next probe reports it.
+
+`Commit` commits exactly the current index (`-F -`, hooks disabled, no signing,
+no `--all`/`--amend`/`--force`). An empty index is refused as `Rejected` instead
+of surfacing Git's exit message, and the message is bounded by the configured
+input limit.
 
 This delivery does **not** implement graph, automatic refresh/watchers,
 retained loading/stale UI state, workspace registration, transport serialization,

@@ -1,0 +1,429 @@
+//! Onboarding body for a workspace root that is not yet a usable repository.
+//! Actions here are the only place the Git pane writes; every one is a single
+//! explicit intent owned by the reader.
+use nsh_core::element::{SubmitBehavior, input};
+use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation};
+use octarium_i18n::message::UiValue;
+use octarium_ui_theme::style::{ColorRole, shape};
+
+use super::*;
+use crate::git::reader::GitPresence;
+use crate::git::setup::{SetupStep, commit_paths};
+
+/// Panel-local drafts. They live with the mounted pane, not in the reader: a
+/// half-typed branch name is presentation state, not repository state.
+#[derive(Clone)]
+pub(super) struct Drafts {
+    pub branch: Signal<String>,
+    pub name: Signal<String>,
+    pub email: Signal<String>,
+    pub message: Signal<String>,
+}
+
+impl Drafts {
+    pub fn new() -> Self {
+        Self {
+            branch: signal(String::new()),
+            name: signal(String::new()),
+            email: signal(String::new()),
+            message: signal(String::new()),
+        }
+    }
+
+    fn identity(&self) -> Option<GitIdentity> {
+        let name = self.name.get().trim().to_owned();
+        let email = self.email.get().trim().to_owned();
+        (!name.is_empty() && !email.is_empty()).then(|| GitIdentity { name, email })
+    }
+
+    /// `init.defaultBranch` when the probe supplied one, otherwise the
+    /// conventional default. Creating a repository must not be blocked on a
+    /// probe that reports the same fallback.
+    fn branch_or_default(&self) -> String {
+        let branch = self.branch.get().trim().to_owned();
+        if branch.is_empty() {
+            "main".to_owned()
+        } else {
+            branch
+        }
+    }
+
+    fn message(&self) -> String {
+        let message = self.message.get().trim().to_owned();
+        if message.is_empty() {
+            "Initial commit".to_owned()
+        } else {
+            message
+        }
+    }
+}
+
+pub(super) fn body<M: FilesModel>(
+    model: Signal<M>,
+    copy: GitCopy,
+    drafts: Drafts,
+    submit: Submit,
+) -> impl IntoElement {
+    view()
+        .flex_col()
+        .w_full()
+        .gap(px(space::MD))
+        .px(px(dimension::FILE_TREE_INSET_X))
+        .pb(px(space::SM))
+        .child(
+            text(move || heading(&model, copy))
+                .modern_type(style::typography::HEADING)
+                .w_full(),
+        )
+        .child(text(move || explanation(&model, copy)).modern_secondary())
+        .child(card(model, copy, drafts, submit.clone()))
+        // A refused setup action stays beside the card that caused it, with the
+        // original detail; it is never a window-level interruption.
+        .child(when(
+            move || {
+                model.with(|m| {
+                    m.git()
+                        .setup
+                        .refusal
+                        .as_deref()
+                        .is_some_and(|refusal| !refusal.is_empty())
+                })
+            },
+            move || {
+                text(move || model.with(|m| m.git().setup.refusal.clone().unwrap_or_default()))
+                    .modern_secondary()
+            },
+        ))
+        .child(details(model, copy, submit))
+}
+
+fn heading<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
+    model.with(|m| {
+        let view = m.git();
+        match &view.presence {
+            GitPresence::Absent => tr(copy, MessageId::GitSetupTitle),
+            GitPresence::Unusable(_) => tr(copy, MessageId::GitSetupUnreadableTitle),
+            GitPresence::ToolMissing => tr(copy, MessageId::GitSetupToolMissingTitle),
+            GitPresence::ToolTooOld { .. } => tr(copy, MessageId::GitSetupToolOldTitle),
+            GitPresence::Failed => tr(copy, MessageId::GitSetupUnreadableTitle),
+            GitPresence::Repository | GitPresence::Unknown => match view.setup_step() {
+                Some(SetupStep::Identity) => tr(copy, MessageId::GitSetupIdentityTitle),
+                Some(SetupStep::FirstCommit) => tr(copy, MessageId::GitSetupFirstCommitTitle),
+                _ => String::new(),
+            },
+        }
+    })
+}
+
+fn explanation<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
+    model.with(|m| {
+        let view = m.git();
+        match (&view.presence, view.setup_step()) {
+            (GitPresence::Absent, _) => tr(copy, MessageId::GitSetupBody),
+            (GitPresence::ToolMissing, _) => arg(
+                copy,
+                MessageId::GitSetupToolMissingBody,
+                &[("version", "2.45")],
+            ),
+            (
+                GitPresence::ToolTooOld {
+                    version,
+                    requirement,
+                },
+                _,
+            ) => arg(
+                copy,
+                MessageId::GitSetupToolOldBody,
+                &[("version", version), ("requirement", requirement)],
+            ),
+            (GitPresence::Failed, _) => tr(copy, MessageId::GitSetupUnreadableBody),
+            (_, Some(SetupStep::Identity)) => tr(copy, MessageId::GitSetupIdentityBody),
+            (_, Some(SetupStep::FirstCommit)) => count(
+                copy,
+                MessageId::GitSetupFirstCommitBody,
+                view.status().map_or(0, |status| commit_paths(status).len()),
+            ),
+            _ => String::new(),
+        }
+    })
+}
+
+fn card<M: FilesModel>(
+    model: Signal<M>,
+    copy: GitCopy,
+    drafts: Drafts,
+    submit: Submit,
+) -> impl IntoElement {
+    let init_drafts = drafts.clone();
+    let init_submit = submit.clone();
+    let identity_drafts = drafts.clone();
+    let identity_submit = submit.clone();
+    let commit_drafts = drafts.clone();
+    let commit_submit = submit.clone();
+    let tool_submit = submit.clone();
+    view()
+        .flex_col()
+        .w_full()
+        .gap(px(space::SM))
+        // Init: the repository does not exist yet.
+        .child(when(
+            move || {
+                model.with(|m| {
+                    matches!(m.git().presence, GitPresence::Absent)
+                        && m.git().setup_step() == Some(SetupStep::Init)
+                })
+            },
+            move || {
+                let drafts = init_drafts.clone();
+                let submit = init_submit.clone();
+                card_frame(copy)
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupInitBranch,
+                        drafts.branch,
+                        false,
+                    ))
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupAuthorName,
+                        drafts.name,
+                        false,
+                    ))
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupAuthorEmail,
+                        drafts.email,
+                        false,
+                    ))
+                    .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
+                    .child(
+                        style::action()
+                            .label(move || tr(copy, MessageId::GitSetupCreate))
+                            .disabled(move || model.with(|m| m.git().loading))
+                            .on_press(move || {
+                                let branch = drafts.branch_or_default();
+                                if branch.is_empty() {
+                                    return;
+                                }
+                                admit(&model, &submit, || {
+                                    GitAction::Init(GitInitRequest {
+                                        initial_branch: branch.clone(),
+                                        identity: drafts.identity(),
+                                    })
+                                });
+                            })
+                            .child(text(move || tr(copy, MessageId::GitSetupCreate))),
+                    )
+                    .into_element()
+            },
+        ))
+        // Identity: a repository created here still needs an author.
+        .child(when(
+            move || model.with(|m| m.git().setup_step() == Some(SetupStep::Identity)),
+            move || {
+                let drafts = identity_drafts.clone();
+                let submit = identity_submit.clone();
+                card_frame(copy)
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupAuthorName,
+                        drafts.name,
+                        false,
+                    ))
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupAuthorEmail,
+                        drafts.email,
+                        false,
+                    ))
+                    .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
+                    .child(
+                        style::action()
+                            .label(move || tr(copy, MessageId::GitSetupSaveIdentity))
+                            .disabled(move || model.with(|m| m.git().loading))
+                            .on_press(move || {
+                                let Some(identity) = drafts.identity() else {
+                                    return;
+                                };
+                                admit(&model, &submit, || {
+                                    GitAction::Mutate(GitMutation::SetIdentity {
+                                        identity: identity.clone(),
+                                    })
+                                });
+                            })
+                            .child(text(move || tr(copy, MessageId::GitSetupSaveIdentity))),
+                    )
+                    .into_element()
+            },
+        ))
+        // First commit: stage exactly the changed paths the panel just showed.
+        .child(when(
+            move || model.with(|m| m.git().setup_step() == Some(SetupStep::FirstCommit)),
+            move || {
+                let drafts = commit_drafts.clone();
+                let submit = commit_submit.clone();
+                card_frame(copy)
+                    .child(field(
+                        copy,
+                        MessageId::GitSetupMessage,
+                        drafts.message,
+                        false,
+                    ))
+                    .child(
+                        text(move || {
+                            let paths = model.with(|m| {
+                                m.git()
+                                    .status()
+                                    .map_or(0, |status| commit_paths(status).len())
+                            });
+                            if paths == 0 {
+                                tr(copy, MessageId::GitSetupNoFiles)
+                            } else {
+                                String::new()
+                            }
+                        })
+                        .modern_secondary(),
+                    )
+                    .child(
+                        style::action()
+                            .label(move || tr(copy, MessageId::GitSetupCommitNow))
+                            .disabled(move || {
+                                model.with(|m| {
+                                    m.git().loading
+                                        || m.git()
+                                            .status()
+                                            .is_none_or(|status| commit_paths(status).is_empty())
+                                })
+                            })
+                            .on_press(move || {
+                                let paths = model.with_untracked(|m| {
+                                    m.git().status().map(commit_paths).unwrap_or_default()
+                                });
+                                if paths.is_empty() {
+                                    return;
+                                }
+                                let message = drafts.message();
+                                admit(&model, &submit, || GitAction::FirstCommit {
+                                    paths: paths.clone(),
+                                    message: message.clone(),
+                                });
+                            })
+                            .child(text(move || tr(copy, MessageId::GitSetupCommitNow))),
+                    )
+                    .into_element()
+            },
+        ))
+        // Tool and unusable states explain only; a retry belongs to the panel
+        // toolbar so both read and presence share one action.
+        .child(when(
+            move || {
+                model.with(|m| {
+                    matches!(
+                        m.git().presence,
+                        GitPresence::ToolMissing | GitPresence::ToolTooOld { .. }
+                    )
+                })
+            },
+            move || {
+                let submit = tool_submit.clone();
+                card_frame(copy).child(
+                    style::action()
+                        .label(move || tr(copy, MessageId::GitSetupRetry))
+                        .on_press(move || admit(&model, &submit, || GitAction::Probe))
+                        .child(text(move || tr(copy, MessageId::GitSetupRetry))),
+                )
+            },
+        ))
+}
+
+fn card_frame(copy: GitCopy) -> View {
+    let _ = copy;
+    view()
+        .flex_col()
+        .w_full()
+        .gap(px(space::SM))
+        .p(px(space::SM))
+        .rounded(px(shape::CONTROL))
+        .bg(style::color(ColorRole::Inset))
+        .border(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::Border))
+}
+
+fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) -> View {
+    view()
+        .flex_col()
+        .w_full()
+        .gap(px(space::XS))
+        .child(text(move || tr(copy, label)).modern_secondary())
+        .child(
+            input()
+                .label(move || tr(copy, label))
+                .value(move || value.get())
+                .auto_focus(focus)
+                .submit_behavior(SubmitBehavior::Submit)
+                .on_change(move |text: &str| value.set(text.to_owned()))
+                .w_full()
+                .min_h(px(dimension::CONTROL_HEIGHT))
+                .modern_type(style::typography::UI)
+                .text_color(style::color(ColorRole::Text))
+                .bg(style::color(ColorRole::Inset))
+                .border(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::InputBorder))
+                .focus(|s| s.border_color(style::color(ColorRole::Accent))),
+        )
+}
+
+/// Raw backend detail stays collapsed: it is evidence, not the message.
+fn details<M: FilesModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> impl IntoElement {
+    view()
+        .flex_col()
+        .w_full()
+        .gap(px(space::XS))
+        .child(when(
+            move || model.with(|m| m.git().diagnostic.is_some()),
+            move || {
+                text(move || {
+                    let detail = model.with(|m| m.git().diagnostic.clone());
+                    detail.map_or_else(
+                        || tr(copy, MessageId::GitSetupDetails),
+                        |detail| format!("{}: {detail}", tr(copy, MessageId::GitSetupDetails)),
+                    )
+                })
+                .modern_secondary()
+            },
+        ))
+        .child(when(
+            move || model.with(|m| matches!(m.git().presence, GitPresence::Failed)),
+            move || {
+                let submit = submit.clone();
+                style::action()
+                    .label(move || tr(copy, MessageId::GitSetupRetry))
+                    .on_press(move || admit(&model, &submit, || GitAction::Probe))
+                    .child(text(move || tr(copy, MessageId::GitSetupRetry)))
+            },
+        ))
+}
+
+/// Submit one intent for the pane's current scope and generation.
+pub(super) fn admit<M: FilesModel>(
+    model: &Signal<M>,
+    submit: &Submit,
+    action: impl FnOnce() -> GitAction,
+) {
+    let view = model.with_untracked(|m| m.git().clone());
+    if let Some(scope) = view.scope {
+        let _ = submit(GitIntent {
+            scope,
+            generation: view.generation,
+            action: action(),
+        });
+    }
+}
+
+fn arg(copy: GitCopy, id: MessageId, args: &[(&'static str, &str)]) -> String {
+    let args = args
+        .iter()
+        .map(|(key, value)| (*key, UiValue::Text((*value).to_owned())))
+        .collect::<Vec<_>>();
+    copy.with(|i18n| i18n.borrow_mut().tr(id, &args))
+}

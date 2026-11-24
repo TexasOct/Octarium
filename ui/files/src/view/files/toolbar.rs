@@ -15,11 +15,21 @@ fn tool() -> nsh_core::element::View {
         .w(px(24.0))
         .h(px(24.0))
         .px(px(0.0))
+        .rounded(px(style::shape::CONTROL))
         .bg(clear)
         .outline(px(0.0))
-        .hover(|s| s.bg(clear).text_color(style::color(ColorRole::Text)))
-        .active(|s| s.bg(clear).text_color(style::color(ColorRole::Accent)))
-        .selected(|s| s.bg(clear).text_color(style::color(ColorRole::Accent)))
+        .hover(|s| {
+            s.bg(style::color(ColorRole::Hover))
+                .text_color(style::color(ColorRole::Text))
+        })
+        .active(|s| {
+            s.bg(style::color(ColorRole::Raised))
+                .text_color(style::color(ColorRole::Accent))
+        })
+        .selected(|s| {
+            s.bg(style::color(ColorRole::Hover))
+                .text_color(style::color(ColorRole::Accent))
+        })
         .text_color(style::color(ColorRole::Muted))
 }
 fn small(name: &str) -> impl IntoElement {
@@ -106,14 +116,16 @@ pub(super) fn toolbar<M: FilesModel>(
                     .items_center()
                     .py(px(space::SM))
                     .gap(px(space::XXS))
+                    .border_b(px(style::dimension::BORDER))
+                    .border_color(style::color(ColorRole::SoftBorder))
                     .child(
                         octarium_ui_theme::occlusion::menu()
-                            .popup_style(|s| s.modern_overlay_card().p(px(space::XS)))
+                            .popup_style(|s| s.modern_menu_card())
                             .trigger(
                                 tool()
                                     .flex_none()
                                     .w(auto())
-                                    .px(px(space::XS))
+                                    .px(px(space::SM))
                                     .label(move || {
                                         format!(
                                             "{}: {}",
@@ -137,13 +149,19 @@ pub(super) fn toolbar<M: FilesModel>(
                                             Some(label(copy, field_id(field)).into())
                                         })
                                         .disabled(move || !available.get())
-                                        .indicator(style::icon("check").opacity(move || {
-                                            if preferences().field == field {
-                                                1.0_f32
-                                            } else {
-                                                0.0_f32
-                                            }
-                                        }))
+                                        .indicator(
+                                            style::icon("check")
+                                                .w(px(style::dimension::MENU_ICON))
+                                                .h(px(style::dimension::MENU_ICON))
+                                                .text_color(style::color(ColorRole::Accent))
+                                                .opacity(move || {
+                                                    if preferences().field == field {
+                                                        1.0_f32
+                                                    } else {
+                                                        0.0_f32
+                                                    }
+                                                }),
+                                        )
                                         .on_select(move || {
                                             dispatch.with(|dispatch| {
                                                 dispatch(FilesAction::SetPreferences(
@@ -158,11 +176,16 @@ pub(super) fn toolbar<M: FilesModel>(
                                                 .min_w(px(0.0))
                                                 .items_center()
                                                 .gap(px(space::SM))
-                                                .child(style::icon(match field {
-                                                    Field::Name => "file",
-                                                    Field::Type => "folder",
-                                                    Field::Modified => "clock",
-                                                }))
+                                                .child(
+                                                    style::icon(match field {
+                                                        Field::Name => "file",
+                                                        Field::Type => "folder",
+                                                        Field::Modified => "clock",
+                                                    })
+                                                    .w(px(style::dimension::MENU_ICON))
+                                                    .h(px(style::dimension::MENU_ICON))
+                                                    .text_color(style::color(ColorRole::Quiet)),
+                                                )
                                                 .child(text(move || label(copy, field_id(field)))),
                                         )
                                 },

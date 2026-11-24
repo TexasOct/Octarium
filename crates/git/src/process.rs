@@ -82,7 +82,26 @@ impl<'a> Operation<'a> {
         input: &[u8],
     ) -> Result<Output, BackendError> {
         self.check()?;
-        run(self, root, args, input)
+        run(self, root, PRELUDE, args, input)
+    }
+
+    /// Only for diagnosing the installed tool itself: every controller command
+    /// needs `PRELUDE`, so a tool that rejects it cannot be asked anything else.
+    /// Never use this for repository reads or writes.
+    pub fn run_unprefixed(
+        &self,
+        root: &Path,
+        args: &[&str],
+        input: &[u8],
+    ) -> Result<Output, BackendError> {
+        self.check()?;
+        run(
+            self,
+            root,
+            &[],
+            &args.iter().map(OsString::from).collect::<Vec<_>>(),
+            input,
+        )
     }
 
     pub fn read(&self, root: &Path, args: &[&str]) -> Result<Vec<u8>, BackendError> {
@@ -118,6 +137,24 @@ impl Output {
     }
 }
 
+/// Every command runs under these flags; a tool that rejects any of them cannot
+/// be used for repository reads or writes.
+const PRELUDE: &[&str] = &[
+    "--no-optional-locks",
+    "--no-lazy-fetch",
+    "--literal-pathspecs",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "submodule.recurse=false",
+];
+
 pub(super) fn arguments(values: &[&str]) -> Vec<OsString> {
     values.iter().map(OsString::from).collect()
 }
@@ -130,6 +167,7 @@ pub(super) fn invalid(detail: impl Into<String>) -> BackendError {
 fn run(
     op: &Operation<'_>,
     root: &Path,
+    prelude: &[&str],
     args: &[OsString],
     input: &[u8],
 ) -> Result<Output, BackendError> {
@@ -179,21 +217,7 @@ fn run(
     let mut command = Command::new(&op.options.executable);
     command
         .current_dir(root)
-        .args([
-            "--no-optional-locks",
-            "--no-lazy-fetch",
-            "--literal-pathspecs",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "maintenance.auto=false",
-            "-c",
-            "gc.auto=0",
-            "-c",
-            "submodule.recurse=false",
-        ])
+        .args(prelude)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

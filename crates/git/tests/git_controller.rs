@@ -5,6 +5,8 @@ mod controls;
 mod diff;
 #[path = "git_controller/observation.rs"]
 mod observation;
+#[path = "git_controller/onboarding.rs"]
+mod onboarding;
 #[path = "git_controller/safety.rs"]
 mod safety;
 #[path = "git_controller/support.rs"]

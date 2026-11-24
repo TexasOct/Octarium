@@ -442,16 +442,16 @@ fn tree_row<M: FilesModel>(
                 })
                 .bg(move || {
                     if selected.get() {
-                        style::color(ColorRole::Inset).into()
+                        style::color(ColorRole::Selection).into()
                     } else {
                         AdaptiveColor::TRANSPARENT
                     }
                 })
-                .selected(|style| style.bg(style::color(ColorRole::Inset)))
+                .selected(|style| style.bg(style::color(ColorRole::Selection)))
                 .hover(move |style| {
                     style.bg(move || {
                         style::color(if selected.get() {
-                            ColorRole::Inset
+                            ColorRole::Selection
                         } else {
                             ColorRole::Hover
                         })

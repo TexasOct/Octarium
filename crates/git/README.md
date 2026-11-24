@@ -22,7 +22,7 @@ about sessions, agents, storage or GPUI.
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [src/lib.rs](src/lib.rs) | Repository discovery, capability probing, status/branch/worktree/remote/log reads and service/revision identity | [Controller contract](docs/git-controller.md) |
+| [src/lib.rs](src/lib.rs) | Repository discovery and presence probing, repository creation, capability/tool facts, status/branch/worktree/remote/log reads and service/revision identity | [Controller contract](docs/git-controller.md) |
 | [process](src/process.rs) | Installed-Git execution without a shell, inherited redirection, lazy fetch or hooks | [Controller contract](docs/git-controller.md#host-usage) |
 | [parse](src/parse.rs) | Status, worktree and remote configuration formats | [Controller contract](docs/git-controller.md#observation-identity-and-paths) |
 | [mutation](src/mutation.rs) | Contained, non-forced local mutations | [Controller contract](docs/git-controller.md#host-usage) |

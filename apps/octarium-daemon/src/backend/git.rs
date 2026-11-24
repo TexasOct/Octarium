@@ -266,21 +266,43 @@ impl GitService {
         let mut controller = controller
             .try_lock()
             .map_err(|_| WireBackendError::new(WireErrorCode::Busy, "Git controller is busy"))?;
-        if controller.is_none() {
-            *controller = Some(
-                // Opening, mutation and refresh are separate bounded calls.
-                // Their combined ceiling must remain below the client's 30s
-                // request deadline, including initial controller discovery.
-                GitController::open(
+        // Presence facts and repository creation never wait for a controller
+        // that cannot exist yet: a root without `.git` is a valid answer.
+        match &operation {
+            WireGitOperation::Probe => {
+                let probe = GitController::probe(&root, options(), &cancel)
+                    .map_err(|error| WireBackendError::from(&error))?;
+                return Ok(WireGitResult::Probe {
+                    probe: (&probe).try_into()?,
+                });
+            }
+            WireGitOperation::Init { request } => {
+                let opened = GitController::init(
                     workspace,
                     &root,
-                    GitOptions {
-                        timeout: Duration::from_secs(8),
-                        ..GitOptions::default()
-                    },
+                    request.clone().try_into()?,
+                    options(),
                     &cancel,
                 )
-                .map_err(|e| WireBackendError::from(&e))?,
+                .map_err(|error| WireBackendError::from(&error))?;
+                *controller = Some(opened);
+                // A cached absence must not outlive the repository that now
+                // exists; live subscribers are woken by the pool.
+                self.overviews.invalidate(&root);
+                let opened = controller.as_ref().expect("initialized Git controller");
+                return Ok(WireGitResult::Initialized {
+                    observation: opened
+                        .observe(&cancel)
+                        .map_err(|error| WireBackendError::from(&error))
+                        .and_then(|value| WireGitObservation::try_from(&value))?,
+                });
+            }
+            _ => {}
+        }
+        if controller.is_none() {
+            *controller = Some(
+                GitController::open(workspace, &root, options(), &cancel)
+                    .map_err(|e| WireBackendError::from(&e))?,
             );
         }
         let controller = controller.as_ref().expect("opened Git controller");
@@ -313,6 +335,12 @@ impl GitService {
                         .and_then(|v| WireGitObservation::try_from(&v))?,
                 })
             }
+            // Resolved above, before any controller is required. Refuse rather
+            // than panic if a future caller moves that early return.
+            WireGitOperation::Probe | WireGitOperation::Init { .. } => Err(WireBackendError::new(
+                WireErrorCode::Unsupported,
+                "presence operations do not dispatch to a controller",
+            )),
             WireGitOperation::CommitDiff { target, file } => {
                 let (target, file) = (target.try_into()?, file.try_into()?);
                 Ok(WireGitResult::CommitDiff {
@@ -325,6 +353,16 @@ impl GitService {
         }
     }
 }
+/// Opening, probing, mutation and refresh are separate bounded calls. Their
+/// combined ceiling must remain below the client's 30 s request deadline,
+/// including initial controller discovery.
+fn options() -> GitOptions {
+    GitOptions {
+        timeout: Duration::from_secs(8),
+        ..GitOptions::default()
+    }
+}
+
 fn observation(
     value: Result<octarium_api::git::GitObservation<octarium_api::git::GitSnapshot>, BackendError>,
 ) -> Result<WireGitObservation<WireGitSnapshot>, WireBackendError> {

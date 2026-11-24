@@ -7,11 +7,13 @@ use std::sync::Arc;
 use octarium_api::{
     BackendError, ErrorCode,
     git::{
-        GitCommitChanges, GitCommitDiff, GitCommitFile, GitCommitTarget, GitMutation,
-        GitObservation,
+        GitCommitChanges, GitCommitDiff, GitCommitFile, GitCommitTarget, GitInitRequest,
+        GitMutation, GitObservation, GitProbe,
     },
 };
-use octarium_ui_files::git::port::{GitCancel, GitCompletion, GitJob, GitReadJob, GitService};
+use octarium_ui_files::git::port::{
+    GitCancel, GitCompletion, GitJob, GitProbeJob, GitReadJob, GitService,
+};
 
 use super::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
 
@@ -22,6 +24,21 @@ impl GitService for RemoteGit {
             operation: mutation.map_or(RemoteGitOperation::Observe, RemoteGitOperation::Mutate),
             cancel: GitCancellation::default(),
         })
+    }
+
+    fn prepare_probe(&self) -> Result<Box<dyn GitProbeJob>, BackendError> {
+        Ok(Box::new(ProbeJob {
+            remote: self.clone(),
+            cancel: GitCancellation::default(),
+        }))
+    }
+
+    fn prepare_init(&self, request: GitInitRequest) -> Result<Box<dyn GitJob>, BackendError> {
+        Ok(Box::new(Job {
+            remote: self.clone(),
+            operation: RemoteGitOperation::Init(request),
+            cancel: GitCancellation::default(),
+        }))
     }
 
     fn prepare_commit_files(
@@ -63,6 +80,28 @@ impl Job {
     }
 }
 
+/// Presence is a read: it reports absence instead of failing.
+struct ProbeJob {
+    remote: RemoteGit,
+    cancel: GitCancellation,
+}
+
+impl GitProbeJob for ProbeJob {
+    fn cancellation(&self) -> GitCancel {
+        let cancel = self.cancel.clone();
+        Arc::new(move || cancel.cancel())
+    }
+    fn run(self: Box<Self>) -> Result<GitProbe, BackendError> {
+        match self
+            .remote
+            .execute(RemoteGitOperation::Probe, &self.cancel)?
+        {
+            RemoteGitResult::Probe(probe) => Ok(probe),
+            _ => Err(unexpected()),
+        }
+    }
+}
+
 impl GitJob for Job {
     fn cancellation(&self) -> GitCancel {
         self.cancel()
@@ -75,6 +114,12 @@ impl GitJob for Job {
             }) => GitCompletion {
                 mutation,
                 observation,
+            },
+            // Creation has no receipt: there was no repository to mutate. Its
+            // first observation is the result.
+            Ok(RemoteGitResult::Initialized(observation)) => GitCompletion {
+                mutation: None,
+                observation: Ok(observation),
             },
             Ok(_) => GitCompletion {
                 mutation: None,

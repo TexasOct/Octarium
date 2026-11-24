@@ -365,7 +365,12 @@ fn inventory<M: FilesModel>(
                         .flex_row()
                         .items_center()
                         .gap(px(space::SM))
-                        .child(style::icon(action.icon()))
+                        .child(
+                            style::icon(action.icon())
+                                .w(px(style::dimension::MENU_ICON))
+                                .h(px(style::dimension::MENU_ICON))
+                                .text_color(style::color(ColorRole::Quiet)),
+                        )
                         .child(text(label)),
                 )
                 .into_element()
@@ -453,7 +458,7 @@ pub(super) fn context<M: FilesModel>(
         closed.closed();
     })
     .on_cancel(move || canceled.canceled())
-    .popup_style(|s| s.modern_overlay_card().p(px(space::XS)))
+    .popup_style(|s| s.modern_menu_card())
     .trigger(view().element_ref(&trigger_ref).child(trigger))
     .child(popup.guard())
     .child(dynamic(move || {

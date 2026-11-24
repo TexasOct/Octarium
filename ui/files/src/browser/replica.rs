@@ -33,90 +33,91 @@ impl FileBrowser {
             request.clone(),
             preferences.clone(),
         );
-        let run_step = move |model: &mut FilesTreeModel,
-                             replica: &mut Option<Box<dyn DirectoryReplica>>,
-                             stream_error: &mut Option<String>,
-                             interest: &mut Vec<(std::path::PathBuf, u64)>,
-                             intent_error: &mut Option<String>,
-                             ignored_reads: &mut VecDeque<_>,
-                             open: &dyn Fn() -> Result<Box<dyn DirectoryReplica>, String>,
-                             make_wake: &dyn Fn() -> Arc<dyn Fn() + Send + Sync>| {
-            let current = !actor_stop.load(Ordering::Acquire)
-                && actor_request.load(Ordering::Acquire) == actor_scope.request;
-            if !current {
-                return false;
-            }
-            model.set_preferences(*actor_preferences.lock_or_recover());
-            while let Ok(intent) = receiver.try_recv() {
-                let refresh_root = matches!(intent.action, FilesAction::Refresh)
-                    && intent.key == TreeProjectionKey::Node(FilesTreePath::Root);
-                if replica.is_none() && refresh_root {
-                    match open().and_then(|mut source| {
-                        source.set_wake(make_wake());
-                        Ok(source)
-                    }) {
-                        Ok(source) => {
-                            *replica = Some(source);
-                            *stream_error = None;
-                            interest.clear();
+        let run_step =
+            move |model: &mut FilesTreeModel,
+                  replica: &mut Option<Box<dyn DirectoryReplica>>,
+                  stream_error: &mut Option<String>,
+                  interest: &mut Vec<(std::path::PathBuf, u64)>,
+                  intent_error: &mut Option<String>,
+                  ignored_reads: &mut VecDeque<_>,
+                  open: &dyn Fn() -> Result<Box<dyn DirectoryReplica>, String>,
+                  make_wake: &dyn Fn() -> Arc<dyn Fn() + Send + Sync>| {
+                let current = !actor_stop.load(Ordering::Acquire)
+                    && actor_request.load(Ordering::Acquire) == actor_scope.request;
+                if !current {
+                    return false;
+                }
+                model.set_preferences(*actor_preferences.lock_or_recover());
+                while let Ok(intent) = receiver.try_recv() {
+                    let refresh_root = matches!(intent.action, FilesAction::Refresh)
+                        && intent.key == TreeProjectionKey::Node(FilesTreePath::Root);
+                    if replica.is_none() && refresh_root {
+                        match open().and_then(|mut source| {
+                            source.set_wake(make_wake());
+                            Ok(source)
+                        }) {
+                            Ok(source) => {
+                                *replica = Some(source);
+                                *stream_error = None;
+                                interest.clear();
+                            }
+                            Err(error) => *stream_error = Some(error),
                         }
-                        Err(error) => *stream_error = Some(error),
+                    }
+                    if intent.scope != actor_scope {
+                        continue;
+                    }
+                    if refresh_root {
+                        *intent_error = model.refresh_replica_root().err().map(|e| e.to_string());
+                        continue;
+                    }
+                    let before = model.expanded_paths();
+                    *intent_error = apply_intent(model, &actor_scope, intent, ignored_reads);
+                    let after = model.expanded_paths();
+                    if intent_error.is_none()
+                        && !actor_stop.load(Ordering::Acquire)
+                        && actor_request.load(Ordering::Acquire) == actor_scope.request
+                        && before != after
+                    {
+                        *intent_error = (disclosure.save)(&before, &after).err();
+                    }
+                    ignored_reads.clear(); // The pending generations define stream interest.
+                }
+                if let Some(source) = replica.as_mut() {
+                    match source.take_updates() {
+                        Ok(updates) => {
+                            for update in updates {
+                                model.adopt_directory(update);
+                            }
+                            let next = model.replica_interest();
+                            if *interest != next {
+                                source.set_interest(next.clone());
+                                *interest = next;
+                            }
+                        }
+                        Err(error) => {
+                            *stream_error = Some(error);
+                            *replica = None;
+                        }
                     }
                 }
-                if intent.scope != actor_scope {
-                    continue;
-                }
-                if refresh_root {
-                    *intent_error = model.refresh_replica_root().err().map(|e| e.to_string());
-                    continue;
-                }
-                let before = model.expanded_paths();
-                *intent_error = apply_intent(model, &actor_scope, intent, ignored_reads);
-                let after = model.expanded_paths();
-                if intent_error.is_none()
-                    && !actor_stop.load(Ordering::Acquire)
+                if !actor_stop.load(Ordering::Acquire)
                     && actor_request.load(Ordering::Acquire) == actor_scope.request
-                    && before != after
                 {
-                    *intent_error = (disclosure.save)(&before, &after).err();
+                    *actor_latest.lock_or_recover() = Some(FilesView {
+                        scope: Some(actor_scope.clone()),
+                        tree: model.projection(),
+                        error: combine_errors(intent_error.clone(), stream_error),
+                        loading: replica.as_ref().and_then(|_| model.replica_loading()),
+                        preferences: model.preferences(),
+                        ..FilesView::default()
+                    });
+                    published();
+                    true
+                } else {
+                    false
                 }
-                ignored_reads.clear(); // The pending generations define stream interest.
-            }
-            if let Some(source) = replica.as_mut() {
-                match source.take_updates() {
-                    Ok(updates) => {
-                        for update in updates {
-                            model.adopt_directory(update);
-                        }
-                        let next = model.replica_interest();
-                        if *interest != next {
-                            source.set_interest(next.clone());
-                            *interest = next;
-                        }
-                    }
-                    Err(error) => {
-                        *stream_error = Some(error);
-                        *replica = None;
-                    }
-                }
-            }
-            if !actor_stop.load(Ordering::Acquire)
-                && actor_request.load(Ordering::Acquire) == actor_scope.request
-            {
-                *actor_latest.lock_or_recover() = Some(FilesView {
-                    scope: Some(actor_scope.clone()),
-                    tree: model.projection(),
-                    error: combine_errors(intent_error.clone(), stream_error),
-                    loading: replica.as_ref().and_then(|_| model.replica_loading()),
-                    preferences: model.preferences(),
-                    ..FilesView::default()
-                });
-                published();
-                true
-            } else {
-                false
-            }
-        };
+            };
 
         let init_scope = scope.clone();
         let init_expanded = disclosure.expanded;

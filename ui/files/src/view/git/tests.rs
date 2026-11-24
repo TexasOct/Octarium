@@ -76,10 +76,13 @@ fn model() -> Model {
                 incarnation: 1,
             }),
             generation: 7,
-            overview: Some(Arc::new(octarium_api::observe::resources::GitOverview {
-                repository: repository.clone(),
-                status: snapshot.status.clone(),
-            })),
+            overview: Some(Arc::new(
+                octarium_api::observe::resources::GitOverview::Repository {
+                    repository: repository.clone(),
+                    status: snapshot.status.clone(),
+                },
+            )),
+            presence: GitPresence::Repository,
             snapshot: Some(Arc::new(GitObservation {
                 workspace,
                 service: ServiceId {
@@ -249,7 +252,7 @@ fn groups_keep_index_and_disk_independent_and_conflicts_exclusive() {
 fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
     let mut ui = Mounted::new();
     for text in [
-        "Read only",
+        "Local only",
         "main",
         "abcdef12",
         "Conflicts (1)",
@@ -305,10 +308,13 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
                 m.git.error = None;
-                Arc::make_mut(m.git.overview.as_mut().unwrap())
-                    .status
-                    .paths
-                    .clear();
+                if let Some(overview) = m.git.overview.as_mut()
+                    && let octarium_api::observe::resources::GitOverview::Repository {
+                        status, ..
+                    } = Arc::make_mut(overview)
+                {
+                    status.paths.clear();
+                }
             })
         })
     });
@@ -321,5 +327,75 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
                 .update(|i18n| i18n.borrow_mut().set_locale(SupportedLocale::ZhCn))
         })
     });
-    assert!(!ui.has("Read only"));
+    assert!(!ui.has("Local only"));
+}
+
+#[test]
+fn absent_root_offers_creation_and_dispatches_an_init_intent() {
+    let mut ui = Mounted::new();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.snapshot = None;
+                m.git.overview = None;
+                m.git.presence = GitPresence::Absent;
+                m.git.setup = crate::git::setup::GitSetup::default();
+            })
+        })
+    });
+    // The pane explains the state; the window keeps its history and log rows out.
+    assert!(ui.has("This folder is not a Git repository"));
+    assert!(!ui.has("Commit history"));
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    let create = ui.target("Create repository");
+    ui.press(create);
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        let intent = intents.last().expect("create dispatches one intent");
+        match &intent.action {
+            GitAction::Init(request) => {
+                assert_eq!(request.initial_branch, "main");
+                assert_eq!(request.identity, None);
+            }
+            _ => panic!("expected an init intent"),
+        }
+    });
+}
+
+#[test]
+fn unborn_repository_offers_the_first_commit_and_stages_what_it_shows() {
+    let mut ui = Mounted::new();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.presence = GitPresence::Repository;
+                m.git.probe = None;
+                let overview = Arc::make_mut(m.git.overview.as_mut().unwrap());
+                if let octarium_api::observe::resources::GitOverview::Repository {
+                    status, ..
+                } = overview
+                {
+                    status.head.oid = None;
+                }
+                if let Some(snapshot) = m.git.snapshot.as_mut() {
+                    Arc::make_mut(snapshot).value.status.head.oid = None;
+                }
+            })
+        })
+    });
+    assert!(ui.has("First commit"));
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    let commit = ui.target("Commit");
+    ui.press(commit);
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        let intent = intents.last().expect("commit dispatches one intent");
+        match &intent.action {
+            GitAction::FirstCommit { paths, message } => {
+                assert!(!paths.is_empty(), "the card commits what it lists");
+                assert_eq!(message, "Initial commit");
+            }
+            _ => panic!("expected a first-commit intent"),
+        }
+    });
 }
