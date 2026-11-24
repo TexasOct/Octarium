@@ -4,7 +4,7 @@
 use nsh_core::element::{SubmitBehavior, input};
 use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation, GitWorktreeCheckout};
 use octarium_i18n::message::UiValue;
-use octarium_ui_theme::style::{ColorRole, shape};
+use octarium_ui_theme::style::ColorRole;
 
 use super::*;
 use crate::git::reader::GitPresence;
@@ -543,34 +543,26 @@ fn card<M: FilesModel>(
         ))
 }
 
-/// One quiet group per step: a single flat surface, no edge lines. Groups are
-/// separated by spacing, matching the pane's other secondary content.
+/// A step is a stack of fields and one action, not a card. The pane's own
+/// inset already separates it from the shell, and inputs carry the only fill;
+/// a second surface here would compete with them and flatten the field edge.
 fn card_frame(copy: GitCopy) -> View {
     let _ = copy;
-    view()
-        .flex_col()
-        .w_full()
-        .gap(px(space::SM))
-        .p(px(space::SM))
-        .rounded(px(shape::CONTROL))
-        .bg(style::color(ColorRole::Inset))
+    view().flex_col().w_full().gap(px(space::SM))
 }
 
 /// The linked worktree this pane created, from the last observation.
 fn worktree_path<M: FilesModel>(model: &Signal<M>) -> Option<std::path::PathBuf> {
     model.with_untracked(|m| {
-        m.git()
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| {
-                snapshot
-                    .value
-                    .worktrees
-                    .iter()
-                    .rev()
-                    .find(|tree| !tree.main)
-                    .map(|tree| tree.path.clone())
-            })
+        m.git().snapshot.as_ref().and_then(|snapshot| {
+            snapshot
+                .value
+                .worktrees
+                .iter()
+                .rev()
+                .find(|tree| !tree.main)
+                .map(|tree| tree.path.clone())
+        })
     })
 }
 
