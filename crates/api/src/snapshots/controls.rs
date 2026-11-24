@@ -1,5 +1,7 @@
 //! Backend-owned composer slots. Clients render these descriptions and return
 //! the advertised actions unchanged; neither labels nor picker values are IDs.
+use std::sync::Arc;
+
 use octarium_domain::workspace::ProjectId;
 
 use crate::commands::SettingsIntent;
@@ -43,14 +45,15 @@ pub struct SettingControl {
     pub enabled: bool,
     pub loading: bool,
     pub error: Option<String>,
-    pub choices: Vec<SettingChoice>,
+    /// Snapshot clones share the advertised choices and their action payloads.
+    pub choices: Arc<[SettingChoice]>,
 }
 impl SettingControl {
     pub fn new(value: impl Into<String>, enabled: bool, choices: Vec<SettingChoice>) -> Self {
         Self {
             value: value.into(),
             enabled,
-            choices,
+            choices: choices.into(),
             ..Self::default()
         }
     }
@@ -99,4 +102,33 @@ pub enum SettingAction {
         project: ProjectId,
         agent: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::ModelChoice;
+
+    #[test]
+    fn control_clones_share_choices_without_hiding_selection_changes() {
+        let choice = SettingChoice::new(
+            "model-id",
+            "Model",
+            SettingAction::Settings(SettingsIntent::Model(ModelChoice::new("p", "m"))),
+        );
+        let control = SettingControl::new("Model", true, vec![choice.clone()]);
+        let mut pending = control.clone();
+        pending.loading = true;
+        assert!(Arc::ptr_eq(&control.choices, &pending.choices));
+        assert_ne!(control, pending);
+
+        let rebuilt = SettingControl::new("Model", true, vec![choice.clone()]);
+        assert_eq!(control, rebuilt);
+
+        let mut selected = choice;
+        selected.selected = true;
+        let updated = SettingControl::new("Model", true, vec![selected]);
+        assert_ne!(control, updated);
+        assert!(!control.choices[0].selected);
+    }
 }

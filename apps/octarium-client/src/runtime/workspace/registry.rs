@@ -209,26 +209,32 @@ impl Connection {
 impl Worker {
     pub(in crate::runtime) fn current_registry(&self, request: u64, service: &ServiceId) -> bool {
         self.request.load(Ordering::Acquire) == request
-            && self.model.matches_registry(request, service)
+            && (self.model.matches_registry(request, service)
+                || (self.model.connected && self.daemons.has_connected_service(service)))
     }
 
     pub(in crate::runtime) fn refresh_registry(&mut self, request: u64, service: &ServiceId) {
         if !self.stop.load(Ordering::Acquire)
             && self.current_registry(request, service)
-            && let Ok(control) = self.backend.control()
+            && let Ok(control) = self.daemons.control_for_service(&self.backend, service)
             && let Ok(registry) = control.registry_snapshot_at(service)
             && !self.stop.load(Ordering::Acquire)
             && self.current_registry(request, service)
             && !self.model.registry_version.as_ref().is_some_and(|current| {
-                registry.version.as_ref().is_some_and(|incoming| {
-                    current.generation == incoming.generation
-                        && current.revision > incoming.revision
-                })
+                self.model.registry_service.as_ref() == Some(service)
+                    && registry.version.as_ref().is_some_and(|incoming| {
+                        current.generation == incoming.generation
+                            && current.revision > incoming.revision
+                    })
             })
         {
-            self.model.registry(&service.backend, &registry);
-            if self.model.status == Status::NoWorkspaces && !self.model.workspaces.is_empty() {
-                self.model.status = Status::SelectWorkspace;
+            self.daemons
+                .update_registry_for(&service.backend, &registry);
+            if self.model.registry_service.as_ref() == Some(service) {
+                self.model.registry(&service.backend, &registry);
+                if self.model.status == Status::NoWorkspaces && !self.model.workspaces.is_empty() {
+                    self.model.status = Status::SelectWorkspace;
+                }
             }
         }
     }
@@ -242,15 +248,19 @@ impl Worker {
     ) -> Result<WorkspaceKey, String> {
         use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
-        if self.stop.load(Ordering::Acquire)
-            || !self.current_registry(request, service)
-            || !self.model.projects.iter().any(|row| row.id == project)
-        {
+        if self.stop.load(Ordering::Acquire) || !self.current_registry(request, service) {
             return Err("The project registry changed before workspace creation".into());
         }
-        let used: HashSet<_> = self
-            .model
-            .workspaces
+        let projects = self
+            .daemons
+            .projects_for_backend(&service.backend, &self.model.projects);
+        if !projects.iter().any(|row| row.id == project) {
+            return Err("The project registry changed before workspace creation".into());
+        }
+        let workspaces = self
+            .daemons
+            .workspaces_for_backend(&service.backend, &self.model.workspaces);
+        let used: HashSet<_> = workspaces
             .iter()
             .filter(|row| row.project_id == project)
             .map(|row| row.title.to_lowercase())
@@ -272,8 +282,8 @@ impl Worker {
             session_ids: Vec::new(),
         };
         let key = self
-            .backend
-            .control()?
+            .daemons
+            .control_for_service(&self.backend, service)?
             .register_workspace_at(service, &definition)
             .map_err(|error| error.to_string())?;
         self.refresh_registry(request, service);
@@ -291,13 +301,16 @@ impl Worker {
     ) {
         let current = self.current_registry(request, &service)
             && self
-                .model
-                .projects
+                .daemons
+                .projects_for_backend(&backend, &self.model.projects)
                 .iter()
                 .any(|row| row.id.as_path() == project);
         let outcome = if current {
             (|| {
-                let control = self.backend.control().map_err(str::to_owned)?;
+                let control = self
+                    .daemons
+                    .control_for_service(&self.backend, &service)
+                    .map_err(str::to_owned)?;
                 control
                     .project_settings_snapshot(&project, agent.clone())
                     .map_err(|error| error.to_string())

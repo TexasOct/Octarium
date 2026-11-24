@@ -1,12 +1,19 @@
 //! Worker-owned publication facts. Native display state and presentation-only
 //! errors never enter the mailbox or the worker's authority checks.
-use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_files::{browser::FilesView, git::reader::GitView};
 use octarium_ui_sessions::{controller::mailbox::Watermarks, row::SessionRow};
 
 mod tab;
 pub(crate) use tab::{NativeTab, Outcome};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WorkspaceGitSummary {
+    pub(crate) branch: Option<String>,
+    pub(crate) worktree: std::path::PathBuf,
+    pub(crate) linked_worktree: bool,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct WorkspaceRow {
@@ -22,6 +29,40 @@ pub(crate) struct ProjectRow {
     pub(crate) id: ProjectId,
     pub(crate) title: String,
     pub(crate) version: Option<octarium_api::snapshots::RegistryVersion>,
+}
+
+/// Connection-recovery progress published to the UI without leaking timer internals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReconnectSnapshot {
+    pub(crate) active: bool,
+    pub(crate) attempts: u32,
+    pub(crate) exhausted: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DaemonEndpointSummary {
+    Unix { socket: std::path::PathBuf },
+    Remote { host: String, port: u16 },
+}
+
+/// Independent status and host-scoped registry for one daemon connection.
+/// Projects on different daemons never merge even when paths or titles match.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct DaemonRow {
+    pub(crate) id: Option<crate::daemon::ProfileId>,
+    pub(crate) key: String,
+    pub(crate) label: String,
+    pub(crate) primary: bool,
+    pub(crate) endpoint: DaemonEndpointSummary,
+    pub(crate) service: Option<ServiceId>,
+    pub(crate) hostname: Option<String>,
+    pub(crate) connected: bool,
+    pub(crate) link_health: Option<crate::LinkHealthSnapshot>,
+    pub(crate) reconnect: ReconnectSnapshot,
+    pub(crate) error: Option<String>,
+    pub(crate) registry_version: Option<octarium_api::snapshots::RegistryVersion>,
+    pub(crate) projects: Vec<ProjectRow>,
+    pub(crate) workspaces: Vec<WorkspaceRow>,
 }
 
 /// Connection and workspace observation status; the window owns its copy.
@@ -54,13 +95,17 @@ pub(crate) struct Snapshot {
     pub(crate) status: Status,
     pub(crate) error: Option<String>,
     pub(crate) connected: bool,
+    pub(crate) link_health: Option<crate::LinkHealthSnapshot>,
+    pub(crate) reconnect: ReconnectSnapshot,
     /// Last admitted handshake metadata; never grants connection authority.
     pub(crate) server_hostname: Option<String>,
+    pub(crate) daemons: Vec<DaemonRow>,
     pub(crate) projects: Vec<ProjectRow>,
     pub(crate) workspaces: Vec<WorkspaceRow>,
     pub(crate) selected: Option<WorkspaceKey>,
     pub(crate) files: FilesView,
     pub(crate) git: GitView,
+    pub(crate) workspace_git: std::collections::HashMap<WorkspaceKey, WorkspaceGitSummary>,
     pub(crate) sessions: Vec<SessionRow>,
     /// Native session facts changed since the last publication. Only these
     /// rows rebuild their row and tab views; unchanged rows share their Arc.
@@ -97,6 +142,33 @@ impl Snapshot {
             && self.registry_service.as_ref() == Some(service)
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn daemon_for_backend(&self, backend: &BackendId) -> Option<&DaemonRow> {
+        self.daemons.iter().find(|daemon| {
+            daemon
+                .service
+                .as_ref()
+                .is_some_and(|s| &s.backend == backend)
+        })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn projects_for_backend(&self, backend: &BackendId) -> &[ProjectRow] {
+        self.daemon_for_backend(backend)
+            .map(|daemon| daemon.projects.as_slice())
+            .unwrap_or_else(|| {
+                if self
+                    .registry_service
+                    .as_ref()
+                    .is_some_and(|s| &s.backend == backend)
+                {
+                    self.projects.as_slice()
+                } else {
+                    &[]
+                }
+            })
+    }
+
     pub(crate) fn connecting(request: u64) -> Self {
         Self {
             request,
@@ -110,12 +182,16 @@ impl Snapshot {
             status: Status::Connecting,
             error: None,
             connected: false,
+            link_health: None,
+            reconnect: ReconnectSnapshot::default(),
             server_hostname: None,
+            daemons: Vec::new(),
             projects: Vec::new(),
             workspaces: Vec::new(),
             selected: None,
             files: Default::default(),
             git: Default::default(),
+            workspace_git: Default::default(),
             sessions: Vec::new(),
             sessions_dirty: Vec::new(),
             sessions_reset: false,
@@ -135,51 +211,60 @@ impl Snapshot {
         registry: &RegistrySnapshot,
     ) {
         self.registry_version = registry.version.clone();
-        self.projects = registry
-            .projects
+        let (projects, workspaces) = project_registry_rows(backend, registry);
+        self.projects = projects;
+        self.workspaces = workspaces;
+    }
+}
+
+pub(super) fn project_registry_rows(
+    backend: &BackendId,
+    registry: &RegistrySnapshot,
+) -> (Vec<ProjectRow>, Vec<WorkspaceRow>) {
+    let mut projects: Vec<ProjectRow> = registry
+        .projects
+        .iter()
+        .map(|project| ProjectRow {
+            id: project.id.clone(),
+            title: project.display_name.clone(),
+            version: registry.version.clone(),
+        })
+        .collect();
+    // Keep registry project order, including empty projects. An unlisted
+    // parent still gets a group, in first-workspace order, without inventing
+    // a label-based identity or hiding a registered workspace.
+    for workspace in &registry.workspaces {
+        if !projects
             .iter()
-            .map(|project| ProjectRow {
-                id: project.id.clone(),
-                title: project.display_name.clone(),
-                version: registry.version.clone(),
-            })
-            .collect();
-        // Keep registry project order, including empty projects. An unlisted
-        // parent still gets a group, in first-workspace order, without inventing
-        // a label-based identity or hiding a registered workspace.
-        for workspace in &registry.workspaces {
-            if !self
+            .any(|project| project.id == workspace.project_id)
+        {
+            projects.push(ProjectRow {
+                id: workspace.project_id.clone(),
+                title: workspace.project_id.as_path().display().to_string(),
+                version: None,
+            });
+        }
+    }
+    let workspaces = registry
+        .workspaces
+        .iter()
+        .map(|workspace| WorkspaceRow {
+            key: WorkspaceKey {
+                backend: backend.clone(),
+                workspace: workspace.id.clone(),
+            },
+            title: workspace.name.clone(),
+            naming: registry.workspace_naming.get(&workspace.id).cloned(),
+            project_id: workspace.project_id.clone(),
+            project: registry
                 .projects
                 .iter()
-                .any(|project| project.id == workspace.project_id)
-            {
-                self.projects.push(ProjectRow {
-                    id: workspace.project_id.clone(),
-                    title: workspace.project_id.as_path().display().to_string(),
-                    version: None,
-                });
-            }
-        }
-        self.workspaces = registry
-            .workspaces
-            .iter()
-            .map(|workspace| WorkspaceRow {
-                key: WorkspaceKey {
-                    backend: backend.clone(),
-                    workspace: workspace.id.clone(),
-                },
-                title: workspace.name.clone(),
-                naming: registry.workspace_naming.get(&workspace.id).cloned(),
-                project_id: workspace.project_id.clone(),
-                project: registry
-                    .projects
-                    .iter()
-                    .find(|project| project.id == workspace.project_id)
-                    .map(|project| project.display_name.clone())
-                    .unwrap_or_else(|| workspace.project_id.as_path().display().to_string()),
-            })
-            .collect();
-    }
+                .find(|project| project.id == workspace.project_id)
+                .map(|project| project.display_name.clone())
+                .unwrap_or_else(|| workspace.project_id.as_path().display().to_string()),
+        })
+        .collect();
+    (projects, workspaces)
 }
 
 #[cfg(test)]

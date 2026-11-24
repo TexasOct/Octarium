@@ -24,6 +24,7 @@ pub struct SessionDetail {
     pending: Option<RemoteReceipt>,
     baseline_deadline: Instant,
     publication: Option<NonZeroU64>,
+    cached_snapshot: Option<Arc<SessionSnapshot>>,
 }
 
 impl RemoteClient {
@@ -115,6 +116,7 @@ impl SessionDetail {
             pending: Some(pending),
             baseline_deadline: Instant::now() + Duration::from_secs(10),
             publication: None,
+            cached_snapshot: None,
         })
     }
 
@@ -126,11 +128,8 @@ impl SessionDetail {
         self.receiver.state().status()
     }
 
-    pub(crate) fn snapshot(&self) -> Option<&SessionSnapshot> {
-        match self.receiver.value() {
-            Some(Baseline::SessionDetail(view)) => Some(view),
-            _ => None,
-        }
+    pub(crate) fn snapshot_arc(&self) -> Option<&Arc<SessionSnapshot>> {
+        self.cached_snapshot.as_ref()
     }
 
     /// Proof for the currently adopted detail, never for parked or lost rows.
@@ -169,6 +168,7 @@ impl SessionDetail {
         }
         if matches!(self.status(), Status::Closed(_) | Status::ResyncRequired(_)) {
             self.pending = None;
+            self.cached_snapshot = None;
             self.stream.stop();
         }
         match advanced {
@@ -243,6 +243,12 @@ impl SessionDetail {
             if !matches!(self.status(), Status::Observing(_)) {
                 break;
             }
+        }
+        if changed {
+            self.cached_snapshot = match self.receiver.value() {
+                Some(Baseline::SessionDetail(view)) => Some(Arc::new((**view).clone())),
+                _ => None,
+            };
         }
         if self.status() == Status::AwaitingBaseline && Instant::now() >= self.baseline_deadline {
             return Err(RemoteError::Timeout);

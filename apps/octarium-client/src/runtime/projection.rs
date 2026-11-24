@@ -75,8 +75,28 @@ fn merge_sessions(
     previous_rows: &mut HashMap<SessionKey, SessionRow>,
     previous_tabs: &mut HashMap<SessionKey, NativeTab>,
     sessions: &[Arc<SessionSnapshot>],
+    service: &ServiceId,
+    reset: bool,
+) -> MergedSessions {
+    merge_sessions_with(
+        previous_snapshots,
+        previous_rows,
+        previous_tabs,
+        sessions,
+        service,
+        reset,
+        true,
+    )
+}
+
+fn merge_sessions_with(
+    previous_snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+    previous_rows: &mut HashMap<SessionKey, SessionRow>,
+    previous_tabs: &mut HashMap<SessionKey, NativeTab>,
+    sessions: &[Arc<SessionSnapshot>],
     _service: &ServiceId,
     reset: bool,
+    preserve_transcripts: bool,
 ) -> MergedSessions {
     let mut next_snapshots = HashMap::with_capacity(sessions.len());
     let mut rows = Vec::with_capacity(sessions.len());
@@ -110,8 +130,22 @@ fn merge_sessions(
             continue;
         }
         // The history owner projects the live snapshot and saved prefix after
-        // merge; a fresh row never carries a second, transport-owned transcript.
-        rows.push(SessionRow::from_snapshot(session, Arc::default(), 0));
+        // merge; the transport snapshot never supplies the rendered transcript.
+        // A source-changed row keeps the last rendered transcript visible until
+        // that owner replaces it, so a link or observation gap cannot blank it.
+        let (transcript, reading_namespace) = if preserve_transcripts {
+            previous_rows
+                .get(&session.key)
+                .map(|row| (row.transcript.clone(), row.reading_namespace))
+                .unwrap_or_default()
+        } else {
+            (Arc::default(), 0)
+        };
+        rows.push(SessionRow::from_snapshot(
+            session,
+            transcript,
+            reading_namespace,
+        ));
         #[cfg(test)]
         {
             rows_built += 1;
@@ -254,6 +288,8 @@ impl Worker {
         // session adoption and release membership live in SessionController.
         self.model
             .registry(&observation.service.backend, &snapshot.registry);
+        self.daemons
+            .update_registry_for(&observation.service.backend, &snapshot.registry);
         self.session.discover_recoveries(&snapshot.queue_recoveries);
         let reset = service_reset;
         let previous_snapshots = std::mem::take(&mut self.snapshots);
@@ -295,6 +331,45 @@ impl Worker {
         Ok(true)
     }
 
+    /// A reconnect replaces the observation scope without blanking retained
+    /// readings. Fresh rows keep the last rendered transcript until the history
+    /// owner publishes the authoritative reading.
+    pub(super) fn merge_reconnected_sessions(
+        &mut self,
+        sessions: &[Arc<SessionSnapshot>],
+        service: &ServiceId,
+        reset: bool,
+    ) {
+        let previous_snapshots = std::mem::take(&mut self.snapshots);
+        let mut previous_rows = std::mem::take(&mut self.model.sessions)
+            .into_iter()
+            .map(|row| (row.key.clone(), row))
+            .collect::<HashMap<_, _>>();
+        let mut previous_tabs = std::mem::take(&mut self.model.session_tabs);
+        let merged = merge_sessions_with(
+            &previous_snapshots,
+            &mut previous_rows,
+            &mut previous_tabs,
+            sessions,
+            service,
+            reset,
+            true,
+        );
+        let mut dirty = merged.dirty;
+        dirty.extend(removed_session_keys(
+            &previous_rows,
+            &previous_tabs,
+            &merged.snapshots,
+        ));
+        self.snapshots = merged.snapshots;
+        self.model.sessions = merged.sessions;
+        self.model.session_tabs = merged.tabs;
+        self.model
+            .history
+            .retain(|key, _| self.snapshots.contains_key(key));
+        self.model.sessions_dirty.extend(dirty);
+    }
+
     pub(super) fn project_files(&mut self) -> bool {
         let previous = self.model.files.clone();
         let local = self
@@ -314,7 +389,7 @@ impl Worker {
             && let Some(preferences) = local.file_tree()
         {
             let files = observation.workspace.files();
-            let runtime = thread::current();
+            let wake = self.tasks.waker().clone();
             use octarium_store::persistence::client_store::{Patch, Selector};
             let store = self.presentation.get().cloned();
             let workspace = scope.workspace.clone();
@@ -361,7 +436,7 @@ impl Worker {
                 self.request.clone(),
                 preferences,
                 disclosure,
-                move || runtime.unpark(),
+                move || wake.wake_by_ref(),
             ) {
                 Ok(browser) => self.files = Some(browser),
                 Err(error) => self.model.files.error = Some(error),
@@ -401,6 +476,13 @@ impl Worker {
 
     pub(super) fn project_sessions(&mut self) {
         self.model.watermarks = self.inbox.watermarks();
+        // A link failure keeps the previous service identity but has no
+        // observation owner to project against. Keep the retained rows instead
+        // of rebuilding them from a withdrawn reading owner. Initial
+        // acquisition (no service yet) still projects normally.
+        if self.observation.is_none() && self.model.service.is_some() {
+            return;
+        }
         let workspaces = &self.model.workspaces;
         let project = |workspace: &WorkspaceKey| {
             workspaces
@@ -841,6 +923,42 @@ mod session_projection_tests {
         assert!(taken.sessions_dirty.contains(&key("session-7")));
         assert!(taken.sessions_dirty.contains(&local));
         assert_eq!(taken.sessions_dirty.len(), 2);
+    }
+
+    #[test]
+    fn reconnect_merge_keeps_last_transcript_until_the_new_reading_arrives() {
+        let sessions = vec![snapshot("session-0")];
+        let first = merge_sessions(
+            &HashMap::new(),
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &sessions,
+            &service(),
+            false,
+        );
+        let transcript = Arc::new(Vec::new());
+        let retained = SessionRow::from_snapshot(&sessions[0], transcript.clone(), 7);
+        let mut previous_rows: HashMap<_, _> = first
+            .sessions
+            .into_iter()
+            .map(|row| (row.key.clone(), row))
+            .collect();
+        previous_rows.insert(key("session-0"), retained);
+        let mut previous_tabs = first.tabs;
+        let mut changed = (*sessions[0]).clone();
+        changed.revision += 1;
+        let merged = merge_sessions_with(
+            &first.snapshots,
+            &mut previous_rows,
+            &mut previous_tabs,
+            &[Arc::new(changed)],
+            &service(),
+            true,
+            true,
+        );
+        assert_eq!(merged.sessions.len(), 1);
+        assert!(Arc::ptr_eq(&merged.sessions[0].transcript, &transcript));
+        assert_eq!(merged.sessions[0].reading_namespace, 7);
     }
 
     #[test]

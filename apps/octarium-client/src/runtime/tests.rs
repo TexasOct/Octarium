@@ -3,6 +3,9 @@ use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
 use crate::LocalDaemon;
+use std::thread;
+
+mod native_history_pages;
 
 struct DaemonGuard(Option<LocalDaemon>);
 impl Drop for DaemonGuard {
@@ -232,7 +235,7 @@ fn revisiting_and_archiving_a_workspace_does_not_block_its_same_root_neighbor() 
 }
 
 #[test]
-fn observation_close_withdraws_model_and_keeps_selection_for_explicit_reacquire() {
+fn link_loss_retains_model_and_selection_for_link_recovery() {
     let (connection, mut daemon, key, _directory) = observed_workspace_fixture();
     let observed = wait_model(&connection, |model| model.service.is_some());
     let request = observed.request;
@@ -247,12 +250,128 @@ fn observation_close_withdraws_model_and_keeps_selection_for_explicit_reacquire(
     });
     assert_eq!(failed.request, request);
     assert_eq!(failed.selected.as_ref(), Some(&key));
+    assert!(!failed.connected);
     assert!(failed.error.is_some());
-    assert!(failed.service.is_none());
-    assert!(failed.registry_service.is_none());
-    assert!(failed.registry_request.is_none());
+    // A transport loss revokes authority, not the retained workspace identity
+    // or its readings. The exact service is kept until the new observation
+    // proves a same-epoch or stale-epoch reconnect.
+    assert!(failed.service.is_some());
+    assert!(failed.registry_service.is_some());
+    assert!(failed.registry_request.is_some());
+    assert!(!failed.sessions_reset);
+    assert!(failed.history.is_empty());
     assert!(connection.terminals.lock().unwrap().current.is_empty());
     assert!(connection.terminal.lock().unwrap().is_none());
+    connection.stop();
+}
+
+#[test]
+fn link_loss_reconnects_and_reacquires_the_same_workspace() {
+    let (connection, mut daemon, key, directory) = observed_workspace_fixture();
+    let observed = wait_model(&connection, |model| model.service.is_some());
+    let request = observed.request;
+    assert_eq!(observed.selected.as_ref(), Some(&key));
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let socket = directory.path().join("d.sock");
+    let data = directory.path().join("data");
+    daemon.0.take().unwrap().shutdown();
+    let failed = wait_model(&connection, |model| {
+        model.status == Status::ObservationUnavailable
+    });
+    assert!(failed.error.is_some());
+    assert_eq!(failed.selected.as_ref(), Some(&key));
+    // The same endpoint and data root restore the same service generation.
+    let _restarted = DaemonGuard(Some(
+        LocalDaemon::start(program, &socket, &data, None, "worker-test", "test").unwrap(),
+    ));
+    let recovered = wait_model(&connection, |model| {
+        model.connected && model.service.is_some() && model.selected.as_ref() == Some(&key)
+    });
+    assert_eq!(recovered.request, request);
+    assert!(recovered.error.is_none());
+    connection.stop();
+}
+
+#[test]
+fn link_loss_keeps_open_session_messages_until_recovery_begins() {
+    use octarium_api::commands::SessionOpenSource;
+
+    let (connection, mut daemon, workspace, directory) = observed_workspace_fixture();
+    wait_model(&connection, |model| model.service.is_some());
+    let control = daemon.0.as_ref().unwrap().control();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let session_key = SessionKey {
+        workspace: workspace.clone(),
+        session: octarium_domain::SessionId::new("retained-session"),
+    };
+    let saved = root.join("retained.jsonl");
+    let header = serde_json::json!({
+        "type": "session",
+        "version": 3,
+        "id": session_key.session.0,
+        "cwd": root,
+    });
+    let message = serde_json::json!({
+        "type": "message",
+        "id": "m1",
+        "parentId": null,
+        "message": {"role": "user", "content": "Keep this message across a link loss"},
+    });
+    std::fs::write(&saved, format!("{header}\n{message}\n")).unwrap();
+    let remote = control.open_workspace_key(workspace.clone()).unwrap();
+    let open = remote
+        .backend()
+        .command(Command::OpenSessionAt {
+            session: session_key.clone(),
+            source: SessionOpenSource::SavedFile(saved),
+            workspace_root: root,
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match open.try_poll() {
+            Ok(RequestPoll::Ready(result)) => {
+                result.unwrap();
+                break;
+            }
+            Err(error) if error.code != octarium_api::ErrorCode::Busy => panic!("poll: {error:?}"),
+            _ => {
+                assert!(Instant::now() < deadline, "open receipt");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+    // Re-select with the exact session hint so acquisition opens its detail
+    // stream in the same publication, as the UI restores a split pane.
+    let request = connection
+        .select_with_hints(workspace.clone(), vec![session_key.clone()])
+        .unwrap();
+    let loaded = wait_model(&connection, |model| {
+        model.request == request
+            && model.service.is_some()
+            && model
+                .sessions
+                .iter()
+                .any(|row| row.key == session_key && !row.transcript.is_empty())
+    });
+    assert!(loaded.history.contains_key(&session_key));
+    let _directory = directory;
+    daemon.0.take().unwrap().shutdown();
+    let failed = wait_model(&connection, |model| {
+        model.status == Status::ObservationUnavailable
+    });
+    let retained = failed
+        .sessions
+        .iter()
+        .find(|row| row.key == session_key)
+        .expect("retained session row");
+    assert!(!retained.transcript.is_empty());
+    assert_eq!(failed.request, request);
+    assert_eq!(failed.selected.as_ref(), Some(&workspace));
+    // Auto-reconnect and the post-reconnect merge are covered by their own
+    // focused tests. This test owns the user-visible invariant: a link loss
+    // must not blank the open transcript before recovery begins.
     connection.stop();
 }
 
@@ -738,16 +857,23 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     other.set_git_demand(b.request, b.service.clone());
     let expect_branch = |client: &Connection, branch: &str| {
         let model = wait_model(client, |m| {
-            m.git.overview_error.is_some()
-                || m.git
-                    .overview
-                    .as_ref()
-                    .is_some_and(|o| o.status.head.branch.as_deref() == Some(branch))
+            !matches!(
+                m.git.presence,
+                octarium_ui_files::git::reader::GitPresence::Unknown
+            ) && m
+                .git
+                .overview
+                .as_ref()
+                .and_then(|o| o.status())
+                .is_some_and(|s| s.head.branch.as_deref() == Some(branch))
         });
         assert!(
-            model.git.overview_error.is_none(),
+            matches!(
+                model.git.presence,
+                octarium_ui_files::git::reader::GitPresence::Repository
+            ),
             "{:?}",
-            model.git.overview_error
+            model.git.diagnostic
         );
         assert!(model.git.snapshot.is_none() && !model.git.loading);
     };
@@ -762,16 +888,19 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     });
     std::fs::write(root.join("unpushed.txt"), "worktree only").unwrap();
     let model = wait_model(&other, |m| {
-        m.git.overview_error.is_some()
-            || m.git
-                .overview
-                .as_ref()
-                .is_some_and(|o| !o.status.paths.is_empty())
+        m.git
+            .overview
+            .as_ref()
+            .and_then(|o| o.status())
+            .is_some_and(|s| !s.paths.is_empty())
     });
     assert!(
-        model.git.overview_error.is_none(),
+        matches!(
+            model.git.presence,
+            octarium_ui_files::git::reader::GitPresence::Repository
+        ),
         "{:?}",
-        model.git.overview_error
+        model.git.diagnostic
     );
     assert!(model.git.snapshot.is_none());
     client.set_git_demand(a.request, a.service);
@@ -958,15 +1087,388 @@ fn select_with_hints_loads_session_detail_without_waiting_for_reading_demand() {
 
     // Once real UI reading_demand arrives with an empty visible set, pending
     // hints are reconciled and the un-demanded reading is parked.
-    connection.set_reading_demand(
-        loaded.request,
-        loaded.service.clone(),
-        HashSet::new(),
-        None,
-    );
+    connection.set_reading_demand(loaded.request, loaded.service.clone(), HashSet::new(), None);
     let reconciled = wait_model(&connection, |model| {
         model.request == request && !model.history.contains_key(&session_key)
     });
     assert!(!reconciled.history.contains_key(&session_key));
     connection.stop();
+}
+
+#[test]
+fn warm_workspace_switch_publishes_all_split_panes_on_first_observing_frame() {
+    use octarium_api::commands::SessionOpenSource;
+
+    let (connection, daemon, workspace, directory) = observed_workspace_fixture();
+    wait_model(&connection, |model| model.service.is_some());
+    let control = daemon.0.as_ref().unwrap().control();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let second = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "worker-warm-other".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "Other".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+
+    let remote = control.open_workspace_key(workspace.clone()).unwrap();
+    let mut keys = Vec::new();
+    for (id, text) in [
+        ("pane-left", "Left split pane message"),
+        ("pane-right", "Right split pane message"),
+    ] {
+        let session_key = SessionKey {
+            workspace: workspace.clone(),
+            session: octarium_domain::SessionId::new(id),
+        };
+        let saved = root.join(format!("{id}.jsonl"));
+        let header = serde_json::json!({"type":"session","version":3,"id":id,"cwd":root});
+        let message = serde_json::json!({"type":"message","id":"m1","parentId":null,"message":{"role":"user","content":text}});
+        std::fs::write(&saved, format!("{header}\n{message}\n")).unwrap();
+        let open = remote
+            .backend()
+            .command(Command::OpenSessionAt {
+                session: session_key.clone(),
+                source: SessionOpenSource::SavedFile(saved),
+                workspace_root: root.clone(),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match open.try_poll() {
+                Ok(RequestPoll::Ready(result)) => {
+                    result.unwrap();
+                    break;
+                }
+                Err(error) if error.code != octarium_api::ErrorCode::Busy => {
+                    panic!("poll: {error:?}")
+                }
+                _ => {
+                    assert!(Instant::now() < deadline, "open receipt");
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+        keys.push(session_key);
+    }
+
+    // Visit Workspace B, then A with both panes to warm the in-memory reading cache.
+    let to_b = connection.select(second.clone()).unwrap();
+    wait_model(&connection, |model| {
+        model.request == to_b && model.status == Status::Observing
+    });
+    let warm_a = connection
+        .select_with_hints(workspace.clone(), keys.clone())
+        .unwrap();
+    wait_model(&connection, |model| {
+        model.request == warm_a
+            && model.status == Status::Observing
+            && keys.iter().all(|key| model.history.contains_key(key))
+    });
+
+    // Switch away to Workspace B, then switch back to Workspace A.
+    let away = connection.select(second).unwrap();
+    wait_model(&connection, |model| {
+        model.request == away && model.status == Status::Observing
+    });
+    let back = connection
+        .select_with_hints(workspace, keys.clone())
+        .unwrap();
+    // Capture the VERY FIRST Status::Observing snapshot for `back` without
+    // filtering on `model.history`: both split panes must arrive together with
+    // the workspace shell in that first observing frame.
+    let first_observing = wait_model(&connection, |model| {
+        model.request == back && model.status == Status::Observing
+    });
+    for key in &keys {
+        assert!(
+            first_observing.history.contains_key(key),
+            "expected {key:?} history on first Status::Observing frame"
+        );
+        assert!(
+            first_observing
+                .sessions
+                .iter()
+                .any(|row| &row.key == key && !row.transcript.is_empty()),
+            "expected {key:?} transcript on first Status::Observing frame"
+        );
+    }
+    connection.stop();
+}
+
+#[test]
+fn attach_client_recovers_file_tree_after_daemon_starts_and_reconnects() {
+    use octarium_ui_settings::preferences::{Preferences, Update};
+
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let directory = tempfile::Builder::new()
+        .prefix("attach-tree-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = directory.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    std::fs::write(root.join("hello.txt"), "hello").unwrap();
+    let socket = directory.path().join("d.sock");
+    let client_dir = directory.path().join("client");
+    std::fs::create_dir_all(&client_dir).unwrap();
+    let profile = octarium_daemon_manager::LocalProfile::attach(&socket);
+    let ready = Arc::new(AtomicBool::new(false));
+    let connection =
+        Connection::start_in(profile.clone(), client_dir.clone(), ready.clone()).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    let pref_dir = client_dir.clone();
+    let preferences = Preferences::start_with_local_retry_on(
+        runtime.handle(),
+        move || crate::preferences::load_local_preferences(&pref_dir),
+        crate::preferences::open_profile_preferences(profile, client_dir),
+    )
+    .unwrap();
+    connection.install_local_preferences(preferences.local_state());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(Update::LocalLoaded(Ok(_))) = preferences.take() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "local preferences did not load");
+        thread::sleep(Duration::from_millis(4));
+    }
+    preferences.activate();
+    ready.store(true, Ordering::Release);
+
+    // Wait for both worker and preferences to hit the unavailable external daemon.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_worker_error = false;
+    let mut saw_pref_error = false;
+    while !(saw_worker_error && saw_pref_error) {
+        if let Some(model) = connection.take()
+            && model
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("no start authority"))
+        {
+            saw_worker_error = true;
+        }
+        if let Some(Update::Error(error)) = preferences.take() {
+            assert!(error.contains("no start authority"), "{error}");
+            saw_pref_error = true;
+        }
+        assert!(Instant::now() < deadline, "initial failure not observed");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // Start the external daemon after the initial failure, then reconnect.
+    let daemon = DaemonGuard(Some(
+        LocalDaemon::start(
+            program,
+            &socket,
+            directory.path().join("data"),
+            None,
+            "attach-tree-test",
+            "test",
+        )
+        .unwrap(),
+    ));
+    let control = daemon.0.as_ref().unwrap().control();
+    control.register_project(&root, "AttachTree", None).unwrap();
+    let key = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "attach-tree-ws".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "AttachTree".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+
+    connection.reconnect().unwrap();
+    wait_model(&connection, |model| {
+        model.connected && model.workspaces.iter().any(|w| w.key == key)
+    });
+    connection.select(key).unwrap();
+    let observing = wait_model(&connection, |model| {
+        model.status == Status::Observing
+            && model.files.preferences_error.is_none()
+            && model
+                .files
+                .tree
+                .as_ref()
+                .is_some_and(|tree| tree.children.iter().any(|child| child.name == "hello.txt"))
+    });
+    assert!(observing.files.error.is_none());
+    assert!(matches!(preferences.take(), Some(Update::Recovered(_))));
+    connection.stop();
+}
+
+/// A project folder without `.git` is an ordinary state: the pane receives
+/// absence instead of an error, and creation completes without reopening it.
+#[test]
+fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
+    use octarium_api::git::{GitInitRequest, GitMutation};
+    use octarium_ui_files::git::reader::{GitAction, GitPresence};
+
+    let (client, _daemon, _workspace, directory) = observed_workspace_fixture();
+    // The fixture registers a plain project folder: no repository exists yet.
+    let root = directory.path().join("project").canonicalize().unwrap();
+    assert!(!root.join(".git").exists());
+
+    let model = wait_model(&client, |m| m.git.scope.is_some());
+    client.set_git_demand(model.request, model.service.clone());
+    let absent = wait_model(&client, |m| matches!(m.git.presence, GitPresence::Absent));
+    assert!(absent.git.error.is_none(), "{:?}", absent.git.error);
+    assert!(absent.git.overview.is_none());
+    assert!(absent.git.setup_step().is_some());
+
+    let intent = |model: &crate::runtime::snapshot::Snapshot, action| GitIntent {
+        scope: model.git.scope.clone().unwrap(),
+        generation: model.git.generation,
+        action,
+    };
+    client
+        .git_intent(intent(&absent, GitAction::Probe))
+        .expect("probe is admitted");
+    let probed = wait_model(&client, |m| m.git.probe.is_some());
+    assert_eq!(
+        probed.git.setup.branch,
+        probed.git.probe.as_deref().unwrap().default_branch
+    );
+
+    client
+        .git_intent(intent(
+            &probed,
+            GitAction::Init(GitInitRequest {
+                initial_branch: "trunk".into(),
+                identity: Some(octarium_api::git::GitIdentity {
+                    name: "Onboarding".into(),
+                    email: "onboarding@example.invalid".into(),
+                }),
+            }),
+        ))
+        .expect("creation is admitted");
+    let created = wait_model(&client, |m| {
+        matches!(m.git.presence, GitPresence::Repository)
+            && m.git
+                .probe
+                .as_deref()
+                .is_some_and(|probe| probe.identity.is_some())
+    });
+    assert!(created.git.setup.initialized);
+    assert!(root.join(".git").is_dir());
+    let branch = std::process::Command::new("git")
+        .current_dir(&root)
+        .args(["symbolic-ref", "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&branch.stdout).trim_end(),
+        "refs/heads/trunk"
+    );
+
+    // The first commit is one intent: the reader stages then commits.
+    std::fs::write(root.join("README.md"), "# Project\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let changed = loop {
+        if let Some(model) = client.take()
+            && model
+                .git
+                .overview
+                .as_ref()
+                .and_then(|overview| overview.status())
+                .is_some_and(|status| !status.paths.is_empty())
+        {
+            break model;
+        }
+        if Instant::now() >= deadline {
+            let model = client.take();
+            panic!(
+                "changes not observed: presence={:?} overview={} snapshot={} diag={:?}",
+                model.as_ref().map(|m| m.git.presence.clone()),
+                model.as_ref().is_some_and(|m| m.git.overview.is_some()),
+                model.as_ref().is_some_and(|m| m.git.snapshot.is_some()),
+                model.as_ref().and_then(|m| m.git.diagnostic.clone()),
+            );
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let paths = changed
+        .git
+        .overview
+        .as_ref()
+        .and_then(|overview| overview.status())
+        .map(|status| octarium_ui_files::git::setup::commit_paths(status))
+        .unwrap_or_default();
+    assert!(!paths.is_empty());
+    client
+        .git_intent(intent(
+            &changed,
+            GitAction::FirstCommit {
+                paths,
+                message: "Initial commit".into(),
+            },
+        ))
+        .expect("first commit is admitted");
+    let committed = wait_model(&client, |m| {
+        m.git
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.value.log.is_empty())
+    });
+    assert!(
+        committed.git.setup.refusal.is_none(),
+        "{:?}",
+        committed.git.setup.refusal
+    );
+    assert_eq!(
+        committed
+            .git
+            .snapshot
+            .as_ref()
+            .expect("committed snapshot")
+            .value
+            .log[0]
+            .subject,
+        "Initial commit"
+    );
+
+    // A mutation that would overwrite the repository identity is refused in
+    // the pane and leaves the configured author untouched.
+    client
+        .git_intent(intent(
+            &committed,
+            GitAction::Mutate(GitMutation::SetIdentity {
+                identity: octarium_api::git::GitIdentity {
+                    name: "Renamed".into(),
+                    email: "renamed@example.invalid".into(),
+                },
+            }),
+        ))
+        .expect("identity mutation is admitted");
+    let refused = wait_model(&client, |m| {
+        m.git
+            .setup
+            .refusal
+            .as_deref()
+            .is_some_and(|r| r.contains("already configured"))
+    });
+    assert!(refused.git.presence == GitPresence::Repository);
+    let name = std::process::Command::new("git")
+        .current_dir(&root)
+        .args(["config", "--local", "--get", "user.name"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&name.stdout).trim_end(),
+        "Onboarding"
+    );
 }

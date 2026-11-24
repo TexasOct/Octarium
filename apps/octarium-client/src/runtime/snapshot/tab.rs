@@ -12,6 +12,7 @@ pub(crate) struct NativeTab {
     pub(crate) agent: Option<TerminalAgentKind>,
     /// Exact advertised agent; the icon intentionally groups native and ACP Codex.
     pub(crate) settings_agent: Option<String>,
+    pub(crate) history_loading: bool,
     pub(crate) completion: Option<(String, Outcome)>,
     pub(crate) unread: bool,
     /// Producer-reported epoch seconds. `None` is unknown; it is never rendered
@@ -24,6 +25,8 @@ impl NativeTab {
         let agent = match snapshot.settings.agent.as_deref() {
             Some("pi") => Some(TerminalAgentKind::Pi),
             Some("codex" | "codex-acp") => Some(TerminalAgentKind::Codex),
+            Some("claude" | "claude-code" | "claude-acp") => Some(TerminalAgentKind::ClaudeCode),
+            Some("opencode" | "opencode-acp") => Some(TerminalAgentKind::OpenCode),
             _ => None,
         };
         let completion = snapshot.conversation.work_completion.map(|work| {
@@ -38,6 +41,10 @@ impl NativeTab {
         });
         Self {
             settings_agent: snapshot.settings.agent.clone(),
+            history_loading: snapshot
+                .opening
+                .as_ref()
+                .is_some_and(|opening| opening.history_loading),
             agent,
             completion,
             unread: snapshot.summary.unread_activity,

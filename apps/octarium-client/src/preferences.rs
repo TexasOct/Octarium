@@ -33,17 +33,20 @@ pub(crate) fn load_local_preferences(
     }))
 }
 
-/// The opener the Settings preference worker runs on its own thread: connect
+/// The opener Settings runs on the shared blocking executor: connect
 /// this profile, resolve its Backend and open the one remote preference store.
 /// Settings never connects by itself; it only receives this.
 pub(crate) fn open_profile_preferences(
     profile: octarium_daemon_manager::LocalProfile,
     directory: std::path::PathBuf,
-) -> impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static {
+) -> impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static {
     move || {
-        let control =
-            ClientControl::connect_profile(profile, "octarium-ui", env!("CARGO_PKG_VERSION"))
-                .map_err(|e| e.to_string())?;
+        let control = ClientControl::connect_profile(
+            profile.clone(),
+            "octarium-ui",
+            env!("CARGO_PKG_VERSION"),
+        )
+        .map_err(|e| e.to_string())?;
         let backend = control
             .daemon_service_id()
             .map_err(|e| e.to_string())?

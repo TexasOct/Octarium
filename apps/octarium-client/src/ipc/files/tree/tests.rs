@@ -227,8 +227,12 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
     let live_files = open_root(&files_b);
     let mut slow_git = a.observe_git_overview().unwrap();
     let mut live_git = b.observe_git_overview().unwrap();
-    wait_git(&mut slow_git, |view| view.status.paths.is_empty());
-    wait_git(&mut live_git, |view| view.status.paths.is_empty());
+    wait_git(&mut slow_git, |view| {
+        view.status().unwrap().paths.is_empty()
+    });
+    wait_git(&mut live_git, |view| {
+        view.status().unwrap().paths.is_empty()
+    });
 
     // Leave A's socket reader running, but don't drain its bounded replica
     // queues. B must consume every update without reopening either stream.
@@ -237,7 +241,9 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
         fs::write(fixture.root.join(&name), "new").unwrap();
         let revision = n as u64 + 1;
         assert_delta(&live_files, revision, &[&name], &[]);
-        wait_git(&mut live_git, |view| view.status.paths.len() == n);
+        wait_git(&mut live_git, |view| {
+            view.status().unwrap().paths.len() == n
+        });
         let deadline = Instant::now() + Duration::from_secs(5);
         while slow_files.received_revision() < revision || slow_git.received_revision() < revision {
             assert!(
@@ -259,12 +265,18 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
     assert_eq!(replacement.received_revision(), 1);
     let mut fresh_git = a.observe_git_overview().unwrap();
     let count = MAX_SUBSCRIPTION_EVENTS + 1;
-    wait_git(&mut fresh_git, |view| view.status.paths.len() == count);
+    wait_git(&mut fresh_git, |view| {
+        view.status().unwrap().paths.len() == count
+    });
     fs::write(fixture.root.join("after-reopen.txt"), "still live").unwrap();
     assert_delta(&live_files, count as u64 + 2, &["after-reopen.txt"], &[]);
     assert_delta(&replacement, 2, &["after-reopen.txt"], &[]);
-    wait_git(&mut live_git, |view| view.status.paths.len() == count + 1);
-    wait_git(&mut fresh_git, |view| view.status.paths.len() == count + 1);
+    wait_git(&mut live_git, |view| {
+        view.status().unwrap().paths.len() == count + 1
+    });
+    wait_git(&mut fresh_git, |view| {
+        view.status().unwrap().paths.len() == count + 1
+    });
 }
 
 #[test]
@@ -284,8 +296,8 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     let b_tree = open_root(&b.files());
     let mut a_git = a.observe_git_overview().unwrap();
     let mut b_git = b.observe_git_overview().unwrap();
-    wait_git(&mut a_git, |view| view.status.paths.is_empty());
-    wait_git(&mut b_git, |view| view.status.paths.is_empty());
+    wait_git(&mut a_git, |view| view.status().unwrap().paths.is_empty());
+    wait_git(&mut b_git, |view| view.status().unwrap().paths.is_empty());
 
     let lane = a.archive_client();
     let archives = || {
@@ -319,7 +331,8 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     fs::write(fixture.root.join("after-archive.txt"), "still live").unwrap();
     assert_delta(&b_tree, 2, &["after-archive.txt"], &[]);
     wait_git(&mut b_git, |view| {
-        view.status
+        view.status()
+            .unwrap()
             .paths
             .iter()
             .any(|entry| entry.path.as_bytes() == b"after-archive.txt")

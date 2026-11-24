@@ -82,13 +82,19 @@ pub(in crate::runtime) fn worker() -> Worker {
             octarium_daemon_manager::LocalProfile::attach(std::path::PathBuf::new()),
             std::path::PathBuf::new(),
         ),
+        daemons: daemons::DaemonPool::default(),
         actions: Arc::default(),
         latest: Arc::default(),
         request: Arc::new(AtomicU64::new(1)),
         stop: Arc::new(AtomicBool::new(false)),
         observation: None,
         model: Snapshot::connecting(1),
+        reconnect: ReconnectState::default(),
+        retained_service: None,
+        retain_content: false,
         inbox,
+        warm_readings: Default::default(),
+        pending_files_changed: false,
         pane_intents: mpsc::sync_channel(1).1,
         reading_demand: Default::default(),
         git_demand: Default::default(),
@@ -119,9 +125,10 @@ pub(in crate::runtime) fn worker() -> Worker {
         files_admission_error: None,
         projected_rows: 0,
         tasks: tasks::TaskRunner::default(),
-        task_outcomes: Rc::default(),
+        task_outcomes: Arc::default(),
         pending_editor: None,
         pending_preferences: None,
+        git_probe_key: None,
     }
 }
 fn pending(
@@ -364,7 +371,6 @@ impl Harness {
         let (sessions, inbox) = mailbox::channel();
         worker.inbox = inbox;
         let connection = Connection {
-            worker_thread: None,
             worker_notify: Arc::default(),
             terminal: worker.terminal.clone(),
             terminals: worker.terminals.clone(),
@@ -406,7 +412,6 @@ impl Harness {
         std::mem::replace(
             &mut self.connection,
             Connection {
-                worker_thread: None,
                 worker_notify: Arc::default(),
                 terminal: Arc::default(),
                 terminals: Arc::default(),

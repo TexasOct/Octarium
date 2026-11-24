@@ -255,16 +255,13 @@ async fn run_async(
             }
             if !waiting.is_empty() && !active.contains_key(&None) {
                 // Newly received items may target idle sessions; scan them immediately.
-                let can_dispatch_any = waiting
-                    .iter()
-                    .enumerate()
-                    .any(|(idx, (key, _))| {
-                        if key.is_none() {
-                            idx == 0 && active.is_empty()
-                        } else {
-                            !active.contains_key(key)
-                        }
-                    });
+                let can_dispatch_any = waiting.iter().enumerate().any(|(idx, (key, _))| {
+                    if key.is_none() {
+                        idx == 0 && active.is_empty()
+                    } else {
+                        !active.contains_key(key)
+                    }
+                });
                 if can_dispatch_any {
                     continue;
                 }

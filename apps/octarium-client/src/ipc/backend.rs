@@ -996,9 +996,8 @@ fn execute_query(
     sequence: u64,
     query: &Query,
 ) -> Result<QueryResult, BackendError> {
-    crate::async_runtime::runtime().block_on(execute_query_async(
-        client, workspace, sequence, query,
-    ))
+    crate::async_runtime::runtime()
+        .block_on(execute_query_async(client, workspace, sequence, query))
 }
 
 async fn execute_query_async(
@@ -1186,6 +1185,12 @@ async fn event_loop_async(
                     };
                     let minimum_revision = cursor.revision;
                     let mut snap = snapshot.lock_or_recover();
+                    // Two fences, two different invariants. This loop owns delivery
+                    // order: nothing at or below the delivered cursor is replayed,
+                    // and a session patch must match both ends of its interval
+                    // (including a stream delta's own sequence). `apply_event` owns
+                    // the patch-to-baseline rule, because `apply` itself validates
+                    // only the session identity; it is also the unit-test seam.
                     if cursor.revision <= snap.cursor.revision {
                         continue;
                     }
@@ -1206,8 +1211,11 @@ async fn event_loop_async(
                                 invalidate_observation(&observation_invalidation, error);
                                 output_scope.revoke("workspace observation publication failed");
                             }
-                            if !publish_observation(notifications, &events, &observation_invalidation)
-                            {
+                            if !publish_observation(
+                                notifications,
+                                &events,
+                                &observation_invalidation,
+                            ) {
                                 return;
                             }
                             continue;
@@ -1230,12 +1238,7 @@ async fn event_loop_async(
             Dequeue::NeedRefresh(min_rev) | Dequeue::Resync(min_rev) => {
                 let mut sub = subscription.lock().await;
                 let refreshed = refresh_snapshot_locked_async(
-                    &client,
-                    &workspace,
-                    &events,
-                    &snapshot,
-                    &mut sub,
-                    min_rev,
+                    &client, &workspace, &events, &snapshot, &mut sub, min_rev,
                 )
                 .await;
                 (refreshed, false)

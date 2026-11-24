@@ -86,7 +86,7 @@ impl FailureCause {
         }
     }
 
-    pub(super) fn is_link(self) -> bool {
+    pub(crate) fn is_link(self) -> bool {
         matches!(self, Self::Link(reason, _) if reason != InvalidationReason::ObservationFailed)
     }
 

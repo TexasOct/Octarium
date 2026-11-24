@@ -3,7 +3,7 @@ use std::{
     collections::HashSet,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -543,42 +543,31 @@ struct PreparationRequest {
     lifetime: Duration,
 }
 
-struct Slot {
-    job: Mutex<Option<Job>>,
-    changed: Condvar,
-    busy: AtomicBool,
+struct Reservation {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    backends: Arc<Mutex<HashSet<BackendId>>>,
+    backend: BackendId,
 }
-/// Pool threads retain Slots/stop, not the Coordinator. A submitted job retains
-/// the Coordinator until completion; dropping the last owner signals idle exits.
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.backends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.backend);
+    }
+}
+/// Pool bounds directory preparations to `MAX_PREPARATIONS` via semaphore and
+/// dispatches each job on the shared blocking pool, keeping zero idle threads.
 pub(super) struct Pool {
-    slots: Vec<Arc<Slot>>,
-    stop: Arc<AtomicBool>,
+    permits: Arc<tokio::sync::Semaphore>,
     backends: Arc<Mutex<HashSet<BackendId>>>,
 }
 impl Pool {
     fn start() -> Result<Self, BackendError> {
-        let pool = Self {
-            slots: vec![],
-            stop: Arc::new(AtomicBool::new(false)),
+        Ok(Self {
+            permits: Arc::new(tokio::sync::Semaphore::new(MAX_PREPARATIONS)),
             backends: Arc::new(Mutex::new(HashSet::new())),
-        };
-        let mut pool = pool;
-        // No acquired workspace or grant exists in these fallible closures.
-        for _ in 0..MAX_PREPARATIONS {
-            let slot = Arc::new(Slot {
-                job: Mutex::new(None),
-                changed: Condvar::new(),
-                busy: AtomicBool::new(false),
-            });
-            let worker_slot = slot.clone();
-            let stop = pool.stop.clone();
-            std::thread::Builder::new()
-                .name("file-directory-preparation".into())
-                .spawn(move || run_slot(worker_slot, stop))
-                .map_err(|failure| error(ErrorCode::WorkerFailed, failure.to_string()))?;
-            pool.slots.push(slot);
-        }
-        Ok(pool)
+        })
     }
     fn submit(
         &self,
@@ -605,21 +594,10 @@ impl Pool {
                 "this backend already has a directory preparation",
             ));
         }
-        let slot = self
-            .slots
-            .iter()
-            .find(|slot| !slot.busy.load(Ordering::Acquire))
-            .ok_or_else(|| {
-                error(
-                    ErrorCode::Busy,
-                    "directory preparation capacity is exhausted",
-                )
-            })?;
-        // All callers hold the pool owner mutex; worker release uses Release.
-        let mut target = slot.job.lock().map_err(|_| {
+        let permit = self.permits.clone().try_acquire_owned().map_err(|_| {
             error(
-                ErrorCode::WorkerFailed,
-                "directory preparation slot poisoned",
+                ErrorCode::Busy,
+                "directory preparation capacity is exhausted",
             )
         })?;
         admission.check()?;
@@ -638,8 +616,7 @@ impl Pool {
             admission,
         }));
         backends.insert(expected.backend.clone());
-        slot.busy.store(true, Ordering::Release);
-        *target = Some(Job {
+        let job = Job {
             coordinator,
             workspace: Some(workspace.clone()),
             expected,
@@ -648,56 +625,16 @@ impl Pool {
             lifetime,
             _withdraw: withdraw,
             reservation: Some(Reservation {
-                slot: slot.clone(),
+                _permit: permit,
                 backends: self.backends.clone(),
                 backend: workspace.key().backend.clone(),
             }),
-        });
-        drop(target);
-        drop(backends);
-        slot.changed.notify_one();
-        Ok(ticket)
-    }
-}
-impl Drop for Pool {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        for slot in &self.slots {
-            // Serialize the condition with waiter registration, no lost wake.
-            let _job = slot.job.lock().unwrap_or_else(|e| e.into_inner());
-            slot.changed.notify_one();
-        }
-    }
-}
-fn run_slot(slot: Arc<Slot>, stop: Arc<AtomicBool>) {
-    loop {
-        let job = {
-            let mut job = slot.job.lock().unwrap_or_else(|e| e.into_inner());
-            while job.is_none() && !stop.load(Ordering::Acquire) {
-                job = slot.changed.wait(job).unwrap_or_else(|e| e.into_inner());
-            }
-            match job.take() {
-                Some(job) => job,
-                None => return,
-            }
         };
-        // A lost executor settles its ticket via Job::drop and must not shrink
-        // the fixed pool or strand later preparations. No UI resources unwind.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()));
-    }
-}
-struct Reservation {
-    slot: Arc<Slot>,
-    backends: Arc<Mutex<HashSet<BackendId>>>,
-    backend: BackendId,
-}
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        self.backends
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.backend);
-        self.slot.busy.store(false, Ordering::Release);
+        drop(backends);
+        crate::async_runtime::spawn_blocking(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()));
+        });
+        Ok(ticket)
     }
 }
 struct Job {

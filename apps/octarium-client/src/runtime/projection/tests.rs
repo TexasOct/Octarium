@@ -108,6 +108,46 @@ fn bootstrap_preference_failure_is_projected_without_replacing_tree_error() {
 }
 
 #[test]
+fn retryable_preference_recovery_clears_preferences_error_and_hydrates_file_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = store(&dir.path().join("client-state-v4.json"));
+    let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = attempts.clone();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    let preferences = Preferences::start_with_local_retry_on(
+        runtime.handle(),
+        || Ok(Default::default()),
+        move || {
+            if count.fetch_add(1, Ordering::AcqRel) == 0 {
+                Err("daemon management connect: external daemon is unavailable; this profile has no start authority".into())
+            } else {
+                Ok(original.clone())
+            }
+        },
+    )
+    .unwrap();
+    until(|| matches!(preferences.take(), Some(Update::LocalLoaded(Ok(_)))));
+    preferences.activate();
+    until(|| matches!(preferences.take(), Some(Update::Error(_))));
+    let local = preferences.local_state();
+    let mut worker = session::closing::tests::worker();
+    *worker.local_preferences.lock().unwrap() = Some(local.clone());
+    worker.model.files.scope = Some(scope());
+    assert!(worker.project_files());
+    assert!(worker.model.files.preferences_error.is_some());
+
+    local.retry_open();
+    until(|| matches!(preferences.take(), Some(Update::Recovered(_))));
+    assert!(worker.project_files());
+    assert!(worker.model.files.preferences_error.is_none());
+    assert!(local.file_tree().is_some());
+}
+
+#[test]
 fn writer_failure_survives_actor_progress_and_keeps_exact_admission_diagnostic() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("client-state-v4.json");

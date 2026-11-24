@@ -10,6 +10,12 @@ impl Worker {
             match intent {
                 PaneIntent::CloseSession(queued) => queued.refuse(),
                 PaneIntent::Registry(queued) => queued.refuse(),
+                PaneIntent::Daemons(
+                    daemons::Command::Connect { result, .. }
+                    | daemons::Command::AddUrlAndConnect { result, .. },
+                ) => {
+                    let _ = result.try_send(Err("The worker stopped before connecting".into()));
+                }
                 // Dropping a queued rename completes its unsent ticket.
                 _ => {}
             }
@@ -35,6 +41,7 @@ impl Worker {
                 PaneIntent::Registry(queued) => queued.dispatch(self),
                 PaneIntent::Git(intent) => self.submit_git_intent(*intent),
                 PaneIntent::Files(intent) => self.submit_files_intent(intent),
+                PaneIntent::Daemons(command) => self.daemons.handle_command(command, &self.backend),
             }
         }
         changed

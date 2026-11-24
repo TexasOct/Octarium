@@ -54,7 +54,7 @@ const MAX_PENDING: usize = 256;
 /// therefore must be addressable by `request.cancel` / `request.outcome`.
 const CONTROL_SEQUENCE_BASE: u64 = 1 << 40;
 /// Events buffered per subscription before the caller is told to resync.
-pub const MAX_SUBSCRIPTION_EVENTS: usize = 64;
+pub const MAX_SUBSCRIPTION_EVENTS: usize = 256;
 
 mod control_lane;
 pub(crate) mod git_overview;
@@ -624,7 +624,10 @@ impl RemoteClient {
         self.call(OPERATION_WORKSPACE_RESOLVE, arguments)
     }
 
-    async fn call_retry_busy_async<T: serde::de::DeserializeOwned, F: std::future::Future<Output = ()>>(
+    async fn call_retry_busy_async<
+        T: serde::de::DeserializeOwned,
+        F: std::future::Future<Output = ()>,
+    >(
         &self,
         workspace: &WireWorkspaceKey,
         started: std::time::Instant,
@@ -749,18 +752,6 @@ impl RemoteClient {
             workspace,
             resources,
             octarium_wire::lifecycle::WireSubscriptionMode::WorkspaceControl,
-        )
-    }
-
-    pub fn subscribe_metadata(
-        self: &Arc<Self>,
-        workspace: &WireWorkspaceKey,
-        resources: Vec<WireSubscriptionResource>,
-    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
-        self.subscribe_mode(
-            workspace,
-            resources,
-            octarium_wire::lifecycle::WireSubscriptionMode::Metadata,
         )
     }
 

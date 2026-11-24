@@ -205,6 +205,13 @@ impl RemoteClient {
         }
         snapshot
     }
+
+    #[cfg(test)]
+    pub(crate) fn set_suspect_misses_for_test(&self, misses: u32) {
+        let mut state = self.heartbeat.lock_or_recover();
+        state.snapshot.health = LinkHealth::Suspect;
+        state.snapshot.consecutive_misses = misses;
+    }
 }
 
 pub(super) fn spawn(client: &Arc<RemoteClient>) -> Result<(), RemoteError> {

@@ -1,0 +1,416 @@
+use std::thread;
+
+use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
+
+use super::*;
+use crate::{
+    LocalDaemon,
+    daemon::{ProfileDraft, ProfileEdit, ProfileEndpoint, ProfileId, ProfileStore},
+};
+
+struct DaemonGuard(Option<LocalDaemon>);
+impl Drop for DaemonGuard {
+    fn drop(&mut self) {
+        if let Some(daemon) = self.0.take() {
+            daemon.shutdown();
+        }
+    }
+}
+
+fn wait_snapshot(connection: &Connection, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(model) = connection.take()
+            && predicate(&model)
+        {
+            return model;
+        }
+        assert!(Instant::now() < deadline, "multi-daemon snapshot deadline");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn dead_link_requires_suspect_and_three_misses() {
+    let snap = |health, misses| {
+        Some(LinkHealthSnapshot {
+            health,
+            consecutive_misses: misses,
+            last_round_trip: None,
+        })
+    };
+    assert!(!is_dead_link(None));
+    assert!(!is_dead_link(snap(LinkHealth::Unverified, 5)));
+    assert!(!is_dead_link(snap(LinkHealth::Responsive, 5)));
+    assert!(!is_dead_link(snap(LinkHealth::ControlCongested, 5)));
+    assert!(!is_dead_link(snap(LinkHealth::Closed, 5)));
+    assert!(!is_dead_link(snap(LinkHealth::Suspect, 2)));
+    assert!(is_dead_link(snap(LinkHealth::Suspect, 3)));
+    assert!(is_dead_link(snap(LinkHealth::Suspect, 4)));
+}
+
+#[test]
+fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let directory = tempfile::Builder::new()
+        .prefix("multi-daemon-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let shared_project = directory.path().join("shared-project");
+    std::fs::create_dir_all(&shared_project).unwrap();
+    let canonical_project = shared_project.canonicalize().unwrap();
+
+    let socket_a = directory.path().join("a.sock");
+    let socket_b = directory.path().join("b.sock");
+    let _daemon_a = DaemonGuard(Some(
+        LocalDaemon::start(
+            program.clone(),
+            &socket_a,
+            directory.path().join("data-a"),
+            None,
+            "multi-daemon-test",
+            "test",
+        )
+        .unwrap(),
+    ));
+    let mut daemon_b = DaemonGuard(Some(
+        LocalDaemon::start(
+            program,
+            &socket_b,
+            directory.path().join("data-b"),
+            None,
+            "multi-daemon-test",
+            "test",
+        )
+        .unwrap(),
+    ));
+
+    let control_a = _daemon_a.0.as_ref().unwrap().control();
+    let control_b = daemon_b.0.as_ref().unwrap().control();
+    control_a
+        .register_project(&canonical_project, "Shared", None)
+        .unwrap();
+    control_b
+        .register_project(&canonical_project, "Shared", None)
+        .unwrap();
+    let ws_a = control_a
+        .register_workspace(WireWorkspaceDefinition {
+            id: "ws-a".into(),
+            project: WirePath::from_path(&canonical_project).unwrap(),
+            name: "Workspace A".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let ws_b = control_b
+        .register_workspace(WireWorkspaceDefinition {
+            id: "ws-b".into(),
+            project: WirePath::from_path(&canonical_project).unwrap(),
+            name: "Workspace B".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    assert_ne!(ws_a.backend, ws_b.backend);
+
+    let client_dir = directory.path().join("client");
+    let store = ProfileStore::new(client_dir.clone()).unwrap();
+    let remote_id = ProfileId::parse("remote-b").unwrap();
+    store
+        .edit(
+            0,
+            ProfileEdit::Add {
+                id: remote_id.clone(),
+                configuration: ProfileDraft {
+                    label: "Host B".into(),
+                    endpoint: ProfileEndpoint::Unix {
+                        socket: socket_b.clone(),
+                    },
+                },
+            },
+        )
+        .unwrap();
+
+    let connection = Connection::start_isolated(socket_a, client_dir).unwrap();
+    let initial = wait_snapshot(&connection, |model| {
+        model.connected && model.daemons.len() == 2
+    });
+    assert!(initial.link_health.is_some());
+    assert!(initial.daemons[0].primary && initial.daemons[0].connected);
+    assert!(!initial.daemons[1].primary && !initial.daemons[1].connected);
+
+    let reply = connection.connect_daemon(remote_id.clone()).unwrap();
+    reply
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+
+    let both = wait_snapshot(&connection, |model| {
+        model.daemons.len() == 2 && model.daemons.iter().all(|d| d.connected)
+    });
+    // Both daemons registered the exact same local directory path, yet their
+    // projects remain separate host-scoped resources.
+    let projects_a = both.projects_for_backend(&ws_a.backend);
+    let projects_b = both.projects_for_backend(&ws_b.backend);
+    assert_eq!(projects_a.len(), 1);
+    assert_eq!(projects_b.len(), 1);
+    assert_eq!(
+        both.daemon_for_backend(&ws_a.backend).unwrap().workspaces[0].key,
+        ws_a
+    );
+    assert_eq!(
+        both.daemon_for_backend(&ws_b.backend).unwrap().workspaces[0].key,
+        ws_b
+    );
+
+    // Selecting a workspace on daemon B switches observation to B while A stays connected.
+    let select_req = connection.select(ws_b.clone()).unwrap();
+    let observing_b = wait_snapshot(&connection, |model| {
+        model.request == select_req
+            && model.status == Status::Observing
+            && model.selected.as_ref() == Some(&ws_b)
+    });
+    assert_eq!(observing_b.service.as_ref().unwrap().backend, ws_b.backend);
+    assert!(
+        observing_b
+            .daemon_for_backend(&ws_a.backend)
+            .unwrap()
+            .connected
+    );
+    assert!(
+        observing_b
+            .daemon_for_backend(&ws_b.backend)
+            .unwrap()
+            .connected
+    );
+
+    // Creating a workspace for the shared project path on daemon B routes to B only.
+    let created_rx = connection
+        .create_workspace(
+            observing_b.request,
+            observing_b.registry_service.clone().unwrap(),
+            projects_b[0].id.clone(),
+            "Created On B".into(),
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let created_key = loop {
+        if let Some(result) = created_rx.lock().unwrap().take() {
+            break result.unwrap();
+        }
+        assert!(Instant::now() < deadline, "create_workspace on B deadline");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(created_key.backend, ws_b.backend);
+    let after_create = wait_snapshot(&connection, |model| {
+        model
+            .daemon_for_backend(&ws_b.backend)
+            .is_some_and(|d| d.workspaces.iter().any(|w| w.key == created_key))
+    });
+    assert_eq!(
+        after_create
+            .daemon_for_backend(&ws_a.backend)
+            .unwrap()
+            .workspaces
+            .len(),
+        1
+    );
+    assert_eq!(
+        after_create
+            .daemon_for_backend(&ws_b.backend)
+            .unwrap()
+            .workspaces
+            .len(),
+        2
+    );
+
+    // Explicit disconnect removes only daemon B; reload keeps A connected.
+    connection.disconnect_daemon(remote_id.clone()).unwrap();
+    let after_disconnect = wait_snapshot(&connection, |model| {
+        model
+            .daemons
+            .iter()
+            .find(|d| d.id.as_ref() == Some(&remote_id))
+            .is_some_and(|d| !d.connected)
+    });
+    assert!(
+        after_disconnect
+            .daemon_for_backend(&ws_a.backend)
+            .unwrap()
+            .connected
+    );
+
+    // Reconnect via reload_daemons (now expected_backend is bound in ProfileStore).
+    connection
+        .connect_daemon(remote_id.clone())
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    connection.reload_daemons().unwrap();
+    wait_snapshot(&connection, |model| {
+        model.daemons.iter().all(|d| d.connected)
+    });
+
+    // Shutting down daemon B marks only B as disconnected/reconnecting while A stays healthy.
+    daemon_b.0.take().unwrap().shutdown();
+    let b_lost = wait_snapshot(&connection, |model| {
+        model
+            .daemons
+            .iter()
+            .find(|d| d.id.as_ref() == Some(&remote_id))
+            .is_some_and(|d| !d.connected && d.error.is_some())
+    });
+    assert!(b_lost.daemon_for_backend(&ws_a.backend).unwrap().connected);
+    connection.stop();
+}
+
+#[test]
+fn dead_link_closes_zombie_primary_lane_and_schedules_reconnect() {
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let directory = tempfile::Builder::new()
+        .prefix("dead-link-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = directory.path().join("d.sock");
+    let _daemon = DaemonGuard(Some(
+        LocalDaemon::start(
+            program,
+            &socket,
+            directory.path().join("data"),
+            None,
+            "dead-link-test",
+            "test",
+        )
+        .unwrap(),
+    ));
+    let mut worker = crate::runtime::session::closing::tests::worker();
+    worker.backend = BackendOwner::new(
+        octarium_daemon_manager::LocalProfile::attach(socket),
+        directory.path().join("client"),
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _guard = runtime.enter();
+    worker
+        .connect(1)
+        .unwrap_or_else(|error| panic!("{}", error.detail));
+    assert!(worker.model.connected);
+    let control = worker.backend.control().unwrap().client().clone();
+    control.set_suspect_misses_for_test(DEAD_LINK_MISSES);
+    assert!(worker.poll_link_health_and_daemons());
+    assert!(control.closed_reason().is_some());
+    assert!(!worker.model.connected);
+    assert_eq!(worker.model.status, Status::ObservationUnavailable);
+    assert!(worker.model.reconnect.active);
+    assert_eq!(worker.model.reconnect.attempts, 1);
+}
+
+#[test]
+fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let directory = tempfile::Builder::new()
+        .prefix("remote-tcp-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let project_b = directory.path().join("project-b");
+    std::fs::create_dir_all(&project_b).unwrap();
+    let canonical_b = project_b.canonicalize().unwrap();
+
+    let probe_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = probe_listener.local_addr().unwrap().port();
+    drop(probe_listener);
+
+    let socket_a = directory.path().join("a.sock");
+    let socket_b = directory.path().join("b.sock");
+    let _daemon_a = DaemonGuard(Some(
+        LocalDaemon::start(
+            program.clone(),
+            &socket_a,
+            directory.path().join("data-a"),
+            None,
+            "remote-tcp-test",
+            "test",
+        )
+        .unwrap(),
+    ));
+    let remote_listen = format!("tcp://127.0.0.1:{port}");
+    let _daemon_b = DaemonGuard(Some(
+        LocalDaemon::start_with_environment(
+            program,
+            &socket_b,
+            directory.path().join("data-b"),
+            None,
+            "remote-tcp-test",
+            "test",
+            &[("OCTARIUM_LISTEN_REMOTE", remote_listen.as_str())],
+        )
+        .unwrap(),
+    ));
+
+    let control_b = _daemon_b.0.as_ref().unwrap().control();
+    control_b
+        .register_project(&canonical_b, "Remote Project", None)
+        .unwrap();
+    let ws_b = control_b
+        .register_workspace(WireWorkspaceDefinition {
+            id: "ws-remote".into(),
+            project: WirePath::from_path(&canonical_b).unwrap(),
+            name: "Remote Workspace".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+
+    let client_dir = directory.path().join("client");
+    let connection = Connection::start_isolated(socket_a, client_dir).unwrap();
+    wait_snapshot(&connection, |model| model.connected);
+
+    let remote_id = ProfileId::parse("tcp-host-b").unwrap();
+    let reply = connection
+        .add_daemon_url(
+            remote_id.clone(),
+            "Host B (TCP)".into(),
+            format!("tcp://127.0.0.1:{port}"),
+        )
+        .unwrap();
+    reply
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+
+    let connected = wait_snapshot(&connection, |model| {
+        model.daemons.len() == 2 && model.daemons.iter().all(|d| d.connected)
+    });
+    let row_b = connected.daemon_for_backend(&ws_b.backend).unwrap();
+    assert_eq!(
+        row_b.endpoint,
+        snapshot::DaemonEndpointSummary::Remote {
+            host: "127.0.0.1".into(),
+            port,
+        }
+    );
+    assert_eq!(row_b.workspaces.len(), 1);
+    assert_eq!(row_b.workspaces[0].key, ws_b);
+
+    let select_req = connection.select(ws_b.clone()).unwrap();
+    let observing_b = wait_snapshot(&connection, |model| {
+        model.request == select_req
+            && model.status == Status::Observing
+            && model.selected.as_ref() == Some(&ws_b)
+    });
+    assert_eq!(observing_b.service.as_ref().unwrap().backend, ws_b.backend);
+    assert!(observing_b.link_health.is_some());
+    connection.stop();
+}

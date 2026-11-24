@@ -93,11 +93,11 @@ fn remote_registration_is_offline_and_never_reports_connected() {
             ProfileEdit::Add {
                 id: id("remote"),
                 configuration: ProfileDraft {
-                    label: "Remote not deployed".into(),
+                    label: "Remote pinned QUIC not deployed".into(),
                     endpoint: ProfileEndpoint::Remote {
                         host: "example.test".into(),
                         port: 7878,
-                        server_pin: None,
+                        server_pin: Some("ab".repeat(32)),
                     },
                 },
             },
@@ -112,6 +112,42 @@ fn remote_registration_is_offline_and_never_reports_connected() {
     // Unsupported is a capability state, not a failed network attempt.
     assert_eq!(flow.snapshot().unwrap()[0].1, ProfileStatus::Unsupported);
     assert!(store.load().unwrap().profiles[0].expected_backend.is_none());
+}
+
+#[test]
+fn url_profile_parses_normalizes_and_rejects_invalid_inputs() {
+    assert_eq!(
+        ProfileEndpoint::parse_url("TCP://127.0.0.1:7878").unwrap(),
+        ProfileEndpoint::Url {
+            url: "tcp://127.0.0.1:7878".into()
+        }
+    );
+    assert_eq!(
+        ProfileEndpoint::parse_url("octarium://[::1]:7878").unwrap(),
+        ProfileEndpoint::Url {
+            url: "octarium://[::1]:7878".into()
+        }
+    );
+    assert_eq!(
+        ProfileEndpoint::parse_url("unix:///tmp/octarium.sock").unwrap(),
+        ProfileEndpoint::Unix {
+            socket: PathBuf::from("/tmp/octarium.sock")
+        }
+    );
+    for invalid in [
+        "127.0.0.1:7878",
+        "http://127.0.0.1:7878",
+        "tcp://user@127.0.0.1:7878",
+        "tcp://127.0.0.1:7878/path",
+        "tcp://127.0.0.1:0",
+        "tcp://127.0.0.1",
+        "unix://relative.sock",
+    ] {
+        assert!(
+            ProfileEndpoint::parse_url(invalid).is_err(),
+            "expected error for {invalid}"
+        );
+    }
 }
 
 #[test]

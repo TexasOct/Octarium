@@ -55,8 +55,75 @@ pub enum ProfileEndpoint {
         port: u16,
         server_pin: Option<String>,
     },
+    Url {
+        url: String,
+    },
 }
 impl ProfileEndpoint {
+    /// Parse a simple `scheme://host:port` (or `unix:///abs/path`) endpoint URL.
+    pub fn parse_url(raw: &str) -> Result<Self, ProfileError> {
+        let trimmed = raw.trim();
+        if trimmed.len() > 512 || trimmed.chars().any(char::is_control) {
+            return Err(ProfileError::Invalid(
+                "endpoint URL must be at most 512 bytes without control characters",
+            ));
+        }
+        let (scheme, rest) = trimmed.split_once("://").ok_or(ProfileError::Invalid(
+            "endpoint URL must start with scheme://",
+        ))?;
+        let scheme = scheme.to_ascii_lowercase();
+        match scheme.as_str() {
+            "unix" => {
+                let endpoint = Self::Unix {
+                    socket: PathBuf::from(rest),
+                };
+                endpoint.validate()?;
+                Ok(endpoint)
+            }
+            "tcp" | "octarium" => {
+                let (host, port) = parse_host_port(rest)?;
+                let remote = octarium_bootstrap::remote::RemoteEndpoint::new(&host, port)
+                    .map_err(|_| ProfileError::Invalid("invalid remote host or port"))?;
+                Ok(Self::Url {
+                    url: format!("{scheme}://{}", remote.authority()),
+                })
+            }
+            _ => Err(ProfileError::Invalid(
+                "unsupported URL scheme; expected tcp://host:port, octarium://host:port, or unix:///path",
+            )),
+        }
+    }
+
+    pub(crate) fn remote_tcp(&self) -> Option<(String, String, u16)> {
+        match self {
+            Self::Remote {
+                host,
+                port,
+                server_pin: None,
+            } => Some(("tcp".to_owned(), host.clone(), *port)),
+            Self::Url { url } => {
+                let (scheme, rest) = url.split_once("://")?;
+                let (host, port) = parse_host_port(rest).ok()?;
+                Some((scheme.to_ascii_lowercase(), host, port))
+            }
+            Self::Unix { .. }
+            | Self::Remote {
+                server_pin: Some(_),
+                ..
+            } => None,
+        }
+    }
+
+    pub(crate) fn is_unsupported(&self) -> bool {
+        matches!(
+            self,
+            Self::Remote {
+                server_pin: Some(_),
+                ..
+            }
+        )
+    }
+
     fn validate(&self) -> Result<(), ProfileError> {
         match self {
             Self::Unix { socket } => {
@@ -78,24 +145,61 @@ impl ProfileEndpoint {
                 port,
                 server_pin,
             } => {
-                if host.len() > 253
-                    || host.trim() != host
-                    || host.chars().any(|c| c.is_control() || "/@?#\\".contains(c))
-                {
-                    return Err(ProfileError::Invalid(
-                        "remote host must be a host name or IP, not a URL or credential",
-                    ));
-                }
-                octarium_bootstrap::remote::RemoteEndpoint::new(host, *port)
-                    .map_err(|_| ProfileError::Invalid("invalid remote host or port"))?;
+                validate_remote_host(host, *port)?;
                 if let Some(pin) = server_pin {
                     octarium_bootstrap::remote::ServerPin::from_hex(pin)
                         .map_err(|_| ProfileError::Invalid("invalid server SPKI pin"))?;
                 }
             }
+            Self::Url { url } => {
+                let parsed = Self::parse_url(url)?;
+                if !matches!(parsed, Self::Url { url: normalized } if normalized == *url) {
+                    return Err(ProfileError::Invalid(
+                        "URL must be normalized as scheme://host:port",
+                    ));
+                }
+            }
         }
         Ok(())
     }
+}
+
+fn validate_remote_host(host: &str, port: u16) -> Result<(), ProfileError> {
+    if host.len() > 253
+        || host.trim() != host
+        || host.chars().any(|c| c.is_control() || "/@?#\\".contains(c))
+    {
+        return Err(ProfileError::Invalid(
+            "remote host must be a host name or IP, not a URL or credential",
+        ));
+    }
+    octarium_bootstrap::remote::RemoteEndpoint::new(host, port)
+        .map_err(|_| ProfileError::Invalid("invalid remote host or port"))?;
+    Ok(())
+}
+
+fn parse_host_port(rest: &str) -> Result<(String, u16), ProfileError> {
+    if rest.is_empty()
+        || rest.trim() != rest
+        || rest.chars().any(|c| c.is_control() || "/@?#\\".contains(c))
+    {
+        return Err(ProfileError::Invalid(
+            "remote URL must be scheme://host:port without path, query, or credentials",
+        ));
+    }
+    let (host, port_text) = if let Some(inner) = rest.strip_prefix('[') {
+        inner
+            .split_once("]:")
+            .ok_or(ProfileError::Invalid("IPv6 URL must be [host]:port"))?
+    } else {
+        rest.rsplit_once(':')
+            .ok_or(ProfileError::Invalid("remote URL must include :port"))?
+    };
+    let port: u16 = port_text
+        .parse()
+        .map_err(|_| ProfileError::Invalid("remote port must be an integer in 1..65535"))?;
+    validate_remote_host(host, port)?;
+    Ok((host.to_owned(), port))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -105,6 +209,15 @@ pub struct ProfileDraft {
     pub endpoint: ProfileEndpoint,
 }
 impl ProfileDraft {
+    pub fn from_url(label: impl Into<String>, url: &str) -> Result<Self, ProfileError> {
+        let draft = Self {
+            label: label.into(),
+            endpoint: ProfileEndpoint::parse_url(url)?,
+        };
+        draft.validate()?;
+        Ok(draft)
+    }
+
     fn validate(&self) -> Result<(), ProfileError> {
         if self.label.trim().is_empty()
             || self.label.len() > 128
@@ -307,7 +420,7 @@ impl ProfileStore {
             Ok(())
         })
     }
-    fn bind(
+    pub(crate) fn bind(
         &self,
         expected_revision: u64,
         id: &ProfileId,
@@ -417,10 +530,7 @@ impl ProfileConnections {
                     }
                 } else if self.failed.contains_key(&record.id) {
                     ProfileStatus::Failed
-                } else if matches!(
-                    record.configuration.endpoint,
-                    ProfileEndpoint::Remote { .. }
-                ) {
+                } else if record.configuration.endpoint.is_unsupported() {
                     ProfileStatus::Unsupported
                 } else {
                     ProfileStatus::Disconnected
@@ -447,21 +557,36 @@ impl ProfileConnections {
         catalog: &ProfileCatalog,
         record: &ProfileRecord,
     ) -> Result<RegistrySnapshot, ProfileError> {
-        let ProfileEndpoint::Unix { socket } = &record.configuration.endpoint else {
-            return Err(ProfileError::Unsupported);
-        };
         if self.connected.len() >= 8 {
             return Err(ProfileError::Invalid(
                 "at most 8 daemon connections may be open",
             ));
         }
-        let mut profile = octarium_daemon_manager::LocalProfile::attach(socket);
-        if let Some(backend) = &record.expected_backend {
-            profile = profile.with_expected_backend(backend.as_str());
-        }
-        let control =
-            ClientControl::connect_profile(profile, "octarium-ui", env!("CARGO_PKG_VERSION"))
-                .map_err(ProfileError::Connection)?;
+        let control = match &record.configuration.endpoint {
+            ProfileEndpoint::Unix { socket } => {
+                let mut profile = octarium_daemon_manager::LocalProfile::attach(socket);
+                if let Some(backend) = &record.expected_backend {
+                    profile = profile.with_expected_backend(backend.as_str());
+                }
+                ClientControl::connect_profile(profile, "octarium-ui", env!("CARGO_PKG_VERSION"))
+                    .map_err(ProfileError::Connection)?
+            }
+            endpoint if endpoint.remote_tcp().is_some() => {
+                let (_, host, port) = endpoint.remote_tcp().expect("checked above");
+                ClientControl::connect_remote(
+                    host,
+                    port,
+                    record
+                        .expected_backend
+                        .as_ref()
+                        .map(|id| id.as_str().to_owned()),
+                    "octarium-ui",
+                    env!("CARGO_PKG_VERSION"),
+                )
+                .map_err(ProfileError::Connection)?
+            }
+            _ => return Err(ProfileError::Unsupported),
+        };
         let service = control
             .daemon_service_id()
             .map_err(ProfileError::Connection)?;

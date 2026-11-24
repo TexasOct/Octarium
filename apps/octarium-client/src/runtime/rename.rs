@@ -301,8 +301,8 @@ impl Worker {
                 return Err("The captured registry authority changed".into());
             }
             let prepared = self
-                .backend
-                .control()?
+                .daemons
+                .control_for_service(&self.backend, service)?
                 .prepare_registry_command(service, &capture.command(&self.model, &name)?)
                 .map_err(|e| e.to_string())?;
             // Preparation can block on a new control-lane handshake. It has

@@ -78,6 +78,7 @@ pub(super) fn desktop(layout: &WorkspaceLayout) -> Result<DesktopLayout, String>
             target,
         }),
         closed_session_tab_ids: layout.closed_sessions.clone(),
+        session_tab_labels: layout.session_tab_labels.clone(),
     };
     result.validate()?;
     Ok(result)
@@ -184,6 +185,7 @@ pub(super) fn update(
     layout.active_pane = pane(source.active_leaf);
     layout.content_focus = source.focus.as_ref().map(|f| f.target);
     layout.closed_sessions = source.closed_session_tab_ids.clone();
+    layout.session_tab_labels = source.session_tab_labels.clone();
     layout.validate().map_err(|e| e.to_string())?;
     Ok(layout)
 }

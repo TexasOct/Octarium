@@ -210,7 +210,6 @@ impl Harness {
         worker.pane_intents = inbox;
         let (sessions, _) = mailbox::channel();
         let connection = Connection {
-            worker_thread: None,
             worker_notify: Arc::default(),
             terminal: worker.terminal.clone(),
             terminals: worker.terminals.clone(),

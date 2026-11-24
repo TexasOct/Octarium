@@ -19,7 +19,7 @@ pub(in crate::nsh) enum Command {
 pub(super) fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let mut values = arguments.collect::<Vec<_>>().into_iter();
     let verb = values.next().ok_or(
-        "daemons requires list, add-local, add-remote, edit-local, edit-remote, remove or check",
+        "daemons requires list, add-local, add-remote, add-url, edit-local, edit-remote, edit-url, remove or check",
     )?;
     let command = if verb == "list" {
         Command::List
@@ -31,36 +31,41 @@ pub(super) fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Command
             Command::Check(id)
         } else {
             let label = text(values.next(), "label")?;
-            let endpoint = if verb == "add-local" || verb == "edit-local" {
-                ProfileEndpoint::Unix {
-                    socket: values
-                        .next()
-                        .ok_or("local registration requires an absolute socket path")?
-                        .into(),
-                }
-            } else if verb == "add-remote" || verb == "edit-remote" {
-                let host = text(values.next(), "host")?;
-                let port = text(values.next(), "port")?
-                    .parse()
-                    .map_err(|_| "remote port must be an integer in 1..65535")?;
-                let server_pin = values
-                    .next()
-                    .map(|value| {
-                        value
-                            .into_string()
-                            .map_err(|_| "server pin must be UTF-8".to_string())
-                    })
-                    .transpose()?;
-                ProfileEndpoint::Remote {
-                    host,
-                    port,
-                    server_pin,
-                }
+            let configuration = if verb == "add-url" || verb == "edit-url" {
+                let url = text(values.next(), "url")?;
+                ProfileDraft::from_url(label, &url).map_err(|e| e.to_string())?
             } else {
-                return Err("unknown daemons command; use --help".into());
+                let endpoint = if verb == "add-local" || verb == "edit-local" {
+                    ProfileEndpoint::Unix {
+                        socket: values
+                            .next()
+                            .ok_or("local registration requires an absolute socket path")?
+                            .into(),
+                    }
+                } else if verb == "add-remote" || verb == "edit-remote" {
+                    let host = text(values.next(), "host")?;
+                    let port = text(values.next(), "port")?
+                        .parse()
+                        .map_err(|_| "remote port must be an integer in 1..65535")?;
+                    let server_pin = values
+                        .next()
+                        .map(|value| {
+                            value
+                                .into_string()
+                                .map_err(|_| "server pin must be UTF-8".to_string())
+                        })
+                        .transpose()?;
+                    ProfileEndpoint::Remote {
+                        host,
+                        port,
+                        server_pin,
+                    }
+                } else {
+                    return Err("unknown daemons command; use --help".into());
+                };
+                ProfileDraft { label, endpoint }
             };
-            let configuration = ProfileDraft { label, endpoint };
-            if verb == "add-local" || verb == "add-remote" {
+            if verb == "add-local" || verb == "add-remote" || verb == "add-url" {
                 Command::Add(id, configuration)
             } else {
                 Command::Edit(id, configuration)
@@ -152,9 +157,18 @@ mod tests {
     fn offline_command_flow_and_remote_unavailable_are_honest() {
         let root = tempfile::tempdir().unwrap();
         let store = ProfileStore::new(root.path().join("client")).unwrap();
+        let pin = "ab".repeat(32);
         execute(
             store.clone(),
-            command(&["add-remote", "remote", "Remote", "example.test", "7878"]).unwrap(),
+            command(&[
+                "add-remote",
+                "remote",
+                "Remote",
+                "example.test",
+                "7878",
+                &pin,
+            ])
+            .unwrap(),
         )
         .unwrap();
         let rows = execute(store.clone(), Command::List).unwrap();
@@ -174,7 +188,30 @@ mod tests {
             store.load().unwrap().profiles[0].configuration.label,
             "Renamed"
         );
+        execute(
+            store.clone(),
+            command(&["add-url", "url-host", "URL Host", "tcp://127.0.0.1:7878"]).unwrap(),
+        )
+        .unwrap();
+        execute(
+            store.clone(),
+            command(&[
+                "edit-url",
+                "url-host",
+                "URL Host 2",
+                "octarium://127.0.0.1:7879",
+            ])
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            store.load().unwrap().profiles[1].configuration.endpoint,
+            ProfileEndpoint::Url {
+                url: "octarium://127.0.0.1:7879".into(),
+            }
+        );
         execute(store.clone(), command(&["remove", "remote"]).unwrap()).unwrap();
+        execute(store.clone(), command(&["remove", "url-host"]).unwrap()).unwrap();
         assert!(store.load().unwrap().profiles.is_empty());
     }
     #[test]

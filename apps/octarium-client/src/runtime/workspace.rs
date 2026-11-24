@@ -11,6 +11,7 @@ pub(crate) mod controller;
 mod tests;
 
 use octarium_domain::workspace::ProjectId;
+use octarium_sync::PoisonExt;
 
 use crate::runtime::*;
 
@@ -125,6 +126,7 @@ impl Observation {
             published_cursor: None,
             details: Default::default(),
             pending_hints: HashSet::new(),
+            join_barrier: None,
             git_overview: Default::default(),
             workspace,
         })
@@ -138,7 +140,13 @@ impl Observation {
 impl Worker {
     /// Nonblocking display-only refresh; never reconnect or migrate receipt custody.
     pub(super) fn refresh_server_hostname(&mut self) -> bool {
-        let hostname = match self.backend.control() {
+        let control = if let Some(key) = &self.model.selected {
+            self.daemons
+                .control_for_backend(&self.backend, &key.backend)
+        } else {
+            self.backend.control()
+        };
+        let hostname = match control {
             Ok(control) => match control.server_hostname_snapshot() {
                 Some(hostname) => hostname,
                 None => return false,
@@ -152,44 +160,214 @@ impl Worker {
         true
     }
 
+    /// Poll primary/secondary daemon heartbeats, dead-link recovery and multi-daemon state.
+    pub(super) fn poll_link_health_and_daemons(&mut self) -> bool {
+        let active_backend = self
+            .model
+            .selected
+            .as_ref()
+            .map(|key| key.backend.clone())
+            .or_else(|| {
+                self.model
+                    .registry_service
+                    .as_ref()
+                    .map(|service| service.backend.clone())
+            });
+        let primary_connected = self.backend.control().is_ok()
+            && self
+                .backend
+                .control()
+                .is_ok_and(|c| c.client().closed_reason().is_none());
+        let report = self.daemons.poll(
+            &mut self.backend,
+            primary_connected,
+            &self.reconnect,
+            active_backend.as_ref(),
+            &mut self.model,
+        );
+        let mut changed = report.changed;
+        if let Some(observation) = &self.observation {
+            let obs_health = observation.workspace.archive_client().link_health();
+            if daemons::is_dead_link(Some(obs_health)) {
+                observation
+                    .workspace
+                    .archive_client()
+                    .disconnect("Heartbeat probe timed out after 3 consecutive misses");
+            }
+        }
+        if let Some(reason) = report.primary_dead_link {
+            let primary_active = self.model.selected.as_ref().is_none_or(|key| {
+                self.daemons
+                    .primary_backend()
+                    .is_some_and(|backend| backend == &key.backend)
+            });
+            if primary_active {
+                self.link_lost(reason);
+                self.schedule_reconnect(Instant::now());
+                changed = true;
+            } else {
+                self.backend.disconnect();
+                self.daemons.clear_primary_authority();
+                self.reconnect.schedule(Instant::now());
+                changed = true;
+            }
+        }
+        for (backend, reason) in report.lost_secondary {
+            if self
+                .model
+                .selected
+                .as_ref()
+                .is_some_and(|key| key.backend == backend)
+            {
+                self.link_lost(reason);
+                changed = true;
+            }
+        }
+        for backend in report.reconnected_secondary {
+            if let Some(key) = self
+                .model
+                .selected
+                .clone()
+                .filter(|key| key.backend == backend)
+                && self.observation.is_none()
+            {
+                let request = self.model.request;
+                if let Err(error) = self.begin_select(request, key, None, Vec::new()) {
+                    self.report_failure("reconnect", error, Duration::ZERO);
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(super) fn connect(&mut self, request: u64) -> Result<(), Failure> {
-        self.tasks.cancel_where(|_| true);
-        self.task_outcomes.borrow_mut().clear();
-        self.pending_editor = None;
-        self.pending_preferences = None;
-        // Reconnection revokes preparation authority, not original request custody.
-        self.close_workspaces.clear();
-        self.terminals
-            .lock()
-            .map_err(|_| "Terminal registry unavailable")?
-            .current
-            .clear();
-        self.withdraw_files();
-        self.session.withdraw();
-        self.withdraw_sessions();
-        // Acquisition is not proof of native-source replacement. Keep read-only
-        // message owners until a validated service/file or membership replaces them.
-        self.snapshots.clear();
-        self.retire_sessions();
-        if self.retired_sessions.len() >= 32 {
-            return Err("Original permission observers are retained; reconnect deferred until receipt custody can be transferred.".into());
+        let reconnecting_primary = self.daemons.primary_backend().is_some()
+            || self.model.selected.is_some()
+            || self.model.service.is_some()
+            || !self.snapshots.is_empty();
+        let previous_backend = self.daemons.primary_backend().cloned().or_else(|| {
+            self.model
+                .registry_service
+                .as_ref()
+                .or(self.model.service.as_ref())
+                .map(|service| service.backend.clone())
+        });
+        let selected_on_secondary = self
+            .model
+            .selected
+            .as_ref()
+            .is_some_and(|key| self.daemons.owns_backend(&key.backend));
+        let reconnecting = reconnecting_primary && !selected_on_secondary;
+        if reconnecting && self.retained_service.is_none() {
+            self.retained_service = self.model.service.clone();
+        }
+        if !selected_on_secondary {
+            self.tasks.cancel_where(|_| true);
+            self.task_outcomes.lock_or_recover().clear();
+            self.pending_editor = None;
+            self.pending_preferences = None;
+            self.warm_readings.clear();
+            self.pending_files_changed = false;
+            // Reconnection revokes preparation authority, not original request custody.
+            self.close_workspaces.clear();
+            self.terminals
+                .lock()
+                .map_err(|_| "Terminal registry unavailable")?
+                .current
+                .clear();
+            self.withdraw_files();
+            self.session.withdraw();
+            self.withdraw_sessions();
+            if !reconnecting {
+                // Acquisition is not proof of native-source replacement. On a
+                // reconnect, keep read-only message owners until a validated
+                // service/file or membership replaces them.
+                self.snapshots.clear();
+            }
+            self.retire_sessions();
+            if self.retired_sessions.len() >= 32 {
+                return Err("Original permission observers are retained; reconnect deferred until receipt custody can be transferred.".into());
+            }
         }
         self.backend.disconnect();
-        self.model = Snapshot::connecting(request);
-        // Replacing the connection invalidates every retained native tab.
-        self.model.sessions_reset = true;
-        self.publish();
+        if !selected_on_secondary {
+            if reconnecting {
+                // Keep the same user-visible workspace and all retained readings.
+                // Only link and observation authority are revoked until the new
+                // control lane validates the backend.
+                self.retained_service = self.model.service.take().or(self.retained_service.take());
+                self.model.request = request;
+                self.model.connected = false;
+                self.model.registry_request = None;
+                self.model.error = None;
+                self.model.status = Status::Connecting;
+                self.publish();
+            } else {
+                self.model = Snapshot::connecting(request);
+                // Replacing the connection invalidates every retained native tab.
+                self.model.sessions_reset = true;
+                self.publish();
+            }
+        }
         let (registry, registry_service) = self.backend.connect()?;
+        if previous_backend
+            .as_ref()
+            .is_some_and(|backend| backend != &registry_service.backend)
+        {
+            return Err(Failure::new(
+                crate::logging::FailureCause::Api(octarium_api::ErrorCode::WrongBackend),
+                "The daemon endpoint now belongs to a different backend.",
+            ));
+        }
+        let primary_hostname = self.backend.server_hostname().flatten();
+        self.daemons
+            .set_primary_connected(registry_service.clone(), &registry, primary_hostname);
+        if let Some(local) = self
+            .local_preferences
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+        {
+            local.retry_open();
+        }
+        if selected_on_secondary {
+            self.reconnect.clear();
+            self.model.reconnect = self.reconnect.snapshot();
+            return Ok(());
+        }
         self.refresh_server_hostname();
         self.model.registry(&registry_service.backend, &registry);
         self.model.registry_service = Some(registry_service);
         self.model.registry_request = Some(request);
         self.model.connected = true;
-        self.model.status = if self.model.workspaces.is_empty() {
-            Status::NoWorkspaces
+        self.model.link_health = self.backend.link_health();
+        self.model.reconnect = self.reconnect.snapshot();
+        if reconnecting {
+            if let Some(key) = self
+                .model
+                .selected
+                .clone()
+                .filter(|key| self.model.workspaces.iter().any(|row| &row.key == key))
+            {
+                // Reacquire the same workspace without clearing its retained
+                // readings; the new observation replaces them atomically.
+                self.begin_select(request, key, None, Vec::new())?;
+            } else {
+                self.model.selected = None;
+                self.model.status = if self.model.workspaces.is_empty() {
+                    Status::NoWorkspaces
+                } else {
+                    Status::SelectWorkspace
+                };
+            }
         } else {
-            Status::SelectWorkspace
-        };
+            self.model.status = if self.model.workspaces.is_empty() {
+                Status::NoWorkspaces
+            } else {
+                Status::SelectWorkspace
+            };
+        }
         crate::logging::worker_ready();
         Ok(())
     }
@@ -201,11 +379,22 @@ impl Worker {
         expected: Option<ProvisionedWorkspace>,
         ui_hints: Vec<SessionKey>,
     ) -> Result<(), Failure> {
+        // A reconnect selects the workspace that is already retained. Keeping
+        // its rows until the new observation supplies a snapshot is what makes
+        // a link failure non-destructive; a different workspace still replaces
+        // the scope immediately.
+        let retain = self.model.selected.as_ref() == Some(&key)
+            && (self.model.service.is_none() || !self.model.connected)
+            && !self.snapshots.is_empty();
+        if retain && self.retained_service.is_none() {
+            self.retained_service = self.model.service.clone();
+        }
         self.tasks
             .cancel_where(|group| matches!(group, tasks::TaskGroup::Select(_)));
-        self.task_outcomes.borrow_mut().clear();
+        self.task_outcomes.lock_or_recover().clear();
         self.pending_editor = None;
         self.pending_preferences = None;
+        self.pending_files_changed = false;
         // Replace the request authority, not a healthy leased lane still
         // retained by the editor, terminal or an outstanding receipt.
         self.withdraw_files();
@@ -213,7 +402,9 @@ impl Worker {
         self.withdraw_sessions();
         // Keep source-owned readings while revoking operation authority. Only a
         // validated service/native file or authoritative removal replaces them.
-        self.snapshots.clear();
+        if !retain {
+            self.snapshots.clear();
+        }
         self.retire_sessions();
         if self.retired_sessions.len() >= 32 {
             return Err(
@@ -226,8 +417,10 @@ impl Worker {
         // A newly admitted target is not bound to the outgoing observation.
         self.model.service = None;
         self.model.selected = Some(key.clone());
-        self.model.sessions.clear();
-        self.model.session_tabs.clear();
+        if !retain {
+            self.model.sessions.clear();
+            self.model.session_tabs.clear();
+        }
         self.model.error = None;
         self.model.status = Status::OpeningWorkspace;
         self.publish();
@@ -237,8 +430,28 @@ impl Worker {
             .workspace_lanes
             .get(&key)
             .and_then(std::sync::Weak::upgrade);
+        self.retain_content = retain;
         self.retire_close_workspace(&key);
-        let control = self.backend.control()?.clone();
+        if self.daemons.owns_backend(&key.backend) {
+            self.daemons
+                .apply_secondary_to_model(&key.backend, &mut self.model);
+        } else {
+            self.daemons.apply_primary_to_model(&mut self.model);
+        }
+        let control = self
+            .daemons
+            .control_for_backend(&self.backend, &key.backend)?
+            .clone();
+        if self.backend.control().is_ok()
+            && let Some(local) = self
+                .local_preferences
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+            && local.document().is_none()
+        {
+            local.retry_open();
+        }
         let expected_daemon = control.daemon_service_id()?;
         if expected
             .as_ref()
@@ -248,7 +461,9 @@ impl Worker {
         }
         let mut hints = ui_hints;
         if let Some(store) = self.presentation.get() {
-            for session_key in controller::content::ContentLayout::read(store, &key).selected_sessions() {
+            for session_key in
+                controller::content::ContentLayout::read(store, &key).selected_sessions()
+            {
                 if !hints.contains(&session_key) {
                     hints.push(session_key);
                 }
@@ -265,21 +480,22 @@ impl Worker {
             let pref_backend = key.backend.clone();
             let pref_key = key.clone();
             let pref_outcomes = self.task_outcomes.clone();
-            self.tasks.spawn(tasks::TaskGroup::Select(request), async move {
-                let result = crate::preferences::fetch_remote_preference_seed_async(
-                    &pref_control,
-                    &pref_dir,
-                    &pref_backend,
-                )
-                .await;
-                pref_outcomes
-                    .borrow_mut()
-                    .push_back(TaskOutcome::PreferencesReady {
-                        request,
-                        workspace: pref_key,
-                        result,
-                    });
-            });
+            self.tasks
+                .spawn(tasks::TaskGroup::Select(request), async move {
+                    let result = crate::preferences::fetch_remote_preference_seed_async(
+                        &pref_control,
+                        &pref_dir,
+                        &pref_backend,
+                    )
+                    .await;
+                    pref_outcomes
+                        .lock_or_recover()
+                        .push_back(TaskOutcome::PreferencesReady {
+                            request,
+                            workspace: pref_key,
+                            result,
+                        });
+                });
         }
         let started = Instant::now();
         if let Some(lane) = retained
@@ -297,43 +513,45 @@ impl Worker {
 
         let acq_outcomes = self.task_outcomes.clone();
         let acq_key = key.clone();
-        self.tasks.spawn(tasks::TaskGroup::Select(request), async move {
-            let opened = match expected {
-                Some(expected) => {
-                    control
-                        .open_workspace_key_at_async(
-                            acq_key.clone(),
-                            &expected.daemon,
-                            &expected.project,
-                            tasks::sleep,
-                        )
-                        .await
-                }
-                None => {
-                    control
-                        .open_workspace_key_async(acq_key.clone(), tasks::sleep)
-                        .await
-                }
-            };
-            let result = opened.map(Arc::new).map_err(Failure::from);
-            acq_outcomes
-                .borrow_mut()
-                .push_back(TaskOutcome::WorkspaceAcquired {
-                    request,
-                    key: acq_key,
-                    expected_daemon,
-                    hints,
-                    started,
-                    result,
-                });
-        });
+        self.tasks
+            .spawn(tasks::TaskGroup::Select(request), async move {
+                let opened = match expected {
+                    Some(expected) => {
+                        control
+                            .open_workspace_key_at_async(
+                                acq_key.clone(),
+                                &expected.daemon,
+                                &expected.project,
+                                tasks::sleep,
+                            )
+                            .await
+                    }
+                    None => {
+                        control
+                            .open_workspace_key_async(acq_key.clone(), tasks::sleep)
+                            .await
+                    }
+                };
+                let result = opened.map(Arc::new).map_err(Failure::from);
+                acq_outcomes
+                    .lock_or_recover()
+                    .push_back(TaskOutcome::WorkspaceAcquired {
+                        request,
+                        key: acq_key,
+                        expected_daemon,
+                        hints,
+                        started,
+                        result,
+                    });
+            });
         Ok(())
     }
 
     pub(super) fn drain_task_outcomes(&mut self) -> bool {
         let mut changed = false;
         loop {
-            let Some(outcome) = self.task_outcomes.borrow_mut().pop_front() else {
+            let outcome = self.task_outcomes.lock_or_recover().pop_front();
+            let Some(outcome) = outcome else {
                 break;
             };
             match outcome {
@@ -345,7 +563,9 @@ impl Worker {
                     started,
                     result,
                 } => {
-                    if self.model.request != request || self.request.load(Ordering::Acquire) != request {
+                    if self.model.request != request
+                        || self.request.load(Ordering::Acquire) != request
+                    {
                         continue;
                     }
                     match result.and_then(|remote| {
@@ -363,7 +583,9 @@ impl Worker {
                     workspace,
                     result,
                 } => {
-                    if self.model.request != request || self.request.load(Ordering::Acquire) != request {
+                    if self.model.request != request
+                        || self.request.load(Ordering::Acquire) != request
+                    {
                         continue;
                     }
                     if let Some(pending) = self.pending_editor.take() {
@@ -380,6 +602,16 @@ impl Worker {
                         }
                     } else {
                         self.pending_preferences = Some((request, workspace, result));
+                    }
+                }
+                TaskOutcome::WorkspaceGitReady { entries } => {
+                    for (key, summary) in entries {
+                        if self.model.workspaces.iter().any(|row| row.key == key)
+                            && self.model.workspace_git.get(&key) != Some(&summary)
+                        {
+                            self.model.workspace_git.insert(key, summary);
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -428,7 +660,7 @@ impl Worker {
         request: u64,
         key: WorkspaceKey,
         expected_daemon: ServiceId,
-        hints: Vec<SessionKey>,
+        mut hints: Vec<SessionKey>,
         remote: Arc<RemoteWorkspace>,
     ) -> Result<(), Failure> {
         let workspace_lane_daemon = remote.daemon_service_id()?;
@@ -456,59 +688,68 @@ impl Worker {
                 owner: Some(observation.workspace.clone()),
             },
         );
-        self.snapshots = observation
+        let retain = std::mem::take(&mut self.retain_content);
+        let service_changed = self
+            .retained_service
+            .as_ref()
+            .is_some_and(|previous| previous != &observation.service);
+        let snapshot_sessions = observation
             .snapshot()
-            .map(|snapshot| {
-                snapshot
-                    .sessions
-                    .iter()
-                    .map(|snapshot| (snapshot.key.clone(), snapshot.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.model.service = Some(observation.service.clone());
-        self.model.sessions = observation
-            .snapshot()
-            .map(|snapshot| {
-                snapshot
-                    .sessions
-                    .iter()
-                    .map(|session| {
-                        // The history owner projects the live snapshot and saved
-                        // prefix after the baseline rows are published.
-                        SessionRow::from_snapshot(session, Arc::default(), 0)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.model.session_tabs = self
-            .snapshots
-            .values()
-            .map(|session| (session.key.clone(), NativeTab::from_snapshot(session)))
-            .collect();
-        // Pre-open hinted visible session detail streams immediately so they
-        // run in parallel with editor, terminal and UI layout restoration.
-        for hint_key in hints {
-            if hint_key.workspace == key
-                && self.snapshots.contains_key(&hint_key)
-                && !observation.details.contains(&hint_key)
-                && let Ok(stream) = observation.workspace.observe_session_detail_woken(
-                    hint_key.clone(),
-                    std::num::NonZeroU64::new(300).unwrap(),
-                    self.tasks.waker(),
-                )
-            {
-                observation.details.preopen_stream(hint_key.clone(), stream);
-                observation.pending_hints.insert(hint_key);
+            .map(|snapshot| snapshot.sessions.clone());
+        if retain {
+            if let Some(sessions) = snapshot_sessions.as_ref() {
+                self.merge_reconnected_sessions(sessions, &observation.service, service_changed);
             }
+            // No bootstrap yet: keep the retained readings until events()
+            // applies the authoritative snapshot.
+        } else {
+            self.snapshots = snapshot_sessions
+                .as_ref()
+                .map(|sessions| {
+                    sessions
+                        .iter()
+                        .map(|snapshot| (snapshot.key.clone(), snapshot.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.model.sessions = snapshot_sessions
+                .as_ref()
+                .map(|sessions| {
+                    sessions
+                        .iter()
+                        .map(|session| {
+                            // The history owner projects the live snapshot and saved
+                            // prefix after the baseline rows are published.
+                            SessionRow::from_snapshot(session, Arc::default(), 0)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.model.session_tabs = self
+                .snapshots
+                .values()
+                .map(|session| (session.key.clone(), NativeTab::from_snapshot(session)))
+                .collect();
         }
-        // A new workspace observation is a full native-scope replacement: the
-        // app must observe every retained row and tab even at equal revisions.
-        self.model.sessions_reset = true;
+        self.model.service = Some(observation.service.clone());
+        self.retained_service = None;
+        if hints.is_empty()
+            && let Some(store) = self.presentation.get()
+            && let Some(key) = controller::content::ContentLayout::read(store, &key)
+                .first_session_in_empty_dock(self.model.sessions.iter().map(|row| &row.key))
+        {
+            hints.push(key.clone());
+        }
+        if retain {
+            self.model.sessions_reset = service_changed;
+        } else {
+            // A new workspace observation is a full native-scope replacement: the
+            // app must observe every retained row and tab even at equal revisions.
+            self.model.sessions_reset = true;
+        }
         self.model
             .sessions_dirty
             .extend(self.model.sessions.iter().map(|row| row.key.clone()));
-        self.model.status = Status::Observing;
         self.files_incarnation = self
             .files_incarnation
             .checked_add(1)
@@ -541,7 +782,11 @@ impl Worker {
             && pref_request == request
             && pref_workspace == key
         {
-            if let Ok(control) = self.backend.control().cloned() {
+            if let Ok(control) = self
+                .daemons
+                .control_for_backend(&self.backend, &key.backend)
+                .cloned()
+            {
                 self.attach_editor_with_seed(
                     &control,
                     scope.clone(),
@@ -549,7 +794,11 @@ impl Worker {
                     seed_result,
                 );
             }
-        } else if let Ok(control) = self.backend.control().cloned() {
+        } else if let Ok(control) = self
+            .daemons
+            .control_for_backend(&self.backend, &key.backend)
+            .cloned()
+        {
             self.pending_editor = Some(PendingEditorAttachment {
                 request,
                 control,
@@ -561,6 +810,7 @@ impl Worker {
         // bootstrap against the workspace transport, never its observation epoch.
         self.model.registry_service = Some(expected_daemon.clone());
         self.model.registry_request = Some(request);
+        self.model.connected = true;
         self.git.attach(
             GitScope {
                 workspace: observation.workspace.key().clone(),
@@ -642,7 +892,12 @@ impl Worker {
         }
         self.retired_sessions
             .retain(|owner| owner.has_permission_receipts() || owner.has_custody());
+        self.prepare_workspace_details(&mut observation, request, hints);
         self.observation = Some(observation);
+        // A validated workspace observation is the recovery success boundary;
+        // a control-only reconnect must not reset the retry budget.
+        self.reconnect.clear();
+        self.model.reconnect = self.reconnect.snapshot();
         Ok(())
     }
 
@@ -678,7 +933,7 @@ impl Worker {
         root: &std::path::Path,
         service: &ServiceId,
     ) -> Result<ProjectId, String> {
-        let control = self.backend.control()?;
+        let control = self.daemons.control_for_service(&self.backend, service)?;
         let validated = control
             .validate_project(root)
             .map_err(|error| error.to_string())?;
@@ -692,7 +947,11 @@ impl Worker {
         let registry = control
             .registry_snapshot_at(service)
             .map_err(|error| error.to_string())?;
-        self.model.registry(&service.backend, &registry);
+        self.daemons
+            .update_registry_for(&service.backend, &registry);
+        if self.model.registry_service.as_ref() == Some(service) {
+            self.model.registry(&service.backend, &registry);
+        }
         self.model.error = None;
         if self.model.status != Status::Observing {
             self.model.status = Status::ProjectAdded(project.display_name);

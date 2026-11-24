@@ -17,6 +17,10 @@ use crate::{
 const VERIFY_BUDGET: Duration = Duration::from_millis(80);
 const PREVIEW_MOUNT_BUDGET: Duration = Duration::from_millis(160);
 const PREVIEW_LIFETIME: Duration = Duration::from_secs(1);
+const MAX_WARM_READINGS: usize = 24;
+const WORKSPACE_DETAIL_JOIN_BUDGET: Duration = Duration::from_millis(250);
+const WORKSPACE_RESTORE_JOIN_BUDGET: Duration = Duration::from_millis(750);
+pub(crate) const INITIAL_DETAIL_TIMELINE_LIMIT: u64 = 60;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Demand {
@@ -27,6 +31,10 @@ pub struct Demand {
 }
 
 impl Demand {
+    pub(super) fn matches(&self, request: u64, service: Option<&ServiceId>) -> bool {
+        self.request == request && service == Some(&self.service)
+    }
+
     pub(super) fn viewport_visible(
         &self,
         request: u64,
@@ -85,6 +93,104 @@ impl Demand {
 
 pub type DemandSlot = Arc<Mutex<Option<Demand>>>;
 
+#[derive(Clone)]
+pub(in crate::runtime) struct WarmReading {
+    detail: Arc<SessionSnapshot>,
+    source: octarium_api::snapshots::ViewportSource,
+    last_used: Instant,
+}
+
+#[derive(Default)]
+pub(in crate::runtime) struct WarmReadings(HashMap<(ServiceId, SessionKey), WarmReading>);
+
+impl WarmReadings {
+    pub(in crate::runtime) fn remember(
+        &mut self,
+        service: ServiceId,
+        key: SessionKey,
+        detail: Arc<SessionSnapshot>,
+        source: octarium_api::snapshots::ViewportSource,
+        now: Instant,
+    ) {
+        let entry_key = (service, key);
+        if !self.0.contains_key(&entry_key) && self.0.len() >= MAX_WARM_READINGS {
+            if let Some(oldest) = self
+                .0
+                .iter()
+                .min_by_key(|(_, value)| value.last_used)
+                .map(|(key, _)| key.clone())
+            {
+                self.0.remove(&oldest);
+            }
+        }
+        self.0.insert(
+            entry_key,
+            WarmReading {
+                detail,
+                source,
+                last_used: now,
+            },
+        );
+    }
+
+    pub(in crate::runtime) fn get(
+        &mut self,
+        service: &ServiceId,
+        key: &SessionKey,
+        now: Instant,
+    ) -> Option<WarmReading> {
+        let reading = self.0.get_mut(&(service.clone(), key.clone()))?;
+        reading.last_used = now;
+        Some(reading.clone())
+    }
+
+    pub(in crate::runtime) fn remove(&mut self, service: &ServiceId, key: &SessionKey) {
+        self.0.remove(&(service.clone(), key.clone()));
+    }
+
+    pub(in crate::runtime) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(in crate::runtime) fn start_verification(
+        &mut self,
+        workspace: &RemoteWorkspace,
+        service: &ServiceId,
+        key: &SessionKey,
+        control: &SessionSnapshot,
+        waker: &std::task::Waker,
+        now: Instant,
+    ) -> Option<WarmVerification> {
+        let reading = self.get(service, key, now)?;
+        if !same_opening(control, &reading.detail) {
+            self.remove(service, key);
+            return None;
+        }
+        let receipt = workspace
+            .start_viewport_verification(key, &reading.source)
+            .ok()??;
+        receipt.register_waker(waker);
+        Some(WarmVerification {
+            receipt,
+            reading,
+            deadline: now + VERIFY_BUDGET,
+        })
+    }
+}
+
+pub(in crate::runtime) struct JoinBarrier {
+    pub(in crate::runtime) targets: HashSet<SessionKey>,
+    /// Selected tabs whose Open is admitted but which have no control row yet.
+    pub(in crate::runtime) restoring: HashSet<SessionKey>,
+    pub(in crate::runtime) deadline: Instant,
+}
+
+pub(in crate::runtime) struct WarmVerification {
+    receipt: RemoteReceipt,
+    reading: WarmReading,
+    deadline: Instant,
+}
+
 #[derive(Default)]
 pub(in crate::runtime) struct Details(HashMap<SessionKey, Lane>);
 
@@ -93,7 +199,10 @@ struct Lane {
     stream: Option<SessionDetail>,
     retry_at: Option<Instant>,
     failures: u32,
-    projected: bool,
+    stream_projected: bool,
+    warm_projected: Option<Arc<SessionSnapshot>>,
+    warm_check: Option<WarmVerification>,
+    warm_attempted: bool,
     attempted_preview: Option<Instant>,
     checking: Option<Verification>,
     shown: Option<Shown>,
@@ -127,15 +236,10 @@ impl Shown {
 }
 
 impl Lane {
-    pub(in crate::runtime) fn with_stream(stream: SessionDetail) -> Self {
-        Self {
-            stream: Some(stream),
-            ..Self::default()
-        }
-    }
-
     fn preview_deadline(&self) -> Option<Instant> {
-        self.checking
+        let warm = self.warm_check.as_ref().map(|check| check.deadline);
+        let preview = self
+            .checking
             .as_ref()
             .map(|check| check.deadline)
             .or_else(|| {
@@ -143,7 +247,11 @@ impl Lane {
                     .as_ref()
                     .filter(|shown| !shown.preview.mounted.load(Ordering::Acquire))
                     .map(|shown| shown.at + PREVIEW_MOUNT_BUDGET)
-            })
+            });
+        match (warm, preview) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn stage_preview(
@@ -217,18 +325,25 @@ impl Lane {
 
     fn fail(&mut self, now: Instant) {
         self.stream = None;
-        self.projected = false;
+        self.stream_projected = false;
+        self.warm_projected = None;
+        self.warm_check = None;
         self.retry(now);
     }
 }
 
 impl Details {
-    pub(in crate::runtime) fn contains(&self, key: &SessionKey) -> bool {
-        self.0.contains_key(key)
-    }
-
-    pub(in crate::runtime) fn preopen_stream(&mut self, key: SessionKey, stream: SessionDetail) {
-        self.0.insert(key, Lane::with_stream(stream));
+    pub(in crate::runtime) fn initial_reading_ready(&self, key: &SessionKey) -> bool {
+        self.0.get(key).is_some_and(|lane| {
+            let detail = if lane.stream_projected {
+                lane.stream.as_ref().and_then(SessionDetail::snapshot_arc)
+            } else {
+                lane.warm_projected.as_ref()
+            };
+            // The daemon can publish an empty detail while it is still reading
+            // saved history. That detail acknowledges the opening only.
+            detail.is_some_and(|snapshot| !history_loading(snapshot))
+        })
     }
 
     pub(in crate::runtime) fn clear(&mut self) {
@@ -321,10 +436,74 @@ impl Connection {
 }
 
 impl Worker {
+    pub(in crate::runtime) fn prepare_workspace_details(
+        &mut self,
+        observation: &mut Observation,
+        request: u64,
+        hints: Vec<SessionKey>,
+    ) {
+        let workspaces = &self.model.workspaces;
+        let project = |workspace: &WorkspaceKey| {
+            workspaces
+                .iter()
+                .find(|row| &row.key == workspace)
+                .map(|row| row.project_id.clone())
+        };
+        let mut restoring = HashSet::new();
+        for key in hints {
+            if key.workspace != *observation.workspace.key()
+                || !observation.pending_hints.insert(key.clone())
+                || self.snapshots.contains_key(&key)
+            {
+                continue;
+            }
+            // The workspace lease is already acquired. Use the same fenced
+            // Open admission as the dock, before the window can paint it.
+            let admission = Admission {
+                request: self.request.load(Ordering::Acquire),
+                published: self.model.request,
+                backend: Some(&observation.backend),
+                owner: None,
+                snapshots: &self.snapshots,
+                project: &project,
+            };
+            match self.inbox.restore_session(
+                &mut self.session,
+                &admission,
+                request,
+                &observation.service,
+                key.clone(),
+            ) {
+                Ok(true) => {
+                    restoring.insert(key);
+                }
+                Ok(false) => {}
+                Err(error) => self.model.error = Some(error),
+            }
+        }
+        if observation.pending_hints.is_empty() {
+            self.model.status = Status::Observing;
+            return;
+        }
+        let budget = if restoring.is_empty() {
+            WORKSPACE_DETAIL_JOIN_BUDGET
+        } else {
+            WORKSPACE_RESTORE_JOIN_BUDGET
+        };
+        observation.join_barrier = Some(JoinBarrier {
+            targets: observation.pending_hints.clone(),
+            restoring,
+            deadline: Instant::now() + budget,
+        });
+    }
+
     pub(in crate::runtime) fn poll_details(&mut self) -> bool {
         let Some(observation) = &mut self.observation else {
             return false;
         };
+        if self.model.request != self.request.load(Ordering::Acquire) {
+            return false;
+        }
         let now = Instant::now();
         let demand = self
             .reading_demand
@@ -388,11 +567,11 @@ impl Worker {
                 lane.shown = None;
             }
             if lane.stream.is_none() && lane.retry_at.is_none_or(|retry| now >= retry) {
-                // Same window size as the former aggregate reading. Reopen
-                // generates a new identity and never replays a command.
+                // Initial lightweight tail for fast multi-pane rendering; older
+                // history pages load seamlessly via SessionHistoryPage.
                 match observation.workspace.observe_session_detail_woken(
                     key.clone(),
-                    NonZeroU64::new(300).unwrap(),
+                    NonZeroU64::new(INITIAL_DETAIL_TIMELINE_LIMIT).unwrap(),
                     self.tasks.waker(),
                 ) {
                     Ok(stream) => {
@@ -404,7 +583,6 @@ impl Worker {
                     }
                 }
             }
-            let mut has_live_detail = lane.projected;
             if let Some(stream) = &mut lane.stream {
                 stream.register_waker(self.tasks.waker());
                 let update = stream.poll().map(|view| view.is_some());
@@ -420,6 +598,7 @@ impl Worker {
                         DetailStatus::Closed(CloseReason::Revoked | CloseReason::Released)
                     ) || matches!(&update, Err(RemoteError::Operation(error)) if error.code == ErrorCode::Denied)
                     {
+                        self.warm_readings.remove(&observation.service, key);
                         self.inbox.forget_detail_reading(key);
                         changed = true;
                     } else {
@@ -433,32 +612,98 @@ impl Worker {
                     continue;
                 }
                 let detail = stream
-                    .snapshot()
-                    .filter(|view| same_opening(&self.snapshots[key], view));
-                has_live_detail = detail.is_some();
+                    .snapshot_arc()
+                    .filter(|view| same_opening(control, view));
                 match detail {
-                    Some(view) if !lane.projected || matches!(update, Ok(true)) => {
+                    Some(view) if !lane.stream_projected || matches!(update, Ok(true)) => {
                         lane.failures = 0;
-                        lane.projected = true;
+                        lane.stream_projected = true;
+                        lane.warm_projected = None;
+                        lane.warm_check = None;
                         lane.checking = None;
                         if let Some(shown) = lane.shown.take() {
                             handoffs.push((key.clone(), shown.preview));
                         }
+                        let source = stream.viewport_source();
+                        if !history_loading(view)
+                            && let Some(source) = source.clone()
+                        {
+                            self.warm_readings.remember(
+                                observation.service.clone(),
+                                key.clone(),
+                                Arc::clone(view),
+                                source,
+                                now,
+                            );
+                        }
                         changed |= self.inbox.update_detail_with_viewport_source(
                             key.clone(),
-                            Some(Arc::new(view.clone())),
-                            stream.viewport_source(),
+                            Some(Arc::clone(view)),
+                            source,
                         );
                     }
-                    None if lane.projected => {
-                        lane.projected = false;
+                    None if lane.stream_projected => {
+                        lane.stream_projected = false;
                         self.model.viewport_handoffs.remove(key);
                         changed |= self.inbox.update_detail_reading(key.clone(), None);
                     }
                     _ => {}
                 }
             }
-            if !has_live_detail {
+            if let Some(warm) = &lane.warm_projected
+                && !same_opening(control, warm)
+            {
+                lane.warm_projected = None;
+                self.warm_readings.remove(&observation.service, key);
+                changed |= self.inbox.update_detail_reading(key.clone(), None);
+            }
+            if !lane.stream_projected && lane.warm_projected.is_none() {
+                if lane.warm_check.is_none() && !lane.warm_attempted {
+                    lane.warm_attempted = true;
+                    lane.warm_check = self.warm_readings.start_verification(
+                        &observation.workspace,
+                        &observation.service,
+                        key,
+                        control,
+                        self.tasks.waker(),
+                        now,
+                    );
+                }
+                if let Some(check) = lane.warm_check.take() {
+                    if same_opening(control, &check.reading.detail) {
+                        match observation
+                            .workspace
+                            .poll_viewport_verification(&check.receipt)
+                        {
+                            Ok(None) if now < check.deadline => {
+                                check.receipt.register_waker(self.tasks.waker());
+                                lane.warm_check = Some(check);
+                            }
+                            Ok(Some(true)) if observation.workspace.viewport_connection_live() => {
+                                lane.failures = 0;
+                                lane.checking = None;
+                                if let Some(shown) = lane.shown.take() {
+                                    handoffs.push((key.clone(), shown.preview));
+                                }
+                                lane.warm_projected = Some(check.reading.detail.clone());
+                                changed |= self.inbox.update_detail_with_viewport_source(
+                                    key.clone(),
+                                    Some(check.reading.detail),
+                                    Some(check.reading.source),
+                                );
+                            }
+                            Ok(Some(false)) => {
+                                self.warm_readings.remove(&observation.service, key);
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        self.warm_readings.remove(&observation.service, key);
+                    }
+                }
+            }
+            let has_live_detail = lane.stream_projected || lane.warm_projected.is_some();
+            if !has_live_detail && lane.warm_check.is_none() {
                 let has_preview_candidate = self.viewport_cache.get(key).is_some()
                     && self.bookmarks.matches_preview(key, &self.viewport_cache)
                     && !self
@@ -525,4 +770,11 @@ fn same_opening(current: &SessionSnapshot, detail: &SessionSnapshot) -> bool {
         == detail.opening.as_ref().map(|opening| opening.incarnation)
         && current.summary.session_file == detail.summary.session_file
         && current.generation == detail.generation
+}
+
+fn history_loading(snapshot: &SessionSnapshot) -> bool {
+    snapshot
+        .opening
+        .as_ref()
+        .is_some_and(|opening| opening.history_loading)
 }

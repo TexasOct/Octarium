@@ -7,8 +7,17 @@ use std::path::{Path, PathBuf};
 
 use crate::runtime::*;
 
+enum BackendTarget {
+    Local(octarium_daemon_manager::LocalProfile),
+    Remote {
+        host: String,
+        port: u16,
+        expected_backend: Option<String>,
+    },
+}
+
 pub(in crate::runtime) struct BackendOwner {
-    profile: octarium_daemon_manager::LocalProfile,
+    target: BackendTarget,
     client_directory: PathBuf,
     control: Option<ClientControl>,
     members: Option<crate::ipc::remote::members::Members>,
@@ -22,7 +31,27 @@ impl BackendOwner {
         client_directory: PathBuf,
     ) -> Self {
         Self {
-            profile,
+            target: BackendTarget::Local(profile),
+            client_directory,
+            control: None,
+            members: None,
+            next_members: None,
+            activity: Default::default(),
+        }
+    }
+
+    pub(in crate::runtime) fn new_remote(
+        host: String,
+        port: u16,
+        expected_backend: Option<String>,
+        client_directory: PathBuf,
+    ) -> Self {
+        Self {
+            target: BackendTarget::Remote {
+                host,
+                port,
+                expected_backend,
+            },
             client_directory,
             control: None,
             members: None,
@@ -47,11 +76,24 @@ impl BackendOwner {
         &mut self,
     ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), Failure> {
         self.disconnect();
-        let control = ClientControl::connect_profile(
-            self.profile.clone(),
-            "octarium-ui",
-            env!("CARGO_PKG_VERSION"),
-        )?;
+        let control = match &self.target {
+            BackendTarget::Local(profile) => ClientControl::connect_profile(
+                profile.clone(),
+                "octarium-ui",
+                env!("CARGO_PKG_VERSION"),
+            )?,
+            BackendTarget::Remote {
+                host,
+                port,
+                expected_backend,
+            } => ClientControl::connect_remote(
+                host.clone(),
+                *port,
+                expected_backend.clone(),
+                "octarium-ui",
+                env!("CARGO_PKG_VERSION"),
+            )?,
+        };
         let registry = control.registry_snapshot()?;
         let service = control.daemon_service_id()?;
         // Install only after validating both catalog and daemon identity. No
@@ -105,6 +147,25 @@ impl BackendOwner {
 
     pub(in crate::runtime) fn control(&self) -> Result<&ClientControl, &'static str> {
         self.control.as_ref().ok_or("Connect to the daemon first")
+    }
+
+    pub(in crate::runtime) fn local_socket(&self) -> Option<&Path> {
+        match &self.target {
+            BackendTarget::Local(profile) => Some(profile.socket()),
+            BackendTarget::Remote { .. } => None,
+        }
+    }
+
+    pub(in crate::runtime) fn link_health(&self) -> Option<crate::LinkHealthSnapshot> {
+        self.control
+            .as_ref()
+            .map(|control| control.client().link_health())
+    }
+
+    pub(in crate::runtime) fn server_hostname(&self) -> Option<Option<String>> {
+        self.control
+            .as_ref()
+            .and_then(|control| control.server_hostname_snapshot())
     }
 
     pub(in crate::runtime) fn client_directory(&self) -> &Path {

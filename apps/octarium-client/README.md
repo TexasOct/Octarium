@@ -52,7 +52,7 @@ measurements, not page limits. A very large record can use more memory and take
 longer to load. Metadata validation and request deadlines still apply. General
 IPC limits still apply to other operations, including initial subscription
 snapshots. Upgrade and restart the client and daemon together (framing protocol
-6, payload schema 21).
+6, payload schema 27).
 
 ### Diagnosing earlier-history loads
 

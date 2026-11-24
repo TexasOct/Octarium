@@ -68,7 +68,7 @@ impl Worker {
         }
         // The mutation is never replayed. Re-read both lists, including when
         // opening the manager after an ambiguous result or a stale revision.
-        let registry = match self.backend.control() {
+        let registry = match self.daemons.control_for_service(&self.backend, &service) {
             Ok(control) => {
                 let mut result = control.registry_snapshot_at(&service);
                 for _ in 0..4 {
@@ -90,18 +90,22 @@ impl Worker {
         }
         match registry {
             Ok(registry) => {
-                self.model.registry(&service.backend, &registry);
-                if self.model.selected.is_none() {
-                    self.model.status = if self.model.workspaces.is_empty() {
-                        Status::NoWorkspaces
-                    } else {
-                        Status::SelectWorkspace
-                    };
+                self.daemons
+                    .update_registry_for(&service.backend, &registry);
+                if self.model.registry_service.as_ref() == Some(&service) {
+                    self.model.registry(&service.backend, &registry);
+                    if self.model.selected.is_none() {
+                        self.model.status = if self.model.workspaces.is_empty() {
+                            Status::NoWorkspaces
+                        } else {
+                            Status::SelectWorkspace
+                        };
+                    }
                 }
             }
             Err(error) if self.model.archive.error.is_none() => {
                 let error = format!(
-                    "Unable to refresh the workspace list; reopen Daemon archives to retry: {error}"
+                    "Unable to refresh the workspace list; reopen Archives to retry: {error}"
                 );
                 self.model.error = Some(error.clone());
                 self.model.archive.error = Some(error);
@@ -125,7 +129,7 @@ impl Worker {
         &self,
         service: &ServiceId,
     ) -> Result<(RegistryVersion, Vec<WorkspaceDefinition>), String> {
-        let control = self.backend.control()?;
+        let control = self.daemons.control_for_service(&self.backend, service)?;
         if control.daemon_service_id().map_err(detail)? != *service {
             return Err("Daemon service changed".into());
         }
@@ -161,7 +165,7 @@ impl Worker {
         version: RegistryVersion,
         archived: bool,
     ) -> Result<(), String> {
-        let control = self.backend.control()?;
+        let control = self.daemons.control_for_service(&self.backend, service)?;
         if control.daemon_service_id().map_err(detail)? != *service {
             return Err("Daemon service changed".into());
         }

@@ -105,7 +105,9 @@ impl PreparedRegistryCommand {
     }
 }
 
-fn decode_execute_outcome(result: Result<WireCommandResult, RemoteError>) -> RegistryCommandOutcome {
+fn decode_execute_outcome(
+    result: Result<WireCommandResult, RemoteError>,
+) -> RegistryCommandOutcome {
     match result {
         Ok(result) => match result.to_api() {
             Ok(result) => RegistryCommandOutcome::Completed(Box::new(result)),

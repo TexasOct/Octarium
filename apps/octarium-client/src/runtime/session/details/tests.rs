@@ -53,6 +53,9 @@ fn lane_retry_starts_at_25ms_and_caps_at_800ms() {
     let mut lane = Lane::default();
     for expected_ms in [25, 50, 100, 200, 400, 800, 800] {
         lane.retry(start);
-        assert_eq!(lane.retry_at, Some(start + Duration::from_millis(expected_ms)));
+        assert_eq!(
+            lane.retry_at,
+            Some(start + Duration::from_millis(expected_ms))
+        );
     }
 }

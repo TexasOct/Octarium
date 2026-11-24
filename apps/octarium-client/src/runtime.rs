@@ -7,8 +7,10 @@
 //! submodules group implementation by lifecycle, workspace, terminal, session,
 //! projection and pane wiring.
 
+#[cfg(test)]
+use std::thread;
+
 use std::{
-    cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
     sync::{
@@ -16,7 +18,6 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
-    thread,
     time::{Duration, Instant},
 };
 
@@ -28,7 +29,7 @@ use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_files::{
     browser::{FileBrowser, FilesIntent, FilesScope},
     editor::Editor,
-    git::reader::{GitIntent, GitReader, GitScope},
+    git::reader::{GitIntent, GitPresence, GitReader, GitScope},
 };
 use octarium_ui_sessions::{
     controller::{
@@ -42,6 +43,7 @@ use snapshot::{NativeTab, Snapshot, Status};
 use crate::{ClientControl, RemoteWorkspace};
 
 pub(crate) mod archive;
+mod daemons;
 mod dispatch;
 mod failure;
 pub(crate) mod files;
@@ -77,6 +79,8 @@ enum PaneIntent {
     Files(FilesIntent),
     Git(Box<GitIntent>),
     Registry(workspace::registry::Queued),
+    #[allow(dead_code)]
+    Daemons(daemons::Command),
 }
 
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
@@ -163,7 +167,6 @@ impl Latest {
 /// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
 pub(crate) struct Connection {
     presentation: Arc<std::sync::OnceLock<octarium_store::persistence::client_store::ClientStore>>,
-    worker_thread: Option<thread::Thread>,
     worker_notify: Arc<tokio::sync::Notify>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,
@@ -233,6 +236,9 @@ struct Observation {
     /// Selected sessions pre-opened from saved layout hints before the UI
     /// publishes its restored reading demand.
     pending_hints: HashSet<SessionKey>,
+    /// Bounded join window so hinted split-pane transcripts land in the same
+    /// `Status::Observing` publication as the workspace shell.
+    join_barrier: Option<session::details::JoinBarrier>,
     git_overview: files::git::Observation,
     // Last field to drop: acquired transport lifetime stays on the worker.
     workspace: Arc<RemoteWorkspace>,
@@ -252,6 +258,9 @@ pub(in crate::runtime) enum TaskOutcome {
         workspace: WorkspaceKey,
         result: Result<Option<octarium_store::persistence::ClientStateV4>, String>,
     },
+    WorkspaceGitReady {
+        entries: Vec<(WorkspaceKey, snapshot::WorkspaceGitSummary)>,
+    },
 }
 
 struct PendingEditorAttachment {
@@ -261,20 +270,86 @@ struct PendingEditorAttachment {
     workspace: Arc<RemoteWorkspace>,
 }
 
+/// Bounded automatic link recovery. It restores a link and observation only;
+/// it never replays a command whose outcome was not authoritatively settled.
+#[derive(Default)]
+struct ReconnectState {
+    attempts: u32,
+    next_at: Option<Instant>,
+    started: Option<Instant>,
+    exhausted: bool,
+}
+
+impl ReconnectState {
+    fn snapshot(&self) -> snapshot::ReconnectSnapshot {
+        snapshot::ReconnectSnapshot {
+            active: self.next_at.is_some(),
+            attempts: self.attempts,
+            exhausted: self.exhausted,
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn schedule(&mut self, now: Instant) {
+        const BASE: Duration = Duration::from_millis(500);
+        const MAX: Duration = Duration::from_secs(30);
+        const BUDGET: Duration = Duration::from_secs(300);
+        const ATTEMPTS: u32 = 8;
+        if self.exhausted {
+            return;
+        }
+        let started = *self.started.get_or_insert(now);
+        if self.attempts >= ATTEMPTS || now.saturating_duration_since(started) >= BUDGET {
+            self.exhausted = true;
+            self.next_at = None;
+            return;
+        }
+        let factor = 1_u32 << self.attempts.min(6);
+        let delay = BASE.saturating_mul(factor).min(MAX);
+        self.attempts = self.attempts.saturating_add(1);
+        self.next_at = Some(now + delay);
+    }
+
+    fn take_due(&mut self, now: Instant) -> bool {
+        let Some(at) = self.next_at else {
+            return false;
+        };
+        if now < at {
+            return false;
+        }
+        self.next_at = None;
+        true
+    }
+}
+
 struct Worker {
     presentation: Arc<std::sync::OnceLock<octarium_store::persistence::client_store::ClientStore>>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
     backend: BackendOwner,
+    daemons: daemons::DaemonPool,
     actions: Arc<Mutex<Option<Action>>>,
     latest: Arc<Mutex<Latest>>,
     request: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     observation: Option<Observation>,
     model: Snapshot,
+    reconnect: ReconnectState,
+    /// The workspace service retained across a link failure. It is compared
+    /// with the newly acquired observation so retained readings are not
+    /// mistaken for a fresh service scope.
+    retained_service: Option<ServiceId>,
+    /// A reconnect reuses the same workspace request and keeps the previous
+    /// readings until the new observation supplies an authoritative snapshot.
+    retain_content: bool,
     /// The session intents' worker half: edits, dispatch, watermarks, rows.
     inbox: SessionInbox,
+    warm_readings: session::details::WarmReadings,
+    pending_files_changed: bool,
     viewport_cache: viewport_cache::Cache,
     bookmarks: viewport_cache::Cache,
     viewport_handoffs: viewport_cache::Previews,
@@ -312,21 +387,74 @@ struct Worker {
     /// Rows whose controller views the last projection actually rebuilt.
     projected_rows: usize,
     tasks: tasks::TaskRunner,
-    task_outcomes: Rc<RefCell<VecDeque<TaskOutcome>>>,
+    task_outcomes: Arc<Mutex<VecDeque<TaskOutcome>>>,
     pending_editor: Option<PendingEditorAttachment>,
     pending_preferences: Option<(
         u64,
         WorkspaceKey,
         Result<Option<octarium_store::persistence::ClientStateV4>, String>,
     )>,
+    git_probe_key: Option<Vec<(WorkspaceKey, std::path::PathBuf)>>,
 }
 
 impl Connection {
     pub(crate) fn wake_worker(&self) {
-        if let Some(worker) = &self.worker_thread {
-            worker.unpark();
-        }
         self.worker_notify.notify_one();
+    }
+
+    /// Connect a registered daemon profile inside the worker without touching UI threads.
+    #[allow(dead_code)]
+    pub(crate) fn connect_daemon(
+        &self,
+        id: crate::daemon::ProfileId,
+    ) -> Result<Receiver<Result<(), String>>, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.panes
+            .try_send(PaneIntent::Daemons(daemons::Command::Connect {
+                id,
+                result: sender,
+            }))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(receiver)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn add_daemon_url(
+        &self,
+        id: crate::daemon::ProfileId,
+        label: String,
+        url: String,
+    ) -> Result<Receiver<Result<(), String>>, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.panes
+            .try_send(PaneIntent::Daemons(daemons::Command::AddUrlAndConnect {
+                id,
+                label,
+                url,
+                result: sender,
+            }))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(receiver)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn disconnect_daemon(&self, id: crate::daemon::ProfileId) -> Result<(), String> {
+        self.panes
+            .try_send(PaneIntent::Daemons(daemons::Command::Disconnect { id }))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn reload_daemons(&self) -> Result<(), String> {
+        self.panes
+            .try_send(PaneIntent::Daemons(daemons::Command::Reload))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(())
     }
 }
 

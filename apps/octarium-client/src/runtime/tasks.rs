@@ -1,4 +1,4 @@
-//! Cooperative `async` task scheduling on the worker's single-thread Tokio `LocalSet`.
+//! Cooperative background task scheduling for the client worker.
 
 use std::{
     future::Future,
@@ -30,6 +30,7 @@ impl Wake for NotifyWaker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::runtime) enum TaskGroup {
     Select(u64),
+    WorkspaceGit,
 }
 
 pub(in crate::runtime) struct TaskRunner {
@@ -41,6 +42,14 @@ pub(in crate::runtime) struct TaskRunner {
 impl Default for TaskRunner {
     fn default() -> Self {
         Self::new(Arc::new(Notify::new()))
+    }
+}
+
+impl Drop for TaskRunner {
+    fn drop(&mut self) {
+        for (_, handle) in self.handles.drain(..) {
+            handle.abort();
+        }
     }
 }
 
@@ -61,18 +70,21 @@ impl TaskRunner {
     pub(in crate::runtime) fn spawn(
         &mut self,
         group: TaskGroup,
-        future: impl Future<Output = ()> + 'static,
+        future: impl Future<Output = ()> + Send + 'static,
     ) {
         self.handles.retain(|(_, handle)| !handle.is_finished());
         let notify = self.notify.clone();
-        let handle = tokio::task::spawn_local(async move {
+        let handle = tokio::spawn(async move {
             future.await;
             notify.notify_one();
         });
         self.handles.push((group, handle));
     }
 
-    pub(in crate::runtime) fn cancel_where(&mut self, mut predicate: impl FnMut(TaskGroup) -> bool) {
+    pub(in crate::runtime) fn cancel_where(
+        &mut self,
+        mut predicate: impl FnMut(TaskGroup) -> bool,
+    ) {
         self.handles.retain(|(group, handle)| {
             if predicate(*group) {
                 handle.abort();
@@ -93,7 +105,10 @@ impl TaskRunner {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, rc::Rc, time::Instant};
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Instant,
+    };
 
     use super::*;
 
@@ -103,25 +118,24 @@ mod tests {
             .enable_time()
             .build()
             .unwrap();
-        let local = tokio::task::LocalSet::new();
-        local.block_on(&rt, async {
+        rt.block_on(async {
             let mut runner = TaskRunner::default();
-            let a_done = Rc::new(Cell::new(false));
-            let b_done = Rc::new(Cell::new(false));
+            let a_done = Arc::new(AtomicBool::new(false));
+            let b_done = Arc::new(AtomicBool::new(false));
 
             let a_flag = a_done.clone();
             runner.spawn(TaskGroup::Select(1), async move {
                 sleep(Duration::from_millis(5)).await;
-                a_flag.set(true);
+                a_flag.store(true, Ordering::Relaxed);
             });
             let b_flag = b_done.clone();
             runner.spawn(TaskGroup::Select(1), async move {
                 sleep(Duration::from_millis(5)).await;
-                b_flag.set(true);
+                b_flag.store(true, Ordering::Relaxed);
             });
 
             let deadline = Instant::now() + Duration::from_secs(1);
-            while !(a_done.get() && b_done.get()) {
+            while !(a_done.load(Ordering::Relaxed) && b_done.load(Ordering::Relaxed)) {
                 runner.wait_tick(Duration::from_millis(20)).await;
                 assert!(Instant::now() < deadline);
             }
@@ -134,19 +148,18 @@ mod tests {
             .enable_time()
             .build()
             .unwrap();
-        let local = tokio::task::LocalSet::new();
-        local.block_on(&rt, async {
+        rt.block_on(async {
             let mut runner = TaskRunner::default();
-            let ran = Rc::new(Cell::new(false));
+            let ran = Arc::new(AtomicBool::new(false));
             let flag = ran.clone();
             runner.spawn(TaskGroup::Select(1), async move {
                 sleep(Duration::from_millis(50)).await;
-                flag.set(true);
+                flag.store(true, Ordering::Relaxed);
             });
             runner.cancel_where(|group| group == TaskGroup::Select(1));
             tokio::task::yield_now().await;
             assert!(runner.handles.is_empty());
-            assert!(!ran.get());
+            assert!(!ran.load(Ordering::Relaxed));
         });
     }
 }

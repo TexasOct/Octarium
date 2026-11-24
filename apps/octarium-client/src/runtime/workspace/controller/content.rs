@@ -77,10 +77,32 @@ impl ContentLayout {
         }
         let mut out = Vec::new();
         if !self.record.value.cleared {
-            collect(&self.key, &self.record.value.layout.panes, &mut out);
+            let layout = &self.record.value.layout;
+            collect(&self.key, &layout.panes, &mut out);
+            out.retain(|key| !layout.closed_sessions.contains(&key.session));
         }
         out
     }
+
+    /// The window auto-selects the first open session it places in an empty
+    /// dock. Prepare that same row when there is no selected tab to restore.
+    pub(crate) fn first_session_in_empty_dock<'a>(
+        &self,
+        sessions: impl Iterator<Item = &'a octarium_api::SessionKey>,
+    ) -> Option<&'a octarium_api::SessionKey> {
+        use octarium_store::persistence::client_store::PaneTree;
+        let layout = &self.record.value.layout;
+        if !self.record.value.cleared
+            && matches!(&layout.panes, PaneTree::Pane { tabs, .. } if tabs.is_empty())
+        {
+            sessions.into_iter().find(|key| {
+                key.workspace == self.key && !layout.closed_sessions.contains(&key.session)
+            })
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn desktop(&self) -> Result<DesktopLayout, String> {
         projection::desktop(&self.record.value.layout)
     }
@@ -151,8 +173,8 @@ mod tests {
         workspace::{WorkspaceId, WorkspaceTabKey},
     };
     use octarium_store::persistence::client_store::{
-        LayoutEpoch, LayoutRecord, PaneId, PaneTree, Revision, SplitAxis, SplitId, Tab,
-        TabContent, TabId, WorkspaceLayout,
+        LayoutEpoch, LayoutRecord, PaneId, PaneTree, Revision, SplitAxis, SplitId, Tab, TabContent,
+        TabId, WorkspaceLayout,
     };
 
     use super::*;
@@ -176,6 +198,7 @@ mod tests {
                         active_pane: PaneId(NonZeroU64::new(1).unwrap()),
                         content_focus: None,
                         closed_sessions: Vec::new(),
+                        session_tab_labels: Default::default(),
                         panes: PaneTree::Split {
                             id: SplitId(NonZeroU64::new(1).unwrap()),
                             axis: SplitAxis::Horizontal,
