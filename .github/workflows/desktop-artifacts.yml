@@ -2,7 +2,7 @@ name: Internal desktop artifacts
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['packaging/**', '.github/workflows/desktop-artifacts.yml', 'Cargo.lock', 'Cargo.toml', 'apps/**', 'crates/**', 'ui/**']
+    paths: ['packaging/**', '.github/workflows/desktop-artifacts.yml', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'apps/**', 'crates/**', 'ui/**']
 permissions:
   contents: read
 jobs:
@@ -25,8 +25,10 @@ jobs:
           sudo apt-get install -y build-essential clang cmake pkg-config libasound2-dev libfontconfig-dev libglib2.0-dev libssl-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libvulkan-dev libegl1-mesa-dev libzstd-dev dpkg-dev squashfs-tools desktop-file-utils
       - name: Rust toolchain
         run: |
-          rustup toolchain install nightly-2026-09-21 --profile minimal
-          rustup override set nightly-2026-09-21
+          rustup install || rustup show active-toolchain
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'

@@ -53,8 +53,10 @@ jobs:
           python3 .github/workflows/macos_release.py source
       - name: Rust toolchain
         run: |
-          rustup toolchain install nightly-2026-09-21 --profile minimal
-          rustup override set nightly-2026-09-21
+          rustup install || rustup show active-toolchain
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
