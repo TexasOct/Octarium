@@ -91,6 +91,33 @@ impl AgentCatalog for DirectoryCatalog {
         catalog.validate_identity(identity)?;
         catalog.open_history_pages(workspace, identity, limits)
     }
+    fn supports_history_index(&self) -> bool {
+        self.1.as_ref().is_some_and(|owner| {
+            self.0
+                .registry
+                .catalog(owner)
+                .is_ok_and(|catalog| catalog.supports_history_index())
+        })
+    }
+    fn open_history_index(
+        &self,
+        workspace: &Path,
+        identity: &NativeSessionIdentity,
+        limits: octarium_agent_protocol::HistoryIndexLimits,
+    ) -> Result<
+        Box<dyn octarium_agent_protocol::HistoryPageSource>,
+        octarium_agent_protocol::HistoryPageError,
+    > {
+        self.validate_history_identity(identity)?;
+        let owner = self.1.as_ref().ok_or(AgentCatalogError::Unsupported)?;
+        let catalog = self
+            .0
+            .registry
+            .catalog(owner)
+            .map_err(|error| error.as_catalog_error())?;
+        catalog.validate_identity(identity)?;
+        catalog.open_history_index(workspace, identity, limits)
+    }
     fn validate_history_identity(
         &self,
         identity: &NativeSessionIdentity,
@@ -111,6 +138,13 @@ impl AgentCatalog for DirectoryCatalog {
             catalog.requires_runtime_history(
                 native.as_ref().map_or(id, |identity| &identity.session_id),
             )
+        })
+    }
+    fn resume_saved_on_open(&self, id: &SessionId) -> bool {
+        self.0.native_identity(id).is_some_and(|native| {
+            self.0
+                .catalog(id)
+                .is_ok_and(|catalog| catalog.resume_saved_on_open(&native.session_id))
         })
     }
     fn retained_history(

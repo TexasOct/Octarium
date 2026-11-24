@@ -8,9 +8,10 @@
 
 | 计划 | 状态 | 入口 |
 | --- | --- | --- |
+| Git 仓库引导与工作树入口 | P0/P1 已实施（schema 28）；工作树与 remote 卡片未实施，未做原生验收 | [计划](11-24-git-repository-onboarding/README.md) · [设计](11-24-git-repository-onboarding/design.md) · [实施与门禁](11-24-git-repository-onboarding/implement.md) · [证据](11-24-git-repository-onboarding/records.md) |
 | Session 阅读位置与 Workspace 切换 | 侧栏、阅读位置、深历史恢复与非阻塞布局已接入；待完整入口及原生验收 | [行为契约、实现路径与验收](session-window-viewport/README.md) |
 | Client Store、Workspace 控制与按需订阅 | 提案，待评审；双端成对切换，不保留旧路径，未实施 | [计划](11-21-client-workspace-subscriptions/README.md) · [设计](11-21-client-workspace-subscriptions/design.md) · [迁移与验收](11-21-client-workspace-subscriptions/implement.md) |
-| 会话历史窗口与消息流增量 | 实施中，未整体验收；H1/H2 已修复游标恢复与跳页，B5 已通过定向回归，P2 `StreamDelta` 追加路径可选择启用，均待最终验收；H3 不在本轮范围内 | [计划](11-19-session-history-stream/README.md) · [设计](11-19-session-history-stream/design.md) · [实施与门禁](11-19-session-history-stream/implement.md) · [证据](11-19-session-history-stream/records.md) |
+| 会话历史窗口与消息流增量 | 实施中，未整体验收；H1/H2 已修复游标恢复与跳页，B5 已通过定向回归，P2 `StreamDelta` 追加路径已在 schema 27 默认启用（原生验收待补），均待最终验收；H3 不在本轮范围内 | [计划](11-19-session-history-stream/README.md) · [设计](11-19-session-history-stream/design.md) · [实施与门禁](11-19-session-history-stream/implement.md) · [证据](11-19-session-history-stream/records.md) |
 | Client / daemon 通信抽象与 Workspace 会话同步 | 承载隔离首批已实现、定向回归通过；不再强制单 socket／通用 mux，完整验收受其他工作树改动阻塞 | [计划](11-17-single-daemon-connection/README.md) · [分层设计](11-17-single-daemon-connection/design.md) · [文件清单](11-17-single-daemon-connection/files.md) · [门禁](11-17-single-daemon-connection/implement.md) · [证据](11-17-single-daemon-connection/records.md) |
 | Client 连接可靠性、多 daemon 与诊断日志 | 诊断／心跳部分实现；多 daemon 注册流程已实现，远程连接／多节点 UI／后台同步待实施；原现场根因未证实 | [计划](11-15-client-connections/README.md) · [分析／设计](11-15-client-connections/design.md) · [实施与门禁](11-15-client-connections/implement.md) · [证据](11-15-client-connections/records.md) |
 | Workspace、Session Tab 与 Files 改造 | 产品规则已确认；实施计划待评审，业务代码未实施 | [计划](11-15-workspace-session-files/README.md) · [设计](11-15-workspace-session-files/design.md) · [实施与门禁](11-15-workspace-session-files/implement.md) · [记录](11-15-workspace-session-files/records.md) |

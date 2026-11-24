@@ -3,7 +3,7 @@
 //! Page ownership lives in `octarium_ui_sessions::controller::history`; this
 //! module only translates that state into the worker publication.
 use octarium_sync::PoisonExt;
-use octarium_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
+use octarium_ui_message::{navigation::NavigationView, rows::RowId, transcripts::HistoryJoin};
 
 use crate::runtime::*;
 
@@ -12,6 +12,8 @@ pub(crate) struct HistoryView {
     pub(crate) status: crate::HistoryStatus,
     pub(crate) join: HistoryJoin,
     pub(crate) has_earlier: bool,
+    pub(crate) has_newer: bool,
+    pub(crate) gap_row: Option<RowId>,
     pub(crate) restore_failure: Option<octarium_ui_message::navigation::BookmarkFailure>,
     pub(crate) navigation: NavigationView,
 }
@@ -26,6 +28,16 @@ impl Worker {
         if observation.snapshot().is_none() {
             return false;
         }
+        // A closed or released observation is not an authoritative "no reading"
+        // fact. Retain the last rendered history until a new observation
+        // replaces it, so a transport loss never blanks the transcript.
+        let state = observation.sessions.workspace_observation();
+        if state.closed || state.released || observation.workspace.invalidation().is_some() {
+            // A failed or closed observation is not an authoritative "no
+            // reading" fact. Keep the last history view until a new
+            // observation replaces it.
+            return false;
+        }
         // Cold restore uses only current rows, never bytes from an unverifiable preview.
         // Commit before publishing the first live frame; don't override a moved
         // preview, an Inspector-only demand, or navigation on an existing reader.
@@ -33,8 +45,9 @@ impl Worker {
             .reading_demand
             .lock_or_recover()
             .as_ref()
+            .filter(|demand| demand.matches(self.model.request, Some(&observation.service)))
             .map(|demand| demand.visible_keys(self.model.request, Some(&observation.service)))
-            .unwrap_or_default();
+            .unwrap_or_else(|| observation.pending_hints.iter().cloned().collect());
         let mut locating = HashSet::new();
         for key in visible {
             let handoff_mounted = self
@@ -103,6 +116,8 @@ impl Worker {
                     .history_join(&row.key)
                     .unwrap_or(HistoryJoin::NoBoundary),
                 has_earlier: paging.is_some_and(|paging| paging.has_older),
+                has_newer: paging.is_some_and(|paging| paging.has_newer),
+                gap_row: paging.and_then(|paging| paging.gap_row),
                 restore_failure: self.inbox.bookmark_failure(&row.key),
                 navigation: self.inbox.history_navigation(&row.key).unwrap_or_default(),
             };
@@ -139,25 +154,28 @@ fn history_status(
     paging: Option<octarium_ui_sessions::controller::mailbox::PagingView>,
     reader_revision: u64,
 ) -> crate::HistoryStatus {
-    let (load, pages, has_older, cache_revision, stale) = match paging {
-        None => (crate::HistoryLoad::NotLoaded, 0, false, 0, false),
+    let (load, pages, has_older, has_newer, cache_revision, stale) = match paging {
+        None => (crate::HistoryLoad::NotLoaded, 0, false, false, 0, false),
         Some(paging) => {
             let load = match (
                 paging.error,
                 paging.loading,
                 paging.loading_tail,
+                paging.loading_newer,
                 paging.pages,
             ) {
-                (Some(code), _, _, _) => crate::HistoryLoad::Failed(code),
-                (None, true, true, _) => crate::HistoryLoad::LoadingTail,
-                (None, true, false, _) => crate::HistoryLoad::LoadingOlder,
-                (None, false, _, 0) => crate::HistoryLoad::NotLoaded,
-                (None, false, _, _) => crate::HistoryLoad::Ready,
+                (Some(code), _, _, _, _) => crate::HistoryLoad::Failed(code),
+                (None, true, true, _, _) => crate::HistoryLoad::LoadingTail,
+                (None, true, false, true, _) => crate::HistoryLoad::LoadingNewer,
+                (None, true, false, false, _) => crate::HistoryLoad::LoadingOlder,
+                (None, false, _, _, 0) => crate::HistoryLoad::NotLoaded,
+                (None, false, _, _, _) => crate::HistoryLoad::Ready,
             };
             (
                 load,
                 paging.pages,
                 paging.has_older,
+                paging.has_newer,
                 paging.revision,
                 paging.stale,
             )
@@ -168,6 +186,7 @@ fn history_status(
         stale,
         pages,
         has_older,
+        has_newer,
         cached_bytes: 0,
         cache_revision,
         reader_revision,

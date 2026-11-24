@@ -93,6 +93,14 @@ fn discover_open(
         .unwrap();
     assert!(selected.summary.last_activity > 0);
     let session = selected.key.clone();
+    // Only an open may activate the saved session; discovery must not.
+    assert!(
+        methods(log)
+            .iter()
+            .all(|frame| frame["method"] != "session/load"
+                && frame["method"] != "session/new"
+                && frame["method"] != "session/prompt")
+    );
     let opening = retry(|| {
         handle.command(Command::OpenSession {
             session: session.clone(),
@@ -102,18 +110,6 @@ fn discover_open(
     assert!(
         matches!(outcome, RequestPoll::Ready(Ok(CommandResult::SessionOpened(ref key))) if key == &session),
         "open: {outcome:?}"
-    );
-    await_settings(handle, &session, |settings| settings.catalog_loaded);
-    let request = retry(|| {
-        handle.query(Query::History {
-            session: session.clone(),
-            since: None,
-        })
-    });
-    let outcome = request.wait_timeout(Duration::from_secs(5)).unwrap();
-    assert!(
-        matches!(outcome, RequestPoll::Ready(Err(ref error)) if error.code == octarium_api::ErrorCode::NotRunning),
-        "dormant history must not claim a loaded empty conversation: {outcome:?}"
     );
     let methods = methods(log);
     let listed: Vec<_> = methods
@@ -135,9 +131,11 @@ fn discover_open(
             "each discovery process must finish both pages"
         );
     }
-    assert!(methods.iter().all(|frame| frame["method"] != "session/load"
-        && frame["method"] != "session/new"
-        && frame["method"] != "session/prompt"));
+    assert!(
+        methods
+            .iter()
+            .all(|frame| frame["method"] != "session/new" && frame["method"] != "session/prompt")
+    );
     session
 }
 fn attach(
@@ -165,13 +163,72 @@ fn attach(
 }
 
 #[test]
-fn listing_and_opening_are_readonly_then_explicit_load_restores_exact_history_and_native_identity()
-{
+fn saved_open_retains_the_session_when_the_peer_cannot_load() {
+    let directory = tempfile::tempdir().unwrap();
+    let log = directory.path().join("methods.jsonl");
+    with_workspace(
+        logged_config("history-no-load", &log),
+        |handle, workspace| {
+            let session = discover_open(handle, workspace, &log);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let read = retry(|| {
+                    handle.query(Query::Session {
+                        session: session.clone(),
+                    })
+                });
+                let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) =
+                    read.wait_timeout(Duration::from_secs(5)).unwrap()
+                else {
+                    panic!("failed restore must leave the saved session open");
+                };
+                assert!(snapshot.generation.is_none());
+                if let octarium_domain::RuntimeState::Crashed { reason } =
+                    &snapshot.summary.runtime_state
+                {
+                    assert!(
+                        reason.contains("load"),
+                        "startup failed for another reason: {reason}"
+                    );
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "restore failure was not published"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let frames = methods(&log);
+            assert!(frames.iter().all(|frame| !matches!(
+                frame["method"].as_str(),
+                Some("session/load" | "session/new" | "session/prompt")
+            )));
+        },
+    );
+}
+
+#[test]
+fn saved_open_resumes_the_native_session_without_a_prompt_or_duplicate_load() {
     let directory = tempfile::tempdir().unwrap();
     let log = directory.path().join("methods.jsonl");
     with_workspace(logged_config("history", &log), |handle, workspace| {
         let session = discover_open(handle, workspace, &log);
-        let settings = attach(handle, &session);
+        // A duplicate open does not enqueue another start, even before the
+        // first load has finished. Do not use EnsureSessionRuntime here.
+        let duplicate = retry(|| {
+            handle.command(Command::OpenSession {
+                session: session.clone(),
+            })
+        });
+        assert!(
+            matches!(duplicate.wait_timeout(Duration::from_secs(10)).unwrap(),
+            RequestPoll::Ready(Ok(CommandResult::SessionOpened(ref key))) if key == &session)
+        );
+        let settings = await_settings(handle, &session, |settings| {
+            settings.confirmed_lease.is_some()
+                && settings.operation.is_none()
+                && settings.failure.is_none()
+        });
         let first = await_history(handle, &session, |batch| {
             batch.entries.len() == 302
                 && text(batch, "history answer 0").as_deref() == Some("history answer 0 after load")
@@ -195,6 +252,13 @@ fn listing_and_opening_are_readonly_then_explicit_load_restores_exact_history_an
             tool.state,
             Some(ActivityState::Running),
             "load does not invent a completed tool"
+        );
+        assert_eq!(
+            methods(&log)
+                .iter()
+                .filter(|frame| frame["method"] == "session/load")
+                .count(),
+            1
         );
         let lease = settings.confirmed_lease.unwrap();
         let request = retry(|| {

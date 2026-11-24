@@ -522,6 +522,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .validate_intent(&session.session, &command)
             .map_err(|error| feedback_error(session, error.into()))?;
         self.lock_draft_agent(session);
+        if !self.prepare_cold_runtime(session)? {
+            return Err(BackendError::new(
+                ErrorCode::Starting,
+                "Saved history is being prepared",
+            ));
+        }
         let readiness = self
             .state
             .services

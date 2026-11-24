@@ -25,13 +25,24 @@ pub(crate) fn is_history_query(request: &OperationRequest) -> bool {
     request.name.as_str() == OPERATION_QUERY
         && matches!(
             request.arguments["query"]["kind"].as_str(),
-            Some("session_history_page" | "session_history_around" | "preview_session_history")
+            Some(
+                "history"
+                    | "session_history_page"
+                    | "session_history_around"
+                    | "preview_session_history"
+            )
         )
 }
 
 pub(crate) enum QueryAdmission {
     Ready(Box<WireQueryResult>),
     Pending(QueryObservation),
+}
+
+pub(crate) enum EncodedQueryResult {
+    Wire(WireQueryResult),
+    History(octarium_domain::session::history::HistoryBatch),
+    SessionHistoryPage(Arc<octarium_api::SessionHistoryPage>),
 }
 
 pub(crate) struct QueryObservation {
@@ -127,7 +138,7 @@ impl QueryObservation {
         self,
         result: Result<QueryResult, WireBackendError>,
         stage: &mut &'static str,
-    ) -> Result<WireQueryResult, Outcome> {
+    ) -> Result<EncodedQueryResult, Outcome> {
         let mut result = match result {
             Ok(result) => result,
             Err(error) if error.code == WireErrorCode::Cancelled => return Err(Outcome::Cancelled),
@@ -142,7 +153,15 @@ impl QueryObservation {
             })
             .map_err(failed)?;
         }
-        WireQueryResult::try_from(&result).map_err(failed)
+        match result {
+            QueryResult::SessionHistoryPage(page) => {
+                Ok(EncodedQueryResult::SessionHistoryPage(page))
+            }
+            QueryResult::History(batch) => Ok(EncodedQueryResult::History(batch)),
+            other => WireQueryResult::try_from(&other)
+                .map(EncodedQueryResult::Wire)
+                .map_err(failed),
+        }
     }
 }
 

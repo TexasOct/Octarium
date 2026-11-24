@@ -109,11 +109,15 @@ pub(super) struct ReaderState {
 const READ_POLL: Duration = Duration::from_millis(200);
 
 pub(super) fn spawn_reader(connection: Connection, state: ReaderState) -> Result<(), RemoteError> {
-    #[cfg(unix)]
-    if connection.raw_fd().is_some() {
-        crate::async_runtime::spawn(reader_task(connection, state));
+    if connection.has_unix_fd() {
+        let limits = *connection.limits();
+        let reader = connection
+            .into_unix_reader()
+            .map_err(TransportError::from)?;
+        crate::async_runtime::io_runtime().spawn(read_unix(reader, limits, state));
         return Ok(());
     }
+    // Injected transports without readiness keep their blocking contract.
     thread::Builder::new()
         .name("octarium-client-reader".to_owned())
         .spawn(move || reader_loop(connection, state))
@@ -121,104 +125,46 @@ pub(super) fn spawn_reader(connection: Connection, state: ReaderState) -> Result
         .map_err(|error| RemoteError::Closed(format!("starting the reader failed: {error}")))
 }
 
-#[cfg(unix)]
-struct FdHandle(std::os::fd::RawFd);
-
-#[cfg(unix)]
-impl std::os::fd::AsRawFd for FdHandle {
-    fn as_raw_fd(&self) -> std::os::fd::RawFd {
-        self.0
-    }
-}
-
-#[cfg(unix)]
-async fn reader_task(mut connection: Connection, state: ReaderState) {
+pub(super) fn reader_loop(mut connection: Connection, state: ReaderState) {
     let limits = *connection.limits();
-    let failure = decode_frames_async(&mut connection, &limits, &state).await;
-    drop(connection);
+    let failure = decode_frames(&mut connection, &limits, &state);
     state.control_lane.invalidate(failure);
     let _ = state.cancel.lock_or_recover().shutdown();
 }
 
-#[cfg(unix)]
-async fn decode_frames_async(
-    connection: &mut Connection,
-    limits: &Limits,
-    state: &ReaderState,
-) -> Invalidation {
-    let Some(fd) = connection.raw_fd() else {
-        return decode_frames(connection, limits, state);
+async fn read_unix(mut reader: crate::ipc::unix::UnixHalf, limits: Limits, state: ReaderState) {
+    let mut chunks = ChunkAssembler::for_connection(32, CHUNK_REASSEMBLY_TIMEOUT, &limits);
+    let failure = loop {
+        let received = tokio::time::timeout(READ_POLL, reader.receive()).await;
+        let now = Instant::now();
+        expire_chunks(&mut chunks, now, &state);
+        let frame = match received {
+            Ok(result) => result.map_err(ConnectionError::from),
+            Err(_) => continue,
+        };
+        match frame.and_then(|frame| {
+            octarium_protocol::decode_payload(&frame, &limits)
+                .map(|(header, payload)| (header.kind, payload.to_vec()))
+                .map_err(Into::into)
+        }) {
+            Ok((kind, payload)) => {
+                if let Err(failure) =
+                    dispatch_frame(kind, &payload, &limits, &state, &mut chunks, now)
+                {
+                    break failure;
+                }
+                // Buffered frames can be immediately ready, even on a busy lane.
+                tokio::task::yield_now().await;
+            }
+            Err(error) => {
+                break Invalidation {
+                    reason: invalidation_reason(&error),
+                    error_code: None,
+                    detail: format!("the daemon connection ended: {error}"),
+                };
+            }
+        }
     };
-    let async_fd = match tokio::io::unix::AsyncFd::with_interest(
-        FdHandle(fd),
-        tokio::io::Interest::READABLE,
-    ) {
-        Ok(fd) => fd,
-        Err(error) => {
-            return Invalidation {
-                reason: InvalidationReason::Transport,
-                error_code: None,
-                detail: format!("registering the reader socket failed: {error}"),
-            };
-        }
-    };
-    let mut chunks = ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, limits);
-    loop {
-        loop {
-            let now = Instant::now();
-            expire_chunks(&mut chunks, now, state);
-            match connection.try_receive() {
-                Ok(Some((header, payload))) => {
-                    if let Err(failure) =
-                        dispatch_frame(header.kind, &payload, limits, state, &mut chunks, now)
-                    {
-                        return failure;
-                    }
-                }
-                Ok(None) => break,
-                Err(error) => {
-                    return Invalidation {
-                        reason: invalidation_reason(&error),
-                        error_code: None,
-                        detail: format!("the daemon connection ended: {error}"),
-                    };
-                }
-            }
-        }
-        if chunks.is_empty() {
-            match async_fd.readable().await {
-                Ok(mut guard) => guard.clear_ready(),
-                Err(error) => {
-                    return Invalidation {
-                        reason: InvalidationReason::Transport,
-                        error_code: None,
-                        detail: format!("waiting on the reader socket failed: {error}"),
-                    };
-                }
-            }
-        } else {
-            tokio::select! {
-                ready = async_fd.readable() => match ready {
-                    Ok(mut guard) => guard.clear_ready(),
-                    Err(error) => {
-                        return Invalidation {
-                            reason: InvalidationReason::Transport,
-                            error_code: None,
-                            detail: format!("waiting on the reader socket failed: {error}"),
-                        };
-                    }
-                },
-                _ = tokio::time::sleep(READ_POLL) => {
-                    expire_chunks(&mut chunks, Instant::now(), state);
-                }
-            }
-        }
-    }
-}
-
-pub(super) fn reader_loop(mut connection: Connection, state: ReaderState) {
-    let limits = *connection.limits();
-    let failure = decode_frames(&mut connection, &limits, &state);
     state.control_lane.invalidate(failure);
     let _ = state.cancel.lock_or_recover().shutdown();
 }
@@ -239,7 +185,7 @@ fn decode_frames(
     limits: &Limits,
     state: &ReaderState,
 ) -> Invalidation {
-    let mut chunks = ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, limits);
+    let mut chunks = ChunkAssembler::for_connection(32, CHUNK_REASSEMBLY_TIMEOUT, limits);
     loop {
         let received = connection.receive_timeout(READ_POLL);
         let now = Instant::now();
@@ -278,6 +224,9 @@ fn dispatch_frame(
     match kind {
         FrameKind::Result => match deserialize::<OperationResult>(payload) {
             Ok(result) => {
+                // A terminal result supersedes any partially assembled chunked
+                // result, including the daemon's targeted backpressure abort.
+                chunks.discard_target(&ChunkTarget::Result(result.id.clone()));
                 heartbeat.lock_or_recover().received(Instant::now());
                 deliver_result(result, pending);
             }

@@ -222,3 +222,25 @@ fn malformed_entry_does_not_block_later_entries() {
         SessionEntryKind::Message(_)
     ));
 }
+
+#[test]
+fn medium_message_entry_compacts_entry_meta_raw_without_losing_fields() {
+    use std::borrow::Cow;
+
+    let raw = json!({
+        "type": "message",
+        "id": "msg-compact",
+        "parentId": "root",
+        "timestamp": "2026-11-24T00:00:00Z",
+        "message": {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "repeated content block ".repeat(30)}]
+        }
+    });
+    let entry = decode_session_entry(raw.clone());
+    assert!(
+        matches!(entry.meta.raw.value(), Cow::Owned(_)),
+        "message EntryMeta.raw should be stored compacted"
+    );
+    assert_eq!(entry.meta.raw, raw);
+}

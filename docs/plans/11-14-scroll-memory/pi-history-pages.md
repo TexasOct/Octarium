@@ -1,8 +1,10 @@
 # Agent-neutral bounded history paging
 
-Status: neutral port and Pi saved-file adapter implemented. Service/wire page
-requests, recent-only retention, client loading/anchor states and cache eviction
-are NOT implemented by this change. ACP/Codex do not claim paging support yet.
+Status: Pi and Codex can serve read-only native pages through the neutral port;
+ACP cannot. Pi now applies source-byte budgets to ordinary tail and
+continuation reads over the existing IPC. Count-only anchored reads retain
+their existing behavior. Cold opening without full hydration and client
+byte-bounded caching remain separate work.
 
 ## Public seam
 
@@ -71,14 +73,16 @@ separate bounded indexes/coverage, not assumptions about partial pages.
 | --- | --- | --- |
 | `HistoryOpenLimits` | 65,537 input bytes | 4 MiB; bounded metadata inspection including read-ahead; no whole-source index construction |
 | `HistoryPageLimits.max_entries()` | 512 | 512 source entries |
-| `max_bytes()` | 512 KiB | 2 MiB returned source representation, not heap or wire bytes |
-| `max_scan_bytes()` | 2 MiB | 4 MiB input work, including skipped records, read-ahead and repeated reads |
+| `with_byte_budget(returned, scanned)` | Not set by default | `0 < returned <= scanned <= 64 MiB` (native bytes, not heap or wire size) |
 | Continuation payload | adapter-defined | 4 KiB, reader-scoped, redacted Debug, no serde |
 
 Validated constructors/private fields prevent zero or unbounded caller budgets.
 Adapters may refuse smaller unsupported budgets. Enforce budgets before decoding
-or fetching huge source records. Returned `source_bytes` and `scanned_bytes` are
-accounting values, NOT unique heap residency. Derived projections/raw values and
+or fetching huge source records. The Pi catalog uses 16 MiB returned and 64 MiB
+scanned for unanchored reads with no explicit byte budget, including continuation
+reads. Count-only anchored reads retain their existing reach. Callers opting in
+to a byte budget bound anchor lookup and returned records together. Returned
+`source_bytes` and `scanned_bytes` are accounting values, not heap residency. Derived projections/raw values and
 allocator overhead still need service/client byte accounting.
 
 `HistoryPageError` distinguishes catalog refusal/unavailable/denied/missing/I/O,
@@ -98,9 +102,9 @@ LRU and selection pins belong to the future service/wire layer, not this reader.
 
 | Adapter | Current status / future implementation boundary |
 | --- | --- |
-| Pi | Implemented: regular v3+ saved JSONL file, reverse block reads, native decoding, header/source validation. Generic continuation privately contains Pi's native boundary. |
-| Codex | Unsupported default. Future implementation may own native remote cursors/versioned snapshots; must bound response fetch/parse, not exhaust all turns then slice. |
-| ACP | Unsupported default. `session/load` activation is not read-only paging. Requires a non-activating bounded source/index or explicit refusal. |
+| Pi | Regular v3+ saved JSONL file, reverse block reads, exact native records and descriptor/path revision checks. Its opaque continuation contains an exclusive file boundary. |
+| [Codex](../../../agents/codex/README.md#backward-history-paging) | Public `thread/items/list` provides read-only pagination without starting or resuming the thread. Current native batch and scan bounds are adapter-owned; a read with caller byte budgets is refused before another RPC until budgets can be enforced on response input and page output. Do not parse the private rollout file as an alternative. |
+| [ACP](../../../agents/acp/README.md) | No native read-only history query. `session/list` pages metadata only. Opening a bound saved session may use `session/load`, which activates the runtime and replays history; a history query never does so. A bounded page source over already retained history remains separate work. |
 
 New adapters implement this port without importing Pi, interpreting Pi offsets,
 changing the catalog trait or exposing their native cursor schema to consumers.
@@ -114,10 +118,13 @@ regular-file kind and bounded first-line header. On Unix `O_NONBLOCK` prevents a
 FIFO replacement from waiting for a writer before regular-file rejection. No SDK
 lookup/model discovery, runtime start, migration or source write occurs.
 
-Reads use 4 KiB reverse blocks. All physical input is budgeted before JSON
-parsing. Unknown/hidden records and parent IDs are preserved. Cursors are exclusive
-and allow replay, with bounded source reads independent of total file length.
-Current validation detects duplicate IDs within one page, not across all pages.
+Reads use reverse blocks of up to 4 KiB. In bounded mode the scan cap includes
+read-ahead and is shared by anchor lookup and page assembly. A page may end at
+the preceding record boundary without consuming the unread record. A scan
+budget exhausted before returning any entry is `ScanLimit`, not EOF. Blank
+separators spend scan bytes, not returned bytes. Unknown/hidden records and
+parent IDs are preserved; duplicate IDs are checked within one page, not across
+all pages. Native EOF/revision/offsets remain private to the adapter.
 
 The reader compares descriptor/path metadata before and after operations. Any
 observed append, truncate, replacement or ordinary same-size modification resets
@@ -125,6 +132,56 @@ it. This is detection, not an atomic filesystem snapshot or protection against a
 adversarial metadata-preserving writer. Non-Unix identity detection is weaker.
 Active growing files will need a stable-tail/index strategy before broad live
 paging integration; do not repeatedly reset a user's viewport as a product design.
+
+## Indexed saved windows (Pi adapter)
+
+[`SavedHistoryIndex`](../../../agents/pi/src/history/pages/indexed.rs) is an
+opt-in reader for an already-identified v3+ file. It scans the pinned file once,
+retaining record IDs and byte ranges, confirmed active-branch message order, and
+opening metadata (first user title, last name update, and active-branch recorded
+selection). It drops old JSON and normalized bodies. Tail and inclusive or
+exclusive anchor reads decode only the selected ranges, in append order. A
+cursor and all metadata are invalidated by a detected source change, including
+a replacement of the admitted locator. Incomplete ancestry is not empty history.
+
+Index construction has separate limits (up to 512 MiB input including header
+read-ahead, 256 Ki records, 16 MiB per line, and bounded opening metadata). A
+refusal publishes no partial index and does not change what the compatibility
+full reader can open. The service requests lower build limits and owns reuse
+and retirement for strict saved-Pi bookmark queries; see the
+[service policy](service-history-pages.md#strict-saved-pi-bookmarks). Building
+an index still scans the file; the cheap catalog page open never builds one.
+Ordinary cold opens do not use the index yet. The adapter now exposes two
+separate operations on the pinned index:
+
+- `saved_window` supplies a byte/count-bounded suffix, exact omitted-record and
+  omitted-timeline counts, full canonical message IDs, recorded settings,
+  name/title, prefix context occupancy and the bounded subagent observation
+  index. It accepts ordinary `toolCall`, non-detached `toolResult`,
+  `compaction`, `branch_summary` and non-detached `custom_message` records in
+  the omitted prefix, and returns `None` only if the omitted prefix contains
+  detached background-task/subagent records, unknown records, malformed
+  `context_edit`, broken ancestry, or oversized opening facts. A compaction
+  inside the retained suffix is decoded unchanged. The original full-open path
+  remains available for those compatibility cases.
+- `read_exact_history` materializes all records, or exactly the records after
+  a native ID, in append order. It is not constrained by the page limit. Both
+  reads check the same source stamp before and after I/O and never advance or
+  update the saved source.
+
+The suffix is not a `HistoryApplyMode::Full` input. Before enabling it in the
+service, account for resident index admission and release, use the pinned
+branch evidence for unread/mark-read/bookmarks, deliver explicit full results
+without leaving a second resident batch, and rehydrate the original reducer
+before admitting commands that can start a runtime. A second transport window
+already preserves the omitted counts and timeline offset of an upstream window.
+
+In an isolated debug adapter probe with 2,048 records and the same 32-record
+tail, enlarging only the old bodies from 15.57 to 61.69 MiB of JSONL increased
+full-open live allocations from 52.36 to 190.72 MiB. The index plus tail retained
+0.34 MiB in both cases (median of five fresh-process runs per mode and size).
+This measures requested live Rust allocations, not daemon footprint, cold disk
+latency, or current product behavior.
 
 ## Evidence and commands
 

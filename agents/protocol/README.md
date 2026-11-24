@@ -74,7 +74,22 @@ and slice. A source pins one view, accepts opaque reader-bound older continuatio
 and distinguishes reset/budget/oversized/unavailable from exhaustion. Domain
 entries in a page are not full-history replacements or active-leaf evidence.
 Opening and each read have separate validated input budgets; source bytes are not
-heap bytes. See the [paging contract](../../docs/plans/11-14-scroll-memory/pi-history-pages.md).
+heap bytes. `open_history_index` is a separate opt-in for worker-owned index
+construction with its own source and record budgets; cheap `open_history_pages`
+never builds one. Both preserve read-only source ownership. See the
+[paging contract](../../docs/plans/11-14-scroll-memory/pi-history-pages.md).
+
+`HistoryPageSource::saved_window` and `read_exact_history` are a separate,
+default-refusing capability. They let a dormant saved session keep only a
+provable tail resident while exact reads still materialize complete source
+bytes; the default answers `Ok(None)`/`Unsupported`, so an adapter that only
+offers a page source or an index is unaffected and keeps the full opening read.
+The service attempts a window only for an already confirmed binding on an
+adapter that supports an index, and treats refusal, budget pressure and
+contention as choosing the compatibility path rather than as errors. `Codex`
+serves history through public RPC and `ACP` only after an explicit runtime
+activation; neither owns a stable offline revision to pin, so both stay on the
+compatibility path until they define one.
 
 `HistoryEntryUpdated` replaces source-owned evidence for an exact retained message
 identity and parent. It cannot append a new row or advance cursor/leaf. Bounded

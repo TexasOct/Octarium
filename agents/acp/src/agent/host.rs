@@ -12,6 +12,7 @@ use crate::protocol::AcpAgentConfig;
 pub struct AcpHost {
     config: AcpAgentConfig,
     catalog: Catalog,
+    runtime: Option<tokio::runtime::Handle>,
     sessions: HashMap<SessionId, SessionHost>,
     identities: HashMap<SessionId, LogContext>,
     wake: Option<AgentWake>,
@@ -29,11 +30,18 @@ impl AcpHost {
         Self {
             config,
             catalog,
+            runtime: None,
             sessions: HashMap::new(),
             identities: HashMap::new(),
             wake: None,
             permission_consumer: PermissionConsumer::default(),
         }
+    }
+
+    /// Share the host's Tokio runtime for ACP session driver tasks.
+    pub fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
+        self.runtime = Some(runtime);
+        self
     }
 
     fn session(&mut self, session: &SessionId) -> Result<&mut SessionHost, AgentCommandError> {
@@ -83,6 +91,9 @@ impl AgentRuntimeHost for AcpHost {
         let session = request.session.clone();
         let host = self.sessions.entry(session.clone()).or_insert_with(|| {
             let mut host = SessionHost::with_catalog(self.config.clone(), self.catalog.clone());
+            if let Some(runtime) = &self.runtime {
+                host = host.with_runtime(runtime.clone());
+            }
             host.set_event_ready_wake(self.wake.clone());
             host.set_permission_consumer(self.permission_consumer.clone());
             if let Some(context) = self.identities.remove(&session) {

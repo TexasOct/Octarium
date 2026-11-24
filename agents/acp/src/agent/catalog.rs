@@ -216,6 +216,9 @@ impl AgentCatalog for Catalog {
     fn requires_runtime_history(&self, _: &SessionId) -> bool {
         true
     }
+    fn resume_saved_on_open(&self, _: &SessionId) -> bool {
+        true
+    }
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
         Ok(workspace.join(".octarium").join(super::KEY))
     }

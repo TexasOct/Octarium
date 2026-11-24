@@ -2,12 +2,17 @@
 use std::path::Path;
 
 use octarium_agent_protocol::{
-    AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage,
-    HistoryPageError, HistoryPageLimits, HistoryPageSource,
+    AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryIndexLimits,
+    HistoryOpenLimits, HistoryPage, HistoryPageError, HistoryPageLimits, HistoryPageSource,
+    SavedHistoryWindow,
 };
 use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, Logger};
 
-use super::{OlderCursor, PageError, PageLimits, SavedHistoryPages};
+use super::{OlderCursor, PAGE_SOURCE_BYTES, PageError, SavedHistoryIndex, SavedHistoryPages};
+
+// The generic IPC Page query has no byte-budget fields. Bound ordinary tail
+// and continuation reads here, without changing other adapters or the wire.
+const PAGE_SCAN_BYTES: usize = 64 * 1024 * 1024;
 
 static NATIVE_FAILURE: EventSpec = EventSpec::new(
     "octarium::pi::history",
@@ -17,7 +22,7 @@ static NATIVE_FAILURE: EventSpec = EventSpec::new(
     &[
         FieldSpec::new(
             "stage",
-            FieldKind::Label(&["open", "tail", "anchor", "older"]),
+            FieldKind::Label(&["open", "tail", "anchor", "older", "saved_window", "exact"]),
         ),
         FieldSpec::new(
             "cause",
@@ -30,6 +35,7 @@ static NATIVE_FAILURE: EventSpec = EventSpec::new(
                 "foreign_cursor",
                 "invalid_record",
                 "scan_limit",
+                "oversized_entry",
                 "anchor_not_found",
             ]),
         ),
@@ -53,6 +59,133 @@ pub(crate) fn open(
     }))
 }
 
+pub(crate) fn open_index(
+    path: &Path,
+    expected: &octarium_domain::SessionId,
+    workspace: &Path,
+    limits: HistoryIndexLimits,
+    logger: Option<Logger>,
+) -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
+    let reader = SavedHistoryIndex::open_with_limits(path, expected, workspace, limits)
+        .map_err(|error| native_error(logger.as_ref(), "open", error))?;
+    // Keep the existing bookmark path for files whose native branch cannot
+    // be proved from an index. A specific off-branch entry in a proven branch
+    // is different: it must not fall back to a physical match.
+    if !reader
+        .has_canonical_branch()
+        .map_err(|error| native_error(logger.as_ref(), "open", error))?
+    {
+        return Err(HistoryPageError::InvalidRecord);
+    }
+    Ok(Box::new(IndexedSource {
+        reader,
+        owner: expected.clone(),
+        cursors: HistoryCursorScope::new(),
+        logger,
+    }))
+}
+
+struct IndexedSource {
+    reader: SavedHistoryIndex,
+    owner: octarium_domain::SessionId,
+    cursors: HistoryCursorScope,
+    logger: Option<Logger>,
+}
+
+impl IndexedSource {
+    fn load_saved_window(
+        &mut self,
+        limits: HistoryPageLimits,
+    ) -> Result<Option<SavedHistoryWindow>, PageError> {
+        let Some(window) = self.reader.read_cold_window(limits)? else {
+            return Ok(None);
+        };
+        let facts = self.reader.opening_metadata()?;
+        let Some(selection) = facts.selection.clone() else {
+            return Ok(None);
+        };
+        let Some(messages) = self.reader.canonical_message_ids()? else {
+            return Ok(None);
+        };
+        let observation = super::super::saved::observation::read(self.reader.path(), &self.owner);
+        self.reader.validate_source()?;
+        Ok(Some(SavedHistoryWindow {
+            entries: window.page.entries,
+            leaf_id: window.leaf_id,
+            canonical_messages: messages.into_iter().map(str::to_owned).collect(),
+            omitted_entries: window.omitted_entries,
+            omitted_timeline_items: window.omitted_timeline_items,
+            context_tokens_before: window.context_tokens_before,
+            first_message: facts.first_message.clone(),
+            name_update: facts.name_update.clone(),
+            selection: selection.into(),
+            observation: Box::new(observation),
+        }))
+    }
+}
+impl HistoryPageSource for IndexedSource {
+    fn saved_window(
+        &mut self,
+        limits: HistoryPageLimits,
+    ) -> Result<Option<SavedHistoryWindow>, HistoryPageError> {
+        self.load_saved_window(limits)
+            .map_err(|error| native_error(self.logger.as_ref(), "saved_window", error))
+    }
+
+    fn read_exact_history(
+        &mut self,
+        since: Option<&str>,
+    ) -> Result<octarium_domain::session::history::HistoryBatch, HistoryPageError> {
+        self.reader
+            .read_exact_history(since)
+            .map_err(|error| native_error(self.logger.as_ref(), "exact", error))
+    }
+
+    fn validate_view(&self) -> Result<(), HistoryPageError> {
+        self.reader
+            .validate_source()
+            .map_err(|error| native_error(self.logger.as_ref(), "open", error))
+    }
+
+    fn read(
+        &mut self,
+        before: Option<&HistoryContinuation>,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        let cursor = decode_cursor(&self.cursors, self.reader.cursor_owner(), before)?;
+        let page = self
+            .reader
+            .read(cursor.as_ref(), limits)
+            .map_err(|error| native_error(self.logger.as_ref(), "older", error))?;
+        publish(&self.cursors, page)
+    }
+
+    fn read_tail_before(
+        &mut self,
+        anchor: &str,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        let page = self
+            .reader
+            .read_before_entry(anchor, limits)
+            .map_err(|error| native_error(self.logger.as_ref(), "anchor", error))?;
+        publish(&self.cursors, page)
+    }
+
+    fn read_bookmark(
+        &mut self,
+        entry: &str,
+        boundary: Option<&str>,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        let page = self
+            .reader
+            .read_bookmark(entry, boundary, limits)
+            .map_err(|error| native_error(self.logger.as_ref(), "anchor", error))?;
+        publish(&self.cursors, page)
+    }
+}
+
 struct Source {
     reader: SavedHistoryPages,
     cursors: HistoryCursorScope,
@@ -64,22 +197,15 @@ impl HistoryPageSource for Source {
         before: Option<&HistoryContinuation>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
-        let cursor = before
-            .map(|cursor| {
-                let bytes: [u8; 8] = self
-                    .cursors
-                    .resolve(cursor)?
-                    .try_into()
-                    .map_err(|_| HistoryPageError::InvalidContinuation)?;
-                Ok::<_, HistoryPageError>(OlderCursor {
-                    owner: self.reader.owner.clone(),
-                    before: u64::from_be_bytes(bytes),
-                })
-            })
-            .transpose()?;
+        let cursor = decode_cursor(&self.cursors, &self.reader.owner, before)?;
+        let limits = if limits.byte_budget().is_none() {
+            limits.with_byte_budget(PAGE_SOURCE_BYTES, PAGE_SCAN_BYTES)?
+        } else {
+            limits
+        };
         let page = self
             .reader
-            .read(cursor.as_ref(), page_limits(limits))
+            .read_window(cursor.as_ref(), None, limits)
             .map_err(|error| {
                 native_error(
                     self.logger.as_ref(),
@@ -87,7 +213,7 @@ impl HistoryPageSource for Source {
                     error,
                 )
             })?;
-        self.publish(page)
+        publish(&self.cursors, page)
     }
 
     fn read_tail_before(
@@ -95,33 +221,51 @@ impl HistoryPageSource for Source {
         anchor: &str,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
+        // Keep the deployed count-only anchor path until it has a compact
+        // index: imposing a distance limit here would strand deep bookmarks.
+        // Explicit byte-budget callers already bound the search and page jointly.
         let page = self
             .reader
-            .read_before_entry(anchor, page_limits(limits))
+            .read_window(None, Some(anchor), limits)
             .map_err(|error| native_error(self.logger.as_ref(), "anchor", error))?;
-        self.publish(page)
+        publish(&self.cursors, page)
     }
 }
-impl Source {
-    /// Converts a native page into the generic page; the native offset is hidden
-    /// behind a scope-bound continuation.
-    fn publish(&mut self, page: super::HistoryPage) -> Result<HistoryPage, HistoryPageError> {
-        let next = page
-            .next_older
-            .map(|cursor| self.cursors.continuation(&cursor.before.to_be_bytes()))
-            .transpose()?;
-        Ok(HistoryPage::new(
-            page.entries,
-            next,
-            page.source_bytes,
-            page.scanned_bytes,
-        ))
-    }
+
+fn decode_cursor(
+    cursors: &HistoryCursorScope,
+    owner: &std::sync::Arc<()>,
+    before: Option<&HistoryContinuation>,
+) -> Result<Option<OlderCursor>, HistoryPageError> {
+    before
+        .map(|cursor| {
+            let bytes: [u8; 8] = cursors
+                .resolve(cursor)?
+                .try_into()
+                .map_err(|_| HistoryPageError::InvalidContinuation)?;
+            Ok(OlderCursor {
+                owner: owner.clone(),
+                before: u64::from_be_bytes(bytes),
+            })
+        })
+        .transpose()
 }
-fn page_limits(limits: HistoryPageLimits) -> PageLimits {
-    PageLimits {
-        max_entries: limits.max_entries(),
-    }
+
+/// Native offsets are hidden behind a scope-bound continuation.
+fn publish(
+    cursors: &HistoryCursorScope,
+    page: super::HistoryPage,
+) -> Result<HistoryPage, HistoryPageError> {
+    let next = page
+        .next_older
+        .map(|cursor| cursors.continuation(&cursor.before.to_be_bytes()))
+        .transpose()?;
+    Ok(HistoryPage::new(
+        page.entries,
+        next,
+        page.source_bytes,
+        page.scanned_bytes,
+    ))
 }
 fn native_error(
     logger: Option<&Logger>,
@@ -138,6 +282,7 @@ fn native_error(
             PageError::ForeignCursor => "foreign_cursor",
             PageError::InvalidRecord => "invalid_record",
             PageError::ScanLimit => "scan_limit",
+            PageError::OversizedEntry => "oversized_entry",
             PageError::AnchorNotFound => "anchor_not_found",
         };
         logger.emit(&NATIVE_FAILURE, &LogContext::new(), |fields| {
@@ -162,6 +307,7 @@ fn native_error(
         PageError::ForeignCursor => HistoryPageError::ForeignContinuation,
         PageError::InvalidRecord => HistoryPageError::InvalidRecord,
         PageError::ScanLimit => HistoryPageError::ScanLimit,
+        PageError::OversizedEntry => HistoryPageError::OversizedEntry,
         PageError::AnchorNotFound => HistoryPageError::AnchorNotFound,
     }
 }

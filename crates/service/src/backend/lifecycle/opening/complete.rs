@@ -6,7 +6,7 @@
 use octarium_agent_protocol::ModelCatalog as OfflineSettings;
 use octarium_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
 
-use super::{Outcome, Pending, session_error};
+use super::{ColdHistory, LoadedHistory, Outcome, Pending, session_error};
 use crate::{
     backend::LocalBackendWorker,
     domain::{HistoryApplyMode, HistoryEffect, SessionId},
@@ -70,6 +70,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .open_epochs
             .insert(id.clone(), incarnation);
         opening.transitioned = true;
+        // A tail window belongs to the superseded incarnation; neither its
+        // snapshot facts nor its exact reads may survive the transition.
+        opening.cold = None;
         if opening.history_loading {
             opening.history_loading = false;
             opening.history_error = Some(session_error(
@@ -243,10 +246,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         self.flush_catalog_diagnostics(&key.session);
                         continue;
                     }
-                    let result = (*result).and_then(|opening| {
-                        catalog.admit_opening(opening).map_err(|error| {
-                            BackendError::new(ErrorCode::ReadFailed, error.to_string())
-                        })
+                    let result = (*result).and_then(|loaded| match loaded {
+                        LoadedHistory::Full(opening) => catalog
+                            .admit_opening(opening)
+                            .map(LoadedHistory::Full)
+                            .map_err(|error| {
+                                BackendError::new(ErrorCode::ReadFailed, error.to_string())
+                            }),
+                        // The window and the exact promotion were both read and
+                        // re-validated under the pinned revision. Publishing does
+                        // not re-take that reader: a concurrent page read is not
+                        // a source change.
+                        LoadedHistory::Cold(..) | LoadedHistory::Hydrated(..) => Ok(loaded),
                     });
                     let native = if result.is_ok() {
                         self.state
@@ -266,13 +277,63 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         resource.adopt_native_session_id(native);
                     }
                     match result {
-                        Ok(opening) => {
-                            let saved = opening.history;
-                            resource
-                                .conversation_mut()
-                                .subagent_observation
-                                .restore(*saved.observation);
-                            for entry in &saved.batch.entries {
+                        Ok(loaded) => {
+                            let (batch, mode, selection, cold) = match loaded {
+                                LoadedHistory::Full(opening) => {
+                                    let saved = opening.history;
+                                    resource
+                                        .conversation_mut()
+                                        .subagent_observation
+                                        .restore(*saved.observation);
+                                    (saved.batch, HistoryApplyMode::Full, saved.selection, None)
+                                }
+                                LoadedHistory::Cold(pin, selection, window) => {
+                                    let conversation = resource.conversation_mut();
+                                    conversation
+                                        .subagent_observation
+                                        .restore(*window.observation);
+                                    conversation.context_tokens = window.context_tokens_before;
+                                    resource.cache_first_message_title(window.first_message);
+                                    if let Some(name) = window.name_update {
+                                        resource.set_name(name);
+                                    }
+                                    let cold = ColdHistory {
+                                        pin,
+                                        messages: window.canonical_messages,
+                                        selection: selection.clone(),
+                                        window: octarium_api::snapshots::ReadingWindow {
+                                            timeline_start: window.omitted_timeline_items as u64,
+                                            omitted_entries: window.omitted_entries as u64,
+                                        },
+                                    };
+                                    let batch = octarium_domain::session::history::HistoryBatch {
+                                        entries: window.entries,
+                                        leaf_id: Some(window.leaf_id),
+                                        usage: None,
+                                        hooks: Vec::new(),
+                                        hook_retention: None,
+                                    };
+                                    (
+                                        batch,
+                                        HistoryApplyMode::Incremental,
+                                        window.selection,
+                                        Some(cold),
+                                    )
+                                }
+                                LoadedHistory::Hydrated(batch) => {
+                                    let selection = self
+                                        .state
+                                        .sessions
+                                        .opening
+                                        .sessions
+                                        .get(&key.session)
+                                        .and_then(|opening| opening.cold.as_ref())
+                                        .map(|cold| cold.selection.clone())
+                                        .unwrap_or_default();
+                                    (batch, HistoryApplyMode::Full, selection, None)
+                                }
+                            };
+                            for entry in &batch.entries {
                                 if let crate::domain::session::history::SessionEntryKind::Message(
                                     message,
                                 ) = &entry.kind
@@ -280,14 +341,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     resource.cache_first_message(message);
                                 }
                             }
-                            for effect in resource
-                                .apply_labeled_history_batch(saved.batch, HistoryApplyMode::Full)
-                            {
-                                match effect {
-                                    HistoryEffect::SessionName(name) => resource.set_name(name),
+                            for effect in resource.apply_labeled_history_batch(batch, mode) {
+                                if cold.is_none() {
+                                    let HistoryEffect::SessionName(name) = effect;
+                                    resource.set_name(name);
                                 }
                             }
-                            let selection = saved.selection;
                             let conversation = resource.conversation_mut();
                             conversation.current_provider =
                                 selection.model.as_ref().map(|m| m.provider.clone());
@@ -316,13 +375,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             if !resource.settings.catalog_loading {
                                 resource.settings.operation = None;
                             }
-                            self.state
+                            let opening = self
+                                .state
                                 .sessions
                                 .opening
                                 .sessions
                                 .get_mut(&key.session)
-                                .expect("opening")
-                                .source_revision = resource.transcript_revision().sources;
+                                .expect("opening");
+                            opening.source_revision = resource.transcript_revision().sources;
+                            opening.cold = cold;
                         }
                         Err(error) => {
                             let detail = error.detail.clone();
@@ -489,8 +550,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     completion,
                 ));
             } else {
-                let result = self.session_history(key, since);
-                self.complete_opening_query(completion, result);
+                if self.cold_history(&key.session).is_some() {
+                    self.queue_exact_history(key, since, completion);
+                } else {
+                    let result = self.session_history(key, since);
+                    self.complete_opening_query(completion, result);
+                }
             }
         }
     }

@@ -285,12 +285,18 @@ impl SessionSnapshot {
             .len()
             .saturating_sub(body.history_entries.len())
             .saturating_add(source.hidden_history_entries.len());
+        // Narrowing a saved-file window again for transport must not advertise
+        // it as a complete source or rebase it to the start of the transcript.
+        let upstream = self.reading_window.unwrap_or(ReadingWindow {
+            timeline_start: 0,
+            omitted_entries: 0,
+        });
         self.with_reading(
             body,
             transcript,
             Some(ReadingWindow {
-                timeline_start: start as u64,
-                omitted_entries: omitted as u64,
+                timeline_start: upstream.timeline_start.saturating_add(start as u64),
+                omitted_entries: upstream.omitted_entries.saturating_add(omitted as u64),
             }),
         )
     }

@@ -34,11 +34,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         completion: QueryCompletion,
         result: Result<QueryResult, BackendError>,
     ) {
-        let _ = completion.complete(result.clone());
-        self.state.retain(
-            completion.id().clone(),
-            RetainedOutcome::Query(result.map(Box::new)),
-        );
+        let retained = super::retain_query_outcome(&result);
+        let _ = completion.complete(result);
+        self.state.retain(completion.id().clone(), retained);
     }
 
     pub(in crate::backend) fn merge_catalog_sessions(
@@ -287,12 +285,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .sessions
                         .opening
                         .preview_finished
-                        .push_back(PreviewPending {
-                            key: session.clone(),
-                            page_fence: None,
-                            completion,
-                            result: Some(Err(error)),
-                        });
+                        .push_back(PreviewPending::refused(session.clone(), completion, error));
                 }
                 self.settle_history_previews();
                 true
@@ -315,6 +308,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .push_back(PreviewPending {
                             key: target.session.clone(),
                             page_fence: None,
+                            exact_history: false,
+                            pin: None,
                             completion,
                             result: Some(Err(error)),
                         });
@@ -338,12 +333,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .sessions
                         .opening
                         .preview_finished
-                        .push_back(PreviewPending {
-                            key: session.clone(),
-                            page_fence: None,
-                            completion,
-                            result: Some(Err(error)),
-                        });
+                        .push_back(PreviewPending::refused(session.clone(), completion, error));
                 }
                 self.settle_history_previews();
                 true
@@ -387,6 +377,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         completion,
                     ));
                 }
+                true
+            }
+            Query::History { session, since } if self.cold_history(&session.session).is_some() => {
+                self.queue_exact_history(session.clone(), since.clone(), completion);
                 true
             }
             _ => false,
@@ -475,6 +469,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 catalog_context: 0,
                 source_revision: revision,
                 history_loading: false,
+                cold: None,
                 transitioned: false,
                 history_error: None,
                 deferred_catalog_diagnostics: Vec::new(),
@@ -497,44 +492,54 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     return;
                 }
             };
-            let job_key = key.clone();
-            let tx = self.state.sessions.opening.tx.clone();
-            match self.state.sessions.opening.producer() {
-                Ok(mut producer) => {
-                    self.state
-                        .sessions
-                        .opening
-                        .sessions
-                        .get_mut(&key.session)
-                        .expect("opening")
-                        .history_loading = true;
-                    self.state
-                        .services
-                        .runtime
-                        .opening_workers()
-                        .spawn(Box::new(move || {
-                            let result = super::history::read_catalog_history(
-                                catalog.as_ref(),
-                                &root,
-                                &job_key.session,
-                                &native,
-                            );
-                            producer.submitted = tx
-                                .send(OpeningResult {
-                                    id: producer.id,
-                                    outcome: Outcome::History(
-                                        job_key,
-                                        incarnation,
-                                        revision,
-                                        Box::new(result),
-                                        catalog,
-                                    ),
-                                })
-                                .is_ok();
-                            drop(producer);
-                        }));
+            // Only a source this owner already confirmed may serve a window;
+            // discovery alone is not a durable binding.
+            match self.admit_cold_open(key, &native) {
+                Ok(indexed) => {
+                    let job_key = key.clone();
+                    let tx = self.state.sessions.opening.tx.clone();
+                    match self.state.sessions.opening.producer() {
+                        Ok(mut producer) => {
+                            self.state
+                                .sessions
+                                .opening
+                                .sessions
+                                .get_mut(&key.session)
+                                .expect("opening")
+                                .history_loading = true;
+                            self.state
+                                .services
+                                .runtime
+                                .opening_workers()
+                                .spawn(Box::new(move || {
+                                    let result = super::cold::load_opening(
+                                        indexed,
+                                        catalog.as_ref(),
+                                        &root,
+                                        &job_key.session,
+                                        &native,
+                                    );
+                                    producer.submitted = tx
+                                        .send(OpeningResult {
+                                            id: producer.id,
+                                            outcome: Outcome::History(
+                                                job_key,
+                                                incarnation,
+                                                revision,
+                                                Box::new(result),
+                                                catalog,
+                                            ),
+                                        })
+                                        .is_ok();
+                                    drop(producer);
+                                }));
+                        }
+                        Err(error) => self.opening_history_refused(key, error),
+                    }
                 }
-                Err(error) => self.opening_history_refused(key, error),
+                Err(error) => {
+                    self.opening_history_refused(key, session_error(key, error.code, error.detail));
+                }
             }
         }
         if let Err(error) = self.start_opening_catalog(key) {

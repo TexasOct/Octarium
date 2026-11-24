@@ -41,7 +41,7 @@ struct InlineDetail {
     output_truncated: bool,
 }
 
-pub(super) fn read(parent: &Path, owner: &SessionId) -> RetainedObservation {
+pub(in crate::history) fn read(parent: &Path, owner: &SessionId) -> RetainedObservation {
     match load(parent, owner) {
         Ok(Some(history)) => history,
         Ok(None) => RetainedObservation::default(),

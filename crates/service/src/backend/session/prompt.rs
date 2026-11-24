@@ -546,6 +546,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     Ok(true) => {}
                 }
             }
+            match self.prepare_cold_runtime(&key) {
+                Ok(false) => continue,
+                Err(error) if error.code == ErrorCode::Busy => continue,
+                Err(error) => {
+                    self.reject_prompt_error(&id, error);
+                    continue;
+                }
+                Ok(true) => {}
+            }
             // Capture both fences once. A later unsent replacement may change
             // delivery mode, but must not rebase either source authority.
             let source = self.state.sessions.sessions[&id].prompt_history_revision();

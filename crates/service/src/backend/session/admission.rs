@@ -33,6 +33,7 @@ fn same_viewport_publication(
         && before.opening == next.opening
         && before.revision == next.revision
         && before.transcript == next.transcript
+        && before.reading_window == next.reading_window
         && a.timeline == b.timeline
         && a.timeline_sequences == b.timeline_sequences
         && a.history_entries == b.history_entries
@@ -357,6 +358,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let custody = resource.viewport_custody();
         snapshot.queue = self.projected_queue(&key);
         snapshot.input_capabilities = self.input_capabilities(id);
+        self.decorate_cold_reading(id, &mut snapshot);
         snapshot.read_state = self.session_read_state(id, &snapshot.conversation);
         self.decorate_agent_settings(id, &mut snapshot.settings);
         let snapshot = std::sync::Arc::new(snapshot);
@@ -470,7 +472,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: SessionKey,
     ) -> Result<CommandResult, BackendError> {
         self.validate_session(&key)?;
-        self.retain_session(&key)?;
+        if self.retain_session(&key)? {
+            self.admit_saved_open_restore(&key);
+        }
         Ok(CommandResult::SessionOpened(key))
     }
 
@@ -641,6 +645,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             AgentAdmission::Bind,
             false,
         )?;
+        self.admit_saved_open_restore(&key);
         Ok(CommandResult::SessionOpened(key))
     }
 

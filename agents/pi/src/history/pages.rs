@@ -9,15 +9,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use octarium_agent_protocol::HistoryPageLimits;
 use octarium_domain::session::history::SessionEntry;
 use serde_json::Value;
 
 use super::{SessionHeaderWire, entry::decode_session_entry};
 use crate::domain::SessionId;
 
+mod indexed;
+pub use indexed::{IndexedColdWindow, IndexedOpeningMetadata, SavedHistoryIndex};
+
 const HEADER_LIMIT: usize = 64 * 1024;
 const BLOCK: usize = 4096;
-/// Page boundaries count records, regardless of their serialized size.
+// Default returned-record budget for ordinary catalog and indexed reads.
+const PAGE_SOURCE_BYTES: usize = 16 * 1024 * 1024;
+/// The low-level reverse reader counts records unless given a byte budget.
 #[derive(Clone, Copy, Debug)]
 pub struct PageLimits {
     pub max_entries: usize,
@@ -30,11 +36,8 @@ impl Default for PageLimits {
     }
 }
 impl PageLimits {
-    fn validate(self) -> Result<(), PageError> {
-        if octarium_agent_protocol::HistoryPageLimits::new(self.max_entries).is_err() {
-            return Err(PageError::InvalidLimits);
-        }
-        Ok(())
+    fn into_limits(self) -> Result<HistoryPageLimits, PageError> {
+        HistoryPageLimits::new(self.max_entries).map_err(|_| PageError::InvalidLimits)
     }
 }
 
@@ -48,6 +51,7 @@ pub enum PageError {
     ForeignCursor,
     InvalidRecord,
     ScanLimit,
+    OversizedEntry,
     AnchorNotFound,
 }
 impl std::fmt::Display for PageError {
@@ -60,7 +64,8 @@ impl std::fmt::Display for PageError {
             Self::SourceChanged => "Pi history page source changed; request a new tail",
             Self::ForeignCursor => "Pi history page cursor belongs to another reader",
             Self::InvalidRecord => "Pi history page contains an invalid record",
-            Self::ScanLimit => "Pi history header exceeds the read budget",
+            Self::ScanLimit => "Pi history source exceeds the scan budget",
+            Self::OversizedEntry => "Pi history entry exceeds the page byte budget",
             Self::AnchorNotFound => "Pi history anchor is not present in the source",
         })
     }
@@ -139,6 +144,15 @@ impl SavedHistoryPages {
         workspace: &Path,
         max_read_bytes: usize,
     ) -> Result<Self, PageError> {
+        Self::open_with_header(path, expected, workspace, max_read_bytes).map(|(reader, _)| reader)
+    }
+
+    fn open_with_header(
+        path: &Path,
+        expected: &SessionId,
+        workspace: &Path,
+        max_read_bytes: usize,
+    ) -> Result<(Self, usize), PageError> {
         if max_read_bytes == 0 {
             return Err(PageError::InvalidLimits);
         }
@@ -159,8 +173,10 @@ impl SavedHistoryPages {
         let stamp = Stamp::new(&file.metadata()?);
         let mut header = Vec::new();
         // Bound input before read_until: even a giant first line is bounded.
-        BufReader::new((&mut file).take(max_read_bytes.min(HEADER_LIMIT + 1) as u64))
-            .read_until(b'\n', &mut header)?;
+        let mut input =
+            BufReader::new((&mut file).take(max_read_bytes.min(HEADER_LIMIT + 1) as u64));
+        input.read_until(b'\n', &mut header)?;
+        let read_ahead = input.buffer().len();
         if header.len() > HEADER_LIMIT {
             return Err(PageError::InvalidHeader);
         }
@@ -193,7 +209,7 @@ impl SavedHistoryPages {
             owner: std::sync::Arc::new(()),
         };
         reader.check_source()?;
-        Ok(reader)
+        Ok((reader, read_ahead))
     }
 
     /// `None` reads the tail. A continuation is exclusive and tied to this exact
@@ -203,15 +219,7 @@ impl SavedHistoryPages {
         before: Option<&OlderCursor>,
         limits: PageLimits,
     ) -> Result<HistoryPage, PageError> {
-        limits.validate()?;
-        if before.is_some_and(|cursor| !std::sync::Arc::ptr_eq(&cursor.owner, &self.owner)) {
-            return Err(PageError::ForeignCursor);
-        }
-        self.check_source()?;
-        let end = before.map_or(self.stamp.len, |cursor| cursor.before);
-        let result = read_page(&mut self.file, self.start, end, limits, &self.owner);
-        self.check_source()?;
-        result
+        self.read_window(before, None, limits.into_limits()?)
     }
 
     /// Tail page strictly older than the native record `anchor`. The boundary is
@@ -221,14 +229,27 @@ impl SavedHistoryPages {
         anchor: &str,
         limits: PageLimits,
     ) -> Result<HistoryPage, PageError> {
-        limits.validate()?;
+        self.read_window(None, Some(anchor), limits.into_limits()?)
+    }
+
+    fn read_window(
+        &mut self,
+        before: Option<&OlderCursor>,
+        anchor: Option<&str>,
+        limits: HistoryPageLimits,
+    ) -> Result<HistoryPage, PageError> {
+        if before.is_some_and(|cursor| !std::sync::Arc::ptr_eq(&cursor.owner, &self.owner)) {
+            return Err(PageError::ForeignCursor);
+        }
         self.check_source()?;
-        let position = older_end(&mut self.file, self.start, self.stamp.len, anchor)?;
-        let cursor = OlderCursor {
-            owner: self.owner.clone(),
-            before: position,
-        };
-        self.read(Some(&cursor), limits)
+        let end = before.map_or(self.stamp.len, |cursor| cursor.before);
+        let (returned, scanned) = limits.byte_budget().unwrap_or((usize::MAX, usize::MAX));
+        let mut scan = Reverse::new(&mut self.file, self.start, end, scanned);
+        let result = anchor
+            .map_or(Ok(()), |anchor| scan.seek_before(anchor))
+            .and_then(|()| scan.page(limits.max_entries(), returned, &self.owner));
+        self.check_source()?;
+        result
     }
 
     fn check_source(&self) -> Result<(), PageError> {
@@ -240,90 +261,6 @@ impl SavedHistoryPages {
     }
 }
 
-/// Start offset of the record whose native `id` is `anchor`, scanning backwards from
-/// `end`. Returns the same boundary `read_page` would publish as its continuation.
-/// Lines are matched as bytes first; only candidates are decoded.
-fn older_end(
-    source: &mut (impl Read + Seek),
-    start: u64,
-    end: u64,
-    anchor: &str,
-) -> Result<u64, PageError> {
-    let needle = anchor.as_bytes();
-    if needle.is_empty() {
-        return Err(PageError::AnchorNotFound);
-    }
-    let mut scan = Reverse {
-        source,
-        start,
-        position: end,
-        block: Vec::new(),
-        block_start: end,
-        scanned: 0,
-    };
-    while scan.position > start {
-        let (raw, _) = scan.line()?;
-        if !raw.windows(needle.len()).any(|window| window == needle) {
-            continue;
-        }
-        // A candidate that is not JSON is not this record. Records actually returned
-        // by a page are still validated strictly by `read_page`.
-        let Ok(value) = serde_json::from_slice::<Value>(&raw) else {
-            continue;
-        };
-        if value["type"] != "session" && value["id"].as_str() == Some(anchor) {
-            return Ok(scan.position);
-        }
-    }
-    Err(PageError::AnchorNotFound)
-}
-
-fn read_page(
-    source: &mut (impl Read + Seek),
-    start: u64,
-    end: u64,
-    limits: PageLimits,
-    owner: &std::sync::Arc<()>,
-) -> Result<HistoryPage, PageError> {
-    let mut scan = Reverse {
-        source,
-        start,
-        position: end,
-        block: Vec::new(),
-        block_start: end,
-        scanned: 0,
-    };
-    let mut entries = Vec::new();
-    let mut ids = std::collections::HashSet::new();
-    let mut bytes = 0usize;
-    while scan.position > start && entries.len() < limits.max_entries {
-        let (raw, size) = scan.line()?;
-        if raw.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
-        let value: Value = serde_json::from_slice(&raw).map_err(|_| PageError::InvalidRecord)?;
-        // Stable native IDs/parents are essential for deduplication; keep unknown
-        // record bodies untouched. Do not infer ancestry from page membership.
-        super::entry::validate_child_history_records(std::slice::from_ref(&value), None)
-            .map_err(|_| PageError::InvalidRecord)?;
-        if value["type"] == "session" || !ids.insert(value["id"].as_str().unwrap().to_owned()) {
-            return Err(PageError::InvalidRecord);
-        }
-        entries.push(decode_session_entry(value));
-        bytes = bytes.saturating_add(size);
-    }
-    entries.reverse();
-    Ok(HistoryPage {
-        entries,
-        next_older: (scan.position > start).then(|| OlderCursor {
-            owner: owner.clone(),
-            before: scan.position,
-        }),
-        source_bytes: bytes,
-        scanned_bytes: scan.scanned,
-    })
-}
-
 struct Reverse<'a, R> {
     source: &'a mut R,
     start: u64,
@@ -331,12 +268,97 @@ struct Reverse<'a, R> {
     block: Vec<u8>,
     block_start: u64,
     scanned: usize,
+    scan_limit: usize,
 }
-impl<R: Read + Seek> Reverse<'_, R> {
+impl<'a, R: Read + Seek> Reverse<'a, R> {
+    fn new(source: &'a mut R, start: u64, end: u64, scan_limit: usize) -> Self {
+        Self {
+            source,
+            start,
+            position: end,
+            block: Vec::new(),
+            block_start: end,
+            scanned: 0,
+            scan_limit,
+        }
+    }
+
+    /// Locate an exclusive boundary without changing reader or scan budget.
+    fn seek_before(&mut self, anchor: &str) -> Result<(), PageError> {
+        let needle = anchor.as_bytes();
+        if needle.is_empty() {
+            return Err(PageError::AnchorNotFound);
+        }
+        while self.position > self.start {
+            let (raw, _) = self.line(usize::MAX)?;
+            if !raw.windows(needle.len()).any(|window| window == needle) {
+                continue;
+            }
+            // Only candidates need JSON validation. Preserve the decoder's
+            // interpretation of duplicate fields in candidate records.
+            if serde_json::from_slice::<Value>(&raw).is_ok_and(|value| {
+                value["type"] != "session" && value["id"].as_str() == Some(anchor)
+            }) {
+                return Ok(());
+            }
+        }
+        Err(PageError::AnchorNotFound)
+    }
+
+    fn page(
+        &mut self,
+        max_entries: usize,
+        max_bytes: usize,
+        owner: &std::sync::Arc<()>,
+    ) -> Result<HistoryPage, PageError> {
+        let mut entries = Vec::new();
+        let mut ids = std::collections::HashSet::new();
+        let mut bytes = 0usize;
+        while self.position > self.start && entries.len() < max_entries {
+            let boundary = self.position;
+            let (raw, size) = match self.line(max_bytes - bytes) {
+                Err(PageError::OversizedEntry | PageError::ScanLimit) if !entries.is_empty() => {
+                    // Neither a partial record nor a budget stop consumes an entry.
+                    self.position = boundary;
+                    break;
+                }
+                other => other?,
+            };
+            if raw.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            let value: Value =
+                serde_json::from_slice(&raw).map_err(|_| PageError::InvalidRecord)?;
+            // Stable native IDs/parents are essential for deduplication; keep unknown
+            // record bodies untouched. Do not infer ancestry from page membership.
+            super::entry::validate_child_history_records(std::slice::from_ref(&value), None)
+                .map_err(|_| PageError::InvalidRecord)?;
+            if value["type"] == "session" || !ids.insert(value["id"].as_str().unwrap().to_owned()) {
+                return Err(PageError::InvalidRecord);
+            }
+            entries.push(decode_session_entry(value));
+            bytes += size;
+        }
+        entries.reverse();
+        Ok(HistoryPage {
+            entries,
+            next_older: (self.position > self.start).then(|| OlderCursor {
+                owner: owner.clone(),
+                before: self.position,
+            }),
+            source_bytes: bytes,
+            scanned_bytes: self.scanned,
+        })
+    }
+
     fn block_before_position(&mut self) -> Result<&[u8], PageError> {
         let target = self.position - 1;
         if target < self.block_start || target >= self.block_start + self.block.len() as u64 {
-            let len = (self.position - self.start).min(BLOCK as u64) as usize;
+            let available = self.scan_limit - self.scanned;
+            if available == 0 {
+                return Err(PageError::ScanLimit);
+            }
+            let len = (self.position - self.start).min(BLOCK.min(available) as u64) as usize;
             self.block_start = self.position - len as u64;
             self.block.resize(len, 0);
             self.source.seek(SeekFrom::Start(self.block_start))?;
@@ -345,17 +367,30 @@ impl<R: Read + Seek> Reverse<'_, R> {
         }
         Ok(&self.block[..(self.position - self.block_start) as usize])
     }
-    fn line(&mut self) -> Result<(Vec<u8>, usize), PageError> {
+    fn line(&mut self, max_bytes: usize) -> Result<(Vec<u8>, usize), PageError> {
         let end = self.position;
         if self.block_before_position()?.last() == Some(&b'\n') {
             self.position -= 1;
         }
         let mut raw = Vec::new();
+        // Whitespace-only separators spend scan bytes, not returned bytes.
+        // If we cross the limit before finding content, keep scanning without
+        // retaining the whitespace; discovering content means refusal.
+        let mut oversized = false;
+        let mut has_content = false;
         while self.position > self.start {
+            let consumed = usize::try_from(end - self.position).unwrap_or(usize::MAX);
             let block = self.block_before_position()?;
             let delimiter = block.iter().rposition(|&byte| byte == b'\n');
             let suffix = &block[delimiter.map_or(0, |index| index + 1)..];
-            raw.extend(suffix.iter().rev());
+            has_content |= !suffix.iter().all(u8::is_ascii_whitespace);
+            oversized |= suffix.len() > max_bytes.saturating_sub(consumed) || consumed > max_bytes;
+            if oversized && has_content {
+                return Err(PageError::OversizedEntry);
+            }
+            if !oversized {
+                raw.extend(suffix.iter().rev());
+            }
             self.position -= suffix.len() as u64;
             if delimiter.is_some() {
                 break;
@@ -370,7 +405,7 @@ impl<R: Read + Seek> Reverse<'_, R> {
 }
 
 mod port;
-pub(crate) use port::open as open_port;
+pub(crate) use port::{open as open_port, open_index as open_index_port};
 
 #[cfg(test)]
 mod tests;

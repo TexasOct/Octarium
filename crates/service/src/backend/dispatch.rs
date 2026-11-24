@@ -217,10 +217,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         match self.apply_query(payload) {
             Ok(value) => {
-                let retained = value.clone();
-                let _ = completion.complete(Ok(value));
-                self.state
-                    .retain(id, RetainedOutcome::Query(Ok(Box::new(retained))));
+                let result = Ok(value);
+                let retained = crate::backend::lifecycle::retain_query_outcome(&result);
+                let _ = completion.complete(result);
+                self.state.retain(id, retained);
             }
             Err(error) => {
                 let _ = completion.complete(Err(error.clone()));

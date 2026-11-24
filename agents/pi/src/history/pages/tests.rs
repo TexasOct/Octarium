@@ -205,18 +205,15 @@ fn huge_untouched_prefix_is_not_parsed_until_its_entry_is_requested() {
         read: 0,
     };
     let owner = std::sync::Arc::new(());
-    let page = read_page(&mut source, 0, end, PageLimits { max_entries: 1 }, &owner).unwrap();
+    let page = Reverse::new(&mut source, 0, end, usize::MAX)
+        .page(1, usize::MAX, &owner)
+        .unwrap();
     assert_eq!(ids(&page), ["e0"]);
     assert_eq!(source.read, BLOCK);
     assert_eq!(page.scanned_bytes, source.read);
-    let error = read_page(
-        &mut source,
-        0,
-        page.next_older.unwrap().before,
-        PageLimits::default(),
-        &owner,
-    )
-    .unwrap_err();
+    let error = Reverse::new(&mut source, 0, page.next_older.unwrap().before, usize::MAX)
+        .page(PageLimits::default().max_entries, usize::MAX, &owner)
+        .unwrap_err();
     assert!(matches!(error, PageError::InvalidRecord));
 }
 
@@ -232,6 +229,112 @@ fn utf8_crosses_blocks_and_final_record_need_not_have_newline() {
     assert_eq!(page.entries[0].meta.raw, value);
     assert!(page.next_older.is_none());
     assert!(page.scanned_bytes > BLOCK);
+}
+
+#[test]
+fn catalog_byte_budget_shortens_a_page_at_an_exact_record_boundary() {
+    use octarium_agent_protocol::{
+        AgentCatalog, HistoryOpenLimits, HistoryPageError, NativeSessionIdentity, NativeSessionRef,
+    };
+    let records = [record(0), record(1), record(2)];
+    for crlf in [false, true] {
+        let (_dir, path) = write_file(&records, crlf);
+        let bytes = records[2].to_string().len() + if crlf { 2 } else { 1 };
+        let catalog = crate::agent::catalog::PiCatalog::default();
+        let identity =
+            NativeSessionIdentity::new(SessionId::new("s"), NativeSessionRef::file(path));
+        let mut reader = catalog
+            .open_history_pages(
+                Path::new("/workspace"),
+                &identity,
+                HistoryOpenLimits::default(),
+            )
+            .unwrap();
+        let limits = HistoryPageLimits::default()
+            .with_byte_budget(bytes, BLOCK)
+            .unwrap();
+        let mut cursor = None;
+        for expected in records.iter().rev() {
+            let page = reader.read(cursor.as_ref(), limits).unwrap();
+            assert_eq!(page.source_bytes, bytes);
+            assert!(page.scanned_bytes <= BLOCK);
+            assert_eq!(page.entries.len(), 1);
+            assert_eq!(page.entries[0].meta.raw, *expected);
+            cursor = page.next_older;
+        }
+        assert!(cursor.is_none());
+        let smaller = limits.with_byte_budget(bytes - 1, BLOCK).unwrap();
+        assert!(matches!(
+            reader.read(None, smaller),
+            Err(HistoryPageError::OversizedEntry)
+        ));
+        assert_eq!(
+            reader.read(None, limits).unwrap().entries[0].meta.raw,
+            records[2]
+        );
+    }
+}
+
+#[test]
+fn exclusive_anchor_lookup_and_older_page_spend_one_physical_scan_budget() {
+    let mut small = record(0);
+    small["message"]["content"] = json!("a".repeat(BLOCK));
+    let mut large = record(2);
+    large["message"]["content"] = json!("b".repeat(BLOCK));
+    let body = format!("{small}\n{}\n{large}\n", record(1));
+    let end = body.len() as u64;
+    let mut source = Counted {
+        data: Cursor::new(body.into_bytes()),
+        read: 0,
+    };
+    let owner = std::sync::Arc::new(());
+    // Find the anchor, but run out of bytes before reading a complete older line.
+    let cap = end as usize - 1;
+    let mut scan = Reverse::new(&mut source, 0, end, cap);
+    scan.seek_before("e1").unwrap();
+    assert!(matches!(
+        scan.page(2, 2 * BLOCK, &owner),
+        Err(PageError::ScanLimit)
+    ));
+    assert_eq!(source.read, cap);
+
+    source.read = 0;
+    let mut scan = Reverse::new(&mut source, 0, end, end as usize);
+    scan.seek_before("e1").unwrap();
+    let page = scan.page(2, 2 * BLOCK, &owner).unwrap();
+    assert_eq!(page.entries[0].meta.raw, small);
+    assert!(page.next_older.is_none());
+    assert_eq!(page.scanned_bytes, source.read);
+    assert_eq!(source.read as u64, end);
+}
+
+#[test]
+fn oversized_older_record_can_be_retried_without_consuming_its_neighbors() {
+    let mut huge = record(1);
+    huge["message"]["content"] = json!("x".repeat(3 * BLOCK));
+    let records = [record(0), huge, record(2)];
+    let mut source = Counted {
+        data: Cursor::new(format!("{}\n{}\n{}\n", records[0], records[1], records[2]).into_bytes()),
+        read: 0,
+    };
+    let end = source.data.get_ref().len() as u64;
+    let owner = std::sync::Arc::new(());
+    let page = Reverse::new(&mut source, 0, end, 2 * BLOCK)
+        .page(10, BLOCK, &owner)
+        .unwrap();
+    assert_eq!(ids(&page), ["e2"]);
+    assert!(source.read <= 2 * BLOCK);
+    let cursor = page.next_older.unwrap();
+    assert!(matches!(
+        Reverse::new(&mut source, 0, cursor.before, 2 * BLOCK).page(10, BLOCK, &owner),
+        Err(PageError::OversizedEntry)
+    ));
+    let older = Reverse::new(&mut source, 0, cursor.before, 4 * BLOCK)
+        .page(10, 4 * BLOCK, &owner)
+        .unwrap();
+    assert_eq!(ids(&older), ["e0", "e1"]);
+    assert_eq!(older.entries[1].meta.raw, records[1]);
+    assert!(older.next_older.is_none());
 }
 
 #[test]
@@ -282,6 +385,54 @@ fn malformed_record_and_invalid_limits_fail_without_empty_success() {
     assert!(matches!(
         open(&path).read(None, PageLimits::default()),
         Err(PageError::InvalidRecord)
+    ));
+}
+
+#[test]
+fn catalog_index_serves_a_saved_window_and_exact_history_from_one_revision() {
+    use octarium_agent_protocol::{
+        AgentCatalog, HistoryIndexLimits, HistoryPageError, HistoryPageLimits,
+        NativeSessionIdentity, NativeSessionRef,
+    };
+    let (_dir, path) = write_file(&(0..5).map(record).collect::<Vec<_>>(), false);
+    let catalog = crate::agent::catalog::PiCatalog::with_model_reader(std::sync::Arc::new(|_| {
+        panic!("history reads must not need a model catalog")
+    }));
+    let identity = NativeSessionIdentity::new(SessionId::new("s"), NativeSessionRef::file(&path));
+    let mut index = catalog
+        .open_history_index(
+            Path::new("/workspace"),
+            &identity,
+            HistoryIndexLimits::new(64 * 1024, 16).unwrap(),
+        )
+        .unwrap();
+    let limits = HistoryPageLimits::new(2).unwrap();
+    let window = index
+        .saved_window(limits)
+        .unwrap()
+        .expect("plain messages support a cold window");
+    assert_eq!(window.canonical_messages, ["e0", "e1", "e2", "e3", "e4"]);
+    assert_eq!(window.leaf_id, "e4");
+    assert_eq!(window.omitted_entries, 3);
+    assert_eq!(window.omitted_timeline_items, 3);
+    let exact = index.read_exact_history(None).unwrap();
+    assert_eq!(exact.entries.len(), 5);
+    assert_eq!(exact.entries[3..], window.entries);
+    assert_eq!(
+        index.read_exact_history(Some("e0")).unwrap().entries,
+        exact.entries[1..]
+    );
+    assert_eq!(index.read(None, limits).unwrap().entries, window.entries);
+    let replacement = path.with_file_name("replacement.jsonl");
+    std::fs::copy(&path, &replacement).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    assert!(matches!(
+        index.saved_window(limits),
+        Err(HistoryPageError::ResetRequired)
+    ));
+    assert!(matches!(
+        index.read_exact_history(None),
+        Err(HistoryPageError::ResetRequired)
     ));
 }
 

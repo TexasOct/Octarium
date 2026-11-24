@@ -27,6 +27,7 @@ mod tests;
 /// One conversation owns its ACP process, source and terminal drain.
 pub(super) struct SessionHost {
     catalog: super::catalog::Catalog,
+    runtime: Option<tokio::runtime::Handle>,
     run: Option<Run>,
     retired: Option<AgentStopOutcome>,
     retained_native: Option<(SessionId, NativeSessionIdentity)>,
@@ -563,6 +564,7 @@ impl SessionHost {
     pub(super) fn with_catalog(_config: AcpAgentConfig, catalog: super::catalog::Catalog) -> Self {
         Self {
             catalog,
+            runtime: None,
             run: None,
             retired: None,
             retained_native: None,
@@ -571,6 +573,11 @@ impl SessionHost {
             identity: None,
             permission_consumer: Default::default(),
         }
+    }
+
+    pub(super) fn with_runtime(mut self, runtime: tokio::runtime::Handle) -> Self {
+        self.runtime = Some(runtime);
+        self
     }
     /// Retire only joined, semantically drained sources with no remaining
     /// response custody or dispatch hold. A small tombstone rejects reuse of
@@ -697,14 +704,16 @@ impl AgentRuntimeHost for SessionHost {
                 .map_err(|error| AgentStartError::InvalidResume {
                     detail: error.to_string(),
                 })?;
-        let mut stream =
-            AcpStream::connect(config, options, format!("acp-{}", producer.owner_key())).map_err(
-                |error| AgentStartError::Transport {
-                    detail: error.to_string(),
-                    phase: "acp_initialize",
-                    reason: "connection_failed",
-                },
-            )?;
+        let scope = format!("acp-{}", producer.owner_key());
+        let mut stream = match &self.runtime {
+            Some(runtime) => AcpStream::connect_on(config, options, scope, runtime),
+            None => AcpStream::connect(config, options, scope),
+        }
+        .map_err(|error| AgentStartError::Transport {
+            detail: error.to_string(),
+            phase: "acp_initialize",
+            reason: "connection_failed",
+        })?;
         stream.set_event_ready_wake(self.wake.clone());
         let remote = stream.session_id().to_string();
         let native = self

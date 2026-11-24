@@ -37,7 +37,9 @@ mod session;
 mod tests;
 mod workspace;
 
-pub(crate) use session::{QueryAdmission, admit_command, admit_query, is_history_query};
+pub(crate) use session::{
+    EncodedQueryResult, QueryAdmission, admit_command, admit_query, is_history_query,
+};
 
 /// Longest a single client operation may run before the daemon reports a
 /// deadline. The operation stays retained by the backend; only the observation

@@ -22,6 +22,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         );
         snapshot.queue = self.projected_queue(key);
         snapshot.input_capabilities = self.input_capabilities(&key.session);
+        self.decorate_cold_reading(&key.session, &mut snapshot);
         snapshot.read_state = self.session_read_state(&key.session, &snapshot.conversation);
         self.decorate_agent_settings(&key.session, &mut snapshot.settings);
         Ok(snapshot)

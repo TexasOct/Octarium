@@ -403,6 +403,7 @@ fn history_logs_fallback_and_result_without_native_identifiers() {
                     anchor: Anchor::Missing,
                 }))
             },
+            None::<fn(HistoryIndexLimits) -> _>,
             Some(&logger),
             42,
         )
@@ -440,4 +441,325 @@ fn oversized_or_empty_anchor_is_ignored_as_a_hint() {
     assert_eq!(anchored_tail(Anchor::Resolves, Some(&long)), ["read:false"]);
     assert_eq!(anchored_tail(Anchor::Resolves, Some("")), ["read:false"]);
     assert_eq!(anchored_tail(Anchor::Resolves, None), ["read:false"]);
+}
+
+struct IndexedFixture {
+    stale: Arc<std::sync::atomic::AtomicBool>,
+    cursors: HistoryCursorScope,
+}
+impl HistoryPageSource for IndexedFixture {
+    fn validate_view(&self) -> Result<(), HistoryPageError> {
+        if self.stale.load(std::sync::atomic::Ordering::Relaxed) {
+            Err(HistoryPageError::ResetRequired)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn read(
+        &mut self,
+        before: Option<&HistoryContinuation>,
+        _: HistoryPageLimits,
+    ) -> Result<HistoryPage, HistoryPageError> {
+        self.validate_view()?;
+        if let Some(cursor) = before {
+            self.cursors.resolve(cursor)?;
+        }
+        let entry = octarium_domain::session::history::SessionEntry {
+            meta: octarium_domain::session::history::EntryMeta::without_raw(
+                Some("target".into()),
+                None,
+                None,
+            ),
+            kind: octarium_domain::session::history::SessionEntryKind::Label,
+        };
+        Ok(HistoryPage::new(
+            vec![entry],
+            Some(self.cursors.continuation(b"older")?),
+            1,
+            1,
+        ))
+    }
+}
+
+fn indexed_bookmark_job(readers: &PageReaders, service: &ServiceId, fence: &Fence) -> ReadJob {
+    let mut job = readers
+        .admit(service.clone(), fence.clone(), None, None, Instant::now())
+        .unwrap();
+    job.required_entry = Some("target".into());
+    job
+}
+
+#[test]
+fn fresh_bookmarks_reuse_an_index_but_old_continuations_never_rebuild_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (service, fence) = setup();
+    let readers = PageReaders::default();
+    let stale = Arc::new(AtomicBool::new(false));
+    let make_index = |_| -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
+        Ok(Box::new(IndexedFixture {
+            stale: stale.clone(),
+            cursors: HistoryCursorScope::new(),
+        }))
+    };
+    let first = indexed_bookmark_job(&readers, &service, &fence)
+        .read_logged(|_| panic!("not a regular read"), Some(make_index), None, 0)
+        .unwrap();
+    let again = indexed_bookmark_job(&readers, &service, &fence)
+        .read_logged(
+            |_| panic!("not a regular read"),
+            Some(|_| panic!("reuse the index")),
+            None,
+            0,
+        )
+        .unwrap();
+    assert_eq!(first.view, again.view);
+    let cursor = first.next_older.unwrap();
+    stale.store(true, Ordering::Relaxed);
+    let older = readers
+        .admit(
+            service.clone(),
+            fence.clone(),
+            Some(&cursor),
+            None,
+            Instant::now(),
+        )
+        .unwrap();
+    assert_eq!(
+        older
+            .read(|_| panic!("a cursor cannot open a new source"))
+            .unwrap_err()
+            .code,
+        ErrorCode::HistoryResetRequired
+    );
+
+    let fresh = indexed_bookmark_job(&readers, &service, &fence)
+        .read_logged(
+            |_| panic!("not a regular read"),
+            Some(
+                |_| -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
+                    Ok(Box::new(IndexedFixture {
+                        stale: Arc::default(),
+                        cursors: HistoryCursorScope::new(),
+                    }))
+                },
+            ),
+            None,
+            0,
+        )
+        .unwrap();
+    assert_ne!(fresh.view, first.view);
+    assert!(
+        readers
+            .admit(service, fence, Some(&cursor), None, Instant::now())
+            .is_err()
+    );
+    assert!(!readers.retirement_ready().unwrap());
+    let cleanup = readers.take_cleanup(Instant::now() + TTL, false).unwrap();
+    assert!(!readers.retirement_ready().unwrap());
+    drop(cleanup);
+    assert!(readers.retirement_ready().unwrap());
+}
+
+#[test]
+fn index_retention_evicts_only_an_idle_view_and_never_reuses_its_cursor() {
+    let (service, mut fence) = setup();
+    let readers = PageReaders::default();
+    let make_index = |_| -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
+        Ok(Box::new(IndexedFixture {
+            stale: Arc::default(),
+            cursors: HistoryCursorScope::new(),
+        }))
+    };
+    let around = |fence: &Fence| {
+        indexed_bookmark_job(&readers, &service, fence).read_logged(
+            |_| panic!("not a regular read"),
+            Some(make_index),
+            None,
+            0,
+        )
+    };
+    let first = around(&fence).unwrap();
+    let old_fence = fence.clone();
+    let old_cursor = first.next_older.unwrap();
+    let old_id = first
+        .view
+        .rsplit('-')
+        .next()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    let held = readers.0.lock().unwrap().views[&old_id].reader.clone();
+    fence.key.session = SessionId::new("second");
+    let second = around(&fence).unwrap();
+    let second_fence = fence.clone();
+    fence.key.session = SessionId::new("third");
+    assert!(around(&fence).is_ok());
+    assert!(
+        readers
+            .admit(
+                service.clone(),
+                old_fence,
+                Some(&old_cursor),
+                None,
+                Instant::now()
+            )
+            .is_ok()
+    );
+    assert_eq!(
+        readers
+            .admit(
+                service,
+                second_fence,
+                second.next_older.as_deref(),
+                None,
+                Instant::now()
+            )
+            .err()
+            .unwrap()
+            .error
+            .code,
+        ErrorCode::HistoryResetRequired,
+    );
+    assert_eq!(readers.0.lock().unwrap().views.len(), INDEX_VIEWS);
+    drop(held);
+}
+
+#[test]
+fn index_build_is_single_flight_and_refusal_keeps_strict_lookup() {
+    let (service, fence) = setup();
+    let readers = PageReaders::default();
+    let first = indexed_bookmark_job(&readers, &service, &fence);
+    let second = indexed_bookmark_job(&readers, &service, &fence);
+    let page = first
+        .read_logged(
+            |_| -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
+                Ok(Box::new(IndexedFixture {
+                    stale: Arc::default(),
+                    cursors: HistoryCursorScope::new(),
+                }))
+            },
+            Some(|limits: HistoryIndexLimits| {
+                assert_eq!(limits.source_bytes(), INDEX_BYTES);
+                assert_eq!(limits.records(), INDEX_RECORDS);
+                let refused = second
+                    .read_logged(
+                        |_| panic!("not a regular read"),
+                        Some(|_| panic!("a build is already in progress")),
+                        None,
+                        0,
+                    )
+                    .unwrap_err();
+                assert_eq!(refused.code, ErrorCode::Busy);
+                Err(HistoryPageError::ScanLimit)
+            }),
+            None,
+            0,
+        )
+        .unwrap();
+    assert_eq!(page.entries[0].meta.id.as_deref(), Some("target"));
+    let state = readers.0.lock().unwrap();
+    assert!(state.index_builds.is_empty());
+    assert!(state.views.values().all(|slot| slot.indexed.is_none()));
+}
+
+#[test]
+fn cold_pins_do_not_exhaust_bookmark_index_views_or_block_sibling_sessions() {
+    struct ColdFixture;
+    impl HistoryPageSource for ColdFixture {
+        fn validate_view(&self) -> Result<(), HistoryPageError> {
+            Ok(())
+        }
+        fn read(
+            &mut self,
+            _: Option<&HistoryContinuation>,
+            _: HistoryPageLimits,
+        ) -> Result<HistoryPage, HistoryPageError> {
+            unreachable!()
+        }
+        fn saved_window(
+            &mut self,
+            _: HistoryPageLimits,
+        ) -> Result<Option<octarium_agent_protocol::SavedHistoryWindow>, HistoryPageError> {
+            Ok(Some(octarium_agent_protocol::SavedHistoryWindow {
+                entries: vec![],
+                leaf_id: "leaf".into(),
+                canonical_messages: vec![],
+                omitted_entries: 0,
+                omitted_timeline_items: 0,
+                context_tokens_before: None,
+                first_message: None,
+                name_update: None,
+                selection: Default::default(),
+                observation: Default::default(),
+            }))
+        }
+    }
+
+    let (service, mut fence) = setup();
+    let readers = PageReaders::default();
+    let make_cold =
+        |_| -> Result<Box<dyn HistoryPageSource>, HistoryPageError> { Ok(Box::new(ColdFixture)) };
+    let make_index = |_| -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
+        Ok(Box::new(IndexedFixture {
+            stale: Arc::default(),
+            cursors: HistoryCursorScope::new(),
+        }))
+    };
+
+    let mut pins = Vec::new();
+    for i in 0..4 {
+        fence.key.session = SessionId::new(format!("cold-{i}"));
+        let job = readers
+            .admit(service.clone(), fence.clone(), None, None, Instant::now())
+            .unwrap();
+        let (pin, _) = job.open_cold(make_cold).unwrap().expect("cold window");
+        pins.push(pin);
+    }
+
+    // Sibling bookmark lookups still keep their own `INDEX_VIEWS` budget.
+    for i in 0..3 {
+        fence.key.session = SessionId::new(format!("bookmark-{i}"));
+        let page = indexed_bookmark_job(&readers, &service, &fence)
+            .read_logged(|_| panic!("not a regular read"), Some(make_index), None, 0)
+            .unwrap();
+        assert_eq!(page.entries[0].meta.id.as_deref(), Some("target"));
+    }
+
+    // Two different sessions can build cold indexes concurrently without hitting single-flight.
+    fence.key.session = SessionId::new("concurrent-a");
+    let first = readers
+        .admit(service.clone(), fence.clone(), None, None, Instant::now())
+        .unwrap();
+    let mut second_fence = fence.clone();
+    second_fence.key.session = SessionId::new("concurrent-b");
+    let second = readers
+        .admit(service, second_fence, None, None, Instant::now())
+        .unwrap();
+    let (pin_a, _) = first
+        .open_cold(|limits| {
+            let (pin_b, _) = second.open_cold(make_cold).unwrap().expect("sibling cold");
+            pins.push(pin_b);
+            make_cold(limits)
+        })
+        .unwrap()
+        .expect("outer cold");
+    pins.push(pin_a);
+
+    assert_eq!(
+        readers
+            .0
+            .lock()
+            .unwrap()
+            .views
+            .values()
+            .filter(|slot| slot.cold)
+            .count(),
+        6
+    );
+    drop(pins);
+    let cleanup = readers.take_cleanup(Instant::now() + TTL, false).unwrap();
+    drop(cleanup);
+    assert!(readers.retirement_ready().unwrap());
 }

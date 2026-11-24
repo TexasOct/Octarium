@@ -1,3 +1,4 @@
+use serde::Deserialize as _;
 use serde_json::Value;
 
 use super::{event::PiEvent, response::RpcResponseWire, rpc::DecodedRecord};
@@ -29,7 +30,7 @@ fn decode_event(_kind: &str, raw: Value) -> PiEvent {
 
 pub fn normalize_message(raw: Value) -> NormalizedMessage {
     let wire = if raw.is_object() {
-        serde_json::from_value::<super::MessageWire>(raw.clone()).unwrap_or_default()
+        super::MessageWire::deserialize(&raw).unwrap_or_default()
     } else {
         super::MessageWire::default()
     };
@@ -121,7 +122,7 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
 
 /// Preserve Pi's positive split-usage preference and total fallback, without
 /// letting malformed overlarge split counts panic or wrap in release builds.
-fn context_tokens_from_usage(raw: &Value) -> Option<u64> {
+pub(crate) fn context_tokens_from_usage(raw: &Value) -> Option<u64> {
     let usage = raw.get("usage")?;
     let part = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     let prompt = part("input")

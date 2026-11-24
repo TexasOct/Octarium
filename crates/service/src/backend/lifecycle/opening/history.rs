@@ -130,6 +130,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         };
         let root = resource.summary().workspace_root.clone();
         let revision = resource.transcript_revision().sources;
+        // A Retry after a saved source changed may read a fresh window from the
+        // same durable binding; anything unprovable falls back to the full read.
+        let indexed = match self.admit_cold_open(key, &native) {
+            Ok(indexed) => indexed,
+            Err(error) => {
+                self.opening_history_refused(key, session_error(key, error.code, error.detail));
+                return;
+            }
+        };
         let tx = self.state.sessions.opening.tx.clone();
         let mut producer = match self.state.sessions.opening.producer() {
             Ok(producer) => producer,
@@ -154,7 +163,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .opening_workers()
             .spawn(Box::new(move || {
-                let result = read_catalog_history(catalog.as_ref(), &root, &key.session, &native);
+                let result = super::cold::load_opening(
+                    indexed,
+                    catalog.as_ref(),
+                    &root,
+                    &key.session,
+                    &native,
+                );
                 producer.submitted = tx
                     .send(OpeningResult {
                         id: producer.id,

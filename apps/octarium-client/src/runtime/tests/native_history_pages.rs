@@ -1,0 +1,282 @@
+use std::{io::Write, path::Path};
+
+use octarium_api::{
+    BackendError, BackendHandle, ErrorCode, Query, QueryResult, SessionHistoryPage,
+    commands::SessionOpenSource,
+};
+
+use super::*;
+
+const MIB: usize = 1024 * 1024;
+
+#[test]
+fn pi_history_pages_bound_source_bytes_and_never_skip_an_oversized_record() {
+    let (connection, daemon, workspace, directory) = observed_workspace_fixture();
+    wait_model(&connection, |model| model.service.is_some());
+    let control = daemon.0.as_ref().unwrap().control();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let key = SessionKey {
+        workspace: workspace.clone(),
+        session: octarium_domain::SessionId::new("native-page-budget"),
+    };
+    let source = root.join("session.jsonl");
+    let header = serde_json::json!({"type":"session","version":3,"id":key.session.0,"cwd":root});
+    let origin = serde_json::json!({"type":"message","id":"origin","parentId":null,"message":{"role":"user","content":"original"}});
+    std::fs::write(&source, format!("{header}\n{origin}\n")).unwrap();
+    let remote = control.open_workspace_key(workspace).unwrap();
+    let backend = remote.backend();
+    let open = backend
+        .command(Command::OpenSessionAt {
+            session: key.clone(),
+            source: SessionOpenSource::SavedFile(source.clone()),
+            workspace_root: root,
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match open.try_poll() {
+            Ok(RequestPoll::Ready(result)) => {
+                result.unwrap();
+                break;
+            }
+            Err(error) if error.code != ErrorCode::Busy => panic!("open: {error:?}"),
+            _ => (),
+        }
+        assert!(Instant::now() < deadline, "saved open timed out");
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    // Import a small source first; paging reads the already-bound file without
+    // reimporting its body or changing the first-import capture limit.
+    append(&source, "too-large", "origin", 17);
+    append(&source, "older", "too-large", 9);
+    append(&source, "newer", "older", 9);
+    let page = |before: Option<String>| -> Result<Arc<SessionHistoryPage>, BackendError> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut pending = None;
+        loop {
+            assert!(Instant::now() < deadline, "history page timed out");
+            if pending.is_none() {
+                match backend.query(Query::SessionHistoryPage {
+                    session: key.clone(),
+                    before: before.clone(),
+                    anchor: None,
+                }) {
+                    Ok(request) => pending = Some(request),
+                    Err(err) if err.code != ErrorCode::Busy => return Err(err),
+                    Err(_) => (),
+                }
+            }
+            if let Some(request) = &pending {
+                match request.try_poll() {
+                    Ok(RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page)))) => {
+                        return Ok(page);
+                    }
+                    Ok(RequestPoll::Ready(Ok(_))) => panic!("wrong query result"),
+                    Ok(RequestPoll::Ready(Err(err))) if err.code == ErrorCode::Busy => {
+                        pending = None
+                    }
+                    Ok(RequestPoll::Ready(Err(err))) => return Err(err),
+                    Err(err) if err.code != ErrorCode::Busy => return Err(err),
+                    _ => (),
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let tail = page(None).unwrap();
+    assert_record(&tail, "newer", "older");
+    let before = tail.next_older.clone().expect("older records remain");
+    let older = page(Some(before.clone())).unwrap();
+    assert_record(&older, "older", "too-large");
+    assert_eq!(tail.view, older.view);
+    assert_eq!(
+        page(older.next_older.clone()).unwrap_err().code,
+        ErrorCode::Oversized,
+    );
+    append(&source, "latest", "newer", 0);
+    assert_eq!(
+        page(Some(before)).unwrap_err().code,
+        ErrorCode::HistoryResetRequired
+    );
+}
+
+#[test]
+fn pi_deep_bookmark_reuses_an_index_over_unix_until_the_source_changes() {
+    let (connection, daemon, workspace, directory) = observed_workspace_fixture();
+    wait_model(&connection, |model| model.service.is_some());
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let key = SessionKey {
+        workspace: workspace.clone(),
+        session: octarium_domain::SessionId::new("indexed-bookmark"),
+    };
+    let path = root.join("indexed.jsonl");
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+    writeln!(
+        writer,
+        "{}",
+        serde_json::json!({"type":"session","version":3,"id":key.session.0,"cwd":root})
+    )
+    .unwrap();
+    let mut parent = None;
+    for i in 0..800 {
+        let id = format!("entry-{i}");
+        writeln!(writer, "{}", serde_json::json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("Saved question {i}")}})).unwrap();
+        parent = Some(id);
+    }
+    writer.flush().unwrap();
+    drop(writer);
+    let remote = daemon
+        .0
+        .as_ref()
+        .unwrap()
+        .control()
+        .open_workspace_key(workspace)
+        .unwrap();
+    let backend = remote.backend();
+    let open = backend
+        .command(Command::OpenSessionAt {
+            session: key.clone(),
+            source: SessionOpenSource::SavedFile(path.clone()),
+            workspace_root: root,
+        })
+        .unwrap();
+    assert!(matches!(
+        open.wait_timeout(Duration::from_secs(10)).unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut target = loop {
+        assert!(
+            Instant::now() < deadline,
+            "saved history never published its latest message"
+        );
+        let QueryResult::Session(snapshot) = query(
+            &backend,
+            Query::Session {
+                session: key.clone(),
+            },
+        )
+        .unwrap() else {
+            panic!("expected a session snapshot");
+        };
+        assert!(
+            snapshot.generation.is_none(),
+            "bookmark lookup must stay offline"
+        );
+        if let Some(latest) = snapshot.read_state.latest {
+            assert_eq!(latest.entry_id, "entry-799");
+            break latest;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    target.entry_id = "entry-10".into();
+    let around = || {
+        let QueryResult::SessionHistoryPage(page) = query(
+            &backend,
+            Query::SessionHistoryAround {
+                target: target.clone(),
+            },
+        )
+        .unwrap() else {
+            panic!("expected a bookmark page");
+        };
+        assert!(
+            page.entries
+                .iter()
+                .any(|entry| entry.meta.id.as_deref() == Some("entry-10"))
+        );
+        assert_eq!(
+            page.scanned_bytes, page.source_bytes,
+            "indexed reads do not scan after the bookmark"
+        );
+        page
+    };
+    let first = around();
+    assert_eq!(around().view, first.view);
+    // A second bookmark whose page starts after the root produces a continuation.
+    target.entry_id = "entry-600".into();
+    let around = || {
+        let QueryResult::SessionHistoryPage(page) = query(
+            &backend,
+            Query::SessionHistoryAround {
+                target: target.clone(),
+            },
+        )
+        .unwrap() else {
+            panic!("expected a bookmark page");
+        };
+        page
+    };
+    let middle = around();
+    assert_eq!(middle.view, first.view);
+    let before = middle.next_older.clone().expect("older records remain");
+    let older = || {
+        query(
+            &backend,
+            Query::SessionHistoryPage {
+                session: key.clone(),
+                before: Some(before.clone()),
+                anchor: None,
+            },
+        )
+    };
+    let QueryResult::SessionHistoryPage(page) = older().unwrap() else {
+        panic!("expected a continuation page")
+    };
+    assert_eq!(page.view, first.view);
+    append(&path, "appended", "entry-799", 0);
+    assert_eq!(older().unwrap_err().code, ErrorCode::HistoryResetRequired);
+    let fresh = around();
+    assert_ne!(fresh.view, middle.view);
+    assert_eq!(fresh.entries, middle.entries);
+}
+
+fn query(backend: &BackendHandle, query: Query) -> Result<QueryResult, BackendError> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut pending = None;
+    loop {
+        assert!(Instant::now() < deadline, "query did not settle");
+        if pending.is_none() {
+            match backend.query(query.clone()) {
+                Ok(request) => pending = Some(request),
+                Err(error) if error.code == ErrorCode::Busy => (),
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(request) = &pending {
+            match request.try_poll() {
+                Ok(RequestPoll::Ready(Err(error))) if error.code == ErrorCode::Busy => {
+                    pending = None
+                }
+                Ok(RequestPoll::Ready(result)) => return result,
+                Err(error) if error.code != ErrorCode::Busy => return Err(error),
+                _ => (),
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn append(path: &Path, id: &str, parent: &str, size_mib: usize) {
+    let mut writer = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    let raw = serde_json::json!({
+        "type": "custom", "customType": "page-budget-test",
+        "id": id, "parentId": parent, "data": "x".repeat(size_mib * MIB),
+    });
+    serde_json::to_writer(&mut writer, &raw).unwrap();
+    writer.write_all(b"\n").unwrap();
+}
+
+fn assert_record(page: &SessionHistoryPage, id: &str, parent: &str) {
+    assert_eq!(page.entries.len(), 1);
+    let meta = &page.entries[0].meta;
+    assert_eq!(meta.id.as_deref(), Some(id));
+    assert_eq!(meta.parent_id.as_deref(), Some(parent));
+    let raw = meta.raw.value();
+    let data = raw["data"].as_str().unwrap();
+    assert_eq!(data.len(), 9 * MIB);
+    assert!(data.bytes().all(|byte| byte == b'x'));
+    assert!(page.source_bytes <= (16 * MIB) as u64);
+    assert!(page.scanned_bytes <= (64 * MIB) as u64);
+}

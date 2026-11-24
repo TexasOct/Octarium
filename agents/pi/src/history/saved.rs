@@ -29,6 +29,48 @@ pub struct RecordedSelection {
     pub has_messages: bool,
 }
 
+/// A local fact at one position in the active native ancestry. The fold does
+/// not depend on whether the source retained that record's message body.
+#[derive(Default)]
+pub(super) struct SelectionState {
+    pub selection: RecordedSelection,
+    last_model_change: Option<ModelIdentity>,
+}
+
+pub(super) enum SelectionChange<'a> {
+    ModelMarker(&'a str, &'a str),
+    AssistantModel(&'a str, &'a str),
+    Thinking(&'a str),
+}
+
+impl SelectionState {
+    pub fn observe(&mut self, has_message: bool, change: Option<SelectionChange<'_>>) {
+        self.selection.has_messages |= has_message;
+        match change {
+            Some(SelectionChange::ModelMarker(provider, id)) => {
+                self.selection.model = Some(model(provider, id));
+                self.last_model_change = self.selection.model.clone();
+                self.selection.preceding_model_change = None;
+            }
+            Some(SelectionChange::AssistantModel(provider, id)) => {
+                self.selection.model = Some(model(provider, id));
+                self.selection.preceding_model_change = self.last_model_change.clone();
+            }
+            Some(SelectionChange::Thinking(level)) => {
+                self.selection.thinking = Some(ThinkingLevel::from(level.to_owned()));
+            }
+            None => {}
+        }
+    }
+}
+
+fn model(provider: &str, id: &str) -> ModelIdentity {
+    ModelIdentity {
+        provider: provider.to_owned(),
+        id: id.to_owned(),
+    }
+}
+
 pub struct SavedHistory {
     pub batch: HistoryBatch,
     pub selection: RecordedSelection,
@@ -38,12 +80,13 @@ pub struct SavedHistory {
 pub fn read_saved_history(path: &Path, expected: &SessionId) -> Result<SavedHistory> {
     let file = File::open(path).with_context(|| format!("Could not read {}", path.display()))?;
     let mut reader = BufReader::new(file);
-    let (header, mut entries) = read_records(&mut reader, expected)?;
+    let header = read_header(&mut reader, expected)?;
     if header.version.unwrap_or(1) < 3 {
-        entries =
+        let entries =
             crate::pi::offline::normalize_saved(path, &expected.0).map_err(anyhow::Error::msg)?;
+        return hydrate_records(path, expected, entries, None);
     }
-    hydrate_records(path, expected, entries, None)
+    read_current_body(path, expected, reader)
 }
 
 /// Decodes a captured current-format session file. The bounded saved-observer
@@ -54,12 +97,12 @@ pub fn read_saved_history_snapshot(
     expected: &SessionId,
     bytes: &[u8],
 ) -> Result<SavedHistory> {
-    hydrate_records(
-        path,
-        expected,
-        read_saved_snapshot_records(expected, bytes)?,
-        None,
-    )
+    let mut reader = BufReader::new(bytes);
+    let header = read_header(&mut reader, expected)?;
+    if header.version.unwrap_or(1) < 3 {
+        bail!("Read-only saved-history snapshots require version 3 or later");
+    }
+    read_current_body(path, expected, reader)
 }
 
 /// Decode a validated current-format source positioned just after its header.
@@ -104,6 +147,13 @@ fn read_records(
     mut reader: impl BufRead,
     expected: &SessionId,
 ) -> Result<(SessionHeaderWire, Vec<Value>)> {
+    let header = read_header(&mut reader, expected)?;
+    let mut entries = Vec::new();
+    for_each_record(reader, |raw| entries.push(raw))?;
+    Ok((header, entries))
+}
+
+fn read_header(mut reader: impl BufRead, expected: &SessionId) -> Result<SessionHeaderWire> {
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         bail!("Empty Pi session file");
@@ -120,9 +170,7 @@ fn read_records(
     {
         bail!("Pi session header does not match {expected}");
     }
-    let mut entries = Vec::new();
-    for_each_record(reader, |raw| entries.push(raw))?;
-    Ok((header, entries))
+    Ok(header)
 }
 
 fn for_each_record(mut reader: impl BufRead, mut accept: impl FnMut(Value)) -> Result<()> {
@@ -175,58 +223,43 @@ fn finish_history(path: &Path, expected: &SessionId, batch: HistoryBatch) -> Res
         branch.push(*entry);
         cursor = entry.meta.parent_id.as_deref();
     }
-    let mut selection = RecordedSelection::default();
-    let mut last_model_change = None;
+    let mut state = SelectionState::default();
     for entry in branch.into_iter().rev() {
-        if matches!(
+        let has_message = matches!(
             entry.kind,
             SessionEntryKind::Message(_)
                 | SessionEntryKind::CustomMessage(_)
                 | SessionEntryKind::BranchSummary(_)
                 | SessionEntryKind::Compaction(_)
-        ) {
-            selection.has_messages = true;
-        }
-        match &entry.kind {
+        );
+        let change = match &entry.kind {
             SessionEntryKind::ModelChange {
                 provider: Some(provider),
                 model_id: Some(id),
-            } => {
-                selection.model = Some(ModelIdentity {
-                    provider: provider.clone(),
-                    id: id.clone(),
-                });
-                last_model_change = selection.model.clone();
-                selection.preceding_model_change = None;
-            }
+            } => Some(SelectionChange::ModelMarker(provider, id)),
             SessionEntryKind::ThinkingLevelChange { level: Some(level) } => {
-                selection.thinking = Some(ThinkingLevel::from(level.clone()));
+                Some(SelectionChange::Thinking(level))
             }
             SessionEntryKind::Message(message)
                 if message.role == octarium_domain::session::message::MessageRole::Assistant
                     && message.raw["api"].as_str() != Some("pi-virtual") =>
             {
-                if let (Some(provider), Some(id)) = (
-                    message.raw["provider"].as_str(),
-                    message.raw["model"].as_str(),
-                ) {
-                    selection.model = Some(ModelIdentity {
-                        provider: provider.to_owned(),
-                        id: id.to_owned(),
-                    });
-                    selection.preceding_model_change = last_model_change.clone();
-                }
+                message.raw["provider"]
+                    .as_str()
+                    .zip(message.raw["model"].as_str())
+                    .map(|(provider, id)| SelectionChange::AssistantModel(provider, id))
             }
-            _ => {}
-        }
+            _ => None,
+        };
+        state.observe(has_message, change);
     }
     Ok(SavedHistory {
         batch,
-        selection,
+        selection: state.selection,
         observation: Box::new(observation::read(path, expected)),
     })
 }
-mod observation;
+pub(super) mod observation;
 
 #[cfg(test)]
 mod tests;

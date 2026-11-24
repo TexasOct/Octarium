@@ -18,7 +18,7 @@ use octarium_store::workspaces::{SessionReadRegistry, SessionReadSource};
 
 use crate::backend::LocalBackendWorker;
 
-const READ_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+pub(in crate::backend) const READ_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub(in crate::backend) struct ReadingState {
@@ -58,6 +58,19 @@ impl<A: crate::sessions::service::RuntimeAdapter + 'static> LocalBackendWorker<A
             || !self.resident_read_source_matches(id, source)
         {
             return Err(changed());
+        }
+        if let Some(cold) = self.cold_history(id) {
+            // The page worker checks the file stamp; this is branch evidence
+            // from that same pinned revision, not from the projected suffix.
+            let index = cold
+                .messages
+                .iter()
+                .position(|id| id == &target.entry_id)
+                .ok_or_else(missing)?;
+            return Ok(cold.messages.get(index + 8).cloned().or_else(|| {
+                (index + 1 < cold.messages.len())
+                    .then(|| cold.messages.last().expect("later message").clone())
+            }));
         }
         let body = self
             .state
@@ -172,8 +185,14 @@ impl<A: crate::sessions::service::RuntimeAdapter + 'static> LocalBackendWorker<A
                 ..SessionReadState::default()
             };
         }
-        let branch = conversation.canonical_branch_messages();
-        let latest = branch.as_ref().and_then(|entries| {
+        let owned;
+        let branch = if let Some(cold) = self.cold_history(id) {
+            Some(cold.messages.as_slice())
+        } else {
+            owned = conversation.canonical_branch_messages();
+            owned.as_deref()
+        };
+        let latest = branch.and_then(|entries| {
             entries.last().map(|entry_id| MessageKey {
                 session: source.session.clone(),
                 source_epoch: source.source_epoch,
@@ -247,14 +266,21 @@ impl<A: crate::sessions::service::RuntimeAdapter + 'static> LocalBackendWorker<A
                 "resident conversation does not match the admitted read source",
             ));
         }
-        let branch = {
+        let owned;
+        let branch = if let Some(cold) = self.cold_history(&through.session.session) {
+            // A durable CAS must not advance using evidence from a replaced
+            // or appended source. No body is read here.
+            cold.pin.validate()?;
+            Some(cold.messages.as_slice())
+        } else {
             let resource = self
                 .state
                 .sessions
                 .get(&through.session.session)
                 .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
             let conversation: ConversationSnapshot = resource.conversation().into();
-            conversation.canonical_branch_messages()
+            owned = conversation.canonical_branch_messages();
+            owned.as_deref()
         };
         let Some(branch) = branch else {
             return Err(BackendError::new(

@@ -106,7 +106,11 @@ fn opened() -> Harness {
 
 /// Replaces the harness composition with the real Pi file backend bound to
 /// `path`, keeping the deterministic queued jobs and trace.
-fn bind_pi_file_backend(h: &mut Harness, key: &octarium_api::identity::SessionKey, path: &Path) {
+pub(super) fn bind_pi_file_backend(
+    h: &mut Harness,
+    key: &octarium_api::identity::SessionKey,
+    path: &Path,
+) {
     use octarium_agent_protocol::{
         AgentKey, AgentRegistry, NativeSessionIdentity, NativeSessionRef,
     };

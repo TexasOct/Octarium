@@ -98,13 +98,13 @@ the source native ID, workspace, title and timestamp through the registered
 catalog. Pagination is bounded to 128 pages, 4,096 sessions and 8 MiB, with duplicate
 identities/cursors refused. The owned catalog process is reaped on every outcome.
 
-Loading activates a conversation, so opening a saved tab does not load it.
-`AgentCatalog::requires_runtime_history` defers history acquisition to explicit
-runtime admission: Connect or an admitted disconnected first input uses the
-existing execution reservation before exact `session/load`, then correlated
-history bootstrap adopts its authoritative batch. The first input keeps its
-original completion and deadline through connection, bootstrap and once-only
-delivery; neither opening nor merely staging a draft activates the runtime.
+Opening an already-bound saved ACP session opts into runtime admission. It
+reserves execution capacity and resumes the exact native session with `session/load`;
+correlated bootstrap adopts the replay. The open receipt confirms retention, not
+a successful attachment. Repeated opens of an already-retained session do not
+start another load. A draft, discovery, or a history query cannot activate ACP.
+Connect and an admitted first input still use the same admission path. The input
+keeps its original completion and deadline through bootstrap and once-only delivery.
 An unattached session with no retained history reports NotRunning rather than a
 successful empty transcript. Already-retained history stays readable after release.
 The opaque locator captures native ID, workspace and process/storage authority;

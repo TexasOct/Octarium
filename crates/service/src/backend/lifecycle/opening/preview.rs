@@ -18,13 +18,22 @@ use crate::{
     sessions::service::RuntimeAdapter,
 };
 
-fn history_outcome(result: Result<QueryResult, BackendError>) -> RetainedOutcome {
+pub(in crate::backend) fn retain_query_outcome(
+    result: &Result<QueryResult, BackendError>,
+) -> RetainedOutcome {
     match result {
-        Ok(QueryResult::SessionHistoryPage(_) | QueryResult::SessionHistoryPreview(_)) => {
-            RetainedOutcome::TransientCompleted
-        }
-        other => RetainedOutcome::Query(other.map(Box::new)),
+        Ok(
+            QueryResult::SessionHistoryPage(_)
+            | QueryResult::SessionHistoryPreview(_)
+            | QueryResult::History(_),
+        ) => RetainedOutcome::TransientCompleted,
+        Ok(other) => RetainedOutcome::Query(Ok(Box::new(other.clone()))),
+        Err(error) => RetainedOutcome::Query(Err(error.clone())),
     }
+}
+
+fn history_outcome(result: Result<QueryResult, BackendError>) -> RetainedOutcome {
+    retain_query_outcome(&result)
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
@@ -84,6 +93,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             PreviewPending {
                 key: key.clone(),
                 page_fence: None,
+                exact_history: false,
+                pin: None,
                 completion,
                 result: None,
             },
@@ -271,7 +282,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         let validation = self
             .validate_session(&pending.key)
-            .and_then(|()| self.validate_page_fence(pending.page_fence.as_ref()));
+            .and_then(|()| self.validate_page_fence(pending.page_fence.as_ref()))
+            .and_then(|()| match (&pending.pin, &candidate) {
+                // Exact saved bytes belong to the revision they were read
+                // from; a replaced or appended source must not publish them.
+                (Some(pin), Ok(_)) if !pin.is_current() => Err(BackendError::new(
+                    ErrorCode::HistoryResetRequired,
+                    "saved history changed while reading; request history again",
+                )),
+                _ => Ok(()),
+            });
         if let Err(error) = &validation
             && pending.page_fence.is_some()
             && let Some(logger) = self.state.services.runtime.logger()
@@ -400,6 +420,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .push_back(PreviewPending {
                 key,
                 page_fence: None,
+                exact_history: false,
+                pin: None,
                 completion,
                 result: None,
             });

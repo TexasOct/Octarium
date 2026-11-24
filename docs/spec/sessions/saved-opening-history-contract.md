@@ -80,9 +80,10 @@ clear eligibility for new selections. Matching only an opaque/pathless ID is
 insufficient. Native-cache
 updates occur only after source/agent preflight and durable admission succeed;
 failed explicit sources/admission preserve the prior cache and publish no resource.
-Retention is idempotent;
-opening starts no conversational runtime, setter or rename. Codex catalog reads
-use a bounded catalog-only App Server connection, never thread/start or resume.
+Retention is idempotent. Opening only requests conversational runtime admission
+for adapters that opt in to saved-open resume (currently ACP). Opening does not
+submit an input, setter or rename. Codex catalog reads use a bounded catalog-only
+App Server connection, never thread/start or resume.
 
 Bindings live beside membership and `session_agents` in activated
 `BackendStateV2`, not in workspace sidecars. An explicit legacy Pi source without
@@ -137,12 +138,15 @@ remains independent. Query dispatch does not reread the saved file.
 
 `AgentCatalog::requires_runtime_history` defaults to false. An adapter whose native
 load activates a conversation returns true. Its discovery may start a bounded
-initialize/list-only process, but opening and dormant Retry do not invoke load or
-start a conversational runtime. They skip offline history hydration without
-inventing a read failure. Explicit runtime admission takes the normal execution
-reservation before exact native load; correlated bootstrap then installs history.
-Neither a missing load capability nor a failed native restore permits a fresh
-conversation fallback or replay of an accepted prompt.
+initialize/list-only process. Offline history queries and dormant history Retry
+do not invoke native load or invent a read failure. `resume_saved_on_open` is a
+separate, default-off policy: ACP opts in on first retention via an explicit open
+of a confirmed saved binding, including a selected tab restored from the Dock.
+It uses the same execution reservation as Connect, followed by exact native load
+and correlated history bootstrap. `SessionOpened` does not wait for or certify
+that attachment. Duplicate opens, draft creation and discovery do not authorize
+a start. Neither a missing load capability nor a failed native restore permits a
+fresh conversation fallback or replay of an accepted prompt.
 
 An unattached resource without retained history returns session-scoped NotRunning,
 `History requires an attached runtime`, rather than successful empty history.
@@ -166,6 +170,21 @@ the source. Later entries in the same drain do not repeat the fault. Preserve
 the original prompt's terminal receipt and preview settlement; do not substitute
 a new prompt, discard custody or return successful truncated history even if the
 underlying storage becomes readable again.
+
+### Dormant tail windows
+
+An already confirmed saved Pi source with no runtime, start or retirement in
+flight may open as a bounded tail window instead of a complete reducer state.
+The window carries `ReadingWindow` offsets, and the same pinned reader answers
+strict pages, exact `Query::History` reads, unread counts and bookmark
+boundaries. The window is reading scope only: it is never applied as a full
+replay, never replaces branch evidence and never authorizes a runtime start.
+`prompt`, runtime intents and settings setters first promote the pinned revision
+to a complete reducer state; a failed read stays retryable instead of becoming a
+partial bootstrap. An append or replacement under the pin drops the window and
+requires a Retry, and retirement clears pins before reader cleanup. Unbound
+imports, discovered-but-unconfirmed sources, live sessions and adapters without
+an index keep the complete read.
 
 ## 4. Validation and error matrix
 

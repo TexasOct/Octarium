@@ -107,6 +107,27 @@ impl AgentCatalog for PiCatalog {
             self.logger.clone(),
         )
     }
+    fn supports_history_index(&self) -> bool {
+        true
+    }
+    fn open_history_index(
+        &self,
+        workspace: &Path,
+        identity: &octarium_agent_protocol::NativeSessionIdentity,
+        limits: octarium_agent_protocol::HistoryIndexLimits,
+    ) -> Result<
+        Box<dyn octarium_agent_protocol::HistoryPageSource>,
+        octarium_agent_protocol::HistoryPageError,
+    > {
+        self.validate_identity(identity)?;
+        crate::history::pages::open_index_port(
+            file(&identity.locator)?,
+            &identity.session_id,
+            workspace,
+            limits,
+            self.logger.clone(),
+        )
+    }
     fn validate_identity(
         &self,
         identity: &octarium_agent_protocol::NativeSessionIdentity,

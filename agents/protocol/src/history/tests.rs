@@ -13,6 +13,28 @@ fn limits_are_nonzero_and_hard_bounded() {
     assert!(HistoryOpenLimits::new(0).is_err());
     assert!(HistoryOpenLimits::new(4 * 1024 * 1024 + 1).is_err());
     assert_eq!(HistoryOpenLimits::default().max_read_bytes(), 65537);
+    for (bytes, records) in [
+        (0, 1),
+        (1, 0),
+        (512 * 1024 * 1024 + 1, 1),
+        (1, 256 * 1024 + 1),
+    ] {
+        assert!(HistoryIndexLimits::new(bytes, records).is_err());
+    }
+    let index = HistoryIndexLimits::new(64 * 1024, 31).unwrap();
+    assert_eq!((index.source_bytes(), index.records()), (64 * 1024, 31));
+    let entries = HistoryPageLimits::new(17).unwrap();
+    assert_eq!(entries.byte_budget(), None);
+    assert_eq!(
+        entries.with_byte_budget(1, 8192).unwrap().byte_budget(),
+        Some((1, 8192))
+    );
+    for (returned, scanned) in [(0, 1), (2, 1), (1, 64 * 1024 * 1024 + 1)] {
+        assert!(matches!(
+            entries.with_byte_budget(returned, scanned),
+            Err(HistoryPageError::InvalidLimits)
+        ));
+    }
 }
 
 #[test]
@@ -58,6 +80,16 @@ fn reader_is_object_safe_and_send_without_a_runtime() {
     fn send<T: Send>(_: &T) {}
     let mut reader: Box<dyn HistoryPageSource> = Box::new(Empty);
     send(&reader);
+    assert!(
+        reader
+            .saved_window(HistoryPageLimits::default())
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(
+        reader.read_exact_history(None),
+        Err(HistoryPageError::Catalog(AgentCatalogError::Unsupported))
+    ));
     assert!(
         reader
             .read(None, HistoryPageLimits::default())

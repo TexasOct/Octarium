@@ -86,6 +86,21 @@ pub trait AgentCatalog: Send + Sync {
     ) -> Result<Box<dyn crate::HistoryPageSource>, crate::HistoryPageError> {
         Err(AgentCatalogError::Unsupported.into())
     }
+    /// Configuration-only capability. Never scan a source or launch an agent.
+    fn supports_history_index(&self) -> bool {
+        false
+    }
+    /// Opt-in, worker-only index construction for bounded native bookmark reads.
+    /// Must neither retain old bodies nor activate a runtime. The caller owns
+    /// reuse, invalidation, and retirement of the pinned source.
+    fn open_history_index(
+        &self,
+        _workspace: &Path,
+        _identity: &crate::NativeSessionIdentity,
+        _limits: crate::HistoryIndexLimits,
+    ) -> Result<Box<dyn crate::HistoryPageSource>, crate::HistoryPageError> {
+        Err(AgentCatalogError::Unsupported.into())
+    }
     /// Revalidate the captured history owner's authority without source IO or
     /// runtime activation. Callers keep the original catalog for continuations
     /// and completion adoption, rather than recapturing today's ownership.
@@ -99,9 +114,14 @@ pub trait AgentCatalog: Send + Sync {
         Err(AgentCatalogError::Unsupported)
     }
     /// This implementation cannot hydrate dormant history without activating its
-    /// native conversation. Opening must not launch it: explicit runtime admission
-    /// and the correlated history bootstrap own that effect instead.
+    /// native conversation. A normal offline history read must not launch it.
     fn requires_runtime_history(&self, _session: &SessionId) -> bool {
+        false
+    }
+    /// Opt in to runtime admission on the first explicit open of an already
+    /// bound saved session. No discovery, history query, or draft creation
+    /// may use this policy as launch authority.
+    fn resume_saved_on_open(&self, _session: &SessionId) -> bool {
         false
     }
     /// Called only after discovery request/workspace fences have been accepted.

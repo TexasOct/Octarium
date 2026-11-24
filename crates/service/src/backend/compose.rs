@@ -71,7 +71,7 @@ impl LocalBackend {
             command_started: Arc::new(Mutex::new(HashMap::new())),
             command_completions: Mutex::new(HashMap::new()),
             query_completions: Mutex::default(),
-            admission: Mutex::new(lifecycle::Admission::new(sequence)),
+            admission: Mutex::new(lifecycle::Admission::new(sequence.clone())),
         });
         let state = BackendState {
             services: ServicesState {
@@ -139,6 +139,7 @@ impl LocalBackend {
             terminal_rx,
             reserved_rx,
             inner: Arc::clone(&inner),
+            sequence: sequence.clone(),
             state,
             command_rx,
             query_rx,

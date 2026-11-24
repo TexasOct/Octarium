@@ -174,13 +174,15 @@ the separately bounded full hydration required for opening or resuming a thread.
 
 ## Process and receipt ownership
 
-A readiness-driven worker owns protocol state and writes; a separate reaper owns
-physical exit. Accepted requests reserve bounded terminal capacity and settle once
-on response/refusal/disconnection. Startup retains the process handle before
-waiting for initialization. Stop closes admission, settles requests, terminates
-only the owned process group when needed and retains terminal evidence for poll.
-Wait errors are not promoted into observed process exit. No queue-custody drain
-proof is claimed. Native identity is never joined by labels, text or timestamps.
+An async Tokio worker task (running on an injected Tokio runtime handle or a
+fallback standalone runtime) owns protocol state, `AsyncFd` pipe I/O, and
+`SIGCHLD`/`try_wait` physical exit observation. Accepted requests reserve
+bounded terminal capacity and settle once on response/refusal/disconnection.
+Startup retains the process handle before waiting for initialization. Stop
+closes admission, settles requests, terminates only the owned process group
+when needed and retains terminal evidence for poll. Wait errors are not
+promoted into observed process exit. No queue-custody drain proof is claimed.
+Native identity is never joined by labels, text or timestamps.
 
 ## Module routes
 

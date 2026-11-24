@@ -26,6 +26,12 @@ pub(in crate::backend) struct PreparationAdmission {
 }
 
 impl PreparationAdmission {
+    /// Earliest queued admission probe. Only a contended capture schedules one,
+    /// so an idle worker has no reason to poll.
+    pub(in crate::backend) fn next_probe(&self) -> Option<Instant> {
+        self.pending.values().map(|entry| entry.next_probe).min()
+    }
+
     pub(in crate::backend) fn owns_session(&self, id: &SessionId) -> bool {
         self.pending
             .values()

@@ -6,8 +6,8 @@ use std::{
 };
 
 use octarium_agent_protocol::{
-    HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage, HistoryPageError,
-    HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
+    AgentCatalogError, HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage,
+    HistoryPageError, HistoryPageLimits, HistoryPageSource, NativeSessionIdentity,
 };
 use octarium_domain::{SessionId, session::history::SessionEntry};
 use serde_json::{Value, json};
@@ -158,6 +158,11 @@ impl CodexHistoryPages {
         anchor: Option<&str>,
         limits: HistoryPageLimits,
     ) -> Result<HistoryPage, HistoryPageError> {
+        // Native RPC reads have their own hard limits; they cannot yet promise
+        // an arbitrary caller budget before fetching the next batch.
+        if limits.byte_budget().is_some() {
+            return Err(AgentCatalogError::Unsupported.into());
+        }
         self.check_stamp()?;
         let mut scanned = 0;
         let head = self.batch(None, &mut scanned)?;

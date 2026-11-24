@@ -5,6 +5,7 @@ pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
     pub(super) terminal_rx: terminal::Inbox,
     pub(super) reserved_rx: provisioning::Inbox,
     pub(super) inner: Arc<Inner>,
+    pub(super) sequence: octarium_api::requests::RequestSequence,
     pub(super) state: BackendState<A>,
     pub(super) command_rx: RequestReceiver<Command, CommandResult>,
     pub(super) query_rx: RequestReceiver<Query, QueryResult>,
@@ -14,6 +15,33 @@ pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    /// Install the coalescing wake that ends the owner thread's idle wait.
+    ///
+    /// Admission and runtime events then drain immediately instead of waiting
+    /// for a poll interval; the owner still waits on [`Self::next_wake`] so
+    /// short internal deadlines keep their cadence.
+    pub fn set_worker_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.sequence.set_wake(Some(std::sync::Arc::clone(&wake)));
+        self.state.services.runtime.set_worker_wake(wake);
+    }
+
+    /// The earliest internal deadline that must interrupt an idle wait.
+    /// `None` means only admission, runtime events or the caller's stop can
+    /// advance the worker.
+    pub fn next_wake(&self) -> Option<std::time::Instant> {
+        let probe = self.state.lifecycle.preparations.next_probe();
+        let refresh = self
+            .state
+            .services
+            .reading
+            .last_refresh
+            .map(|last| last + session::reading::READ_REFRESH_INTERVAL);
+        match (probe, refresh) {
+            (Some(probe), Some(refresh)) => Some(probe.min(refresh)),
+            (probe, refresh) => probe.or(refresh),
+        }
+    }
+
     pub(super) fn log_command_result(
         &self,
         request: &RequestId,
@@ -529,6 +557,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         self.reconcile_extensions();
+        self.refresh_cold_sources(std::time::Instant::now());
         self.prune_history_pages(false);
         self.expire_inspections(std::time::Instant::now());
         self.tick_child_history(&mut changed);

@@ -96,6 +96,7 @@ mod attached_initialization;
 mod backend_operations;
 mod catalog_history;
 mod close_ownership;
+mod cold_history;
 mod controller_settings;
 mod editor_observation;
 mod exact_release;
@@ -1269,3 +1270,17 @@ impl FakeRuntime {
 }
 
 mod preview_lane;
+
+#[test]
+fn idle_worker_schedules_no_poll_interval() {
+    let mut harness = harness();
+    // One pump drains nothing and completes the first read-registry refresh, so
+    // an idle worker has no short internal deadline left to poll for.
+    harness.worker.pump();
+    let now = std::time::Instant::now();
+    let next = harness.worker.next_wake();
+    assert!(
+        next.is_none_or(|next| next >= now + std::time::Duration::from_millis(200)),
+        "an idle worker must not schedule a poll interval: {next:?}"
+    );
+}

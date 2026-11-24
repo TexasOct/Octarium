@@ -16,6 +16,7 @@ pub mod subagents;
 pub use command::{CommandKind, PiCommand, PiPromptImage, PiRequest, StreamingBehavior};
 pub use content::ContentBlockWire;
 pub(crate) use content::normalize_block;
+pub(crate) use decode::context_tokens_from_usage;
 pub use decode::{decode_record, normalize_compaction_result, normalize_message};
 pub use delta::MessageDeltaWire;
 pub(crate) use event::unknown_session_event;

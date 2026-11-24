@@ -36,6 +36,16 @@ fn history_pages_join_native_batches_and_reset_after_source_change() {
         .open_history_pages(&workspace, &native, HistoryOpenLimits::default())
         .unwrap();
     let limit = HistoryPageLimits::new(32).unwrap();
+    let requests_path = workspace.join("catalog-requests.jsonl");
+    let before_refusal = std::fs::read(&requests_path).unwrap();
+    let strict = limit.with_byte_budget(512 * 1024, 2 * 1024 * 1024).unwrap();
+    assert!(matches!(
+        source.read(None, strict),
+        Err(HistoryPageError::Catalog(
+            octarium_agent_protocol::AgentCatalogError::Unsupported
+        ))
+    ));
+    assert_eq!(std::fs::read(&requests_path).unwrap(), before_refusal);
     let tail = source.read(None, limit).unwrap();
     assert_eq!(tail.entries.len(), 32);
     assert_eq!(

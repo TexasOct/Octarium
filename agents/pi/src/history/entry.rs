@@ -19,29 +19,45 @@ pub(crate) fn validate_child_history_records(
     }
     let mut ids = std::collections::HashSet::new();
     for entry in entries {
-        let kind = entry
-            .get("type")
-            .and_then(Value::as_str)
-            .filter(|kind| !kind.is_empty() && kind.len() <= 256)
-            .ok_or("invalid child history entry type")?;
-        if kind == "session" {
-            continue;
-        }
-        let id = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty() && id.len() <= 256)
-            .ok_or("missing original child entry ID")?;
-        match entry.get("parentId") {
-            Some(Value::Null) => {}
-            Some(Value::String(id)) if !id.is_empty() && id.len() <= 256 => {}
-            _ => return Err("invalid child parent ID".into()),
-        }
-        if !ids.insert(id) {
+        if let Some(identity) = saved_record_identity(entry)?
+            && !ids.insert(identity.id)
+        {
             return Err("duplicate child entry ID".into());
         }
     }
     Ok(())
+}
+
+pub(crate) struct SavedRecordIdentity<'a> {
+    pub id: &'a str,
+    pub parent: Option<&'a str>,
+}
+
+/// Exact source ID and parent before decoding can coerce either field. A
+/// session header has no entry identity; callers decide where it is allowed.
+pub(crate) fn saved_record_identity(
+    entry: &Value,
+) -> Result<Option<SavedRecordIdentity<'_>>, &'static str> {
+    let bounded = |s: &str| !s.is_empty() && s.len() <= 256;
+    let kind = entry
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|s| bounded(s))
+        .ok_or("invalid child history entry type")?;
+    if kind == "session" {
+        return Ok(None);
+    }
+    let id = entry
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| bounded(s))
+        .ok_or("missing original child entry ID")?;
+    let parent = match entry.get("parentId") {
+        Some(Value::Null) => None,
+        Some(Value::String(id)) if bounded(id) => Some(id.as_str()),
+        _ => return Err("invalid child parent ID"),
+    };
+    Ok(Some(SavedRecordIdentity { id, parent }))
 }
 
 pub fn decode_history_batch(data: Value) -> HistoryBatch {
@@ -135,7 +151,12 @@ pub(crate) fn decode_session_entry(raw: Value) -> SessionEntry {
             entry_type: fields.entry_type,
         },
     };
-    let meta = EntryMeta::new(fields.id, fields.parent_id, fields.timestamp, raw);
+    let meta = EntryMeta::new(
+        fields.id,
+        fields.parent_id,
+        fields.timestamp,
+        HistoryRaw::compact(raw),
+    );
 
     // Only these native saved wrappers may reconcile semantically with their
     // differently enveloped live message. Ordinary `message` entries remain

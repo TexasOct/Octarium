@@ -1,4 +1,4 @@
-//! Original observers for an explicit post-open process attachment intent.
+//! Original observers and saved-open requests for process attachment.
 use octarium_api::identity::RuntimeLease;
 
 use super::super::feedback_error;
@@ -19,13 +19,14 @@ pub(in crate::backend) struct PendingRuntimeIntent {
 enum RuntimeCompletion {
     Command(CommandCompletion),
     Reserved(std::sync::mpsc::Sender<Result<RuntimeLease, BackendError>>),
+    SavedOpen(SessionKey),
 }
 
 impl RuntimeCompletion {
     fn id(&self) -> Option<&RequestId> {
         match self {
             Self::Command(completion) => Some(completion.id()),
-            Self::Reserved(_) => None,
+            Self::Reserved(_) | Self::SavedOpen(_) => None,
         }
     }
 
@@ -111,6 +112,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         completion: CommandCompletion,
     ) {
         self.admit_runtime_continuation(key, completion, RuntimeContinuation::Connect);
+    }
+
+    pub(in crate::backend) fn admit_saved_open_restore(&mut self, key: &SessionKey) {
+        let runtime = &self.state.services.runtime;
+        if runtime.retirement_started() || runtime.native_session_id(&key.session).is_none() {
+            return;
+        }
+        if !runtime.agent_catalog().resume_saved_on_open(&key.session) {
+            return;
+        }
+        self.admit_runtime_observer(
+            key.clone(),
+            RuntimeIntentObserver {
+                completion: RuntimeCompletion::SavedOpen(key.clone()),
+                continuation: RuntimeContinuation::Connect,
+                deadline: None,
+            },
+        );
     }
 
     pub(in crate::backend) fn admit_command_discovery_intent(
@@ -294,6 +313,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     )),
                 });
                 let _ = completion.send(result);
+            }
+            RuntimeCompletion::SavedOpen(key) => {
+                // Native startup failures already publish Crashed and a diagnostic.
+                // Admission refusals (e.g. full capacity) do not change the open receipt.
+                if let Err(error) = result
+                    && !matches!(
+                        error.code,
+                        ErrorCode::WorkerFailed | ErrorCode::Closed | ErrorCode::Cancelled
+                    )
+                    && !self.prompt_prepared(&key)
+                {
+                    let _ = self.inner.hub.publish(|_| BackendEvent::Diagnostic {
+                        resource: octarium_api::identity::ResourceKey::Session(key),
+                        error,
+                    });
+                }
             }
         }
     }
@@ -820,6 +855,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             && let Err(error) = self.validate_reserved_start_selection(key)
         {
             return Some(Err(error));
+        }
+        match self.prepare_cold_runtime(key) {
+            Ok(false) => return None,
+            Err(error) if error.code == ErrorCode::Busy => return None,
+            Err(error) => return Some(Err(error)),
+            Ok(true) => {}
         }
         let selection = self.startup_selection(id);
         let prior = self

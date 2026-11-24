@@ -48,8 +48,8 @@ pub use custody::{QueueCustody, QueueDispatchGate, QueueDispatchHold, QueueDispa
 pub use error::{AgentCatalogError, AgentCommandError, AgentStartError, AgentStopOutcome};
 pub use event::{AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation, ObservationOrigin};
 pub use history::{
-    HistoryContinuation, HistoryCursorScope, HistoryOpenLimits, HistoryPage, HistoryPageError,
-    HistoryPageLimits, HistoryPageSource,
+    HistoryContinuation, HistoryCursorScope, HistoryIndexLimits, HistoryOpenLimits, HistoryPage,
+    HistoryPageError, HistoryPageLimits, HistoryPageSource, SavedHistoryWindow,
 };
 pub use identity::{
     AgentIdentity, AgentKey, AgentVersion, Generation, NativeSessionIdentity, NativeSessionRef,

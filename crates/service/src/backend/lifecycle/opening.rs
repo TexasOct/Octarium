@@ -33,6 +33,8 @@ pub(in crate::backend) struct OpeningState {
     pub(in crate::backend) sessions: HashMap<SessionId, RetainedOpening>,
     pub(in crate::backend) open_epochs: HashMap<SessionId, u64>,
     history_queries: Vec<(SessionKey, u64, Option<String>, QueryCompletion)>,
+    /// Source-stamp probe interval for dormant tail windows.
+    cold_refresh: Option<std::time::Instant>,
     #[cfg(test)]
     hold_next_saved_registration: bool,
 }
@@ -45,9 +47,29 @@ pub(in crate::backend) struct RetainedOpening {
     catalog_context: u64,
     pub(in crate::backend) source_revision: u64,
     history_loading: bool,
+    pub(in crate::backend) cold: Option<ColdHistory>,
     transitioned: bool,
     pub(in crate::backend) history_error: Option<BackendError>,
     deferred_catalog_diagnostics: Vec<String>,
+}
+
+pub(in crate::backend) struct ColdHistory {
+    pub pin: crate::backend::history::pages::PinnedIndex,
+    pub messages: Vec<String>,
+    pub window: octarium_api::snapshots::ReadingWindow,
+    /// Selection recorded by the same revision, reused when Pi promotes the
+    /// window to a full reducer state.
+    pub selection: octarium_agent_protocol::RecordedSelection,
+}
+
+enum LoadedHistory {
+    Full(SavedOpening),
+    Cold(
+        crate::backend::history::pages::PinnedIndex,
+        octarium_agent_protocol::RecordedSelection,
+        octarium_agent_protocol::SavedHistoryWindow,
+    ),
+    Hydrated(octarium_domain::session::history::HistoryBatch),
 }
 
 enum Pending {
@@ -69,15 +91,31 @@ enum Outcome {
         SessionKey,
         u64,
         u64,
-        Box<Result<SavedOpening, BackendError>>,
+        Box<Result<LoadedHistory, BackendError>>,
         Arc<dyn octarium_agent_protocol::AgentCatalog>,
     ),
     Catalog(SessionKey, u64, u64, Result<OfflineSettings, String>),
 }
 
+impl PreviewPending {
+    fn refused(key: SessionKey, completion: QueryCompletion, error: BackendError) -> Self {
+        Self {
+            key,
+            page_fence: None,
+            exact_history: false,
+            pin: None,
+            completion,
+            result: Some(Err(error)),
+        }
+    }
+}
+
 struct PreviewPending {
     key: SessionKey,
     page_fence: Option<crate::backend::history::pages::Fence>,
+    exact_history: bool,
+    /// Exact saved reads publish only when the pinned revision still matches.
+    pin: Option<crate::backend::history::pages::PinnedIndex>,
     completion: QueryCompletion,
     // An original terminal request can be observed without proposing any new
     // result. Active readers instead fill this when their accounted job returns.
@@ -257,6 +295,7 @@ impl OpeningState {
             sessions: HashMap::new(),
             open_epochs: HashMap::new(),
             history_queries: Vec::new(),
+            cold_refresh: None,
             #[cfg(test)]
             hold_next_saved_registration: false,
         }
@@ -279,9 +318,11 @@ pub(in crate::backend) fn session_error(
     error
 }
 
+mod cold;
 mod complete;
 mod history;
 mod pages;
 mod preview;
+pub(in crate::backend) use preview::retain_query_outcome;
 mod start;
 mod wait;

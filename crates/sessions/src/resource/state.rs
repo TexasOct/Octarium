@@ -178,9 +178,15 @@ impl SessionResource {
         message: &crate::domain::session::message::NormalizedMessage,
     ) {
         if self.summary.first_message.is_none() {
-            self.summary.first_message =
-                crate::domain::session::catalog::first_user_display_title(message)
-                    .map(std::sync::Arc::from);
+            self.cache_first_message_title(
+                crate::domain::session::catalog::first_user_display_title(message),
+            );
+        }
+    }
+
+    pub fn cache_first_message_title(&mut self, title: Option<String>) {
+        if self.summary.first_message.is_none() {
+            self.summary.first_message = title.map(std::sync::Arc::from);
         }
     }
 

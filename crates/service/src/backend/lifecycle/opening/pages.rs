@@ -13,7 +13,7 @@ use crate::{
 };
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
-    fn page_fence(&self, key: &SessionKey) -> Result<Fence, BackendError> {
+    pub(in crate::backend) fn page_fence(&self, key: &SessionKey) -> Result<Fence, BackendError> {
         self.validate_session(key)?;
         if !self.state.sessions.sessions.contains_key(&key.session) {
             return Err(BackendError::new(
@@ -145,6 +145,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             })?;
         let root = project.id.as_path().to_path_buf();
         let catalog = fence.authority.clone().expect("admitted page authority");
+        let runtime = &self.state.services.runtime;
+        let index_bookmark = required.is_some()
+            && catalog.supports_history_index()
+            && runtime.generation(&key.session).is_none()
+            && !runtime.is_starting(&key.session);
         let mut job = self
             .state
             .history
@@ -158,6 +163,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )
             .map_err(|failure| log_refusal(failure.cause, failure.error))?;
         job.required_entry = required.map(|t| t.entry_id.clone());
+        if let Some(cold) = self.cold_history(&key.session) {
+            job.use_pin(&cold.pin)?;
+        }
         let mut fence = job.fence();
         fence.bookmark = required.cloned();
         let mut producer = self
@@ -177,6 +185,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             PreviewPending {
                 key,
                 page_fence: Some(fence.clone()),
+                exact_history: false,
+                pin: None,
                 completion,
                 result: None,
             },
@@ -190,6 +200,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 let result = job
                     .read_logged(
                         |limits| catalog.open_history_pages(&root, &fence.native, limits),
+                        index_bookmark.then_some(|limits| {
+                            catalog.open_history_index(&root, &fence.native, limits)
+                        }),
                         logger.as_ref(),
                         sequence,
                     )
@@ -205,6 +218,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         Ok(())
     }
     pub(in crate::backend) fn prune_history_pages(&mut self, all: bool) {
+        if all {
+            for opening in self.state.sessions.opening.sessions.values_mut() {
+                opening.cold = None;
+            }
+        }
         let now = std::time::Instant::now();
         if !self.state.history.pages.needs_cleanup(now, all) {
             return;
