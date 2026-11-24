@@ -1,8 +1,11 @@
 //! Workspace display facts. Registry membership does not grant observation authority.
 use std::{collections::HashMap, path::PathBuf};
 
-use octarium_api::{WorkspaceKey, observe::summary::Activity as MemberActivity};
+use octarium_api::{
+    WorkspaceKey, observe::summary::Activity as MemberActivity, terminal_agents::TerminalAgentKind,
+};
 use octarium_i18n::message::MessageId;
+use octarium_ui_files::git::reader::GitPresence;
 
 use super::binding::Mode;
 use crate::nsh::window::model::{Model, WorkspaceRow};
@@ -47,15 +50,20 @@ impl Activity {
 pub(super) struct GitFacts {
     pub(super) branch: Option<String>,
     pub(super) worktree: PathBuf,
+    pub(super) linked_worktree: bool,
 }
 
 impl GitFacts {
     pub(super) fn observed(model: &Model) -> Option<(&WorkspaceKey, Self)> {
         let scope = model.git.scope.as_ref()?;
+        if !matches!(model.git.presence, GitPresence::Repository) {
+            return None;
+        }
         let overview = model.git.overview.as_ref()?;
+        let repository = overview.repository()?;
+        let status = overview.status()?;
         let service = model.registry_service.as_ref()?;
         if !model.connected
-            || model.git.overview_error.is_some()
             || scope.request != model.request
             || model.registry_request != Some(model.request)
             || model.selected.as_ref() != Some(&scope.workspace)
@@ -66,8 +74,9 @@ impl GitFacts {
         Some((
             &scope.workspace,
             Self {
-                branch: overview.status.head.branch.clone(),
-                worktree: overview.repository.worktree_root.clone(),
+                branch: status.head.branch.clone(),
+                worktree: repository.worktree_root.clone(),
+                linked_worktree: repository.git_directory != repository.common_directory,
             },
         ))
     }
@@ -76,8 +85,11 @@ impl GitFacts {
 #[derive(Clone, PartialEq)]
 pub(super) struct Summary {
     pub(super) daemon: String,
+    pub(super) host_index: usize,
     pub(super) project: Option<String>,
+    pub(super) project_title: String,
     pub(super) git: Option<GitFacts>,
+    pub(super) agents: Vec<TerminalAgentKind>,
     pub(super) activity: Activity,
 }
 
@@ -86,6 +98,7 @@ impl Summary {
         model: &Model,
         row: &WorkspaceRow,
         git: &HashMap<WorkspaceKey, GitFacts>,
+        agents: &HashMap<WorkspaceKey, Vec<TerminalAgentKind>>,
         mode: Mode,
         valid: bool,
     ) -> Self {
@@ -96,10 +109,33 @@ impl Summary {
             .and_then(|_| model.server_hostname.as_ref())
             .cloned()
             .unwrap_or_else(|| row.key.backend.as_str().to_owned());
+        let host_index = model
+            .daemons
+            .iter()
+            .position(|d| {
+                d.service
+                    .as_ref()
+                    .is_some_and(|service| service.backend == row.key.backend)
+            })
+            .unwrap_or(0);
+        let fallback_git = model.workspace_git.get(&row.key).map(|item| GitFacts {
+            branch: item.branch.clone(),
+            worktree: item.worktree.clone(),
+            linked_worktree: item.linked_worktree,
+        });
         Self {
             daemon,
+            host_index,
             project: (mode == Mode::Activity).then(|| row.project.clone()),
-            git: valid.then(|| git.get(&row.key).cloned()).flatten(),
+            project_title: row.project.clone(),
+            git: valid
+                .then(|| git.get(&row.key).cloned().or(fallback_git))
+                .flatten(),
+            agents: if valid {
+                agents.get(&row.key).cloned().unwrap_or_default()
+            } else {
+                Vec::new()
+            },
             activity: if valid {
                 Activity::observed(model, &row.key)
             } else {

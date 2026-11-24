@@ -3,7 +3,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
-use octarium_ui_theme::style::{self, ColorRole, dimension};
+use octarium_ui_theme::style::{self, ColorRole, dimension, shape};
 
 use crate::menu;
 
@@ -26,6 +26,7 @@ pub struct Drawer {
     pub blocked: Memo<bool>,
     pub segments: Vec<OptionItem>,
     pub overflow: OptionItem,
+    pub on_close: Option<Rc<dyn Fn()>>,
     pub copy: Locale,
 }
 
@@ -39,8 +40,10 @@ impl Drawer {
             blocked,
             segments,
             overflow,
+            on_close,
             copy,
         } = self;
+        let has_close = on_close.is_some();
         view()
             .element_ref(&octarium_ui_theme::occlusion::region(move || {
                 overlay.get() && open.get()
@@ -71,6 +74,8 @@ impl Drawer {
                         .z_index(2)
                         .bg(style::color(ColorRole::Inset))
                         .border_color(style::color(ColorRole::InputBorder))
+                        .rounded_l(px(shape::PANE))
+                        .shadow_md()
                 },
             )
             .style_when(move || !open.get(), |s| s.hidden())
@@ -82,10 +87,39 @@ impl Drawer {
                     .h(px(dimension::PANE_HEADER))
                     .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                     .gap(px(dimension::SEGMENTED_GROUP_GAP))
-                    .children(
-                        segments
-                            .into_iter()
-                            .map(|option| segment(option, blocked, copy)),
+                    .border_b(px(dimension::BORDER))
+                    .border_color(style::color(ColorRole::SoftBorder))
+                    .child(when(move || overlay.get() && has_close, {
+                        let on_close = on_close.clone();
+                        move || {
+                            let close = on_close.clone();
+                            style::icon_action("chevron-left")
+                                .disabled(move || blocked.get())
+                                .accessibility_label(move || {
+                                    Some(
+                                        copy.with(|i18n| {
+                                            i18n.borrow_mut().tr(MessageId::ShellHideInspector, &[])
+                                        })
+                                        .into(),
+                                    )
+                                })
+                                .on_press(move || {
+                                    if let Some(close) = &close {
+                                        close();
+                                    }
+                                })
+                        }
+                    }))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(dimension::SEGMENTED_GROUP_GAP))
+                            .children(
+                                segments
+                                    .into_iter()
+                                    .map(|option| segment(option, blocked, copy)),
+                            ),
                     )
                     .child(view().flex_1().min_w(px(0.0)))
                     .child(menu::panel_menu(

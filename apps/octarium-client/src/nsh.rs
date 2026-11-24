@@ -49,19 +49,50 @@ pub(crate) fn retain_preference_shutdown(
 }
 
 type PresentationStore = octarium_store::persistence::client_store::ClientStore;
+type PreparedPresentationStore = octarium_store::persistence::client_store::PreparedClientStore;
+static PREPARED_PRESENTATION: std::sync::Mutex<Option<Result<PreparedPresentationStore, String>>> =
+    std::sync::Mutex::new(None);
 static PRESENTATION: std::sync::OnceLock<Result<PresentationStore, String>> =
     std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+fn prepare_presentation_store() {
+    let mut slot = PREPARED_PRESENTATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if slot.is_none() && PRESENTATION.get().is_none() {
+        *slot = Some(
+            PresentationStore::prepare(&crate::preferences::client_directory())
+                .map_err(|e| e.to_string()),
+        );
+    }
+}
+
 fn presentation_store() -> Result<PresentationStore, String> {
     PRESENTATION
         .get_or_init(|| {
-            PresentationStore::open(&crate::preferences::client_directory())
-                .map_err(|e| e.to_string())
+            let prepared = PREPARED_PRESENTATION
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take();
+            let runtime = crate::async_runtime::runtime();
+            match prepared {
+                Some(Ok(prepared)) => prepared.start_on(runtime).map_err(|e| e.to_string()),
+                Some(Err(error)) => Err(error),
+                None => {
+                    PresentationStore::open_on(&crate::preferences::client_directory(), runtime)
+                        .map_err(|e| e.to_string())
+                }
+            }
         })
         .clone()
 }
 
 #[cfg(target_os = "macos")]
 fn finish_preferences() {
+    *PREPARED_PRESENTATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = None;
     if let Some(Ok(store)) = PRESENTATION.get() {
         use octarium_store::persistence::client_store::FlushOutcome;
         let result = store.flush(std::time::Duration::from_secs(2));

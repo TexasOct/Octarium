@@ -51,6 +51,71 @@ pub fn tint(role: ColorRole, opacity: f32) -> RoleColor {
     color(role).opacity(opacity)
 }
 
+fn translucent(light_alpha: f32, dark_alpha: f32) -> AdaptiveColor {
+    AdaptiveColor::new(
+        nsh_core::color::rgb(crate::design::surface::INK_LIGHT)
+            .to_hsla()
+            .alpha(light_alpha),
+        nsh_core::color::rgb(crate::design::surface::INK_DARK)
+            .to_hsla()
+            .alpha(dark_alpha),
+    )
+}
+
+/// Subtle translucent fill for pill controls and chips, blended over any surface.
+pub fn surface_tint() -> AdaptiveColor {
+    translucent(
+        crate::design::surface::REST_LIGHT_ALPHA,
+        crate::design::surface::REST_DARK_ALPHA,
+    )
+}
+
+/// Translucent hover fill blended over the underlying surface.
+pub fn hover_surface() -> AdaptiveColor {
+    translucent(
+        crate::design::surface::HOVER_LIGHT_ALPHA,
+        crate::design::surface::HOVER_DARK_ALPHA,
+    )
+}
+
+/// Translucent pressed and neutral-selected fill.
+pub fn raised_surface() -> AdaptiveColor {
+    translucent(
+        crate::design::surface::RAISED_LIGHT_ALPHA,
+        crate::design::surface::RAISED_DARK_ALPHA,
+    )
+}
+
+/// Subtle translucent hairline border for pill controls.
+pub fn surface_border() -> AdaptiveColor {
+    translucent(
+        crate::design::surface::BORDER_LIGHT_ALPHA,
+        crate::design::surface::BORDER_DARK_ALPHA,
+    )
+}
+
+/// Translucent accent-tinted selection fill (adapts to the active ThemePreset).
+pub fn selection_surface() -> RoleColor {
+    tint(
+        ColorRole::Accent,
+        crate::design::surface::SELECTION_FILL_ALPHA,
+    )
+}
+
+/// Translucent accent-tinted selection border (adapts to the active ThemePreset).
+pub fn selection_border() -> RoleColor {
+    tint(
+        ColorRole::Accent,
+        crate::design::surface::SELECTION_BORDER_ALPHA,
+    )
+}
+
+/// Host indicator dot color by daemon index (`--h1`..`--h4`).
+pub fn host_dot_color(index: usize) -> AdaptiveColor {
+    let pair = crate::design::surface::host_color(index);
+    AdaptiveColor::rgb(pair.light, pair.dark)
+}
+
 /// The app theme: shadcn's token names bound onto Modern roles.
 ///
 /// Components read these names (`background`, `primary`, `muted-foreground`, …)
@@ -169,6 +234,18 @@ pub trait ModernStyled: Styled + Sized {
             .rounded(px(shape::CARD))
     }
 
+    /// Unified popup menu surface: overlay fill, soft border, card corner,
+    /// compact padding and elevation shadow.
+    fn modern_menu_card(self) -> Self {
+        self.min_w(px(0.0))
+            .bg(color(ColorRole::Overlay))
+            .border(px(dimension::BORDER))
+            .border_color(color(ColorRole::Border))
+            .rounded(px(shape::CARD))
+            .p(px(dimension::COMPOSER_POPUP_INSET))
+            .shadow_md()
+    }
+
     /// An inset surface inside a pane (code, tool payloads, fields).
     fn modern_inset(self) -> Self {
         self.min_w(px(0.0))
@@ -195,7 +272,7 @@ pub fn action() -> View {
         .px(px(space::SM))
         .gap(px(space::XS))
         .rounded(px(shape::CONTROL))
-        .bg(color(ColorRole::Raised))
+        .bg(surface_tint())
         .text_color(color(ColorRole::Text))
         .modern_type(typography::UI)
 }
@@ -241,16 +318,16 @@ pub fn files_tree_row() -> View {
         .rounded(px(dimension::FILE_TREE_ROW_RADIUS))
         .modern_type(typography::FILE_TREE_LABEL)
         .font_family(typography::FILE_TREE_FAMILY)
-        .selected(|style| style.bg(color(ColorRole::Inset)))
+        .selected(|style| style.bg(surface_tint()))
         .hover(|style| {
             style
-                .bg(color(ColorRole::Hover))
-                .selected(|style| style.bg(color(ColorRole::Inset)))
+                .bg(hover_surface())
+                .selected(|style| style.bg(surface_tint()))
         })
         .active(|style| {
             style
-                .bg(color(ColorRole::Raised))
-                .selected(|style| style.bg(color(ColorRole::Inset)))
+                .bg(raised_surface())
+                .selected(|style| style.bg(surface_tint()))
         })
 }
 
@@ -272,15 +349,15 @@ pub fn files_tree_guides(depth: usize) -> View {
         }))
 }
 
-/// Agent inventory command root: Chrome is shared by hover and selection.
+/// Agent inventory command root: Hover and Selection follow the clean sidebar row palette.
 pub fn agent_row() -> View {
     row()
         .hover(|style| {
             style
-                .bg(color(ColorRole::Chrome))
-                .selected(|style| style.bg(color(ColorRole::Chrome)))
+                .bg(hover_surface())
+                .selected(|style| style.bg(selection_surface()))
         })
-        .selected(|style| style.bg(color(ColorRole::Chrome)))
+        .selected(|style| style.bg(selection_surface()))
 }
 /// Settings category navigation; icons have an explicit gap and selection
 /// stays neutral, distinct from the accent-colored value selection.
@@ -327,12 +404,9 @@ pub fn settings_select() -> nsh_base::SelectElement {
             |s| s.w_full(),
         )
         .popup_style(|s| {
-            s.w(px(dimension::SETTINGS_PICKER_POPUP))
+            s.modern_menu_card()
+                .w(px(dimension::SETTINGS_PICKER_POPUP))
                 .max_w(percentage(0.9))
-                .bg(color(ColorRole::Overlay))
-                .border(px(dimension::BORDER))
-                .border_color(color(ColorRole::Border))
-                .rounded(px(shape::CONTROL))
                 .p(px(space::SM))
                 .gap(px(space::SM))
         })
@@ -340,7 +414,7 @@ pub fn settings_select() -> nsh_base::SelectElement {
         .item_style(|s| {
             s.px(px(space::MD))
                 .py(px(space::SM))
-                .rounded(px(shape::CONTROL))
+                .rounded(px(shape::PICKER_OPTION))
                 .modern_type(typography::SETTINGS_ROW)
                 .text_color(color(ColorRole::Body))
         })
@@ -414,15 +488,11 @@ fn icon_action_size(name: &str, icon_size: f32) -> nsh_base::ButtonElement {
         .h(px(dimension::CONTROL_HEIGHT))
         .rounded(px(shape::CONTROL))
         .text_color(color(ColorRole::Muted))
-        .hover(|style| {
-            style
-                .bg(color(ColorRole::Hover))
-                .text_color(color(ColorRole::Text))
-        })
-        .active(|style| style.bg(color(ColorRole::Raised)))
+        .hover(|style| style.bg(hover_surface()).text_color(color(ColorRole::Text)))
+        .active(|style| style.bg(raised_surface()))
         .selected_style(|style| {
             style
-                .bg(color(ColorRole::Raised))
+                .bg(raised_surface())
                 .text_color(color(ColorRole::Text))
         })
         .disabled_style(|style| style.opacity(disabled_opacity()))
@@ -526,12 +596,12 @@ pub fn selectable_card() -> nsh_base::ButtonElement {
         .border_color(color(ColorRole::Border))
         .text_color(color(ColorRole::Muted))
         .modern_type(typography::UI)
-        .hover(|s| s.bg(color(ColorRole::Hover)))
-        .active(|s| s.bg(color(ColorRole::Raised)))
+        .hover(|s| s.bg(hover_surface()))
+        .active(|s| s.bg(raised_surface()))
         .selected_style(|s| {
-            s.bg(color(ColorRole::Selection))
+            s.bg(selection_surface())
                 .text_color(color(ColorRole::Accent))
-                .border_color(color(ColorRole::SelectionBorder))
+                .border_color(selection_border())
         })
         .disabled_style(|s| s.opacity(disabled_opacity()))
 }
@@ -548,15 +618,11 @@ pub fn label_action(name: &str) -> nsh_base::ButtonElement {
         .rounded(px(shape::CONTROL))
         .modern_type(typography::UI)
         .text_color(color(ColorRole::Muted))
-        .hover(|style| {
-            style
-                .bg(color(ColorRole::Hover))
-                .text_color(color(ColorRole::Text))
-        })
-        .active(|style| style.bg(color(ColorRole::Raised)))
+        .hover(|style| style.bg(hover_surface()).text_color(color(ColorRole::Text)))
+        .active(|style| style.bg(raised_surface()))
         .selected_style(|style| {
             style
-                .bg(color(ColorRole::Raised))
+                .bg(raised_surface())
                 .text_color(color(ColorRole::Text))
         })
         .disabled_style(|style| style.opacity(disabled_opacity()))
@@ -599,18 +665,14 @@ fn control_feedback(base: View) -> View {
 
 /// The shared pointer and disabled states, without a focus outline box.
 fn feedback(base: View) -> View {
-    base.hover(|style| {
-        style
-            .bg(color(ColorRole::Hover))
-            .text_color(color(ColorRole::Text))
-    })
-    .active(|style| style.bg(color(ColorRole::Raised)))
-    .selected(|style| {
-        style
-            .bg(color(ColorRole::Raised))
-            .text_color(color(ColorRole::Text))
-    })
-    .disabled_style(|style| style.opacity(disabled_opacity()))
+    base.hover(|style| style.bg(hover_surface()).text_color(color(ColorRole::Text)))
+        .active(|style| style.bg(raised_surface()))
+        .selected(|style| {
+            style
+                .bg(raised_surface())
+                .text_color(color(ColorRole::Text))
+        })
+        .disabled_style(|style| style.opacity(disabled_opacity()))
 }
 
 /// State-complete native press target; callers own names, values and commands.
@@ -623,20 +685,16 @@ fn quiet_button() -> nsh_base::ButtonElement {
         .bg(AdaptiveColor::TRANSPARENT)
         .text_color(color(ColorRole::Muted))
         .font_weight(weight::REGULAR)
-        .hover(|style| {
-            style
-                .bg(color(ColorRole::Hover))
-                .text_color(color(ColorRole::Text))
-        })
-        .active(|style| style.bg(color(ColorRole::Raised)))
+        .hover(|style| style.bg(hover_surface()).text_color(color(ColorRole::Text)))
+        .active(|style| style.bg(raised_surface()))
         .disabled_style(|style| style.opacity(disabled_opacity()))
 }
 
 /// A pane tab (C12). Supply the real label, stable identity, selected state and
 /// press. A close command is a sibling target, never a button nested in this.
 pub fn tab() -> nsh_base::ButtonElement {
-    // Tabs own their surface: the selected row paints `Raised` behind the
-    // label, so the generic quiet-button hover fill would leave a lighter
+    // Tabs own their surface: the selected row paints `raised_surface()` behind
+    // the label, so the generic quiet-button hover fill would leave a lighter
     // patch under the close affordance. Keep hover to text only.
     nsh_base::button()
         .flex_row()
@@ -645,13 +703,12 @@ pub fn tab() -> nsh_base::ButtonElement {
         .flex_none()
         .bg(AdaptiveColor::TRANSPARENT)
         .font_weight(weight::REGULAR)
-        .active(|style| style.bg(color(ColorRole::Raised)))
+        .active(|style| style.bg(raised_surface()))
         .disabled_style(|style| style.opacity(disabled_opacity()))
         .role(AccessibilityRole::Tab)
         .min_w(px(0.0))
         .max_w(px(dimension::TAB_MAX))
-        .pl(px(dimension::TAB_INSET_X))
-        .pr(px(dimension::TAB_CLOSE_INSET))
+        .px(px(dimension::TAB_INSET_X))
         .py(px(dimension::TAB_INSET_Y))
         .gap(px(dimension::TAB_GAP))
         .rounded(px(shape::TAB))
@@ -661,11 +718,11 @@ pub fn tab() -> nsh_base::ButtonElement {
             style
                 .bg(AdaptiveColor::TRANSPARENT)
                 .text_color(color(ColorRole::Text))
-                .selected(|style| style.bg(color(ColorRole::Raised)))
+                .selected(|style| style.bg(raised_surface()))
         })
         .selected_style(|style| {
             style
-                .bg(color(ColorRole::Raised))
+                .bg(raised_surface())
                 .text_color(color(ColorRole::Text))
                 .font_weight(weight::EMPHASIS)
         })
@@ -679,7 +736,7 @@ pub fn tab_close() -> nsh_base::ButtonElement {
         .h(px(dimension::TAB_CLOSE_TARGET))
         .rounded(px(shape::TAB_CLOSE))
         .opacity(crate::design::state::TAB_CLOSE_OPACITY)
-        .hover(|style| style.bg(color(ColorRole::Hover)).opacity(1.0))
+        .hover(|style| style.bg(hover_surface()).opacity(1.0))
         .child(
             icon("close")
                 .w(px(dimension::TAB_CLOSE_ICON))
@@ -700,12 +757,13 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
             style
                 .bg(AdaptiveColor::TRANSPARENT)
                 .text_color(color(ColorRole::Text))
-                .selected(|style| style.bg(color(ColorRole::Raised)))
+                .selected(|style| style.bg(raised_surface()))
         })
         .selected_style(|style| {
             style
-                .bg(color(ColorRole::Raised))
+                .bg(raised_surface())
                 .text_color(color(ColorRole::Text))
+                .font_weight(weight::EMPHASIS)
         })
         .child(
             self::icon(icon)
@@ -806,21 +864,23 @@ pub fn send_action_with_availability(unavailable: Memo<bool>) -> nsh_base::Butto
 /// The running session's stop command (C22). Caller owns whether it is shown,
 /// its accessible name and cancellation callback; no running state is created.
 pub fn stop_action() -> nsh_base::ButtonElement {
+    // Same chip geometry as the composer's pickers; the square mark carries
+    // the stop meaning, so the control does not need its own shape or fill.
     quiet_button()
         .w(px(dimension::COMPOSER_ACTION))
         .h(px(dimension::COMPOSER_ACTION))
-        .rounded_full()
+        .rounded(px(shape::COMPOSER_CONTROL))
         .border(px(dimension::BORDER))
         .border_color(AdaptiveColor::TRANSPARENT)
-        .bg(color(ColorRole::Hover))
-        .text_color(color(ColorRole::Danger))
+        .bg(surface_tint())
+        .text_color(color(ColorRole::Muted))
         .hover(|style| {
             style
-                .border_color(color(ColorRole::Danger))
-                .bg(color(ColorRole::DangerSurface))
+                .bg(hover_surface())
+                .border_color(AdaptiveColor::TRANSPARENT)
                 .text_color(color(ColorRole::Danger))
         })
-        .active(|style| style.bg(color(ColorRole::Raised)))
+        .active(|style| style.bg(raised_surface()))
         .child(
             icon("square")
                 .w(px(dimension::STOP_ICON))

@@ -107,6 +107,7 @@ impl ViewState {
             terminal_composing: signal(false),
             copy: Rc::default(),
             terminal_pins: signal(Vec::new()),
+            saved_session_tab_labels: signal(None),
             terminal_projection: signal_with(std::collections::HashMap::new(), SignalEquals::Never),
             connection,
             #[cfg(test)]

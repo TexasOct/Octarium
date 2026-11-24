@@ -19,7 +19,9 @@ use octarium_store::{
     persistence::client_store::ClientStore,
     workspaces::{
         dock::encode_panel_snapshot,
-        layout::{DesktopLayout, FocusTarget, LayoutFocus, LayoutNode},
+        layout::{
+            DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabel, SessionTabLabels,
+        },
     },
 };
 use octarium_ui_settings::preferences::LocalStateHandle;
@@ -112,6 +114,9 @@ impl Retained {
 
     fn snapshot(&self, state: &ViewState, workspace: &WorkspaceKey) -> Option<DesktopLayout> {
         let mut layout = state.try_dock_snapshot(workspace)?;
+        // Retain the latest labels across row-less publications, even before
+        // the debounced checkpoint reaches disk.
+        state.remember_session_tab_labels(workspace, &layout.session_tab_labels);
         // Mounting a native target and its focus acknowledgement are asynchronous.
         // A temporary pane fallback must not overwrite the saved content target.
         if let Some(focus) = &self.focus_pending
@@ -143,6 +148,18 @@ impl Retained {
 }
 
 impl ViewState {
+    fn remember_session_tab_labels(&self, workspace: &WorkspaceKey, labels: &SessionTabLabels) {
+        let unchanged = self.saved_session_tab_labels.with_untracked(|saved| {
+            saved
+                .as_ref()
+                .is_some_and(|(scope, previous)| scope == workspace && previous.as_ref() == labels)
+        });
+        if !unchanged {
+            self.saved_session_tab_labels
+                .set(Some((workspace.clone(), Rc::new(labels.clone()))));
+        }
+    }
+
     /// Selection is not a workspace grant. Stage only the resource-neutral
     /// split geometry; never invoke restore_dock (which can admit opens) here.
     pub(super) fn stage_workspace_frame(&self, workspace: &WorkspaceKey) {
@@ -238,6 +255,8 @@ impl ViewState {
             if retained.active.as_ref() == Some(&workspace)
                 && retained.authority_request == Some(request)
             {
+                drop(retained);
+                state.reconcile_dock_tabs();
                 return;
             }
             let result = retained.restore_observed(state, &restore_store, &workspace, request);
@@ -376,11 +395,18 @@ impl ViewState {
     }
     fn try_dock_snapshot(&self, workspace: &WorkspaceKey) -> Option<DesktopLayout> {
         let mut layout = self.topology.with_untracked(topology::snapshot);
-        fn fill(state: &ViewState, node: &mut LayoutNode) -> Option<()> {
+        fn fill(
+            state: &ViewState,
+            node: &mut LayoutNode,
+            model: &Model,
+            workspace: &WorkspaceKey,
+            saved: Option<&SessionTabLabels>,
+            labels: &mut SessionTabLabels,
+        ) -> Option<()> {
             match node {
                 LayoutNode::Split { first, second, .. } => {
-                    fill(state, first)?;
-                    fill(state, second)?;
+                    fill(state, first, model, workspace, saved, labels)?;
+                    fill(state, second, model, workspace, saved, labels)?;
                 }
                 LayoutNode::Leaf { id, tabs, selected } => {
                     let (items, active_tab) = Pane::snapshot_tabs(&state.for_leaf(*id as usize));
@@ -392,6 +418,15 @@ impl ViewState {
                         .map(|item| {
                             Some(encode_panel_snapshot(&match item {
                                 PaneItem::Session(key) => {
+                                    if &key.workspace != workspace {
+                                        return None;
+                                    }
+                                    let cached =
+                                        saved.and_then(|labels| labels.get(&key.session.0));
+                                    let (title, agent) = model.session_tab_label(key, cached);
+                                    if let Some(label) = SessionTabLabel::new(title, agent) {
+                                        labels.insert(key.session.0.clone(), label);
+                                    }
                                     WorkspacePanelPayload::Session(key.session.clone())
                                 }
                                 PaneItem::File(file) => WorkspacePanelPayload::File(file.clone()),
@@ -422,7 +457,22 @@ impl ViewState {
             }
             Some(())
         }
-        fill(self, &mut layout.root)?;
+        self.model.with_untracked(|model| {
+            self.saved_session_tab_labels.with_untracked(|saved| {
+                let saved = saved
+                    .as_ref()
+                    .filter(|(key, _)| key == workspace)
+                    .map(|(_, labels)| labels.as_ref());
+                fill(
+                    self,
+                    &mut layout.root,
+                    model,
+                    workspace,
+                    saved,
+                    &mut layout.session_tab_labels,
+                )
+            })
+        })?;
         layout.closed_session_tab_ids = self.closed_tabs.with_untracked(|closed| {
             let mut ids: Vec<_> = closed
                 .iter()
@@ -653,6 +703,7 @@ impl ViewState {
                     )
                 }));
             });
+            self.remember_session_tab_labels(workspace, &layout.session_tab_labels);
             self.placements.set(placements);
             self.topology.set(tree);
             self.restore_leaf_selections(workspace);
@@ -976,7 +1027,11 @@ impl ViewState {
         changed.then(|| next.into_owned())
     }
 
-    fn dock_session_closed(&self, workspace: &WorkspaceKey, session: &SessionKey) -> bool {
+    pub(super) fn dock_session_closed(
+        &self,
+        workspace: &WorkspaceKey,
+        session: &SessionKey,
+    ) -> bool {
         self.closed_tabs.with_untracked(|closed| {
             closed.iter().any(|(key, item)| {
                 key == workspace && matches!(item, PaneItem::Session(known) if known == session)

@@ -19,6 +19,7 @@ fn Fixture() -> impl IntoElement {
         SignalEquals::Never,
     );
     view()
+        .child(host_pill(state.clone(), copy.read_only()))
         .child(footer(state, signal(false), copy.read_only()))
         .child(
             button()

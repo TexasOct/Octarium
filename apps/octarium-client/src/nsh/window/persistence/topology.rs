@@ -36,6 +36,7 @@ pub(super) fn snapshot(tree: &Tiling) -> DesktopLayout {
         active_leaf: tree.active().0 as u32,
         focus: None,
         closed_session_tab_ids: Vec::new(),
+        session_tab_labels: Default::default(),
     }
 }
 

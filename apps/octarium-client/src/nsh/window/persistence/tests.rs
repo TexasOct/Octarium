@@ -215,12 +215,12 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
             epoch: 1,
             sequence,
         };
-        let applied = launched
-            .controller
-            .write(id, bytes)
-            .unwrap()
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap();
+        let mut receipt = launched.controller.write(id, bytes).unwrap();
+        let applied = crate::async_runtime::block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), receipt.recv()).await
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(applied.id, id);
         applied.result.unwrap();
     };

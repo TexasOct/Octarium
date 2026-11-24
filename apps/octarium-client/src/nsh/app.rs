@@ -46,6 +46,7 @@ fn adopt_nsh_runtime() {
 #[component]
 pub fn App() -> impl IntoElement {
     adopt_nsh_runtime();
+    octarium_ui_terminal::install_background_runtime(crate::async_runtime::runtime().clone());
     // The development host also mounts this root, without executable Root tokens.
     nsh_core::element::set_tokens(style::tokens());
     let occlusion = octarium_ui_theme::occlusion::Occlusion::install();

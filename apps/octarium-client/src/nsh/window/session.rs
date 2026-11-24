@@ -1,8 +1,6 @@
 //! Session selection, creation and host custody.
-use octarium_ui_message::{
-    navigation::{Navigation, NavigationIntent},
-    view::transcript::ReadingSource,
-};
+use octarium_ui_message::navigation::{Navigation, NavigationIntent};
+use octarium_ui_sessions::transcript::ReadingSource;
 
 use super::*;
 
@@ -59,11 +57,22 @@ impl ViewState {
         let intent = source
             .2
             .map(|namespace| Self::navigation_intent(namespace, Navigation::Follow(false)));
-        connection.sessions().request_history(
+        let direction = match demand {
+            crate::HistoryDemand::Tail => {
+                octarium_ui_sessions::controller::mailbox::HistoryRequest::Tail
+            }
+            crate::HistoryDemand::Older => {
+                octarium_ui_sessions::controller::mailbox::HistoryRequest::Older
+            }
+            crate::HistoryDemand::Newer => {
+                octarium_ui_sessions::controller::mailbox::HistoryRequest::Newer
+            }
+        };
+        connection.sessions().request_history_direction(
             request,
             source.0.clone(),
             intent,
-            matches!(demand, crate::HistoryDemand::Tail),
+            direction,
         )
     }
     #[cfg(test)]

@@ -52,11 +52,15 @@ fn Fixture(props: FixtureProps) -> impl IntoElement {
         selected: true,
         summary: Some(Summary {
             daemon: host.into(),
+            host_index: 0,
             project: props.activity_view.get().then(|| project.into()),
+            project_title: project.into(),
             git: Some(GitFacts {
                 branch: Some(branch.into()),
                 worktree: Path::new("/worktrees").join(worktree),
+                linked_worktree: true,
             }),
+            agents: Vec::new(),
             activity: Activity::Active,
         }),
         section_start: false,
@@ -140,4 +144,129 @@ fn assert_metadata_layout(captions: [&str; 4]) {
             }
         }
     }
+}
+
+#[test]
+fn unobserved_git_metadata_omits_dash_placeholders() {
+    #[component]
+    fn UnobservedFixture() -> impl IntoElement {
+        let row = signal(Row {
+            service: None,
+            request: 0,
+            target: Target::Workspace(
+                ProjectId::from_persisted_path(Path::new("/projects/fixture")).unwrap(),
+                WorkspaceKey {
+                    backend: BackendId::parse("fixture").unwrap(),
+                    workspace: WorkspaceId::parse("worktree").unwrap(),
+                },
+            ),
+            occurrence: 0,
+            title: "Workspace".into(),
+            diagnostic: None,
+            expanded: false,
+            selected: false,
+            summary: Some(Summary {
+                daemon: "mini-texas.local".into(),
+                host_index: 0,
+                project: None,
+                project_title: "minipi-ui".into(),
+                git: None,
+                agents: Vec::new(),
+                activity: Activity::Active,
+            }),
+            section_start: false,
+        });
+        let copy = signal_with(
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+            SignalEquals::Never,
+        );
+        view()
+            .w(px(260.0))
+            .child(row_content(row.read_only(), false, copy.read_only()))
+    }
+    let size = Size::new(px(260.0), px(100.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<UnobservedFixture>(|| ()));
+    let mut texts = Vec::new();
+    for _ in 0..16 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            if let MountItem::Text { text, .. } = item {
+                texts.push(text.text.to_string());
+            }
+        }
+    }
+    assert!(texts.iter().any(|t| t == "mini-texas.local"));
+    assert!(!texts.iter().any(|t| t == "–"));
+}
+
+#[test]
+fn main_checkout_uses_localized_project_dir_and_renders_agent_icons() {
+    #[component]
+    fn MainCheckoutFixture() -> impl IntoElement {
+        let row = signal(Row {
+            service: None,
+            request: 0,
+            target: Target::Workspace(
+                ProjectId::from_persisted_path(Path::new("/projects/minipi-ui")).unwrap(),
+                WorkspaceKey {
+                    backend: BackendId::parse("fixture").unwrap(),
+                    workspace: WorkspaceId::parse("main-ws").unwrap(),
+                },
+            ),
+            occurrence: 0,
+            title: "Main workspace".into(),
+            diagnostic: None,
+            expanded: false,
+            selected: true,
+            summary: Some(Summary {
+                daemon: "mini-texas.local".into(),
+                host_index: 0,
+                project: None,
+                project_title: "minipi-ui".into(),
+                git: Some(GitFacts {
+                    branch: Some("main".into()),
+                    worktree: Path::new("/projects/minipi-ui").to_path_buf(),
+                    linked_worktree: false,
+                }),
+                agents: vec![
+                    octarium_api::terminal_agents::TerminalAgentKind::Pi,
+                    octarium_api::terminal_agents::TerminalAgentKind::Codex,
+                ],
+                activity: Activity::Active,
+            }),
+            section_start: false,
+        });
+        let copy = signal_with(
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::ZhCn))),
+            SignalEquals::Never,
+        );
+        view()
+            .w(px(260.0))
+            .child(row_content(row.read_only(), false, copy.read_only()))
+    }
+    let size = Size::new(px(260.0), px(100.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<MainCheckoutFixture>(|| ()));
+    let mut texts = Vec::new();
+    let mut drawings = 0usize;
+    for _ in 0..16 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else { continue };
+        for item in batch.items {
+            match item {
+                MountItem::Text { text, .. } => texts.push(text.text.to_string()),
+                MountItem::Canvas { .. } => drawings += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(texts.iter().any(|t| t == "main"));
+    assert!(texts.iter().any(|t| t == "mini-texas.local"));
+    assert!(!texts.iter().any(|t| t == "项目目录"));
+    assert!(!texts.iter().any(|t| t == "minipi-ui"));
+    assert!(drawings >= 2);
 }

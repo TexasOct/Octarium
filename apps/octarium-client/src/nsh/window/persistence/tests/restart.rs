@@ -149,6 +149,100 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
 }
 
 #[test]
+fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
+    use octarium_api::terminal_agents::TerminalAgentKind;
+
+    use crate::{nsh::ui::dock::tabs::session_tab_presentation, runtime::snapshot::NativeTab};
+
+    tests::run(|warm, background, foreground| {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ClientStore::open(dir.path()).unwrap();
+        let workspace = &background.workspace;
+        warm.model.update(|model| {
+            model.session_tabs.insert(
+                background.clone(),
+                NativeTab {
+                    agent: Some(TerminalAgentKind::Pi),
+                    ..Default::default()
+                },
+            );
+        });
+        let mut retained = Retained::default();
+        let live_row = warm.model.with_untracked(|model| model.sessions[0].clone());
+        let warm_layout = warm.dock_snapshot(workspace);
+        ContentLayout::read(&store, workspace)
+            .commit(&mut WorkspaceController::default(), &store, &warm_layout)
+            .unwrap();
+        assert!(matches!(
+            store.flush(Duration::from_secs(5)),
+            octarium_store::persistence::client_store::FlushOutcome::Durable { .. }
+        ));
+        drop(store);
+        let store = ClientStore::open(dir.path()).unwrap();
+        let cold = ViewState::fixture_unavailable();
+        cold.model
+            .update(|model| model.selected = Some(workspace.clone()));
+        retained
+            .restore_observed(&cold, &store, workspace, 7)
+            .unwrap();
+        assert_eq!(
+            Pane::new(&cold.for_leaf(0)).selected().get_untracked(),
+            Some(PaneItem::Session(foreground))
+        );
+        assert!(cold.session_hosts().is_empty());
+        assert_eq!(
+            session_tab_presentation(&cold, &background),
+            ("a".into(), Some(TerminalAgentKind::Pi), false)
+        );
+        // A partial cold-open publication must not erase the saved title or agent.
+        cold.model.update(|model| {
+            let mut partial = live_row.clone();
+            partial.title = "Untitled session".into();
+            model.sessions.push(partial);
+            model.session_tabs.insert(
+                background.clone(),
+                NativeTab {
+                    agent: None,
+                    history_loading: true,
+                    ..Default::default()
+                },
+            );
+        });
+        assert_eq!(
+            session_tab_presentation(&cold, &background),
+            ("a".into(), Some(TerminalAgentKind::Pi), true)
+        );
+
+        // Once real metadata arrives, it replaces both saved display fields.
+        cold.model.update(|model| {
+            model.sessions[0].title = "New title".into();
+            model.session_tabs.insert(
+                background.clone(),
+                NativeTab {
+                    agent: Some(TerminalAgentKind::Codex),
+                    ..Default::default()
+                },
+            );
+        });
+        assert_eq!(
+            session_tab_presentation(&cold, &background),
+            ("New title".into(), Some(TerminalAgentKind::Codex), true)
+        );
+        let refreshed = retained.snapshot(&cold, workspace).unwrap();
+        assert_eq!(warm_layout.root, refreshed.root, "only metadata changed");
+        assert_ne!(warm_layout.session_tab_labels, refreshed.session_tab_labels);
+        cold.model.update(|model| {
+            model.sessions.clear();
+            model.session_tabs.clear();
+        });
+        assert_eq!(
+            session_tab_presentation(&cold, &background),
+            ("New title".into(), Some(TerminalAgentKind::Codex), false)
+        );
+    });
+}
+
+#[test]
 fn daemon_cold_dock_leaves_background_history_unopened_until_selection() {
     use std::{thread, time::Duration};
 
@@ -330,11 +424,29 @@ fn daemon_cold_dock_leaves_background_history_unopened_until_selection() {
         Pane::new(&state.for_leaf(0)).select(PaneItem::Session(picked));
     });
     wait(&mut core, has_row, Some(background.clone()));
-    let result = query_background();
-    assert!(
-        matches!(result, RequestPoll::Ready(Ok(QueryResult::Session(ref row))) if row.key == background),
-        "{result:?}"
-    );
+    let deadline = Instant::now() + timeout;
+    loop {
+        let result = query_background();
+        let RequestPoll::Ready(Ok(QueryResult::Session(row))) = result else {
+            panic!("background restore: {result:?}");
+        };
+        assert_eq!(row.key, background);
+        assert!(
+            row.generation.is_none(),
+            "restoring history must not start Pi"
+        );
+        let opening = row.opening.expect("saved file opening");
+        assert!(opening.history_error.is_none(), "{opening:?}");
+        if !opening.history_loading {
+            assert_eq!(row.summary.first_message.as_deref(), Some("background"));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "background history still loading"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
     run(&mut core, driver, |state| {
         state.connection.as_ref().unwrap().stop()
     });
@@ -414,7 +526,7 @@ fn explicit_closed_history_survives_restore_but_new_sessions_still_append() {
 #[test]
 fn absent_rows_after_restart_are_not_deleted_tabs() {
     tests::run(|state, a, _| {
-        let before = state.dock_snapshot(&a.workspace);
+        let before = Retained::default().snapshot(&state, &a.workspace).unwrap();
         state.model.update(|m| {
             m.sessions.clear();
             m.status = Status::OpeningWorkspace;

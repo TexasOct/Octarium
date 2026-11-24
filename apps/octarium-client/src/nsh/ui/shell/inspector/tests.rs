@@ -37,3 +37,42 @@ fn inspector_git_uses_the_shared_custom_menu_and_shows_the_active_page() {
     assert_eq!(app.accessibility[&git].state.checked, Some(Checked::True));
     assert_eq!(app.vertical_scrolls.len(), 1);
 }
+
+#[test]
+fn inspector_overlay_exposes_close_button_that_dismisses_drawer() {
+    thread_local! {
+        static OPEN: RefCell<Option<bool>> = const { RefCell::new(None) };
+    }
+    #[component]
+    fn OverlayFixture() -> impl IntoElement {
+        let state = ViewState::fixture_unavailable();
+        let pane = Pane::new(&state);
+        let layout = Layout::new(&state, &pane);
+        let copy = signal_with(
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+            SignalEquals::Never,
+        );
+        let open = layout.inspector_open();
+        effect(move || {
+            OPEN.with(|slot| *slot.borrow_mut() = Some(open.get()));
+        });
+        let open_state = state.clone();
+        let open_layout = layout.clone();
+        view()
+            .w_full()
+            .h_full()
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Open overlay")
+                    .on_press(move || {
+                        open_layout.show_auxiliary(&open_state, AuxiliaryPage::Files)
+                    }),
+            )
+            .child(inspector(state, layout, copy.read_only()).h(px(400.0)))
+    }
+    let mut app = MenuHarness::without_motion(&Root::new::<OverlayFixture>(|| ()), 420.0, 600.0);
+    app.press("Open overlay");
+    assert_eq!(OPEN.with(|slot| *slot.borrow()), Some(true));
+    app.press("Hide tools panel");
+    assert_eq!(OPEN.with(|slot| *slot.borrow()), Some(false));
+}

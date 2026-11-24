@@ -165,8 +165,11 @@ composer, editor and terminal focus use local capabilities, not window activatio
 
 After a daemon restart, only the selected session in each live pane requests
 an Open. Unselected saved session tabs stay in order and request an Open once
-selected. A logical selection survives row-less publications, but it cannot
-mount a session host until an observed row arrives. The Sessions mailbox
+selected. The local layout also saves the last known title and agent mark for
+each session tab. These are display-only fallbacks until live metadata arrives;
+layouts saved before this field existed still restore without it. A logical
+selection survives row-less publications, but it cannot mount a session host
+until an observed row arrives. The Sessions mailbox
 keeps the existing request/service fences, so the service can resolve the
 durable native binding without creating a new agent run. Missing rows, unknown
 labels and transport/read failures never prove deletion. A native
@@ -774,9 +777,9 @@ explicit Rejected still permits a later manual action.
 This source slice passes independent review and combined scoped controls, not
 native tray/Send, accessibility, IME or geometry acceptance. Native file/clipboard
 import, thumbnails and full attachment-viewer workflows remain open; there is no
-GPUI fallback for missing interaction. Application slash actions, attachment import,
-unported settings categories, menus and complete accessibility parity remain
-subsequent slices. Terminal has since been mounted as described above. Model/Thinking choices and Files now have current NSH
+GPUI fallback for missing interaction. Other application slash actions, attachment
+import, unported settings categories, menus and complete accessibility parity
+remain subsequent slices. Terminal has since been mounted as described above. Model/Thinking choices and Files now have current NSH
 consumers; retained transcript images already use the native bounded reader.
 
 ## Native selection and adoption boundary
@@ -812,10 +815,11 @@ These scoped controls are not native keyboard/IME acceptance.
 ## Agent slash completion — current bounded mount
 
 The current composer mounts one completion-enabled native editor and a bounded
-advertised-agent command list. The current production-source and compilation
+slash-command list. The current production-source and compilation
 acceptance is separate from the historical control counts above: tests remain
 paused and native keyboard/IME/accessibility/painted-scroll acceptance is open.
-No application slash or `@` file completion is provided.
+`/compact` is the only application slash command in this composer. No `@` file
+completion is provided.
 
 The current adapter reuses the original discovery and command owners. `DiscoverSessionCommands` retains one original through
 startup/discovery; pending/unknown originals keep no-replay custody even when
@@ -826,11 +830,14 @@ UI discovery latches are scoped by request/session and retire only on exact
 submission watermarks; another session is not a window-global lock.
 
 Completion uses the actual UTF-8 caret, replaces the full leading slash token
-and preserves the suffix. Metadata and hints are display-only. Only advertised
-agent commands appear; application-name collisions require supported explicit
-`/agent:` routing, otherwise those suggestions are hidden. Application commands,
-`@` files are not implemented by this slice. Agent/Model/Thinking controls have
-separate current consumers and do not route through slash completion.
+and preserves the suffix. Metadata and hints are display-only. The menu offers
+`/compact` at the start of the draft for an attached session that advertises
+compaction, independently of the Agent inventory. The application reserves that
+name; a same-named Agent entry is not offered. Send routes the command and any
+instructions to `CompactSession`, never to the prompt path. An unsupported or
+refused compaction keeps the draft; attachments must be removed before sending.
+Routine discovery (pending, completed, or no matches) is silent; failures remain
+visible. Agent/Model/Thinking controls do not route through slash completion.
 Live catalog updates preserve query/selection/dismissal; current versioned inventory
 remains independently usable during original Pending/Refused/Uncertain outcomes,
 without dropping their status or replaying discovery. Unknown and known-empty
@@ -932,9 +939,9 @@ point. `SessionInbox::project` joins that prefix to the live snapshot through
 through `runtime/session/history.rs`.
 `runtime/session/history.rs` publishes the viewport, follow, JumpLatest and
 navigation anchors from `SessionInbox`. The retained live window (entries, custody,
-pins, observed proofs, reader continuity, viewport) lives in
-`octarium_ui_message::window::MessageWindow`; it no longer accepts transport
-pages. Failed pages, reader expiry and an unconfirmed reconnect cannot erase
+pins, observed proofs, reader continuity, viewport), its entry-count bound and
+its typed admission check live in `octarium_ui_sessions::controller::history`.
+Failed pages, reader expiry and an unconfirmed reconnect cannot erase
 already published rows.
 `runtime/session/history/navigation.rs` separates viewport/follow/JumpLatest intents from
 native input custody. Visible native records plus a finite neighbourhood survive

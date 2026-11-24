@@ -5,12 +5,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{Command, CommandResult, RequestPoll, SessionKey};
+use octarium_api::{Command, CommandResult, RequestPoll, SessionKey, WorkspaceKey};
 use octarium_protocol::ClientIdentity;
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
-use crate::{LocalDaemon, RemoteWorkspace, runtime::Connection};
+use crate::{
+    LocalDaemon, RemoteWorkspace,
+    nsh::{ui::pages::workspace::opening_inspector_space, window::model::Status},
+    runtime::Connection,
+};
 
 thread_local! {
     static CONNECTION: RefCell<Option<Connection>> = const { RefCell::new(None) };
@@ -34,6 +38,8 @@ fn DetailTiles() -> impl IntoElement {
     WINDOW.with(|slot| *slot.borrow_mut() = Some((state.clone(), settings, layout.clone())));
     let measured = layout.clone();
     let visible = crate::nsh::ui::pages::workspace::workspace_visible(&state, settings);
+    let inspector = workspace_inspector(state.clone(), layout.clone(), copy.read_only());
+    let reserved = opening_inspector_space(&state, &layout);
     view()
         .w_full()
         .h_full()
@@ -47,24 +53,35 @@ fn DetailTiles() -> impl IntoElement {
                 }),
         )
         .child(
-            workspace_area(&state, &layout, settings).child(workspace_tiles(
-                state,
-                layout,
-                computed(|| None),
-                visible,
-                (
-                    computed(|| "monospace".into()),
-                    computed(|| "monospace".into()),
-                ),
-                copy.read_only(),
-                None,
-            )),
+            workspace_area(&state, &layout, settings)
+                .child(workspace_tiles(
+                    state,
+                    layout,
+                    computed(|| None),
+                    visible,
+                    (
+                        computed(|| "monospace".into()),
+                        computed(|| "monospace".into()),
+                    ),
+                    copy.read_only(),
+                    None,
+                ))
+                .child(inspector)
+                .child(reserved),
         )
 }
 
 fn run<T: 'static>(
     app: &mut MenuHarness,
     action: impl FnOnce(ViewState, Signal<bool>, Layout) -> T + 'static,
+) -> T {
+    run_in_frames(app, action, |_| {})
+}
+
+fn run_in_frames<T: 'static>(
+    app: &mut MenuHarness,
+    action: impl FnOnce(ViewState, Signal<bool>, Layout) -> T + 'static,
+    frame: impl FnMut(&MenuHarness),
 ) -> T {
     let value = Rc::new(RefCell::new(None));
     let result = value.clone();
@@ -74,7 +91,7 @@ fn run<T: 'static>(
             *result.borrow_mut() = Some(action(state, settings, layout));
         }))
     });
-    app.press("Detail test action");
+    app.press_in_frames("Detail test action", frame);
     value.borrow_mut().take().unwrap()
 }
 
@@ -107,6 +124,63 @@ fn wait_for(
         );
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Inspect the first Core commit exposing any selected pane. A fully settled
+/// harness alone misses a frame where tab bars have arrived before the transcript.
+fn switch_with_complete_first_frame(app: &mut MenuHarness, key: WorkspaceKey, markers: &[String]) {
+    let pane = run(app, |state, _, _| {
+        state.leaf_focus.with(|refs| {
+            refs[&octarium_ui_surface::dock::tiling::LeafId(0)]
+                .node()
+                .unwrap()
+        })
+    });
+    let started = Instant::now();
+    let mut first_frame = None;
+    let mut capture = |app: &MenuHarness| {
+        let drawn = |node| {
+            app.frames
+                .get(&node)
+                .is_some_and(|frame| frame.size.width.0 > 0.0 && frame.size.height.0 > 0.0)
+        };
+        if first_frame.is_none() && drawn(pane) {
+            let missing: Vec<_> = markers
+                .iter()
+                .filter(|marker| {
+                    !app.texts
+                        .iter()
+                        .any(|(&node, text)| text.contains(marker.as_str()) && drawn(node))
+                })
+                .collect();
+            first_frame = Some((started.elapsed(), missing));
+        }
+    };
+    let target = key.clone();
+    run_in_frames(app, move |s, _, _| s.select_workspace(target), &mut capture);
+    while !run_in_frames(
+        app,
+        {
+            let key = key.clone();
+            move |s, _, _| {
+                batch(|| s.poll_connection());
+                s.model
+                    .with(|m| m.status == Status::Observing && m.selected.as_ref() == Some(&key))
+            }
+        },
+        &mut capture,
+    ) {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{key:?} was never observed"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    let (elapsed, missing) = first_frame.expect("workspace was never mounted");
+    assert!(
+        missing.is_empty(),
+        "first dock frame at {elapsed:?} is missing {missing:?}"
+    );
 }
 
 #[test]
@@ -268,6 +342,503 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     wait_for(&mut app, "closing Inspector releases its detail", |s| {
         s.model.with(|m| m.history.is_empty())
     });
+    WINDOW.with(|slot| slot.borrow_mut().take());
+    drop(app);
+    let _ = daemon.shutdown();
+}
+
+#[test]
+fn multiple_large_split_panes_cold_restore_and_load_together() {
+    cold_restore_split_panes(250, 20_000, false);
+}
+
+#[test]
+fn cold_and_warm_workspace_reveal_all_readings_in_the_first_dock_frame() {
+    cold_restore_split_panes(4, 16, true);
+}
+
+#[test]
+fn probe_realistic_large_split_workspace_timings() {
+    use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
+    use octarium_domain::workspace::WorkspacePanelPayload;
+    use octarium_store::{
+        persistence::client_store::ClientStore,
+        workspaces::{
+            dock::encode_panel_snapshot,
+            layout::{DesktopLayout, LayoutAxis, LayoutNode},
+        },
+    };
+
+    let directory = tempfile::Builder::new()
+        .prefix("probe-real-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = directory.path().join("project");
+    let sessions_dir = directory.path().join("sessions");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&sessions_dir).unwrap();
+    let root = root.canonicalize().unwrap();
+    let socket = directory.path().join("d.sock");
+
+    let write_session = |id: &str, count: usize, pad: usize, max_line: usize| {
+        let mut out = format!(
+            "{}\n",
+            serde_json::json!({"type":"session","version":3,"id":id,"cwd":root})
+        );
+        let filler = "x".repeat(pad);
+        let big_filler = "y".repeat(max_line);
+        let mut parent: Option<String> = None;
+        for i in 0..count {
+            let msg_id = format!("{id}-m{i}");
+            let role = if i % 2 == 0 { "user" } else { "assistant" };
+            let content = if i == 0 {
+                format!("first turn {filler}")
+            } else if i == count.saturating_sub(5) && max_line > 0 {
+                format!("{id} message {i} {big_filler}")
+            } else {
+                format!("{id} message {i} {filler}")
+            };
+            let line = serde_json::json!({
+                "type": "message",
+                "id": msg_id,
+                "parentId": parent,
+                "message": {"role": role, "content": content}
+            });
+            out.push_str(&line.to_string());
+            out.push('\n');
+            parent = Some(msg_id);
+        }
+        std::fs::write(sessions_dir.join(format!("{id}.jsonl")), out).unwrap();
+    };
+
+    // Match ws-16135: 8 sessions (left selected=1.15MB/220 lines, right selected=16.2MB/3539 lines, etc.)
+    let specs = [
+        ("left-0", 1200, 7500, 0),         // ~9 MB
+        ("left-sel", 220, 5000, 70000),    // ~1.15 MB
+        ("left-2", 400, 5000, 0),          // ~2 MB
+        ("right-0", 4500, 4400, 0),        // ~20 MB
+        ("right-1", 100, 2000, 0),         // ~200 KB
+        ("right-2", 200, 2000, 0),         // ~400 KB
+        ("right-3", 3800, 4500, 0),        // ~17.4 MB
+        ("right-sel", 3539, 4300, 824000), // ~16.2 MB with 824KB line
+    ];
+    for (id, count, pad, big) in specs {
+        write_session(id, count, pad, big);
+    }
+    write_session("other-ws", 1052, 5600, 2_200_000); // ~8.1 MB
+
+    let daemon = LocalDaemon::start_with_environment(
+        std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
+        &socket,
+        &directory.path().join("data"),
+        Some(&sessions_dir),
+        "probe-real",
+        "test",
+        &[("HOME", directory.path().to_str().unwrap())],
+    )
+    .unwrap();
+    let control = daemon.control();
+    control.register_project(&root, "RealProbe", None).unwrap();
+    let key = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "ws-main".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "RealProbe".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let other_ws = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "ws-other".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "OtherWs".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+
+    let remote = control.open_workspace_key(key.clone()).unwrap();
+    let mut keys = Vec::new();
+    for (name, _, _, _) in specs {
+        let sk = SessionKey {
+            workspace: key.clone(),
+            session: octarium_domain::SessionId::new(name),
+        };
+        let result = remote
+            .backend()
+            .command(Command::OpenSessionAt {
+                session: sk.clone(),
+                source: octarium_api::commands::SessionOpenSource::SavedFile(
+                    sessions_dir
+                        .join(format!("{name}.jsonl"))
+                        .canonicalize()
+                        .unwrap(),
+                ),
+                workspace_root: root.clone(),
+            })
+            .unwrap()
+            .wait_timeout(Duration::from_secs(20))
+            .unwrap();
+        assert!(matches!(
+            result,
+            RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
+        ));
+        keys.push(sk);
+    }
+    drop(remote);
+
+    let other_remote = control.open_workspace_key(other_ws.clone()).unwrap();
+    let result = other_remote
+        .backend()
+        .command(Command::OpenSessionAt {
+            session: SessionKey {
+                workspace: other_ws.clone(),
+                session: octarium_domain::SessionId::new("other-ws"),
+            },
+            source: octarium_api::commands::SessionOpenSource::SavedFile(
+                sessions_dir.join("other-ws.jsonl").canonicalize().unwrap(),
+            ),
+            workspace_root: root.clone(),
+        })
+        .unwrap()
+        .wait_timeout(Duration::from_secs(20))
+        .unwrap();
+    assert!(matches!(
+        result,
+        RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
+    ));
+    drop(other_remote);
+
+    // Restart daemon (cold daemon)
+    daemon.shutdown();
+    let daemon = LocalDaemon::start_with_environment(
+        std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
+        &socket,
+        &directory.path().join("data"),
+        Some(&sessions_dir),
+        "probe-real",
+        "test",
+        &[("HOME", directory.path().to_str().unwrap())],
+    )
+    .unwrap();
+
+    let client_dir = directory.path().join("client");
+    let store = ClientStore::open(&client_dir).unwrap();
+    let mk_tab = |sk: &SessionKey| {
+        encode_panel_snapshot(&WorkspacePanelPayload::Session(sk.session.clone()))
+    };
+    let layout = DesktopLayout {
+        version: DesktopLayout::VERSION,
+        active_leaf: 1,
+        focus: None,
+        closed_session_tab_ids: Vec::new(),
+        session_tab_labels: Default::default(),
+        root: LayoutNode::Split {
+            axis: LayoutAxis::Horizontal,
+            ratio: 0.52,
+            first: Box::new(LayoutNode::Leaf {
+                id: 0,
+                tabs: vec![mk_tab(&keys[0]), mk_tab(&keys[1]), mk_tab(&keys[2])],
+                selected: Some(1),
+            }),
+            second: Box::new(LayoutNode::Leaf {
+                id: 1,
+                tabs: vec![
+                    mk_tab(&keys[3]),
+                    mk_tab(&keys[4]),
+                    mk_tab(&keys[5]),
+                    mk_tab(&keys[6]),
+                    mk_tab(&keys[7]),
+                ],
+                selected: Some(4),
+            }),
+        },
+    };
+    ContentLayout::read(&store, &key)
+        .commit(&mut WorkspaceController::default(), &store, &layout)
+        .unwrap();
+    drop(store);
+
+    CONNECTION.with(|slot| {
+        *slot.borrow_mut() = Some(Connection::start_isolated(socket, client_dir.clone()).unwrap())
+    });
+    let mut app = MenuHarness::new(&Root::new::<DetailTiles>(|| ()), 1500.0, 800.0);
+    run(&mut app, move |state, _, _| {
+        let store = ClientStore::open(&client_dir).unwrap();
+        state.install_local_topology(None, store);
+    });
+    wait_for(&mut app, "connected", |s| s.model.with(|m| m.connected));
+
+    let markers = vec![
+        "left-sel message ".to_owned(),
+        "right-sel message ".to_owned(),
+    ];
+    let t0 = Instant::now();
+    switch_with_complete_first_frame(&mut app, key.clone(), &markers);
+    eprintln!(
+        "PROBE cold ws-main complete first frame in {:?}",
+        t0.elapsed()
+    );
+
+    let t1 = Instant::now();
+    switch_with_complete_first_frame(
+        &mut app,
+        other_ws.clone(),
+        &["other-ws message ".to_owned()],
+    );
+    eprintln!(
+        "PROBE switch to ws-other complete first frame in {:?}",
+        t1.elapsed()
+    );
+
+    let t2 = Instant::now();
+    switch_with_complete_first_frame(&mut app, key.clone(), &markers);
+    eprintln!(
+        "PROBE warm return ws-main complete first frame in {:?}",
+        t2.elapsed()
+    );
+
+    WINDOW.with(|slot| slot.borrow_mut().take());
+    drop(app);
+    let _ = daemon.shutdown();
+}
+
+fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_warm: bool) {
+    use octarium_domain::workspace::WorkspacePanelPayload;
+    use octarium_store::{
+        persistence::client_store::ClientStore,
+        workspaces::{
+            dock::encode_panel_snapshot,
+            layout::{DesktopLayout, LayoutAxis, LayoutNode},
+        },
+    };
+
+    use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
+
+    let directory = tempfile::Builder::new()
+        .prefix("multi-split-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = directory.path().join("project");
+    let sessions_dir = directory.path().join("sessions");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&sessions_dir).unwrap();
+    let root = root.canonicalize().unwrap();
+    let socket = directory.path().join("d.sock");
+
+    let write_session = |id: &str, count: usize, pad: usize| {
+        let mut out = format!(
+            "{}\n",
+            serde_json::json!({"type":"session","version":3,"id":id,"cwd":root})
+        );
+        let filler = "x".repeat(pad);
+        let mut parent: Option<String> = None;
+        for i in 0..count {
+            let msg_id = format!("{id}-m{i}");
+            let role = if i % 2 == 0 { "user" } else { "assistant" };
+            // The tab can use the first message as its title. Only subsequent
+            // readings carry the marker used by the first-frame assertion.
+            let content = if i == 0 {
+                format!("first turn {filler}")
+            } else {
+                format!("{id} message {i} {filler}")
+            };
+            let line = serde_json::json!({
+                "type": "message",
+                "id": msg_id,
+                "parentId": parent,
+                "message": {"role": role, "content": content}
+            });
+            out.push_str(&line.to_string());
+            out.push('\n');
+            parent = Some(msg_id);
+        }
+        std::fs::write(sessions_dir.join(format!("{id}.jsonl")), out).unwrap();
+    };
+    let ids = ["pane-one", "pane-two", "pane-three"];
+    for id in ids {
+        write_session(id, message_count, message_bytes);
+    }
+
+    let daemon = LocalDaemon::start_with_environment(
+        std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
+        &socket,
+        &directory.path().join("data"),
+        Some(&sessions_dir),
+        "multi-split",
+        "test",
+        &[("HOME", directory.path().to_str().unwrap())],
+    )
+    .unwrap();
+    let control = daemon.control();
+    control.register_project(&root, "MultiSplit", None).unwrap();
+    let key = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "multi-split".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            name: "MultiSplit".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let neighbor = check_warm.then(|| {
+        write_session("neighbor-session", 4, 16);
+        control
+            .register_workspace(WireWorkspaceDefinition {
+                id: "neighbor".into(),
+                project: WirePath::from_path(&root).unwrap(),
+                name: "Neighbor".into(),
+                sessions: vec![],
+            })
+            .unwrap()
+            .workspace
+            .to_api()
+            .unwrap()
+    });
+
+    let remote = control.open_workspace_key(key.clone()).unwrap();
+    let open_at = |name: &str| {
+        let sk = SessionKey {
+            workspace: key.clone(),
+            session: octarium_domain::SessionId::new(name),
+        };
+        let result = remote
+            .backend()
+            .command(Command::OpenSessionAt {
+                session: sk.clone(),
+                source: octarium_api::commands::SessionOpenSource::SavedFile(
+                    sessions_dir
+                        .join(format!("{name}.jsonl"))
+                        .canonicalize()
+                        .unwrap(),
+                ),
+                workspace_root: root.clone(),
+            })
+            .unwrap()
+            .wait_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(
+            matches!(
+                result,
+                RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
+            ),
+            "{result:?}"
+        );
+        sk
+    };
+    let keys: Vec<_> = ids.into_iter().map(open_at).collect();
+    drop(remote);
+    daemon.shutdown();
+
+    let daemon = LocalDaemon::start_with_environment(
+        std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
+        &socket,
+        &directory.path().join("data"),
+        Some(&sessions_dir),
+        "multi-split",
+        "test",
+        &[("HOME", directory.path().to_str().unwrap())],
+    )
+    .unwrap();
+
+    // The neighbor will auto-select the first open session in an empty dock.
+    // Keep its lease across the switch so the initial control includes it.
+    let _neighbor_lease = neighbor.as_ref().map(|key| {
+        let remote = daemon.control().open_workspace_key(key.clone()).unwrap();
+        let source = sessions_dir.join("neighbor-session.jsonl");
+        let result = remote
+            .backend()
+            .command(Command::OpenSessionAt {
+                session: SessionKey {
+                    workspace: key.clone(),
+                    session: octarium_domain::SessionId::new("neighbor-session"),
+                },
+                source: octarium_api::commands::SessionOpenSource::SavedFile(source),
+                workspace_root: root.clone(),
+            })
+            .unwrap()
+            .wait_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(matches!(
+            result,
+            RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
+        ));
+        remote
+    });
+
+    let client_dir = directory.path().join("client");
+    let store = ClientStore::open(&client_dir).unwrap();
+    let leaf = |id: u32, session: &SessionKey| {
+        Box::new(LayoutNode::Leaf {
+            id,
+            tabs: vec![encode_panel_snapshot(&WorkspacePanelPayload::Session(
+                session.session.clone(),
+            ))],
+            selected: Some(0),
+        })
+    };
+    let layout = DesktopLayout {
+        version: DesktopLayout::VERSION,
+        active_leaf: 0,
+        focus: None,
+        closed_session_tab_ids: Vec::new(),
+        session_tab_labels: Default::default(),
+        root: LayoutNode::Split {
+            axis: LayoutAxis::Horizontal,
+            ratio: 0.34,
+            first: leaf(0, &keys[0]),
+            second: Box::new(LayoutNode::Split {
+                axis: LayoutAxis::Horizontal,
+                ratio: 0.5,
+                first: leaf(1, &keys[1]),
+                second: leaf(2, &keys[2]),
+            }),
+        },
+    };
+    ContentLayout::read(&store, &key)
+        .commit(&mut WorkspaceController::default(), &store, &layout)
+        .unwrap();
+    drop(store);
+
+    CONNECTION.with(|slot| {
+        *slot.borrow_mut() = Some(Connection::start_isolated(socket, client_dir.clone()).unwrap())
+    });
+    let mut app = MenuHarness::new(&Root::new::<DetailTiles>(|| ()), 1500.0, 800.0);
+    run(&mut app, move |state, _, _| {
+        let store = ClientStore::open(&client_dir).unwrap();
+        state.install_local_topology(None, store);
+    });
+    wait_for(&mut app, "connected", |s| s.model.with(|m| m.connected));
+    let markers = ids.map(|id| format!("{id} message "));
+    switch_with_complete_first_frame(&mut app, key.clone(), &markers);
+
+    let expected = keys.clone();
+    let expected_len =
+        message_count.min(crate::runtime::session::INITIAL_DETAIL_TIMELINE_LIMIT as usize);
+    wait_for(&mut app, "all 3 split panes loaded", move |s| {
+        s.model.with(|m| {
+            expected.iter().all(|sk| {
+                m.history
+                    .get(sk)
+                    .is_some_and(|view| view.has_earlier == (expected_len < message_count))
+                    && m.sessions
+                        .iter()
+                        .any(|row| &row.key == sk && row.transcript.len() == expected_len)
+            })
+        })
+    });
+    if let Some(neighbor) = neighbor {
+        switch_with_complete_first_frame(&mut app, neighbor, &["neighbor-session message ".into()]);
+        switch_with_complete_first_frame(&mut app, key, &markers);
+    }
+
     WINDOW.with(|slot| slot.borrow_mut().take());
     drop(app);
     let _ = daemon.shutdown();

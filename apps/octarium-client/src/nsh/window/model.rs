@@ -8,7 +8,9 @@ use octarium_ui_sessions::{
 };
 
 // Registry row contract for the existing draft and sidebar views.
-pub(in crate::nsh) use crate::runtime::snapshot::{ProjectRow, WorkspaceRow};
+pub(in crate::nsh) use crate::runtime::snapshot::{
+    DaemonRow, ProjectRow, ReconnectSnapshot, WorkspaceGitSummary, WorkspaceRow,
+};
 use crate::runtime::{
     session::history::HistoryView,
     snapshot::{NativeTab, Snapshot, Status as ObservedStatus},
@@ -67,8 +69,11 @@ pub(crate) struct Model {
     pub(crate) status: Status,
     pub(crate) error: Option<String>,
     pub(crate) connected: bool,
+    pub(crate) link_health: Option<crate::LinkHealthSnapshot>,
+    pub(crate) reconnect: ReconnectSnapshot,
     /// Last admitted handshake metadata; never grants connection authority.
     pub(crate) server_hostname: Option<String>,
+    pub(crate) daemons: Vec<DaemonRow>,
     pub(crate) projects: Vec<ProjectRow>,
     pub(crate) workspaces: Vec<WorkspaceRow>,
     pub(crate) selected: Option<WorkspaceKey>,
@@ -76,6 +81,7 @@ pub(crate) struct Model {
     pub(crate) active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
     pub(crate) files_composing: bool,
     pub(crate) git: GitView,
+    pub(crate) workspace_git: std::collections::HashMap<WorkspaceKey, WorkspaceGitSummary>,
     pub(crate) sessions: Vec<SessionRow>,
     /// Native session facts changed since the last publication. Only these
     /// rows rebuild their row and tab views; unchanged rows share their Arc.
@@ -101,6 +107,34 @@ impl Model {
             .as_ref()
             .zip(self.selected.as_ref())
             .filter(|_| self.connected)
+    }
+
+    /// Live title and mark win once known. A cold-open row can precede its saved
+    /// title, so a placeholder on that row must not erase the display fallback.
+    pub(in crate::nsh) fn session_tab_label<'a>(
+        &'a self,
+        key: &octarium_api::SessionKey,
+        cached: Option<&'a octarium_store::workspaces::layout::SessionTabLabel>,
+    ) -> (
+        &'a str,
+        Option<octarium_api::terminal_agents::TerminalAgentKind>,
+    ) {
+        let facts = self.session_tabs.get(key);
+        let agent = match facts {
+            Some(facts) if facts.agent.is_some() || !facts.history_loading => facts.agent,
+            _ => cached.and_then(|label| label.agent),
+        };
+        let row = self.sessions.iter().find(|row| &row.key == key);
+        let title = row.map(|row| row.title.as_str()).unwrap_or_default();
+        let waiting_for_title = row.is_none()
+            || (facts.is_some_and(|facts| facts.history_loading)
+                && (title.trim().is_empty() || title == "Untitled session"));
+        let title = if waiting_for_title {
+            cached.map_or(title, |label| label.title.as_str())
+        } else {
+            title
+        };
+        (title, agent)
     }
 
     /// Whether this projection still belongs to the captured workspace registry.
@@ -130,12 +164,16 @@ impl From<Snapshot> for Model {
             status,
             error,
             connected,
+            link_health,
+            reconnect,
             server_hostname,
+            daemons,
             projects,
             workspaces,
             selected,
             files,
             git,
+            workspace_git,
             sessions,
             sessions_dirty,
             sessions_reset,
@@ -160,12 +198,16 @@ impl From<Snapshot> for Model {
             status: status.into(),
             error,
             connected,
+            link_health,
+            reconnect,
             server_hostname,
+            daemons,
             projects,
             workspaces,
             selected,
             files,
             git,
+            workspace_git,
             sessions,
             sessions_dirty,
             sessions_reset,

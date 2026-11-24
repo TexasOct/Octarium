@@ -558,6 +558,17 @@ fn card_recipes_use_one_surface_border_and_silhouette() {
             .border_color(color(ColorRole::InputBorder))
             .rounded(px(shape::CARD))
     );
+    assert_eq!(
+        StyleRefinement::default().modern_menu_card(),
+        StyleRefinement::default()
+            .min_w(px(0.0))
+            .bg(color(ColorRole::Overlay))
+            .border(px(dimension::BORDER))
+            .border_color(color(ColorRole::Border))
+            .rounded(px(shape::CARD))
+            .p(px(dimension::COMPOSER_POPUP_INSET))
+            .shadow_md()
+    );
 }
 
 #[test]

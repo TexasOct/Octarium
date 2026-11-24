@@ -27,6 +27,52 @@ pub fn panel_menu(
     )
 }
 
+/// Wraps fixed or dynamic menu rows in a non-shrinking, overflow-clipped column
+/// and measures its natural height so popup menus expand without scrollbars.
+pub fn fit_menu_body(content_height: Signal<Option<f32>>) -> View {
+    view()
+        .flex_col()
+        .flex_none()
+        // Keep decorative/fractional overflow inside the natural inventory
+        // bounds instead of creating a scroll range.
+        .overflow_hidden()
+        // Measure the non-shrinking inventory, not the constrained popup, so a
+        // clipped height cannot feed back into layout.
+        .on_layout(move |bounds: &nsh_core::Bounds<Points>| {
+            content_height.set(Some(bounds.size.height.0));
+        })
+}
+
+/// Applies the unified menu surface with content-driven width and height
+/// bounds clamped to the window viewport.
+pub fn fit_menu_popup_style(
+    style: nsh_core::element::StyleRefinement,
+    content_height: Signal<Option<f32>>,
+    min_width: f32,
+    max_width: f32,
+) -> nsh_core::element::StyleRefinement {
+    let chrome = 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER);
+    style
+        .modern_menu_card()
+        .min_w(move || {
+            let viewport_max =
+                (window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0);
+            px(min_width.min(viewport_max))
+        })
+        .max_w(move || {
+            let viewport_max =
+                (window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0);
+            px(max_width.min(viewport_max))
+        })
+        .min_h(move || {
+            let viewport_max =
+                (window().height.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0);
+            px(content_height
+                .get()
+                .map_or(0.0, |h| (h + chrome).min(viewport_max)))
+        })
+}
+
 pub fn panel_menu_for_popup(
     icon: &'static str,
     label: impl Fn() -> String + 'static,
@@ -66,7 +112,7 @@ pub fn panel_menu_for_popup(
         .offset(Points(space::XS))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_style(move |s| {
-            s.modern_overlay_card()
+            s.modern_menu_card()
                 .w(move || {
                     px(dimension::COMPOSER_POPUP_MAX.min(
                         (window().width.0 - dimension::COMPOSER_POPUP_VIEWPORT_INSET).max(0.0),
@@ -79,9 +125,6 @@ pub fn panel_menu_for_popup(
                     px(content_height.get().unwrap_or_default()
                         + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
                 })
-                .p(px(dimension::COMPOSER_POPUP_INSET))
-                .rounded(px(style::shape::CONTROL))
-                .bg(style::color(ColorRole::Overlay))
         })
         .trigger(
             style::disclosure_action(icon)
@@ -110,27 +153,20 @@ pub fn panel_menu_for_popup(
             |opening| *opening,
             // The popup owns the rows through exit. A rapid reopen still
             // rebuilds them with fresh command targets.
-            move |_, _| {
-                view()
-                    .flex_col()
-                    .flex_none()
-                    // Keep decorative/fractional overflow inside the natural
-                    // inventory bounds instead of creating a scroll range.
-                    .overflow_hidden()
-                    // Measure the non-shrinking inventory, not the constrained
-                    // popup, so a clipped height cannot feed back into layout.
-                    .on_layout(move |bounds: &nsh_core::Bounds<Points>| {
-                        content_height.set(Some(bounds.size.height.0));
-                    })
-                    .children(untracked(&items))
-            },
+            move |_, _| fit_menu_body(content_height).children(untracked(&items)),
         ))
 }
 
 /// Leading action icon, bounded caption and the shared trailing check slot.
 /// The MenuItem remains the only press/focus/accessibility host.
 pub fn action(icon: &str, label: impl Into<SharedString>) -> nsh_base::MenuItemElement {
-    action_with_icon(style::icon(icon), label)
+    action_with_icon(
+        style::icon(icon)
+            .w(px(dimension::MENU_ICON))
+            .h(px(dimension::MENU_ICON))
+            .text_color(style::color(ColorRole::Quiet)),
+        label,
+    )
 }
 
 /// Brand artwork can occupy the same decoration slot without changing semantics.
@@ -143,8 +179,9 @@ pub fn action_with_icon(
         .accessibility_label(label.clone())
         .indicator(
             style::icon("check")
-                .w(px(dimension::PICKER_OPTION_MARK))
-                .h(px(dimension::PICKER_OPTION_MARK))
+                .w(px(dimension::MENU_ICON))
+                .h(px(dimension::MENU_ICON))
+                .text_color(style::color(ColorRole::Accent))
                 .opacity(0.0),
         )
         .child(
@@ -169,8 +206,9 @@ pub fn choice(
         .checked(Some(selected))
         .indicator(
             style::icon("check")
-                .w(px(dimension::PICKER_OPTION_MARK))
-                .h(px(dimension::PICKER_OPTION_MARK))
+                .w(px(dimension::MENU_ICON))
+                .h(px(dimension::MENU_ICON))
+                .text_color(style::color(ColorRole::Accent))
                 .opacity(if selected { 1.0 } else { 0.0 }),
         )
 }
@@ -179,5 +217,6 @@ pub fn separator() -> impl IntoElement {
     nsh_base::menu_separator()
         .h(px(dimension::BORDER))
         .my(px(space::XS))
-        .bg(style::color(ColorRole::Border))
+        .mx(px(space::XXS))
+        .bg(style::color(ColorRole::SoftBorder))
 }

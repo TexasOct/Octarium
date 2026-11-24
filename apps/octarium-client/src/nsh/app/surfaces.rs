@@ -9,8 +9,8 @@ use crate::nsh::{
     ui::{
         pages::{
             workspace::{
-                workspace_area, workspace_inspector, workspace_landing, workspace_tiles,
-                workspace_visible,
+                opening_inspector_space, workspace_area, workspace_inspector, workspace_landing,
+                workspace_tiles, workspace_visible,
             },
             workspace_draft::draft_area,
         },
@@ -34,6 +34,8 @@ pub(super) fn mount(
 ) -> View {
     let layout_for_measure = layout.clone();
     let settings_open = settings.is_open();
+    let archive_open = signal(false);
+    provide_context(sidebar::archive::ArchiveModal(archive_open));
     let (shell_background, workspace_opacity) =
         material::mount(settings.material_preferences(), settings.is_dark());
     let workspace_fill = move || style::tint(ColorRole::Pane, workspace_opacity.get());
@@ -108,6 +110,7 @@ pub(super) fn mount(
                             workspace_layout.clone(),
                             copy,
                         ))
+                        .child(opening_inspector_space(&workspace_state, &workspace_layout))
                         .into_element()
                 });
                 style_workspace_frame(frame, compact)
@@ -121,6 +124,7 @@ pub(super) fn mount(
         .mount(Surface::Window, DRAFT)
         .expect("registered draft page");
     let gap = layout.gap;
+    let modal_state = state.clone();
     view()
         .relative()
         .flex_1()
@@ -177,6 +181,8 @@ pub(super) fn mount(
                                             .bg(style::color(ColorRole::Inset))
                                             .border_r(px(dimension::BORDER))
                                             .border_color(style::color(ColorRole::InputBorder))
+                                            .rounded_r(px(style::shape::PANE))
+                                            .shadow_md()
                                     },
                                 )
                                 .style_when(
@@ -238,4 +244,5 @@ pub(super) fn mount(
                         )
                 }),
         )
+        .child(sidebar::archive::modal(modal_state, archive_open, copy))
 }

@@ -25,7 +25,8 @@ pub(super) fn install(
     let directory = crate::preferences::client_directory();
     let local_directory = directory.clone();
     let syntax_directory = directory.join("syntax-resources");
-    let preferences = Preferences::start_with_local(
+    let preferences = Preferences::start_with_local_retry_on(
+        crate::async_runtime::runtime(),
         move || crate::preferences::load_local_preferences(&local_directory),
         crate::preferences::open_profile_preferences(crate::nsh::profile(), directory),
     );

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
 use octarium_domain::settings::locale::SupportedLocale;
 use unic_langid::LanguageIdentifier;
 
@@ -138,7 +138,7 @@ fn bundle(
     diagnostics: &mut Diagnostics,
 ) -> FluentBundle<Arc<FluentResource>> {
     let langid: LanguageIdentifier = locale.tag().parse().expect("static locale tag");
-    let mut bundle = FluentBundle::new(vec![langid]);
+    let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     // External values must remain byte-identical; no invisible isolation characters.
     bundle.set_use_isolating(false);
     if resource.parse_error {

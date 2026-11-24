@@ -285,14 +285,9 @@ fn adopt_nsh_runtime_captures_core_task_runtime_handle() {
         .expect("mounted NSH root must capture Core's task runtime handle");
     assert_eq!(handle.id(), expected_id);
     let thread_name = handle.block_on(async {
-        tokio::spawn(async {
-            std::thread::current()
-                .name()
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .await
-        .unwrap()
+        tokio::spawn(async { std::thread::current().name().unwrap_or_default().to_owned() })
+            .await
+            .unwrap()
     });
     assert_eq!(thread_name, "nsh-tasks-test");
 }

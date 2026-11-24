@@ -135,7 +135,8 @@ fn modern_geometry_and_compatibility_names_are_explicit() {
     assert_eq!(dimension::SETTINGS_NAV_ROW_INSET_Y, 8.0);
     assert_eq!(shape::CARD, 12.0);
     assert_eq!(shape::TAB, 6.0);
-    assert_eq!(shape::COMPOSER, 13.5);
+    assert_eq!(shape::COMPOSER, 17.0);
+    assert_eq!(shape::COMPOSER_CONTROL, 9.0);
     assert_eq!(shape::MESSAGE, shape::CARD);
     assert_eq!(shape::PANE, shape::CARD);
     assert_eq!(

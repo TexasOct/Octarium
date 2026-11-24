@@ -366,6 +366,7 @@ impl ViewState {
                         && let Some(crate::nsh::window::pane::item::PaneItem::Session(session)) =
                             &tabs.selected
                         && !hints.contains(session)
+                        && !self.dock_session_closed(&key, session)
                     {
                         hints.push(session.clone());
                     }

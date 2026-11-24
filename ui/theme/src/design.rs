@@ -144,6 +144,48 @@ pub mod material {
     }
 }
 
+/// Translucent alpha-blended surface tokens and host accent colors.
+pub mod surface {
+    use super::ColorPair;
+
+    pub const INK_LIGHT: u32 = 0x18191b;
+    pub const INK_DARK: u32 = 0xffffff;
+
+    pub const REST_LIGHT_ALPHA: f32 = 0.045;
+    pub const REST_DARK_ALPHA: f32 = 0.06;
+    pub const HOVER_LIGHT_ALPHA: f32 = 0.07;
+    pub const HOVER_DARK_ALPHA: f32 = 0.095;
+    pub const RAISED_LIGHT_ALPHA: f32 = 0.10;
+    pub const RAISED_DARK_ALPHA: f32 = 0.14;
+    pub const BORDER_LIGHT_ALPHA: f32 = 0.08;
+    pub const BORDER_DARK_ALPHA: f32 = 0.08;
+    pub const SELECTION_FILL_ALPHA: f32 = 0.14;
+    pub const SELECTION_BORDER_ALPHA: f32 = 0.36;
+
+    pub const HOST_PALETTE: [ColorPair; 4] = [
+        ColorPair {
+            light: 0x2f6fae,
+            dark: 0x9bbfe0,
+        },
+        ColorPair {
+            light: 0x7a4fb0,
+            dark: 0xc6a6e6,
+        },
+        ColorPair {
+            light: 0x9a6a00,
+            dark: 0xe0b25a,
+        },
+        ColorPair {
+            light: 0x1f6a3a,
+            dark: 0x9bc79d,
+        },
+    ];
+
+    pub const fn host_color(index: usize) -> ColorPair {
+        HOST_PALETTE[index % HOST_PALETTE.len()]
+    }
+}
+
 pub mod space {
     pub const XXS: f32 = 2.0;
     pub const XS: f32 = 4.0;
@@ -158,7 +200,10 @@ pub mod shape {
     pub const INPUT: f32 = 10.0;
     pub const CARD: f32 = 12.0;
     pub const TAB: f32 = 6.0;
-    pub const COMPOSER: f32 = 13.5;
+    /// Composer surface and its one concentric inset (8 pt).
+    pub const COMPOSER: f32 = 17.0;
+    /// `COMPOSER - COMPOSER_INSET`: pickers, tiles and stop share this corner.
+    pub const COMPOSER_CONTROL: f32 = 9.0;
     pub const MESSAGE: f32 = CARD;
     pub const PANE: f32 = CARD;
     pub const CODE: f32 = 8.0;
@@ -168,7 +213,7 @@ pub mod shape {
     pub const COMPLETION_OPTION: f32 = 4.5;
     pub const PICKER_SEARCH: f32 = 5.625;
     /// Completion row highlight, distinct from the search field's radius.
-    pub const PICKER_OPTION: f32 = 5.25;
+    pub const PICKER_OPTION: f32 = 7.0;
 }
 
 /// NSH's weight is a public `u16` newtype, so the preview's intermediate
@@ -289,7 +334,7 @@ pub mod typography {
     };
     pub const PROJECT: TypeRole = TAB;
     pub const WORKSPACE_METADATA: TypeRole = TypeRole {
-        size: 11.5,
+        size: 11.0,
         line_height: 14.0,
     };
     pub const SIDEBAR_FOOTER: TypeRole = TypeRole {
@@ -462,13 +507,16 @@ pub mod dimension {
     pub const COMPOSER_WRAP_INSET_BOTTOM: f32 = 8.25;
     pub const COMPOSER_TOOLBAR_GAP: f32 = 4.5;
     pub const COMPOSER_TOOLBAR_INSET_TOP: f32 = 4.5;
-    pub const COMPOSER_TOOLBAR_INSET_X: f32 = 6.75;
-    pub const COMPOSER_TOOLBAR_INSET_BOTTOM: f32 = 6.75;
-    pub const USER_MESSAGE_INSET_X: f32 = 16.5;
+    pub const COMPOSER_TOOLBAR_INSET_X: f32 = 8.0;
+    pub const COMPOSER_TOOLBAR_INSET_BOTTOM: f32 = 8.0;
+    pub const USER_MESSAGE_INSET_X: f32 = 12.0;
     pub const USER_MESSAGE_INSET_Y: f32 = 8.0;
     pub const USER_MESSAGE_METADATA_HEIGHT: f32 = 24.0;
     pub const USER_MESSAGE_METADATA_GAP: f32 = 4.5;
     pub const WORKSPACE_ROW_MIN: f32 = 34.5;
+    /// Trailing actions stay clear of a row's title and metadata.
+    pub const SIDEBAR_ROW_ACTION: f32 = 26.0;
+    pub const SIDEBAR_ROW_ACTION_RESERVE: f32 = SIDEBAR_ROW_ACTION + 4.5;
     pub const WORKSPACE_INDENT: f32 = 14.25;
     pub const SELECTED_MARK: f32 = 2.0;
     pub const SIDEBAR_HEADING_INSET_LEFT: f32 = 15.75;
@@ -526,6 +574,8 @@ pub mod dimension {
     /// Agent and Model picker width: wide enough for advertised names and ids.
     pub const COMPOSER_PICKER_POPUP: f32 = 320.0;
     pub const COMPOSER_POPUP_INSET: f32 = 5.25;
+    pub const MENU_ICON: f32 = 14.0;
+    pub const MENU_MIN_WIDTH: f32 = 216.0;
     pub const PICKER_SEARCH_MARGIN_X: f32 = 2.25;
     pub const PICKER_SEARCH_MARGIN_TOP: f32 = 2.25;
     pub const PICKER_SEARCH_MARGIN_BOTTOM: f32 = 3.75;
@@ -634,7 +684,7 @@ pub mod dimension {
     /// Bootstrap only, until the retained editor reports its font's native line.
     pub const COMPOSER_LINE_MIN: f32 =
         super::typography::COMPOSER.line_height + COMPOSER_INSET_TOP + COMPOSER_INSET_BOTTOM;
-    pub const USER_MESSAGE_FRACTION: f32 = 0.84;
+    pub const USER_MESSAGE_FRACTION: f32 = 0.70;
 
     /// Preview `clamp(12rem, 12.7vw, 17.5rem)` at the 15-point root;
     /// the dense media query is inclusive. Unknown widths use its safe value.

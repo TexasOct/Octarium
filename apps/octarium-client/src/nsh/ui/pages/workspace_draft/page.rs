@@ -291,7 +291,7 @@ pub(crate) fn page(
         .flex_col()
         .items_center()
         .justify_center()
-        .p(px(space::XL))
+        .py(px(space::XL))
         .style_when(
             move || page_state.page.get() != crate::nsh::window::Page::LocalDraft,
             |style| style.hidden(),
@@ -299,12 +299,19 @@ pub(crate) fn page(
         .child(
             composer_column()
                 .child(
-                    text(move || tr(copy, MessageId::WorkspaceDraftTitle))
-                        .modern_type(typography::UI),
+                    view()
+                        .flex_col()
+                        .gap(px(space::XXS))
+                        .child(
+                            text(move || tr(copy, MessageId::WorkspaceDraftTitle))
+                                .modern_type(typography::HEADING)
+                                .font_weight(style::weight::EMPHASIS),
+                        ),
                 )
                 .child(
                     view()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(space::XS))
                         .child(composer_picker(
@@ -316,7 +323,6 @@ pub(crate) fn page(
                             project_label,
                             project_choices,
                         ))
-                        .child(view().flex_1())
                         .child(composer_picker(
                             || ComposerPickerKind::Agent,
                             copy,

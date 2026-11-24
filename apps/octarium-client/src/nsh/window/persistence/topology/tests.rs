@@ -34,6 +34,7 @@ fn desktop_restore_rejects_unbounded_leaf_registry() {
         active_leaf: u32::MAX,
         focus: None,
         closed_session_tab_ids: Vec::new(),
+        session_tab_labels: Default::default(),
     };
     assert!(restore(&source).is_err());
 }

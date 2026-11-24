@@ -181,20 +181,41 @@ impl Default for Lease {
 // outstanding geometry future can outlive the reactive runtime during shutdown.
 
 /// A stock tooltip whose coverage follows actual show/close events, not its
-/// trigger's mounted lifetime. The default backend keeps its original content.
+/// trigger's mounted lifetime. Applies the Modern overlay bubble frame and
+/// bottom-first placement so tooltips stay clear of top window chrome.
 pub struct TooltipContent(pub AnyElement);
 impl nsh_core::element::IntoTooltip for TooltipContent {
     fn apply_tooltip(self, node: &mut nsh_core::element::ElNode) {
+        let styled = view()
+            .bg(crate::style::color(crate::design::ColorRole::Overlay))
+            .border(px(crate::design::dimension::BORDER))
+            .border_color(crate::style::color(crate::design::ColorRole::Border))
+            .rounded(px(crate::design::shape::CONTROL))
+            .px(px(crate::design::space::SM))
+            .py(px(crate::design::space::XS))
+            .max_w(px(280.0))
+            .shadow_md()
+            .child(self.0);
         if use_context::<CoverageObserver>().is_none() {
-            nsh_core::element::IntoTooltip::apply_tooltip(self.0, node);
+            let tooltip = nsh_base::tooltip()
+                .placement(Placement::Bottom)
+                .offset(px(6.0))
+                .margin(px(8.0))
+                .delay(600.0)
+                .child(styled);
+            nsh_core::element::IntoTooltip::apply_tooltip(tooltip, node);
             return;
         }
         let shown = signal(false);
         let tooltip = nsh_base::tooltip()
+            .placement(Placement::Bottom)
+            .offset(px(6.0))
+            .margin(px(8.0))
+            .delay(600.0)
             .element_ref(&region(move || shown.get()))
             .on_open(move || shown.set(true))
             .on_close(move || shown.set(false))
-            .child(self.0);
+            .child(styled);
         nsh_core::element::IntoTooltip::apply_tooltip(tooltip, node);
     }
 }

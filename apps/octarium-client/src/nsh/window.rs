@@ -100,6 +100,13 @@ pub(crate) struct ViewState {
     /// composer status reaches the native editor in the locale in effect.
     copy: Rc<Cell<Option<ShellCopy>>>,
     pub(crate) terminal_pins: Signal<Vec<(u64, Signal<bool>)>>,
+    /// Last observed display-only labels for the active workspace's layout.
+    pub(in crate::nsh) saved_session_tab_labels: Signal<
+        Option<(
+            octarium_api::WorkspaceKey,
+            Rc<octarium_store::workspaces::layout::SessionTabLabels>,
+        )>,
+    >,
     pub(crate) terminal_projection:
         Signal<std::collections::HashMap<u64, crate::nsh::window::pane::terminal::Projection>>,
     pub(crate) connection: Option<Rc<Connection>>,

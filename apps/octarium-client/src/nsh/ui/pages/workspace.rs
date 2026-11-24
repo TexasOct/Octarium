@@ -2,13 +2,13 @@
 mod inspector;
 use std::{cell::RefCell, rc::Rc};
 
-pub(in crate::nsh) use inspector::workspace_inspector;
+pub(in crate::nsh) use inspector::{opening_inspector_space, workspace_inspector};
 use nsh_core::prelude::*;
 use octarium_ui_theme::style::{self, ModernStyled, dimension, space, typography};
 
 use crate::nsh::{
     ui::{dock::pane_card, hosts::terminal as terminal_hosts, shell::layout::Layout},
-    window::{ViewState, pane::projection::Pane},
+    window::{ViewState, model::Status, pane::projection::Pane},
 };
 
 pub(in crate::nsh) fn workspace_landing(
@@ -95,6 +95,26 @@ pub(in crate::nsh) fn workspace_area(
         .py(move || px(gap.get()))
 }
 
+fn workspace_opening(
+    opening: Memo<bool>,
+    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+) -> View {
+    use octarium_i18n::message::MessageId;
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .items_center()
+        .justify_center()
+        .style_when(move || !opening.get(), |s| s.hidden())
+        .child(
+            text(move || {
+                copy.with(|i18n| i18n.borrow_mut().tr(MessageId::StatusOpeningWorkspace, &[]))
+            })
+            .modern_secondary(),
+        )
+}
+
 /// One permanent relative parent; splitting never reparents a native editor.
 pub(in crate::nsh) fn workspace_tiles(
     state: ViewState,
@@ -107,17 +127,18 @@ pub(in crate::nsh) fn workspace_tiles(
 ) -> impl IntoElement {
     use crate::nsh::ui::dock::projection as tiles;
     let (file_family, terminal_family) = content_fonts;
+    let model = state.model;
+    let opening = computed(move || model.with(|model| model.status == Status::OpeningWorkspace));
+    let workspace_visible = computed(move || workspace_visible.get() && !opening.get());
     let size = signal((0.0, 0.0));
     // Internal seams reserve only the divider stroke, not the shell's outer inset.
     let gap = computed(|| dimension::BORDER);
     let projection = tiles::projection(state.clone(), size, gap, dimension::SPLIT_PANE_MIN);
     if let Some(connection) = state.connection.clone() {
         let model = state.model;
-        let inspector_open = layout.inspector_open();
-        let git_visible = layout.git_visible;
         let git_connection = connection.clone();
         effect(move || {
-            let visible = workspace_visible.get() && inspector_open.get() && git_visible.get();
+            let visible = workspace_visible.get();
             let (request, service) =
                 model.with(|m| (m.request, visible.then(|| m.service.clone()).flatten()));
             git_connection.set_git_demand(request, service);
@@ -171,27 +192,21 @@ pub(in crate::nsh) fn workspace_tiles(
     }
     let card_layout = layout.clone();
     let drag_root = element_ref();
-    let mut root = view()
+    let mut dock = octarium_ui_surface::window::retained_page(move || opening.get())
         .element_ref(&drag_root)
         .relative()
-        .flex_1()
-        .min_w(px(0.0))
-        .min_h(px(0.0))
-        .on_layout(move |bounds: &Bounds<Points>| {
-            size.set((bounds.size.width.0, bounds.size.height.0))
-        })
         .child(tiles::retained(state.clone(), projection, move |leaf| {
             let pane = Pane::new(&leaf);
             pane_card(leaf, card_layout.clone(), pane, ui_family, copy).into_element()
         }));
-    root = root.child(crate::nsh::ui::hosts::file::retained(
+    dock = dock.child(crate::nsh::ui::hosts::file::retained(
         state.clone(),
         projection,
         file_family,
         copy,
         syntax,
     ));
-    root = root.child(terminal_hosts::retained(
+    dock = dock.child(terminal_hosts::retained(
         state.clone(),
         projection,
         terminal_family,
@@ -200,7 +215,7 @@ pub(in crate::nsh) fn workspace_tiles(
     let host_state = state.clone();
     let host_layout = layout.clone();
     let retained = state.clone();
-    root = root.child(crate::nsh::ui::hosts::session::readings(
+    dock = dock.child(crate::nsh::ui::hosts::session::readings(
         retained,
         move |key, hosts| {
             let placement_state = host_state.clone();
@@ -283,12 +298,24 @@ pub(in crate::nsh) fn workspace_tiles(
             .into_element()
         },
     ));
-    root.child(tiles::handles(state.clone(), projection, gap, copy))
+    dock = dock
+        .child(tiles::handles(state.clone(), projection, gap, copy))
         .child(crate::nsh::window::drag::overlay(
             state,
             drag_root,
             projection,
             gap,
             size.read_only(),
-        ))
+        ));
+    // Measure the available space even with the pane layer hidden. Its first
+    // visible frame can then use the final split rectangles and reading hosts.
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .on_layout(move |bounds: &Bounds<Points>| {
+            size.set((bounds.size.width.0, bounds.size.height.0))
+        })
+        .child(dock)
+        .child(workspace_opening(opening, copy))
 }

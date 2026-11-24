@@ -2,7 +2,7 @@
 //! project IDs are retained per Backend; they never escape as registry authority.
 use std::collections::HashMap;
 
-use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, terminal_agents::TerminalAgentKind};
 use octarium_domain::workspace::ProjectId;
 
 use super::summary::{Activity, GitFacts, Summary};
@@ -47,11 +47,18 @@ impl Row {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HostSelection {
+    pub(super) key: String,
+    pub(super) backend: Option<BackendId>,
+}
+
 #[derive(Default)]
 pub(super) struct Binding {
     backend: Option<BackendId>,
     git_service: Option<ServiceId>,
     git: HashMap<WorkspaceKey, GitFacts>,
+    agents: HashMap<WorkspaceKey, Vec<TerminalAgentKind>>,
     projects: HashMap<ProjectId, ProjectId>,
     next_project: u64,
     navigation: NavigationModel,
@@ -82,11 +89,22 @@ impl Binding {
     pub(super) fn rows(&mut self, model: &Model, mode: Mode) -> Vec<Row> {
         self.ordered_rows(model, mode, None)
     }
+
     pub(super) fn ordered_rows(
         &mut self,
         model: &Model,
         mode: Mode,
         store: Option<&octarium_store::persistence::client_store::ClientStore>,
+    ) -> Vec<Row> {
+        self.ordered_rows_for_host(model, mode, store, None)
+    }
+
+    pub(super) fn ordered_rows_for_host(
+        &mut self,
+        model: &Model,
+        mode: Mode,
+        store: Option<&octarium_store::persistence::client_store::ClientStore>,
+        host_filter: Option<&HostSelection>,
     ) -> Vec<Row> {
         let backend = model
             .registry_service
@@ -103,104 +121,235 @@ impl Binding {
         if self.git_service != model.registry_service {
             self.git_service = model.registry_service.clone();
             self.git.clear();
+            self.agents.clear();
         }
         if let Some((key, git)) = GitFacts::observed(model) {
             self.git.insert(key.clone(), git);
         }
-        self.git
-            .retain(|key, _| model.workspaces.iter().any(|row| &row.key == key));
+        for (key, summary) in &model.workspace_git {
+            self.git.entry(key.clone()).or_insert_with(|| GitFacts {
+                branch: summary.branch.clone(),
+                worktree: summary.worktree.clone(),
+                linked_worktree: summary.linked_worktree,
+            });
+        }
+        let has_workspace = |key: &WorkspaceKey| {
+            model.workspaces.iter().any(|row| &row.key == key)
+                || model
+                    .daemons
+                    .iter()
+                    .any(|d| d.workspaces.iter().any(|row| &row.key == key))
+        };
+        self.git.retain(|key, _| has_workspace(key));
+        if model.connected
+            && let Some(selected_key) = &model.selected
+            && model
+                .service
+                .as_ref()
+                .is_some_and(|service| service.backend == selected_key.backend)
+        {
+            let mut kinds = Vec::new();
+            for row in &model.sessions {
+                if row.key.workspace == *selected_key
+                    && let Some(kind) = model.session_tabs.get(&row.key).and_then(|tab| tab.agent)
+                    && !kinds.contains(&kind)
+                {
+                    kinds.push(kind);
+                }
+            }
+            if !kinds.is_empty() {
+                self.agents.insert(selected_key.clone(), kinds);
+            }
+        }
+        self.agents.retain(|key, _| has_workspace(key));
+
+        let secondary_target = host_filter.and_then(|selection| {
+            model
+                .daemons
+                .iter()
+                .find(|d| !d.primary && d.key == selection.key)
+        });
+        let include_primary = secondary_target.is_none();
+
         let mut groups = Vec::new();
         let mut shared = Vec::new();
-        for project in &model.projects {
-            let mut children = model
-                .workspaces
-                .iter()
-                .filter(|row| row.project_id == project.id)
-                .collect::<Vec<_>>();
-            let diagnostic = if backend.is_none() {
-                Some("Backend authority unavailable")
-            } else if model
-                .projects
-                .iter()
-                .filter(|row| row.id == project.id)
-                .count()
-                != 1
-            {
-                Some("Ambiguous project identity")
-            } else if children
-                .iter()
-                .any(|row| Some(&row.key.backend) != backend.as_ref())
-            {
-                Some("Foreign or mixed Backend authority")
-            } else if children.iter().any(|row| {
-                model
+        if include_primary {
+            let filter_backend = host_filter.and_then(|selection| selection.backend.as_ref());
+            for project in &model.projects {
+                let mut children = model
                     .workspaces
                     .iter()
-                    .filter(|other| other.key == row.key)
+                    .filter(|row| {
+                        row.project_id == project.id
+                            && filter_backend.is_none_or(|b| &row.key.backend == b)
+                    })
+                    .collect::<Vec<_>>();
+                let diagnostic = if backend.is_none() {
+                    Some("Backend authority unavailable")
+                } else if model
+                    .projects
+                    .iter()
+                    .filter(|row| row.id == project.id)
                     .count()
                     != 1
-            }) {
-                Some("Ambiguous workspace identity")
+                {
+                    Some("Ambiguous project identity")
+                } else if children
+                    .iter()
+                    .any(|row| Some(&row.key.backend) != backend.as_ref())
+                {
+                    Some("Foreign or mixed Backend authority")
+                } else if children.iter().any(|row| {
+                    model
+                        .workspaces
+                        .iter()
+                        .filter(|other| other.key == row.key)
+                        .count()
+                        != 1
+                }) {
+                    Some("Ambiguous workspace identity")
+                } else {
+                    None
+                };
+                if mode == Mode::Projects
+                    && diagnostic.is_none()
+                    && let (Some(store), Some(backend)) = (store, &backend)
+                {
+                    use octarium_store::persistence::client_store::{ProjectKey, Selector};
+                    let order = store
+                        .read(&Selector::order(ProjectKey {
+                            backend: backend.clone(),
+                            project: project.id.clone(),
+                        }))
+                        .value;
+                    let rank: HashMap<_, _> = order
+                        .workspaces
+                        .iter()
+                        .enumerate()
+                        .map(|(i, id)| (id, i))
+                        .collect();
+                    children
+                        .sort_by_key(|r| rank.get(&r.key.workspace).copied().unwrap_or(usize::MAX));
+                }
+                let virtual_id = backend
+                    .as_ref()
+                    .map(|backend| self.project_key(&project.id, backend));
+                if diagnostic.is_none() {
+                    shared.push(ProjectRow {
+                        id: virtual_id.clone().expect("validated Backend"),
+                        workspaces: children
+                            .iter()
+                            .map(|row| row.key.workspace.clone())
+                            .collect(),
+                    });
+                }
+                groups.push((
+                    model.registry_service.clone(),
+                    project,
+                    children,
+                    virtual_id,
+                    diagnostic,
+                ));
+            }
+        }
+
+        // Reserved multi-host expansion: project registries from connected
+        // secondary daemons alongside (or filtered from) the primary daemon.
+        let extra_daemons: Vec<&crate::runtime::snapshot::DaemonRow> =
+            if let Some(daemon) = secondary_target {
+                vec![daemon]
+            } else if host_filter.is_none() {
+                model
+                    .daemons
+                    .iter()
+                    .filter(|d| !d.primary && (!d.projects.is_empty() || !d.workspaces.is_empty()))
+                    .collect()
             } else {
-                None
+                Vec::new()
             };
-            if mode == Mode::Projects
-                && diagnostic.is_none()
-                && let (Some(store), Some(backend)) = (store, &backend)
-            {
-                use octarium_store::persistence::client_store::{ProjectKey, Selector};
-                let order = store
-                    .read(&Selector::order(ProjectKey {
-                        backend: backend.clone(),
-                        project: project.id.clone(),
-                    }))
-                    .value;
-                let rank: HashMap<_, _> = order
+        for daemon in extra_daemons {
+            let daemon_backend = daemon.service.as_ref().map(|s| s.backend.clone());
+            for project in &daemon.projects {
+                let mut children = daemon
                     .workspaces
                     .iter()
-                    .enumerate()
-                    .map(|(i, id)| (id, i))
-                    .collect();
-                children.sort_by_key(|r| rank.get(&r.key.workspace).copied().unwrap_or(usize::MAX));
-            }
-            let virtual_id = backend
-                .as_ref()
-                .map(|backend| self.project_key(&project.id, backend));
-            if diagnostic.is_none() {
-                shared.push(ProjectRow {
-                    id: virtual_id.clone().expect("validated Backend"),
-                    workspaces: children
+                    .filter(|row| row.project_id == project.id)
+                    .collect::<Vec<_>>();
+                let diagnostic = if daemon_backend.is_none() {
+                    Some("Backend authority unavailable")
+                } else {
+                    None
+                };
+                if mode == Mode::Projects
+                    && diagnostic.is_none()
+                    && let (Some(store), Some(b)) = (store, &daemon_backend)
+                {
+                    use octarium_store::persistence::client_store::{ProjectKey, Selector};
+                    let order = store
+                        .read(&Selector::order(ProjectKey {
+                            backend: b.clone(),
+                            project: project.id.clone(),
+                        }))
+                        .value;
+                    let rank: HashMap<_, _> = order
+                        .workspaces
                         .iter()
-                        .map(|row| row.key.workspace.clone())
-                        .collect(),
-                });
+                        .enumerate()
+                        .map(|(i, id)| (id, i))
+                        .collect();
+                    children
+                        .sort_by_key(|r| rank.get(&r.key.workspace).copied().unwrap_or(usize::MAX));
+                }
+                let virtual_id = daemon_backend
+                    .as_ref()
+                    .map(|b| self.project_key(&project.id, b));
+                if diagnostic.is_none() {
+                    shared.push(ProjectRow {
+                        id: virtual_id.clone().expect("validated Backend"),
+                        workspaces: children
+                            .iter()
+                            .map(|row| row.key.workspace.clone())
+                            .collect(),
+                    });
+                }
+                groups.push((
+                    daemon.service.clone(),
+                    project,
+                    children,
+                    virtual_id,
+                    diagnostic,
+                ));
             }
-            groups.push((project, children, virtual_id, diagnostic));
         }
+
         let selected = model
             .selected
             .as_ref()
             .filter(|key| {
-                Some(&key.backend) == backend.as_ref()
-                    && shared
-                        .iter()
-                        .any(|project| project.workspaces.contains(&key.workspace))
+                shared
+                    .iter()
+                    .any(|project| project.workspaces.contains(&key.workspace))
             })
             .map(|key| key.workspace.clone());
         // These policies belong exclusively to NavigationModel: ordering,
         // disclosure preservation/pruning and selected-parent revelation.
         self.navigation.hydrate(&shared, selected);
-        self.projects
-            .retain(|id, _| model.projects.iter().any(|row| &row.id == id));
+        self.projects.retain(|id, _| {
+            model.projects.iter().any(|row| &row.id == id)
+                || model
+                    .daemons
+                    .iter()
+                    .any(|d| !d.primary && d.projects.iter().any(|row| &row.id == id))
+        });
         let mut rows = Vec::new();
-        for (project, children, virtual_id, diagnostic) in groups {
+        for (service, project, children, virtual_id, diagnostic) in groups {
             let expanded = diagnostic.is_some()
                 || virtual_id
                     .as_ref()
                     .is_some_and(|id| self.navigation.is_expanded(id));
             if mode == Mode::Projects {
                 rows.push(Row {
-                    service: model.registry_service.clone(),
+                    service: service.clone(),
                     request: model.request,
                     target: Target::Project(project.id.clone()),
                     occurrence: 0,
@@ -214,7 +363,7 @@ impl Binding {
             }
             if mode == Mode::Projects && expanded && children.is_empty() && diagnostic.is_none() {
                 rows.push(Row {
-                    service: model.registry_service.clone(),
+                    service: service.clone(),
                     request: model.request,
                     target: Target::NewWorkspace(project.id.clone()),
                     occurrence: 0,
@@ -228,7 +377,7 @@ impl Binding {
             }
             if expanded || mode == Mode::Activity {
                 rows.extend(children.into_iter().map(|row| Row {
-                    service: model.registry_service.clone(),
+                    service: service.clone(),
                     request: model.request,
                     target: Target::Workspace(project.id.clone(), row.key.clone()),
                     occurrence: 0,
@@ -238,6 +387,7 @@ impl Binding {
                         model,
                         row,
                         &self.git,
+                        &self.agents,
                         mode,
                         diagnostic.is_none(),
                     )),
@@ -250,29 +400,40 @@ impl Binding {
             }
         }
         // Keep malformed, unparented facts visible without inventing authority.
-        rows.extend(
-            model
-                .workspaces
-                .iter()
-                .filter(|row| {
-                    !model
-                        .projects
-                        .iter()
-                        .any(|project| project.id == row.project_id)
-                })
-                .map(|row| Row {
-                    service: model.registry_service.clone(),
-                    request: model.request,
-                    target: Target::Workspace(row.project_id.clone(), row.key.clone()),
-                    occurrence: 0,
-                    title: row.title.clone(),
-                    diagnostic: Some("Project authority unavailable"),
-                    summary: Some(Summary::for_workspace(model, row, &self.git, mode, false)),
-                    section_start: false,
-                    expanded: false,
-                    selected: false,
-                }),
-        );
+        if include_primary {
+            let filter_backend = host_filter.and_then(|selection| selection.backend.as_ref());
+            rows.extend(
+                model
+                    .workspaces
+                    .iter()
+                    .filter(|row| {
+                        filter_backend.is_none_or(|b| &row.key.backend == b)
+                            && !model
+                                .projects
+                                .iter()
+                                .any(|project| project.id == row.project_id)
+                    })
+                    .map(|row| Row {
+                        service: model.registry_service.clone(),
+                        request: model.request,
+                        target: Target::Workspace(row.project_id.clone(), row.key.clone()),
+                        occurrence: 0,
+                        title: row.title.clone(),
+                        diagnostic: Some("Project authority unavailable"),
+                        summary: Some(Summary::for_workspace(
+                            model,
+                            row,
+                            &self.git,
+                            &self.agents,
+                            mode,
+                            false,
+                        )),
+                        section_start: false,
+                        expanded: false,
+                        selected: false,
+                    }),
+            );
+        }
         let mut occurrences = HashMap::new();
         for row in &mut rows {
             // Request admission gates actions, not shared hydration/disclosure.

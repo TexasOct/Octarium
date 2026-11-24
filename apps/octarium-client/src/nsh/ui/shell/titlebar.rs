@@ -98,6 +98,22 @@ pub(crate) fn titlebar(
     };
     let dark = settings.is_dark();
     let workspace = state.workspace();
+    let selected_session = state.selected;
+    let session_model = state.model;
+    // Compact has no dock header, so the selected session names itself under
+    // the workspace instead.
+    let session_title = computed(move || {
+        let key = selected_session.get()?;
+        session_model
+            .with(|model| {
+                model
+                    .sessions
+                    .iter()
+                    .find(|row| row.key == key)
+                    .map(|row| row.title.clone())
+            })
+            .filter(|title| !title.trim().is_empty())
+    });
     let compact = layout.compact;
     let navigation_visible = layout.navigation_visible;
     let width = layout.navigation_width;
@@ -204,20 +220,39 @@ pub(crate) fn titlebar(
                         ),
                 )
                 .child(
-                    title_label(move || {
-                        if settings_open.get() {
-                            tr(settings_title.get())
-                        } else {
-                            workspace.get().map_or_else(
-                                || tr(MessageId::NavigatorWorkspaces),
-                                |workspace| workspace.title,
-                            )
-                        }
-                    })
-                    .modern_type(typography::BREADCRUMB)
-                    .font_weight(weight::EMPHASIS)
-                    .min_w(px(0.0))
-                    .flex_1(),
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            title_label(move || {
+                                if settings_open.get() {
+                                    tr(settings_title.get())
+                                } else {
+                                    workspace.get().map_or_else(
+                                        || tr(MessageId::NavigatorWorkspaces),
+                                        |workspace| workspace.title,
+                                    )
+                                }
+                            })
+                            .modern_type(typography::BREADCRUMB)
+                            .font_weight(weight::EMPHASIS)
+                            .flex_none(),
+                        )
+                        .child(
+                            title_label(move || session_title.get().unwrap_or_default())
+                                .modern_type(typography::SECONDARY)
+                                .text_color(style::color(ColorRole::Quiet))
+                                .flex_none()
+                                .style_when(
+                                    move || {
+                                        !compact.get()
+                                            || settings_open.get()
+                                            || session_title.get().is_none()
+                                    },
+                                    |s| s.hidden(),
+                                ),
+                        ),
                 ),
         )
         .child(

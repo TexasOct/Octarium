@@ -1,5 +1,5 @@
 //! Retained, Backend-scoped workspace navigation over the shared disclosure owner.
-mod archive;
+pub(crate) mod archive;
 mod binding;
 mod model;
 mod presentation;
@@ -70,15 +70,20 @@ pub(crate) fn navigation(
     let binding = Rc::new(RefCell::new(Binding::default()));
     let disclosure_revision = signal(0_u64);
     let mode = signal(Mode::Projects);
+    let host_filter = signal::<Option<binding::HostSelection>>(None);
     let projection = binding.clone();
     let targets = reorder::Targets::default();
     let store = state.presentation.clone();
     let rows = computed(move || {
         disclosure_revision.get();
+        let selection = host_filter.get();
         model.with(|model| {
-            projection
-                .borrow_mut()
-                .ordered_rows(model, mode.get(), store.get())
+            projection.borrow_mut().ordered_rows_for_host(
+                model,
+                mode.get(),
+                store.get(),
+                selection.as_ref(),
+            )
         })
     });
     let empty = computed(move || rows.get().is_empty());
@@ -98,6 +103,7 @@ pub(crate) fn navigation(
     let width = layout.navigation_width;
     let visible = layout.navigation_visible;
     let overlay_open = layout.navigation_overlay_open;
+    let host_status_state = state.clone();
     view()
         .element_ref(&octarium_ui_theme::occlusion::region(move || {
             compact.get() && visible.get()
@@ -120,6 +126,8 @@ pub(crate) fn navigation(
                     .bg(style::color(ColorRole::Inset))
                     .border_r(px(dimension::BORDER))
                     .border_color(style::color(ColorRole::InputBorder))
+                    .rounded_r(px(shape::PANE))
+                    .shadow_md()
             },
         )
         .style_when(move || !visible.get(), |s| s.hidden())
@@ -128,14 +136,36 @@ pub(crate) fn navigation(
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
-                .h(px(dimension::PANE_HEADER))
                 .flex_shrink_0()
-                .pl(px(dimension::SIDEBAR_HEADING_INSET_LEFT))
-                .pr(px(dimension::SIDEBAR_HEADING_INSET_RIGHT))
-                .child(view().flex_1().min_w(px(0.0)).child(dynamic(move || {
-                    style::sidebar_heading_text(tr(MessageId::NavigatorWorkspaces))
-                })))
+                .pt(px(4.0))
+                .pb(px(4.0))
+                .pl(px(11.0))
+                .pr(px(8.0))
+                .child(
+                    text(move || tr(MessageId::NavigatorWorkspaces))
+                        .flex_none()
+                        .modern_type(typography::PROJECT)
+                        .font_weight(weight::STRONG)
+                        .text_color(style::color(ColorRole::Muted))
+                        .truncate(),
+                )
+                .child(view().flex_1().min_w(px(2.0)))
+                .child(host_menu_pill(
+                    host_status_state,
+                    settings_open,
+                    host_filter,
+                    copy,
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .px(px(9.0))
+                .pb(px(4.0))
                 .child(presentation::view_switcher(mode, copy))
+                .child(view().flex_1().min_w(px(0.0)))
                 .child(
                     view()
                         .tooltip(presentation::hint(move || {
@@ -143,6 +173,8 @@ pub(crate) fn navigation(
                         }))
                         .child(
                             style::icon_action("folder-plus")
+                                .w(px(28.0))
+                                .h(px(28.0))
                                 .disabled_style(|s| {
                                     s.opacity(move || {
                                         style::availability_opacity(
@@ -168,16 +200,18 @@ pub(crate) fn navigation(
         .child(
             view()
                 .px(px(dimension::SIDEBAR_HEADING_INSET_RIGHT))
-                .pb(px(dimension::SIDEBAR_ROW_INSET_Y))
+                .pb(px(5.0))
                 .child(
                     style::label_action("plus")
+                        .modern_type(typography::WORKSPACE)
+                        .min_h(px(30.0))
                         .disabled_style(|s| s.opacity(1.0))
                         .w_full()
                         .accessibility_label(move || Some(tr(MessageId::WorkspaceDraftOpen).into()))
                         .disabled(move || composing.get())
                         .selected(in_draft)
                         .selected_style(|s| {
-                            s.bg(style::color(ColorRole::Hover))
+                            s.bg(style::selection_surface())
                                 .text_color(style::color(ColorRole::Accent))
                         })
                         .on_press(move || {
@@ -267,46 +301,66 @@ pub(crate) fn navigation(
                         let workspace_layout = layout.clone();
                         let binding = binding.clone();
                         let trigger = element_ref();
+                        let hovered = signal(false);
                         let row_button = button()
                             .element_ref(&trigger)
                             .w_full()
                             .min_w(px(0.0))
-                            .min_h(px(dimension::WORKSPACE_ROW_MIN))
+                            .min_h(px(if project {
+                                28.0
+                            } else {
+                                dimension::WORKSPACE_ROW_MIN
+                            }))
                             .flex_col()
                             .items_start()
                             .gap(px(3.0))
-                            .py(px(dimension::SIDEBAR_ROW_INSET_Y))
-                            .pr(px(dimension::SIDEBAR_ROW_INSET_X))
+                            .py(px(if project {
+                                4.0
+                            } else {
+                                dimension::SIDEBAR_ROW_INSET_Y
+                            }))
+                            .pr(move || {
+                                px(dimension::SIDEBAR_ROW_INSET_X
+                                    + if !placeholder && (compact.get() || hovered.get()) {
+                                        dimension::SIDEBAR_ROW_ACTION_RESERVE
+                                    } else {
+                                        0.0
+                                    })
+                            })
                             .pl(move || {
                                 px(if !project && mode.get() == Mode::Projects {
-                                    dimension::WORKSPACE_INDENT
+                                    10.0
                                 } else {
-                                    dimension::SIDEBAR_ROW_INSET_X
+                                    8.0
                                 })
                             })
                             .rounded(px(shape::CONTROL))
+                            .border(px(dimension::BORDER))
+                            .border_color(AdaptiveColor::TRANSPARENT)
                             .modern_type(if project {
                                 typography::PROJECT
                             } else {
                                 typography::WORKSPACE
                             })
                             .text_color(style::color(ColorRole::Muted))
-                            // A reserved inset bar, so selection never shifts the row.
-                            .border_l(px(dimension::SELECTED_MARK))
-                            .border_color(AdaptiveColor::TRANSPARENT)
                             .hover(|s| {
-                                s.bg(style::color(ColorRole::Hover))
+                                s.bg(style::hover_surface())
                                     .text_color(style::color(ColorRole::Text))
+                                    .selected(|s| {
+                                        s.bg(style::selection_surface())
+                                            .border_color(style::selection_border())
+                                            .text_color(style::color(ColorRole::Text))
+                                    })
                             })
-                            .active(|s| s.bg(style::color(ColorRole::Raised)))
+                            .active(|s| s.bg(style::raised_surface()))
                             // Admission remains guarded without dimming navigation facts.
                             .disabled_style(|s| s.opacity(1.0))
                             .selected(move || !in_draft() && row.get().selected)
                             .selected_style(|s| {
-                                s.bg(style::color(ColorRole::Hover))
+                                s.bg(style::selection_surface())
+                                    .border_color(style::selection_border())
                                     .text_color(style::color(ColorRole::Text))
                                     .font_weight(weight::EMPHASIS)
-                                    .border_color(style::color(ColorRole::Accent))
                             })
                             .accessibility_label(move || Some(label(&row.get(), copy).into()))
                             .disabled(move || {
@@ -384,9 +438,34 @@ pub(crate) fn navigation(
                             row_button,
                         );
                         let row_button = rename_menu(state.clone(), row, trigger, row_button, copy);
+                        // The same captured actions stay reachable without a right click:
+                        // quiet on hover/focus, always visible where hovering is absent.
+                        let action_trigger = element_ref();
+                        let action = rename_menu(
+                            state.clone(),
+                            row,
+                            action_trigger.clone(),
+                            view().element_ref(&action_trigger).child(
+                                style::icon_action("ellipsis")
+                                    .w(px(dimension::SIDEBAR_ROW_ACTION))
+                                    .h(px(dimension::SIDEBAR_ROW_ACTION))
+                                    .accessibility_label(move || {
+                                        Some(
+                                            tr(if project {
+                                                MessageId::NavigatorProjectOptions
+                                            } else {
+                                                MessageId::NavigatorWorkspaceOptions
+                                            })
+                                            .into(),
+                                        )
+                                    }),
+                            ),
+                            copy,
+                        );
                         view()
                             .flex_col()
                             .w_full()
+                            .style_when(move || project, |s| s.pt(px(style::space::XS)))
                             .accessibility_state(move || AccessibilityState {
                                 expanded: project.then(|| row.get().expanded),
                                 ..AccessibilityState::default()
@@ -395,7 +474,30 @@ pub(crate) fn navigation(
                                 move || row.with(|row| row.section_start),
                                 move || presentation::section_heading(row, copy),
                             ))
-                            .child(row_button)
+                            .child(
+                                view()
+                                    .relative()
+                                    .w_full()
+                                    .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                                    .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                                    .child(row_button)
+                                    .child(
+                                        view()
+                                            .absolute()
+                                            .top(px(3.0))
+                                            .right(px(2.0))
+                                            .style_when(
+                                                move || compact.get() || hovered.get(),
+                                                |s| s.opacity(1.0),
+                                            )
+                                            .style_when(
+                                                move || !compact.get() && !hovered.get(),
+                                                |s| s.opacity(0.0),
+                                            )
+                                            .focus_within(|s| s.opacity(1.0))
+                                            .child(action),
+                                    ),
+                            )
                     },
                 )),
         )
@@ -413,61 +515,204 @@ fn rename_menu(
 ) -> impl IntoElement {
     let guarded = state.clone();
     let archive_state = state.clone();
+    let content_height = signal(None::<f32>);
     octarium_ui_theme::occlusion::context_menu(|_| {})
         .disabled(move || {
             !row_can_rename(&guarded, &row.get()) && !archive::can_archive(&guarded, &row.get())
         })
-        .popup_style(|s| s.modern_overlay_card())
+        .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+        .popup_style(move |s| {
+            octarium_ui_surface::menu::fit_menu_popup_style(
+                s,
+                content_height,
+                dimension::MENU_MIN_WIDTH,
+                360.0,
+            )
+        })
         .trigger(button)
         .child(when(|| true, octarium_ui_theme::occlusion::modal))
-        .child(when(
-            move || matches!(row.get().target, Target::Workspace(..)),
-            move || {
-                let enabled = archive_state.clone();
-                let archive_state = archive_state.clone();
-                dynamic(move || {
-                    let enabled = enabled.clone();
-                    let archive_state = archive_state.clone();
+        .child(
+            octarium_ui_surface::menu::fit_menu_body(content_height)
+                .child(when(
+                    move || matches!(row.get().target, Target::Workspace(..)),
+                    move || {
+                        view()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .child(
+                                text(move || row.get().title)
+                                    .modern_type(typography::WORKSPACE_METADATA)
+                                    .font_weight(weight::STRONG)
+                                    .text_color(style::color(ColorRole::Quiet))
+                                    .truncate(),
+                            )
+                            .child(when(
+                                move || {
+                                    row.get()
+                                        .summary
+                                        .as_ref()
+                                        .and_then(|s| s.git.as_ref())
+                                        .and_then(|g| g.branch.as_ref())
+                                        .is_some()
+                                },
+                                move || {
+                                    context_meta_row(
+                                        move || {
+                                            copy.with(|i| {
+                                                i.borrow_mut()
+                                                    .tr(MessageId::NavigatorContextBranch, &[])
+                                            })
+                                        },
+                                        move || {
+                                            row.get()
+                                                .summary
+                                                .and_then(|s| s.git)
+                                                .and_then(|g| g.branch)
+                                                .unwrap_or_default()
+                                        },
+                                    )
+                                },
+                            ))
+                            .child(when(
+                                move || {
+                                    row.get()
+                                        .summary
+                                        .as_ref()
+                                        .is_some_and(|s| !s.daemon.is_empty())
+                                },
+                                move || {
+                                    context_meta_row(
+                                        move || {
+                                            copy.with(|i| {
+                                                i.borrow_mut()
+                                                    .tr(MessageId::NavigatorContextHost, &[])
+                                            })
+                                        },
+                                        move || {
+                                            row.get().summary.map(|s| s.daemon).unwrap_or_default()
+                                        },
+                                    )
+                                },
+                            ))
+                            .child(when(
+                                move || row.get().summary.is_some(),
+                                move || {
+                                    context_meta_row(
+                                        move || {
+                                            copy.with(|i| {
+                                                i.borrow_mut()
+                                                    .tr(MessageId::NavigatorContextWorktree, &[])
+                                            })
+                                        },
+                                        move || match row.get().summary.and_then(|s| s.git) {
+                                            Some(git) if git.linked_worktree => git
+                                                .worktree
+                                                .file_name()
+                                                .and_then(|name| name.to_str())
+                                                .map(str::to_owned)
+                                                .unwrap_or_else(|| {
+                                                    git.worktree.display().to_string()
+                                                }),
+                                            _ => copy.with(|i| {
+                                                i.borrow_mut()
+                                                    .tr(MessageId::NavigatorWorktreeMain, &[])
+                                            }),
+                                        },
+                                    )
+                                },
+                            ))
+                    },
+                ))
+                .child(when(
+                    move || matches!(row.get().target, Target::Workspace(..)),
+                    octarium_ui_surface::menu::separator,
+                ))
+                .child(dynamic(move || {
+                    let guarded = state.clone();
+                    let select = state.clone();
                     octarium_ui_surface::menu::action(
-                        "inbox",
-                        copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorArchiveWorkspace, &[])),
+                        "pencil",
+                        copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorRenameOpen, &[])),
                     )
-                    .disabled(move || !archive::can_archive(&enabled, &row.get()))
-                    .on_select(move || archive::archive(&archive_state, &row.get_untracked()))
-                })
-            },
-        ))
-        .child(dynamic(move || {
-            let guarded = state.clone();
-            let select = state.clone();
-            octarium_ui_surface::menu::action(
-                "pencil",
-                copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorRenameOpen, &[])),
-            )
-            .disabled(move || !row_can_rename(&guarded, &row.get()))
-            .on_select(move || {
-                let captured = row.get_untracked();
-                if !row_can_rename(&select, &captured) {
-                    return;
-                }
-                match captured.target {
-                    Target::Project(project) => {
-                        if let Some(capture) = select.project_rename_capture(
-                            captured.request,
-                            captured.service,
-                            &project,
-                            &captured.title,
-                        ) {
-                            select.rename_project(capture, trigger);
+                    .disabled(move || !row_can_rename(&guarded, &row.get()))
+                    .on_select(move || {
+                        let captured = row.get_untracked();
+                        if !row_can_rename(&select, &captured) {
+                            return;
                         }
-                    }
-                    Target::Workspace(_, key) => {
-                        select.rename_workspace(captured.request, captured.service, key, trigger)
-                    }
-                    Target::NewWorkspace(_) => {}
-                }
-            })
-        }))
+                        match captured.target {
+                            Target::Project(project) => {
+                                if let Some(capture) = select.project_rename_capture(
+                                    captured.request,
+                                    captured.service,
+                                    &project,
+                                    &captured.title,
+                                ) {
+                                    select.rename_project(capture, trigger);
+                                }
+                            }
+                            Target::Workspace(_, key) => select.rename_workspace(
+                                captured.request,
+                                captured.service,
+                                key,
+                                trigger,
+                            ),
+                            Target::NewWorkspace(_) => {}
+                        }
+                    })
+                }))
+                .child(when(
+                    move || matches!(row.get().target, Target::Workspace(..)),
+                    move || {
+                        let enabled = archive_state.clone();
+                        let archive_state = archive_state.clone();
+                        dynamic(move || {
+                            let enabled = enabled.clone();
+                            let archive_state = archive_state.clone();
+                            octarium_ui_surface::menu::action(
+                                "inbox",
+                                copy.with(|i| {
+                                    i.borrow_mut().tr(MessageId::NavigatorArchiveWorkspace, &[])
+                                }),
+                            )
+                            .disabled(move || !archive::can_archive(&enabled, &row.get()))
+                            .on_select(move || {
+                                archive::archive(&archive_state, &row.get_untracked())
+                            })
+                        })
+                    },
+                )),
+        )
+}
+
+fn context_meta_row(
+    label: impl Fn() -> String + 'static,
+    value: impl Fn() -> String + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            text(label)
+                .w(px(58.0))
+                .flex_none()
+                .modern_type(typography::WORKSPACE_METADATA)
+                .text_color(style::color(ColorRole::Quiet))
+                .truncate(),
+        )
+        .child(
+            text(value)
+                .flex_grow(1.0)
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .modern_type(typography::WORKSPACE_METADATA)
+                .font_family(typography::KEYBOARD_FAMILY)
+                .text_color(style::color(ColorRole::Text))
+                .truncate(),
+        )
 }
 
 fn row_can_rename(state: &ViewState, row: &Row) -> bool {
@@ -491,8 +736,370 @@ fn row_can_rename(state: &ViewState, row: &Row) -> bool {
         })
 }
 
-/// The sidebar footer keeps non-healthy connection facts and explicit
-/// Reconnect (never a retry of commands), but omits routine observing/count copy.
+#[cfg(test)]
+fn host_pill(
+    state: ViewState,
+    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    host_menu_pill(state, signal(false), signal(None), copy)
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct HostMenuEntry {
+    idx: usize,
+    key: String,
+    name: String,
+    backend: Option<octarium_api::BackendId>,
+    local: bool,
+    online: bool,
+    workspaces: usize,
+}
+
+fn host_menu_entries(
+    m: &crate::nsh::window::model::Model,
+    fallback_name: &str,
+) -> Vec<HostMenuEntry> {
+    if m.daemons.is_empty() {
+        return vec![HostMenuEntry {
+            idx: 0,
+            key: "local".into(),
+            name: m
+                .server_hostname
+                .clone()
+                .unwrap_or_else(|| fallback_name.to_owned()),
+            backend: m.registry_service.as_ref().map(|s| s.backend.clone()),
+            local: true,
+            online: m.connected,
+            workspaces: m.workspaces.len(),
+        }];
+    }
+    m.daemons
+        .iter()
+        .enumerate()
+        .map(|(idx, d)| {
+            let local = d.primary
+                && matches!(
+                    d.endpoint,
+                    crate::runtime::snapshot::DaemonEndpointSummary::Unix { .. }
+                );
+            let workspaces = if d.primary && d.workspaces.is_empty() {
+                m.workspaces.len()
+            } else {
+                d.workspaces.len()
+            };
+            HostMenuEntry {
+                idx,
+                key: d.key.clone(),
+                name: d
+                    .hostname
+                    .clone()
+                    .or_else(|| d.primary.then(|| m.server_hostname.clone()).flatten())
+                    .unwrap_or_else(|| d.label.clone()),
+                backend: d.service.as_ref().map(|s| s.backend.clone()).or_else(|| {
+                    d.primary
+                        .then(|| m.registry_service.as_ref().map(|s| s.backend.clone()))
+                        .flatten()
+                }),
+                local,
+                online: d.connected,
+                workspaces,
+            }
+        })
+        .collect()
+}
+
+fn host_menu_row(
+    icon: impl IntoElement,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    count: usize,
+    selected: impl Fn() -> bool + 'static,
+) -> nsh_base::MenuItemElement {
+    let title = title.into();
+    let subtitle = subtitle.into();
+    let selected = std::rc::Rc::new(selected);
+    let checked_selected = selected.clone();
+    style::picker_option()
+        .role(Some(AccessibilityRole::MenuItemRadio))
+        .checked(move || Some(checked_selected()))
+        .accessibility_label(title.clone())
+        .indicator(
+            style::icon("check")
+                .w(px(dimension::MENU_ICON))
+                .h(px(dimension::MENU_ICON))
+                .text_color(style::color(ColorRole::Accent))
+                .opacity(move || if selected() { 1.0_f32 } else { 0.0_f32 }),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(dimension::PICKER_OPTION_GAP))
+                .child(icon)
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(1.5))
+                        .child(text(title).truncate())
+                        .child(
+                            text(subtitle)
+                                .modern_type(typography::WORKSPACE_METADATA)
+                                .font_weight(weight::REGULAR)
+                                .text_color(style::color(ColorRole::Quiet))
+                                .truncate(),
+                        ),
+                )
+                .child(
+                    text(count.to_string())
+                        .modern_type(typography::WORKSPACE_METADATA)
+                        .font_weight(weight::REGULAR)
+                        .text_color(style::color(ColorRole::Quiet)),
+                ),
+        )
+}
+
+fn host_menu_pill(
+    state: ViewState,
+    settings_open: Signal<bool>,
+    host_filter: Signal<Option<binding::HostSelection>>,
+    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
+    let tr_args = move |id: MessageId, args: &[(&'static str, octarium_i18n::message::UiValue)]| {
+        copy.with(|i18n| i18n.borrow_mut().tr(id, args))
+    };
+    let model = state.model;
+    let composing = state.composition_blocked();
+    let reconnect_unavailable = state.connection.is_none();
+    let reconnect = state.clone();
+    let hostname = move || {
+        let selected = host_filter.get();
+        model.with(|m| {
+            let fallback = tr(MessageId::CoreUnavailable);
+            if let Some(sel) = selected {
+                return host_menu_entries(m, &fallback)
+                    .into_iter()
+                    .find(|entry| entry.key == sel.key)
+                    .map(|entry| entry.name)
+                    .unwrap_or(fallback);
+            }
+            if m.daemons.len() > 1 {
+                tr(MessageId::NavigatorHostAll)
+            } else {
+                m.server_hostname.clone().unwrap_or(fallback)
+            }
+        })
+    };
+    let host_trigger =
+        view()
+            .flex_row()
+            .items_center()
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(26.0))
+            .gap(px(4.0))
+            .pl(px(5.0))
+            .pr(px(2.0))
+            .rounded(px(7.0))
+            .hover(|s| s.bg(style::hover_surface()))
+            .tooltip(presentation::hint(hostname))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .flex_none()
+                    .child(dynamic(move || {
+                        let selected = host_filter.get();
+                        let fallback = tr(MessageId::CoreUnavailable);
+                        let dots: Vec<(usize, bool)> = model.with(|m| {
+                            let entries = host_menu_entries(m, &fallback);
+                            if let Some(sel) = selected {
+                                entries
+                                    .into_iter()
+                                    .find(|e| e.key == sel.key)
+                                    .map(|e| vec![(e.idx, e.online)])
+                                    .unwrap_or_else(|| vec![(0, m.connected)])
+                            } else {
+                                entries
+                                    .into_iter()
+                                    .take(3)
+                                    .map(|e| (e.idx, e.online))
+                                    .collect()
+                            }
+                        });
+                        view().flex_row().items_center().gap(px(2.0)).children(
+                            dots.into_iter().map(|(idx, online)| {
+                                view()
+                                    .flex_none()
+                                    .w(px(6.5))
+                                    .h(px(6.5))
+                                    .rounded_full()
+                                    .border(px(1.25))
+                                    .border_color(style::host_dot_color(idx))
+                                    .style_when(
+                                        move || online,
+                                        move |s| s.bg(style::host_dot_color(idx)),
+                                    )
+                            }),
+                        )
+                    })),
+            )
+            .child(
+                text(hostname)
+                    .modern_type(typography::PROJECT)
+                    .text_color(style::color(ColorRole::Body))
+                    .truncate()
+                    .flex_1()
+                    .min_w(px(0.0)),
+            )
+            .child(
+                style::icon("chevron-down")
+                    .w(px(11.0))
+                    .h(px(11.0))
+                    .text_color(style::color(ColorRole::Quiet)),
+            );
+    let host_menu_height = signal(None::<f32>);
+    let host_menu = octarium_ui_theme::occlusion::context_menu(|_| {})
+        .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+        .popup_style(move |s| {
+            octarium_ui_surface::menu::fit_menu_popup_style(s, host_menu_height, 244.0, 340.0)
+        })
+        .trigger(host_trigger)
+        .child(when(|| true, octarium_ui_theme::occlusion::modal))
+        .child(
+            octarium_ui_surface::menu::fit_menu_body(host_menu_height)
+                .child(
+                    view().px(px(8.0)).pt(px(7.0)).pb(px(5.0)).child(
+                        text(move || tr(MessageId::NavigatorHostMenuTitle))
+                            .modern_type(typography::SIDEBAR_HEADING)
+                            .font_weight(weight::STRONG)
+                            .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
+                            .text_color(style::color(ColorRole::Quiet)),
+                    ),
+                )
+                .child(dynamic(move || {
+                    let fallback = tr(MessageId::CoreUnavailable);
+                    let (host_count, total_ws) = model.with(|m| {
+                        let entries = host_menu_entries(m, &fallback);
+                        let total: usize = entries.iter().map(|e| e.workspaces).sum();
+                        (entries.len(), total)
+                    });
+                    let subtitle = tr_args(
+                        MessageId::NavigatorHostAllSummary,
+                        &[(
+                            "count",
+                            octarium_i18n::message::UiValue::Text(host_count.to_string()),
+                        )],
+                    );
+                    host_menu_row(
+                        style::icon("server")
+                            .w(px(dimension::MENU_ICON))
+                            .h(px(dimension::MENU_ICON))
+                            .text_color(style::color(ColorRole::Quiet)),
+                        tr(MessageId::NavigatorHostAll),
+                        subtitle,
+                        total_ws,
+                        move || host_filter.get().is_none(),
+                    )
+                    .on_select(move || host_filter.set(None))
+                }))
+                .child(each(
+                    move || {
+                        let fallback = tr(MessageId::CoreUnavailable);
+                        model.with(|m| host_menu_entries(m, &fallback))
+                    },
+                    |entry| (entry.idx, entry.key.clone(), entry.online, entry.workspaces),
+                    move |item, _| {
+                        let entry = item.get_untracked();
+                        let idx = entry.idx;
+                        let key = entry.key.clone();
+                        let select_key = entry.key.clone();
+                        let select_backend = entry.backend.clone();
+                        let online = entry.online;
+                        let role_text = tr(if entry.local {
+                            MessageId::NavigatorHostLocal
+                        } else {
+                            MessageId::NavigatorHostRemote
+                        });
+                        let status_text = tr(if online {
+                            MessageId::NavigatorHostOnline
+                        } else {
+                            MessageId::NavigatorHostOffline
+                        });
+                        let subtitle = format!("{role_text} · {status_text}");
+                        let dot = view()
+                            .flex_none()
+                            .w(px(7.0))
+                            .h(px(7.0))
+                            .rounded_full()
+                            .border(px(1.25))
+                            .border_color(style::host_dot_color(idx))
+                            .style_when(move || online, move |s| s.bg(style::host_dot_color(idx)));
+                        host_menu_row(dot, entry.name, subtitle, entry.workspaces, move || {
+                            host_filter.get().as_ref().is_some_and(|s| s.key == key)
+                        })
+                        .on_select(move || {
+                            host_filter.set(Some(binding::HostSelection {
+                                key: select_key.clone(),
+                                backend: select_backend.clone(),
+                            }));
+                        })
+                    },
+                ))
+                .child(octarium_ui_surface::menu::separator())
+                .child(dynamic(move || {
+                    octarium_ui_surface::menu::action(
+                        "settings-2",
+                        tr(MessageId::NavigatorHostManage),
+                    )
+                    .disabled(move || composing.get())
+                    .on_select(move || {
+                        if !composing.get() {
+                            settings_open.set(true);
+                        }
+                    })
+                })),
+        );
+    view()
+        .flex_row()
+        .items_center()
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
+        .max_w(px(156.0))
+        .h(px(28.0))
+        .gap(px(2.0))
+        .p(px(1.0))
+        .pr(px(3.0))
+        .rounded(px(9.0))
+        .bg(style::surface_tint())
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_border())
+        .text_color(style::color(ColorRole::Muted))
+        .child(view().flex_1().min_w(px(0.0)).child(host_menu))
+        .child(
+            view()
+                .tooltip(presentation::hint(move || tr(MessageId::ShellReconnect)))
+                .child(
+                    style::icon_action("refresh-cw")
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .rounded(px(6.0))
+                        .disabled_style(|s| {
+                            s.opacity(style::availability_opacity(reconnect_unavailable, 1.0))
+                        })
+                        .accessibility_label(move || Some(tr(MessageId::ShellReconnect).into()))
+                        .disabled(move || reconnect_unavailable || composing.get())
+                        .on_press(move || reconnect.reconnect()),
+                ),
+        )
+}
+
+/// The sidebar footer keeps non-healthy connection facts and the equal-width
+/// archive/settings pill pair, matching `.dr-foot` in the HTML reference.
 fn footer(
     state: ViewState,
     settings_open: Signal<bool>,
@@ -501,62 +1108,47 @@ fn footer(
     let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
     let model = state.model;
     let composing = state.composition_blocked();
-    let reconnect_unavailable = state.connection.is_none();
-    let archive_manager = archive::manager(state.clone(), copy);
-    let reconnect = state;
-    let hostname = move || {
-        model
-            .with(|m| m.server_hostname.clone())
-            .unwrap_or_else(|| tr(MessageId::CoreUnavailable))
-    };
+    let settings_button = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .tooltip(presentation::hint(move || tr(MessageId::SettingsTitle)))
+        .child(
+            style::label_action("settings-2")
+                .modern_type(typography::PROJECT)
+                .justify_center()
+                .w_full()
+                .h(px(30.0))
+                .min_h(px(30.0))
+                .rounded(px(shape::INPUT))
+                .bg(style::surface_tint())
+                .border(px(dimension::BORDER))
+                .border_color(style::surface_border())
+                .text_color(style::color(ColorRole::Body))
+                .hover(|s| {
+                    s.bg(style::hover_surface())
+                        .text_color(style::color(ColorRole::Text))
+                })
+                .active(|s| s.bg(style::raised_surface()))
+                .disabled_style(|s| s.opacity(1.0))
+                .accessibility_label(move || Some(tr(MessageId::SettingsTitle).into()))
+                .disabled(move || composing.get())
+                .on_press(move || {
+                    if !composing.get() {
+                        settings_open.set(true);
+                    }
+                })
+                .child(text(move || tr(MessageId::SettingsTitle)).truncate()),
+        )
+        .into_element();
+    let archive_manager = archive::manager(state, settings_button, copy);
     view()
         .flex_col()
         .flex_none()
         .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
         .border_t(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::InputBorder))
+        .border_color(style::color(ColorRole::SoftBorder))
         .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
         .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .min_w(px(0.0))
-                .gap(px(dimension::SIDEBAR_ROW_GAP))
-                .pl(px(dimension::SIDEBAR_ROW_INSET_X))
-                .text_color(style::color(ColorRole::Quiet))
-                .child(style::icon("server"))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .tooltip(presentation::hint(hostname))
-                        .child(
-                            text(hostname)
-                                .modern_type(typography::SIDEBAR_FOOTER)
-                                .truncate(),
-                        ),
-                )
-                .child(
-                    view()
-                        .tooltip(presentation::hint(move || tr(MessageId::ShellReconnect)))
-                        .child(
-                            style::icon_action("refresh-cw")
-                                .disabled_style(|s| {
-                                    s.opacity(style::availability_opacity(
-                                        reconnect_unavailable,
-                                        1.0,
-                                    ))
-                                })
-                                .accessibility_label(move || {
-                                    Some(tr(MessageId::ShellReconnect).into())
-                                })
-                                .disabled(move || reconnect_unavailable || composing.get())
-                                .on_press(move || reconnect.reconnect()),
-                        ),
-                ),
-        )
-        .child(archive_manager)
         .child(when(
             move || {
                 model.with(|m| {
@@ -578,30 +1170,7 @@ fn footer(
                 )
             },
         ))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(dimension::SIDEBAR_ROW_GAP))
-                .child(
-                    view()
-                        .tooltip(presentation::hint(move || tr(MessageId::SettingsTitle)))
-                        .child(
-                            style::icon_action("settings-2")
-                                .disabled_style(|s| s.opacity(1.0))
-                                .bg(style::color(ColorRole::Inset))
-                                .accessibility_label(move || {
-                                    Some(tr(MessageId::SettingsTitle).into())
-                                })
-                                .disabled(move || composing.get())
-                                .on_press(move || {
-                                    if !composing.get() {
-                                        settings_open.set(true);
-                                    }
-                                }),
-                        ),
-                ),
-        )
+        .child(archive_manager)
 }
 
 fn label(row: &Row, copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> String {

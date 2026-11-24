@@ -23,15 +23,21 @@ fn tr(copy: Copy, id: MessageId) -> String {
 }
 
 pub(super) fn hint(value: impl Fn() -> String + 'static) -> TooltipContent {
-    TooltipContent(text(value).modern_secondary().into_element())
+    TooltipContent(
+        text(value)
+            .modern_type(typography::SECONDARY)
+            .text_color(style::color(ColorRole::Body))
+            .into_element(),
+    )
 }
 
 pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement {
     let option = move |value, icon, label| {
         view().tooltip(hint(move || tr(copy, label))).child(
             style::icon_action(icon)
-                .w(px(27.0))
-                .h(px(26.0))
+                .w(px(25.0))
+                .h(px(24.0))
+                .rounded(px(style::shape::TAB))
                 .selected(move || mode.get() == value)
                 .accessibility_label(move || Some(tr(copy, label).into()))
                 .on_press(move || mode.set(value)),
@@ -41,8 +47,12 @@ pub(super) fn view_switcher(mode: Signal<Mode>, copy: Copy) -> impl IntoElement 
         .flex_row()
         .flex_none()
         .items_center()
-        .rounded(px(7.0))
-        .bg(style::color(ColorRole::Inset))
+        .gap(px(space::XXS))
+        .p(px(space::XXS))
+        .rounded(px(8.0))
+        .bg(style::surface_tint())
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_border())
         .child(option(
             Mode::Projects,
             "folder",
@@ -130,7 +140,7 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                 .w_full()
                 .min_w(px(0.0))
                 .items_center()
-                .gap(px(dimension::SIDEBAR_ROW_GAP))
+                .gap(px(7.0))
                 .child(if project {
                     dynamic(move || {
                         let icon = if row.with(|row| row.expanded) {
@@ -139,8 +149,10 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                             "folder"
                         };
                         style::icon(icon)
+                            .w(px(14.0))
+                            .h(px(14.0))
                             .flex_none()
-                            .text_color(style::color(ColorRole::Accent))
+                            .text_color(style::color(ColorRole::Quiet))
                     })
                     .into_element()
                 } else {
@@ -155,9 +167,41 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                         .child(
                             text(move || row.with(|row| row.title.clone()))
                                 .w_full()
+                                .style_when(move || project, |s| s.font_weight(weight::EMPHASIS))
                                 .truncate(),
                         ),
                 )
+                .child(when(
+                    move || !project,
+                    move || {
+                        view()
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(3.0))
+                            .child(each(
+                                move || {
+                                    row.with(|r| {
+                                        r.summary
+                                            .as_ref()
+                                            .map(|s| s.agents.clone())
+                                            .unwrap_or_default()
+                                    })
+                                },
+                                |kind| match kind {
+                                    octarium_api::terminal_agents::TerminalAgentKind::ClaudeCode => 0u8,
+                                    octarium_api::terminal_agents::TerminalAgentKind::Codex => 1u8,
+                                    octarium_api::terminal_agents::TerminalAgentKind::OpenCode => 2u8,
+                                    octarium_api::terminal_agents::TerminalAgentKind::Pi => 3u8,
+                                },
+                                |kind, _| {
+                                    octarium_ui_terminal::view::agent_icon(kind.get_untracked())
+                                        .w(px(13.0))
+                                        .h(px(13.0))
+                                },
+                            ))
+                    },
+                ))
                 .child(when(
                     move || project,
                     move || {
@@ -167,6 +211,8 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
                             } else {
                                 "chevron-right"
                             })
+                            .w(px(12.0))
+                            .h(px(12.0))
                             .text_color(style::color(ColorRole::Quiet))
                         })
                     },
@@ -178,22 +224,17 @@ pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Copy) -> im
 fn status(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
     view()
         .flex_none()
-        .w(px(dimension::ICON))
-        .h(px(dimension::ICON))
+        .w(px(10.0))
+        .h(px(10.0))
         .items_center()
         .justify_center()
         .accessible(true)
         .label(move || -> SharedString { tr(copy, activity(row).message()).into() })
-        .tooltip(hint(move || tr(copy, activity(row).message())))
         .child(dynamic(move || match activity(row) {
-            Activity::Attention => style::icon("triangle-alert")
-                .w(px(13.0))
-                .h(px(13.0))
-                .text_color(style::color(ColorRole::Warning))
-                .into_element(),
-            Activity::Active => dot(8.0, ColorRole::Success, true),
-            Activity::Quiet => dot(6.0, ColorRole::Quiet, true),
-            Activity::Unobserved => dot(6.0, ColorRole::Quiet, false),
+            Activity::Attention => dot(7.0, ColorRole::Warning, true),
+            Activity::Active => dot(7.0, ColorRole::Success, true),
+            Activity::Quiet => dot(7.0, ColorRole::Quiet, true),
+            Activity::Unobserved => dot(7.0, ColorRole::Quiet, false),
         }))
 }
 
@@ -222,6 +263,15 @@ fn metadata(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
         })
     };
     let project = move || row.with(|r| r.summary.as_ref().and_then(|s| s.project.clone()));
+    let has_git = move || row.with(|r| r.summary.as_ref().is_some_and(|s| s.git.is_some()));
+    let has_linked_worktree = move || {
+        row.with(|r| {
+            r.summary
+                .as_ref()
+                .is_some_and(|s| s.git.as_ref().is_some_and(|git| git.linked_worktree))
+        })
+    };
+    let host_index = move || row.with(|r| r.summary.as_ref().map_or(0, |s| s.host_index));
     let branch = move || {
         row.with(|r| {
             r.summary.as_ref().and_then(|s| s.git.as_ref()).map(|git| {
@@ -237,49 +287,63 @@ fn metadata(row: ReadSignal<Row>, copy: Copy) -> impl IntoElement {
                 let path = &git.worktree;
                 if full {
                     path.to_string_lossy().into_owned()
-                } else {
+                } else if git.linked_worktree {
                     path.file_name()
                         .unwrap_or(path.as_os_str())
                         .to_string_lossy()
                         .into_owned()
+                } else {
+                    tr(copy, MessageId::NavigatorWorktreeMain)
                 }
             })
         })
     };
-    // Pack by caption width rather than reserving columns. Only shrink the
-    // labels when the row runs out of room; each keeps its own tooltip.
+    // Pack by caption width rather than reserving columns. Long hostnames
+    // compress first so short branch/worktree labels stay legible.
     view()
         .flex_row()
         .min_w(px(0.0))
         .w_full()
-        .pl(px(dimension::ICON + dimension::SIDEBAR_ROW_GAP))
-        .gap(px(space::SM))
+        .pl(px(13.0))
+        .gap(px(5.0))
         .font_weight(weight::REGULAR)
-        .child(value(
-            "git-branch",
-            move || branch().unwrap_or_else(|| "–".into()),
-            move || branch().unwrap_or_else(|| tr(copy, MessageId::NavigatorBranchUnobserved)),
-        ))
+        .child(when(has_git, move || {
+            value(
+                "git-branch",
+                ColorRole::Quiet,
+                0.35,
+                move || branch().unwrap_or_else(|| "–".into()),
+                move || branch().unwrap_or_else(|| tr(copy, MessageId::NavigatorBranchUnobserved)),
+            )
+        }))
         .child(when(
             move || project().is_some(),
             move || {
                 value(
                     "folder",
+                    ColorRole::Quiet,
+                    1.0,
                     move || project().unwrap_or_default(),
                     move || project().unwrap_or_default(),
                 )
             },
         ))
-        .child(value("server", daemon, daemon))
-        .child(value(
-            "worktree",
-            move || tree(false).unwrap_or_else(|| "–".into()),
-            move || tree(true).unwrap_or_else(|| tr(copy, MessageId::NavigatorWorktreeUnobserved)),
-        ))
+        .child(host_value(host_index, daemon, daemon))
+        .child(when(has_linked_worktree, move || {
+            value(
+                "worktree",
+                ColorRole::Accent,
+                0.35,
+                move || tree(false).unwrap_or_else(|| "–".into()),
+                move || {
+                    tree(true).unwrap_or_else(|| tr(copy, MessageId::NavigatorWorktreeUnobserved))
+                },
+            )
+        }))
 }
 
-fn value(
-    icon: &str,
+fn host_value(
+    host_index: impl Fn() -> usize + 'static,
     short: impl Fn() -> String + 'static,
     full: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
@@ -287,12 +351,49 @@ fn value(
     view()
         .flex_auto()
         .flex_grow(0.0)
+        .flex_shrink(2.5)
         .min_w(px(ICON + space::XS))
         .flex_row()
         .items_center()
-        .gap(px(space::XS))
+        .gap(px(3.0))
         .overflow_hidden()
-        .text_color(style::color(ColorRole::Quiet))
+        .text_color(style::color(ColorRole::Muted))
+        .tooltip(hint(full))
+        .child(
+            style::icon("server")
+                .flex_none()
+                .w(px(ICON))
+                .h(px(ICON))
+                .text_color(move || style::host_dot_color(host_index())),
+        )
+        .child(
+            view().flex_auto().min_w(px(0.0)).overflow_hidden().child(
+                text(short)
+                    .w_full()
+                    .modern_type(typography::WORKSPACE_METADATA)
+                    .truncate(),
+            ),
+        )
+}
+
+fn value(
+    icon: &str,
+    tone: ColorRole,
+    shrink: f32,
+    short: impl Fn() -> String + 'static,
+    full: impl Fn() -> String + 'static,
+) -> impl IntoElement {
+    const ICON: f32 = 11.0;
+    view()
+        .flex_auto()
+        .flex_grow(0.0)
+        .flex_shrink(shrink)
+        .min_w(px(ICON + space::XS))
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .overflow_hidden()
+        .text_color(style::color(tone))
         .tooltip(hint(full))
         .child(style::icon(icon).flex_none().w(px(ICON)).h(px(ICON)))
         .child(

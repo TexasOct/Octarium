@@ -1,12 +1,61 @@
 //! Headless platform acknowledgments exercise the actual NSH menu, not a
 //! parallel list of labels. Native paint/accessibility remains a manual gate.
-use std::collections::{HashMap, HashSet};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+};
 
 use nsh_core::{
     Accessibility, ApproxTextEngine, Command, Core, EventKind, EventPayload, MountItem, NodeId,
-    PayloadValue, Points, Size, ViewKind, ViewStyle, element::Root, keymap::Keymap, prelude::*,
+    PayloadValue, Points, Size, ViewKind, ViewStyle,
+    element::Root,
+    keymap::Keymap,
+    prelude::*,
+    scroll::{self, ScrollHost, ScrollState},
 };
 use octarium_ui_surface::menu::*;
+
+/// Minimal host for NSH's shared (GPUI) scroll physics. The test drives frames
+/// explicitly; physics, interruption and the applied-count come from NSH.
+#[derive(Default)]
+struct PhysicsScroll {
+    state: RefCell<ScrollState>,
+    viewport: Cell<Size<Points>>,
+    now: Cell<f64>,
+    report: Cell<Option<(Point<Points>, u32)>>,
+    events: RefCell<Vec<(EventKind, EventPayload)>>,
+}
+
+impl ScrollHost for PhysicsScroll {
+    fn scroll<R>(&self, f: impl FnOnce(&ScrollState, Size<Points>) -> R) -> Option<R> {
+        Some(f(&self.state.borrow(), self.viewport.get()))
+    }
+
+    fn scroll_mut<R>(&self, f: impl FnOnce(&mut ScrollState, Size<Points>) -> R) -> Option<R> {
+        Some(f(&mut self.state.borrow_mut(), self.viewport.get()))
+    }
+
+    fn now(&self) -> f64 {
+        self.now.get()
+    }
+    fn listens(&self, _: EventKind) -> bool {
+        true
+    }
+    fn event(&self, kind: EventKind, payload: EventPayload) {
+        self.events.borrow_mut().push((kind, payload));
+    }
+    fn report(&self, offset: Point<Points>, applied: u32) {
+        self.report.set(Some((offset, applied)));
+    }
+    fn moved(&self, _: Point<Points>) {}
+    fn pulled(&self, _: Points) {}
+    fn relayout(&self) {}
+    fn redraw(&self) {}
+    fn attached(&self) -> bool {
+        true
+    }
+    fn start_ticking(&self) {}
+}
 
 pub(crate) struct MenuHarness {
     pub(crate) core: Core<ApproxTextEngine>,
@@ -20,6 +69,8 @@ pub(crate) struct MenuHarness {
     drawings: HashMap<NodeId, std::sync::Arc<nsh_core::canvas::Drawing>>,
     pub(crate) vertical_scrolls: HashSet<NodeId>,
     pub(crate) scroll_offsets: HashMap<NodeId, nsh_core::Point<Points>>,
+    scroll_applied: HashMap<NodeId, u32>,
+    physics: Option<(NodeId, PhysicsScroll)>,
     pub(crate) focused: Option<NodeId>,
     pub(crate) inputs: HashMap<NodeId, nsh_core::InputConfig>,
     pub(crate) modals: HashMap<NodeId, nsh_core::ModalConfig>,
@@ -66,6 +117,8 @@ impl MenuHarness {
             drawings: Default::default(),
             vertical_scrolls: Default::default(),
             scroll_offsets: Default::default(),
+            scroll_applied: Default::default(),
+            physics: None,
             focused: None,
             inputs: Default::default(),
             modals: Default::default(),
@@ -81,7 +134,99 @@ impl MenuHarness {
         app
     }
 
+    pub(crate) fn enable_scroll_physics(&mut self, id: NodeId) {
+        let (_, content, viewport, _) = self.core.scroll_listener(id).unwrap();
+        let offset = self.scroll_offsets.get(&id).copied().unwrap_or_default();
+        let host = PhysicsScroll::default();
+        host.viewport.set(viewport);
+        {
+            let mut state = host.state.borrow_mut();
+            state.x = offset.x;
+            state.y = offset.y;
+            state.content = content;
+            state.applied = self.scroll_applied.get(&id).copied().unwrap_or(0);
+        }
+        self.physics = Some((id, host));
+    }
+
+    fn physics_for(&self, id: NodeId) -> Option<&PhysicsScroll> {
+        self.physics
+            .as_ref()
+            .filter(|(node, _)| *node == id)
+            .map(|(_, host)| host)
+    }
+
+    pub(crate) fn begin_trackpad_scroll(&mut self, id: NodeId) {
+        scroll::wheel_begin(self.physics_for(id).expect("scroll physics enabled"));
+        self.finish_physics_frame();
+    }
+
+    pub(crate) fn move_trackpad_scroll(&mut self, id: NodeId, dy: f32) {
+        scroll::wheel(
+            self.physics_for(id).expect("scroll physics enabled"),
+            point(px(0.), px(dy)),
+        );
+        self.advance_scroll_frame(id);
+    }
+
+    pub(crate) fn end_trackpad_scroll(&mut self, id: NodeId, velocity_y: f32) {
+        scroll::wheel_end(
+            self.physics_for(id).expect("scroll physics enabled"),
+            0.,
+            velocity_y,
+        );
+        self.finish_physics_frame();
+    }
+
+    pub(crate) fn advance_scroll_frame(&mut self, id: NodeId) {
+        let host = self.physics_for(id).expect("scroll physics enabled");
+        let now = host.now.get() + 16.;
+        host.now.set(now);
+        scroll::frame(host, now);
+        self.finish_physics_frame();
+    }
+
+    fn finish_physics_frame(&mut self) {
+        if let Some(id) = self.receive_physics() {
+            self.dispatch_scroll(id);
+        }
+        self.settle();
+    }
+
+    fn dispatch_scroll(&mut self, id: NodeId) {
+        let offset = self.scroll_offsets.get(&id).copied().unwrap_or_default();
+        let payload = self
+            .core
+            .scroll_listener(id)
+            .map(|(_, content, viewport, _)| {
+                EventPayload::Map(vec![
+                    ("offset", PayloadValue::Point(offset)),
+                    ("contentSize", PayloadValue::Size(content)),
+                    ("size", PayloadValue::Size(viewport)),
+                ])
+            })
+            .unwrap_or(EventPayload::Scroll(offset));
+        self.core.component_event(id, EventKind::Scroll, &payload);
+    }
+
+    fn receive_physics(&mut self) -> Option<NodeId> {
+        let (id, host) = self.physics.as_mut()?;
+        let id = *id;
+        for (kind, payload) in host.events.get_mut().drain(..) {
+            self.core.component_event(id, kind, &payload);
+        }
+        let (offset, applied) = host.report.take()?;
+        self.scroll_offsets.insert(id, offset);
+        self.scroll_applied.insert(id, applied);
+        self.core.set_scroll_offset(id, offset, applied);
+        Some(id)
+    }
+
     pub(crate) fn settle(&mut self) {
+        self.settle_frames(|_| {});
+    }
+
+    pub(crate) fn settle_frames(&mut self, mut frame: impl FnMut(&Self)) {
         for _ in 0..24 {
             let mut events = Vec::new();
             self.core.take_events(&mut events);
@@ -105,6 +250,8 @@ impl MenuHarness {
             let Some(batch) = self.core.commit() else {
                 continue;
             };
+            let mut scroll_clamp = Vec::new();
+            let mut scroll_dirty = Vec::new();
             for item in batch.items {
                 if let Some(id) = item.view() {
                     let kind = match &item {
@@ -209,6 +356,8 @@ impl MenuHarness {
                         self.images.remove(&id);
                         self.drawings.remove(&id);
                         self.vertical_scrolls.remove(&id);
+                        self.scroll_offsets.remove(&id);
+                        self.scroll_applied.remove(&id);
                         self.inputs.remove(&id);
                         self.modals.remove(&id);
                         self.input_values.remove(&id);
@@ -225,10 +374,49 @@ impl MenuHarness {
                         id,
                         command: Command::Focus,
                     } => self.focus(id),
+                    MountItem::ScrollContent { id, size } => {
+                        if let Some(host) = self.physics_for(id) {
+                            if let Some((_, _, viewport, _)) = self.core.scroll_listener(id) {
+                                host.viewport.set(viewport);
+                            }
+                            scroll::content(host, size);
+                            continue;
+                        }
+                        // Match `nsh_core::scroll::content`: update content
+                        // bounds without emitting a separate `Scroll` event;
+                        // clamping runs once the rest of the batch (including
+                        // any anchoring `ScrollBy`) has applied.
+                        if !scroll_clamp.contains(&id) {
+                            scroll_clamp.push(id);
+                        }
+                    }
+                    MountItem::ScrollBy { id, dx, dy } => {
+                        if let Some(host) = self.physics_for(id) {
+                            scroll::scroll_by(host, Point::new(dx, dy));
+                            continue;
+                        }
+                        // Match `nsh_core::scroll::scroll_by`: relative delta
+                        // without clamping, incrementing the applied counter.
+                        let current = self.scroll_offsets.get(&id).copied().unwrap_or_default();
+                        let offset =
+                            nsh_core::Point::new(px(current.x.0 + dx.0), px(current.y.0 + dy.0));
+                        let applied = self.scroll_applied.entry(id).or_default();
+                        *applied = applied.wrapping_add(1);
+                        let applied = *applied;
+                        self.scroll_offsets.insert(id, offset);
+                        self.core.set_scroll_offset(id, offset, applied);
+                        if !scroll_dirty.contains(&id) {
+                            scroll_dirty.push(id);
+                        }
+                    }
                     MountItem::Command {
                         id,
-                        command: Command::ScrollTo { x, y, .. },
+                        command: command @ Command::ScrollTo { x, y, .. },
                     } => {
+                        if let Some(host) = self.physics_for(id) {
+                            scroll::command(host, &command);
+                            continue;
+                        }
                         // Match macOS command admission: Core accepts platform
                         // offsets as-is, but the platform clamps them to range.
                         let (_, content, viewport, _) = self.core.scroll_listener(id).unwrap();
@@ -236,13 +424,14 @@ impl MenuHarness {
                             px(x.0.clamp(0.0, (content.width.0 - viewport.width.0).max(0.0))),
                             px(y.0.clamp(0.0, (content.height.0 - viewport.height.0).max(0.0))),
                         );
+                        let applied = self.scroll_applied.entry(id).or_default();
+                        *applied = applied.wrapping_add(1);
+                        let applied = *applied;
                         self.scroll_offsets.insert(id, offset);
-                        self.core.set_scroll_offset(id, offset, 0);
-                        self.core.component_event(
-                            id,
-                            EventKind::Scroll,
-                            &EventPayload::Scroll(offset),
-                        );
+                        self.core.set_scroll_offset(id, offset, applied);
+                        if !scroll_dirty.contains(&id) {
+                            scroll_dirty.push(id);
+                        }
                     }
                     MountItem::Command {
                         command: Command::Desktop(command),
@@ -259,6 +448,38 @@ impl MenuHarness {
                     _ => {}
                 }
             }
+            // Post-batch clamp (matching `nsh_core::scroll::content`) and
+            // coalesced `Scroll` event delivery (matching `nsh_engine`).
+            for id in scroll_clamp {
+                if let Some((_, content, viewport, _)) = self.core.scroll_listener(id) {
+                    let current = self.scroll_offsets.get(&id).copied().unwrap_or_default();
+                    let offset = nsh_core::Point::new(
+                        px(current
+                            .x
+                            .0
+                            .clamp(0.0, (content.width.0 - viewport.width.0).max(0.0))),
+                        px(current
+                            .y
+                            .0
+                            .clamp(0.0, (content.height.0 - viewport.height.0).max(0.0))),
+                    );
+                    if offset != current {
+                        let applied = self.scroll_applied.get(&id).copied().unwrap_or(0);
+                        self.scroll_offsets.insert(id, offset);
+                        self.core.set_scroll_offset(id, offset, applied);
+                        if !scroll_dirty.contains(&id) {
+                            scroll_dirty.push(id);
+                        }
+                    }
+                }
+            }
+            if let Some(id) = self.receive_physics() {
+                scroll_dirty.push(id);
+            }
+            for id in scroll_dirty {
+                self.dispatch_scroll(id);
+            }
+            frame(self);
         }
     }
 
@@ -274,6 +495,10 @@ impl MenuHarness {
     }
 
     pub(crate) fn press(&mut self, label: &str) {
+        self.press_in_frames(label, |_| {});
+    }
+
+    pub(crate) fn press_in_frames(&mut self, label: &str, frame: impl FnMut(&Self)) {
         // Desktop pointer presses focus their control before dispatch.
         self.focus(self.labels[label]);
         assert!(self.core.component_event(
@@ -281,7 +506,7 @@ impl MenuHarness {
             EventKind::Press,
             &EventPayload::None
         ));
-        self.settle();
+        self.settle_frames(frame);
     }
 
     pub(crate) fn key(&mut self, key: &str) {

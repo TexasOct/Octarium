@@ -5,8 +5,25 @@ use nsh_core::prelude::*;
 
 use crate::nsh::{
     ui::shell::{inspector, layout::Layout},
-    window::ViewState,
+    window::{ViewState, model::Status},
 };
+
+/// Keep the measured dock width while a docked inspector is hidden during
+/// the switch. An overlay never participates in the split geometry.
+pub(in crate::nsh) fn opening_inspector_space(state: &ViewState, layout: &Layout) -> View {
+    let model = state.model;
+    let open = layout.inspector_open();
+    let overlay = layout.inspector_overlay;
+    let width = layout.inspector_width;
+    view().flex_none().w(move || px(width.get())).style_when(
+        move || {
+            overlay.get()
+                || !open.get()
+                || model.with(|model| model.status != Status::OpeningWorkspace)
+        },
+        |style| style.hidden(),
+    )
+}
 
 pub(in crate::nsh) fn workspace_inspector(
     state: ViewState,
@@ -14,14 +31,7 @@ pub(in crate::nsh) fn workspace_inspector(
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> View {
     let model = state.model;
-    let opening = computed(move || {
-        model.with(|m| {
-            matches!(
-                m.status,
-                crate::nsh::window::model::Status::OpeningWorkspace
-            )
-        })
-    });
+    let opening = computed(move || model.with(|model| model.status == Status::OpeningWorkspace));
     use octarium_ui_files::view::{files::FILES_DRAWER, git::GIT_DRAWER};
     use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
     use octarium_ui_surface::{Registry, Surface};

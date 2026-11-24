@@ -27,6 +27,8 @@ pub(crate) fn inspector(
             select: Rc::new(move || layout.show_auxiliary(&state, page)),
         }
     };
+    let close_layout = layout.clone();
+    let close_state = state.clone();
     let handle = layout.drawer_handle(
         octarium_ui_surface::drawer::resize::DrawerSide::Right,
         state.clone(),
@@ -59,6 +61,13 @@ pub(crate) fn inspector(
             MessageId::ShellInspectorGit,
             layout.git_visible,
         ),
+        on_close: Some(Rc::new(move || {
+            if close_layout.inspector_overlay.get_untracked()
+                && close_layout.inspector_open().get_untracked()
+            {
+                close_layout.close_auxiliary(&close_state);
+            }
+        })),
         copy,
     }
     .view(handle)

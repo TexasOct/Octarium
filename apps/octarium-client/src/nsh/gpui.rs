@@ -119,7 +119,7 @@ pub(super) fn run() -> ExitCode {
         super::PROFILE.set(profile).is_ok(),
         "startup profile initialized once"
     );
-    let _ = super::presentation_store();
+    super::prepare_presentation_store();
     let started = Instant::now();
     let focus_gate = native::FocusGate::default();
     let components = components(focus_gate.clone());
