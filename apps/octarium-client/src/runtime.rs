@@ -395,6 +395,10 @@ struct Worker {
         Result<Option<octarium_store::persistence::ClientStateV4>, String>,
     )>,
     git_probe_key: Option<Vec<(WorkspaceKey, std::path::PathBuf)>>,
+    /// When the last workspace-fact sweep started. Repository facts change
+    /// outside this client (a branch switch in a terminal), so the cached key
+    /// alone cannot keep the navigator honest.
+    git_probe_at: Option<std::time::Instant>,
 }
 
 impl Connection {

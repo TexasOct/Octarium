@@ -234,10 +234,19 @@ impl Worker {
                 path.is_dir().then(|| (row.key.clone(), path.to_path_buf()))
             })
             .collect();
-        if self.git_probe_key.as_ref() == Some(&targets) {
+        // A sweep costs one `git` per local workspace, so it runs on a slow
+        // clock rather than on every tick: the point is to catch facts that
+        // changed outside this client, not to watch them closely.
+        const SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
+        let now = std::time::Instant::now();
+        let fresh = self
+            .git_probe_at
+            .is_some_and(|at| now.duration_since(at) < SWEEP);
+        if fresh && self.git_probe_key.as_ref() == Some(&targets) {
             return;
         }
         self.git_probe_key = Some(targets.clone());
+        self.git_probe_at = Some(now);
         self.tasks
             .cancel_where(|group| group == tasks::TaskGroup::WorkspaceGit);
         if targets.is_empty() {

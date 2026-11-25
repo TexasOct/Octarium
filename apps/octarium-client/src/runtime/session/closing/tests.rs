@@ -129,6 +129,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         pending_editor: None,
         pending_preferences: None,
         git_probe_key: None,
+        git_probe_at: None,
     }
 }
 fn pending(
