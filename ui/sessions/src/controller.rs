@@ -38,6 +38,8 @@ mod custody;
 pub use custody::SessionHandle;
 mod drafts;
 mod history;
+// Client-owned IM window; projection reads it together with the stream.
+mod window;
 pub use drafts::{
     AttachmentContent, AttachmentSource, AttachmentView, ComposerView, DraftFactory,
     ImportAttachments, RemoveAttachment, SendIntent, load_draft_image,
