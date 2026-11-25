@@ -154,6 +154,8 @@ fn projection_joins_the_paged_prefix_to_the_snapshot() {
     snapshot.conversation.leaf_id = Some("two".into());
     let mut pager = HistoryPager::default();
     let mut lane = lane(&key, &service);
+    // A paused reader keeps its paged window; following would release it.
+    lane.navigation.following = false;
     lane.apply_page(page(
         &key,
         &service,
@@ -198,7 +200,10 @@ fn live_projection_creates_a_lane_before_any_page() {
     assert!(pager.project(&key, &service, &snapshot).is_some());
     assert!(pager.view(&key).unwrap().has_older);
 
+    // Paging is a paused-reading feature: a following lane projects the live
+    // window and releases any paged prefix.
     let lane = pager.sessions.get_mut(&key).unwrap();
+    lane.navigation.following = false;
     lane.apply_page(page(&key, &service, 1, vec![entry("oldest", None)], None))
         .unwrap();
     assert!(pager.project(&key, &service, &snapshot).is_some());
@@ -256,111 +261,6 @@ fn a_changed_source_view_preserves_the_prefix_until_a_connected_tail_arrives() {
     assert_eq!(ids(&lane), ["one"]);
     assert_eq!(lane.view.as_deref(), Some("rewritten"));
     assert_eq!(lane.next_older, None);
-}
-
-#[test]
-fn full_window_slides_older_by_evicting_newer_and_slides_back_down() {
-    let (service, key) = identity();
-    let mut lane = lane(&key, &service);
-    use super::admission::MAX_WINDOW_ENTRIES;
-
-    lane.entries = (1..=MAX_WINDOW_ENTRIES)
-        .map(|i| entry(&i.to_string(), Some(&(i - 1).to_string())))
-        .collect();
-    lane.view = Some(page(&key, &service, 1, Vec::new(), None).view);
-    lane.next_older = Some("before-one".into());
-    lane.tail_anchor = Some((MAX_WINDOW_ENTRIES + 1).to_string());
-    lane.pages = 8;
-    lane.revision = 8;
-    let older = page(
-        &key,
-        &service,
-        1,
-        vec![entry("0", None), entry("1", Some("0"))],
-        None,
-    );
-
-    // Loading older at the window ceiling evicts from the newer end instead of
-    // failing with Backpressure.
-    lane.apply_page(older).unwrap();
-    assert_eq!(lane.next_older, None);
-    assert_eq!(lane.revision, 9);
-    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
-    assert_eq!(ids(&lane)[0], "0");
-    assert_eq!(
-        ids(&lane)[MAX_WINDOW_ENTRIES - 1],
-        (MAX_WINDOW_ENTRIES - 1).to_string()
-    );
-    assert!(lane.has_newer(), "evicted newer slice must be reloadable");
-    assert!(!lane.has_older(), "older cursor reached root");
-    assert_eq!(
-        lane.newer_anchors.last().unwrap().anchor.as_deref(),
-        Some((MAX_WINDOW_ENTRIES + 1).to_string().as_str())
-    );
-
-    // Loading the evicted newer slice back appends it and evicts the oldest
-    // entry from the front, re-enabling upward loading via anchored reopen.
-    let newer = page(
-        &key,
-        &service,
-        1,
-        vec![
-            entry(
-                &(MAX_WINDOW_ENTRIES - 1).to_string(),
-                Some(&(MAX_WINDOW_ENTRIES - 2).to_string()),
-            ),
-            entry(
-                &MAX_WINDOW_ENTRIES.to_string(),
-                Some(&(MAX_WINDOW_ENTRIES - 1).to_string()),
-            ),
-        ],
-        None,
-    );
-    let revision = lane.revision;
-    assert_eq!(
-        lane.install_newer_page(newer.clone(), &["0".into()])
-            .unwrap_err()
-            .code,
-        ErrorCode::Backpressure
-    );
-    assert_eq!(lane.revision, revision);
-    assert_eq!(ids(&lane)[0], "0");
-    assert!(
-        lane.has_newer(),
-        "a denied slide must keep the newer boundary"
-    );
-    assert!(!lane.install_newer_page(newer, &[]).unwrap());
-    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
-    assert_eq!(ids(&lane)[0], "1");
-    assert_eq!(
-        ids(&lane)[MAX_WINDOW_ENTRIES - 1],
-        MAX_WINDOW_ENTRIES.to_string()
-    );
-    assert!(!lane.has_newer(), "back at live boundary");
-    assert!(
-        lane.has_older(),
-        "evicting oldest entries must re-enable older loading"
-    );
-    assert!(lane.older_evicted);
-    assert_eq!(lane.next_older, None);
-    assert_eq!(lane.view, None);
-
-    // Scrolling back up reopens under a fresh view anchored before entries[1]
-    // and proves exact overlap with entries[0].
-    let mut reopened = page(
-        &key,
-        &service,
-        1,
-        vec![entry("0", None), entry("1", Some("0"))],
-        None,
-    );
-    reopened.view = "reopened-view".into();
-    lane.install_older_page(reopened, false, &[], |_| None)
-        .unwrap();
-    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
-    assert_eq!(ids(&lane)[0], "0");
-    assert!(!lane.older_evicted);
-    assert!(lane.has_newer());
 }
 
 #[test]
@@ -460,76 +360,120 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
 }
 
 #[test]
-fn detached_slid_tail_seeds_newer_anchors_and_joins_when_bridged() {
+fn an_anchored_tail_reopen_merges_a_seeded_window_instead_of_resetting() {
+    let (service, key) = identity();
+    let mut lane = lane(&key, &service);
+    // The client seeded its list from a publication after jumping to latest.
+    lane.apply_page(page(
+        &key,
+        &service,
+        1,
+        vec![entry("b", Some("a")), entry("c", Some("b"))],
+        None,
+    ))
+    .unwrap();
+    // The anchored tail read carries older context plus the seeded messages,
+    // which is not an exact suffix of the retained window.
+    lane.apply_page(page(
+        &key,
+        &service,
+        1,
+        vec![
+            entry("a", None),
+            entry("b", Some("a")),
+            entry("c", Some("b")),
+        ],
+        Some("older"),
+    ))
+    .expect("an anchored reopen merges by id instead of resetting");
+    assert_eq!(ids(&lane), ["a", "b", "c"]);
+}
+
+#[test]
+fn parked_paged_lanes_survive_a_workspace_switch() {
+    let (service, key) = identity();
+    let mut pager = HistoryPager::default();
+    let mut paged = lane(&key, &service);
+    paged
+        .apply_page(page(
+            &key,
+            &service,
+            1,
+            vec![entry("one", None), entry("two", Some("one"))],
+            Some("older"),
+        ))
+        .unwrap();
+    pager.sessions.insert(key.clone(), paged);
+
+    let other = SessionKey {
+        session: octarium_domain::SessionId("idle".into()),
+        ..key.clone()
+    };
+    pager
+        .sessions
+        .insert(other.clone(), lane(&other, &service));
+
+    pager.retain(&HashSet::new());
+    assert!(
+        pager.sessions.contains_key(&key),
+        "a parked reading keeps its committed list across a workspace switch"
+    );
+    assert!(
+        !pager.sessions.contains_key(&other),
+        "a lane that owns no content is still dropped"
+    );
+}
+
+#[test]
+fn a_repeated_follow_intent_does_not_unload_the_window_again() {
     let (service, key) = identity();
     let mut pager = HistoryPager::default();
     let mut lane = lane(&key, &service);
+    lane.navigation.following = false;
     lane.apply_page(page(
         &key,
         &service,
         1,
         vec![entry("one", None), entry("two", Some("one"))],
-        None,
+        Some("older"),
     ))
     .unwrap();
     pager.sessions.insert(key.clone(), lane);
 
-    // First project while connected at "three" (parent = "two"), establishing verified trail.
-    let mut connected_snap = crate::controller::drafts::composer::test_snapshot(&key);
-    connected_snap.reading_window = Some(octarium_api::snapshots::ReadingWindow {
-        timeline_start: 2,
-        omitted_entries: 2,
-    });
-    let three = entry("three", Some("two"));
-    let SessionEntryKind::Message(three_msg) = three.kind else {
-        unreachable!();
-    };
-    connected_snap.conversation.timeline =
-        vec![octarium_domain::TimelineItem::HistoryMessage(three_msg)];
-    connected_snap.conversation.history_entries = vec![three.meta];
-    connected_snap.conversation.leaf_id = Some("three".into());
-    pager.project(&key, &service, &connected_snap).unwrap();
-
-    // Live window slid forward to "four" (leaving "three" missing in between).
-    let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
-    snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
-        timeline_start: 3,
-        omitted_entries: 3,
-    });
-    let four = entry("four", Some("three"));
-    let SessionEntryKind::Message(four_msg) = four.kind else {
-        unreachable!();
-    };
-    snapshot.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(four_msg)];
-    snapshot.conversation.history_entries = vec![four.meta];
-    snapshot.conversation.leaf_id = Some("four".into());
-
-    let (rows, _) = pager.project(&key, &service, &snapshot).unwrap();
-    assert_eq!(rows.len(), 2, "only the detached one–two range is proven");
-    let view = pager.view(&key).unwrap();
-    assert!(
-        view.has_newer,
-        "a detached range must expose a real downward read before the live boundary"
-    );
-
-    // Bridging with the missing entry closes the gap and clears has_newer.
-    let lane = pager.sessions.get_mut(&key).unwrap();
-    assert!(
-        !lane
-            .install_newer_page(
-                page(
-                    &key,
-                    &service,
-                    1,
-                    vec![entry("two", Some("one")), entry("three", Some("two"))],
-                    None,
-                ),
-                &[]
+    let follow = |pager: &mut HistoryPager, sequence: u64| {
+        pager
+            .navigate(
+                &key,
+                octarium_ui_message::navigation::NavigationIntent {
+                    namespace: 0,
+                    sequence,
+                    action: octarium_ui_message::navigation::Navigation::Follow(true),
+                },
             )
             .unwrap()
+    };
+    assert!(follow(&mut pager, 1));
+    assert!(
+        pager.sessions.get(&key).unwrap().entries.is_empty(),
+        "the paused -> following transition releases the prefix"
     );
-    let (rows, _) = pager.project(&key, &service, &snapshot).unwrap();
-    assert_eq!(rows.len(), 4, "verified bridge rejoins the live boundary");
-    let bridged = pager.view(&key).unwrap();
-    assert!(!bridged.has_newer);
+
+    pager
+        .sessions
+        .get_mut(&key)
+        .unwrap()
+        .apply_page(page(
+            &key,
+            &service,
+            1,
+            vec![entry("three", Some("two"))],
+            Some("older"),
+        ))
+        .unwrap();
+    assert!(follow(&mut pager, 2));
+    assert_eq!(
+        pager.sessions.get(&key).unwrap().entries.len(),
+        1,
+        "a redundant Follow(true) must not unload the window again"
+    );
 }

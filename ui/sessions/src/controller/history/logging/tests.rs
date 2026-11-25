@@ -319,10 +319,6 @@ fn install_clock(pager: &mut HistoryPager) -> Arc<AtomicU64> {
     ticks
 }
 
-// Keep these at the real pager/Backend seam: admission failure and terminal
-// Busy on an accepted receipt are different cases.
-mod bookmark_retry;
-
 #[test]
 fn inventory_is_valid_and_uses_the_reviewed_levels() {
     assert!(octarium_logging::validate_inventory(inventory()).is_ok());
@@ -1617,20 +1613,20 @@ fn projection_diagnostics_suppress_identical_structure_and_repeat_degradation() 
     assert!(!text.contains("SECRET"));
 
     let projected = records(&json, "ui.message_window.projected");
-    assert_eq!(projected.len(), 2);
+    assert_eq!(
+        projected.len(),
+        1,
+        "a degraded candidate is withheld instead of published"
+    );
     assert!(projected.iter().all(|record| record["level"] == "DEBUG"));
     assert_eq!(projected[0]["fields"]["pages"], 1);
     assert_eq!(projected[0]["fields"]["entries"], 3);
     assert_eq!(projected[0]["fields"]["join"], "joined");
     assert_eq!(projected[0]["fields"]["missing"], false);
-    assert_eq!(projected[1]["fields"]["join"], "retained");
-    assert_eq!(projected[1]["fields"]["missing"], false);
-
-    let degraded = records(&json, "ui.message_window.join_degraded");
-    assert_eq!(degraded.len(), 1);
-    assert_eq!(degraded[0]["level"], "WARN");
-    assert_eq!(degraded[0]["fields"]["join"], "retained");
-    assert_eq!(degraded[0]["fields"]["missing"], false);
+    assert!(
+        records(&json, "ui.message_window.join_degraded").is_empty(),
+        "a withheld candidate is not published as a degraded join"
+    );
 
     let jump = records(&json, "ui.message_window.jump_latest");
     assert_eq!(jump.len(), 1);
@@ -1833,130 +1829,255 @@ fn absent_and_filtered_off_loggers_leave_rows_and_navigation_identical() {
 }
 
 #[test]
-fn initial_tail_and_newer_silently_retry_history_reset_required_and_multi_chunk_splits() {
+fn following_reader_never_shrinks_the_window_it_is_showing() {
     let (service, key) = identity();
     let backend = TestBackend::start(&service);
     let handle: BackendHandle = backend.clone();
     let mut pager = HistoryPager::default();
-    let ticks = install_clock(&mut pager);
-    let snapshots = snapshots(&key);
+    let _ticks = install_clock(&mut pager);
 
-    // 1. Initial tail fetch hitting HistoryResetRequired (e.g. live file append)
-    // stays loading and retries silently after RETRY_DELAY instead of failing.
-    request(&mut pager, &handle, &key, &service, 1).unwrap();
-    backend.answer(Err(BackendError::new(
-        ErrorCode::HistoryResetRequired,
-        "source appended",
-    )));
-    assert!(pager.poll(&key));
-    let view = pager.view(&key).unwrap();
-    assert!(view.loading && view.loading_tail);
-    assert_eq!(view.error, None);
-    assert!(!view.stale);
-
-    ticks.store(150, Ordering::SeqCst);
-    assert_eq!(
-        pager.advance_retries(1, 1, Some(&handle), &snapshots),
-        vec![key.clone()]
-    );
-    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
-        &key,
-        &service,
-        1,
-        "v1",
-        vec![entry("one", None)],
-        None,
-    )))));
-    assert!(pager.poll(&key));
-    assert_eq!(pager.view(&key).unwrap().pages, 1);
-    assert_eq!(pager.view(&key).unwrap().error, None);
-
-    // Project while connected at "two" (parent = "one"), then slide forward to "six".
-    let mut connected = paging_snapshot(&key);
-    let two = entry("two", Some("one"));
-    let SessionEntryKind::Message(two_msg) = two.kind else {
-        unreachable!();
+    let windowed = |leaf: &str, parent: &str, start: u64| {
+        let mut snapshot = paging_snapshot(&key);
+        snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+            timeline_start: start,
+            omitted_entries: start,
+        });
+        let tail = entry(leaf, Some(parent));
+        let SessionEntryKind::Message(message) = tail.kind else {
+            unreachable!();
+        };
+        snapshot.conversation.timeline =
+            vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        snapshot.conversation.history_entries = vec![tail.meta];
+        snapshot.conversation.leaf_id = Some(leaf.into());
+        snapshot
     };
-    connected.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(two_msg)];
-    connected.conversation.history_entries = vec![two.meta];
-    connected.conversation.leaf_id = Some("two".into());
-    pager.project(&key, &service, &connected).unwrap();
 
-    // 2. Newer gap spanning >2 chunks (two consecutive Ok(true) splits) does not
-    // exhaust retry budget, and handles HistoryResetRequired silently as well.
-    let mut snap = paging_snapshot(&key);
-    snap.transcript.sources += 1;
-    let six = entry("six", Some("five"));
-    let SessionEntryKind::Message(six_msg) = six.kind else {
-        unreachable!();
-    };
-    snap.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(six_msg)];
-    snap.conversation.history_entries = vec![six.meta];
-    snap.conversation.leaf_id = Some("six".into());
-    pager.project(&key, &service, &snap).unwrap();
-    assert!(pager.view(&key).unwrap().has_newer);
+    let tail = windowed("three", "two", 2);
+    pager.project(&key, &service, &tail).unwrap();
 
-    pager
-        .request_direction(
-            &handle,
-            &service,
-            &snap,
-            1,
-            super::super::HistoryRequest::Newer,
-        )
-        .unwrap();
-    // Chunk 1: [four, five] (no overlap with [one]) -> split at "four"
-    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
-        &key,
-        &service,
-        1,
-        "v1",
-        vec![entry("four", Some("three")), entry("five", Some("four"))],
-        None,
-    )))));
-    assert!(pager.poll(&key));
-    assert!(pager.view(&key).unwrap().loading_newer);
-    assert_eq!(
-        pager.advance_retries(
-            1,
-            1,
-            Some(&handle),
-            &HashMap::from([(key.clone(), Arc::new(snap.clone()))])
-        ),
-        vec![key.clone()]
-    );
-    // Chunk 2: [two, three] (still no overlap in this synthetic split test?
-    // Wait: simulate an even deeper split [three] first, then [one, two])!
-    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
-        &key,
-        &service,
-        1,
-        "v1",
-        vec![entry("three", Some("two"))],
-        None,
-    )))));
-    assert!(pager.poll(&key));
-    assert!(pager.view(&key).unwrap().loading_newer);
-    assert_eq!(pager.view(&key).unwrap().error, None);
-    assert_eq!(
-        pager.advance_retries(
-            1,
-            1,
-            Some(&handle),
-            &HashMap::from([(key.clone(), Arc::new(snap.clone()))])
-        ),
-        vec![key.clone()]
-    );
-    // Final overlap chunk bridges [one] -> [two] -> [three] -> [four, five] -> [six]
+    // A short pane fills upward once. The page proves its path to the live leaf.
+    pager.request(&handle, &service, &tail, 1, false).unwrap();
     backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
         &key,
         &service,
         1,
         "v1",
         vec![entry("one", None), entry("two", Some("one"))],
+        Some("older"),
+    )))));
+    assert!(pager.poll(&key));
+    let (rows, _) = pager.project(&key, &service, &tail).unwrap();
+    assert_eq!(rows.len(), 3, "a proven fill keeps the pane filled");
+    assert_eq!(pager.view(&key).unwrap().pages, 1);
+
+    // Once the live window slides past the retained page the fill can no longer
+    // be proven. Following releases it and shows the live leaf; it is not
+    // re-read, so the reader never watches history churn behind the stream.
+    let slid = windowed("four", "three", 3);
+    let (rows, _) = pager.project(&key, &service, &slid).unwrap();
+    assert_eq!(
+        rows.len(),
+        4,
+        "the new tail appends; nothing the reader saw is dropped"
+    );
+    let view = pager.view(&key).unwrap();
+    assert_eq!(view.pages, 1);
+    assert!(!view.has_newer);
+    assert!(
+        !pager.sessions.get(&key).unwrap().entries.is_empty(),
+        "the proven window is kept, not dropped"
+    );
+    assert!(
+        pager
+            .advance_retries(
+                1,
+                1,
+                Some(&handle),
+                &HashMap::from([(key.clone(), Arc::new(slid))])
+            )
+            .is_empty(),
+        "a released fill is not re-admitted in the background"
+    );
+}
+
+#[test]
+fn each_completed_stream_item_never_reads_or_unloads_the_live_window() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default();
+    let _ticks = install_clock(&mut pager);
+
+    // The pane was shorter than its viewport once, so the old autofill admitted
+    // an upward page. That install is what used to be re-fetched forever.
+    let mut first = paging_snapshot(&key);
+    first.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 1,
+        omitted_entries: 1,
+    });
+    let opening = entry("pane-fill", None);
+    let SessionEntryKind::Message(opening_message) = opening.kind else {
+        unreachable!();
+    };
+    first.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(
+        opening_message,
+    )];
+    first.conversation.history_entries = vec![opening.meta];
+    first.conversation.leaf_id = Some("pane-fill".into());
+    pager.project(&key, &service, &first).unwrap();
+    pager.request(&handle, &service, &first, 1, false).unwrap();
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "v1",
+        vec![entry("pane-fill", None)],
         None,
     )))));
     assert!(pager.poll(&key));
-    // First newer chunk installed; remaining narrowed chunks continue via normal scroll or queue.
-    assert_eq!(pager.view(&key).unwrap().error, None);
+
+    // One publish per completed stream item: the leaf advances and the live
+    // window's lower edge slides with it. None of them may admit a read, seed a
+    // newer anchor, or replace the item the reader is watching.
+    let mut parent: Option<String> = Some("pane-fill".into());
+    for index in 0..24u32 {
+        let id = format!("item-{index}");
+        let mut snapshot = paging_snapshot(&key);
+        snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+            timeline_start: 1 + u64::from(index),
+            omitted_entries: 1 + u64::from(index),
+        });
+        let item = entry(&id, parent.as_deref());
+        let SessionEntryKind::Message(message) = item.kind else {
+            unreachable!();
+        };
+        snapshot.conversation.timeline =
+            vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        snapshot.conversation.history_entries = vec![item.meta];
+        snapshot.conversation.leaf_id = Some(id.clone());
+
+        let (rows, _) = pager.project(&key, &service, &snapshot).unwrap();
+        assert!(
+            !rows.is_empty(),
+            "item {index}: the live item is never unloaded"
+        );
+        let view = pager.view(&key).unwrap();
+        assert!(!view.has_newer, "item {index}: nothing newer to fetch");
+        assert!(
+            pager
+                .advance_retries(
+                    1,
+                    1,
+                    Some(&handle),
+                    &HashMap::from([(key.clone(), Arc::new(snapshot))])
+                )
+                .is_empty(),
+            "item {index}: no background read"
+        );
+        assert!(
+            backend.receiver.lock().unwrap().try_recv().is_err(),
+            "item {index}: history must stay quiet while streaming"
+        );
+        parent = Some(id);
+    }
+
+    assert_eq!(
+        pager.view(&key).unwrap().pages,
+        1,
+        "a lapsed proof keeps the window instead of re-reading it"
+    );
+}
+
+#[test]
+fn a_reconnected_service_repaints_the_live_window_instead_of_parking() {
+    let (service, key) = identity();
+    let mut pager = HistoryPager::default();
+
+    let mut tail = paging_snapshot(&key);
+    tail.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 2,
+        omitted_entries: 2,
+    });
+    let leaf = entry("three", Some("two"));
+    let SessionEntryKind::Message(message) = leaf.kind else {
+        unreachable!();
+    };
+    tail.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+    tail.conversation.history_entries = vec![leaf.meta];
+    tail.conversation.leaf_id = Some("three".into());
+
+    pager.project(&key, &service, &tail).unwrap();
+    assert!(pager.parked(&key, &service).is_some());
+
+    // The daemon restarted and re-adopted the workspace: the same native session
+    // now publishes under a new service epoch. The old lane can never be
+    // projected again, so it must be replaced rather than parking the pane.
+    let restarted = ServiceId {
+        backend: service.backend.clone(),
+        epoch: 2,
+    };
+    let (rows, namespace) = pager
+        .project(&key, &restarted, &tail)
+        .expect("a reconnected service still paints its live window");
+    assert_eq!(rows.len(), 1, "the live leaf is displayed");
+    assert_ne!(namespace, 0);
+    assert!(pager.parked(&key, &restarted).is_some());
+    assert!(pager.parked(&key, &service).is_none());
+    let view = pager.view(&key).unwrap();
+    assert_eq!(view.pages, 0);
+    assert!(!view.has_newer);
+    assert!(
+        view.has_older,
+        "a windowed tail can still page older history"
+    );
+}
+
+#[test]
+fn a_sliding_publication_appends_instead_of_detaching_the_reader() {
+    let (service, key) = identity();
+    let mut pager = HistoryPager::default();
+    let mut lane = super::super::PagedSession::new(key.clone(), service.clone(), 1, 7);
+    lane.navigation.following = false;
+    lane.apply_page(page(
+        &key,
+        &service,
+        1,
+        "v1",
+        vec![entry("one", None), entry("two", Some("one"))],
+        Some("older"),
+    ))
+    .unwrap();
+    lane.navigation.following = true;
+    pager.sessions.insert(key.clone(), lane);
+
+    let mut tail = paging_snapshot(&key);
+    tail.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 2,
+        omitted_entries: 2,
+    });
+    let three = entry("three", Some("two"));
+    let SessionEntryKind::Message(message) = three.kind else {
+        unreachable!();
+    };
+    tail.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+    tail.conversation.history_entries = vec![three.meta];
+    tail.conversation.leaf_id = Some("three".into());
+    let (rows, _) = pager.project(&key, &service, &tail).unwrap();
+    assert_eq!(rows.len(), 3, "one two three");
+
+    // The next publication only carries two and three: the retained tail is
+    // still its ancestor, so both messages already on screen stay, plus four.
+    let mut next = tail.clone();
+    let four = entry("four", Some("three"));
+    let SessionEntryKind::Message(message) = four.kind else {
+        unreachable!();
+    };
+    next.conversation.timeline = vec![
+        octarium_domain::TimelineItem::HistoryMessage(message),
+    ];
+    next.conversation.history_entries = vec![four.meta];
+    next.conversation.leaf_id = Some("four".into());
+    let (rows, _) = pager.project(&key, &service, &next).unwrap();
+    assert_eq!(rows.len(), 3, "the verified window is not shrunk");
 }

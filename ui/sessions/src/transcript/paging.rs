@@ -308,20 +308,6 @@ pub(super) fn near_newer_edge(remaining: f32, viewport_height: f32) -> bool {
     remaining <= (viewport_height * 0.75).max(space::LG * 4.0)
 }
 
-pub(super) fn should_prefetch_newer(
-    stable_geometry: bool,
-    previous_y: f32,
-    y: f32,
-    near_edge: bool,
-    has_newer: bool,
-    load: Option<HistoryLoad>,
-) -> bool {
-    stable_geometry
-        && is_downward_reversal(previous_y, y)
-        && near_edge
-        && has_newer
-        && !load.is_some_and(|load| load.is_loading() || matches!(load, HistoryLoad::Failed(_)))
-}
 
 #[cfg(test)]
 mod tests;

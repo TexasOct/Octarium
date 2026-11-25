@@ -1481,7 +1481,9 @@ fn captures_require_visible_current_detail_even_when_rows_and_counters_repeat() 
     send(&fixture, 2, 6, &next);
     dispatch(&mut fixture, true, 2);
     assert!(fixture.inbox.history_viewport(&key).is_some());
-    assert!(fixture.inbox.captured_viewport(&key).is_none());
+    // The excerpt is process-local preview material, not authority: a sample
+    // from a rewritten record may be measured but can never be stamped.
+    assert!(fixture.inbox.stamped_viewport(&key).is_none());
 
     snapshot.conversation.history_entries[0].canonical_kind = CanonicalEntryKind::Message;
     snapshot.transcript.sources += 1;

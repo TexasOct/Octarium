@@ -1200,33 +1200,6 @@ impl SessionInbox {
         self.history.resolve_viewport_anchor(key, capture)
     }
 
-    /// Whether the pane must hold its first paint while a source-bound lookup is pending.
-    pub fn resume_around(
-        &mut self,
-        key: &SessionKey,
-        capture: &Arc<octarium_ui_message::transcripts::CapturedViewport>,
-        backend: &BackendHandle,
-    ) -> bool {
-        let Some(detail) = self.reading_details.get(key) else {
-            return false;
-        };
-        let Some(stamp) = self.detail_sources.get(key) else {
-            return false;
-        };
-        self.history
-            .resume_around(key, capture, detail, stamp, backend)
-    }
-    pub fn bookmark_failed(&self, key: &SessionKey) -> bool {
-        self.history.bookmark_failed(key)
-    }
-
-    pub fn bookmark_failure(
-        &self,
-        key: &SessionKey,
-    ) -> Option<octarium_ui_message::navigation::BookmarkFailure> {
-        self.history.bookmark_failure(key)
-    }
-
     pub fn current_reading(
         &self,
         key: &SessionKey,
@@ -1268,8 +1241,32 @@ impl SessionInbox {
                 None,
             )
         } else {
-            let c = capture?;
-            (c.anchor.clone(), c.intra, Some(c.bookmark.clone()?))
+            // A paused reading must still produce a position marker after the
+            // measured excerpt is gone (park, source refresh, or a restart).
+            // Fall back to the published navigation anchor and resolve its row
+            // to the native entry id, reusing the read-state template for the
+            // source fields.
+            let latest = self.reading_details.get(key)?.read_state.latest.clone()?;
+            let (entry_id, intra) = match capture {
+                Some(c) => (c.anchor.entry_id.clone(), c.intra),
+                None => {
+                    let anchor = self.history.navigation(key)?.anchor?;
+                    (
+                        self.history.entry_for_row(key, anchor.row)?.into(),
+                        anchor.intra,
+                    )
+                }
+            };
+            let mut bookmark = latest;
+            bookmark.entry_id = entry_id.to_string();
+            (
+                octarium_ui_message::transcripts::ProseLocation {
+                    entry_id,
+                    block_index: 0,
+                },
+                intra,
+                Some(bookmark),
+            )
         };
         Some((
             octarium_ui_message::transcripts::CapturedViewport {

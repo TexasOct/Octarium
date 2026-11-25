@@ -467,16 +467,14 @@ fn join_fields(join: HistoryJoin) -> (&'static str, bool) {
     match join {
         HistoryJoin::NoBoundary => ("no_boundary", false),
         HistoryJoin::Joined { missing } => ("joined", missing),
-        HistoryJoin::Windowed { missing } => ("windowed", missing),
         HistoryJoin::Invalid => ("invalid", false),
-        HistoryJoin::Retained => ("retained", false),
     }
 }
 
 pub(super) fn join_is_degraded(join: HistoryJoin) -> bool {
     match join {
-        HistoryJoin::Invalid | HistoryJoin::Retained => true,
-        HistoryJoin::Joined { missing } | HistoryJoin::Windowed { missing } => missing,
+        HistoryJoin::Invalid => true,
+        HistoryJoin::Joined { missing } => missing,
         HistoryJoin::NoBoundary => false,
     }
 }

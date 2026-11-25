@@ -11,17 +11,14 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
         has_earlier,
         local_failure,
         at_start,
-        at_newer_edge,
-        has_newer,
-        load_newer,
         retry,
         copy,
     } = feedback;
+    let owner = Owner::current();
+    let read_status = move || status.and_then(|status| status.try_get().flatten());
     let pending = computed(move || {
-        at_start.get()
-            && status
-                .and_then(|status| status.get())
-                .is_some_and(|status| status.load.is_loading_earlier())
+        at_start.try_get() == Some(true)
+            && read_status().is_some_and(|status| status.load.is_loading_earlier())
     });
     // This overlay is a sibling of the scroll, not part of its extent. Fast
     // reads have no visual loading flash. Ending a request disposes its delay.
@@ -34,15 +31,15 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
         .flex_row()
         .justify_center()
         .child(when(
-            move || pending.get(),
+            move || pending.try_get() == Some(true),
             move || {
                 let visible = signal(false);
                 spawn(async move {
                     timer(std::time::Duration::from_millis(300)).await;
-                    visible.set(true);
+                    visible.try_set(true);
                 });
                 when(
-                    move || visible.get(),
+                    move || visible.try_get() == Some(true),
                     move || {
                         view()
                             .flex_row()
@@ -76,13 +73,13 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
         // local failure scope stands in for it without touching the lane.
         .child(when(
             move || {
-                at_start.get()
-                    && has_earlier.is_some_and(|has_earlier| has_earlier.get())
-                    && !pending.get()
-                    && (local_failure.get()
-                        || status
-                            .and_then(|status| status.get())
-                            .is_some_and(|status| matches!(status.load, HistoryLoad::Failed(_))))
+                at_start.try_get() == Some(true)
+                    && has_earlier.and_then(|has| has.try_get()) == Some(true)
+                    && pending.try_get() == Some(false)
+                    && earlier_failed(local_failure, || {
+                        read_status()
+                            .is_some_and(|status| matches!(status.load, HistoryLoad::Failed(_)))
+                    })
             },
             move || {
                 let retry = retry.clone();
@@ -106,7 +103,11 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                             .border_color(style::tint(ColorRole::Warning, 0.45))
                     })
                     .active(|s| s.bg(style::color(ColorRole::Hover)))
-                    .on_press(move || retry())
+                    .on_press(move || {
+                        if owner.is_live() {
+                            retry();
+                        }
+                    })
                     .child(
                         style::icon("refresh-cw")
                             .w(px(12.0))
@@ -125,46 +126,53 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                     )
             },
         ));
-    let newer = view()
-        .absolute()
-        .bottom(px(space::SM))
-        .left(px(0.0))
-        .right(px(0.0))
-        .flex_row()
-        .justify_center()
-        .pointer_events(PointerEvents::BoxNone)
-        .child(when(
-            move || at_newer_edge.get() && has_newer.is_some_and(|has| has.get()),
-            move || {
-                let load_newer = load_newer.clone();
-                nsh_base::button()
-                    .h(px(26.0))
-                    .px(px(space::MD))
-                    .rounded_full()
-                    .bg(style::color(ColorRole::Overlay))
-                    .disabled(move || {
-                        status
-                            .and_then(|s| s.get())
-                            .is_some_and(|s| s.load.is_loading())
-                    })
-                    .on_press(move || load_newer())
-                    .child(
-                        text(move || {
-                            let id = match status.and_then(|s| s.get()).map(|s| s.load) {
-                                Some(HistoryLoad::LoadingNewer) => MessageId::SessionHistoryLoading,
-                                Some(HistoryLoad::Failed(_)) => MessageId::SessionHistoryFailed,
-                                _ => MessageId::SessionHistoryLoadNewer,
-                            };
-                            copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
-                        })
-                        .modern_type(typography::TOOL_META),
-                    )
-            },
-        ));
     view()
         .absolute()
         .inset(px(0.0))
         .pointer_events(PointerEvents::BoxNone)
         .child(earlier)
-        .child(newer)
+}
+
+fn earlier_failed(local_failure: Memo<bool>, remote_failed: impl FnOnce() -> bool) -> bool {
+    // A queued region update can outlive the keyed row supplying this memo.
+    // Do not fall back to the remote status once that reading has retired.
+    local_failure
+        .try_get()
+        .is_some_and(|failed| failed || remote_failed())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::element::reactive::{Runtime, create_root};
+
+    #[test]
+    fn failure_binding_ignores_retired_reading_in_same_batch() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        for retire_first in [false, true] {
+            let (binding, (reading, remote, failed)) = create_root(|| {
+                let (reading, local) = create_root(|| computed(|| false));
+                let remote = signal(false);
+                let failed = computed(move || earlier_failed(local, || remote.get()));
+                assert!(!failed.get());
+                remote.set(true);
+                assert!(failed.get(), "a live reading still tracks the pager");
+                (reading, remote, failed)
+            });
+            batch(|| {
+                if retire_first {
+                    reading.dispose();
+                    remote.set(false);
+                } else {
+                    remote.set(false);
+                    reading.dispose();
+                }
+            });
+            assert!(!failed.get());
+            remote.set(true);
+            assert!(!failed.get(), "a retired reading cannot show a retry");
+            binding.dispose();
+        }
+    }
 }

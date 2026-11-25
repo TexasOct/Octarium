@@ -382,39 +382,6 @@ fn negative_overscroll_rebound_is_not_a_downward_reversal() {
 fn downward_prefetch_targets_the_end_of_the_contiguous_window() {
     assert!(near_newer_edge(200.0, 500.0));
     assert!(!near_newer_edge(800.0, 500.0));
-
-    assert!(should_prefetch_newer(
-        true,
-        100.0,
-        140.0,
-        true,
-        true,
-        Some(HistoryLoad::Idle)
-    ));
-    assert!(!should_prefetch_newer(
-        true,
-        -15.0,
-        0.0,
-        true,
-        true,
-        Some(HistoryLoad::Idle)
-    ));
-    assert!(!should_prefetch_newer(
-        true,
-        140.0,
-        100.0,
-        true,
-        true,
-        Some(HistoryLoad::Idle)
-    ));
-    assert!(!should_prefetch_newer(
-        true,
-        100.0,
-        140.0,
-        true,
-        true,
-        Some(HistoryLoad::LoadingNewer)
-    ));
 }
 
 #[test]

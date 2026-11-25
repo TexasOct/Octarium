@@ -52,20 +52,20 @@ pub struct HistoryReadStatus {
     pub stale: bool,
     pub cache_revision: u64,
     pub reader_revision: u64,
+    /// Installed history pages. Zero means the pane still owns no paged window.
+    pub pages: u64,
 }
 
 #[derive(Clone)]
 pub struct HistoryPaging {
     pub status: Memo<Option<HistoryReadStatus>>,
     pub has_earlier: Memo<bool>,
-    pub has_newer: Memo<bool>,
     /// The visible window does not reach the observed live tail.
     pub detached: Memo<bool>,
     /// Dispatch generation admitted by the client. A stale demand is refused
     /// before enqueueing under a newer generation.
     pub request_generation: Memo<u64>,
     pub request: Rc<dyn Fn(u64) -> Result<(), ErrorCode>>,
-    pub request_newer: Rc<dyn Fn(u64) -> Result<(), ErrorCode>>,
 }
 
 pub struct PagingFeedback {
@@ -73,9 +73,6 @@ pub struct PagingFeedback {
     pub has_earlier: Option<Memo<bool>>,
     pub local_failure: Memo<bool>,
     pub at_start: ReadSignal<bool>,
-    pub at_newer_edge: ReadSignal<bool>,
-    pub has_newer: Option<Memo<bool>>,
-    pub load_newer: Rc<dyn Fn()>,
     pub retry: Rc<dyn Fn()>,
     pub copy: ViewCopy,
 }
@@ -433,7 +430,7 @@ fn transcript_inner<Feedback: IntoElement>(
         let revision = status.as_ref().map_or(0, |status| status.cache_revision);
         let has_direction = match page.direction {
             paging::PageDirection::Earlier => paging.has_earlier.get(),
-            paging::PageDirection::Newer => paging.has_newer.get(),
+            paging::PageDirection::Newer => false,
         };
         if revision == page.fence.cache_revision {
             if effect_saw_loading.get() == Some(page.id)
@@ -875,7 +872,6 @@ fn transcript_inner<Feedback: IntoElement>(
     let request_direction = direction_revision.clone();
     let request_prepend_id = prepend_id.clone();
     let measuring = std::rc::Rc::new(std::cell::Cell::new(false));
-    let newer_measuring = measuring.clone();
     // A refused admission never reaches the pager lane, so its retry surface
     // reads this scope instead of a load status. It names the generation, cache
     // revision and local JumpLatest epoch that refused: a later page, connection
@@ -1114,10 +1110,17 @@ fn transcript_inner<Feedback: IntoElement>(
         let status = paging.status;
         let fill = underflow_prefetch.clone();
         effect(move || {
-            let _ = status.get();
             let _ = prepend.get();
             let _ = rows.with(|rows| rows.len());
+            // A pane that cannot fill its viewport asks for one upward page,
+            // whether or not it follows: after a reconnect the live window is
+            // often shorter than the pane and older history is the only way to
+            // fill it. The pager revision is the fill's latch. It lives in
+            // published state, so a repaint that rebuilds this closure cannot
+            // re-admit the fill for every completed stream item; a following
+            // prefix that later loses its proof is released, not re-read.
             if active.get()
+                && status.get().is_none_or(|status| status.pages == 0)
                 && has_earlier.get()
                 && let Some(geometry) = last_geometry.get()
                 && geometry.viewport.height.0 > 0.0
@@ -1127,125 +1130,8 @@ fn transcript_inner<Feedback: IntoElement>(
             }
         });
     }
-    let newer_source = captured.clone();
-    let newer_paging = scroll_paging.clone();
-    let newer_navigation = message_navigation.clone();
-    let newer_burst = downward_burst.clone();
-    let newer_direction = downward_direction.clone();
-    let newer_prepend_id = prepend_id;
-    let request_newer: Rc<dyn Fn(bool)> = Rc::new(move |explicit| {
-        if !active.get_untracked() || prepend.get_untracked().is_some() {
-            return;
-        }
-        let Some(measurement) = paging::MeasurementGuard::acquire(newer_measuring.clone()) else {
-            return;
-        };
-        let Some(paging) = newer_paging.clone() else {
-            return;
-        };
-        if source.get_untracked().as_ref() != Some(&newer_source)
-            || !paging::can_request(
-                paging.has_newer.get_untracked(),
-                paging.status.get_untracked().map(|status| status.load),
-                explicit,
-            )
-        {
-            return;
-        }
-        if !explicit && !newer_burst.borrow().available() {
-            return;
-        }
-        let revision = paging
-            .status
-            .get_untracked()
-            .map(|status| status.cache_revision)
-            .unwrap_or(0);
-        let admission = paging::DemandFence {
-            jump_epoch: newer_navigation
-                .as_ref()
-                .and_then(|navigation| navigation.state.get_untracked())
-                .map_or(0, |state| state.latest_revision),
-            local_jump_epoch: local_jump.get_untracked(),
-            request: paging.request_generation.get_untracked(),
-            cache_revision: revision,
-            reader_revision: paging
-                .status
-                .get_untracked()
-                .map(|status| status.reader_revision),
-            direction_revision: newer_direction.get(),
-        };
-        let id = newer_prepend_id.get().wrapping_add(1);
-        newer_prepend_id.set(id);
-        let commit = {
-            let newer_source = newer_source.clone();
-            let newer_burst = newer_burst.clone();
-            move || {
-                let current_y = last_offset.get_untracked().y.0;
-                let anchor = rows.with_untracked(|rows| {
-                    paging::visible_edge_anchor(rows, viewable.get_untracked(), current_y)
-                });
-                prepend.set(Some(paging::Prepend {
-                    id,
-                    direction: paging::PageDirection::Newer,
-                    fence: admission,
-                    anchor,
-                    first_row: None,
-                    retrying_failure: explicit,
-                }));
-                set_follow(intents, newer_source.clone(), false);
-                newer_burst.borrow_mut().consume_current();
-            }
-        };
-        match (paging.request_newer)(admission.request) {
-            Ok(()) => {
-                commit();
-                return;
-            }
-            Err(code) if paging::may_retry_admission(0, code) => {}
-            Err(_) => return,
-        }
-        let newer_navigation = newer_navigation.clone();
-        let newer_source = newer_source.clone();
-        let newer_direction = newer_direction.clone();
-        reading_owner.run(|| {
-            spawn(async move {
-                let _measurement = measurement;
-                nsh_core::element::timer(std::time::Duration::from_millis(50)).await;
-                if !active.get_untracked() {
-                    return;
-                }
-                let status = paging.status.get_untracked();
-                if !paging::demand_accepted(
-                    admission,
-                    paging::DemandFence {
-                        jump_epoch: newer_navigation
-                            .as_ref()
-                            .and_then(|navigation| navigation.state.get_untracked())
-                            .map_or(0, |state| state.latest_revision),
-                        local_jump_epoch: local_jump.get_untracked(),
-                        request: paging.request_generation.get_untracked(),
-                        cache_revision: status.as_ref().map_or(0, |status| status.cache_revision),
-                        reader_revision: status.as_ref().map(|status| status.reader_revision),
-                        direction_revision: newer_direction.get(),
-                    },
-                    source.get_untracked().as_ref() == Some(&newer_source),
-                    explicit,
-                    at_newer_edge.get_untracked(),
-                    paging.has_newer.get_untracked(),
-                    status.map(|status| status.load),
-                ) {
-                    return;
-                }
-                if (paging.request_newer)(admission.request).is_ok() {
-                    commit();
-                }
-            })
-        });
-    });
     let prefetch = request.clone();
-    let prefetch_newer = request_newer.clone();
     let wheel_prefetch = request.clone();
-    let wheel_prefetch_newer = request_newer.clone();
     let load_more_prefetch = request.clone();
     let load_more_source = captured.clone();
     let load_more_burst = burst.clone();
@@ -1443,9 +1329,6 @@ fn transcript_inner<Feedback: IntoElement>(
                     burst.consume_current();
                 }
             }
-            if at_newer_edge.get_untracked() {
-                wheel_prefetch_newer(false);
-            }
         } else if delta < 0.0 {
             if handoff.is_some() || !wheel_restored.get() {
                 navigation.update(|generation| *generation = generation.wrapping_add(1));
@@ -1470,7 +1353,10 @@ fn transcript_inner<Feedback: IntoElement>(
                 }
             }
             // Also works at offset zero when no Scroll callback is emitted.
-            if at_start.get_untracked() {
+            // A following pane without room to move is not an older-history
+            // demand: following never displays a paged prefix, so a read here
+            // would return a page that is released on arrival, once per tick.
+            if at_start.get_untracked() && !follow.get_untracked() {
                 wheel_prefetch(false);
             }
         }
@@ -1574,20 +1460,6 @@ fn transcript_inner<Feedback: IntoElement>(
             at_newer_edge.set(near_newer);
             if user_moved && was_near_newer && !near_newer {
                 scroll_downward_burst.borrow_mut().leave_edge();
-            }
-            if user_moved
-                && !follow.get_untracked()
-                && let Some(paging) = &scroll_paging
-                && paging::should_prefetch_newer(
-                    true,
-                    old_offset.y.0,
-                    event.offset.y.0,
-                    near_newer,
-                    paging.has_newer.get_untracked(),
-                    paging.status.get_untracked().map(|status| status.load),
-                )
-            {
-                prefetch_newer(false);
             }
             if scroll_programmatic.get() == 0 {
                 // Actual geometry, updated on size-only events too: a fold or a
@@ -1696,9 +1568,6 @@ fn transcript_inner<Feedback: IntoElement>(
             has_earlier: feedback_paging.as_ref().map(|paging| paging.has_earlier),
             local_failure: local_failed,
             at_start: at_start.read_only(),
-            at_newer_edge: at_newer_edge.read_only(),
-            has_newer: feedback_paging.as_ref().map(|paging| paging.has_newer),
-            load_newer: Rc::new(move || request_newer(true)),
             retry: Rc::new(move || request(true)),
             copy,
         }))
