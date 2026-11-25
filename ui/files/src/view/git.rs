@@ -166,38 +166,6 @@ pub fn git_panel_localized<M: FilesModel>(
     // The grip's own state: the height it settled at and the height a drag
     // started from. Both are view state, reset when the drawer closes.
     let split = signal(240.0_f32);
-    let history_rows = {
-        let model = model;
-        computed(move || {
-            model.with(|m| {
-                m.git()
-                    .scope
-                    .as_ref()
-                    .zip(m.git().snapshot.as_ref())
-                    .map(|(scope, snapshot)| {
-                        snapshot
-                            .value
-                            .log
-                            .iter()
-                            .take(100)
-                            .map(|commit| {
-                                (
-                                    scope.clone(),
-                                    m.git().generation,
-                                    GitCommitTarget {
-                                        service: snapshot.service.clone(),
-                                        workspace: snapshot.workspace.clone(),
-                                        repository: snapshot.repository.clone(),
-                                        commit: commit.clone(),
-                                    },
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            })
-        })
-    };
     let drag = signal(None::<f32>);
     let submit: Rc<dyn Fn(GitIntent) -> Result<(), String>> = Rc::new(move |intent: GitIntent| {
         let scope = intent.scope.clone();
@@ -290,6 +258,31 @@ pub fn git_panel_localized<M: FilesModel>(
         });
         if needs {
             let _ = start::admit(&model, &probe_submit, || GitAction::Probe);
+        }
+    });
+    let observe_once = submit.clone();
+    // One attempt per pane, not per frame: a failed observation leaves the
+    // snapshot empty without raising loading, which would otherwise loop.
+    let observed = signal(false);
+    effect(move || {
+        if observed.get() {
+            return;
+        }
+        let needs = model.with(|m| {
+            let view = m.git();
+            matches!(view.presence, GitPresence::Repository)
+                && view.snapshot.is_none()
+                && !view.loading
+                && view.scope.is_some()
+        });
+        if needs && let Some(scope) = model.with(|m| m.git().scope.clone()) {
+            observed.set(true);
+            let generation = model.with(|m| m.git().generation);
+            let _ = observe_once(GitIntent {
+                scope,
+                generation,
+                action: GitAction::Observe,
+            });
         }
     });
     let refresh = submit.clone();
@@ -523,7 +516,35 @@ pub fn git_panel_localized<M: FilesModel>(
                             .modern_secondary(),
                         )
                         .child(each(
-                            move || history_rows.get(),
+                            move || {
+                                model.with(|m| {
+                                    m.git()
+                                        .scope
+                                        .as_ref()
+                                        .zip(m.git().snapshot.as_ref())
+                                        .map(|(scope, snapshot)| {
+                                            snapshot
+                                                .value
+                                                .log
+                                                .iter()
+                                                .take(100)
+                                                .map(|commit| {
+                                                    (
+                                                        scope.clone(),
+                                                        m.git().generation,
+                                                        GitCommitTarget {
+                                                            service: snapshot.service.clone(),
+                                                            workspace: snapshot.workspace.clone(),
+                                                            repository: snapshot.repository.clone(),
+                                                            commit: commit.clone(),
+                                                        },
+                                                    )
+                                                })
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .unwrap_or_default()
+                                })
+                            },
                             |row| HistoryIdentity(row.0.clone(), row.2.clone()),
                             move |commit, _| {
                                 let history = history.clone();

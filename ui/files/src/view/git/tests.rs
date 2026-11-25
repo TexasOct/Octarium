@@ -66,6 +66,13 @@ fn model() -> Model {
                 path("conflict.rs", GitChange::Unmerged, GitChange::Unmerged),
             ],
         },
+        log: vec![octarium_api::git::GitCommit {
+            oid: "abcdef1234567890".into(),
+            parents: Vec::new(),
+            author: "Ada Lovelace".into(),
+            committed_at: 0,
+            subject: "history subject".into(),
+        }],
         ..Default::default()
     };
     Model {
@@ -159,6 +166,8 @@ struct Mounted {
     core: Core<ApproxTextEngine>,
     labels: HashMap<NodeId, String>,
     texts: HashMap<NodeId, String>,
+    frames: HashMap<NodeId, nsh_core::geometry::Bounds<nsh_core::geometry::Points>>,
+    parents: HashMap<NodeId, NodeId>,
 }
 impl Mounted {
     fn new() -> Self {
@@ -174,6 +183,8 @@ impl Mounted {
             core,
             labels: HashMap::new(),
             texts: HashMap::new(),
+            frames: HashMap::new(),
+            parents: HashMap::new(),
         };
         ui.commit();
         ui
@@ -197,9 +208,13 @@ impl Mounted {
                     MountItem::Text { id, text, .. } => {
                         self.texts.insert(id, text.text.clone());
                     }
+                    MountItem::Frame { id, frame } => {
+                        self.frames.insert(id, frame);
+                    }
                     MountItem::Delete { id } => {
                         self.labels.remove(&id);
                         self.texts.remove(&id);
+                        self.frames.remove(&id);
                     }
                     _ => {}
                 }
@@ -248,6 +263,13 @@ fn groups_keep_index_and_disk_independent_and_conflicts_exclusive() {
         ("src/".into(), "a.rs".into())
     );
 }
+#[test]
+fn mounted_history_shows_a_commit_and_its_author() {
+    let ui = Mounted::new();
+    assert!(ui.has("history subject"), "the log row is missing");
+    assert!(ui.has("Ada Lovelace"), "the second line is missing");
+}
+
 #[test]
 fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
     let mut ui = Mounted::new();
