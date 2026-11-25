@@ -367,7 +367,6 @@ messages! {
     SessionQueueImageCount,
     SessionQueueSubmitHint,
     SessionQueueLegacyProof,
-    SessionStopReturnedWorkSaved,
     SessionConfirm,
     SessionDecline,
     SessionSubmit,

@@ -1160,7 +1160,6 @@ session-queue-submit-hint = Enter for a new line · Queue without interrupting a
 session-shortcut-queue-hint = Enter for a new line · { $shortcut } to queue without interrupting active work
 
 session-queue-legacy-proof = An older import record has ambiguous ownership. Returned work is retained; no additional import or acknowledgment.
-session-stop-returned-work-saved = Returned queue items were saved to your draft.
 
 session-copy-reply = Copy reply
 

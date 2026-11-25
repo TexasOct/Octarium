@@ -9,7 +9,7 @@ use octarium_api::{
     snapshots::SessionSnapshot,
 };
 use octarium_domain::RuntimeState;
-use octarium_i18n::message::{MessageId, UiText};
+use octarium_i18n::message::UiText;
 use octarium_ui_theme::design::FeedbackLevel;
 
 use crate::controller::drafts::composer::Composers;
@@ -299,12 +299,6 @@ impl Stops {
             changed |= composers.import_control_receipt(&key, &payloads, snapshot);
             if composers.item_receipt_durable(&key) {
                 original.restored = true;
-                if !payloads.is_empty() && original.feedback.is_none() {
-                    original.feedback = Some((
-                        UiText::message(MessageId::SessionStopReturnedWorkSaved),
-                        FeedbackLevel::Info,
-                    ));
-                }
                 changed = true;
             }
         }
@@ -537,7 +531,7 @@ mod tests {
         assert!(stops.originals[0].feedback.is_none());
     }
     #[test]
-    fn only_nonempty_successful_stop_restoration_notifies_after_save() {
+    fn stop_restoration_preserves_draft_without_publishing_success_feedback() {
         use std::time::{Duration, Instant};
 
         use octarium_store::persistence::{DraftScope, SessionDraftStore};
@@ -591,17 +585,9 @@ mod tests {
                 stops.restore(&mut composers, &snapshots, &|_| false);
                 std::thread::sleep(Duration::from_millis(2));
             }
-            let expected = if has_payload && !abort_fails {
-                Some((
-                    UiText::message(MessageId::SessionStopReturnedWorkSaved),
-                    FeedbackLevel::Info,
-                ))
-            } else {
-                before_save
-            };
-            assert_eq!(stops.originals[0].feedback, expected);
+            assert_eq!(stops.originals[0].feedback, before_save);
             assert!(!stops.restore(&mut composers, &snapshots, &|_| false));
-            assert_eq!(stops.originals[0].feedback, expected);
+            assert_eq!(stops.originals[0].feedback, before_save);
             assert_eq!(
                 store.load(&lease.session).unwrap().drafts().prompt,
                 if has_payload { "returned" } else { "" }
