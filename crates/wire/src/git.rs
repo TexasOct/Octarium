@@ -308,6 +308,10 @@ pub enum WireGitMutation {
     SetIdentity {
         identity: WireGitIdentity,
     },
+    AddRemote {
+        name: String,
+        url: String,
+    },
     CreateBranch {
         name: String,
         start_point: Option<String>,
@@ -601,7 +605,7 @@ macro_rules! variants {
 }
 variants!(WireGitChange, GitChange { Unchanged, Added, Modified, Deleted, Renamed, Copied, TypeChanged, Unmerged, Untracked; });
 variants!(WireGitWorktreeCheckout, GitWorktreeCheckout { ; ExistingBranch { name }, NewBranch { name, start_point }, Detached { start_point } });
-variants!(WireGitMutation, GitMutation { ; Stage { paths }, Unstage { paths }, Commit { message }, SetIdentity { identity }, CreateBranch { name, start_point }, SwitchBranch { name }, AddWorktree { path, checkout }, MoveWorktree { path, destination }, RemoveWorktree { path }, LockWorktree { path, reason }, UnlockWorktree { path } });
+variants!(WireGitMutation, GitMutation { ; Stage { paths }, Unstage { paths }, Commit { message }, SetIdentity { identity }, AddRemote { name, url }, CreateBranch { name, start_point }, SwitchBranch { name }, AddWorktree { path, checkout }, MoveWorktree { path, destination }, RemoveWorktree { path }, LockWorktree { path, reason }, UnlockWorktree { path } });
 variants!(WireGitUnusable, GitUnusable { BareRepository, Metadata; });
 variants!(WireGitTool, GitTool { Missing; Available { version }, TooOld { version, requirement } });
 impl TryFrom<&api::GitRepositoryState> for WireGitRepositoryState {

@@ -317,6 +317,12 @@ pub enum GitMutation {
     Commit {
         message: String,
     },
+    /// Configures a remote URL. Never fetches, never verifies reachability and
+    /// never rewrites an existing remote name.
+    AddRemote {
+        name: String,
+        url: String,
+    },
     /// Writes the repository-local author identity. Never global configuration
     /// and never over a value already set in that scope.
     SetIdentity {

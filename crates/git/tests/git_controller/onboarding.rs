@@ -343,3 +343,56 @@ fn probe_reports_what_init_created() {
         None => panic!("repository-local identity must be observable"),
     }
 }
+
+#[test]
+fn remote_is_added_without_fetching_and_never_rewritten() {
+    let temp = empty_directory();
+    let root = std::fs::canonicalize(temp.path()).unwrap();
+    let controller = init(&root, "main", None);
+    let cancel = GitCancellation::default();
+    controller
+        .mutate(
+            GitMutation::AddRemote {
+                name: "origin".into(),
+                url: "https://example.invalid/repo.git".into(),
+            },
+            &cancel,
+        )
+        .unwrap();
+    let remotes = controller.remotes(&cancel).unwrap().value;
+    assert_eq!(remotes.len(), 1);
+    assert_eq!(remotes[0].name, "origin");
+    // The same name is refused instead of rewriting the destination.
+    let refused = controller
+        .mutate(
+            GitMutation::AddRemote {
+                name: "origin".into(),
+                url: "https://elsewhere.invalid/repo.git".into(),
+            },
+            &cancel,
+        )
+        .err()
+        .expect("an existing remote name is refused");
+    assert!(matches!(
+        refused.code,
+        octarium_api::ErrorCode::Rejected | octarium_api::ErrorCode::Conflict
+    ));
+    assert_eq!(
+        controller.remotes(&cancel).unwrap().value[0].fetch_urls,
+        vec!["https://example.invalid/repo.git".to_owned()]
+    );
+    // Names and URLs are validated locally, before Git runs.
+    for (name, url) in [("-x", "https://a.invalid/r"), ("origin", ""), ("a b", "u")] {
+        let error = controller
+            .mutate(
+                GitMutation::AddRemote {
+                    name: name.into(),
+                    url: url.into(),
+                },
+                &cancel,
+            )
+            .err()
+            .expect("invalid remote input is refused");
+        assert_eq!(error.code, octarium_api::ErrorCode::InvalidInput);
+    }
+}

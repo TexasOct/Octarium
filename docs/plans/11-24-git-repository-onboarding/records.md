@@ -41,6 +41,16 @@ python3 scripts/test_client_daemon.py -- cargo test -p octarium-client --lib -- 
 - `apps/octarium-client/src/runtime/tests.rs::git_onboarding_creates_a_repository_from_absence_without_reopening`：端到端（缺席 → 探测 → 创建 → 新文件 → 首次提交 → 身份覆盖被拒），全程不重开面板。
 - `ui/files`：缺席面板渲染但不进 toast；创建按钮派发 `Init`；unborn 仓库显示首次提交卡片并按展示路径提交。
 
+## P2 增量（独立 worktree 分支 `feat/git-worktree-onboarding`）
+
+- 卡片：`SetupStep::Worktree` 在"已有提交且尚未存在链接工作树"时出现，目标路径由已解析的仓库根推导为同级 `<repo>-<branch>`，分支默认 `<repo>-wt`；主操作派发既有 `GitMutation::AddWorktree { NewBranch }`，"稍后"只收起卡片（`GitAction::DismissSetup`，本地处理不发任务）。
+- 消失条件基于事实：一旦快照里出现非 main 工作树，卡片不再渲染。
+- 用例：`ui/files view::git::tests::onboarding_offers_a_linked_worktree_only_until_one_exists`。
+- 打开为工作区：`ui/files` 定义宿主上下文 `GitWorkspaceOpen`，client 在 Git 抽屉挂载处 `provide_context`（`ViewState::git_workspace_callback` → 既有 `register_project`）；卡片显示实际创建的路径并提供主操作。未提供回调时不渲染该按钮。
+- 视觉：引导分组改为单层扁平表面（`ColorRole::Inset` + `shape::CONTROL`，无描边），分组靠间距分隔，与面板其余次级内容一致。
+- P3：`GitMutation::AddRemote { name, url }`（不 fetch、不校验可达性、重名由 Git 拒绝且不回退 `set-url`；名称/地址本地校验）；remote 卡片在"已有提交、无 remote"时出现，添加后按事实消失；两个可选步骤各自可"稍后"（`DismissSetup(step)`），跳过工作树不会吞掉 remote。
+- 未做：remote 卡片的 UI 用例、诊断详情面的等宽/复制、原生走查。
+
 ## 已存在的失败（非本次改动）
 
 - `octarium-daemon::backend::files::create::tests::captured_root_is_not_reacquired_and_directory_creation_remains_explicitly_unsupported`

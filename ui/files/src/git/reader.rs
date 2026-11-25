@@ -1,4 +1,6 @@
-//! Read-only presentation coordination over the already acquired Git lane.
+//! Presentation coordination over the already acquired Git lane: one latest
+//! read, plus the explicit onboarding intents that create a repository or
+//! commit into it.
 //!
 //! Reads are prepared on the caller's thread through [`GitService`] (memory
 //! only) and run on this reader's one executor. The client adapts its Git lane
@@ -10,7 +12,11 @@ use std::sync::{
     mpsc,
 };
 
-use octarium_api::{BackendError, WorkspaceKey, git::*, observe::resources::GitOverview};
+use octarium_api::{
+    BackendError, ErrorCode, WorkspaceKey,
+    git::*,
+    observe::resources::GitOverview,
+};
 use octarium_sync::PoisonExt;
 
 use super::port::{GitCancel, GitCompletion, GitJob, GitProbeJob, GitReadJob, GitService};
@@ -32,6 +38,11 @@ pub enum GitAction {
     Init(GitInitRequest),
     /// One explicit local mutation on the open repository.
     Mutate(GitMutation),
+    /// Surface a host refusal for the current setup step in the pane.
+    ReportSetupRefusal(String),
+    /// Dismiss the optional step. Handled locally: it writes no repository
+    /// state and needs no daemon job.
+    DismissSetup(SetupStep),
     /// Stage every listed changed path, then commit the index. Two controller
     /// operations, one user action: the reader sequences them so the panel
     /// submits exactly one intent.
@@ -122,17 +133,31 @@ impl GitView {
                 // An unborn branch is the only repository state that needs a
                 // card, and it is a fact rather than a session flag: closing
                 // and reopening the pane keeps the guidance.
-                if !self.unborn() {
+                if self.unborn() {
+                    if self
+                        .probe
+                        .as_deref()
+                        .is_some_and(|probe| probe.identity.is_none())
+                    {
+                        return Some(SetupStep::Identity);
+                    }
+                    return Some(SetupStep::FirstCommit);
+                }
+                // Optional last step: a linked worktree exists exactly when the
+                // flow is done, so the card disappears by fact, not by a flag.
+                if !self.setup.initialized {
                     return None;
                 }
-                if self
-                    .probe
-                    .as_deref()
-                    .is_some_and(|probe| probe.identity.is_none())
-                {
-                    return Some(SetupStep::Identity);
+                let snapshot = self.snapshot.as_deref();
+                let has_linked = snapshot.is_some_and(|s| s.value.worktrees.iter().any(|t| !t.main));
+                if !has_linked && !self.setup.dismissed_worktree {
+                    return Some(SetupStep::Worktree);
                 }
-                Some(SetupStep::FirstCommit)
+                let no_remote = snapshot.is_some_and(|s| s.value.remotes.is_empty());
+                if no_remote && !self.setup.dismissed_remote {
+                    return Some(SetupStep::Remote);
+                }
+                None
             }
         }
     }
@@ -301,6 +326,18 @@ impl GitReader {
         {
             return;
         }
+        if let GitAction::DismissSetup(step) = intent.action {
+            match step {
+                SetupStep::Worktree => self.view.setup.dismissed_worktree = true,
+                SetupStep::Remote => self.view.setup.dismissed_remote = true,
+                _ => self.view.setup.dismissed_worktree = true,
+            }
+            return;
+        }
+        if let GitAction::ReportSetupRefusal(error) = &intent.action {
+            self.view.setup.refusal = Some(error.clone());
+            return;
+        }
         let Some(service) = self.service.clone() else {
             return;
         };
@@ -317,6 +354,8 @@ impl GitReader {
             | GitAction::Probe
             | GitAction::Init(_)
             | GitAction::Mutate(_)
+            | GitAction::DismissSetup(_)
+            | GitAction::ReportSetupRefusal(_)
             | GitAction::FirstCommit { .. } => true,
             GitAction::Changes(target) => valid_target(target),
             GitAction::Diff(target, file) => {
@@ -350,6 +389,11 @@ impl GitReader {
                     paths: paths.clone(),
                 }))))
             }
+            // Local steps return above; no read is prepared for them.
+            GitAction::DismissSetup(_) | GitAction::ReportSetupRefusal(_) => Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "Git setup dismissal needs no read",
+            )),
             GitAction::Changes(target) => service
                 .prepare_commit_files(target.clone())
                 .map(Work::Changes),
@@ -373,9 +417,9 @@ impl GitReader {
         self.view.setup.refusal = None;
         self.view.setup.busy = None;
         let busy = match &intent.action {
-            GitAction::Init(_) | GitAction::Mutate(_) | GitAction::FirstCommit { .. } => {
-                self.view.setup_step()
-            }
+            GitAction::Mutate(_) | GitAction::FirstCommit { .. } => self.view.setup_step(),
+            GitAction::Init(_) => self.view.setup_step(),
+            GitAction::DismissSetup(_) | GitAction::ReportSetupRefusal(_) => None,
             _ => None,
         };
         self.view.setup.busy = busy;
@@ -384,6 +428,8 @@ impl GitReader {
             | GitAction::Probe
             | GitAction::Init(_)
             | GitAction::Mutate(_)
+            | GitAction::DismissSetup(_)
+            | GitAction::ReportSetupRefusal(_)
             | GitAction::FirstCommit { .. } => {
                 self.view.target = None;
                 self.view.changes = None;
@@ -491,7 +537,8 @@ impl GitReader {
                 self.accept_snapshot(&scope, completion)?;
                 self.view.presence = GitPresence::Repository;
                 self.view.setup.initialized = true;
-                self.view.setup.dismissed = false;
+                self.view.setup.dismissed_worktree = false;
+                self.view.setup.dismissed_remote = false;
                 // Identity and the default branch are probe facts; the created
                 // repository's configuration decides the next card.
                 self.submit(GitIntent {

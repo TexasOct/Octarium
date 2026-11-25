@@ -152,13 +152,17 @@ fn register_git(
             .ok_or_else(|| "Git connection unavailable".to_owned())
             .and_then(|connection| connection.git_intent(intent))
     });
+    let open = state.git_workspace_callback(layout.navigation_overlay_open);
     pages
-        .register_drawer(move || GitDrawerPage {
-            model: state.model,
-            submit: admit.clone(),
-            blocked: computed(|| false),
-            visible: layout.git_visible,
-            copy,
+        .register_drawer(move || {
+            provide_context(open.clone());
+            GitDrawerPage {
+                model: state.model,
+                submit: admit.clone(),
+                blocked: computed(|| false),
+                visible: layout.git_visible,
+                copy,
+            }
         })
         .expect("unique Git drawer");
 }

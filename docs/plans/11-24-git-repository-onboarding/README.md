@@ -2,7 +2,8 @@
 
 [设计](design.md) · [实施与门禁](implement.md) · [证据](records.md)
 
-**状态：P0 与 P1 已实施（未做原生验收）。P2 工作树卡片、P3 remote 卡片未实施。**
+**状态：P0、P1 已实施；P2 已实施创建部分（`feat/git-worktree-onboarding` 分支），
+"打开为工作区"与 P3 未实施。原生验收未做。**
 
 已落地：presence 模型（`GitRepositoryState`/`GitProbe`/`GitTool`）、wire schema 28、
 daemon 缺席即载荷与源失效、面板引导态、`Init`/`Commit`/`SetIdentity`、首提交卡片。
@@ -40,7 +41,7 @@ no supported Git worktree at workspace root: fatal: not a git repository
 | --- | --- | --- |
 | P0 | 状态模型、探测、缺席载荷、面板分支、toast 收口 | ✅ 不再报错，看到引导说明 |
 | P1 | `Init`、`Commit`、身份本地写入、引导前三步 | ✅ 空文件夹在面板内变成可用仓库 |
-| P2 | 工作树引导 + "打开为工作区" | 一键得到可用于并行任务的工作树 |
+| P2 | 工作树引导 + "打开为工作区" | 卡片已可创建（自动推导同级目录与新分支）；一键打开待做 |
 | P3 | `AddRemote`、`SetIdentity`、诊断详情面 | 引导闭环 |
 | P4 | 文档同步与全库验证 | 契约一致 |
 

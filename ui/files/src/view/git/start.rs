@@ -2,13 +2,14 @@
 //! Actions here are the only place the Git pane writes; every one is a single
 //! explicit intent owned by the reader.
 use nsh_core::element::{SubmitBehavior, input};
-use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation};
+use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation, GitWorktreeCheckout};
 use octarium_i18n::message::UiValue;
-use octarium_ui_theme::style::{ColorRole, shape};
+use octarium_ui_theme::style::ColorRole;
 
 use super::*;
 use crate::git::reader::GitPresence;
 use crate::git::setup::{SetupStep, commit_paths};
+use crate::view::git::GitWorkspaceOpen;
 
 /// Panel-local drafts. They live with the mounted pane, not in the reader: a
 /// half-typed branch name is presentation state, not repository state.
@@ -18,6 +19,10 @@ pub(super) struct Drafts {
     pub name: Signal<String>,
     pub email: Signal<String>,
     pub message: Signal<String>,
+    pub worktree_path: Signal<String>,
+    pub worktree_branch: Signal<String>,
+    pub remote_name: Signal<String>,
+    pub remote_url: Signal<String>,
 }
 
 impl Drafts {
@@ -27,6 +32,10 @@ impl Drafts {
             name: signal(String::new()),
             email: signal(String::new()),
             message: signal(String::new()),
+            worktree_path: signal(String::new()),
+            worktree_branch: signal(String::new()),
+            remote_name: signal(String::new()),
+            remote_url: signal(String::new()),
         }
     }
 
@@ -39,6 +48,44 @@ impl Drafts {
     /// `init.defaultBranch` when the probe supplied one, otherwise the
     /// conventional default. Creating a repository must not be blocked on a
     /// probe that reports the same fallback.
+    /// Sibling destination for a linked worktree. Derived from the repository
+    /// root the pane already shows; never invented when the root is unknown.
+    pub fn seed_worktree(&self, root: &std::path::Path) {
+        if !self.worktree_path.get().is_empty() {
+            return;
+        }
+        let name = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("worktree");
+        let branch = self
+            .worktree_branch
+            .get_untracked()
+            .trim()
+            .to_owned();
+        let suffix = if branch.is_empty() {
+            "wt".to_owned()
+        } else {
+            branch.clone()
+        };
+        if let Some(parent) = root.parent() {
+            self.worktree_path
+                .set(parent.join(format!("{name}-{suffix}")).to_string_lossy().into_owned());
+        }
+        if branch.is_empty() {
+            self.worktree_branch.set(format!("{name}-wt"));
+        }
+    }
+
+    fn remote_name_or_default(&self) -> String {
+        let name = self.remote_name.get().trim().to_owned();
+        if name.is_empty() {
+            "origin".to_owned()
+        } else {
+            name
+        }
+    }
+
     fn branch_or_default(&self) -> String {
         let branch = self.branch.get().trim().to_owned();
         if branch.is_empty() {
@@ -63,6 +110,7 @@ pub(super) fn body<M: FilesModel>(
     copy: GitCopy,
     drafts: Drafts,
     submit: Submit,
+    open: Option<GitWorkspaceOpen>,
 ) -> impl IntoElement {
     view()
         .flex_col()
@@ -76,7 +124,7 @@ pub(super) fn body<M: FilesModel>(
                 .w_full(),
         )
         .child(text(move || explanation(&model, copy)).modern_secondary())
-        .child(card(model, copy, drafts, submit.clone()))
+        .child(card(model, copy, drafts, submit.clone(), open))
         // A refused setup action stays beside the card that caused it, with the
         // original detail; it is never a window-level interruption.
         .child(when(
@@ -109,6 +157,8 @@ fn heading<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
             GitPresence::Repository | GitPresence::Unknown => match view.setup_step() {
                 Some(SetupStep::Identity) => tr(copy, MessageId::GitSetupIdentityTitle),
                 Some(SetupStep::FirstCommit) => tr(copy, MessageId::GitSetupFirstCommitTitle),
+                Some(SetupStep::Worktree) => tr(copy, MessageId::GitSetupWorktreeTitle),
+                Some(SetupStep::Remote) => tr(copy, MessageId::GitSetupRemoteTitle),
                 _ => String::new(),
             },
         }
@@ -119,7 +169,10 @@ fn explanation<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
     model.with(|m| {
         let view = m.git();
         match (&view.presence, view.setup_step()) {
-            (GitPresence::Absent, _) => tr(copy, MessageId::GitSetupBody),
+            // Setup steps state only what they need: a heading, the fields and
+            // one action. Explanations belong to states the user cannot fix by
+            // filling a form.
+            (GitPresence::Absent, _) => String::new(),
             (GitPresence::ToolMissing, _) => arg(
                 copy,
                 MessageId::GitSetupToolMissingBody,
@@ -137,12 +190,10 @@ fn explanation<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
                 &[("version", version), ("requirement", requirement)],
             ),
             (GitPresence::Failed, _) => tr(copy, MessageId::GitSetupUnreadableBody),
-            (_, Some(SetupStep::Identity)) => tr(copy, MessageId::GitSetupIdentityBody),
-            (_, Some(SetupStep::FirstCommit)) => count(
-                copy,
-                MessageId::GitSetupFirstCommitBody,
-                view.status().map_or(0, |status| commit_paths(status).len()),
-            ),
+            (_, Some(SetupStep::Identity))
+            | (_, Some(SetupStep::Worktree))
+            | (_, Some(SetupStep::Remote))
+            | (_, Some(SetupStep::FirstCommit)) => String::new(),
             _ => String::new(),
         }
     })
@@ -153,6 +204,7 @@ fn card<M: FilesModel>(
     copy: GitCopy,
     drafts: Drafts,
     submit: Submit,
+    open: Option<GitWorkspaceOpen>,
 ) -> impl IntoElement {
     let init_drafts = drafts.clone();
     let init_submit = submit.clone();
@@ -161,6 +213,14 @@ fn card<M: FilesModel>(
     let commit_drafts = drafts.clone();
     let commit_submit = submit.clone();
     let tool_submit = submit.clone();
+    let panel_open = open.clone();
+    let has_open = open.is_some();
+    let opened_submit = submit.clone();
+    let worktree_drafts = drafts.clone();
+    let worktree_submit = submit.clone();
+    let remote_drafts = drafts.clone();
+    let remote_submit = submit.clone();
+    let remote_later = submit.clone();
     view()
         .flex_col()
         .w_full()
@@ -313,6 +373,155 @@ fn card<M: FilesModel>(
                     .into_element()
             },
         ))
+        // Linked worktree: the last optional step of the onboarding flow.
+        .child(when(
+            move || model.with(|m| m.git().setup_step() == Some(SetupStep::Worktree)),
+            move || {
+                let drafts = worktree_drafts.clone();
+                let submit = worktree_submit.clone();
+                let later = worktree_submit.clone();
+                card_frame(copy)
+                    .child(field(copy, MessageId::GitSetupWorktreePath, drafts.worktree_path.clone(), false))
+                    .child(field(copy, MessageId::GitSetupWorktreeBranch, drafts.worktree_branch.clone(), false))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::SM))
+                            .child(
+                                style::action()
+                                    .label(move || tr(copy, MessageId::GitSetupWorktreeCreate))
+                                    .disabled(move || model.with(|m| m.git().loading))
+                                    .on_press(move || {
+                                        let path = drafts.worktree_path.get_untracked().trim().to_owned();
+                                        let branch = drafts.worktree_branch.get_untracked().trim().to_owned();
+                                        if path.is_empty() || branch.is_empty() {
+                                            return;
+                                        }
+                                        admit(&model, &submit, || {
+                                            GitAction::Mutate(GitMutation::AddWorktree {
+                                                path: std::path::PathBuf::from(path.clone()),
+                                                checkout: GitWorktreeCheckout::NewBranch {
+                                                    name: branch.clone(),
+                                                    start_point: None,
+                                                },
+                                            })
+                                        });
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupWorktreeCreate))),
+                            )
+                            .child(
+                                style::action()
+                                    .label(move || tr(copy, MessageId::GitSetupWorktreeLater))
+                                    .on_press(move || {
+                                        admit(&model, &later, || GitAction::DismissSetup(SetupStep::Worktree))
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupWorktreeLater))),
+                            ),
+                    )
+                    .into_element()
+            },
+        ))
+        // The created worktree is offered as a workspace, not as a path to copy.
+        .child(when(
+            move || {
+                model.with(|m| {
+                    m.git().setup.initialized
+                        && m
+                            .git()
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.value.worktrees.iter().any(|t| !t.main))
+                })
+            },
+            move || {
+                let open = panel_open.clone();
+                let submit = opened_submit.clone();
+                card_frame(copy)
+                    .child(text(move || created_worktree(&model)).modern_secondary())
+                    // No host callback means no button: the pane never offers an
+                    // action it cannot complete.
+                    .child(when(
+                        move || has_open,
+                        move || {
+                            let open = open.clone();
+                            let submit = submit.clone();
+                            style::action()
+                                .label(move || tr(copy, MessageId::GitSetupWorktreeOpen))
+                                .on_press(move || {
+                                    let Some(path) = worktree_path(&model) else {
+                                        return;
+                                    };
+                                    match &open {
+                                        Some(open) => {
+                                            if let Err(error) = (open.0)(path) {
+                                                let _ = submit(GitIntent {
+                                                    scope: model
+                                                        .with_untracked(|m| m.git().scope.clone())
+                                                        .expect("pane scope"),
+                                                    generation: model
+                                                        .with_untracked(|m| m.git().generation),
+                                                    action: GitAction::ReportSetupRefusal(error),
+                                                });
+                                            }
+                                        }
+                                        None => {}
+                                    }
+                                })
+                                .child(text(move || tr(copy, MessageId::GitSetupWorktreeOpen)))
+                        },
+                    ))
+                    .into_element()
+            },
+        ))
+        // Remote: named destination only. No fetch, no reachability claim.
+        .child(when(
+            move || model.with(|m| m.git().setup_step() == Some(SetupStep::Remote)),
+            move || {
+                let drafts = remote_drafts.clone();
+                let submit = remote_submit.clone();
+                let later = remote_later.clone();
+                card_frame(copy)
+                    .child(field(copy, MessageId::GitSetupRemoteName, drafts.remote_name.clone(), false))
+                    .child(field(copy, MessageId::GitSetupRemoteUrl, drafts.remote_url.clone(), false))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::SM))
+                            .child(
+                                style::action()
+                                    .label(move || tr(copy, MessageId::GitSetupRemoteAdd))
+                                    .disabled(move || model.with(|m| m.git().loading))
+                                    .on_press(move || {
+                                        let name = drafts.remote_name_or_default();
+                                        let url = drafts.remote_url.get_untracked().trim().to_owned();
+                                        if url.is_empty() {
+                                            return;
+                                        }
+                                        admit(&model, &submit, || {
+                                            GitAction::Mutate(GitMutation::AddRemote {
+                                                name: name.clone(),
+                                                url: url.clone(),
+                                            })
+                                        });
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupRemoteAdd))),
+                            )
+                            .child(
+                                style::action()
+                                    .label(move || tr(copy, MessageId::GitSetupLater))
+                                    .on_press(move || {
+                                        admit(&model, &later, || {
+                                            GitAction::DismissSetup(SetupStep::Remote)
+                                        })
+                                    })
+                                    .child(text(move || tr(copy, MessageId::GitSetupLater))),
+                            ),
+                    )
+                    .into_element()
+            },
+        ))
         // Tool and unusable states explain only; a retry belongs to the panel
         // toolbar so both read and presence share one action.
         .child(when(
@@ -336,17 +545,34 @@ fn card<M: FilesModel>(
         ))
 }
 
+/// A step is a stack of fields and one action, not a card. The pane's own
+/// inset already separates it from the shell, and inputs carry the only fill;
+/// a second surface here would compete with them and flatten the field edge.
 fn card_frame(copy: GitCopy) -> View {
     let _ = copy;
-    view()
-        .flex_col()
-        .w_full()
-        .gap(px(space::SM))
-        .p(px(space::SM))
-        .rounded(px(shape::CONTROL))
-        .bg(style::color(ColorRole::Inset))
-        .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::Border))
+    view().flex_col().w_full().gap(px(space::SM))
+}
+
+/// The linked worktree this pane created, from the last observation.
+fn worktree_path<M: FilesModel>(model: &Signal<M>) -> Option<std::path::PathBuf> {
+    model.with_untracked(|m| {
+        m.git().snapshot.as_ref().and_then(|snapshot| {
+            snapshot
+                .value
+                .worktrees
+                .iter()
+                .rev()
+                .find(|tree| !tree.main)
+                .map(|tree| tree.path.clone())
+        })
+    })
+}
+
+fn created_worktree<M: FilesModel>(model: &Signal<M>) -> String {
+    worktree_path(model).map_or_else(
+        || String::new(),
+        |path| path.to_string_lossy().into_owned(),
+    )
 }
 
 fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) -> View {
@@ -380,10 +606,20 @@ fn details<M: FilesModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> im
         .w_full()
         .gap(px(space::XS))
         .child(when(
-            move || model.with(|m| m.git().diagnostic.is_some()),
+            move || {
+                model.with(|m| {
+                    m.git().diagnostic.is_some() || m.git().setup.refusal.is_some()
+                })
+            },
             move || {
                 text(move || {
-                    let detail = model.with(|m| m.git().diagnostic.clone());
+                    let detail = model.with(|m| {
+                        m.git()
+                            .setup
+                            .refusal
+                            .clone()
+                            .or_else(|| m.git().diagnostic.clone())
+                    });
                     detail.map_or_else(
                         || tr(copy, MessageId::GitSetupDetails),
                         |detail| format!("{}: {detail}", tr(copy, MessageId::GitSetupDetails)),

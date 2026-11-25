@@ -363,6 +363,61 @@ fn absent_root_offers_creation_and_dispatches_an_init_intent() {
 }
 
 #[test]
+fn onboarding_offers_a_linked_worktree_only_until_one_exists() {
+    let mut ui = Mounted::new();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.presence = GitPresence::Repository;
+                m.git.setup.initialized = true;
+                m.git.setup.worktree_path = "/tmp/repo-wt".into();
+                m.git.setup.worktree_branch = "repo-wt".into();
+            })
+        })
+    });
+    assert!(ui.has("Create a linked worktree"));
+    INTENTS.with(|slot| slot.borrow_mut().clear());
+    let create = ui.target("Create worktree");
+    ui.press(create);
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        let intent = intents.last().expect("worktree creation dispatches one intent");
+        match &intent.action {
+            GitAction::Mutate(GitMutation::AddWorktree { path, checkout }) => {
+                // The pane derives a sibling destination from the resolved root.
+                assert!(path.is_absolute());
+                assert!(
+                    path.to_string_lossy().ends_with("-wt"),
+                    "{path:?} must be a sibling default"
+                );
+                assert!(matches!(checkout, GitWorktreeCheckout::NewBranch { .. }));
+            }
+            _ => panic!("expected an add-worktree intent"),
+        }
+    });
+    // Once a linked worktree is listed, the optional card is gone for good.
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = Arc::make_mut(m.git.snapshot.as_mut().unwrap());
+                snapshot.value.worktrees.push(GitWorktree {
+                    path: "/tmp/repo-wt".into(),
+                    head: None,
+                    branch: Some("repo-wt".into()),
+                    main: false,
+                    bare: false,
+                    detached: false,
+                    locked: None,
+                    prunable: None,
+                    exists: true,
+                });
+            })
+        })
+    });
+    assert!(!ui.has("Create a linked worktree"));
+}
+
+#[test]
 fn unborn_repository_offers_the_first_commit_and_stages_what_it_shows() {
     let mut ui = Mounted::new();
     ui.update(|| {
