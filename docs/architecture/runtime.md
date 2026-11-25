@@ -1,0 +1,125 @@
+# 运行时与生命周期
+
+本页描述一次启动、连接、工作区获取、关闭和恢复。业务语义（会话、工作区、文件）见
+[business/](../business/README.md)。
+
+## 进程拓扑
+
+| 进程 | 何时启动 | 谁启动 | 生命周期 |
+| --- | --- | --- | --- |
+| `octarium-ui` | 用户启动 | 用户 / Finder | 用户关闭 |
+| `octarium-supervisor` | 首次需要本地 daemon 时 | 客户端，按需 | 独立于 UI；不随 UI 退出 |
+| `octarium-daemon` | 首次需要本地 daemon 时 | supervisor | 由 supervisor 持有 `Child`；崩溃有界重启 |
+
+一个部署目录（deployment directory）对应一个 supervisor。supervisor 的权限来自它
+自己持有的 `Child` 句柄：PID 文件只是诊断信息，不是 kill/stop 授权。客户端与
+supervisor 之间、客户端与 daemon 之间是两套独立通道，业务请求不会经由 supervisor 转发。
+
+## 客户端启动
+
+```
+octarium-ui
+  → nsh::run()                       选择平台 host
+  → 载入客户端偏好（只读，本地即可）
+  → 注册 daemon profile（离线注册不授予任何进程管理权）
+  → 连接：本地 profile 按需拉起 supervisor，等 daemon 就绪
+  → Hello / Ready（协商 schema 与限值）
+  → 获取工作区租约，订阅 snapshot 与事件
+  → 渲染 NSH App
+```
+
+- `octarium-ui` 是默认入口；`octarium-ui-gpui` 在同一 NSH App 上使用 GPUI Fast host。
+  两者共享 `apps/octarium-client/src/nsh/`，不共享滚回旧工具包的路径。
+- 客户端偏好与草稿直接读本地 store（`client-state-v4.json`），不依赖 daemon 身份或
+  工作区注册表。
+- daemon 注册是**离线**的：写在客户端目录的 `daemon-profiles-v1.json`（带锁与字节上限）。
+  注册不授予进程管理权，运行期回执与工作区租约从不落盘。
+- 显式连接（`--socket PATH`、已保存的远程条目）是 attach-only：不启动、不重启、
+  不接管进程。
+
+## 本地端点与认证
+
+| 项 | 位置 / 规则 |
+| --- | --- |
+| 数据根 | `$HOME/.octarium`（可用 `OCTARIUM_UI_DATA_DIR` 覆盖） |
+| 运行时目录 | `<data>/run`，owner-only `0700` |
+| 默认 socket | `<run>/daemon.sock` |
+| 认证 token | socket 旁的 owner-only `0600` 文件，首次启动原子发布 |
+| 远程监听 | `--listen tcp://host:port` / `--listen-remote`；目前 `RemoteNoAuth`，只作开发链路 |
+
+daemon 与客户端必须从同一套路径推导出同一个 socket，不能有一方信任世界可写的共享
+目录。`octarium-bootstrap` 拥有这套推导，`octarium-paths` 只做纯路径计算。
+
+## daemon 启动
+
+```
+octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
+  → native hook/shell helper 快速返回（终端 agent 复用该可执行文件）
+  → 启动日志（失败降级到 stderr，不阻塞启动）
+  → 取 store 进程锁（单实例）
+  → 打开 split store，激活客户端/后端文档
+  → octarium-host 组装 LocalBackend、agent 目录、执行资源
+  → 监听 Unix socket（或 TCP），准备接受握手
+  → 就绪
+```
+
+- 单实例由 store 锁保证；第二个 daemon 拿不到锁就退出，而不是共享状态。
+- 每个连接先完成 `Hello`/`Ready`；`Ping`/`Pong` 只维持 lane 存活，不是业务心跳。
+- 远端监听当前不做认证（`RemoteNoAuth`），只有本地 Unix socket 校验 token。
+
+## 连接与握手
+
+| 阶段 | 内容 |
+| --- | --- |
+| `Hello` | 版本、payload schema 范围、limit、身份 |
+| `Ready` | 接受协商结果；低于对端的 schema 直接拒绝，不猜 |
+| 业务 | 每个请求携带自己的 schema；operation 名是封闭目录 |
+| 保活 | `Ping`/`Pong`，只表示 lane 仍在 |
+
+限值逐字段取双方较小值。协商完成后编码/解码一律用协商值，不用本地默认值，避免一方
+在握手后自行放宽上限。
+
+## 工作区获取与租约
+
+- 客户端"获取工作区"得到一组租约（`RuntimeLease`：service + session + generation）。
+  租约是内存对象，不写进持久化文档；重新连接会重新获取。
+- 业务失败不会自动重放。`Busy` 在 admission 阶段是明确的"未被接受"，可以安全重试；
+  一旦拿到 `RequestHandle`，后续的终态 `Busy` 属于该操作，不能当作新变更重放。
+- 会话运行时会话（runtime）由 daemon 侧 `EnsureSessionRuntime` 建立；客户端断开不等于
+  停止执行。
+
+## 关闭
+
+| 对象 | 协议 | 语义 |
+| --- | --- | --- |
+| 会话 | `PrepareSessionClose` → `CommitSessionClose` / `CancelSessionClose` | 准备阶段可能停止正在运行的工作；有 `StopAndClose` / `Cancel` 决策 |
+| 工作区释放 | `PrepareWorkspaceRelease` → `ApproveWorkspaceRelease` → `CommitWorkspaceRelease` | 释放前校验租约；已归档工作区拒绝新的会话 |
+| 工作区移除 | `PrepareWorkspaceRelease` + `RemoveWorkspace` | 先释放执行权，再删除注册 |
+| 进程退出 | supervisor 收到子进程退出 | 有界重启：60 秒窗口内最多 3 次；超过就保持 stopped 并记录原因 |
+
+生命周期策略集中在 `octarium_api::Capabilities::LocalLifetimePolicy`：空闲宽限 5 秒、
+停止超时 10 秒、设置写入截止 30 秒、持久化合并 300 毫秒、finalization 2 秒。这些是
+本地桌面策略，不是远程保留策略。
+
+## 失败与恢复
+
+- **socket 陈旧**：连接的实现会求出部署状态，必要时让 supervisor 重新拉起 daemon；
+  客户端不直接 kill 任何进程。
+- **握手拒绝**：版本或限值不兼容、token 不匹配都会在握手期失败，产生结构化拒绝原因，
+  而不是半连接。
+- **daemon 崩溃**：已 admission 的请求不会重放；客户端收到连接中断，重新连接后重新
+  获取工作区与快照。执行中的工作由 daemon 侧会话状态决定，客户端不推断。
+- **supervisor 不可用**：显式 attach 模式仍然可以连已有的 socket；按需启动则直接报告
+  不可用，不静默降级。
+
+## 远程
+
+远程链路（QUIC + SPKI 固定、`octarium-quic`）已有可运行的传输切片：一条双向流包装成
+`Transport`，复用同一套握手与编解码。当前状态：
+
+- 已实现：SPKI pin 信任、单流 framed lane、禁 0-RTT/datagram、禁连接迁移。
+- 未实现：远程认证（监听端 `RemoteNoAuth`）、远程生命周期管理、远程 workspace 管理。
+- 客户端可以保存远程条目，但**不能**据此声称可以连接。
+
+相关计划保留在 [plans/11-10-quic-direct-remote](../plans/11-10-quic-direct-remote/README.md)，
+那是设计记录，不是当前行为。

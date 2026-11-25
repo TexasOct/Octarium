@@ -121,7 +121,7 @@ second protocol.
 
 Old `10-04-*` content moved to the task docs. The two retained planning
 supplements are in the
-[10-04 archive reference](../../../../.archive/10-04-extract-backend-capabilities/reference/);
+10-04 archive reference (removed from the repository; see Git history);
 provenance is not required reading.
 
 ## Subagent launch template

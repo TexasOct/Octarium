@@ -1,0 +1,120 @@
+# 代码与终端
+
+本页覆盖两种"在 workspace 上执行"的能力：Git 与终端（PTY，含终端内运行的 agent CLI）。
+文件读写见 [workspaces.md](workspaces.md#文件与编辑器)。
+
+## Git
+
+`octarium-git` 是一个 headless 控制器，操作**已安装的 git**，不实现 Git 协议：
+
+- 调用是阻塞的：在宿主后台 worker 上执行，永不在渲染/更新线程里跑。
+- 一个控制器绑定一个规范化的 workspace 目录；操作按 Busy admission 串行，没有无界内部
+  队列。忙就是结构化拒绝，不是排队等待。
+- 它不注册工作区。注册与租约属于 `octarium-store` / `octarium-host`。
+
+### 读取
+
+```
+git.begin → git.run / git.cancel        （长操作，可取消）
+observe.git_overview                    （概览观察通道）
+```
+
+| 类型 | 内容 |
+| --- | --- |
+| `GitRepository` / `GitRepositoryState` | 目录是否是一个可用仓库 |
+| `GitProbe` | 一次探测：版本、可用性、`GitUnusable` 原因 |
+| `GitSnapshot` | status + head + branches + worktrees + remotes + submodules |
+| `GitStatus` / `GitPathStatus` / `GitSubmoduleStatus` | 变更条目与子模块状态 |
+| `GitHead` / `GitBranch` / `GitWorktree` / `GitRemote` | 引用与工作树事实 |
+| `GitCommit` / `GitCommitTarget` / `GitCommitChanges` / `GitCommitDiff` | 历史与提交详情 |
+| `GitDiffContent` | 文本或二进制 diff |
+| `GitObservation<T>` | 带观察元数据的读取结果 |
+
+路径是 `GitPath(Vec<u8>)`，不是 `String`：Git 路径可以不是 UTF-8，转换失败要显式处理。
+
+### 写入
+
+`GitMutation` 是一个封闭的、最小权限的集合：
+
+| 变体 | 语义 |
+| --- | --- |
+| `Stage { paths }` | 只 stage 明确给出的文件；重命名成对处理 |
+| `Unstage { paths }` | 不动工作区字节； unborn 仓库也适用 |
+| `Commit { message }` | 只提交当前 index；从不 stage、amend 或 force |
+| `AddRemote { name, url }` | 只配置 URL；不 fetch、不验证可达性、不覆盖已有 remote |
+| `SetIdentity { identity }` | 只写仓库级 author 身份；不碰全局，不覆盖该作用域已设置的值 |
+| `CreateBranch` / `SwitchBranch` | 分支创建与切换 |
+| `AddWorktree` / `MoveWorktree` / `RemoveWorktree` | 工作树管理 |
+| `LockWorktree` / `UnlockWorktree` | 工作树锁与原因 |
+
+`GitMutationReceipt { service, workspace, repository, revision }` 标记这次变更属于哪次
+service 生命周期，并推进 revision（旧观察因此失效，成功后需单独刷新）。丢弃回执不等于回滚。
+
+客户端侧在 `ui/files/src/git/`：`port`（由 client 适配到 Git lane）、`reader`（一次只保留
+最新读取）、`setup`（无仓库根目录的初始化草稿）。视图只渲染快照，不自行推断仓库状态。
+工作区变更会被运行时周期性扫一遍，这样在 Octarium 之外发生的改动也能到达界面。
+
+## 终端
+
+终端是 **daemon 拥有的字节流**，不是 VT 快照：
+
+```
+pty.open → pty.read / pty.write / pty.resize → pty.close
+pty.output.attach { cursor, attach_seq }
+pty.lookup / pty.mapping
+```
+
+| 概念 | 语义 |
+| --- | --- |
+| cursor | 字节偏移，不是行号也不是 VT 状态 |
+| `first` 之前的读取 | 落后太多的读取方必须显式重置解析器；丢失的字节不会被静默拼成连续流 |
+| `attach_seq` | 附着序号；失败或丢失的结果需要新的序号，旧序号不重放 |
+| `PTY_LOOKUP` | 按已保存的逻辑身份解析，**不授予**启动权限 |
+| `pty.binary_output.v1` | 二进制输出的能力特性位 |
+
+客户端侧（`ui/terminal`）用 `alacritty_terminal` 做 VT 解析与渲染，自己拥有：
+
+- 图形缓冲与滚动内存（`frame`、`memory`、`capture`），不是每帧重跑的解析器；
+- 输入协议（`input_protocol`：按键、粘贴、鼠标）；
+- 焦点与尺寸结算；
+- 性能与延迟测量钩子。
+
+`ui/terminal` 只通过注入的运行时适配器接收 PTY，不自己开进程。桌面在组合根注入具体实现
+（`NoTerminalRuntime` 用于无终端的测试）。
+
+## 终端内的 agent CLI
+
+`octarium-terminal-agents` 把**原生 CLI 配置**关在一个适配器 crate 里：Claude Code、
+Codex、OpenCode、Pi。它不重新实现这些产品，只做三件事：
+
+1. **准备启动**：解析可执行文件、参数与环境，注入观察用的 helper；
+2. **精确恢复**：按产品自己的 resume 语法重建一条会话（`TerminalAgentResume`）；
+3. **观察**：把原生会话事件转换为 `TerminalAgentObservation`。
+
+约束：
+
+- 没有原生 CLI schema 逃出这个 crate。
+- 普通交互 shell 的观察是**调用期限定**的：不解析输出，不写用户的启动/配置文件。
+- 观测失败不影响终端本身可用；`supported()` 为假表示这个产品/版本不支持观察。
+- helper 由 daemon 可执行文件承载（`run_hook_helper` / `run_shell_helper` 在启动早期返回），
+  因此原生 hook 永远不会误启动 UI。
+- 启动预算与探测超时是显式的；超时上报为不可用，不阻塞终端创建。
+
+## 边界小结
+
+| 问题 | 归属 |
+| --- | --- |
+| 这个仓库当前有哪些变更 | `octarium-git` 快照 |
+| 变更能不能合入 | 用户；Octarium 只提供最小 mutation 集合 |
+| 终端里显示什么 | daemon 的字节流 + 客户端 VT 解析 |
+| 终端里跑的是哪个 agent 会话 | `octarium-terminal-agents` 的身份与 resume 规则 |
+| 会话级 agent 对话 | [sessions.md](sessions.md) 与 [agents.md](agents.md) |
+
+## 验证入口
+
+```sh
+cargo nextest run -p octarium-git --lib
+cargo nextest run -p octarium-terminal-agents --lib
+cargo nextest run -p octarium-ui-terminal --lib
+node --test crates/terminal-agents/tests/node/observers.test.mjs
+```

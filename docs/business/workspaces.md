@@ -1,0 +1,162 @@
+# 工作区与文件
+
+一个 Workspace 是一块工作现场：它属于一个 Project，包含若干会话，并持有 Dock 布局、
+终端绑定和文件/Git 视图。本页描述注册、命名、获取、布局、文件与偏好。
+会话内部语义见 [sessions.md](sessions.md)。
+
+相关 crate：`octarium-domain/workspace`、`octarium-api`、`octarium-store/workspaces`、
+`octarium-wire`、`ui/files`、`ui/surface`、`ui/settings`、`octarium-i18n`。
+
+## Project
+
+Project 是磁盘上的一个根目录加上元数据：
+
+| 字段 | 说明 |
+| --- | --- |
+| root | 绝对路径；注册时确定，之后不变 |
+| display name / description | 展示用元数据 |
+| agent | 该项目的默认 agent；新会话继承它 |
+
+| 命令 | 语义 |
+| --- | --- |
+| `RegisterProject { root, display_name, description }` | 注册根目录；重复根目录不是新项目 |
+| `UpdateProject { metadata }` | 改展示元数据 |
+| `RenameProject { backend, project, expected_generation, expected_revision, name }` | 用 generation + revision 双重栅栏防冲突 |
+| `SetProjectAgent { project, agent }` | 改默认 agent；已存在会话不受影响 |
+| `RemoveProject { project }` | 移除注册；磁盘内容不由 Octarium 删除 |
+
+## Workspace 生命周期
+
+```
+RegisterWorkspace(definition)
+  → 客户端取得租约（workspace.acquire）
+  → 打开：会话成员、Dock、文件、Git、终端
+  → 释放：PrepareWorkspaceRelease → ApproveWorkspaceRelease → CommitWorkspaceRelease
+  → 移除：RemoveWorkspace（必须先释放执行权）
+```
+
+`WorkspaceDefinition { id, project_id, name, session_ids }` 是持久定义；会话成员关系是
+显式列表，不是扫描磁盘得到的结果。
+
+- **归档**：`registry.set_workspace_archived` 用 generation + revision 栅栏；归档后的工作区
+  从快照与解析中消失（访问返回不可用），恢复只是撤销标记。归档前的预检是
+  `CheckWorkspaceArchive`：仍有未完成的会话工作、保留队列或未 settled 的会话时返回 `Busy`。
+- **重命名**：`RenameWorkspace { expected_revision }` 与 Project 一样用 revision 栅栏。
+- **release token**：两阶段释放用 `PreparationToken`，中间可 `Cancel`；释放校验租约，
+  不会在客户端不知情时丢掉执行中的工作。
+- **移除**：`RemoveWorkspace` 只改注册表，不隐式停止执行；执行权的退场走 release 流程
+  （host 在切换或卸载时先 `PrepareWorkspaceRelease`）。
+
+## 命名
+
+工作区名有三个来源，语义由 `WorkspaceNameProvenance` 记录：
+
+| provenance | 何时 |
+| --- | --- |
+| `Placeholder` | 刚创建，还没有可用文本 |
+| `FirstUserText` | 由首个用户输入推导的自动名 |
+| `User` | 用户显式命名 |
+| `LegacyPreserved` | 旧文档迁移保留下来的名字 |
+
+自动命名是**独立 revision**（`WorkspaceNaming { revision, auto_name_settled }`）：命名收敛
+不会与成员关系写入互相拒绝。自动名一旦被用户改写就不再回退。
+
+## 新工作区预留
+
+创建新工作区不是"先建设再提交"，而是一次带幂等原语的预留：
+
+```
+workspace.provisioning.v1 { action: Reserve { intent, workspace, session } }
+  → daemon 记录 reservation（original + revision + membership_epoch）
+  → 返回 WorkspaceReservationRecord（目标会话、有效 agent、有效设置）
+  → Inspect { operation } 查询进展
+```
+
+`WorkspaceDraftIntent` 携带首轮输入、图片与设置；`membership_epoch` 防止迟到的预留写入
+已变化的成员关系。图片走单独的 `workspace.provisioning.execute_images.v1`。
+
+## Dock 与布局
+
+Dock 是纯展示状态的持久化：
+
+| 类型 | 内容 |
+| --- | --- |
+| `DockSnapshot` | 整个工作区的布局：面板、侧栏、顺序 |
+| `PanelSnapshot` / `PanelSnapshotInfo` | 单个面板的类型与轻量描述 |
+| `SideDockSnapshot` + `DockSidePlacement` | 侧栏位置 |
+| `WorkspacePanelPayload` | 面板的业务载荷（会话、文件、终端、Git…） |
+| `UnavailableResourceReason` | 资源暂时不可用的原因，而不是删除面板 |
+
+规则：
+
+- 布局是**客户端拥有的**状态，写在 `client-state`：项目/工作区排序、Dock 与导航快照、
+  文件语言覆盖。daemon 不解释它的视觉含义；旧 v3 Dock 快照在 store 里只做结构校验与迁移。
+- 面板载荷里的资源用 key 引用，不复制资源内容。资源消失时保留面板并记录
+  `UnavailableResourceReason`，不静默丢弃用户布局。
+- 恢复时只恢复仍然存在的资源；恢复不是"重新执行"，不重放任何业务操作。
+
+## 文件与编辑器
+
+```
+ListDirectory / ResolveFile(path) → FileKey
+  → PreviewFile / LoadFile { generation } / StatFile { generation, fingerprint }
+  → 编辑（本地 buffer + 草稿）
+  → SaveFile { file, generation, text, line_ending, target }
+```
+
+| 概念 | 语义 |
+| --- | --- |
+| `FileKey` | 解析后的文件身份，绑定 workspace 与路径 |
+| `generation` | 每次加载的世代；写入必须带回它 |
+| `FileFingerprint` | 磁盘内容指纹，用于检测外部改动 |
+| `SaveTarget::Existing { expected }` | 仅当磁盘仍是 `expected` 时覆盖 |
+| `SaveTarget::RecreateConfirmed` | 文件已消失，用户确认后重建 |
+| `LineEnding` | 保存时的换行策略，由编辑器显式给出 |
+| `Preview::{Text, Binary, Oversized, …}` | 只读预览，超大或二进制不做文本解码 |
+
+- 编辑器 actor 归 `ui/files`：它拥有规范 buffer，传输与草稿 IO 在别的线程。
+- 草稿按 workspace 隔离（`client-drafts/<backend>/<workspace>/`），崩溃后可恢复。
+- 新建文件走 `files.create.v1`，带 originals/receipt 语义，重复提交不会覆盖。
+- 目录树读取走 `files.tree_stream`，是流式而非一次性全量。
+
+## 偏好、外观与本地化
+
+客户端偏好是**客户端拥有的文档**（`client-state-v4`），daemon 不读：
+
+| 类别 | 内容 |
+| --- | --- |
+| 外观 | 主题 preset（`opaque` / `transparent` / `blurred`）、强调色、材质 |
+| 字体 | UI 与编辑器字体、字号、行高 |
+| 语法 | 语法主题映射（浅色/深色） |
+| 语言 | locale 与继承/system 语义 |
+| 快捷键 | 显式绑定与默认值 |
+
+规则：
+
+- 每个类别有独立 custody：提交、已承认的 revision、持久 watermark、flush 回执。某一类的
+  写入不会清除另一类。
+- 支持显式 `System` / `inherit` / `reset` 意图；`reset` 不等于"写成默认值"，它撤销覆盖。
+- 本地化由 `octarium-i18n` 提供：类型化消息 + 内嵌 Fluent 目录，按窗口 locale 建实例。
+  不拼接面向用户的字符串，也不在视图里内联文案。
+
+## 共享外观层
+
+`ui/theme`、`ui/surface`、`ui/text`、`ui/syntax` 是跨特性的共享层：
+
+| crate | 职责 |
+| --- | --- |
+| `ui/theme` | Material 主题身份、设计 token、唯一的 NSH 样式适配器 |
+| `ui/surface` | 特性 crate 向 NSH shell 注册的页面贡献、Dock、菜单、通知 |
+| `ui/text` | 可选中的富文本与有界图片绘制 |
+| `ui/syntax` | 语法资源、增量解析、解析服务与 NSH 高亮器 |
+
+视觉规范与组件约定见 [DESIGN.md](../../DESIGN.md)；这些 crate 不定义业务语义。
+
+## 验证入口
+
+```sh
+cargo nextest run -p octarium-store --lib
+cargo nextest run -p octarium-api --lib
+cargo nextest run -p octarium-ui-files --lib
+cargo nextest run -p octarium-ui-settings --lib
+```

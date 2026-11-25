@@ -1,0 +1,136 @@
+# 工程约定
+
+本页是唯一写命令、门禁和工程规则的地方。架构规则见
+[architecture/](architecture/README.md)，业务语义见 [business/](business/README.md)。
+
+## 模块与目录
+
+- 模块名等于文件名：`mod foo;` 与 `foo.rs` 并列；目录模块用 `foo/mod.rs`。
+- `#[path]` 只用于测试专用模块（`tests/` 下的分组）。
+- 移动代码就是移动文件。不要为了保留旧路径写 shim；改完后同步 owner README 的入口说明。
+- 一个文件只承担一个模块职责。子模块超过一层时建目录，不建 `foo_bar_baz.rs`。
+
+## 增量内环
+
+只检查你改过的包。不要在这里用 `--all-targets`：它会编译全部集成测试二进制。
+
+```sh
+cargo ck -p <crate>     # cargo check --message-format=short
+cargo ckt -p <crate>    # 额外检查该包的测试目标
+```
+
+测试用 nextest（`.config/nextest.toml`，默认 4 个测试进程）：
+
+```sh
+cargo nextest run -p <crate> --lib
+cargo nextest run -p <crate> --lib -j num-cpus   # 本地快速一轮
+cargo nextest run -p <crate> --lib -j 1          # 共享端口/临时路径时
+cargo test -p <crate> --doc                      # doctest 不走 nextest
+```
+
+`Cargo.toml` 改动会让依赖指纹失效，所以批量改，不要一条一条加。
+
+## 全量门禁
+
+提交或交棒前跑这一组：
+
+```sh
+cargo fmt --all -- --check
+cargo check --workspace --all-targets --locked --offline
+cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
+python3 scripts/test_client_daemon.py -- cargo test --workspace --all-targets --locked --offline -- --test-threads=1
+```
+
+这些命令**不带 `-j`**：并发度由主机配置（`[build] jobs` 或核数）决定。测试串行由
+`--test-threads=1` 保证。wrapper 的 `-- <command>` 模式会先构建 daemon 与 supervisor
+产物，并把绝对路径通过 `OCTARIUM_TEST_DAEMON` / `OCTARIUM_TEST_SUPERVISOR` 传给该命令。
+
+注意：wrapper 的**默认模式**仍指向已退役的 `octarium-client-daemon-tests` 包。不要用
+裸调用、`--features ui-tests` 或旧的 target 过滤当作当前验证。
+
+离线命令要求 Cargo 缓存里已有锁定依赖。SDK 发现类测试需要 Node（`PATH` 上或
+`OCTARIUM_NODE_PATH`）。无头测试与历史 GPUI 虚拟窗口回执都不构成原生 OS 交互或视觉验收。
+
+## 结构性质量（rustqual）
+
+`rustqual.toml` 校准到本仓库；已有债务冻结在 `rustqual-baseline.json` 里，门禁只报回归。
+
+```sh
+rustqual . --no-fail --compare rustqual-baseline.json --fail-on-regression --fail-on-warnings
+rustqual . --no-fail --save-baseline rustqual-baseline.json   # 偿还债务后刷新
+```
+
+`--no-fail` 是必需的，否则任何既有发现都会失败。分析单个 crate 时要显式给配置，因为
+配置查找从被分析路径开始：`rustqual crates/<name> -c rustqual.toml`。
+
+## 构建 profile
+
+| profile | 用途 | 关键设置 |
+| --- | --- | --- |
+| `dev` | 本地迭代 | 行号级调试信息，依赖调试信息关闭 |
+| `test` | 测试 | 同 dev |
+| `release`（`cargo rel`） | 本地/QA 性能采样 | 薄 LTO、`opt-level="s"`、`debug=1`、packed split debuginfo、不 strip |
+| `dist`（`cargo ship`） | 发行 | fat LTO、单 codegen unit、无调试信息、strip symbols |
+
+macOS 上 `release` 会生成配套 `.dSYM`，采样/LLDB/`atos` 需要把可执行文件与 `.dSYM`
+一起保留，并用 `xcrun dwarfdump --uuid` 核对两侧 UUID。重建不会给已经在跑的进程换符号，
+需要重启再测。
+
+`dist` 只是关掉调试信息与符号，不改变日志详细度或发行策略。
+
+## 打包
+
+```sh
+python3 packaging/distribute.py          # 内部 macOS arm64 .app / .dmg
+```
+
+- 只在原生 macOS arm64 目标上构建；历史 Linux 打包流程不构成当前支持声明。
+- 产物包含 `octarium-ui` 与相邻的 `octarium-daemon`、`octarium-supervisor`。
+- 用户自备兼容的 Node、Pi agent（> 1.2.0）与插件。
+- 前置条件与验收见 [packaging/macos-release.md](../packaging/macos-release.md)。
+
+## 跨进程契约变更清单
+
+改动业务能力时，下面这些必须一起想清楚，缺一项就会出现"客户端能发、daemon 拒绝"或反之：
+
+1. `octarium-api`：`Query` / `Command` / snapshot / error 变体。
+2. `octarium-wire`：operation 名、payload、schema 版本与 `MIN..=MAX` 窗口。
+3. daemon 派发（`apps/octarium-daemon/src/ipc` 与 `backend`）：新分支要显式接受，未知
+   operation 一律拒绝。
+4. 客户端适配（`apps/octarium-client/src/ipc`）：wire → api 的映射与错误翻译。
+5. 视图 owner：能力位要能表达"不支持"，而不是静默失败。
+
+`octarium-protocol` 的版本与限值只在不兼容帧或握手变化时改动；业务变体不会自动进入
+协议层。
+
+## 测试策略
+
+- 用 fixture 而不是真实产品做单测；真实 provider 的对照是单独记录的证据，不是 crate 契约。
+- 一个测试只验证一个可观测行为；避免"大而全"的集成测试替代单元边界。
+- 项目自有 JavaScript 一律 ESM `.mjs`。Node 控件放在各自 crate 的 `tests/node/`。
+- 安装态对照可用 `OCTARIUM_REQUIRE_PUBLIC_OBSERVER=1` 把"跳过"变成失败。
+- 断言窗口/分页/游标时用真实边界样本，不用"差不多"的计数。
+
+## 日志与遥测
+
+- 应用记录只能通过 `octarium_logging::Logger::emit` 与静态 `EventSpec` 产生；tracing 的
+  环境消息不能绕过安全字段模式。
+- 字段类型由 `FieldSpec` 声明（无符号、字符串、时长等），不要拼接自由文本。
+- 后端证据走 `octarium-telemetry`，不要跨 seam 传原始 result/error 的格式化字符串。
+- 加日志前先问：这个信息是否已经有结构化 owner？重复的日志也是冗余。
+
+## 锁与共享状态
+
+`std::sync::Mutex` 被 poison 说明持有者 panic 过，值仍然有效。工作区策略是**恢复**：
+用 `octarium_sync::PoisonExt::lock_or_recover`，不要 `lock().expect(..)`。`expect` 只用于
+调用方能处理的错误。
+
+## 文档维护
+
+| 改动 | 更新 |
+| --- | --- |
+| 责任、边界、状态机、入口 | 对应的 `docs/` 页面 |
+| crate 的入口或测试目标 | 该 crate 的 `README.md` |
+| 命令、门禁、profile | 本页 |
+
+不要写测试数量、PASS 记录或完成日期；这些会立刻过期。

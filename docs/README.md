@@ -1,42 +1,47 @@
-# Octarium 文档导航
+# Octarium 文档
 
-从任务出发：先读相关契约，再定位 crate owner，最后选择对应验证。
-只改一个 crate 时，直接从其 `Cargo.toml` 旁的 README 开始；跨 crate 改动再读调用链。
+Octarium 是一个 macOS 桌面客户端，通过本地 IPC（可选 QUIC 远程）驱动一个独立的后端
+daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，客户端只负责呈现与
+用户意图。本文档集描述这套系统的**架构**、**业务设计**和**工程约定**。
 
-| 我现在要做什么 | 先读规范 / 指南 | 再找代码 owner | 验证入口 |
+按任务读文档，不要一次加载全部内容。
+
+## 我要做什么
+
+| 任务 | 读 | 代码 owner | 验证 |
 | --- | --- | --- | --- |
-| 理解架构、调整依赖或公共 API | [架构契约](spec/architecture/README.md) | [Core](code-index/core/README.md)、[完整 crate 地图](code-index/README.md) | [依赖与架构](code-index/verification.md#依赖与架构) |
-| 修改 prompt、队列、扩展回复、模型或 session close | [会话契约](spec/sessions/README.md) | [会话调用链](code-index/flows.md#会话发送与观察)、[Conversation](code-index/conversation/README.md) | [会话与子代理](code-index/verification.md#会话与子代理) |
-| 修改子代理观察、浏览器或子会话 | [Subagent observation](spec/sessions/subagent-observation-contract.md) | [子代理调用链](code-index/flows.md#子代理观察与子会话)、[Subagents](../ui/ui-subagents/README.md) | [会话与子代理](code-index/verification.md#会话与子代理) |
-| 修改启动、工作区切换、Dock 恢复或持久化关闭 | [工作区契约](spec/workspace/README.md)、[依赖组合](spec/architecture/runtime-dependency-composition-contract.md) | [Client / daemon](code-index/desktop/README.md)、[选择/关闭调用链](code-index/flows.md#工作区选择与显式关闭) | [启动与工作区](code-index/verification.md#启动与工作区) |
-| 修改文件、编辑器、预览、语法资源或终端 | [UI/内容契约](spec/ui/README.md)、[Dock/PTY](spec/workspace/workspace-dock-snapshot-contract.md) | [Surfaces](code-index/surfaces/README.md)、[文件调用链](code-index/flows.md#文件编辑与预览) | [文件与内容](code-index/verification.md#文件与内容) |
-| 修改共享外观、组件、窗口或本地化 | [项目设计](../DESIGN.md)、[UI 契约](spec/ui/README.md) | [Surfaces](code-index/surfaces/README.md) | [共享 UI 与本地化](code-index/verification.md#共享-ui-与本地化) |
-| 新增测试、迁移模块或跨层复用 | [工程规范与方法](spec/engineering/README.md) | [Test support](../crates/test-support/README.md)、对应 owner 的 README | [验证选择](code-index/verification.md) |
-| 开发 NSH 页面或查控件 API | [项目设计](../DESIGN.md)、[UI 契约](spec/ui/README.md) | [NSH App](../apps/octarium-client/src/nsh/README.md)（含框架资料与版本核对路线）；旧 GPUI 参考仅在 Git 历史中 | [启动与工作区](code-index/verification.md#启动与工作区) |
-| 打包或发布应用 | [macOS release](../packaging/macos-release.md) | [Client](../apps/octarium-client/README.md)、[Daemon](../apps/octarium-daemon/README.md) | 该 runbook 的平台验收 |
+| 理解进程、分层、依赖方向 | [架构总览](architecture/README.md) | 根 `Cargo.toml`、各 crate `lib.rs` | `cargo metadata` |
+| 改启动、连接、握手、关闭、崩溃恢复 | [运行时与生命周期](architecture/runtime.md) | `crates/daemon-manager`、`crates/host`、`apps/octarium-daemon`、`apps/octarium-client/src/ipc` | `cargo nextest run -p octarium-daemon` |
+| 改磁盘布局、身份、迁移、持久化 | [持久化与身份](architecture/persistence.md) | `crates/store`、`crates/paths`、`crates/bootstrap` | `cargo nextest run -p octarium-store` |
+| 改会话、prompt、队列、历史、权限 | [会话](business/sessions.md) | `crates/sessions`、`crates/service`、`ui/sessions`、`ui/message` | `cargo nextest run -p octarium-sessions` |
+| 改项目、工作区、Dock、文件与编辑器 | [工作区与文件](business/workspaces.md) | `crates/store/workspaces`、`ui/files`、`ui/surface` | `cargo nextest run -p octarium-store` |
+| 接新 agent、改模型目录、子代理观察 | [Agent](business/agents.md) | `agents/*`、`crates/agents` | `cargo nextest run -p octarium-agent-protocol` |
+| 改 Git、终端、PTY、终端内 agent | [代码与终端](business/code-and-terminal.md) | `crates/git`、`crates/terminal-agents`、`ui/terminal` | `cargo nextest run -p octarium-git` |
+| 加依赖、搬模块、写测试、跑质量门禁 | [工程约定](engineering.md) | 受影响 crate | 该文档的命令 |
+| 改界面视觉与交互 | [DESIGN.md](../DESIGN.md) | `ui/theme`、`ui/surface`、`apps/octarium-client/src/nsh` | 原生人工验收 |
 
-## 各目录负责什么
+## 目录
 
 | 入口 | 回答的问题 |
 | --- | --- |
-| [spec](spec/README.md) | 行为、身份、资源和错误边界应当怎样 |
-| [code-index](code-index/README.md) | 哪个 crate 负责、跨层从哪里追踪、到哪里验证 |
-| crate README | 该 owner 的 facade、模块路线、适用契约和测试目标 |
-| [plans](plans/README.md) | 哪些计划还在活动，各自的门禁是什么 |
-| [.archive](../.archive/README.md) | 已验收或已归档任务的记录与开放项 |
-| [previews](previews/README.md) | 原生 UI 的浏览参考；不替代行为契约 |
+| [architecture/](architecture/README.md) | 系统由哪些进程与 crate 组成，为什么这样分层 |
+| [architecture/runtime.md](architecture/runtime.md) | 一次启动到关闭之间发生了什么 |
+| [architecture/persistence.md](architecture/persistence.md) | 哪些状态落盘、归属谁、如何迁移与恢复 |
+| [business/](business/README.md) | 领域对象是什么、有哪些状态机与不变量 |
+| [engineering.md](engineering.md) | 怎么改、怎么编译、怎么验证、怎么发布 |
+| [plans/](plans/) | 历史任务计划；只作记录，不是规则 |
+| [previews/](previews/README.md) | 浏览器里的视觉参考；不替代行为契约 |
 
-## 阅读与维护约定
+每个 package 的 `README.md` 只写它自己的入口、边界与测试目标，不重复本文档集的
+架构或业务描述。
 
-人和 AI 都按「任务 → 契约 → owner → 测试」按需展开，不要一次加载所有规范。
-规范正文保留英文，导航可以使用中文。代码索引不复制 crate 符号列表；
-移动模块、改变依赖或入口时，同步更新 owner README 和必要的跨层路线。
+## 维护约定
 
-**状态标记**（全库唯一出处，其他页面只用这三个词）：
+- **单一来源**：一个事实只写在一处。架构规则写在 `architecture/`，业务语义写在
+  `business/`，命令与门禁写在 [engineering.md](engineering.md)。其他文档用链接引用。
+- **不复制符号清单**：crate README 不罗列全部模块和类型，代码本身是权威。
+- **不复制验证数字**：不写测试数量、PASS 记录、耗时；验证以实际执行的命令为准。
+- **改代码时同步改文档**：仅当责任、边界、状态机或入口变化时才改；纯实现重构不改文档。
+- **语言**：`docs/` 正文用中文，标识符、路径、命令保持英文；crate README 用英文，与源码注释一致。
 
-- **当前**：与现有源码一致的约定，可用于维护；不表示本轮重跑过测试或全平台已验收。
-- **历史**：当时的记录，含旧路径、旧模块名、PASS 和用例数量；只按当时范围成立。
-- **提案**：尚未实施的设计，不构成规则。
-
-导航检查、文档编辑和源码存在都不等于 Cargo、Node、provider 或原生交互验收通过；
-验证以[根 README](../README.md)的命令和实际执行为准。
+历史记录只保留在 `plans/`。写在那里的事实按当时范围成立，不被当作当前契约。

@@ -1,0 +1,175 @@
+# 会话
+
+会话是 Octarium 的核心对象：一条 agent 对话的全部可观察状态。本页描述它的创建、运行时、
+输入路径、transcript 投影、历史读取、权限和关闭。agent 适配细节见 [agents.md](agents.md)。
+
+相关 crate：`octarium-domain/session`、`octarium-api`、`octarium-sessions`、
+`octarium-service`、`octarium-wire`、`ui/sessions`、`ui/message`。
+
+## 两个正交的状态
+
+会话有两个互不替代的状态维度，不要合并成一个：
+
+**运行时状态**（`domain::session::catalog::RuntimeState`）描述 agent 进程：
+
+```
+Dormant → Starting → Running ⇄ Retrying / Compacting
+                       │
+                       ├→ Idle          （AgentSettled）
+                       └→ WaitingForInput（ExtensionRequest）
+任一活动态 → Stopping → Dormant
+进程失败 → Crashed { reason } → 重新打开后回到 Dormant
+```
+
+事件到状态的映射只有一个来源：`sessions/resource/routing.rs::runtime_state_after`。
+它也是会话列表徐标的唯一依据；不要从消息流自身推断“在跑”。
+
+**对话阶段**（`domain::session::conversation::ConversationPhase`）描述这一轮对话：
+
+```
+Settled（默认）
+  输入被接受 → Queued / Streaming
+  运行中 → Retrying / Compacting / WaitingForInput
+  AgentSettled → Settled
+  终止 → Failed / Aborted
+```
+
+阶段由 `domain/session/projection.rs` 从 `SessionEvent` 推导。`ConversationPhase::is_finished()`
+只认 `Settled`/`Failed`；`Aborted` 不在此列，用这个谓词时不要假定所有终止态都被覆盖。
+真正的运行结束仍以 agent 的 settled 事件为准，不用 UI 推断。`RuntimeState::blocks_archive()`
+为真时（Starting、Running、WaitingForInput、Retrying、Compacting、Stopping）拒绝归档。
+
+## 创建与打开
+
+| 路径 | 命令 | 说明 |
+| --- | --- | --- |
+| 新会话 | `CreateSession` | 使用项目的默认 agent |
+| 新会话并指定 agent | `CreateSessionWithProjectAgent` / `CreateSessionInitialized` | 初始状态可带 name、model、thinking |
+| 打开已有关联会话 | `OpenSession` | 会话已在本 workspace 成员里 |
+| 打开发现的历史会话 | `OpenSessionAt` | 必须给 `SessionOpenSource` 与 `workspace_root` |
+| 发现候选 | `DiscoverSessions` | 返回该 workspace 的 `SessionSummary` 列表，不改变成员关系 |
+| 启动运行时 | `EnsureSessionRuntime` | 建立/复用 agent 进程，产生新的 `incarnation` |
+
+`SessionOpenSource` 三态：`Discovered(SessionSummary)`（必须是本 workspace 发现到的候选，
+staged provenance 缺失或被改动就拒绝，不会"当新会话打开"）、`Pathless`、`SavedFile(path)`。
+
+会话 key 保留注册时的原始空白，显示名是另一回事：`RenameSession` 需要
+`expected_service` 与 `expected_opening_incarnation`，防止把重命名打到别的进程世代上。
+
+## 输入与队列
+
+```
+Prompt / PromptWithImages { text, mode }
+  → Command admission（非阻塞）
+  → DeliveryReceipt { lease, request }      // 接受 ≠ agent 完成
+  → agent 运行时
+```
+
+`PromptMode`：
+
+| 模式 | 语义 |
+| --- | --- |
+| `Prompt` | 新的一轮输入 |
+| `Steer` | 插话到正在进行的这一轮 |
+| `FollowUp` | 排在这一轮之后 |
+
+队列由 daemon 拥有，客户端只提交意图：
+
+- `ClearQueue` 清空未发送条目。
+- `ChangeQueueItem { item, action }` 改写单条；`QueueItemId` 绑定 `RuntimeLease` 与序号，
+  换世代后旧 id 无效。
+- `ClaimQueueRecovery` / `AcknowledgeQueueRecovery`：进程重启后，未决条目需要显式认领再确认，
+  不会自动重发。
+
+## Transcript 投影
+
+agent 的输出被归一化为 `TimelineItem`：
+
+| 变体 | 内容 |
+| --- | --- |
+| `Message` / `HistoryMessage` | 实时消息 / 历史回填消息 |
+| `WorkDuration` | 由保留的会话 owner 实测的耗时，不用消息时间推断 |
+| `Compaction` | 一次上下文压缩，含状态、摘要、错误与来源 |
+| `Hook` / `HookRetention` | agent hook 的观察与保留策略 |
+| `Marker` | transcript 内的结构标记 |
+| `Notification` | agent 通知与级别 |
+| `Diagnostic` | 带来源的诊断文本 |
+| `Unknown` | 未识别的原生条目，保留而不是丢弃 |
+
+投影归 `octarium-ui-message`：来源对应、工具配对、完成交接只有一个 owner，父会话和子会话
+共用同一套行 DTO。滚动、分页与跟随属于 `octarium-ui-sessions`。
+
+## 历史读取
+
+| 查询 | 语义 |
+| --- | --- |
+| `History { since }` | 增量批次：条目、leaf、usage、hooks |
+| `SessionHistoryAround { target }` | 返回**包含该条消息**的有界窗口，不允许回落到尾部 |
+| `SessionHistoryPage { before, anchor, strict_anchor }` | 原生只读页；`anchor` 从该条目之前开始，`strict_anchor` 要求锚点可用，否则失败而不是读 EOF |
+| `PreviewSessionHistory { source }` | 只读预览磁盘上的历史文件，不改变成员关系 |
+
+`HistoryBatch` 只沿活跃祖先链选择条目：重复 id、环、未知 leaf 都按明确规则处理（省略的祖先
+截断前缀，未知 leaf 不选任何行）。客户端可以拒绝不能放置锚点的后端：
+`Backend::supports_strict_history_anchor()`。读游标持久化在 store 的会话读游标里，
+`MarkRead { service, through }` 只在同一 service 内推进。
+
+## 权限
+
+```
+agent 请求权限
+  → daemon 记录 request（服务内序号）
+  → 客户端取得响应消费者（PermissionConsumerGuard）
+  → DecidePermission { lease, request, decision }
+  → agent 继续
+```
+
+规则：
+
+- 响应能力来自显式 guard，不来自"正在看这个会话"或事件订阅。没有 guard 的后端不暴露
+  响应兴趣（`Backend::permission_consumer` 返回 `Unsupported`）。
+- guard 绑定 workspace 与保留的会话 owner；离开该视图就撤回兴趣。
+- `DecidePermission` 必须带当前 `RuntimeLease`，旧世代的决策会被拒绝。
+
+## 扩展对话、设置与压缩
+
+| 能力 | 命令 | 备注 |
+| --- | --- | --- |
+| 扩展对话框 | `RespondToExtension { version, answer }` | `Text` / `Confirm` / `Cancel`；version 来自该对话框的一次性编号 |
+| 设置刷新/重试 | `Settings { intent: Refresh \| Retry }` | 重新发现模型与选项 |
+| 模型/思考级别 | `Settings { intent: Model \| Thinking }` | 由 agent 的离线模型目录提供候选 |
+| 会话选项 | `Settings { intent: Option }` | 只在 fenced 状态下合法 |
+| 草稿会话换 agent | `SwitchDraftAgent` | 仅限尚未启动的保留会话，带 `incarnation` 与 `membership_epoch` |
+| 压缩 | `CompactSession { lease, custom_instructions }` | 结果为 `Compaction` timeline item |
+| 停止 | `StopWork { lease }` | 停止当前执行；队列是独立状态，不由这个命令清空（清空用 `ClearQueue`） |
+| 斜杠命令 | `DiscoverSessionCommands` → `SessionCommands`/`SessionCommandCatalog` | 目录由 agent 声明，客户端只展示 |
+
+## 归档、关闭与释放
+
+| 步骤 | 命令 | 语义 |
+| --- | --- | --- |
+| 归档 | `ArchiveSession { archived_at }` | 运行时忙时被拒绝；不删除原生记录 |
+| 恢复 | `RestoreSession` | 回到成员列表 |
+| 准备关闭 | `PrepareSessionClose(At/AtBy)` | 可能停止执行；返回 `PreparationToken` |
+| 确认关闭 | `CommitSessionClose { token }` | 释放 agent 进程与会话资源 |
+| 取消关闭 | `CancelSessionClose { token }` | 放弃准备结果 |
+| 释放保留 | `ReleaseSession { lease }` | 按租约释放会话资源的保留；不删除会话，也不替代两阶段关闭 |
+
+关闭决策是显式的（`CloseDecision::StopAndClose` / `Cancel`），不会因为客户端退出而自动
+停止执行。详情见[运行时](../architecture/runtime.md#关闭)。
+
+## 快照与事件
+
+会话相关的只读观察走两条通道：
+
+- **快照**：`Query::Session` 返回 `SessionSnapshot`（catalog 摘要 + 投影 + 设置）。
+- **订阅**：`ResourceKey` 标识订阅单位；daemon 通过 `EventHub` 推送，客户端按 revision
+  合并。订阅通道断开不是会话结束的信号。
+
+## 验证入口
+
+```sh
+cargo nextest run -p octarium-sessions --lib
+cargo nextest run -p octarium-service --lib
+cargo nextest run -p octarium-ui-sessions --lib
+cargo nextest run -p octarium-ui-message --lib
+```

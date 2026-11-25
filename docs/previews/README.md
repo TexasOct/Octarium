@@ -6,13 +6,13 @@
 | 入口 | 内容 |
 | --- | --- |
 | [index.html](index.html) | 历史 Quiet 工作区，只读视觉参考 |
-| [modern.html](modern.html) | 当前 Modern 视觉参考：紧凑标题栏、面板卡片、不透明／透明／背景模糊三档；原生接入以 NSH README 为准 |
-| [modern-components.md](modern-components.md) | C01–C70 组件映射与验收边界 |
-| [settings-redesign-prototype.html](settings-redesign-prototype.html) | 设置重设计提案：常驻分组目录＋连续设置页，支持锚点跳转、滚动同步、设置搜索与语言选择器；仅内存演示，不修改真实偏好 |
-| [task-planning.md](task-planning.md) | 规划与导入的事项模型、来源和边界 |
+| [modern.html](modern.html) | 当前视觉参考：紧凑标题栏、面板卡片、不透明／透明／背景模糊三档；匹配规则见 [DESIGN.md](../../DESIGN.md) |
+| [settings-redesign-prototype.html](settings-redesign-prototype.html) | 设置重设计提案：仅内存演示，不修改真实偏好 |
+| [task-planning.md](task-planning.md) | 规划与导入的**提案**：尚无生产实现，不构成行为契约 |
+| [style-optimization-preview.html](style-optimization-preview.html) | 样式优化对照 |
+| [mobile-workspace-prototype.html](mobile-workspace-prototype.html) | 窄屏布局探索 |
 
-被替代的旧预览（`workspace-m3*`、Graphite／Paper／Studio 方案切换台、
-`visual-languages-20261025/`）已直接删除，不保留兼容层或跳转页。
+被替代的旧预览已直接删除，不保留兼容层或跳转页。视觉参考随 [DESIGN.md](../../DESIGN.md) 更新；不复刻源码里不存在的视觉语言。
 
 ## 运行
 
@@ -59,10 +59,8 @@ Esc 或点击外部关闭，未选中不更改原值。搜索无结果时仍保�
 
 背景是本地静态山景 SVG，不读桌面壁纸。材质只模拟整窗背景：模糊模式在窗口容器用
 `backdrop-filter`，不提供逐面板模糊或折射；「减少透明效果」在本页模拟为不透明降级。
-这不是原生材质的实现或验收证据。当前 app-local 材质适配与未完成项见
+这不是原生材质的实现或验收证据。当前 app-local 材质适配见
 [NSH 实现边界](../../apps/octarium-client/src/nsh/README.md)；不要把浏览器效果当作桌面 compositor 效果。
-旧 GPUI 可行性讨论属于历史，见
-[GPUI 材质调研](../plans/11-06-nsh-ui-migration/research/gpui-material-feasibility.md)。
 
 ## 文件
 

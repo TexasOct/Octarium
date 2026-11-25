@@ -78,7 +78,7 @@ initialization.
 
 All old `10-04-*` remote task documents are deleted. Protocol reference material
 is under [reference/](reference/); the two legacy planning supplements are in the
-[10-04 archive reference](../../../.archive/10-04-extract-backend-capabilities/reference/).
+10-04 archive reference (removed from the repository; see Git history).
 Neither is an active task.
 
 ## Current code baseline

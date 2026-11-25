@@ -1,2 +1,0 @@
-2026-11-14 19:50:59.204 octarium-ui-gpui[23085:239319078] TSM AdjustCapsLockLEDForKeyTransitionHandling - _ISSetPhysicalKeyboardCapsLockLED Inhibit
-2026-11-14 19:50:59.211 octarium-ui-gpui[23085:239319078] error messaging the mach port for IMKCFRunLoopWakeUpReliable
