@@ -2,11 +2,14 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_i18n::message::{MessageId, UiValue};
+use octarium_i18n::message::MessageId;
 use octarium_ui_surface::naming::{NamingForm, naming_dialog};
 use octarium_ui_theme::style::ColorRole;
 
-use crate::nsh::window::{ViewState, rename::Phase};
+use crate::nsh::window::{
+    ViewState,
+    rename::{NameError, Phase, Target},
+};
 
 #[cfg(test)]
 mod tests;
@@ -18,7 +21,7 @@ pub(crate) fn naming(
     let current = state.naming;
     // Presentation identity, not just visibility, owns callbacks. A batched
     // hide/resume must replace the old native subtree without losing custody.
-    view().child(each(
+    each(
         move || {
             current.with(|n| {
                 n.as_ref()
@@ -38,11 +41,17 @@ pub(crate) fn naming(
             let phase = naming.phase;
             let model = state.model;
             let target = naming.capture.clone();
+            let title = match &target {
+                Target::Project(_) => MessageId::NavigatorRenameProject,
+                Target::Workspace(_) => MessageId::NavigatorRenameWorkspace,
+                Target::Session(_) => MessageId::NavigatorRenameSession,
+            };
             let current_target = target.clone();
             let available = computed(move || model.with(|m| current_target.current(m)));
             let validation =
                 computed(move || model.with(|m| target.validate(m, value.get().trim())));
             let valid = computed(move || validation.get().is_ok());
+            let submitted_invalid_name = signal(false);
             let busy = computed(move || {
                 matches!(
                     phase.get(),
@@ -55,71 +64,101 @@ pub(crate) fn naming(
             let cancel = state.clone();
             let check = state.clone();
             let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-            naming_dialog(NamingForm {
-                value,
-                composing,
-                title: Rc::new(move || tr(MessageId::NavigatorRename)),
-                confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
-                dismiss_label: Rc::new(move || {
-                    tr(if busy.get() {
-                        MessageId::NoticeDismiss
-                    } else {
-                        MessageId::NavigatorCancel
-                    })
-                }),
-                check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheck)),
-                editable: computed(move || !busy.get() && available.get()),
-                confirmable: computed(move || {
-                    !composing.get() && !busy.get() && valid.get() && available.get()
-                }),
-                cancellable: computed(move || !composing.get()),
-                check_visible: computed(move || matches!(phase.get(), Some(Phase::Unknown(_)))),
-                check_enabled: computed(move || !composing.get()),
-                current: Rc::new(move || guarded.name_is_current(&token)),
-                changed: Rc::new(move |text| {
-                    value.set(text);
-                    if matches!(phase.get_untracked(), Some(Phase::Failed(_))) {
-                        phase.set(None);
-                    }
-                }),
-                confirm: Rc::new(move || enter.confirm_name()),
-                dismiss: Rc::new(move || cancel.cancel_name()),
-                check: Rc::new(move || check.check_name()),
-                status: Rc::new(move || {
-                    let text = match phase.get() {
-                        Some(Phase::Pending) => tr(MessageId::NavigatorRenamePending),
-                        Some(Phase::Unknown(reason)) => copy.with(|i| {
-                            i.borrow_mut().tr(
-                                MessageId::NavigatorRenameUnknown,
-                                &[("reason", UiValue::Text(reason))],
-                            )
-                        }),
-                        Some(Phase::Failed(reason)) => copy.with(|i| {
-                            i.borrow_mut().tr(
-                                MessageId::NavigatorRenameFailed,
-                                &[("reason", UiValue::Text(reason))],
-                            )
-                        }),
-                        _ if validation.get()
-                            == Err(crate::nsh::window::rename::NameError::Duplicate) =>
+            naming_dialog(
+                NamingForm {
+                    value,
+                    composing,
+                    title: Rc::new(move || tr(title)),
+                    confirm_label: Rc::new(move || tr(MessageId::NavigatorSave)),
+                    dismiss_label: Rc::new(move || {
+                        tr(if busy.get() {
+                            MessageId::NoticeDismiss
+                        } else {
+                            MessageId::NavigatorCancel
+                        })
+                    }),
+                    check_label: Rc::new(move || tr(MessageId::NavigatorRenameCheckResult)),
+                    editable: computed(move || !busy.get() && available.get()),
+                    confirmable: computed(move || {
+                        !composing.get() && !busy.get() && valid.get() && available.get()
+                    }),
+                    cancellable: computed(move || !composing.get()),
+                    check_visible: computed(move || matches!(phase.get(), Some(Phase::Unknown(_)))),
+                    check_enabled: computed(move || !composing.get()),
+                    current: Rc::new(move || guarded.name_is_current(&token)),
+                    changed: Rc::new(move |text| {
+                        batch(|| {
+                            if value.get_untracked() != text {
+                                submitted_invalid_name.set(false);
+                            }
+                            value.set(text);
+                            if matches!(phase.get_untracked(), Some(Phase::Failed(_))) {
+                                phase.set(None);
+                            }
+                        });
+                    }),
+                    confirm: Rc::new(move || {
+                        if composing.get_untracked()
+                            || busy.get_untracked()
+                            || !available.get_untracked()
                         {
-                            tr(MessageId::NavigatorRenameDuplicate)
+                            return;
                         }
-                        _ if !valid.get() => tr(MessageId::NavigatorRenameInvalid),
-                        _ => String::new(),
-                    };
-                    let role = match phase.get() {
-                        Some(Phase::Unknown(_)) => ColorRole::Warning,
-                        Some(Phase::Failed(_)) => ColorRole::Danger,
-                        _ if !valid.get() => ColorRole::Danger,
-                        _ => ColorRole::Muted,
-                    };
-                    (text, role)
-                }),
-            })
+                        if valid.get_untracked() {
+                            enter.confirm_name();
+                        } else {
+                            submitted_invalid_name.set(true);
+                        }
+                    }),
+                    dismiss: Rc::new(move || cancel.cancel_name()),
+                    check: Rc::new(move || check.check_name()),
+                    status: Rc::new(move || {
+                        let (message, role) = match phase.get() {
+                            Some(Phase::Pending) => {
+                                (MessageId::NavigatorRenamePending, ColorRole::Muted)
+                            }
+                            Some(Phase::Unknown(_)) => {
+                                (MessageId::NavigatorRenameUnknown, ColorRole::Warning)
+                            }
+                            _ if !available.get() => {
+                                (MessageId::NavigatorRenameUnavailable, ColorRole::Muted)
+                            }
+                            Some(Phase::Failed(_)) => {
+                                (MessageId::NavigatorRenameFailed, ColorRole::Danger)
+                            }
+                            _ if submitted_invalid_name.get() && !composing.get() => {
+                                let message = match validation.get() {
+                                    Ok(()) => return (String::new(), ColorRole::Muted),
+                                    Err(NameError::Duplicate) => {
+                                        MessageId::NavigatorRenameDuplicate
+                                    }
+                                    Err(NameError::Unavailable) => {
+                                        MessageId::NavigatorRenameUnavailable
+                                    }
+                                    Err(NameError::Invalid) => {
+                                        let value = value.get();
+                                        let name = value.trim();
+                                        if name.is_empty() {
+                                            MessageId::NavigatorRenameEmpty
+                                        } else if name.chars().any(char::is_control) {
+                                            MessageId::NavigatorRenameInvalid
+                                        } else {
+                                            MessageId::NavigatorRenameTooLong
+                                        }
+                                    }
+                                };
+                                (message, ColorRole::Danger)
+                            }
+                            _ => return (String::new(), ColorRole::Muted),
+                        };
+                        (tr(message), role)
+                    }),
+                },
+                move || tr(MessageId::NavigatorRenameNewName),
+            )
             .into_element()
         },
-    ))
+    )
 }
 
 pub(crate) fn inline_file_create(

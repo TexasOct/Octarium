@@ -124,9 +124,10 @@ fn close_confirmation_waits_for_the_file_form_without_losing_its_capture() {
         );
     });
     assert!(ui.modals.is_empty());
+    assert!(!ui.has_test_id("global-close-dialog"));
     assert_eq!(ui.inputs.len(), 1);
     ui.press("Dismiss");
-    assert_eq!(ui.modals.len(), 1);
+    assert!(ui.has_test_id("global-close-dialog"));
     assert!(ui.inputs.is_empty());
     assert_ne!(ui.focused, Some(ui.labels["Prepare root"]));
     run(&mut ui, |state| {

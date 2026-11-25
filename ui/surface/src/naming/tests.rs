@@ -11,25 +11,28 @@ const INITIAL: &str = "Old name 🐙";
 fn Fixture() -> impl IntoElement {
     let value = signal(INITIAL.to_owned());
     let label: Text = Rc::new(|| "Name".into());
-    naming_dialog(NamingForm {
-        title: label.clone(),
-        confirm_label: label.clone(),
-        dismiss_label: label.clone(),
-        check_label: label,
-        value,
-        composing: signal(false),
-        status: Rc::new(|| (String::new(), ColorRole::Muted)),
-        editable: computed(|| true),
-        confirmable: computed(|| true),
-        cancellable: computed(|| true),
-        check_visible: computed(|| false),
-        check_enabled: computed(|| false),
-        current: Rc::new(|| true),
-        changed: Rc::new(move |text| value.set(text)),
-        confirm: Rc::new(|| {}),
-        dismiss: Rc::new(|| {}),
-        check: Rc::new(|| {}),
-    })
+    naming_dialog(
+        NamingForm {
+            title: label.clone(),
+            confirm_label: label.clone(),
+            dismiss_label: label.clone(),
+            check_label: label,
+            value,
+            composing: signal(false),
+            status: Rc::new(|| (String::new(), ColorRole::Muted)),
+            editable: computed(|| true),
+            confirmable: computed(|| true),
+            cancellable: computed(|| true),
+            check_visible: computed(|| false),
+            check_enabled: computed(|| false),
+            current: Rc::new(|| true),
+            changed: Rc::new(move |text| value.set(text)),
+            confirm: Rc::new(|| {}),
+            dismiss: Rc::new(|| {}),
+            check: Rc::new(|| {}),
+        },
+        || "New name".into(),
+    )
 }
 
 #[derive(Default)]

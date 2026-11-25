@@ -228,8 +228,9 @@ returns the exact capture: the resource backend integration below remains open.
 `TerminalLeaf::with_external_confirmation` suppresses its local sheet and routes
 its existing generation/IME/retirement-guarded actions through this same host.
 
-`ui/shell/naming.rs` is the shared Modern naming dialog, currently mounted for
-workspace Rename from the captured sidebar row and the visible header action.
+`ui/shell/naming.rs` mounts the shared Modern project, workspace and session
+Rename dialog in the desktop window's content. NSH GPUI 0.7 otherwise attaches
+`ViewKind::Modal` to the invisible app root.
 `window/rename.rs` owns bounded reusable form signals, composition, focus return
 and the retained ticket; a transient menu never owns the form lifetime. Old-form
 callbacks cannot act on a replacement. Input selects all once on opening, remains

@@ -36,7 +36,7 @@ fn dismissed_original_rejects_queued_close_and_inspect_callbacks_without_focus_o
         if ui
             .texts
             .values()
-            .any(|text| text.contains("retained original is unresolved"))
+            .any(|text| text.contains("Check the status instead of saving again"))
         {
             break;
         }
@@ -50,7 +50,7 @@ fn dismissed_original_rejects_queued_close_and_inspect_callbacks_without_focus_o
     });
     let token = token.borrow_mut().take().unwrap();
     ui.press("Dismiss");
-    assert!(ui.modals.is_empty());
+    assert!(!ui.has_test_id("shared-naming-dialog"));
     let hidden_token = token.clone();
     run(&mut ui, move |state| {
         let token = hidden_token;
@@ -69,7 +69,7 @@ fn dismissed_original_rejects_queued_close_and_inspect_callbacks_without_focus_o
     assert_eq!(inspections.load(Ordering::SeqCst), 0);
     assert_eq!(mutations.load(Ordering::SeqCst), 1);
     run(&mut ui, |state| assert!(state.resume_name()));
-    assert_eq!(ui.modals.len(), 1);
+    let resumed_dialog = ui.test_ids["shared-naming-dialog"];
     run(&mut ui, move |state| {
         assert!(
             !state.name_is_current(&token),
@@ -92,9 +92,9 @@ fn dismissed_original_rejects_queued_close_and_inspect_callbacks_without_focus_o
         });
         assert!(!state.name_is_current(&current.token));
     });
-    assert_eq!(ui.modals.len(), 1);
+    assert_ne!(ui.test_ids["shared-naming-dialog"], resumed_dialog);
     assert_eq!(inspections.load(Ordering::SeqCst), 0);
     assert_eq!(mutations.load(Ordering::SeqCst), 1);
     ui.press("Dismiss");
-    assert!(ui.modals.is_empty());
+    assert!(!ui.has_test_id("shared-naming-dialog"));
 }

@@ -6,15 +6,18 @@ use crate::nsh::window::closing::queue::CloseCapture;
 
 pub(super) fn queue_close(state: &ViewState) {
     state.closes.update(|q| {
-        q.request(CloseCapture {
-            leaf: LeafId(0),
-            workspace: None,
-            request: 0,
-            service: None,
-            resources: vec![],
-            background: vec![],
-            whole_leaf: true,
-        });
+        q.request(
+            CloseCapture {
+                leaf: LeafId(0),
+                workspace: None,
+                request: 0,
+                service: None,
+                resources: vec![],
+                background: vec![],
+                whole_leaf: true,
+            },
+            Default::default(),
+        );
     });
 }
 
@@ -26,11 +29,9 @@ fn an_open_name_form_defers_close_presentation_but_retains_the_decision() {
     ui.press("Rename captured");
     change(&mut ui, "Keep this edit");
     run(&mut ui, |state| queue_close(&state));
-    assert_eq!(
-        ui.modals.len(),
-        1,
-        "only the foreground naming focus trap may exist"
-    );
+    assert!(ui.has_test_id("shared-naming-dialog"));
+    assert!(ui.modals.is_empty());
+    assert!(!ui.has_test_id("global-close-dialog"));
     assert_eq!(ui.inputs.len(), 1);
     assert_eq!(ui.input_values.values().next().unwrap(), "Keep this edit");
     run(&mut ui, |state| {
@@ -47,9 +48,9 @@ fn an_open_name_form_defers_close_presentation_but_retains_the_decision() {
         "handoff to a retained close must not focus a background trigger"
     );
     assert!(ui.inputs.is_empty());
-    assert_eq!(
-        ui.modals.len(),
-        1,
+    assert!(ui.modals.is_empty());
+    assert!(
+        ui.has_test_id("global-close-dialog"),
         "the retained close becomes foreground after naming exits"
     );
     run(&mut ui, |state| {
@@ -72,7 +73,7 @@ fn a_foreground_close_refuses_new_or_resumed_name_forms_until_it_is_resolved() {
     run(&mut ui, |state| queue_close(&state));
     ui.press("Rename captured");
     assert!(ui.inputs.is_empty());
-    assert_eq!(ui.modals.len(), 1);
+    assert!(ui.has_test_id("global-close-dialog"));
     run(&mut ui, |state| {
         assert!(state.naming.get_untracked().is_none());
         state.closes.update(|q| q.requests.clear());
@@ -90,13 +91,13 @@ fn a_foreground_close_refuses_new_or_resumed_name_forms_until_it_is_resolved() {
         assert!(!naming.visible.get_untracked());
     });
     assert!(ui.inputs.is_empty());
-    assert_eq!(ui.modals.len(), 1);
+    assert!(ui.has_test_id("global-close-dialog"));
     run(&mut ui, |state| {
         state.closes.update(|q| q.requests.clear());
         assert!(state.can_resume_name());
         assert!(state.resume_name());
     });
     assert_eq!(ui.inputs.len(), 1);
-    assert_eq!(ui.modals.len(), 1);
+    assert!(ui.has_test_id("shared-naming-dialog"));
     assert!(!ui.inputs.values().next().unwrap().editable);
 }

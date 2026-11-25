@@ -2,7 +2,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use nsh_core::{
+    AccessibilityRole,
     element::{SubmitBehavior, input},
+    keymap::When,
     prelude::*,
 };
 use octarium_ui_theme::style::{
@@ -39,7 +41,11 @@ pub struct NamingForm {
     pub check: Rc<dyn Fn()>,
 }
 
-pub fn naming_dialog(f: NamingForm) -> impl IntoElement {
+/// The dialog's confirm callback also handles invalid native submit attempts.
+pub fn naming_dialog(
+    f: NamingForm,
+    field_label: impl Fn() -> String + Clone + 'static,
+) -> impl IntoElement {
     octarium_ui_theme::occlusion::modal();
     let NamingForm {
         value,
@@ -67,50 +73,160 @@ pub fn naming_dialog(f: NamingForm) -> impl IntoElement {
     // Its marked text may finish locally, but confirmation stays owner-guarded.
     let native_editable = computed(move || editable.get() || composing.get());
     let first_focus = Rc::new(Cell::new(true));
-    nsh_base::dialog()
+    let request_dismiss = {
+        let current = current.clone();
+        let dismiss = dismiss.clone();
+        move || {
+            if current() && cancellable.get_untracked() {
+                dismiss();
+            }
+        }
+    };
+    let key_options = KeyOptions {
+        when: When::Always,
+        repeat: false,
+        pass_through: false,
+        ..Default::default()
+    };
+    effect({
+        let request_dismiss = request_dismiss.clone();
+        move || {
+            if cancellable.get() {
+                let request_dismiss = request_dismiss.clone();
+                on_key_with("escape", key_options, move |_| request_dismiss());
+            }
+        }
+    });
+
+    let dismiss_ref = element_ref();
+    let check_ref = element_ref();
+    let confirm_ref = element_ref();
+    let focus = Rc::new(Cell::new(None));
+    for (index, target) in [input_ref, dismiss_ref, check_ref, confirm_ref]
+        .into_iter()
+        .enumerate()
+    {
+        let focus = focus.clone();
+        target.on_focus_in(move || focus.set(Some(index)));
+    }
+    for (key, reverse) in [("tab", false), ("shift+tab", true)] {
+        let focus = focus.clone();
+        let current = current.clone();
+        on_key_with(key, key_options, move |_| {
+            if !current() || composing.get_untracked() {
+                return;
+            }
+            let targets = [
+                (input_ref, native_editable.get_untracked()),
+                (dismiss_ref, cancellable.get_untracked()),
+                (
+                    check_ref,
+                    check_visible.get_untracked() && check_enabled.get_untracked(),
+                ),
+                (confirm_ref, confirmable.get_untracked()),
+            ];
+            let start = focus
+                .get()
+                .unwrap_or(if reverse { 0 } else { targets.len() - 1 });
+            for step in 1..=targets.len() {
+                let n = targets.len();
+                let index = (start + if reverse { n - step } else { step }) % n;
+                if targets[index].1 {
+                    targets[index].0.focus();
+                    break;
+                }
+            }
+        });
+    }
+    let scrim_region = octarium_ui_theme::occlusion::region(|| true);
+    let card_region = octarium_ui_theme::occlusion::region(|| true);
+    let laid_out = Cell::new(false);
+
+    // In NSH GPUI 0.7, ViewKind::Modal attaches to the app surface root,
+    // not the content of desktop::window(). Keep this overlay in that content.
+    view()
         .test_id("shared-naming-dialog")
+        .role(AccessibilityRole::Dialog)
         .label({
             let title = title.clone();
             move || SharedString::from(title())
         })
-        .close_on_escape(move || cancellable.get())
-        .close_on_backdrop_press(move || cancellable.get())
-        .close_on_swipe(false)
-        .on_cancel({
-            let current = current.clone();
-            let dismiss = dismiss.clone();
-            move || {
-                if current() {
-                    dismiss();
-                }
-            }
-        })
+        .absolute()
+        .inset_0()
+        .z_index(50)
+        .items_center()
+        .justify_center()
+        .p(px(space::LG))
         .child(
             view()
-                .flex_1()
-                .items_center()
-                .justify_center()
+                .test_id("shared-naming-backdrop")
+                .element_ref(&scrim_region)
+                .focusable(false)
+                .absolute()
+                .inset_0()
+                .bg(style::modal_scrim())
+                .on_press({
+                    let request_dismiss = request_dismiss.clone();
+                    move || request_dismiss()
+                }),
+        )
+        .child(
+            view()
+                .test_id("shared-naming-card")
+                .relative()
+                .element_ref(&card_region)
+                .modern_overlay_card()
+                .bg(style::color(ColorRole::Overlay))
+                .border_color(style::surface_border())
+                .rounded(px(14.0))
+                .shadow_md()
+                .flex_col()
+                .w(px(420.0))
+                .max_w(percentage(1.0))
+                .gap(px(space::MD))
                 .p(px(space::LG))
+                .on_layout({
+                    let current = current.clone();
+                    move |_: &Bounds<Points>| {
+                        if current() && !laid_out.replace(true) && !native_editable.get_untracked()
+                        {
+                            dismiss_ref.focus();
+                        }
+                    }
+                })
                 .child(
                     view()
-                        .element_ref(&octarium_ui_theme::occlusion::region(|| true))
-                        .modern_overlay_card()
-                        .flex_col()
-                        .w(px(440.0))
-                        .max_w(percentage(1.0))
-                        .gap(px(space::MD))
-                        .p(px(space::LG))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::SM))
+                        .child(
+                            view()
+                                .flex_none()
+                                .size(px(dimension::CONTROL_HEIGHT))
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(shape::CONTROL))
+                                .bg(style::color(ColorRole::Inset))
+                                .child(style::icon("pencil")),
+                        )
                         .child(
                             text({
                                 let title = title.clone();
                                 move || title()
                             })
                             .modern_type(typography::HEADING),
-                        )
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .min_w(px(0.0))
+                        .gap(px(space::XS))
+                        .child(text(field_label.clone()).modern_secondary())
                         .child(
                             input()
                                 .test_id("shared-name-input")
-                                .label(move || title())
+                                .label(field_label)
                                 .element_ref(&input_ref)
                                 .value(move || value.get())
                                 .auto_focus(true)
@@ -149,7 +265,10 @@ pub fn naming_dialog(f: NamingForm) -> impl IntoElement {
                                     let current = current.clone();
                                     let confirm = confirm.clone();
                                     move |_: &str| {
-                                        if current() {
+                                        if current()
+                                            && editable.get_untracked()
+                                            && !composing.get_untracked()
+                                        {
                                             confirm();
                                         }
                                     }
@@ -165,70 +284,92 @@ pub fn naming_dialog(f: NamingForm) -> impl IntoElement {
                                 .border_color(style::color(ColorRole::InputBorder))
                                 .rounded(px(shape::INPUT))
                                 .focus(|s| s.border_color(style::color(ColorRole::Accent))),
+                        ),
+                )
+                .child(
+                    text({
+                        let status = status.clone();
+                        move || status().0
+                    })
+                    .modern_secondary()
+                    .style_when(
+                        {
+                            let status = status.clone();
+                            move || status().0.is_empty()
+                        },
+                        |s| s.hidden(),
+                    )
+                    .text_color(move || style::color(status().1)),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_end()
+                        .flex_wrap()
+                        .gap(px(space::SM))
+                        .child(
+                            style::label_action("close")
+                                .element_ref(&dismiss_ref)
+                                .accessibility_label({
+                                    let label = dismiss_label.clone();
+                                    move || Some(label().into())
+                                })
+                                .disabled(move || !cancellable.get())
+                                .on_press(request_dismiss)
+                                .child(text(move || dismiss_label())),
                         )
                         .child(
-                            text({
-                                let status = status.clone();
-                                move || status().0
-                            })
-                            .modern_secondary()
-                            .text_color(move || style::color(status().1)),
+                            style::label_action("refresh-cw")
+                                .element_ref(&check_ref)
+                                .accessibility_label({
+                                    let label = check_label.clone();
+                                    move || Some(label().into())
+                                })
+                                .style_when(move || !check_visible.get(), |s| s.hidden())
+                                .disabled(move || !check_enabled.get())
+                                .on_press({
+                                    let current = current.clone();
+                                    move || {
+                                        if current() && check_enabled.get_untracked() {
+                                            check();
+                                        }
+                                    }
+                                })
+                                .child(text(move || check_label())),
                         )
                         .child(
-                            view()
+                            nsh_base::button()
+                                .element_ref(&confirm_ref)
                                 .flex_row()
-                                .justify_end()
-                                .flex_wrap()
-                                .gap(px(space::SM))
-                                .child(
-                                    style::label_action("close")
-                                        .accessibility_label({
-                                            let label = dismiss_label.clone();
-                                            move || Some(label().into())
-                                        })
-                                        .disabled(move || !cancellable.get())
-                                        .on_press({
-                                            let current = current.clone();
-                                            move || {
-                                                if current() {
-                                                    dismiss();
-                                                }
-                                            }
-                                        })
-                                        .child(text(move || dismiss_label())),
-                                )
-                                .child(
-                                    style::label_action("refresh-cw")
-                                        .accessibility_label({
-                                            let label = check_label.clone();
-                                            move || Some(label().into())
-                                        })
-                                        .style_when(move || !check_visible.get(), |s| s.hidden())
-                                        .disabled(move || !check_enabled.get())
-                                        .on_press({
-                                            let current = current.clone();
-                                            move || {
-                                                if current() && check_enabled.get_untracked() {
-                                                    check();
-                                                }
-                                            }
-                                        })
-                                        .child(text(move || check_label())),
-                                )
-                                .child(
-                                    style::label_action("check")
-                                        .accessibility_label({
-                                            let label = confirm_label.clone();
-                                            move || Some(label().into())
-                                        })
-                                        .disabled(move || !confirmable.get())
-                                        .on_press(move || {
-                                            if current() {
-                                                confirm();
-                                            }
-                                        })
-                                        .child(text(move || confirm_label())),
-                                ),
+                                .items_center()
+                                .justify_center()
+                                .flex_none()
+                                .min_h(px(dimension::CONTROL_HEIGHT))
+                                .px(px(space::MD))
+                                .rounded(px(shape::CONTROL))
+                                .modern_type(typography::UI)
+                                .bg(style::color(ColorRole::Accent))
+                                .text_color(style::color(ColorRole::OnAccent))
+                                .hover(|s| s.bg(style::color(ColorRole::AccentHover)))
+                                .focus_visible(|s| {
+                                    s.outline(px(dimension::BORDER))
+                                        .outline_color(style::color(ColorRole::Accent))
+                                })
+                                .disabled_style(|s| {
+                                    s.bg(style::color(ColorRole::Raised))
+                                        .text_color(style::color(ColorRole::Quiet))
+                                })
+                                .accessibility_label({
+                                    let label = confirm_label.clone();
+                                    move || Some(label().into())
+                                })
+                                .disabled(move || !confirmable.get())
+                                .on_press(move || {
+                                    if current() && confirmable.get_untracked() {
+                                        confirm();
+                                    }
+                                })
+                                .child(text(move || confirm_label())),
                         ),
                 ),
         )
