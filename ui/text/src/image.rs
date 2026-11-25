@@ -13,7 +13,9 @@ use std::{
 use image::ImageDecoder as _;
 
 mod native;
-pub use native::{ImageLabels, mount, mount_compact, mount_viewer, mount_with_labels};
+pub use native::{
+    ImageLabels, ImageOverlayHost, mount, mount_compact, mount_viewer, mount_with_labels,
+};
 
 const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;

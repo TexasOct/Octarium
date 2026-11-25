@@ -100,6 +100,7 @@ pub(super) fn image(section: ReadSignal<Section>, compact: bool, copy: ViewCopy)
                     image::ImageLabels {
                         open: i18n.tr(MessageId::SessionImageOpen, &[]),
                         preview: i18n.tr(MessageId::SessionImagePreview, &[]),
+                        copy: i18n.tr(MessageId::SessionImageCopy, &[]),
                         close: i18n.tr(MessageId::SessionImageClose, &[]),
                         loading: i18n.tr(MessageId::SessionImageLoading, &[]),
                         unavailable: i18n.tr(MessageId::SessionImageReadFailed, &[]),

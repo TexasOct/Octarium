@@ -20,8 +20,7 @@ fn labels() -> ImageLabels {
         ..ImageLabels::default()
     }
 }
-#[component]
-fn Compact() -> impl IntoElement {
+fn compact_body() -> AnyElement {
     let shown = signal(true);
     view()
         .w_full()
@@ -52,6 +51,11 @@ fn Compact() -> impl IntoElement {
                 )
             },
         ))
+        .into_element()
+}
+#[component]
+fn Compact() -> impl IntoElement {
+    compact_body()
 }
 #[component]
 fn Broken() -> impl IntoElement {

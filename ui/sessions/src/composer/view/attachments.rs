@@ -295,6 +295,7 @@ fn preview(
             move || octarium_ui_text::image::ImageLabels {
                 open: tr(copy, MessageId::SessionImageOpen, &[]),
                 preview: tr(copy, MessageId::SessionImagePreview, &[]),
+                copy: tr(copy, MessageId::SessionImageCopy, &[]),
                 close: tr(copy, MessageId::SessionImageClose, &[]),
                 loading: tr(copy, MessageId::SessionImageLoading, &[]),
                 unavailable: tr(copy, MessageId::SessionImageReadFailed, &[]),

@@ -88,3 +88,24 @@ fn zoom_limits_allow_extreme_portrait_fit_and_reject_invalid_input() {
     g.pan_to((f32::NAN, 0.0));
     assert_eq!(g, previous);
 }
+
+#[test]
+fn open_uses_moderate_initial_scale_and_drag_moves_freely_within_overlay() {
+    let mut g = Geometry::default();
+    g.open(1920, 1080);
+    g.resize(1280.0, 900.0);
+    // Initial size stays bounded below full viewport edges.
+    assert!(g.size().0 <= 880.0 + 0.01 && g.size().1 <= 640.0 + 0.01);
+    assert!(g.origin().0 > 100.0 && g.origin().1 > 100.0);
+
+    // Small images are never upscaled on initial open.
+    let mut small = Geometry::default();
+    small.open(200, 150);
+    small.resize(1280.0, 900.0);
+    assert_eq!(small.scale(), 1.0);
+    assert_eq!(small.size(), (200.0, 150.0));
+
+    // Dragging moves freely inside the overlay even when smaller than viewport.
+    small.drag_to((9000.0, -9000.0));
+    assert_eq!(small.offset(), (540.0, -375.0));
+}

@@ -433,6 +433,7 @@ messages! {
     SessionImageUnknownType,
     SessionImageOpen,
     SessionImagePreview,
+    SessionImageCopy,
     SessionImageClose,
     SessionImageZoomIn,
     SessionImageZoomOut,

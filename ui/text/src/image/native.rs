@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use super::{Decoded, DecoderPermit, ImageRequest, Resolution, decode_admitted, metadata};
 
 mod viewer;
-pub use viewer::mount_viewer;
+pub use viewer::{ImageOverlayHost, mount_viewer};
 
 struct NativeRaster {
     uri: SharedString,
@@ -68,6 +68,7 @@ fn encode(decoded: Decoded) -> Result<NativeRaster, String> {
 pub struct ImageLabels {
     pub open: String,
     pub preview: String,
+    pub copy: String,
     pub close: String,
     pub loading: String,
     pub unavailable: String,
@@ -81,8 +82,9 @@ pub struct ImageLabels {
 impl Default for ImageLabels {
     fn default() -> Self {
         Self {
-            open: "Open full image".into(),
+            open: "Open image".into(),
             preview: "Image preview".into(),
+            copy: "Copy image".into(),
             close: "Close image".into(),
             loading: "Loading image…".into(),
             unavailable: "Image unavailable".into(),

@@ -380,6 +380,7 @@ session-image-type = 图片（{ $type }）
 session-image-unknown-type = 图片（未知类型）
 session-image-open = 放大查看图片
 session-image-preview = 图片预览
+session-image-copy = 复制图片
 session-image-close = 关闭预览
 session-image-zoom-in = 放大
 session-image-zoom-out = 缩小

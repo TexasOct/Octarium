@@ -1,6 +1,10 @@
 //! Viewer-local geometry in logical points. No decoding or native-node ownership.
+const INITIAL_VIEWPORT_FRACTION: f32 = 0.72;
+const INITIAL_MAX_SIZE: (f32, f32) = (880.0, 640.0);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Scale {
+    Initial,
     Fit,
     Exact(f32),
 }
@@ -11,6 +15,7 @@ pub(super) struct Geometry {
     viewport: (f32, f32),
     scale: Scale,
     pan: (f32, f32),
+    has_initial: bool,
 }
 
 impl Default for Geometry {
@@ -20,14 +25,23 @@ impl Default for Geometry {
             viewport: (0.0, 0.0),
             scale: Scale::Fit,
             pan: (0.0, 0.0),
+            has_initial: false,
         }
     }
 }
 
 impl Geometry {
+    #[cfg(test)]
     pub(super) fn image(&mut self, width: u32, height: u32) {
         self.image = (width.max(1) as f32, height.max(1) as f32);
+        self.has_initial = false;
         self.fit();
+    }
+
+    pub(super) fn open(&mut self, width: u32, height: u32) {
+        self.image = (width.max(1) as f32, height.max(1) as f32);
+        self.has_initial = true;
+        self.initial();
     }
 
     pub(super) fn resize(&mut self, width: f32, height: f32) {
@@ -46,23 +60,44 @@ impl Geometry {
             .min(1.0)
     }
 
+    fn initial_scale(self) -> f32 {
+        if self.viewport.0 <= 0.0 || self.viewport.1 <= 0.0 {
+            return 1.0;
+        }
+        let max_w = (self.viewport.0 * INITIAL_VIEWPORT_FRACTION).min(INITIAL_MAX_SIZE.0);
+        let max_h = (self.viewport.1 * INITIAL_VIEWPORT_FRACTION).min(INITIAL_MAX_SIZE.1);
+        (max_w / self.image.0).min(max_h / self.image.1).min(1.0)
+    }
+
     pub(super) fn scale(self) -> f32 {
         match self.scale {
+            Scale::Initial => self.initial_scale(),
             Scale::Fit => self.fit_scale(),
             Scale::Exact(scale) => scale,
         }
     }
 
     fn min_scale(self) -> f32 {
-        // Even a very large portrait must remain reachable through Fit.
-        self.fit_scale().min(0.05)
+        // Even a very large portrait must remain reachable through Initial/Fit.
+        if self.has_initial {
+            self.initial_scale().min(self.fit_scale()).min(0.05)
+        } else {
+            self.fit_scale().min(0.05)
+        }
     }
 
+    pub(super) fn initial(&mut self) {
+        self.scale = Scale::Initial;
+        self.pan = (0.0, 0.0);
+    }
+
+    #[cfg(test)]
     pub(super) fn fit(&mut self) {
         self.scale = Scale::Fit;
         self.pan = (0.0, 0.0);
     }
 
+    #[cfg(test)]
     pub(super) fn is_fit(self) -> bool {
         self.scale == Scale::Fit
     }
@@ -103,6 +138,7 @@ impl Geometry {
         self.pan
     }
 
+    #[cfg(test)]
     pub(super) fn pan_to(&mut self, offset: (f32, f32)) {
         if offset.0.is_finite() && offset.1.is_finite() {
             self.pan = offset;
@@ -110,9 +146,34 @@ impl Geometry {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn can_pan(self) -> bool {
         let size = self.size();
         size.0 > self.viewport.0 || size.1 > self.viewport.1
+    }
+
+    pub(super) fn can_drag(self) -> bool {
+        self.viewport.0 > 0.0 && self.viewport.1 > 0.0
+    }
+
+    pub(super) fn drag_to(&mut self, offset: (f32, f32)) {
+        if !offset.0.is_finite() || !offset.1.is_finite() {
+            return;
+        }
+        if self.scale == Scale::Initial {
+            self.scale = Scale::Exact(self.initial_scale());
+        } else if self.scale == Scale::Fit {
+            self.scale = Scale::Exact(self.fit_scale());
+        }
+        self.pan = offset;
+        self.clamp_drag();
+    }
+
+    fn clamp_drag(&mut self) {
+        let size = self.size();
+        let x = ((size.0 - self.viewport.0).abs() * 0.5).max(0.0);
+        let y = ((size.1 - self.viewport.1).abs() * 0.5).max(0.0);
+        self.pan = (self.pan.0.clamp(-x, x), self.pan.1.clamp(-y, y));
     }
 
     fn clamp_pan(&mut self) {

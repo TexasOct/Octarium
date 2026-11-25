@@ -36,6 +36,7 @@ pub(super) fn mount(
     let settings_open = settings.is_open();
     let archive_open = signal(false);
     provide_context(sidebar::archive::ArchiveModal(archive_open));
+    let image_overlay = octarium_ui_text::image::ImageOverlayHost::install();
     let (shell_background, workspace_opacity) =
         material::mount(settings.material_preferences(), settings.is_dark());
     let workspace_fill = move || style::tint(ColorRole::Pane, workspace_opacity.get());
@@ -251,4 +252,5 @@ pub(super) fn mount(
                 }),
         )
         .child(sidebar::archive::modal(modal_state, archive_open, copy))
+        .child(image_overlay.view())
 }

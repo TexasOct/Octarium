@@ -407,6 +407,7 @@ session-image-type = Image ({ $type })
 session-image-unknown-type = Image (unknown type)
 session-image-open = Open image larger
 session-image-preview = Image preview
+session-image-copy = Copy image
 session-image-close = Close preview
 session-image-zoom-in = Zoom in
 session-image-zoom-out = Zoom out

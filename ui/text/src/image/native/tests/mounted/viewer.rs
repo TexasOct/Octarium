@@ -1,15 +1,26 @@
-//! Mounted geometry and input integration; no platform raster/visual claims.
+//! Mounted full-overlay viewer geometry, portal, and input integration.
 use super::*;
 
+#[component]
+fn CompactInPortal() -> impl IntoElement {
+    let host = ImageOverlayHost::install();
+    view()
+        .relative()
+        .w_full()
+        .h_full()
+        .child(compact_body())
+        .child(host.view())
+}
+
 #[test]
-fn compact_viewer_zoom_pan_resize_keep_one_raster_and_release_keys() {
+fn compact_viewer_uses_full_overlay_zoom_pan_resize_and_portal_focus_restore() {
     let _lock = super::super::super::super::tests::TEST_LOCK.lock().unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
         .unwrap();
-    let (mut core, mut m) = core::<Compact>(&runtime);
+    let (mut core, mut m) = core::<CompactInPortal>(&runtime);
     core.set_viewport(nsh_core::Size::new(Points(1280.0), Points(900.0)));
     m.collect(&mut core);
     m.pump(&mut core, |m| m.images.len() == 1);
@@ -26,38 +37,35 @@ fn compact_viewer_zoom_pan_resize_keep_one_raster_and_release_keys() {
     m.pump(&mut core, |m| {
         m.images.len() == 2 && m.ids.contains_key("image-viewer-canvas")
     });
-    assert_eq!(m.modals.len(), 1, "never nests a second preview");
-    let config = m.modals.values().next().unwrap();
-    assert!(config.close_on_escape && config.close_on_backdrop_press);
+    // Portal mounts directly inside the window tree instead of a Modal node.
+    assert_eq!(m.modals.len(), 0);
+    assert!(!m.ids.contains_key("image-viewer-card"));
+    assert!(!m.ids.contains_key("image-viewer-header"));
+    assert!(!m.ids.contains_key("image-viewer-footer"));
+
     let full = *m.images.keys().find(|id| **id != thumb).unwrap();
-    let card = m.ids["image-viewer-card"];
     let canvas = m.ids["image-viewer-canvas"];
-    let frame = m.frames[&card];
-    assert_eq!(frame.size.width.0, 960.0);
-    assert!(frame.size.height.0 < 340.0, "source-aware card: {frame:?}");
-    assert!((m.frames[&canvas].size.height.0 - 958.0 / 4.0).abs() < 1.0);
-    let fit_width = m.frames[&full].size.width.0;
-    assert!((fit_width - 958.0).abs() < 1.0);
-    assert_single_row_footer(&m);
-    let zoom_in = *m
-        .labels
-        .iter()
-        .find(|(_, s)| s.as_str() == "Zoom in")
-        .unwrap()
-        .0;
-    m.press(&mut core, zoom_in);
-    assert!((m.frames[&full].size.width.0 - fit_width * 1.25).abs() < 1.0);
+    assert_eq!(
+        m.frames[&canvas].size,
+        nsh_core::Size::new(Points(1280.0), Points(900.0))
+    );
+    // Initial size stays moderate (<= 880x640 and <= 72% viewport).
+    let initial_width = m.frames[&full].size.width.0;
+    assert!((initial_width - 880.0).abs() < 1.0, "width: {initial_width}");
+    assert!(m.frames[&full].origin.x.0 > 100.0);
+
+    // Zooming expands freely into the full 1280x900 overlay without card clipping.
     m.key(&mut core, "plus");
-    assert!((m.frames[&full].size.width.0 - fit_width * 1.5625).abs() < 1.0);
+    assert!((m.frames[&full].size.width.0 - initial_width * 1.25).abs() < 1.0);
     m.key(&mut core, "minus");
-    assert!((m.frames[&full].size.width.0 - fit_width * 1.25).abs() < 1.0);
+    assert!((m.frames[&full].size.width.0 - initial_width).abs() < 1.0);
     m.key(&mut core, "plus");
-    assert_eq!(m.frames[&card], frame, "zoom never resizes modal chrome");
     assert!(
         m.images.contains_key(&full),
         "zoom changes layout, not decoded image owner"
     );
-    // Wheel anchor is canvas-local, independent of the image's negative origin.
+
+    // Wheel anchor zooms at cursor position.
     let event = WheelEvent::new(
         point(px(200.0), px(100.0)),
         point(px(200.0), px(100.0)),
@@ -70,22 +78,136 @@ fn compact_viewer_zoom_pan_resize_keep_one_raster_and_release_keys() {
         &nsh_core::EventPayload::Wheel(event)
     ));
     m.collect(&mut core);
-    assert!(m.frames[&full].size.width.0 > fit_width * 1.5625);
+    let after_wheel = m.frames[&full].size.width.0;
+    assert!(after_wheel > initial_width * 1.25);
+
+    // Trackpad two-finger pinch zooms smoothly in and out around the pointer.
+    let pinch_in = nsh_core::PinchEvent::new(
+        point(px(300.0), px(200.0)),
+        point(px(300.0), px(200.0)),
+        nsh_core::geometry::Percentage(0.2),
+        nsh_core::PinchPhase::Move,
+        Default::default(),
+    );
+    assert!(core.component_event(
+        canvas,
+        nsh_core::EventKind::Pinch,
+        &nsh_core::EventPayload::Pinch(pinch_in)
+    ));
+    m.collect(&mut core);
+    let after_pinch_in = m.frames[&full].size.width.0;
+    assert!(
+        (after_pinch_in - after_wheel * 1.2).abs() < 2.0,
+        "after_wheel={after_wheel} after_pinch_in={after_pinch_in}"
+    );
+    let pinch_out = nsh_core::PinchEvent::new(
+        point(px(300.0), px(200.0)),
+        point(px(300.0), px(200.0)),
+        nsh_core::geometry::Percentage(-0.2),
+        nsh_core::PinchPhase::Move,
+        Default::default(),
+    );
+    assert!(core.component_event(
+        canvas,
+        nsh_core::EventKind::Pinch,
+        &nsh_core::EventPayload::Pinch(pinch_out)
+    ));
+    m.collect(&mut core);
+    assert!(m.frames[&full].size.width.0 < after_pinch_in);
+
+    // Two-finger touchscreen pinch zooms without triggering single-finger drag.
+    let before_touch_pinch = m.frames[&full].size.width.0;
+    let two_finger = |phase, t, a: (f32, f32), b: (f32, f32)| {
+        nsh_core::EventPayload::Touch(Box::new(TouchEvent {
+            phase,
+            timestamp: t,
+            activated: None,
+            modifiers: Default::default(),
+            points: vec![
+                TouchPoint {
+                    id: 11,
+                    target: canvas,
+                    path: if phase == TouchPhase::Start {
+                        vec![canvas]
+                    } else {
+                        vec![]
+                    },
+                    page: point(px(a.0), px(a.1)),
+                    location: point(px(a.0), px(a.1)),
+                    changed: true,
+                    pointer_type: PointerType::Touch,
+                    pressure: if matches!(phase, TouchPhase::Start | TouchPhase::Move) {
+                        0.5
+                    } else {
+                        0.0
+                    },
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
+                },
+                TouchPoint {
+                    id: 12,
+                    target: canvas,
+                    path: if phase == TouchPhase::Start {
+                        vec![canvas]
+                    } else {
+                        vec![]
+                    },
+                    page: point(px(b.0), px(b.1)),
+                    location: point(px(b.0), px(b.1)),
+                    changed: true,
+                    pointer_type: PointerType::Touch,
+                    pressure: if matches!(phase, TouchPhase::Start | TouchPhase::Move) {
+                        0.5
+                    } else {
+                        0.0
+                    },
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
+                },
+            ],
+        }))
+    };
+    core.component_event(
+        nsh_core::ROOT_ID,
+        nsh_core::EventKind::Touch,
+        &two_finger(TouchPhase::Start, 100.0, (200.0, 200.0), (300.0, 200.0)),
+    );
+    core.component_event(
+        nsh_core::ROOT_ID,
+        nsh_core::EventKind::Touch,
+        &two_finger(TouchPhase::Move, 116.0, (175.0, 200.0), (325.0, 200.0)),
+    );
+    core.component_event(
+        nsh_core::ROOT_ID,
+        nsh_core::EventKind::Touch,
+        &two_finger(TouchPhase::End, 132.0, (175.0, 200.0), (325.0, 200.0)),
+    );
+    m.collect(&mut core);
+    assert!(
+        m.frames[&full].size.width.0 > before_touch_pinch * 1.4,
+        "two-finger touch pinch scales up from {before_touch_pinch} to {}",
+        m.frames[&full].size.width.0
+    );
+
+    // 100% actual size can span up to source width without any card box clip.
     m.key(&mut core, "1");
     assert_eq!(m.frames[&full].size.width.0, 1024.0);
-    assert_eq!(m.frames[&card], frame);
-    // Narrow layout keeps the toolbar on one row and preserves explicit scale.
+
+    // Narrow layout preserves explicit 100% scale and supports drag + arrow panning.
     core.set_viewport(nsh_core::Size::new(Points(320.0), Points(480.0)));
     m.collect(&mut core);
-    assert!(m.frames[&card].size.width.0 <= 256.0);
-    assert!(m.frames[&canvas].size.height.0 < 70.0);
+    assert_eq!(
+        m.frames[&canvas].size,
+        nsh_core::Size::new(Points(320.0), Points(480.0))
+    );
     assert_eq!(m.frames[&full].size.width.0, 1024.0);
-    assert_single_row_footer(&m);
+
     let centered = m.frames[&full].origin.x.0;
     m.key(&mut core, "left");
     assert_eq!(m.frames[&full].origin.x.0, centered + 40.0);
     m.key(&mut core, "right");
     assert_eq!(m.frames[&full].origin.x.0, centered);
+
     let before = m.frames[&full].origin.x.0;
     m.touch(&mut core, canvas, TouchPhase::Start, 0.0, 100.0, 100.0);
     m.touch(&mut core, canvas, TouchPhase::Move, 16.0, 110.0, 100.0);
@@ -95,118 +217,57 @@ fn compact_viewer_zoom_pan_resize_keep_one_raster_and_release_keys() {
         m.frames[&full].origin.x.0 > before,
         "drag pans the full image"
     );
+
+    // Reset back to moderate initial sizing via `0`.
     m.key(&mut core, "0");
-    assert!(
-        (m.frames[&full].size.width.0 - m.frames[&canvas].size.width.0).abs() < 1.0,
-        "full: {:?}, canvas: {:?}, labels: {:?}",
-        m.frames[&full],
-        m.frames[&canvas],
-        m.texts
-    );
-    assert!(!m.images.keys().any(|id| *id != full && *id != thumb));
+    assert!((m.frames[&full].size.width.0 - (320.0 * 0.72)).abs() < 1.0);
     core.set_viewport(nsh_core::Size::new(Points(1280.0), Points(900.0)));
     m.collect(&mut core);
-    assert!(
-        (m.frames[&full].size.width.0 - fit_width).abs() < 1.0,
-        "Fit follows resize"
-    );
-    assert_eq!(m.frames[&card], frame);
-    assert_eq!(m.images.len(), 2);
-    assert_eq!(m.ids["retained-viewer-input"], input);
-    assert_eq!(m.inputs[&input], "unchanged draft");
-    m.key(&mut core, "1");
-    let fit = *m
-        .labels
-        .iter()
-        .find(|(_, s)| s.as_str() == "Fit")
-        .unwrap()
-        .0;
-    m.press(&mut core, fit);
-    assert!((m.frames[&full].size.width.0 - fit_width).abs() < 1.0);
-    let close = *m
-        .labels
-        .iter()
-        .find(|(_, s)| s.as_str() == "Close preview")
-        .unwrap()
-        .0;
-    assert!(
-        m.focus.contains(&close),
-        "focus enters the modal after layout"
-    );
-    m.press(&mut core, close);
-    assert!(m.modals.is_empty());
+    assert!((m.frames[&full].size.width.0 - 880.0).abs() < 1.0);
+
+    // Escape closes the portal overlay and restores focus to trigger.
+    m.key(&mut core, "escape");
+    m.collect(&mut core);
+    assert!(!m.ids.contains_key("image-viewer-canvas"));
     assert_eq!(m.images.len(), 1);
     assert_eq!(m.focus.last(), Some(&trigger), "exact focus restore");
     assert_eq!(m.ids["retained-viewer-input"], input);
     assert_eq!(m.inputs[&input], "unchanged draft");
-    for key in ["plus", "minus", "0", "1", "left", "right", "up", "down"] {
-        assert!(m.command(key).is_none(), "{key} retires with modal owner");
+    for key in [
+        "escape", "mod+c", "plus", "minus", "0", "1", "left", "right", "up", "down",
+    ] {
+        assert!(m.command(key).is_none(), "{key} retires with viewer owner");
     }
 }
 
-fn within(m: &Mounted, mut node: NodeId, ancestor: NodeId) -> bool {
-    while let Some(parent) = m.parents.get(&node) {
-        if *parent == ancestor {
-            return true;
-        }
-        node = *parent;
-    }
-    false
-}
-
-fn frame_in(m: &Mounted, mut node: NodeId, ancestor: NodeId) -> nsh_core::Bounds<Points> {
-    let mut frame = m.frames[&node];
-    while let Some(parent) = m.parents.get(&node) {
-        if *parent == ancestor {
-            return frame;
-        }
-        if let Some(parent_frame) = m.frames.get(parent) {
-            frame.origin.x.0 += parent_frame.origin.x.0;
-            frame.origin.y.0 += parent_frame.origin.y.0;
-        }
-        node = *parent;
-    }
-    panic!("node is not within expected ancestor");
-}
-
-fn assert_single_row_footer(m: &Mounted) {
-    let footer = m.ids["image-viewer-footer"];
-    let controls = m.ids["image-viewer-controls"];
-    let frame = m.frames[&footer];
-    assert_eq!(frame.size.height.0, 48.0, "one compact chrome row");
-    let mut buttons = Vec::new();
-    for label in ["Zoom out", "Zoom in", "Fit"] {
-        let matches: Vec<_> = m
-            .labels
-            .iter()
-            .filter(|(id, value)| value.as_str() == label && within(m, **id, controls))
-            .map(|(id, _)| *id)
-            .collect();
-        assert_eq!(matches.len(), 1, "one {label} control");
-        buttons.push(matches[0]);
-    }
-    let first = frame_in(m, buttons[0], footer);
-    for button in buttons {
-        let button = frame_in(m, button, footer);
-        assert_eq!(button.origin.y.0, first.origin.y.0, "no wrapped controls");
-        assert!(button.origin.x.0 >= 0.0);
-        assert!(button.origin.x.0 + button.size.width.0 <= frame.size.width.0);
-    }
-    let texts: Vec<_> = m
-        .texts
+#[test]
+fn clicking_backdrop_closes_fallback_modal_viewer() {
+    let _lock = super::super::super::super::tests::TEST_LOCK.lock().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (mut core, mut m) = core::<Compact>(&runtime);
+    core.set_viewport(nsh_core::Size::new(Points(1280.0), Points(900.0)));
+    m.collect(&mut core);
+    m.pump(&mut core, |m| m.images.len() == 1);
+    let trigger = *m
+        .labels
         .iter()
-        .filter(|(id, _)| within(m, **id, footer))
-        .collect();
-    assert_eq!(
-        texts.len(),
-        1,
-        "only scale is permanent footer text: {texts:?}"
-    );
-    assert!(texts[0].1.ends_with('%'));
-    assert!(!m.labels.values().any(|s| s == "Actual size (100%)"));
-    let modal = *m.modals.keys().next().unwrap();
-    assert!(m.descriptions[&modal].contains("1 actual size"));
-    assert!(m.descriptions[&modal].contains("MiB · image/"));
+        .find(|(_, s)| s.contains("Open image · real image"))
+        .unwrap()
+        .0;
+    m.press(&mut core, trigger);
+    m.pump(&mut core, |m| {
+        m.images.len() == 2 && m.ids.contains_key("image-viewer-backdrop")
+    });
+    assert_eq!(m.modals.len(), 1);
+    let backdrop = m.ids["image-viewer-backdrop"];
+    m.press(&mut core, backdrop);
+    m.collect(&mut core);
+    assert!(m.modals.is_empty());
+    assert_eq!(m.images.len(), 1);
 }
 
 #[component]
@@ -259,7 +320,7 @@ fn preview(width: u32, height: u32) -> AnyElement {
 }
 
 #[test]
-fn screenshot_portrait_tiny_and_small_viewport_use_compact_source_aware_frames() {
+fn screenshot_portrait_tiny_and_small_viewport_start_moderate_and_stay_unclipped() {
     let _lock = super::super::super::super::tests::TEST_LOCK.lock().unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
@@ -281,9 +342,7 @@ fn check_source<C: nsh_core::element::Component<Props = ()>>(
     m.collect(&mut core);
     m.pump(&mut core, |m| m.images.len() == 1);
     let full = *m.images.keys().next().unwrap();
-    let card = m.ids["image-viewer-card"];
     let canvas = m.ids["image-viewer-canvas"];
-    let initial = m.frames[&card];
     let canvas_frame = m.frames[&canvas];
     let image_frame = m.frames[&full];
     assert_eq!(
@@ -291,44 +350,44 @@ fn check_source<C: nsh_core::element::Component<Props = ()>>(
         (source.0 as u32, source.1 as u32),
         "oriented pixel facts"
     );
-    assert!(initial.size.width.0 <= 960.0 && initial.size.height.0 <= 720.0);
-    assert!(image_frame.size.width.0 <= source.0 && image_frame.size.height.0 <= source.1);
-    assert!(
-        (canvas_frame.size.height.0 - image_frame.size.height.0).abs() < 1.0,
-        "no vertical blank canvas"
+    assert_eq!(
+        canvas_frame.size,
+        nsh_core::Size::new(Points(1280.0), Points(900.0))
     );
+    assert!(image_frame.size.width.0 <= source.0 && image_frame.size.height.0 <= source.1);
+    assert!(image_frame.size.width.0 <= 880.0 + 0.01 && image_frame.size.height.0 <= 640.0 + 0.01);
     if source.0 == 1564.0 {
-        assert_eq!(initial.size.width.0, 960.0);
-        assert!(
-            initial.size.height.0 < 170.0,
-            "wide screenshot: {initial:?}"
-        );
+        assert_eq!(image_frame.size.width.0, 880.0);
     } else if source.1 == 1200.0 {
-        assert_eq!(initial.size.height.0, 720.0);
-        assert!(initial.size.width.0 < 190.0);
+        assert_eq!(image_frame.size.height.0, 640.0);
     } else {
         assert_eq!(
             (image_frame.size.width.0, image_frame.size.height.0),
             source
         );
-        assert!(initial.size.width.0 < 190.0 && initial.size.height.0 < 110.0);
     }
-    assert_single_row_footer(&m);
     m.key(&mut core, "plus");
-    assert_eq!(m.frames[&card], initial);
+    assert!(m.frames[&full].size.width.0 > image_frame.size.width.0);
     m.key(&mut core, "0");
     for viewport in [(320.0, 480.0), (240.0, 200.0)] {
         core.set_viewport(nsh_core::Size::new(Points(viewport.0), Points(viewport.1)));
         m.collect(&mut core);
-        let frame = m.frames[&card];
-        assert!(frame.size.width.0 <= viewport.0 * 0.8 && frame.size.height.0 <= viewport.1 * 0.8);
-        assert!(frame.origin.x.0 >= 0.0 && frame.origin.y.0 >= 0.0);
-        assert!(frame.origin.x.0 + frame.size.width.0 <= viewport.0);
-        assert!(frame.origin.y.0 + frame.size.height.0 <= viewport.1);
-        assert_single_row_footer(&m);
+        let canvas_frame = m.frames[&canvas];
+        let resized = m.frames[&full];
+        assert_eq!(
+            canvas_frame.size,
+            nsh_core::Size::new(Points(viewport.0), Points(viewport.1))
+        );
+        assert!(
+            resized.size.width.0 <= viewport.0 * 0.72 + 1.0,
+            "source={source:?} viewport={viewport:?} resized={resized:?}"
+        );
+        assert!(
+            resized.size.height.0 <= viewport.1 * 0.72 + 1.0,
+            "source={source:?} viewport={viewport:?} resized={resized:?}"
+        );
         assert_eq!(m.images.len(), 1);
         assert!(m.images.contains_key(&full), "resize retains decoded node");
     }
-    // Retire the native root to release its full resident lease before the next fixture.
     drop(core);
 }
