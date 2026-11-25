@@ -136,6 +136,17 @@ pub(super) fn measure_native(view: &NSTextView) -> Option<EditorMeasure> {
     })
 }
 
+const FILE_PASTE_TYPE: &str = "public.file-url";
+const IMAGE_PASTE_TYPES: [(&str, &str); 6] = [
+    ("public.png", "png"),
+    ("public.jpeg", "jpeg"),
+    ("com.compuserve.gif", "gif"),
+    ("org.webmproject.webp", "webp"),
+    ("public.tiff", "tiff"),
+    ("com.microsoft.bmp", "bmp"),
+];
+const MAX_PASTED_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
 /// One synchronous snapshot of an explicit native paste. This reads a supplied
 /// pasteboard, so isolated offscreen probes need not touch the system clipboard.
 pub(super) fn capture_paste(
@@ -143,23 +154,16 @@ pub(super) fn capture_paste(
     proposal: Proposal,
     snapshot: EditorSnapshot,
 ) -> Option<AttachmentPaste> {
-    let has_files = clipboard
-        .types()
-        .is_some_and(|types| types.containsObject(&NSString::from_str("public.file-url")));
-    let image_types = [
-        "public.png",
-        "public.jpeg",
-        "com.compuserve.gif",
-        "org.webmproject.webp",
-        "public.tiff",
-        "com.microsoft.bmp",
-    ];
-    let image_type = clipboard.types().and_then(|types| {
-        image_types
-            .into_iter()
-            .find(|kind| types.containsObject(&NSString::from_str(kind)))
-    });
-    if !has_files && image_type.is_none() {
+    let types = clipboard.types()?;
+    let has_files = types.containsObject(&NSString::from_str(FILE_PASTE_TYPE));
+    let mut images = IMAGE_PASTE_TYPES
+        .into_iter()
+        .filter_map(|(kind, mime)| {
+            let kind = NSString::from_str(kind);
+            types.containsObject(&kind).then_some((kind, mime))
+        })
+        .peekable();
+    if !has_files && images.peek().is_none() {
         return None;
     }
     let mut event = AttachmentPaste {
@@ -178,40 +182,123 @@ pub(super) fn capture_paste(
             } else {
                 event.files = items
                     .iter()
-                    .filter_map(|item| item.stringForType(&NSString::from_str("public.file-url")))
+                    .filter_map(|item| item.stringForType(&NSString::from_str(FILE_PASTE_TYPE)))
                     .map(|url| url.to_string())
+                    .filter(|url| !url.is_empty())
                     .collect();
             }
         }
-        if event.files.is_empty() && event.failure.is_none() {
-            event.failure = Some(PasteFailure::Unsupported);
-        }
-    } else if let Some(kind) = image_type {
-        // Snapshot the gesture's bytes now; never reread a later clipboard.
-        // Bounded validation/decode and persistence stay with the worker.
-        if let Some(data) = clipboard.dataForType(&NSString::from_str(kind)) {
-            if data.len() > 4 * 1024 * 1024 {
-                event.failure = Some(PasteFailure::TooLarge);
-            } else {
-                use base64::Engine as _;
-                let mime = match kind {
-                    "public.jpeg" => "jpeg",
-                    "com.compuserve.gif" => "gif",
-                    "org.webmproject.webp" => "webp",
-                    "public.tiff" => "tiff",
-                    "com.microsoft.bmp" => "bmp",
-                    _ => "png",
-                };
-                event.image = Some(format!(
-                    "data:image/{mime};base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(data.to_vec())
-                ));
-            }
-        } else {
-            event.failure = Some(PasteFailure::Unsupported);
+        if !event.files.is_empty() || event.failure.is_some() {
+            return Some(event);
         }
     }
+    // Clipboard history providers may advertise several representations. A
+    // missing, empty or oversized one need not mask a usable representation.
+    // Snapshot it now; validation/decode and persistence stay with the worker.
+    let mut oversized = false;
+    for (kind, mime) in images {
+        let Some(data) = clipboard.dataForType(&kind) else {
+            continue;
+        };
+        if data.is_empty() {
+            continue;
+        }
+        if data.len() > MAX_PASTED_IMAGE_BYTES {
+            oversized = true;
+            continue;
+        }
+        use base64::Engine as _;
+        event.image = Some(format!(
+            "data:image/{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(data.to_vec())
+        ));
+        return Some(event);
+    }
+    event.failure = Some(if oversized {
+        PasteFailure::TooLarge
+    } else {
+        PasteFailure::Unsupported
+    });
     Some(event)
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::*;
+    use crate::composer::{binding::Source, protocol::EditorRequest};
+    use nsh_platform_macos::objc2_foundation::NSData;
+    use octarium_domain::session::DraftMode;
+
+    fn capture(board: &NSPasteboard) -> Option<AttachmentPaste> {
+        capture_paste(
+            board,
+            Proposal {
+                request: EditorRequest::default(),
+                source: Source {
+                    key: None,
+                    slot: DraftMode::Prompt,
+                    binding: 1,
+                    restoration: 1,
+                },
+                authority_request: 1,
+                observed_context: None,
+                predecessor: None,
+            },
+            EditorSnapshot::default(),
+        )
+    }
+
+    #[test]
+    fn skips_oversized_image_representation_without_raising_limit() {
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        board.clearContents();
+        let large = vec![0; MAX_PASTED_IMAGE_BYTES + 1];
+        assert!(board.setData_forType(
+            Some(&NSData::with_bytes(&large)),
+            &NSString::from_str("public.png"),
+        ));
+        assert!(matches!(
+            capture(&board).unwrap().failure,
+            Some(PasteFailure::TooLarge)
+        ));
+        // Capture selects and snapshots bytes; image decoding runs downstream.
+        assert!(board.setData_forType(
+            Some(&NSData::with_bytes(b"sample")),
+            &NSString::from_str("public.tiff"),
+        ));
+        let fallback = capture(&board).unwrap();
+        assert!(fallback.failure.is_none());
+        assert_eq!(
+            fallback.image.as_deref(),
+            Some("data:image/tiff;base64,c2FtcGxl")
+        );
+    }
+
+    #[test]
+    fn empty_file_url_does_not_hide_image_and_text_only_stays_native() {
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        board.clearContents();
+        assert!(board.setString_forType(
+            &NSString::from_str("sample"),
+            &NSString::from_str("public.utf8-plain-text"),
+        ));
+        assert!(capture(&board).is_none());
+
+        assert!(board.setString_forType(
+            &NSString::from_str(""),
+            &NSString::from_str(FILE_PASTE_TYPE)
+        ));
+        assert!(board.setData_forType(
+            Some(&NSData::with_bytes(b"sample")),
+            &NSString::from_str("public.png"),
+        ));
+        let fallback = capture(&board).unwrap();
+        assert!(fallback.files.is_empty() && fallback.failure.is_none());
+        assert_eq!(
+            fallback.image.as_deref(),
+            Some("data:image/png;base64,c2FtcGxl")
+        );
+    }
 }
 
 impl State {
@@ -591,7 +678,7 @@ define_class!(
         #[unsafe(method(validateUserInterfaceItem:))]
         fn validate(&self, item: &ProtocolObject<dyn NSValidatedUserInterfaceItem>) -> nsh_platform_macos::objc2::runtime::Bool {
             if item.action() == Some(sel!(paste:)) && self.isEditable() && !self.hasMarkedText()
-                && NSPasteboard::generalPasteboard().types().is_some_and(|types| ["public.file-url", "public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp", "public.tiff", "com.microsoft.bmp"].into_iter().any(|kind| types.containsObject(&NSString::from_str(kind)))) { return nsh_platform_macos::objc2::runtime::Bool::YES; }
+                && NSPasteboard::generalPasteboard().types().is_some_and(|types| std::iter::once(FILE_PASTE_TYPE).chain(IMAGE_PASTE_TYPES.map(|(kind, _)| kind)).any(|kind| types.containsObject(&NSString::from_str(kind)))) { return nsh_platform_macos::objc2::runtime::Bool::YES; }
             unsafe { msg_send![super(self), validateUserInterfaceItem: item] }
         }
     }

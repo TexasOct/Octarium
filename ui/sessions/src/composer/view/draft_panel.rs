@@ -82,7 +82,9 @@ pub fn draft_panel_with_ref(
             attachment_height.get(),
         )
     });
+    let card_ref = element_ref();
     composer_surface()
+        .element_ref(&card_ref)
         .child(
             view()
                 .flex_col()
@@ -125,12 +127,19 @@ pub fn draft_panel_with_ref(
                     },
                 )),
         )
-        .child(source_editor_with_ref(
-            source,
-            editor_height,
-            options,
-            "workspace-draft-editor",
-            editor_ref,
+        .child(octarium_ui_theme::native::clip_scope(
+            card_ref,
+            || octarium_ui_theme::style::shape::COMPOSER,
+            move || {
+                source_editor_with_ref(
+                    source.clone(),
+                    editor_height,
+                    options.clone(),
+                    "workspace-draft-editor",
+                    editor_ref,
+                )
+                .into_element()
+            },
         ))
         .child(
             composer_toolbar()

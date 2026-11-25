@@ -124,12 +124,12 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
             shelf_height.get() + attachment_height.get() + footer_height.get(),
         )
     });
-    let card_ref = use_context::<super::ComposerCardRef>();
+    let card_ref = use_context::<super::ComposerCardRef>()
+        .map(|card| card.0)
+        .unwrap_or_else(element_ref);
     let editor_ref = element_ref();
     let editor = composer_surface()
-        .when_some(card_ref.as_ref(), |surface, card| {
-            surface.element_ref(&card.0)
-        })
+        .element_ref(&card_ref)
         .child(
             view()
                 .flex_col()
@@ -138,24 +138,40 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                 .on_layout(move |bounds: &Bounds<Points>| record_height(attachment_height, bounds))
                 .child(super::attachments::tray(attachments, copy)),
         )
-        .child(source_editor_with_ref(
-            SourceEditor {
-                proposal: std::rc::Rc::new(move || proposal.editor_proposal()),
-                completion: std::rc::Rc::new(move || completion_policy.completion_policy()),
-                event: std::rc::Rc::new(move |event| match event {
-                    SourceEditorEvent::AttachmentPaste(paste) => {
-                        super::attachments::pasted(&events, copy, paste_notify.as_ref(), *paste);
-                    }
-                    SourceEditorEvent::Measure(measure) => events.editor_measure(measure),
-                    SourceEditorEvent::Editor(event) => events.editor_event(&event),
-                    SourceEditorEvent::Completion(event) => events.completion_key(&event),
-                    SourceEditorEvent::Send(gesture) => events.send_from_editor(&gesture),
-                }),
+        .child(octarium_ui_theme::native::clip_scope(
+            card_ref,
+            || style::shape::COMPOSER,
+            move || {
+                let proposal = proposal.clone();
+                let completion_policy = completion_policy.clone();
+                let events = events.clone();
+                let paste_notify = paste_notify.clone();
+                source_editor_with_ref(
+                    SourceEditor {
+                        proposal: std::rc::Rc::new(move || proposal.editor_proposal()),
+                        completion: std::rc::Rc::new(move || completion_policy.completion_policy()),
+                        event: std::rc::Rc::new(move |event| match event {
+                            SourceEditorEvent::AttachmentPaste(paste) => {
+                                super::attachments::pasted(
+                                    &events,
+                                    copy,
+                                    paste_notify.as_ref(),
+                                    *paste,
+                                )
+                            }
+                            SourceEditorEvent::Measure(measure) => events.editor_measure(measure),
+                            SourceEditorEvent::Editor(event) => events.editor_event(&event),
+                            SourceEditorEvent::Completion(event) => events.completion_key(&event),
+                            SourceEditorEvent::Send(gesture) => events.send_from_editor(&gesture),
+                        }),
+                    },
+                    textarea,
+                    options.clone(),
+                    "session-composer",
+                    editor_ref,
+                )
+                .into_element()
             },
-            textarea,
-            options,
-            "session-composer",
-            editor_ref,
         ))
         .child(
             composer_toolbar()
