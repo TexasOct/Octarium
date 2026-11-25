@@ -492,3 +492,83 @@ fn thinking_indicator_and_label_share_one_bounded_row() {
     );
     assert!(content.origin.x.0 + content.size.width.0 <= row.size.width.0);
 }
+
+#[component]
+fn PillPickerFixture() -> impl IntoElement {
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
+            Default::default(),
+        ))),
+        SignalEquals::Never,
+    );
+    view().child(composer_pill_picker(
+        || ComposerPickerKind::Agent,
+        copy.read_only(),
+        ComposerPickerSearch::new(),
+        || false,
+        || "Agent pill".into(),
+        || "codex".into(),
+        || Vec::new(),
+        || true,
+        || {
+            view()
+                .label("leading agent mark")
+                .w(px(14.0))
+                .h(px(14.0))
+                .into_element()
+        },
+    ))
+}
+
+#[test]
+fn pill_picker_owns_leading_icon_and_full_pill_hover_target() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(320.0), Points(200.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<PillPickerFixture>(|| ()));
+    let mut labels = HashMap::new();
+    let mut parents = HashMap::new();
+    let mut styles = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if let Some(label) = props.accessibility.label {
+                    labels.insert(label.to_string(), id);
+                }
+            }
+            MountItem::Insert { parent, child, .. } => {
+                parents.insert(child, parent);
+            }
+            MountItem::ViewStyle { id, style } => {
+                styles.insert(id, *style);
+            }
+            _ => {}
+        }
+    }
+    let trigger = labels["Agent pill"];
+    let leading = labels["leading agent mark"];
+    assert_eq!(
+        parents[&leading], trigger,
+        "leading icon lives directly inside the menu trigger so hover covers the whole pill"
+    );
+    let rest = &styles[&trigger];
+    assert!(
+        rest.border_radius.0 >= 999.0,
+        "pill trigger has rounded-full corner radius: {:?}",
+        rest.border_radius
+    );
+    assert_ne!(rest.background_color, nsh_core::Color::TRANSPARENT);
+    core.set_states(trigger, nsh_core::tailwind::state::HOVERED);
+    let hover_batch = core.commit().expect("hover update");
+    let hovered_style = hover_batch
+        .items
+        .iter()
+        .find_map(|item| match item {
+            MountItem::ViewStyle { id, style } if *id == trigger => Some(style),
+            _ => None,
+        })
+        .expect("hover updates trigger style");
+    assert_ne!(hovered_style.background_color, rest.background_color);
+}

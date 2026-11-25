@@ -28,8 +28,9 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     // the shared reading/surface right edge. No transparent full-width overlay.
     let reading_controls = floating_chip(super::selectors::agent_selector(state.clone(), copy))
         .left(px(dimension::READING_INSET_X));
-    let reading_action = floating_chip(reading_action)
+    let reading_action = floating_anchor()
         .right(px(dimension::READING_INSET_X))
+        .child(reading_action)
         .test_id("session-jump-latest-anchor");
     let add_attachments = super::attachments::add(state.clone(), copy);
     let attachments = state.clone();
@@ -44,6 +45,8 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let status = state.clone();
     let send_gate = state.clone();
     let send_disabled = computed(move || send_gate.send_disabled());
+    let send_status = state.clone();
+    let sending = computed(move || send_status.send_pending());
 
     let send = state.clone();
     let send_label = state.clone();
@@ -165,7 +168,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
                         .on_press(move || stop.stop_active_work()),
                 )
                 .child(
-                    style::send_action_with_availability(send_disabled)
+                    style::send_action_with_status(send_disabled, sending)
                         .accessibility_label(move || {
                             Some(super::tr(copy, send_label.get(), &[]).into())
                         })
@@ -237,9 +240,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
         )
 }
 
-/// One floating reading control: a content-sized chip on its own layer, so the
-/// stream passes beneath it instead of the input owning that band.
-fn floating_chip<C: IntoElement>(control: C) -> nsh_core::element::View {
+fn floating_anchor() -> nsh_core::element::View {
     view()
         .flex_row()
         .flex_none()
@@ -248,7 +249,12 @@ fn floating_chip<C: IntoElement>(control: C) -> nsh_core::element::View {
             -(dimension::COMPOSER_ACTION + dimension::COMPOSER_WRAP_INSET_TOP)
         ))
         .z_index(1)
-        .child(reading_chip(control))
+}
+
+/// One floating reading control: a content-sized chip on its own layer, so the
+/// stream passes beneath it instead of the input owning that band.
+fn floating_chip<C: IntoElement>(control: C) -> nsh_core::element::View {
+    floating_anchor().child(reading_chip(control))
 }
 
 fn reading_chip<C: IntoElement>(control: C) -> impl IntoElement {

@@ -1207,11 +1207,15 @@ impl<M: ComposerModel> Composer<M> {
                 .with(|model| model.connected() && model.workspace() == Some(&row.key.workspace))
     }
 
+    /// True while an asynchronous send is waiting for composer edits or worker receipt.
+    pub fn send_pending(&self) -> bool {
+        self.deferred_send.with(Option::is_some) || self.awaiting_submission.with(Option::is_some)
+    }
+
     pub fn send_disabled(&self) -> bool {
         // Content in the editor (committed or active IME) or attached files/images
         // enables Send whenever the delivery context and editable source are ready.
-        self.deferred_send.with(Option::is_some)
-            || self.awaiting_submission.with(Option::is_some)
+        self.send_pending()
             || self.local_agent_switch_pending()
             || !self.current.with(|current| {
                 current

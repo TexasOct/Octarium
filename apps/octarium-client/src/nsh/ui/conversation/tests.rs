@@ -355,7 +355,7 @@ fn LiveAfterPreview() -> impl IntoElement {
         .w_full()
         .h_full()
         .flex_col()
-        .child(transcript_with_handoff(
+        .child(transcript_with_handoff_autofill(
             source,
             TranscriptContext {
                 source: computed(move || Some(transcript_source.clone())),

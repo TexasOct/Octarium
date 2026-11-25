@@ -3,7 +3,7 @@
 use crate::transcript::{HistoryLoad, PagingFeedback};
 use nsh_core::{element::timer, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
     let PagingFeedback {
@@ -42,10 +42,17 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                     move || visible.get(),
                     move || {
                         view()
-                            .p(px(space::SM))
+                            .flex_row()
+                            .items_center()
+                            .justify_center()
+                            .h(px(26.0))
+                            .px(px(space::MD))
                             .pointer_events(PointerEvents::None)
                             .rounded_full()
-                            .bg(style::color(ColorRole::Raised))
+                            .bg(style::color(ColorRole::Overlay))
+                            .border(px(dimension::BORDER))
+                            .border_color(style::color(ColorRole::SoftBorder))
+                            .shadow_sm()
                             .accessible(true)
                             .role(AccessibilityRole::Progressbar)
                             .label(move || {
@@ -54,11 +61,7 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                                 })
                             })
                             .child(
-                                style::icon("loader-circle")
-                                    .w(px(dimension::TOOL_ICON))
-                                    .h(px(dimension::TOOL_ICON))
-                                    .text_color(style::color(ColorRole::Muted))
-                                    .style_when(|| !reduce_motion(), |s| s.animate_spin())
+                                style::wave_dots(3.8, 12.0, || true)
                                     .accessibility_elements_hidden(true),
                             )
                     },
@@ -80,17 +83,42 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
             },
             move || {
                 let retry = retry.clone();
-                style::label_action("refresh-cw")
-                    .bg(style::color(ColorRole::Raised))
-                    .rounded(px(shape::CONTROL))
+                nsh_base::button()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .h(px(26.0))
+                    .px(px(space::MD))
+                    .gap(px(space::XS + 2.0))
+                    .rounded_full()
+                    .bg(style::color(ColorRole::Overlay))
+                    .border(px(dimension::BORDER))
+                    .border_color(style::tint(ColorRole::Warning, 0.28))
+                    .shadow_sm()
+                    .text_color(style::color(ColorRole::Body))
+                    .modern_type(typography::TOOL_META)
+                    .hover(|s| {
+                        s.bg(style::color(ColorRole::Raised))
+                            .border_color(style::tint(ColorRole::Warning, 0.45))
+                    })
+                    .active(|s| s.bg(style::color(ColorRole::Hover)))
                     .on_press(move || retry())
+                    .child(
+                        style::icon("refresh-cw")
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(style::color(ColorRole::Warning))
+                            .accessibility_elements_hidden(true),
+                    )
                     .child(
                         text(move || {
                             copy.with(|i18n| {
                                 i18n.borrow_mut().tr(MessageId::SessionHistoryFailed, &[])
                             })
                         })
-                        .modern_secondary(),
+                        .modern_type(typography::TOOL_META)
+                        .text_color(style::color(ColorRole::Body)),
                     )
             },
         ))

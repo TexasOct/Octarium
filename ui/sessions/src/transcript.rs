@@ -19,7 +19,7 @@ use octarium_ui_message::{
     rows::{RowId, TranscriptRow},
     view::{Disclosures, Reading, RowStyle, ViewCopy},
 };
-use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
+use octarium_ui_theme::style::{self, ColorRole, dimension, space};
 
 pub use self::state::admitted_source;
 use self::state::{retire_disclosures, set_follow};
@@ -293,6 +293,27 @@ pub fn transcript_with_handoff<Feedback: IntoElement>(
     handoff: Option<ViewportAnchor>,
     feedback: impl FnOnce(PagingFeedback) -> Feedback,
 ) -> impl IntoElement {
+    transcript_inner(captured, context, handoff, false, feedback)
+}
+
+/// Restore a verified preview anchor and automatically load earlier history when
+/// folded tail items do not fill a single viewport height.
+pub fn transcript_with_handoff_autofill<Feedback: IntoElement>(
+    captured: ReadingSource,
+    context: TranscriptContext,
+    handoff: Option<ViewportAnchor>,
+    feedback: impl FnOnce(PagingFeedback) -> Feedback,
+) -> impl IntoElement {
+    transcript_inner(captured, context, handoff, true, feedback)
+}
+
+fn transcript_inner<Feedback: IntoElement>(
+    captured: ReadingSource,
+    context: TranscriptContext,
+    handoff: Option<ViewportAnchor>,
+    autofill_underflow: bool,
+    feedback: impl FnOnce(PagingFeedback) -> Feedback,
+) -> impl IntoElement {
     let TranscriptContext {
         source,
         rows,
@@ -363,7 +384,8 @@ pub fn transcript_with_handoff<Feedback: IntoElement>(
     let prepend = signal(None::<paging::Prepend>);
     let prepend_id = Rc::new(std::cell::Cell::new(0_u64));
     let restoring_prepend = std::cell::Cell::new(None);
-    let saw_loading = std::cell::Cell::new(None);
+    let saw_loading = Rc::new(std::cell::Cell::new(None));
+    let effect_saw_loading = saw_loading.clone();
     let restore_source = captured.clone();
     let restore_paging = scroll_paging.clone();
     let restore_navigation = message_navigation.clone();
@@ -398,7 +420,7 @@ pub fn transcript_with_handoff<Feedback: IntoElement>(
             return;
         }
         if status.is_some_and(|status| status.load.is_loading()) {
-            saw_loading.set(Some(page.id));
+            effect_saw_loading.set(Some(page.id));
             return;
         }
         let revision = status.as_ref().map_or(0, |status| status.cache_revision);
@@ -407,7 +429,7 @@ pub fn transcript_with_handoff<Feedback: IntoElement>(
             paging::PageDirection::Newer => paging.has_newer.get(),
         };
         if revision == page.fence.cache_revision {
-            if saw_loading.get() == Some(page.id)
+            if effect_saw_loading.get() == Some(page.id)
                 || !has_direction
                 || (status.is_some_and(|status| matches!(status.load, HistoryLoad::Failed(_)))
                     && !page.retrying_failure)
@@ -874,155 +896,232 @@ pub fn transcript_with_handoff<Feedback: IntoElement>(
                 local_jump_epoch: local_jump.get(),
             }
     });
-    let request: std::rc::Rc<dyn Fn(bool)> = std::rc::Rc::new(move |explicit_retry| {
-        if !active.get_untracked() || prepend.get_untracked().is_some() {
-            return;
-        }
-        // One measurement per source: overlapping wheel and offset callbacks,
-        // including explicit retry, must not queue a second page demand.
-        let Some(measurement) = paging::MeasurementGuard::acquire(measuring.clone()) else {
-            return;
-        };
-        let Some(paging) = demand_paging.clone() else {
-            return;
-        };
-        if source.get_untracked().as_ref() != Some(&demand_source)
-            || !paging::can_request(
-                paging.has_earlier.get_untracked(),
-                paging.status.get_untracked().map(|status| status.load),
-                explicit_retry,
-            )
-        {
-            return;
-        }
-        let revision = paging
-            .status
-            .get_untracked()
-            .map(|status| status.cache_revision)
-            .unwrap_or(0);
-        if !explicit_retry && !demand_burst.borrow().available() {
-            return;
-        }
-        // Everything one demand is fenced by is snapshotted here, before the
-        // measurement awaits: the published JumpLatest epoch, the local one the
-        // jump button advances synchronously, the dispatch generation the
-        // command must carry, and the cache revision the measurement names.
-        let admission = paging::DemandFence {
-            jump_epoch: demand_navigation
-                .as_ref()
-                .and_then(|navigation| navigation.state.get_untracked())
-                .map_or(0, |state| state.latest_revision),
-            local_jump_epoch: local_jump.get_untracked(),
-            request: paging.request_generation.get_untracked(),
-            cache_revision: revision,
-            reader_revision: paging
+    let admit_earlier: std::rc::Rc<dyn Fn(bool, bool)> = {
+        const MAX_UNDERFLOW_PAGES: u8 = 3;
+        let underflow_pages = Rc::new(std::cell::Cell::new(0_u8));
+        let underflow_restored = saved_restored.clone();
+        let underflow_navigation = demand_navigation.clone();
+        std::rc::Rc::new(move |explicit_retry, underflow_fill| {
+            if !active.get_untracked() || prepend.get_untracked().is_some() {
+                return;
+            }
+            if underflow_fill {
+                if !autofill_underflow
+                    || protocol_controls_scroll
+                    || underflow_pages.get() >= MAX_UNDERFLOW_PAGES
+                {
+                    return;
+                }
+                let has_pending_bookmark = !underflow_restored.get()
+                    && underflow_navigation
+                        .as_ref()
+                        .and_then(|nav| nav.state.get_untracked())
+                        .is_some_and(|state| state.anchor.is_some());
+                if has_pending_bookmark {
+                    return;
+                }
+            }
+            // One measurement per source: overlapping wheel and offset callbacks,
+            // including explicit retry, must not queue a second page demand.
+            let Some(measurement) = paging::MeasurementGuard::acquire(measuring.clone()) else {
+                return;
+            };
+            let Some(paging) = demand_paging.clone() else {
+                return;
+            };
+            if source.get_untracked().as_ref() != Some(&demand_source)
+                || !paging::can_request(
+                    paging.has_earlier.get_untracked(),
+                    paging.status.get_untracked().map(|status| status.load),
+                    explicit_retry,
+                )
+            {
+                return;
+            }
+            let revision = paging
                 .status
                 .get_untracked()
-                .map(|status| status.reader_revision),
-            direction_revision: request_direction.get(),
-        };
-        let scope = paging::FailureScope {
-            request: admission.request,
-            cache_revision: admission.cache_revision,
-            reader_revision: admission.reader_revision,
-            jump_epoch: admission.jump_epoch,
-            local_jump_epoch: admission.local_jump_epoch,
-        };
-        // A refusal stays refused for its own scope; re-demanding it on every
-        // wheel tick would just refill the mailbox. Explicit retry is the
-        // reader's decision and bypasses this gate.
-        if paging::locally_failed(local_failure.get_untracked(), scope, explicit_retry) {
-            return;
-        }
-        let id = request_prepend_id.get().wrapping_add(1);
-        request_prepend_id.set(id);
-        let retrying_failure = paging
-            .status
-            .get_untracked()
-            .is_some_and(|status| matches!(status.load, HistoryLoad::Failed(_)));
-        let commit = {
+                .map(|status| status.cache_revision)
+                .unwrap_or(0);
+            if !explicit_retry && !underflow_fill && !demand_burst.borrow().available() {
+                return;
+            }
+            // Everything one demand is fenced by is snapshotted here, before the
+            // measurement awaits: the published JumpLatest epoch, the local one the
+            // jump button advances synchronously, the dispatch generation the
+            // command must carry, and the cache revision the measurement names.
+            let admission = paging::DemandFence {
+                jump_epoch: demand_navigation
+                    .as_ref()
+                    .and_then(|navigation| navigation.state.get_untracked())
+                    .map_or(0, |state| state.latest_revision),
+                local_jump_epoch: local_jump.get_untracked(),
+                request: paging.request_generation.get_untracked(),
+                cache_revision: revision,
+                reader_revision: paging
+                    .status
+                    .get_untracked()
+                    .map(|status| status.reader_revision),
+                direction_revision: request_direction.get(),
+            };
+            let scope = paging::FailureScope {
+                request: admission.request,
+                cache_revision: admission.cache_revision,
+                reader_revision: admission.reader_revision,
+                jump_epoch: admission.jump_epoch,
+                local_jump_epoch: admission.local_jump_epoch,
+            };
+            // A refusal stays refused for its own scope; re-demanding it on every
+            // wheel tick would just refill the mailbox. Explicit retry is the
+            // reader's decision and bypasses this gate.
+            if paging::locally_failed(local_failure.get_untracked(), scope, explicit_retry) {
+                return;
+            }
+            let id = request_prepend_id.get().wrapping_add(1);
+            request_prepend_id.set(id);
+            let retrying_failure = paging
+                .status
+                .get_untracked()
+                .is_some_and(|status| matches!(status.load, HistoryLoad::Failed(_)));
+            let commit = {
+                let demand_source = demand_source.clone();
+                let demand_burst = demand_burst.clone();
+                let underflow_pages = underflow_pages.clone();
+                move || {
+                    let current_y = last_offset.get_untracked().y.0;
+                    let (anchor, first_row) = rows.with_untracked(|rows| {
+                        let first = paging::edge_anchor_at(
+                            rows,
+                            0,
+                            paging::top_edge_intra(current_y),
+                            current_y.max(0.0),
+                        );
+                        let anchor =
+                            paging::visible_edge_anchor(rows, viewable.get_untracked(), current_y);
+                        (anchor, first)
+                    });
+                    prepend.set(Some(paging::Prepend {
+                        id,
+                        direction: paging::PageDirection::Earlier,
+                        fence: admission,
+                        anchor,
+                        first_row,
+                        retrying_failure,
+                    }));
+                    if underflow_fill {
+                        underflow_pages.set(underflow_pages.get().saturating_add(1));
+                    } else {
+                        // The pause rides the accepted history command itself, so
+                        // this action never enqueues a second command here.
+                        navigation.update(|generation| *generation = generation.wrapping_add(1));
+                        set_follow(intents, demand_source.clone(), false);
+                        demand_burst.borrow_mut().consume_current();
+                    }
+                    local_failure.set(None);
+                }
+            };
+            match (paging.request)(admission.request) {
+                Ok(()) => {
+                    commit();
+                    if retrying_failure {
+                        let retry_prepend = prepend;
+                        let retry_saw_loading = saw_loading.clone();
+                        reading_owner.run(|| {
+                            spawn(async move {
+                                nsh_core::element::timer(std::time::Duration::from_millis(500))
+                                    .await;
+                                if retry_prepend
+                                    .get_untracked()
+                                    .is_some_and(|page| page.id == id)
+                                    && retry_saw_loading.get() != Some(id)
+                                {
+                                    retry_prepend.set(None);
+                                }
+                            })
+                        });
+                    }
+                    return;
+                }
+                Err(code) if paging::may_retry_admission(0, code) => {}
+                Err(_) => {
+                    local_failure.set(Some(scope));
+                    return;
+                }
+            }
+            let demand_navigation = demand_navigation.clone();
             let demand_source = demand_source.clone();
-            let demand_burst = demand_burst.clone();
-            move || {
-                let current_y = last_offset.get_untracked().y.0;
-                let (anchor, first_row) = rows.with_untracked(|rows| {
-                    let first = paging::edge_anchor_at(
-                        rows,
-                        0,
-                        paging::top_edge_intra(current_y),
-                        current_y.max(0.0),
-                    );
-                    let anchor =
-                        paging::visible_edge_anchor(rows, viewable.get_untracked(), current_y);
-                    (anchor, first)
-                });
-                prepend.set(Some(paging::Prepend {
-                    id,
-                    direction: paging::PageDirection::Earlier,
-                    fence: admission,
-                    anchor,
-                    first_row,
-                    retrying_failure,
-                }));
-                // The pause rides the accepted history command itself, so
-                // this action never enqueues a second command here.
-                navigation.update(|generation| *generation = generation.wrapping_add(1));
-                set_follow(intents, demand_source.clone(), false);
-                demand_burst.borrow_mut().consume_current();
-                local_failure.set(None);
+            let demand_direction = request_direction.clone();
+            // One admission retry for a momentarily full local mailbox.
+            reading_owner.run(|| {
+                spawn(async move {
+                    let _measurement = measurement;
+                    nsh_core::element::timer(std::time::Duration::from_millis(50)).await;
+                    if !active.get_untracked() {
+                        return;
+                    }
+                    let status = paging.status.get_untracked();
+                    if !paging::demand_accepted(
+                        admission,
+                        paging::DemandFence {
+                            jump_epoch: demand_navigation
+                                .as_ref()
+                                .and_then(|navigation| navigation.state.get_untracked())
+                                .map_or(0, |state| state.latest_revision),
+                            local_jump_epoch: local_jump.get_untracked(),
+                            request: paging.request_generation.get_untracked(),
+                            cache_revision: status
+                                .as_ref()
+                                .map_or(0, |status| status.cache_revision),
+                            reader_revision: status
+                                .as_ref()
+                                .map(|status| status.reader_revision),
+                            direction_revision: demand_direction.get(),
+                        },
+                        source.get_untracked().as_ref() == Some(&demand_source),
+                        explicit_retry || underflow_fill,
+                        at_start.get_untracked(),
+                        paging.has_earlier.get_untracked(),
+                        status.map(|status| status.load),
+                    ) {
+                        return;
+                    }
+                    match (paging.request)(admission.request) {
+                        Ok(()) => commit(),
+                        Err(_) => local_failure.set(Some(scope)),
+                    }
+                })
+            });
+        })
+    };
+    let request: std::rc::Rc<dyn Fn(bool)> = {
+        let admit = admit_earlier.clone();
+        std::rc::Rc::new(move |explicit_retry| admit(explicit_retry, false))
+    };
+    let underflow_prefetch: std::rc::Rc<dyn Fn()> = {
+        let admit = admit_earlier;
+        std::rc::Rc::new(move || admit(false, true))
+    };
+    if autofill_underflow
+        && !protocol_controls_scroll
+        && let Some(paging) = &scroll_paging
+    {
+        let has_earlier = paging.has_earlier;
+        let status = paging.status;
+        let fill = underflow_prefetch.clone();
+        effect(move || {
+            let _ = status.get();
+            let _ = prepend.get();
+            let _ = rows.with(|rows| rows.len());
+            if active.get()
+                && has_earlier.get()
+                && let Some(geometry) = last_geometry.get()
+                && geometry.viewport.height.0 > 0.0
+                && geometry.content.height.0 + space::XS < geometry.viewport.height.0
+            {
+                fill();
             }
-        };
-        match (paging.request)(admission.request) {
-            Ok(()) => {
-                commit();
-                return;
-            }
-            Err(code) if paging::may_retry_admission(0, code) => {}
-            Err(_) => {
-                local_failure.set(Some(scope));
-                return;
-            }
-        }
-        let demand_navigation = demand_navigation.clone();
-        let demand_source = demand_source.clone();
-        let demand_direction = request_direction.clone();
-        // One admission retry for a momentarily full local mailbox.
-        reading_owner.run(|| {
-            spawn(async move {
-                let _measurement = measurement;
-                nsh_core::element::timer(std::time::Duration::from_millis(50)).await;
-                if !active.get_untracked() {
-                    return;
-                }
-                let status = paging.status.get_untracked();
-                if !paging::demand_accepted(
-                    admission,
-                    paging::DemandFence {
-                        jump_epoch: demand_navigation
-                            .as_ref()
-                            .and_then(|navigation| navigation.state.get_untracked())
-                            .map_or(0, |state| state.latest_revision),
-                        local_jump_epoch: local_jump.get_untracked(),
-                        request: paging.request_generation.get_untracked(),
-                        cache_revision: status.as_ref().map_or(0, |status| status.cache_revision),
-                        reader_revision: status.as_ref().map(|status| status.reader_revision),
-                        direction_revision: demand_direction.get(),
-                    },
-                    source.get_untracked().as_ref() == Some(&demand_source),
-                    explicit_retry,
-                    at_start.get_untracked(),
-                    paging.has_earlier.get_untracked(),
-                    status.map(|status| status.load),
-                ) {
-                    return;
-                }
-                match (paging.request)(admission.request) {
-                    Ok(()) => commit(),
-                    Err(_) => local_failure.set(Some(scope)),
-                }
-            })
         });
-    });
+    }
     let newer_source = captured.clone();
     let newer_paging = scroll_paging.clone();
     let newer_navigation = message_navigation.clone();
@@ -1596,18 +1695,26 @@ pub fn jump_latest(
     copy: ViewCopy,
 ) -> impl IntoElement {
     let label = || MessageId::SessionJumpLatest;
-    // The composer anchors this content-sized action on the shared reading
+    // The composer anchors this compact circular action on the shared reading
     // right edge; the transcript's final inset clears its floating hit region.
-    style::label_action("arrow-down")
+    nsh_base::button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
         .style_when(
             move || reading.at_latest.get() || rows.get().is_empty(),
             |s| s.hidden(),
         )
+        .w(px(dimension::COMPOSER_ACTION))
         .h(px(dimension::COMPOSER_ACTION))
-        .min_h(px(dimension::COMPOSER_ACTION))
-        // Shared small-control recipe, independently anchored from Agent.
-        .px(px(dimension::COMPOSER_PICKER_INSET_X))
-        .gap(px(dimension::COMPOSER_PICKER_GAP))
+        .rounded_full()
+        .bg(style::color(ColorRole::Overlay))
+        .border(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::Border))
+        .text_color(style::color(ColorRole::Accent))
+        .hover(|s| s.bg(style::color(ColorRole::Chrome)))
+        .active(|s| s.bg(style::color(ColorRole::Raised)))
         .accessibility_label(move || {
             Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into())
         })
@@ -1629,6 +1736,10 @@ pub fn jump_latest(
             reading.list_ref.scroll_to_end(false);
         })
         .child(
-            text(move || copy.with(|i18n| i18n.borrow_mut().tr(label(), &[]))).modern_secondary(),
+            style::icon("arrow-down")
+                .w(px(dimension::COMPOSER_ACTION_ICON))
+                .h(px(dimension::COMPOSER_ACTION_ICON))
+                .text_color(style::color(ColorRole::Accent))
+                .accessibility_elements_hidden(true),
         )
 }

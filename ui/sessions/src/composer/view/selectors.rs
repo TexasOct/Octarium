@@ -369,10 +369,106 @@ pub fn composer_picker(
     value: impl Fn() -> String + 'static,
     inventory: impl Fn() -> Vec<ComposerPickerOption> + 'static,
 ) -> impl IntoElement {
+    picker_with_options(
+        kind,
+        copy,
+        picker_search,
+        loading,
+        label,
+        value,
+        inventory,
+        false,
+        None,
+    )
+}
+
+/// Pill-styled picker trigger used on the workspace draft page so an optional
+/// leading icon shares the full pill hover, active and press target.
+pub fn composer_pill_picker(
+    kind: impl Fn() -> ComposerPickerKind + Copy + 'static,
+    copy: Translations,
+    picker_search: ComposerPickerSearch,
+    loading: impl Fn() -> bool + Copy + 'static,
+    label: impl Fn() -> String + 'static,
+    value: impl Fn() -> String + 'static,
+    inventory: impl Fn() -> Vec<ComposerPickerOption> + 'static,
+    leading_visible: impl Fn() -> bool + 'static,
+    leading: impl Fn() -> AnyElement + 'static,
+) -> impl IntoElement {
+    picker_with_options(
+        kind,
+        copy,
+        picker_search,
+        loading,
+        label,
+        value,
+        inventory,
+        true,
+        Some((Rc::new(leading_visible), Rc::new(leading))),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn picker_with_options(
+    kind: impl Fn() -> ComposerPickerKind + Copy + 'static,
+    copy: Translations,
+    picker_search: ComposerPickerSearch,
+    loading: impl Fn() -> bool + Copy + 'static,
+    label: impl Fn() -> String + 'static,
+    value: impl Fn() -> String + 'static,
+    inventory: impl Fn() -> Vec<ComposerPickerOption> + 'static,
+    pill: bool,
+    leading: Option<(Rc<dyn Fn() -> bool>, Rc<dyn Fn() -> AnyElement>)>,
+) -> impl IntoElement {
     let thinking = move || kind() == ComposerPickerKind::Thinking;
     let model = move || kind() == ComposerPickerKind::Model;
     let open = signal(false);
     let opening = signal(0_u64);
+    let trigger = style::menu_trigger()
+        .accessibility_state(move || AccessibilityState {
+            disabled: loading(),
+            ..AccessibilityState::default()
+        })
+        .label(label)
+        .w(auto())
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
+        .min_h(px(dimension::COMPOSER_ACTION))
+        .px(px(dimension::COMPOSER_PICKER_INSET_X))
+        .py(px(dimension::COMPOSER_PICKER_INSET_Y))
+        .gap(px(dimension::COMPOSER_PICKER_GAP));
+    let trigger = if pill {
+        trigger
+            .px(px(dimension::COMPOSER_PICKER_INSET_X + 2.0))
+            .rounded_full()
+            .border(px(dimension::BORDER))
+            .border_color(style::color(ColorRole::SoftBorder))
+            .bg(move || {
+                if open.get() {
+                    style::hover_surface()
+                } else {
+                    style::surface_tint()
+                }
+            })
+    } else {
+        trigger
+            .rounded(px(style::shape::COMPOSER_CONTROL))
+            .bg(move || {
+                if open.get() {
+                    style::hover_surface()
+                } else {
+                    AdaptiveColor::TRANSPARENT
+                }
+            })
+    };
+    let trigger = if let Some((leading_visible, leading)) = leading {
+        trigger.child(when(
+            move || leading_visible(),
+            move || leading(),
+        ))
+    } else {
+        trigger
+    };
     view().min_w(px(0.0)).gap(px(space::XXS)).child(
         picker_menu(thinking)
             .open(move || Some(open.get() && !loading()))
@@ -387,27 +483,7 @@ pub fn composer_picker(
                 }
             })
             .trigger(
-                style::menu_trigger()
-                    .accessibility_state(move || AccessibilityState {
-                        disabled: loading(),
-                        ..AccessibilityState::default()
-                    })
-                    .label(label)
-                    .w(auto())
-                    .flex_shrink(1.0)
-                    .min_w(px(0.0))
-                    .min_h(px(dimension::COMPOSER_ACTION))
-                    .px(px(dimension::COMPOSER_PICKER_INSET_X))
-                    .py(px(dimension::COMPOSER_PICKER_INSET_Y))
-                    .gap(px(dimension::COMPOSER_PICKER_GAP))
-                    .rounded(px(style::shape::COMPOSER_CONTROL))
-                    .bg(move || {
-                        if open.get() {
-                            style::hover_surface()
-                        } else {
-                            AdaptiveColor::TRANSPARENT
-                        }
-                    })
+                trigger
                     .child(when(
                         move || kind() == ComposerPickerKind::Project,
                         || {

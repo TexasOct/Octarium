@@ -14,7 +14,8 @@ use octarium_ui_sessions::{
     history_feedback::history_feedback,
     transcript::{
         HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation, ReadingState,
-        TranscriptContext, admitted_source, captured_reading, jump_latest, transcript_with_handoff,
+        TranscriptContext, admitted_source, captured_reading, jump_latest,
+        transcript_with_handoff_autofill,
     },
 };
 use octarium_ui_theme::style::{self, ModernStyled};
@@ -522,7 +523,7 @@ pub(crate) fn conversation_reading(
                     .flex_col()
                     .flex_1()
                     .min_h(px(0.0))
-                    .child(transcript_with_handoff(
+                    .child(transcript_with_handoff_autofill(
                         captured,
                         TranscriptContext {
                             source,
