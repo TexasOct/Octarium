@@ -206,6 +206,12 @@ pub(crate) fn modal(
     let search_focused = signal(false);
     let search_composing = signal(false);
     let search_ref = element_ref();
+    // A retained native terminal paints above the whole scene, so this panel has
+    // to say what it covers. The scrim covers the window (the terminal must not
+    // shine through it at full brightness) and the card covers its own box; both
+    // report while `opened`, which also releases them if the subtree lingers.
+    let scrim_region = octarium_ui_theme::occlusion::region(move || opened.get());
+    let card_region = octarium_ui_theme::occlusion::region(move || opened.get());
     let blocked = state.composition_blocked();
 
     let header_height = signal(52.0_f32);
@@ -242,6 +248,7 @@ pub(crate) fn modal(
                 .child(when(|| true, octarium_ui_theme::occlusion::modal))
                 .child(
                     nsh_base::button()
+                        .element_ref(&scrim_region)
                         .accessibility_label(move || Some(tr(MessageId::SessionListClose).into()))
                         .absolute()
                         .inset_0()
@@ -278,6 +285,7 @@ pub(crate) fn modal(
                                 + 2.0 * dimension::BORDER;
                             px(natural.clamp(min_h, max_h))
                         })
+                        .element_ref(&card_region)
                         .modern_overlay_card()
                         .bg(style::color(ColorRole::Overlay))
                         .border(px(dimension::BORDER))

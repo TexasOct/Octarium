@@ -284,6 +284,42 @@ pub(crate) fn page(
             .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftThinking))
     };
 
+    let shortcuts = use_context::<octarium_ui_sessions::composer::view::ComposerShortcuts>();
+    let host_label = move || {
+        let backend = target_view
+            .get()
+            .map(|target| target.backend)
+            .or_else(|| selected_project.get().map(|(backend, _)| backend));
+        model.with(|model| {
+            backend
+                .as_ref()
+                .and_then(|backend| {
+                    model.daemons.iter().find(|daemon| {
+                        daemon
+                            .service
+                            .as_ref()
+                            .is_some_and(|service| &service.backend == backend)
+                    })
+                })
+                .or_else(|| model.daemons.iter().find(|daemon| daemon.primary))
+                .map(|daemon| {
+                    if !daemon.label.is_empty() {
+                        daemon.label.clone()
+                    } else {
+                        daemon.hostname.clone().unwrap_or_default()
+                    }
+                })
+                .filter(|name| !name.is_empty())
+                .or_else(|| model.server_hostname.clone().filter(|name| !name.is_empty()))
+        })
+    };
+    let host_connected = move || model.with(|model| model.connected);
+    let agent_kind = computed(move || {
+        target_view
+            .get()
+            .and_then(|target| draft_agent_icon_kind(&target.agent))
+    });
+
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -291,6 +327,7 @@ pub(crate) fn page(
         .flex_col()
         .items_center()
         .justify_center()
+        .px(px(space::LG))
         .py(px(space::XL))
         .style_when(
             move || page_state.page.get() != crate::nsh::window::Page::LocalDraft,
@@ -298,14 +335,51 @@ pub(crate) fn page(
         )
         .child(
             composer_column()
+                .gap(px(space::SM))
                 .child(
                     view()
                         .flex_col()
-                        .gap(px(space::XXS))
+                        .gap(px(space::XS))
+                        .pb(px(space::XS))
                         .child(
-                            text(move || tr(copy, MessageId::WorkspaceDraftTitle))
-                                .modern_type(typography::HEADING)
-                                .font_weight(style::weight::EMPHASIS),
+                            text(move || {
+                                let project = project_label();
+                                match host_label() {
+                                    Some(host) => copy.with(|i18n| {
+                                        i18n.borrow_mut().tr(
+                                            MessageId::WorkspaceDraftHero,
+                                            &[
+                                                (
+                                                    "host",
+                                                    octarium_i18n::message::UiValue::Text(host),
+                                                ),
+                                                (
+                                                    "project",
+                                                    octarium_i18n::message::UiValue::Text(project),
+                                                ),
+                                            ],
+                                        )
+                                    }),
+                                    None => copy.with(|i18n| {
+                                        i18n.borrow_mut().tr(
+                                            MessageId::WorkspaceDraftHeroProjectOnly,
+                                            &[(
+                                                "project",
+                                                octarium_i18n::message::UiValue::Text(project),
+                                            )],
+                                        )
+                                    }),
+                                }
+                            })
+                            .modern_type(typography::HEADING)
+                            .font_weight(style::weight::STRONG)
+                            .text_color(style::color(style::ColorRole::Text))
+                            .truncate(),
+                        )
+                        .child(
+                            text(move || tr(copy, MessageId::WorkspaceDraftSubtitle))
+                                .modern_type(typography::SECONDARY)
+                                .text_color(style::color(style::ColorRole::Quiet)),
                         ),
                 )
                 .child(
@@ -314,7 +388,40 @@ pub(crate) fn page(
                         .flex_wrap()
                         .items_center()
                         .gap(px(space::XS))
-                        .child(composer_picker(
+                        .child(when(
+                            move || host_label().is_some(),
+                            move || {
+                                draft_pill()
+                                    .px(px(style::dimension::COMPOSER_PICKER_INSET_X + 2.0))
+                                    .gap(px(space::XS))
+                                    .child(
+                                        text(move || tr(copy, MessageId::NavigatorContextHost))
+                                            .modern_type(typography::COMPOSER_PICKER)
+                                            .text_color(style::color(style::ColorRole::Quiet)),
+                                    )
+                                    .child(
+                                        view()
+                                            .flex_none()
+                                            .w(px(6.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(move || {
+                                                style::color(if host_connected() {
+                                                    style::ColorRole::Accent
+                                                } else {
+                                                    style::ColorRole::Muted
+                                                })
+                                            }),
+                                    )
+                                    .child(
+                                        text(move || host_label().unwrap_or_default())
+                                            .modern_type(typography::COMPOSER_PICKER)
+                                            .text_color(style::color(style::ColorRole::Body))
+                                            .truncate(),
+                                    )
+                            },
+                        ))
+                        .child(composer_pill_picker(
                             || ComposerPickerKind::Project,
                             copy,
                             ComposerPickerSearch::new(),
@@ -322,8 +429,10 @@ pub(crate) fn page(
                             project_label,
                             project_label,
                             project_choices,
+                            || false,
+                            || view().into_element(),
                         ))
-                        .child(composer_picker(
+                        .child(composer_pill_picker(
                             || ComposerPickerKind::Agent,
                             copy,
                             ComposerPickerSearch::new(),
@@ -331,7 +440,50 @@ pub(crate) fn page(
                             agent_label_text,
                             agent_label_text,
                             move || agent_choices(discovery, &choice_state(), copy),
+                            move || agent_kind.get().is_some(),
+                            move || {
+                                dynamic(move || {
+                                    let Some(kind) = agent_kind.get() else {
+                                        return view().into_element();
+                                    };
+                                    octarium_ui_terminal::view::agent_icon(kind)
+                                        .w(px(14.0))
+                                        .h(px(14.0))
+                                        .into_element()
+                                })
+                                .into_element()
+                            },
                         )),
+                )
+                .child(
+                    text(move || {
+                        let discovery_note = match discovery.get() {
+                            Discovery::Unavailable(reason) => format!(
+                                "{}: {reason}",
+                                tr(copy, MessageId::WorkspaceDraftDiscoveryUnavailable)
+                            ),
+                            _ => String::new(),
+                        };
+                        match save_error.error.get() {
+                            Some(error) => {
+                                if discovery_note.is_empty() {
+                                    error
+                                } else {
+                                    format!("{error} · {discovery_note}")
+                                }
+                            }
+                            None if !discovery_note.is_empty() => discovery_note,
+                            None => tr(copy, MessageId::WorkspaceDraftHint),
+                        }
+                    })
+                    .modern_type(typography::SECONDARY)
+                    .text_color(move || {
+                        style::color(if save_error.error.get().is_some() {
+                            style::ColorRole::Danger
+                        } else {
+                            style::ColorRole::Quiet
+                        })
+                    }),
                 )
                 .child(
                     draft_panel_with_ref(
@@ -373,20 +525,63 @@ pub(crate) fn page(
                     ),
                 )
                 .child(
-                    text(move || {
-                        let discovery_note = match discovery.get() {
-                            Discovery::Unavailable(reason) => format!(
-                                "{}: {reason}",
-                                tr(copy, MessageId::WorkspaceDraftDiscoveryUnavailable)
-                            ),
-                            _ => String::new(),
-                        };
-                        match save_error.error.get() {
-                            Some(error) => format!("{error} {discovery_note}"),
-                            None => discovery_note,
-                        }
-                    })
-                    .modern_secondary(),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .px(px(style::dimension::COMPOSER_HINT_INSET_X))
+                        .child(
+                            text(move || {
+                                match shortcuts.and_then(|keys| keys.hint()) {
+                                    Some(hint) => copy.with(|i18n| {
+                                        i18n.borrow_mut().tr(
+                                            MessageId::SessionShortcutSendHint,
+                                            &[(
+                                                "shortcut",
+                                                octarium_i18n::message::UiValue::Text(hint),
+                                            )],
+                                        )
+                                    }),
+                                    None => tr(copy, MessageId::SessionExplicitSendHint),
+                                }
+                            })
+                            .flex_none()
+                            .modern_type(typography::COMPOSER_HINT)
+                            .text_color(style::color(style::ColorRole::Quiet)),
+                        ),
                 ),
         )
+}
+
+fn draft_pill() -> View {
+    view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .min_h(px(style::dimension::CONTROL_HEIGHT))
+        .rounded_full()
+        .bg(style::surface_tint())
+        .border(px(style::dimension::BORDER))
+        .border_color(style::color(style::ColorRole::SoftBorder))
+        .overflow_hidden()
+}
+
+fn draft_agent_icon_kind(
+    agent: &octarium_api::workspace::drafts::WorkspaceDraftAgent,
+) -> Option<octarium_api::terminal_agents::TerminalAgentKind> {
+    use octarium_api::{
+        terminal_agents::TerminalAgentKind, workspace::drafts::WorkspaceDraftAgent,
+    };
+    match agent {
+        WorkspaceDraftAgent::Terminal { product } => Some(*product),
+        WorkspaceDraftAgent::Session { agent } => {
+            match agent.trim().to_ascii_lowercase().as_str() {
+                "pi" => Some(TerminalAgentKind::Pi),
+                "claude" | "claude-code" | "claude_code" => Some(TerminalAgentKind::ClaudeCode),
+                "codex" => Some(TerminalAgentKind::Codex),
+                "opencode" => Some(TerminalAgentKind::OpenCode),
+                _ => None,
+            }
+        }
+    }
 }

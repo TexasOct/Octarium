@@ -278,7 +278,10 @@ pub(super) fn actions(
                     .into_element(),
                 ))
                 .child(
-                    style::send_action_with_availability(computed(move || !can_send.get()))
+                    style::send_action_with_status(
+                        computed(move || !can_send.get()),
+                        computed(move || input.sending.get()),
+                    )
                         .disabled(move || !can_send.get())
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::WorkspaceDraftSendAccessibility).into())

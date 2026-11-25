@@ -200,7 +200,10 @@ pub(super) fn mount(
                             octarium_ui_surface::window::retained_page(move || {
                                 !settings_open.get()
                             })
-                            .p(move || px(gap.get()))
+                            .pt(move || px(gap.get()))
+                            .pb(move || px(gap.get()))
+                            .pr(move || px(gap.get()))
+                            .pl(move || px(if navigation_visible.get() { 0.0 } else { gap.get() }))
                             .child(
                                 octarium_ui_surface::dock::frame(compact)
                                     .bg(workspace_fill)
@@ -228,7 +231,10 @@ pub(super) fn mount(
                         // list-data projection is part of the message window.
                         .child(
                             draft_area(&panel_state, settings_open)
-                                .p(move || px(gap.get()))
+                                .pt(move || px(gap.get()))
+                                .pb(move || px(gap.get()))
+                                .pr(move || px(gap.get()))
+                                .pl(move || px(if navigation_visible.get() { 0.0 } else { gap.get() }))
                                 .child(
                                     octarium_ui_surface::dock::frame(compact)
                                         .bg(workspace_fill)

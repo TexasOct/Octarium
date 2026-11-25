@@ -312,6 +312,9 @@ impl Layout {
         ) {
             return;
         }
+        if !self.inspector_overlay.get_untracked() {
+            octarium_ui_theme::style::animate_disclosure();
+        }
         self.last_auxiliary.set(choice);
         self.navigation_overlay_open.set(false);
         if !self.inspector_overlay.get_untracked() {
@@ -327,6 +330,9 @@ impl Layout {
     }
     pub(crate) fn close_auxiliary(&self, state: &ViewState) {
         if !state.navigation_blocked() {
+            if !self.inspector_overlay.get_untracked() {
+                octarium_ui_theme::style::animate_disclosure();
+            }
             if self.inspector_overlay.get_untracked() {
                 self.inspector_overlay_open.set(false);
             } else if self.save_auxiliary(state, self.last_auxiliary.get_untracked(), Some(false)) {
@@ -348,6 +354,9 @@ impl Layout {
     pub(crate) fn toggle_navigation(&self, state: &ViewState) {
         if state.navigation_blocked() {
             return;
+        }
+        if !self.compact.get_untracked() {
+            octarium_ui_theme::style::animate_disclosure();
         }
         if self.compact.get_untracked() {
             self.inspector_overlay_open.set(false);

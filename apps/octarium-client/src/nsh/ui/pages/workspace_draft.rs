@@ -20,7 +20,7 @@ use octarium_ui_sessions::composer::{
     view::{
         ComposerOptions, ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch,
         DraftAttachment, DraftComposerPanel, composer_column, composer_picker,
-        draft_panel_with_ref,
+        composer_pill_picker, draft_panel_with_ref,
     },
 };
 use octarium_ui_theme::style::{self, ModernStyled, space, typography};

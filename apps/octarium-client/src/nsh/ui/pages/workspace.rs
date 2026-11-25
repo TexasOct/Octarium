@@ -88,11 +88,14 @@ pub(in crate::nsh) fn workspace_area(
 ) -> View {
     let visible = workspace_visible(state, settings_open);
     let gap = layout.gap;
+    let navigation_visible = layout.navigation_visible;
     octarium_ui_surface::window::retained_page(move || !visible.get())
         .relative()
         .flex_row()
-        .px(move || px(gap.get()))
-        .py(move || px(gap.get()))
+        .pt(move || px(gap.get()))
+        .pb(move || px(gap.get()))
+        .pr(move || px(gap.get()))
+        .pl(move || px(if navigation_visible.get() { 0.0 } else { gap.get() }))
 }
 
 fn workspace_opening(
