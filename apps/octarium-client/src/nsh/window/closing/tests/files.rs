@@ -129,7 +129,6 @@ fn decision(action: EditorAction) {
         pane.open_file(PaneItem::File(file.clone()));
         pane.close(&PaneItem::File(file.clone()));
         let id = state.closes.get().requests[0].id;
-        pane.confirm_close(id).unwrap();
         wait(|| {
             state.poll_close_jobs();
             state.close_needs_decision(id)
@@ -140,7 +139,7 @@ fn decision(action: EditorAction) {
         if action == EditorAction::CancelClose {
             wait(|| {
                 state.poll_close_jobs();
-                matches!(state.closes.get().requests[0].phase, ClosePhase::Failed(_))
+                state.closes.get().requests.is_empty()
             });
             assert!(editor.view().documents.iter().any(|d| d.file == file));
             assert!(pane.items().get().contains(&PaneItem::File(file)));

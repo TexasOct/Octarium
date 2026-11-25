@@ -150,6 +150,8 @@ pub(crate) struct ViewState {
     pub(crate) closes: Signal<CloseQueue>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,
+    pub(crate) window_close: Signal<Option<closing::policy::WindowCloseRequest>>,
+    window_close_sequence: Cell<u64>,
     /// Retained focus-return targets; populated once by each flat pane card.
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,
     pub(crate) content_focus: focus::Registry,

@@ -391,6 +391,9 @@ impl Layout {
     /// Install editable-focus Escape only while it has work. A feature decision
     /// and every marked-text pin have priority over the shell.
     pub(crate) fn escape_enabled(&self, state: &ViewState) -> bool {
+        if state.window_close.with(|w| w.is_some()) {
+            return !state.navigation_blocked();
+        }
         if state
             .closes
             .with(|q| q.unavailable || !q.requests.is_empty())
@@ -424,6 +427,10 @@ impl Layout {
     /// windows. Native controls retain their own Escape/composition handling.
     pub(crate) fn dismiss_overlay(&self, state: &ViewState) {
         if !self.escape_enabled(state) {
+            return;
+        }
+        if state.window_close.with_untracked(|w| w.is_some()) {
+            state.cancel_window_close();
             return;
         }
         if state.closes.with_untracked(|q| q.unavailable) {

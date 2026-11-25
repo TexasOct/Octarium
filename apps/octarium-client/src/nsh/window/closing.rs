@@ -1,4 +1,5 @@
 //! Window-retained close operations, independent of the mounted pane body.
+pub(crate) mod policy;
 pub(crate) mod queue;
 
 use std::{cell::RefCell, rc::Rc};
@@ -38,6 +39,7 @@ enum Operation {
 enum Progress {
     Pending,
     Closed,
+    Cancelled,
     Failed(String, bool),
 }
 impl Operation {
@@ -51,7 +53,7 @@ impl Operation {
             Self::File(_, receipt) => match receipt.status() {
                 CloseStatus::Closed => Progress::Closed,
                 CloseStatus::Failed(error) => Progress::Failed(error, false),
-                CloseStatus::Cancelled => Progress::Failed("File kept open".into(), false),
+                CloseStatus::Cancelled => Progress::Cancelled,
                 CloseStatus::Pending | CloseStatus::DecisionRequired => Progress::Pending,
             },
             Self::Terminal(binding, request, generation) => {
@@ -159,6 +161,21 @@ impl ViewState {
             if let Some(active) = &job.active {
                 match active.poll() {
                     Progress::Pending => return true,
+                    Progress::Cancelled => {
+                        if job.completed.is_empty()
+                            && pane.cancel_active_close(job.id, &job.capture)
+                        {
+                            return false;
+                        }
+                        pane.fail_close(
+                            job.id,
+                            &job.capture,
+                            "File kept open".into(),
+                            false,
+                        );
+                        job.terminal = true;
+                        return true;
+                    }
                     Progress::Failed(error, unknown) => {
                         pane.fail_close(job.id, &job.capture, error, unknown);
                         // Keep the original active receipt and completed/not-yet
@@ -286,6 +303,59 @@ impl ViewState {
             .collect::<Vec<_>>();
         if self.close_decisions.get_untracked() != waiting {
             self.close_decisions.set(waiting);
+        }
+    }
+
+    /// Evaluates window-level state and either closes immediately or opens confirmation.
+    pub(crate) fn request_window_close(
+        &self,
+        kind: policy::WindowCloseKind,
+        on_confirm: Rc<dyn Fn()>,
+        on_cancel: Rc<dyn Fn()>,
+    ) {
+        let requirement = policy::assess_window_close(self, kind);
+        self.request_window_close_with(requirement, on_confirm, on_cancel);
+    }
+
+    /// Presents or bypasses window close confirmation using caller-supplied policy and copy.
+    pub(crate) fn request_window_close_with(
+        &self,
+        requirement: policy::CloseRequirement,
+        on_confirm: Rc<dyn Fn()>,
+        on_cancel: Rc<dyn Fn()>,
+    ) {
+        match requirement {
+            policy::CloseRequirement::Direct => {
+                self.window_close.set(None);
+                on_confirm();
+            }
+            policy::CloseRequirement::Confirm(prompt) => {
+                if self.window_close.with_untracked(|w| w.is_some()) {
+                    return;
+                }
+                let id = self.window_close_sequence.get().wrapping_add(1);
+                self.window_close_sequence.set(id);
+                self.window_close.set(Some(policy::WindowCloseRequest {
+                    id,
+                    prompt,
+                    on_confirm,
+                    on_cancel,
+                }));
+            }
+        }
+    }
+
+    pub(crate) fn cancel_window_close(&self) {
+        if let Some(request) = self.window_close.with_untracked(|w| w.clone()) {
+            self.window_close.set(None);
+            (request.on_cancel)();
+        }
+    }
+
+    pub(crate) fn confirm_window_close(&self) {
+        if let Some(request) = self.window_close.with_untracked(|w| w.clone()) {
+            self.window_close.set(None);
+            (request.on_confirm)();
         }
     }
 }

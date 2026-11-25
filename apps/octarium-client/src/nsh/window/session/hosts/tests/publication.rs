@@ -53,7 +53,10 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
                 1,
                 "an observation refresh cannot remount the native host"
             );
-            Pane::new(&state).close(&PaneItem::Session(old.id.key));
+            Pane::new(&state).close_with(
+                &PaneItem::Session(old.id.key),
+                crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
+            );
             let queue = state.closes.get();
             assert_eq!(
                 queue.requests.len(),

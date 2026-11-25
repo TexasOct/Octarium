@@ -55,6 +55,7 @@ pub(super) fn install(
             || focus_state
                 .closes
                 .with(|q| q.unavailable || !q.requests.is_empty())
+            || focus_state.window_close.with(|w| w.is_some())
             || focus_state
                 .terminal_projection
                 .with(|p| p.values().any(|p| p.actions.confirmation_open.get()));
@@ -67,6 +68,7 @@ pub(super) fn install(
             && close_state
                 .closes
                 .with(|q| q.requests.is_empty() && !q.unavailable)
+            && close_state.window_close.with(|w| w.is_none())
         {
             let state = close_state.clone();
             nsh_core::element::on_key_with(

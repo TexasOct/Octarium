@@ -230,12 +230,14 @@ fn close_confirmation_has_escape_priority_and_pending_cannot_be_dismissed() {
         let (state, layout) = fixture(500.0);
         layout.toggle_navigation(&state);
         let pane = crate::nsh::ui::shell::layout::Pane::new(&state.for_leaf(0));
-        pane.close_leaf();
+        let confirm =
+            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default());
+        pane.close_leaf_with(confirm.clone());
         assert!(layout.escape_enabled(&state));
         layout.dismiss_overlay(&state);
         assert!(state.closes.get().requests.is_empty());
         assert!(layout.navigation_visible.get());
-        pane.close_leaf();
+        pane.close_leaf_with(confirm);
         let id = state.closes.get().requests[0].id;
         // Queue admission models an in-flight resource result without structural close.
         state.closes.update(|q| {

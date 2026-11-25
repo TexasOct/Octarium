@@ -133,6 +133,8 @@ impl ViewState {
             closes: signal(CloseQueue::default()),
             close_jobs: Default::default(),
             close_decisions: signal(Vec::new()),
+            window_close: signal(None),
+            window_close_sequence: Cell::new(0),
             leaf_focus: signal(std::collections::HashMap::new()),
             content_focus: Default::default(),
             terminal_focus_blocked: signal(false),

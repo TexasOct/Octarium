@@ -8,7 +8,10 @@ use super::placement::{
 pub(crate) use crate::nsh::window::pane::item::PaneItem;
 use crate::nsh::window::{
     ViewState,
-    closing::queue::{CloseCapture, ClosePhase},
+    closing::{
+        policy::{self, ClosePrompt, CloseRequirement},
+        queue::{CloseCapture, ClosePhase},
+    },
 };
 #[derive(Clone)]
 pub(crate) struct Pane {
@@ -479,28 +482,79 @@ impl Pane {
         });
         true
     }
-    /// Shared ×, menu and keyboard entry. Native closes retain exact custody.
+    /// Shared ×, menu and keyboard entry. Evaluates each tab's own state to
+    /// decide whether secondary confirmation is required.
     pub(crate) fn close(&self, item: &PaneItem) {
-        if !self.close_unopened_file(item) {
-            let _ = self.request_close(Some(item));
+        if self.close_unopened_file(item) {
+            return;
         }
+        let requirement = policy::assess_item_close(&self.state, item);
+        let auto_file_decision =
+            matches!(item, PaneItem::File(_)) && self.state.connection.is_some();
+        self.dispatch_close(Some(item), requirement, auto_file_decision);
     }
+
+    /// Closes a tab with caller-supplied confirmation policy and injected copy.
+    pub(crate) fn close_with(&self, item: &PaneItem, requirement: CloseRequirement) {
+        if self.close_unopened_file(item) {
+            return;
+        }
+        self.dispatch_close(Some(item), requirement, false);
+    }
+
     pub(crate) fn close_leaf(&self) {
-        let _ = self.request_close(None);
+        let items = self.items.get_untracked();
+        let requirement = policy::assess_leaf_close(&self.state, &items);
+        let auto_file_decision = items.len() == 1
+            && matches!(items.first(), Some(PaneItem::File(_)))
+            && self.state.connection.is_some();
+        self.dispatch_close(None, requirement, auto_file_decision);
     }
+
+    /// Closes the entire pane with caller-supplied confirmation policy and copy.
+    pub(crate) fn close_leaf_with(&self, requirement: CloseRequirement) {
+        self.dispatch_close(None, requirement, false);
+    }
+
     /// Close a tab whose process already ended with success.
     ///
     /// The same capture the × queues is confirmed at once: nothing can be lost
     /// by a process that is gone, so a decision dialog would only ask again.
     pub(crate) fn close_settled(&self, item: &PaneItem) {
-        if self.close_unopened_file(item) {
-            return;
-        }
-        if let Some(id) = self.request_close(Some(item)) {
-            let _ = self.confirm_close(id);
+        self.close_with(item, CloseRequirement::Direct);
+    }
+
+    fn dispatch_close(
+        &self,
+        item: Option<&PaneItem>,
+        requirement: CloseRequirement,
+        auto_file_decision: bool,
+    ) {
+        match requirement {
+            CloseRequirement::Direct => {
+                let prompt = ClosePrompt::new(
+                    octarium_i18n::message::UiText::message(
+                        octarium_i18n::message::MessageId::WorkspaceCloseTab,
+                    ),
+                    octarium_i18n::message::UiText::message(
+                        octarium_i18n::message::MessageId::WorkspaceClosePending,
+                    ),
+                );
+                if let Some(id) = self.request_close(item, prompt) {
+                    let _ = self.confirm_close(id);
+                }
+            }
+            CloseRequirement::Confirm(prompt) => {
+                if let Some(id) = self.request_close(item, prompt)
+                    && auto_file_decision
+                {
+                    let _ = self.confirm_close(id);
+                }
+            }
         }
     }
-    fn request_close(&self, item: Option<&PaneItem>) -> Option<u64> {
+
+    fn request_close(&self, item: Option<&PaneItem>, prompt: ClosePrompt) -> Option<u64> {
         if self.state.navigation_blocked() {
             return None;
         }
@@ -567,7 +621,7 @@ impl Pane {
             // if it is cancelled before the next frame observes the receipt.
             self.state.cancel_file_preparation();
             let mut queue = self.state.closes.get_untracked();
-            let id = queue.request(capture);
+            let id = queue.request(capture, prompt);
             if id.is_none() {
                 queue.unavailable = true;
             }
@@ -600,6 +654,22 @@ impl Pane {
         {
             target.focus();
         }
+    }
+
+    pub(crate) fn cancel_active_close(&self, id: u64, capture: &CloseCapture) -> bool {
+        let mut queue = self.state.closes.get_untracked();
+        let changed = queue.cancel_pending(id, capture);
+        if changed {
+            self.state.closes.set(queue);
+            if let Some(target) = self
+                .state
+                .leaf_focus
+                .with_untracked(|refs| refs.get(&capture.leaf).copied())
+            {
+                target.focus();
+            }
+        }
+        changed
     }
     /// Backend owner consumes the captured target, never the current active tab.
     pub(crate) fn confirm_close(&self, id: u64) -> Option<CloseCapture> {

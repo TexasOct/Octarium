@@ -49,7 +49,7 @@ fn row(name: &str) -> SessionRow {
         reading_namespace: 0,
         key,
         title: name.into(),
-        state: octarium_domain::RuntimeState::Dormant,
+        state: octarium_domain::RuntimeState::Running,
         revision: 0,
         generation: None,
         incarnation: Some(1),

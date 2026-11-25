@@ -587,7 +587,9 @@ fn completed_preparation_close_cancel_never_replays_or_becomes_fallback_selectio
         assert_eq!(e.view().active, Some(file("x")));
         let before = s.placements.get();
         let pane = Pane::new(&s);
-        pane.close(&PaneItem::File(file("x")));
+        let confirm =
+            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default());
+        pane.close_with(&PaneItem::File(file("x")), confirm.clone());
         assert!(s.file_navigation.borrow().is_none());
         let id = s.closes.get().requests[0].id;
         pane.cancel_close(id);
@@ -603,7 +605,7 @@ fn completed_preparation_close_cancel_never_replays_or_becomes_fallback_selectio
 
         // A later confirmed close retires A through its exact retained receipt.
         // The connection-free App fixture supplies only this backend seam.
-        pane.close(&PaneItem::File(file("x")));
+        pane.close_with(&PaneItem::File(file("x")), confirm);
         let id = s.closes.get().requests[0].id;
         let capture = pane.confirm_close(id).unwrap();
         let active = e

@@ -165,7 +165,7 @@ fn row(workspace: &WorkspaceKey, name: &str) -> SessionRow {
             session: SessionId::new(name),
         },
         title: name.into(),
-        state: octarium_domain::RuntimeState::Dormant,
+        state: octarium_domain::RuntimeState::Running,
         revision: 0,
         generation: None,
         incarnation: None,
@@ -250,9 +250,12 @@ fn workspace_destinations_and_canonical_placement_move_without_duplicate_tabs() 
         assert!(right.items().get().is_empty());
         state.model.update(|m| m.selected = Some(one));
         assert_eq!(right.items().get(), vec![PaneItem::Terminal(10)]);
-        // The logical binding has an identity, so closing still requires consent.
+        // Explicit confirmation policy requires consent before closing.
         // Without a retained controller/projection it cannot settle as success.
-        right.close(&PaneItem::Terminal(10));
+        right.close_with(
+            &PaneItem::Terminal(10),
+            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
+        );
         assert_eq!(right.items().get(), vec![PaneItem::Terminal(10)]);
         let requests = state.closes.get().requests;
         assert_eq!(requests.len(), 1);
@@ -517,18 +520,19 @@ fn stale_confirm_and_failure_keep_original_resource_and_layout() {
     });
 }
 #[test]
-fn closing_empty_primary_or_last_requires_confirmation_and_leaves_new_empty_id() {
+fn closing_empty_primary_or_last_closes_directly_and_confirmed_leaves_new_empty_id() {
     run(|| {
         let state = ViewState::fixture_unavailable();
         let pane = Pane::new(&state.for_leaf(0));
-        pane.close_leaf();
+        pane.close_leaf_with(
+            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
+        );
         let request = state.closes.get().requests[0].clone();
         assert!(state.topology.get().contains(LeafId(0)));
         pane.cancel_close(request.id);
         assert!(state.topology.get().contains(LeafId(0)));
         pane.close_leaf();
-        let id = state.closes.get().requests[0].id;
-        pane.confirm_close(id).unwrap();
+        assert!(state.closes.get().requests.is_empty());
         assert_eq!(state.topology.get().leaves(), vec![LeafId(1)]);
         assert_eq!(state.retained_leaf_ids(), vec![LeafId(0), LeafId(1)]);
     });
@@ -551,7 +555,9 @@ fn closing_current_pane_does_not_capture_or_retire_parked_resources() {
         });
         state.selected.set(None);
         let pane = Pane::new(&state);
-        pane.close_leaf();
+        pane.close_leaf_with(
+            crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
+        );
         let request = state.closes.get().requests[0].clone();
         assert!(request.capture.resources.is_empty());
         assert!(request.capture.background.is_empty());
@@ -636,7 +642,7 @@ fn canonical_workspace_round_trip_uses_logical_owner_not_global_rect() {
             assert!(state.placements.get().owns_capture(&capture));
             assert!(state.closes.get_untracked().requests.is_empty());
             state.closes.update(|q| {
-                q.request(capture.clone());
+                q.request(capture.clone(), Default::default());
             });
             let id = state.closes.get().requests[0].id;
             // Exercise exact result application with a test-authoritative
@@ -742,7 +748,7 @@ fn terminal_projection(state: &ViewState, request: u64) {
             request,
             crate::nsh::ui::hosts::terminal::Projection {
                 request,
-                state: computed(|| TerminalTabState::NotStarted),
+                state: computed(|| TerminalTabState::Running),
                 agent_kind: None,
                 agent: computed(|| None),
                 actions: TerminalActions {
@@ -801,15 +807,18 @@ fn canonical_transfer_guards_all_workspace_sources_before_any_change() {
                     LeafId(0),
                 );
                 state.closes.update(|q| {
-                    q.request(CloseCapture {
-                        leaf: LeafId(0),
-                        workspace: Some(a.clone()),
-                        request: 1,
-                        service: None,
-                        resources: vec![(item.clone(), identity)],
-                        background: vec![],
-                        whole_leaf: false,
-                    });
+                    q.request(
+                        CloseCapture {
+                            leaf: LeafId(0),
+                            workspace: Some(a.clone()),
+                            request: 1,
+                            service: None,
+                            resources: vec![(item.clone(), identity)],
+                            background: vec![],
+                            whole_leaf: false,
+                        },
+                        Default::default(),
+                    );
                     q.requests[0].phase = phase.clone();
                 });
                 state.model.update(|m| m.selected = Some(b));
@@ -997,15 +1006,18 @@ fn replacement_cancel_completion_and_workspace_policy_keep_exact_fences() {
         assert!(state.place_resource(old.clone(), LeafId(0)));
         assert!(state.place_resource(other.clone(), right));
         state.closes.update(|q| {
-            q.request(CloseCapture {
-                leaf: LeafId(0),
-                workspace: Some(a),
-                request: 1,
-                service: None,
-                resources: vec![(PaneItem::File(file), old.identity.clone())],
-                background: vec![],
-                whole_leaf: false,
-            });
+            q.request(
+                CloseCapture {
+                    leaf: LeafId(0),
+                    workspace: Some(a),
+                    request: 1,
+                    service: None,
+                    resources: vec![(PaneItem::File(file), old.identity.clone())],
+                    background: vec![],
+                    whole_leaf: false,
+                },
+                Default::default(),
+            );
         });
         assert!(!state.place_resource(new.clone(), right));
         let id = state.closes.get().requests[0].id;

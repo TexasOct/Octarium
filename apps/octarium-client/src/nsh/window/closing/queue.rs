@@ -2,6 +2,7 @@
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_ui_surface::dock::tiling::LeafId;
 
+use super::policy::ClosePrompt;
 use crate::nsh::window::pane::{
     item::PaneItem,
     placement::{Placements, ResourceIdentity, ResourcePlacementId},
@@ -47,14 +48,15 @@ pub(crate) enum ClosePhase {
     Unknown(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CloseRequest {
     pub(crate) id: u64,
     pub(crate) capture: CloseCapture,
     pub(crate) phase: ClosePhase,
+    pub(crate) prompt: ClosePrompt,
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct CloseQueue {
     next: u64,
     pub(crate) unavailable: bool,
@@ -62,7 +64,7 @@ pub(crate) struct CloseQueue {
 }
 
 impl CloseQueue {
-    pub(crate) fn request(&mut self, capture: CloseCapture) -> Option<u64> {
+    pub(crate) fn request(&mut self, capture: CloseCapture, prompt: ClosePrompt) -> Option<u64> {
         // Bound presentation work without dropping any retained pending capture.
         // A rejected burst is honest unavailability, never a successful close.
         if self.requests.len() >= 8 {
@@ -79,6 +81,7 @@ impl CloseQueue {
             id,
             capture,
             phase: ClosePhase::Confirming,
+            prompt,
         });
         Some(id)
     }
@@ -87,6 +90,18 @@ impl CloseQueue {
         self.requests.retain(|r| {
             r.id != id || matches!(r.phase, ClosePhase::Pending | ClosePhase::Unknown(_))
         });
+    }
+
+    pub(crate) fn cancel_pending(&mut self, id: u64, capture: &CloseCapture) -> bool {
+        let Some(index) = self
+            .requests
+            .iter()
+            .position(|r| r.id == id && &r.capture == capture && r.phase == ClosePhase::Pending)
+        else {
+            return false;
+        };
+        self.requests.remove(index);
+        true
     }
 
     /// Exactly-once admission. Backend owner retains this capture/receipt even

@@ -6,7 +6,10 @@ use nsh_core::{
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_surface::dock::tiling::LeafId;
 
-use crate::nsh::{ui::dock::confirmation::*, window::closing::queue::CloseQueue};
+use crate::nsh::{
+    ui::dock::confirmation::*,
+    window::closing::queue::{CloseCapture, CloseQueue},
+};
 
 thread_local! { static STATE: RefCell<Option<ViewState>> = const { RefCell::new(None) }; }
 #[component]
@@ -26,10 +29,10 @@ fn Fixture() -> impl IntoElement {
         whole_leaf: true,
     };
     state.closes.update(|q| {
-        q.request(capture.clone());
+        q.request(capture.clone(), Default::default());
         let mut second = capture;
         second.leaf = LeafId(1);
-        q.request(second);
+        q.request(second, Default::default());
     });
     let copy = signal_with(
         Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
@@ -40,6 +43,9 @@ fn Fixture() -> impl IntoElement {
     let pending_state = state.clone();
     let confirming_state = state.clone();
     view()
+        .relative()
+        .w_full()
+        .h_full()
         .child(close(state.clone(), copy.read_only()))
         .child(
             nsh_base::button()
@@ -101,7 +107,8 @@ fn mounted_queue_presents_one_native_dialog_and_pending_unknown_cannot_cancel() 
     );
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<Fixture>(|| ()));
-    let mut modals = HashMap::<NodeId, bool>::new();
+    let mut dialogs = HashMap::<NodeId, bool>::new();
+    let mut backdrop = None;
     let mut unknown = None;
     let mut assert_queue = None;
     let mut pending = None;
@@ -110,10 +117,20 @@ fn mounted_queue_presents_one_native_dialog_and_pending_unknown_cannot_cancel() 
     for item in core.commit().unwrap().items {
         match item {
             MountItem::Create {
-                id,
                 kind: ViewKind::Modal,
+                ..
             } => {
-                modals.insert(id, true);
+                panic!("close confirmation must mount inline in desktop::window(), not as ViewKind::Modal");
+            }
+            MountItem::ViewProps { id, props }
+                if props.test_id.as_deref() == Some("global-close-dialog") =>
+            {
+                dialogs.insert(id, true);
+            }
+            MountItem::ViewProps { id, props }
+                if props.test_id.as_deref() == Some("global-close-dialog-backdrop") =>
+            {
+                backdrop = Some(id);
             }
             MountItem::ViewProps { id, props }
                 if props.accessibility.label.as_deref() == Some("Unknown fixture") =>
@@ -135,30 +152,29 @@ fn mounted_queue_presents_one_native_dialog_and_pending_unknown_cannot_cancel() 
         }
     }
     assert_eq!(
-        modals.len(),
+        dialogs.len(),
         1,
         "a queue is not a collection of fullscreen sheets"
     );
-    let modal = *modals.keys().next().unwrap();
+    let dialog = *dialogs.keys().next().unwrap();
+    let backdrop = backdrop.expect("close dialog backdrop");
+    let bounds = core.measure(dialog).expect("close dialog bounds");
+    assert_eq!(bounds.frame.size, nsh_core::Size::new(Points(800.0), Points(600.0)));
     assert!(core.component_event(pending.unwrap(), EventKind::Press, &EventPayload::None));
-    let batch = core.commit().unwrap();
-    assert!(batch.items.iter().any(|item| matches!(item, MountItem::ModalConfig { config, .. } if !config.close_on_escape && !config.close_on_backdrop_press)));
-    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    core.commit().unwrap();
+    assert!(core.component_event(backdrop, EventKind::Press, &EventPayload::None));
     core.commit();
     assert!(core.component_event(assert_queue.unwrap(), EventKind::Press, &EventPayload::None));
     core.commit();
     assert!(core.component_event(unknown.unwrap(), EventKind::Press, &EventPayload::None));
-    let batch = core.commit().unwrap();
-    // Unknown has the same non-dismissible native config as Pending; a stable
-    // config need not be re-emitted in a delta batch.
-    assert!(!batch.items.iter().any(|item| matches!(item, MountItem::ModalConfig { config, .. } if config.close_on_escape || config.close_on_backdrop_press)));
-    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    core.commit().unwrap();
+    assert!(core.component_event(backdrop, EventKind::Press, &EventPayload::None));
     core.commit();
     assert!(core.component_event(assert_queue.unwrap(), EventKind::Press, &EventPayload::None));
     core.commit();
     assert!(core.component_event(confirming.unwrap(), EventKind::Press, &EventPayload::None));
     core.commit();
-    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    assert!(core.component_event(backdrop, EventKind::Press, &EventPayload::None));
     core.commit();
     // The presenter immediately replaces the cancelled top decision with the
     // remaining one. Assert custody, not a particular native-node reuse policy.
@@ -437,17 +453,28 @@ fn terminal_modal_scenario(root: &Root) {
     let mut parents = HashMap::new();
     let mut buttons = std::collections::HashSet::new();
     let mut confirm_text = None;
-    let mut modal = None;
-    let mut modal_count = 0;
+    let mut dialog = None;
+    let mut backdrop = None;
+    let mut dialog_count = 0;
     let confirm_label = I18n::new(SupportedLocale::EnUs).tr(MessageId::TerminalCloseAction, &[]);
     for item in batch.items {
         match item {
             MountItem::Create {
-                id,
                 kind: ViewKind::Modal,
+                ..
             } => {
-                modal_count += 1;
-                modal = Some(id);
+                panic!("terminal close confirmation must mount inline, not as ViewKind::Modal");
+            }
+            MountItem::ViewProps { id, props }
+                if props.test_id.as_deref() == Some("global-close-dialog") =>
+            {
+                dialog_count += 1;
+                dialog = Some(id);
+            }
+            MountItem::ViewProps { id, props }
+                if props.test_id.as_deref() == Some("global-close-dialog-backdrop") =>
+            {
+                backdrop = Some(id);
             }
             MountItem::Insert { parent, child, .. } => {
                 parents.insert(child, parent);
@@ -464,10 +491,11 @@ fn terminal_modal_scenario(root: &Root) {
         }
     }
     assert_eq!(
-        modal_count, 1,
+        dialog_count, 1,
         "external body must not mount a second local modal"
     );
-    let modal = modal.unwrap();
+    let modal = dialog.unwrap();
+    let backdrop = backdrop.expect("terminal close backdrop");
     let mut confirm = confirm_text.expect("production confirm label");
     while !buttons.contains(&confirm) {
         confirm = parents[&confirm];
@@ -480,8 +508,7 @@ fn terminal_modal_scenario(root: &Root) {
             .iter()
             .any(|i| matches!(i, MountItem::Delete { id } if *id == modal))
     );
-    assert!(pending.items.iter().any(|i| matches!(i, MountItem::ModalConfig { config, .. } if !config.close_on_escape && !config.close_on_backdrop_press)));
-    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    assert!(core.component_event(backdrop, EventKind::Press, &EventPayload::None));
     core.commit();
     assert!(core.component_event(
         probes["Check pending terminal decision"],
@@ -508,13 +535,10 @@ fn terminal_modal_scenario(root: &Root) {
     );
     assert!(!unknown.items.iter().any(|i| matches!(
         i,
-        MountItem::Create {
-            kind: ViewKind::Modal,
-            ..
-        }
+        MountItem::ViewProps { id, props }
+            if *id != modal && props.test_id.as_deref() == Some("global-close-dialog")
     )));
-    assert!(!unknown.items.iter().any(|i| matches!(i, MountItem::ModalConfig { config, .. } if config.close_on_escape || config.close_on_backdrop_press)));
-    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    assert!(core.component_event(backdrop, EventKind::Press, &EventPayload::None));
     core.commit();
     assert!(core.component_event(
         probes["Check unknown terminal decision"],
@@ -565,15 +589,18 @@ fn bounded_queue_does_not_evict_an_exact_pending_capture() {
     let mut q = CloseQueue::default();
     for leaf in 0..8 {
         assert!(
-            q.request(CloseCapture {
-                leaf: LeafId(leaf),
-                workspace: None,
-                request: 1,
-                service: None,
-                resources: vec![],
-                background: vec![],
-                whole_leaf: true
-            })
+            q.request(
+                CloseCapture {
+                    leaf: LeafId(leaf),
+                    workspace: None,
+                    request: 1,
+                    service: None,
+                    resources: vec![],
+                    background: vec![],
+                    whole_leaf: true
+                },
+                Default::default(),
+            )
             .is_some()
         );
     }
@@ -581,10 +608,13 @@ fn bounded_queue_does_not_evict_an_exact_pending_capture() {
     let id = q.requests[0].id;
     q.confirm(id);
     assert!(
-        q.request(CloseCapture {
-            leaf: LeafId(9),
-            ..capture.clone()
-        })
+        q.request(
+            CloseCapture {
+                leaf: LeafId(9),
+                ..capture.clone()
+            },
+            Default::default(),
+        )
         .is_none()
     );
     assert!(q.unavailable);

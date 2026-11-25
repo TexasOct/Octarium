@@ -1017,7 +1017,10 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
                 p.nodes.borrow()[&bc.id].node(),
             );
             let leaf = p.state.for_leaf(owner.0);
-            Pane::new(&leaf).close(&PaneItem::Session(ac.id.key.clone()));
+            Pane::new(&leaf).close_with(
+                &PaneItem::Session(ac.id.key.clone()),
+                crate::nsh::window::closing::policy::CloseRequirement::Confirm(Default::default()),
+            );
             let mut next = p.state.model.get_untracked();
             *next
                 .sessions

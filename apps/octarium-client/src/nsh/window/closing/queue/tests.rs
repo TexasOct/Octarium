@@ -17,15 +17,15 @@ fn capture() -> CloseCapture {
 fn cancel_and_failure_never_resolve_or_replay_pending() {
     let mut q = CloseQueue::default();
     let target = capture();
-    let id = q.request(target.clone()).unwrap();
+    let id = q.request(target.clone(), Default::default()).unwrap();
     q.cancel(id);
     assert!(q.requests.is_empty());
-    let id = q.request(target.clone()).unwrap();
+    let id = q.request(target.clone(), Default::default()).unwrap();
     assert_eq!(q.confirm(id), Some(target.clone()));
     assert_eq!(q.confirm(id), None);
     q.cancel(id);
     assert_eq!(q.requests.len(), 1);
-    assert_eq!(q.request(target.clone()), None);
+    assert_eq!(q.request(target.clone(), Default::default()), None);
     let mut stale = target.clone();
     stale.request += 1;
     assert!(!q.resolve(id, &stale));
@@ -34,7 +34,7 @@ fn cancel_and_failure_never_resolve_or_replay_pending() {
     q.cancel(id);
     assert_eq!(q.requests.len(), 1);
     assert_eq!(q.confirm(id), None);
-    assert_eq!(q.request(target.clone()), None);
+    assert_eq!(q.request(target.clone(), Default::default()), None);
     assert!(q.fail(id, &target, "confirmed failure".into(), false));
     assert!(!q.resolve(id, &target));
     assert_eq!(
@@ -46,7 +46,7 @@ fn cancel_and_failure_never_resolve_or_replay_pending() {
 fn only_exact_pending_capture_can_resolve() {
     let mut q = CloseQueue::default();
     let target = capture();
-    let id = q.request(target.clone()).unwrap();
+    let id = q.request(target.clone(), Default::default()).unwrap();
     assert!(!q.resolve(id, &target));
     q.confirm(id);
     assert!(!q.resolve(id + 1, &target));

@@ -291,3 +291,60 @@ fn adopt_nsh_runtime_captures_core_task_runtime_handle() {
     });
     assert_eq!(thread_name, "nsh-tasks-test");
 }
+
+#[test]
+fn desktop_window_declares_explicit_main_window_and_last_window_quit_mode() {
+    #[component]
+    fn WindowFixture() -> impl IntoElement {
+        super::desktop_window(|| view().optional_label(Some("Window body".into())))
+    }
+
+    let size = nsh_core::Size::new(Points(1180.0), Points(780.0));
+    let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, size);
+    let mut env = nsh_core::element::Environment::default();
+    env.os = nsh_core::platform::Os::MacOs;
+    core.set_environment(env);
+    core.mount_root(&Root::new::<WindowFixture>(|| ()));
+    let batch = core.commit().expect("initial commit batch");
+
+    let opened = batch.items.into_iter().find_map(|item| {
+        if let nsh_core::MountItem::Command {
+            id,
+            command: nsh_core::Command::Desktop(command),
+        } = item
+            && let nsh_core::desktop::DesktopCommand::OpenWindow(open) = *command
+        {
+            Some((id, open))
+        } else {
+            None
+        }
+    });
+
+    let (window_id, opened) =
+        opened.expect("NSH 0.7 app root must open an explicit desktop window");
+    assert_eq!(opened.options.id, "main");
+    assert_eq!(opened.options.attributes.title.as_deref(), Some("Octarium"));
+    assert_eq!(opened.options.default_size, Some(size));
+
+    assert!(core.component_event(
+        window_id,
+        nsh_core::EventKind::Window,
+        &nsh_core::EventPayload::Window(Box::new(nsh_core::desktop::WindowEvent::Closed {
+            cause: nsh_core::desktop::WindowCloseCause::ClosePress,
+        })),
+    ));
+    let close_batch = core.commit().expect("close commit batch");
+    let quit_emitted = close_batch.items.into_iter().any(|item| {
+        matches!(
+            item,
+            nsh_core::MountItem::Command {
+                command: nsh_core::Command::Desktop(command),
+                ..
+            } if matches!(*command, nsh_core::desktop::DesktopCommand::Quit)
+        )
+    });
+    assert!(
+        quit_emitted,
+        "closing the single Octarium window must emit DesktopCommand::Quit"
+    );
+}
