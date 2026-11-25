@@ -252,7 +252,7 @@ pub(crate) fn modal(
                         .accessibility_label(move || Some(tr(MessageId::SessionListClose).into()))
                         .absolute()
                         .inset_0()
-                        .bg(style::tint(ColorRole::Inset, 0.62))
+                        .bg(style::modal_scrim())
                         .on_press(move || opened.set(false)),
                 )
                 .child(
