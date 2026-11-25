@@ -91,11 +91,13 @@ pub(super) fn header(
     current: Memo<Vec<TranscriptRow>>,
     open: Memo<bool>,
     disclosable: Memo<bool>,
+    grouped: Memo<bool>,
     copy: ViewCopy,
 ) -> AnyElement {
     let id = row.get_untracked().id;
     let hovered = signal(false);
     let group = computed(move || row.with(|row| row.group));
+    let grouped_child = computed(move || !group.get() && grouped.get());
     let running = computed(move || {
         row.with(|row| {
             matches!(
@@ -146,14 +148,35 @@ pub(super) fn header(
                 .rounded(px(style::shape::COMPOSER_CONTROL))
                 .modern_type(typography::TOOL)
                 .style_when(
-                    move || !open.get() && !hovered.get() && !row.with(|row| row.work_footer),
+                    move || grouped_child.get() && !open.get(),
+                    |s| {
+                        s.min_h(px(26.0))
+                            .px(px(space::XS))
+                            .py(px(3.0))
+                            .gap(px(space::SM))
+                    },
+                )
+                .style_when(
+                    move || {
+                        disclosable.get()
+                            && !open.get()
+                            && !hovered.get()
+                            && !grouped_child.get()
+                            && !row.with(|row| row.work_footer)
+                    },
                     |s| s.bg(style::color(ColorRole::Inset)),
+                )
+                .style_when(
+                    move || group.get() && !open.get() && !hovered.get(),
+                    |s| s.bg(style::surface_tint()),
                 )
                 .text_color(move || {
                     style::color(if running.get() {
                         ColorRole::Accent
                     } else if open.get() || hovered.get() || alert.get().is_some() {
                         ColorRole::Body
+                    } else if grouped_child.get() && thinking.get() {
+                        ColorRole::Quiet
                     } else {
                         ColorRole::Muted
                     })
@@ -202,7 +225,7 @@ pub(super) fn header(
                                 level.color()
                             } else if row.with(|row| row.error && !row.group) {
                                 ColorRole::Danger
-                            } else if thinking.get() {
+                            } else if thinking.get() && !grouped_child.get() {
                                 ColorRole::Muted
                             } else {
                                 ColorRole::Quiet
@@ -264,7 +287,7 @@ pub(super) fn header(
                                 ),
                         ),
                 )
-                .child(activity::metadata(row, running)),
+                .child(activity::metadata(row, running, grouped)),
         )
         .child(
             // Notices remain readable without inventing an action. Only an
@@ -330,9 +353,9 @@ fn working(started: std::time::Instant, copy: ViewCopy) -> impl IntoElement {
         .flex_row()
         .items_center()
         .w(auto())
-        .px(px(space::SM))
+        .px(px(space::MD))
         .py(px(space::XS))
-        .gap(px(space::XS))
+        .gap(px(space::SM))
         .rounded_full()
         .bg(move || style::color(ColorRole::Accent).opacity(0.10))
         .border(px(dimension::BORDER))
@@ -340,19 +363,13 @@ fn working(started: std::time::Instant, copy: ViewCopy) -> impl IntoElement {
         .modern_type(typography::TOOL_META)
         .text_color(style::color(ColorRole::Accent))
         .child(
-            style::icon("loader-circle")
-                .w(px(dimension::TOOL_ICON))
-                .h(px(dimension::TOOL_ICON))
-                .style_when(|| !reduce_motion(), |s| s.animate_spin())
-                .accessibility_elements_hidden(true),
+            style::wave_dots(4.0, 14.0, || true).accessibility_elements_hidden(true),
         )
         .child(text(move || {
             copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionWorking, &[]))
         }))
         .child(
             text(move || crate::work_time::duration_text(elapsed.get()))
-                .tabular_nums()
-                .min_w(px(dimension::TOOL_DURATION_MIN))
-                .text_right(),
+                .tabular_nums(),
         )
 }

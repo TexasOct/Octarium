@@ -4,9 +4,12 @@
 //! come from Presentation/ActivityGroups, never UI matching. The view owns
 //! disclosure, focus and native geometry only.
 
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use nsh_core::prelude::*;
+use nsh_core::{
+    element::{LayoutTransition, Spring},
+    prelude::*,
+};
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_text::{
     TextDocument, image,
@@ -48,13 +51,41 @@ pub enum RowStyle {
 pub struct Reading {
     current: Memo<Vec<TranscriptRow>>,
     replies: Memo<HashMap<RowId, reply::Reply>>,
+    tail: ReadSignal<Rc<RefCell<TailTracker>>>,
+}
+
+struct TailTracker {
+    initialized: bool,
+    last_len: usize,
+    last_tail: Option<RowId>,
+    fresh_user: Option<RowId>,
 }
 
 impl Reading {
     pub fn new(current: Memo<Vec<TranscriptRow>>) -> Self {
+        let initial_rows = current.with_untracked(|rows| {
+            (
+                !rows.is_empty(),
+                rows.len(),
+                rows.last().map(|row| row.id),
+            )
+        });
+        let tracker = Rc::new(RefCell::new(TailTracker {
+            initialized: initial_rows.0,
+            last_len: initial_rows.1,
+            last_tail: initial_rows.2,
+            fresh_user: None,
+        }));
+        let tail = signal_with(tracker, SignalEquals::Never).read_only();
         Self {
             current,
-            replies: computed(move || current.with(|rows| reply::project(rows))),
+            replies: computed(move || {
+                current.with(|rows| {
+                    tail.with_untracked(|tracker| sync_tail(rows, tracker));
+                    reply::project(rows)
+                })
+            }),
+            tail,
         }
     }
 
@@ -70,6 +101,7 @@ impl Reading {
             disclosures,
             self.current,
             self.replies,
+            self.tail,
             style_kind,
             copy,
             computed(|| false),
@@ -99,13 +131,14 @@ fn row_in_context(
     disclosures: Disclosures,
     current: Memo<Vec<TranscriptRow>>,
     replies: Memo<HashMap<RowId, reply::Reply>>,
+    tail: ReadSignal<Rc<RefCell<TailTracker>>>,
     style_kind: RowStyle,
     copy: ViewCopy,
     grouped: Memo<bool>,
 ) -> AnyElement {
     when(
         move || row.with(|row| row.presentation == RowPresentation::User),
-        move || user_message(row, current, style_kind, copy),
+        move || user_message(row, current, tail, style_kind, copy),
     )
     .otherwise(move || {
         standard_message(
@@ -210,6 +243,50 @@ fn standard_message(
         }
         visited.get()
     });
+    let empty = move || {
+        compact.get()
+            && row.with(|row| {
+                !row.sections.iter().any(has_section_content) && row.summary.is_empty()
+            })
+    };
+    let reveal_region = element_ref();
+    let shown = std::cell::Cell::new(open.get_untracked());
+    let animating = signal(false);
+    let reveal_task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+        Rc::new(RefCell::new(None));
+    let cleanup_task = Rc::clone(&reveal_task);
+    cleanup(move || {
+        if let Some(handle) = cleanup_task.borrow_mut().take() {
+            handle.cancel();
+        }
+    });
+    effect(move || {
+        let is_open = open.get();
+        if !disclosable.get_untracked() {
+            shown.set(is_open);
+            animating.set(false);
+            return;
+        }
+        if shown.replace(is_open) == is_open {
+            return;
+        }
+        if let Some(handle) = reveal_task.borrow_mut().take() {
+            handle.cancel();
+        }
+        if reduce_motion() {
+            animating.set(false);
+            return;
+        }
+        let motion = LayoutTransition::spring(Spring::new(180.0));
+        reveal_region.animate_layout(motion);
+        animating.set(true);
+        let duration_ms = (motion.run_ms() as u64).max(1);
+        let task_slot = Rc::clone(&reveal_task);
+        *task_slot.borrow_mut() = Some(spawn(async move {
+            nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
+            animating.set(false);
+        }));
+    });
     view()
         .flex_col()
         .min_w(px(0.0))
@@ -247,6 +324,10 @@ fn standard_message(
                     .gap(px(space::XS))
             },
         )
+        .style_when(
+            move || empty() || (disclosable.get() && !open.get()),
+            |s| s.gap(px(0.0)),
+        )
         .child(
             view()
                 .flex_row()
@@ -259,6 +340,7 @@ fn standard_message(
                     current,
                     open,
                     disclosable,
+                    grouped,
                     copy,
                 ))
                 .child(reply::copy_action(
@@ -322,6 +404,7 @@ fn standard_message(
                 .child(
                     view()
                         .flex_col()
+                        .relative()
                         .min_w(px(0.0))
                         .w_full()
                         .gap(px(space::XS))
@@ -329,12 +412,38 @@ fn standard_message(
                             move || row.with(|row| row.group),
                             |s| {
                                 s.pl(px(dimension::ACTIVITY_ICON + dimension::TOOL_ROW_GAP))
-                                    .pb(px(space::SM))
+                                    .pr(px(space::SM))
+                                    .gap(px(1.0))
+                                    .pb(px(space::XS))
                             },
                         )
                         .child(when(
+                            move || is_group,
+                            move || {
+                                view()
+                                    .pointer_events(PointerEvents::None)
+                                    .absolute()
+                                    .left(px(dimension::TOOL_ROW_INSET_X
+                                        + dimension::ACTIVITY_ICON * 0.5))
+                                    .top(px(2.0))
+                                    .bottom(px(space::XS + 2.0))
+                                    .w(px(dimension::BORDER))
+                                    .bg(style::color(ColorRole::SoftBorder))
+                            },
+                        ))
+                        .child(when(
                             move || mount_children.get(),
                             move || {
+                                let child_tail = signal_with(
+                                    Rc::new(RefCell::new(TailTracker {
+                                        initialized: true,
+                                        last_len: 0,
+                                        last_tail: None,
+                                        fresh_user: None,
+                                    })),
+                                    SignalEquals::Never,
+                                )
+                                .read_only();
                                 if is_group {
                                     virtual_list(
                                         move || children_rows.with(Vec::len),
@@ -353,6 +462,7 @@ fn standard_message(
                                                         disclosures,
                                                         current,
                                                         replies,
+                                                        child_tail,
                                                         style_kind,
                                                         copy,
                                                         child_grouped,
@@ -367,8 +477,8 @@ fn standard_message(
                                         })
                                     })
                                     .viewport(ListViewport::Parent)
-                                    .estimated_item_size(px(dimension::TOOL_ROW_MIN))
-                                    .row_gap(px(space::XS))
+                                    .estimated_item_size(px(26.0))
+                                    .row_gap(px(1.0))
                                     .w_full()
                                     .min_w(px(0.0))
                                     .into_element()
@@ -382,6 +492,7 @@ fn standard_message(
                                                 disclosures,
                                                 current,
                                                 replies,
+                                                child_tail,
                                                 style_kind,
                                                 copy,
                                                 child_grouped,
@@ -393,15 +504,10 @@ fn standard_message(
                             },
                         )),
                 );
-            let empty = move || {
-                compact.get()
-                    && row.with(|row| {
-                        !row.sections.iter().any(has_section_content) && row.summary.is_empty()
-                    })
-            };
-            if row.with(|row| row.group) {
+            let payload: AnyElement = if row.with(|row| row.group) {
                 scroll()
                     .scrollbar(true)
+                    .flex_none()
                     .w_full()
                     .min_w(px(0.0))
                     .max_h(px(dimension::TOOL_GROUP_MAX))
@@ -414,24 +520,45 @@ fn standard_message(
                                 .border_color(style::color(ColorRole::SoftBorder))
                         },
                     )
-                    .style_when(move || disclosable.get() && !open.get(), |s| s.hidden())
-                    .style_when(empty, |s| s.hidden())
                     .child(body)
                     .into_element()
             } else {
-                body.style_when(
-                    move || compact.get(),
-                    |s| {
-                        s.bg(style::color(ColorRole::Pane))
-                            .rounded_b(px(style::shape::CODE))
-                            .border_t(px(dimension::BORDER))
-                            .border_color(style::color(ColorRole::SoftBorder))
-                    },
-                )
-                .style_when(move || disclosable.get() && !open.get(), |s| s.hidden())
-                .style_when(empty, |s| s.hidden())
+                body.flex_none()
+                    .style_when(
+                        move || compact.get(),
+                        |s| {
+                            s.bg(style::color(ColorRole::Pane))
+                                .rounded_b(px(style::shape::CODE))
+                                .border_t(px(dimension::BORDER))
+                                .border_color(style::color(ColorRole::SoftBorder))
+                        },
+                    )
+                    .into_element()
+            };
+            view()
+                .element_ref(&reveal_region)
+                .flex_col()
+                .w_full()
+                .min_w(px(0.0))
+                .style_with(move |s| {
+                    if empty() {
+                        s.hidden()
+                    } else if !disclosable.get() {
+                        s
+                    } else if open.get() {
+                        if animating.get() {
+                            s.overflow_hidden()
+                        } else {
+                            s
+                        }
+                    } else if animating.get() {
+                        s.overflow_hidden().h(px(0.0))
+                    } else {
+                        s.overflow_hidden().h(px(0.0)).invisible()
+                    }
+                })
+                .child(payload)
                 .into_element()
-            }
         })
         .child(reply::copy_action(
             row,
@@ -446,12 +573,57 @@ fn standard_message(
 
 /// User prose has no header/empty child wrapper and no in-bubble action inset.
 /// The full-width group owns hover across both the bubble and reserved metadata.
+fn sync_tail(rows: &[TranscriptRow], tail: &RefCell<TailTracker>) {
+    let mut state = tail.borrow_mut();
+    if !state.initialized {
+        if let Some(last) = rows.last() {
+            state.initialized = true;
+            state.last_len = rows.len();
+            state.last_tail = Some(last.id);
+        }
+    } else if let Some(last) = rows.last()
+        && rows.len() > state.last_len
+        && state.last_tail != Some(last.id)
+    {
+        state.last_len = rows.len();
+        state.last_tail = Some(last.id);
+        if last.presentation == RowPresentation::User {
+            state.fresh_user = Some(last.id);
+        }
+    } else {
+        state.last_len = rows.len();
+        state.last_tail = rows.last().map(|row| row.id);
+    }
+}
+
 fn user_message(
     row: ReadSignal<TranscriptRow>,
     current: Memo<Vec<TranscriptRow>>,
+    tail: ReadSignal<Rc<RefCell<TailTracker>>>,
     style_kind: RowStyle,
     copy: ViewCopy,
 ) -> AnyElement {
+    let row_id = row.get_untracked().id;
+    tail.with_untracked(|tracker| {
+        current.with_untracked(|rows| sync_tail(rows, tracker));
+    });
+    let fresh = tail.with_untracked(|tracker| {
+        let mut state = tracker.borrow_mut();
+        if state.fresh_user == Some(row_id) {
+            state.fresh_user = None;
+            true
+        } else {
+            false
+        }
+    });
+    let animate = fresh && !reduce_motion();
+    let emerged = signal(!animate);
+    if animate {
+        spawn(async move {
+            nsh_core::element::timer(std::time::Duration::from_millis(16)).await;
+            emerged.set(true);
+        });
+    }
     let sections = media::sections(row, current, style_kind, copy);
     let actions = each(
         move || {
@@ -466,35 +638,37 @@ fn user_message(
         |source| source.clone(),
         move |source, _| {
             let (id, sources) = source.get_untracked();
-            style::icon_action("copy")
-                .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                .opacity(0.0)
-                .group_hover_named("user-message", |s| s.opacity(1.0))
-                .group_focus_within_named("user-message", |s| s.opacity(1.0))
-                .accessibility_label(move || {
-                    Some(
-                        copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SubagentsCopy, &[]))
-                            .into(),
-                    )
-                })
-                .on_press(move || {
-                    if current.with_untracked(|rows| {
-                        crate::rows::find_row(rows, id).is_some_and(|row| {
-                            row.presentation == RowPresentation::User
-                                && user_copy_sources(row) == sources
-                        })
-                    }) {
-                        // Source joining/allocation is demand work, not a cost
-                        // for every mounted (or collapsed) Copy affordance.
-                        let raw = sources
-                            .iter()
-                            .map(|(_, text)| text.as_ref())
-                            .collect::<Vec<_>>()
-                            .join("\n\n");
-                        TextDocument::new(format!("user-source-{id:?}"), raw.into()).copy_source();
-                    }
-                })
+            style::copy_action_button(false, move || {
+                if current.with_untracked(|rows| {
+                    crate::rows::find_row(rows, id).is_some_and(|row| {
+                        row.presentation == RowPresentation::User
+                            && user_copy_sources(row) == sources
+                    })
+                }) {
+                    // Source joining/allocation is demand work, not a cost
+                    // for every mounted (or collapsed) Copy affordance.
+                    let raw = sources
+                        .iter()
+                        .map(|(_, text)| text.as_ref())
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    TextDocument::new(format!("user-source-{id:?}"), raw.into()).copy_source();
+                    true
+                } else {
+                    false
+                }
+            })
+            .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+            .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+            .opacity(0.0)
+            .group_hover_named("user-message", |s| s.opacity(1.0))
+            .group_focus_within_named("user-message", |s| s.opacity(1.0))
+            .accessibility_label(move || {
+                Some(
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SubagentsCopy, &[]))
+                        .into(),
+                )
+            })
         },
     );
     view()
@@ -504,6 +678,17 @@ fn user_message(
         .min_w(px(0.0))
         .gap(px(dimension::USER_MESSAGE_METADATA_GAP))
         .modern_type(typography::BODY)
+        .style_when(
+            move || animate,
+            |s| {
+                s.translate_y(move || px(if emerged.get() { 0.0 } else { 26.0 }))
+                    .scale(move || if emerged.get() { 1.0_f32 } else { 0.94_f32 })
+                    .opacity(move || if emerged.get() { 1.0_f32 } else { 0.0_f32 })
+                    .transition()
+                    .duration(250.0)
+                    .ease_out()
+            },
+        )
         .child(
             view()
                 .flex_col()
@@ -668,45 +853,46 @@ fn section_body(
                 // callback never reads the section's mutable item signal.
                 let (key, raw) = source.get_untracked();
                 let document_key = document_key.clone();
-                style::icon_action("copy")
-                    .style_when(
-                        move || compact.get(),
-                        |s| {
-                            s.w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                                .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                        },
+                style::copy_action_button(false, move || {
+                    if current.with_untracked(|rows| copy_source_is_current(rows, key, &raw)) {
+                        TextDocument::new(document_key.clone(), raw.clone().into()).copy_source();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .style_when(
+                    move || compact.get(),
+                    |s| {
+                        s.w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                            .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                    },
+                )
+                .accessibility_label(move || {
+                    Some(
+                        copy.with(|i18n| {
+                            // Presentation follows the already-keyed owning
+                            // item, not a whole-transcript search per section.
+                            // Activation below still validates live source.
+                            let notice =
+                                row.with(|row| row.activity_visual == ActivityVisual::Notice);
+                            if notice {
+                                i18n.borrow_mut().tr(
+                                    MessageId::SessionSupervisorCopySection,
+                                    &[(
+                                        "section",
+                                        octarium_i18n::message::UiValue::Text(
+                                            section.with(|s| s.label.clone()),
+                                        ),
+                                    )],
+                                )
+                            } else {
+                                i18n.borrow_mut().tr(MessageId::SubagentsCopy, &[])
+                            }
+                        })
+                        .into(),
                     )
-                    .accessibility_label(move || {
-                        Some(
-                            copy.with(|i18n| {
-                                // Presentation follows the already-keyed owning
-                                // item, not a whole-transcript search per section.
-                                // Activation below still validates live source.
-                                let notice =
-                                    row.with(|row| row.activity_visual == ActivityVisual::Notice);
-                                if notice {
-                                    i18n.borrow_mut().tr(
-                                        MessageId::SessionSupervisorCopySection,
-                                        &[(
-                                            "section",
-                                            octarium_i18n::message::UiValue::Text(
-                                                section.with(|s| s.label.clone()),
-                                            ),
-                                        )],
-                                    )
-                                } else {
-                                    i18n.borrow_mut().tr(MessageId::SubagentsCopy, &[])
-                                }
-                            })
-                            .into(),
-                        )
-                    })
-                    .on_press(move || {
-                        if current.with_untracked(|rows| copy_source_is_current(rows, key, &raw)) {
-                            TextDocument::new(document_key.clone(), raw.clone().into())
-                                .copy_source();
-                        }
-                    })
+                })
             },
         ))
         .into_element()

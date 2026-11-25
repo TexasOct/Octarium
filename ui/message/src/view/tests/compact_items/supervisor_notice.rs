@@ -37,21 +37,13 @@ pub(super) fn project_locale(
             crate::domain::HistoryApplyMode::Full,
         );
     }
+    // `WireTimelineItem` re-exports the domain item, so the wire shape is
+    // exercised by a serde round trip rather than a type conversion.
     let timeline: Vec<crate::domain::TimelineItem> =
         serde_json::from_value::<Vec<octarium_wire::conversation::WireTimelineItem>>(
-            serde_json::to_value(
-                state
-                    .timeline
-                    .iter()
-                    .map(octarium_wire::conversation::WireTimelineItem::from)
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap(),
+            serde_json::to_value(&state.timeline).unwrap(),
         )
-        .unwrap()
-        .into_iter()
-        .map(Into::into)
-        .collect();
+        .unwrap();
     let mut p = Presentation::default();
     let activities = std::collections::BTreeMap::new();
     p.update_read(
@@ -366,13 +358,9 @@ pub(super) fn wire_stream(
     stream: &crate::domain::session::projection::StreamingMessage,
 ) -> crate::domain::session::projection::StreamingMessage {
     serde_json::from_value::<octarium_wire::conversation::WireStreamingMessage>(
-        serde_json::to_value(octarium_wire::conversation::WireStreamingMessage::from(
-            stream,
-        ))
-        .unwrap(),
+        serde_json::to_value(stream).unwrap(),
     )
     .unwrap()
-    .into()
 }
 
 #[test]

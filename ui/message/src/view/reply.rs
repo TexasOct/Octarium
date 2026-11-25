@@ -134,33 +134,35 @@ pub(super) fn copy_action(
         |reply| reply.owner,
         move |reply, _| {
             let owner = reply.get_untracked().owner;
-            style::compact_icon_action("copy")
-                .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
-                .accessibility_label(move || {
-                    Some(
-                        copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionCopyReply, &[]))
-                            .into(),
-                    )
-                })
-                .on_press(move || {
-                    let captured = reply.get_untracked();
-                    if current
-                        .with_untracked(|rows| for_owner(rows, owner))
-                        .as_ref()
-                        == Some(&captured)
-                    {
-                        // Preserve section order and raw readable prose, separated
-                        // by the existing paragraph convention; no tool/Thinking.
-                        let text = captured
-                            .sections
-                            .iter()
-                            .map(|(_, text)| text.as_ref())
-                            .collect::<Vec<_>>()
-                            .join("\n\n");
-                        TextDocument::new(format!("reply-{owner:?}"), text.into()).copy_source();
-                    }
-                })
+            style::copy_action_button(true, move || {
+                let captured = reply.get_untracked();
+                if current
+                    .with_untracked(|rows| for_owner(rows, owner))
+                    .as_ref()
+                    == Some(&captured)
+                {
+                    // Preserve section order and raw readable prose, separated
+                    // by the existing paragraph convention; no tool/Thinking.
+                    let text = captured
+                        .sections
+                        .iter()
+                        .map(|(_, text)| text.as_ref())
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    TextDocument::new(format!("reply-{owner:?}"), text.into()).copy_source();
+                    true
+                } else {
+                    false
+                }
+            })
+            .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+            .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+            .accessibility_label(move || {
+                Some(
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionCopyReply, &[]))
+                        .into(),
+                )
+            })
         },
     )
 }

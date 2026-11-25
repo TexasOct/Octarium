@@ -100,9 +100,8 @@ impl Mounted {
                         }
                     }
                     MountItem::ViewStyle { id, mut style } => {
-                        if style
-                            .animation
-                            .is_some_and(|a| a.keyframes == Keyframes::Spin)
+                        if style.transition.is_some()
+                            && !style.background_color.is_transparent()
                         {
                             self.spinners.insert(id);
                         }
@@ -144,15 +143,9 @@ fn live_work_clock_advances_in_tenths_without_recreating_its_spinner() {
         core.next_task_timer(),
         Some(initial + std::time::Duration::from_millis(100))
     );
-    assert_eq!(mounted.spinners.len(), 1);
-    let spinner = *mounted.spinners.iter().next().unwrap();
-    let mut frame = nsh_core::Bounds::default();
-    let mut spinner_style = Box::new(mounted.styles[&spinner].clone());
-    mounted
-        .motions
-        .get_mut(&spinner)
-        .unwrap()
-        .step(0.0, &mut frame, &mut spinner_style);
+    assert_eq!(mounted.spinners.len(), 3);
+    let mut spinners = mounted.spinners.iter().copied().collect::<Vec<_>>();
+    spinners.sort();
     let elapsed_node = *mounted
         .texts
         .iter()
@@ -175,7 +168,7 @@ fn live_work_clock_advances_in_tenths_without_recreating_its_spinner() {
         mounted.collect(&mut core);
         assert_eq!(
             mounted.spinners.len(),
-            1,
+            3,
             "same work must keep animation owner"
         );
         core.component_event(
@@ -186,7 +179,7 @@ fn live_work_clock_advances_in_tenths_without_recreating_its_spinner() {
         mounted.collect(&mut core);
         assert_eq!(
             mounted.spinners.len(),
-            1,
+            3,
             "wire elapsed time reconstructs an instant, not a new work identity"
         );
         if step == 5 {
@@ -197,16 +190,7 @@ fn live_work_clock_advances_in_tenths_without_recreating_its_spinner() {
             );
             mounted.collect(&mut core);
         }
-        assert!(!mounted.removed.contains(&spinner));
-        let motion = mounted.motions.get_mut(&spinner).unwrap();
-        motion.step(step as f64 * 100.0, &mut frame, &mut spinner_style);
-        let degrees = motion
-            .extra()
-            .map_or(0.0, |extra| extra.rotate.to_degrees());
-        assert!(
-            (degrees - (step % 10) as f32 * 36.0).abs() < 0.1,
-            "continuous linear phase: {degrees}"
-        );
+        assert!(spinners.iter().all(|id| !mounted.removed.contains(id)));
     }
     // Delayed event loops catch up to real time, not a count of timer callbacks.
     clock.advance_to(initial + std::time::Duration::from_millis(4750));

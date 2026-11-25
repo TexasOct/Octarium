@@ -63,7 +63,11 @@ pub(super) fn visible_activity_status(row: &TranscriptRow) -> &str {
     }
 }
 
-pub(super) fn metadata(row: ReadSignal<TranscriptRow>, _running: Memo<bool>) -> AnyElement {
+pub(super) fn metadata(
+    row: ReadSignal<TranscriptRow>,
+    _running: Memo<bool>,
+    grouped: Memo<bool>,
+) -> AnyElement {
     // Group activity is already expressed by the leading disclosure. Keep its
     // factual count, but no duplicate Running label or trailing spinner.
     let tool_running = computed(move || {
@@ -158,21 +162,24 @@ pub(super) fn metadata(row: ReadSignal<TranscriptRow>, _running: Memo<bool>) -> 
                 .w(px(dimension::ACTIVITY_ICON))
                 .h(px(dimension::ACTIVITY_ICON))
                 .flex_none()
+                .items_center()
+                .justify_center()
                 .child(
-                    style::icon("loader-circle")
-                        .w_full()
-                        .h_full()
-                        .text_color(style::color(ColorRole::Accent))
+                    style::wave_dots(3.2, 12.0, move || tool_running.get())
                         .style_when(move || !tool_running.get(), |s| s.hidden())
-                        .style_when(
-                            move || tool_running.get() && !reduce_motion(),
-                            |s| s.animate_spin(),
-                        )
                         .accessibility_elements_hidden(true),
                 )
                 .child(each(
                     move || {
+                        let is_grouped = grouped.get();
                         row.with(|row| {
+                            if is_grouped
+                                && row.activity_visual == ActivityVisual::Thinking
+                                && !row.error
+                                && row.activity_state == Some(ActivityState::Succeeded)
+                            {
+                                return Vec::new();
+                            }
                             outcome(row)
                                 .map(|(name, _)| name)
                                 .into_iter()
@@ -182,8 +189,8 @@ pub(super) fn metadata(row: ReadSignal<TranscriptRow>, _running: Memo<bool>) -> 
                     |name| *name,
                     move |name, _| {
                         style::icon(name.get_untracked())
-                            .w(px(dimension::ACTIVITY_ICON))
-                            .h(px(dimension::ACTIVITY_ICON))
+                            .w(px(dimension::TOOL_ICON))
+                            .h(px(dimension::TOOL_ICON))
                             .text_color(move || {
                                 style::color(row.with(|row| {
                                     outcome(row).map_or(ColorRole::Quiet, |(_, color)| color)

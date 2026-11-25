@@ -12,14 +12,12 @@ use crate::{
 };
 
 fn project(message: NormalizedMessage) -> Vec<TranscriptRow> {
+    // `WireNormalizedMessage` re-exports the domain message, so the wire shape is
+    // exercised by a serde round trip rather than a type conversion.
     let message = serde_json::from_value::<octarium_wire::conversation::WireNormalizedMessage>(
-        serde_json::to_value(octarium_wire::conversation::WireNormalizedMessage::from(
-            &message,
-        ))
-        .unwrap(),
+        serde_json::to_value(&message).unwrap(),
     )
-    .unwrap()
-    .into();
+    .unwrap();
     let timeline = [TimelineItem::Message(message)];
     let mut presentation = Presentation::default();
     let activities = std::collections::BTreeMap::new();

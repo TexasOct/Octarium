@@ -263,6 +263,12 @@ impl Mounted {
             .filter(|s| s.animation.as_ref().is_some_and(|a| a.keyframes == key))
             .count()
     }
+    fn wave_transitions(&self) -> usize {
+        self.styles
+            .values()
+            .filter(|s| s.transition.is_some() && !s.background_color.is_transparent())
+            .count()
+    }
     fn is_descendant(&self, mut id: NodeId, ancestor: NodeId) -> bool {
         while let Some(&parent) = self.parents.get(&id) {
             if parent == ancestor {
@@ -309,7 +315,7 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
         core.mount_root(&Root::new::<ToolChain>(|| ()));
         let mut mounted = Mounted::default();
         mounted.collect(&mut core);
-        assert_eq!(mounted.animations(Keyframes::Spin), 1, "only child spins");
+        assert_eq!(mounted.wave_transitions(), 3, "only child waves");
         assert_eq!(mounted.animations(Keyframes::Pulse), 2);
         let group_header = mounted.labels["Collapse tool chain · 1 operation · Running"];
         let running_status = SessionLocale::new(Default::default())
@@ -333,12 +339,8 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
                 );
             }
             for (&id, style) in &mounted.styles {
-                if style
-                    .animation
-                    .as_ref()
-                    .is_some_and(|a| a.keyframes == Keyframes::Spin)
-                {
-                    assert!(mounted.is_descendant(id, child_header), "only child spins");
+                if style.transition.is_some() && !style.background_color.is_transparent() {
+                    assert!(mounted.is_descendant(id, child_header), "only child waves");
                     assert!(mounted.frames[&id].size.width.0 > 0.0);
                 }
             }
@@ -352,13 +354,13 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
         env.reduce_motion = true;
         core.set_environment(env);
         mounted.collect(&mut core);
-        assert_eq!(mounted.animations(Keyframes::Spin), 0);
+        assert_eq!(mounted.wave_transitions(), 0);
         assert_eq!(mounted.animations(Keyframes::Pulse), 0);
         assert_running_metadata(&mounted);
         env.reduce_motion = false;
         core.set_environment(env);
         mounted.collect(&mut core);
-        assert_eq!(mounted.animations(Keyframes::Spin), 1);
+        assert_eq!(mounted.wave_transitions(), 3);
         let duration = *mounted
             .texts
             .iter()
@@ -372,7 +374,7 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
             &nsh_core::EventPayload::None,
         );
         mounted.collect(&mut core);
-        assert_eq!(mounted.animations(Keyframes::Spin), 0);
+        assert_eq!(mounted.wave_transitions(), 0);
         assert_eq!(mounted.animations(Keyframes::Pulse), 0);
         assert_eq!(
             mounted.origin(duration),
@@ -437,7 +439,7 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
         );
         mounted.collect(&mut core);
         assert_eq!(
-            mounted.animations(Keyframes::Spin),
+            mounted.wave_transitions(),
             0,
             "Queued/Waiting never run"
         );
@@ -454,7 +456,7 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
             &nsh_core::EventPayload::None,
         );
         mounted.collect(&mut core);
-        assert_eq!(mounted.animations(Keyframes::Spin), 1);
+        assert_eq!(mounted.wave_transitions(), 3);
         assert_running_metadata(&mounted);
         core.component_event(
             mounted.labels["remove tools"],
@@ -462,7 +464,7 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
             &nsh_core::EventPayload::None,
         );
         mounted.collect(&mut core);
-        assert_eq!(mounted.animations(Keyframes::Spin), 0);
+        assert_eq!(mounted.wave_transitions(), 0);
         assert_eq!(mounted.animations(Keyframes::Pulse), 0);
     }
 }
@@ -483,7 +485,7 @@ fn mounted_standalone_running_tool_keeps_ax_status_and_spinner_without_visual_st
             .text(locale::activity_state(ActivityState::Running));
         let header = mounted.labels
             [&format!("Expand producer tool · actual command · {running_status} · 2.3s")];
-        assert_eq!(mounted.animations(Keyframes::Spin), 1);
+        assert_eq!(mounted.wave_transitions(), 3);
         assert!(!mounted.texts.iter().any(|(&id, text)| {
             text == &running_status
                 && mounted.is_descendant(id, header)
@@ -494,7 +496,7 @@ fn mounted_standalone_running_tool_keeps_ax_status_and_spinner_without_visual_st
             ..Default::default()
         });
         mounted.collect(&mut core);
-        assert_eq!(mounted.animations(Keyframes::Spin), 0);
+        assert_eq!(mounted.wave_transitions(), 0);
         // Reduced motion retains the icon and AX status instead of restoring text.
         assert!(mounted.labels.contains_key(&format!(
             "Expand producer tool · actual command · {running_status} · 2.3s"
@@ -633,7 +635,7 @@ fn mounted_collapsed_terminal_groups_are_neutral_and_expansion_preserves_child_o
                     );
                 }
             }
-            assert_eq!(mounted.animations(Keyframes::Spin), 0);
+            assert_eq!(mounted.wave_transitions(), 0);
             core.component_event(
                 header_id,
                 nsh_core::EventKind::Press,
@@ -780,4 +782,162 @@ fn expanded_groups_scroll_at_a_ceiling_but_plain_bodies_flow() {
         m.vertical_scrolls.is_empty(),
         "a standalone body flows with the page instead of becoming a window"
     );
+}
+
+#[component]
+fn CollapsibleGroupFixture() -> impl IntoElement {
+    let mut group = tool(ActivityState::Succeeded);
+    group.group = true;
+    group.activity_visual = ActivityVisual::Group;
+    group.sections.clear();
+    group.title = "reveal group".into();
+    group.summary.clear();
+    group.status = "2 operations".into();
+    group.children = (0..2)
+        .map(|index| {
+            let mut child = tool(ActivityState::Succeeded);
+            child.id = row(2500, 10 + index as u64, "").id;
+            child.title = format!("reveal child {index}");
+            child.summary.clear();
+            child
+        })
+        .collect();
+    group.id = row(2500, 1, "").id;
+    let source = signal(group);
+    let current = computed(move || vec![source.get()]);
+    let disclosures = signal(HashMap::new());
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view().flex_col().w_full().child(message_row(
+        source.read_only(),
+        disclosures,
+        current,
+        RowStyle::Session,
+        copy.read_only(),
+    ))
+}
+
+#[test]
+fn group_disclosure_animates_via_clipped_height_reveal_without_corner_shrink() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(360.0), Points(3000.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.mount_root(&Root::new::<CollapsibleGroupFixture>(|| ()));
+    let mut m = Mounted::default();
+    m.collect(&mut core);
+    let header = *m
+        .labels
+        .iter()
+        .find(|(label, _)| label.contains("reveal group"))
+        .expect("group disclosure header")
+        .1;
+
+    // Expand: scoped Spring(180) update without create/delete, and scroll grows cleanly.
+    assert!(core.component_event(
+        header,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    let expand_batch = core.commit().expect("expand commit");
+    assert!(
+        expand_batch.items.iter().any(|item| matches!(
+            item,
+            MountItem::LayoutAnimation(anim)
+                if anim.create.is_none()
+                    && anim.delete.is_none()
+                    && anim.update.is_some_and(|u| matches!(u.curve, nsh_core::LayoutCurve::Spring(_)))
+        )),
+        "expanding group uses scoped reveal motion: {:?}",
+        expand_batch.items
+    );
+    for item in &expand_batch.items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if let Some(label) = &props.accessibility.label {
+                    m.labels.insert(label.to_string(), *id);
+                }
+            }
+            MountItem::ScrollConfig {
+                id,
+                horizontal: false,
+                ..
+            } => {
+                m.vertical_scrolls.insert(*id);
+            }
+            MountItem::Insert { parent, child, .. } => {
+                m.parents.insert(*child, *parent);
+            }
+            MountItem::Frame { id, frame } => {
+                m.frames.insert(*id, *frame);
+            }
+            MountItem::ViewStyle { id, style } => {
+                m.styles.insert(*id, (**style).clone());
+            }
+            _ => {}
+        }
+    }
+    let child = m.header("reveal child 0");
+    let scroll = *m
+        .vertical_scrolls
+        .iter()
+        .find(|id| m.within(child, **id))
+        .expect("group payload scroll");
+    let reveal_region = m.parents[&scroll];
+    let open_scroll_frame = m.frames[&scroll];
+    let open_region_frame = m.frames[&reveal_region];
+    assert!(open_scroll_frame.size.width.0 > 200.0);
+    assert!(open_scroll_frame.size.height.0 > 20.0);
+    assert!(open_region_frame.size.height.0 >= open_scroll_frame.size.height.0);
+
+    // Collapse: reveal_region clips vertically to height 0 while keeping full width
+    // and keeping scroll at its natural frame (never shrinking toward (0,0)).
+    assert!(core.component_event(
+        header,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    let collapse_batch = core.commit().expect("collapse commit");
+    assert!(
+        collapse_batch.items.iter().any(|item| matches!(
+            item,
+            MountItem::LayoutAnimation(anim)
+                if anim.create.is_none()
+                    && anim.delete.is_none()
+                    && anim.update.is_some_and(|u| matches!(u.curve, nsh_core::LayoutCurve::Spring(_)))
+        )),
+        "collapsing group uses scoped reveal motion"
+    );
+    let mut collapsed_region_frame = open_region_frame;
+    let mut collapsed_scroll_frame = None;
+    for item in &collapse_batch.items {
+        match item {
+            MountItem::Frame { id, frame } if *id == reveal_region => {
+                collapsed_region_frame = *frame;
+            }
+            MountItem::Frame { id, frame } if *id == scroll => {
+                collapsed_scroll_frame = Some(*frame);
+            }
+            MountItem::ViewStyle { id, style } => {
+                m.styles.insert(*id, (**style).clone());
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        m.styles[&reveal_region].overflow_hidden,
+        "closing reveal clips overflow"
+    );
+    assert_eq!(
+        collapsed_region_frame.size.width.0, open_region_frame.size.width.0,
+        "collapsing keeps full width instead of shrinking toward a corner"
+    );
+    assert_eq!(collapsed_region_frame.size.height.0, 0.0);
+    if let Some(scroll_frame) = collapsed_scroll_frame {
+        assert_eq!(scroll_frame.size, open_scroll_frame.size);
+    }
 }
