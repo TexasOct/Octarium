@@ -410,6 +410,39 @@ pub fn action() -> View {
         .modern_type(typography::UI)
 }
 
+/// The one action a section commits to. A form with two primary buttons has no
+/// primary button, so alternatives use [`action`] or plain text instead.
+pub fn primary_action() -> View {
+    control_feedback(view())
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .h(px(dimension::CONTROL_HEIGHT))
+        .px(px(space::SM))
+        .gap(px(space::XS))
+        .rounded(px(shape::CONTROL))
+        .bg(color(ColorRole::Accent))
+        .text_color(color(ColorRole::OnAccent))
+        .hover(|s| s.bg(super::style::color(ColorRole::AccentHover)))
+        .modern_type(typography::UI)
+}
+
+/// A quiet alternative beside a primary action: no surface, secondary text.
+pub fn quiet_action() -> View {
+    control_feedback(view())
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .h(px(dimension::CONTROL_HEIGHT))
+        .px(px(space::XS))
+        .gap(px(space::XS))
+        .rounded(px(shape::CONTROL))
+        .text_color(color(ColorRole::Muted))
+        .modern_type(typography::UI)
+}
+
 /// A full-width control row (navigation rows, settings entries).
 pub fn row() -> View {
     control_feedback(row_frame())

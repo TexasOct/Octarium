@@ -276,7 +276,7 @@ fn card<M: FilesModel>(
                     ))
                     .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
                     .child(
-                        style::action()
+                        style::primary_action()
                             .label(move || tr(copy, MessageId::GitSetupCreate))
                             .disabled(move || model.with(|m| m.git().loading))
                             .on_press(move || {
@@ -317,7 +317,7 @@ fn card<M: FilesModel>(
                     ))
                     .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
                     .child(
-                        style::action()
+                        style::primary_action()
                             .label(move || tr(copy, MessageId::GitSetupSaveIdentity))
                             .disabled(move || model.with(|m| m.git().loading))
                             .on_press(move || {
@@ -364,7 +364,7 @@ fn card<M: FilesModel>(
                         .modern_secondary(),
                     )
                     .child(
-                        style::action()
+                        style::primary_action()
                             .label(move || tr(copy, MessageId::GitSetupCommitNow))
                             .disabled(move || {
                                 model.with(|m| {
@@ -408,7 +408,7 @@ fn card<M: FilesModel>(
                             .items_center()
                             .gap(px(space::SM))
                             .child(
-                                style::action()
+                                style::primary_action()
                                     .label(move || tr(copy, MessageId::GitSetupWorktreeCreate))
                                     .disabled(move || model.with(|m| m.git().loading))
                                     .on_press(move || {
@@ -430,7 +430,7 @@ fn card<M: FilesModel>(
                                     .child(text(move || tr(copy, MessageId::GitSetupWorktreeCreate))),
                             )
                             .child(
-                                style::action()
+                                style::quiet_action()
                                     .label(move || tr(copy, MessageId::GitSetupWorktreeLater))
                                     .on_press(move || {
                                         admit(&model, &later, || GitAction::DismissSetup(SetupStep::Worktree))
@@ -465,7 +465,7 @@ fn card<M: FilesModel>(
                         move || {
                             let open = open.clone();
                             let submit = submit.clone();
-                            style::action()
+                            style::primary_action()
                                 .label(move || tr(copy, MessageId::GitSetupWorktreeOpen))
                                 .on_press(move || {
                                     let Some(path) = worktree_path(&model) else {
@@ -509,7 +509,7 @@ fn card<M: FilesModel>(
                             .items_center()
                             .gap(px(space::SM))
                             .child(
-                                style::action()
+                                style::primary_action()
                                     .label(move || tr(copy, MessageId::GitSetupRemoteAdd))
                                     .disabled(move || model.with(|m| m.git().loading))
                                     .on_press(move || {
@@ -528,7 +528,7 @@ fn card<M: FilesModel>(
                                     .child(text(move || tr(copy, MessageId::GitSetupRemoteAdd))),
                             )
                             .child(
-                                style::action()
+                                style::quiet_action()
                                     .label(move || tr(copy, MessageId::GitSetupLater))
                                     .on_press(move || {
                                         admit(&model, &later, || {
@@ -555,7 +555,7 @@ fn card<M: FilesModel>(
             move || {
                 let submit = tool_submit.clone();
                 card_frame(copy).child(
-                    style::action()
+                    style::quiet_action()
                         .label(move || tr(copy, MessageId::GitSetupRetry))
                         .on_press(move || admit(&model, &submit, || GitAction::Probe))
                         .child(text(move || tr(copy, MessageId::GitSetupRetry))),
@@ -651,7 +651,7 @@ fn details<M: FilesModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> im
             move || model.with(|m| matches!(m.git().presence, GitPresence::Failed)),
             move || {
                 let submit = submit.clone();
-                style::action()
+                style::quiet_action()
                     .label(move || tr(copy, MessageId::GitSetupRetry))
                     .on_press(move || admit(&model, &submit, || GitAction::Probe))
                     .child(text(move || tr(copy, MessageId::GitSetupRetry)))

@@ -41,7 +41,12 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                     })
                     .modern_secondary(),
                 )
-                .child(each(
+                .child(
+                    // The tree is the only part of a pane that may grow wider
+                    // than the drawer; every other line stays inside it.
+                    style::quiet_scroll_x()
+                        .min_w(px(0.0))
+                        .child(each(
                     move || {
                         let rows = paths.with(|rows| rows.clone());
                         changes::rows_of(
@@ -59,7 +64,8 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                     },
                     move |row| (group, row.key.clone()),
                     move |row, _| status_row(row, folded, copy),
-                ))
+                        )),
+                )
                 .child(
                     text(move || {
                         if paths.with(Vec::len) > 200 {
