@@ -1,5 +1,5 @@
 //! GPUI Fast desktop host for the NSH app on macOS.
-//! Terminal and composer retain their AppKit input paths inside GPUI NativeView.
+//! Composer and Terminal share GPUI window composition and retain their AppKit input paths.
 use std::{process::ExitCode, rc::Rc, time::Instant};
 
 use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
@@ -10,7 +10,7 @@ use self::native::FocusGate;
 mod placement_tests;
 pub(super) mod presentation;
 #[cfg(test)]
-mod presentation_tests;
+mod tests;
 
 struct PresentedApp;
 
@@ -37,17 +37,26 @@ fn components(focus_gate: native::FocusGate) -> Components {
             let host = octarium_ui_sessions::composer::macos::native_host(move |name, value| {
                 events.emit(name, value);
             });
-            Box::new(native::direct::Direct::new(host, context, composer_gate.clone()))
+            Box::new(
+                native::Host::new(host)
+                    .with_context(context)
+                    .with_focus_gate(composer_gate.clone()),
+            )
         }),
     );
     components.register(
         octarium_ui_terminal::view::COMPONENT,
         Rc::new(move |context| {
             let events = context.clone();
-            let host = octarium_ui_terminal::view::native_host(move |name, value| {
-                events.emit(name, value);
-            });
-            Box::new(native::direct::Direct::new(host, context, focus_gate.clone()))
+            let host =
+                octarium_ui_terminal::view::native_host_over_workspace(move |name, value| {
+                    events.emit(name, value);
+                });
+            Box::new(
+                native::Host::new(host)
+                    .with_context(context)
+                    .with_focus_gate(focus_gate.clone()),
+            )
         }),
     );
     components

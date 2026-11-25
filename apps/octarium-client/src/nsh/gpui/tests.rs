@@ -19,6 +19,7 @@ fn content(regional: bool) -> AnyElement {
                 .element_ref(&outer)
                 .relative()
                 .w(px(300.))
+                .max_w(percentage(1.0))
                 .h(px(180.))
                 .p(px(10.))
                 .child(octarium_ui_theme::native::clip_scope(
@@ -29,6 +30,7 @@ fn content(regional: bool) -> AnyElement {
                             .element_ref(&inner)
                             .relative()
                             .w(px(260.))
+                            .max_w(percentage(1.0))
                             .h(px(140.))
                             .p(px(10.))
                             .child(octarium_ui_theme::native::clip_scope(
@@ -38,7 +40,7 @@ fn content(regional: bool) -> AnyElement {
                                     octarium_ui_theme::native::present(
                                         native("coverage-probe")
                                             .prop("sentinel", serde_json::json!(7)),
-                                        view().w(px(200.)).h(px(100.)),
+                                        view().w(px(200.)).max_w(percentage(1.0)).h(px(100.)),
                                         |native| native.w(px(200.)).h(px(100.)),
                                     )
                                 },
@@ -140,6 +142,40 @@ fn gpui_endpoint_has_no_hitbox_area_but_retains_slot_props_and_nested_clips() {
         serde_json::json!([[-20., -20., 300., 180., 12.], [-10., -10., 260., 140., 0.]])
     );
     assert_eq!(layout["holes"], serde_json::json!([]));
+}
+
+#[test]
+fn resizing_the_slot_updates_coverage_without_remounting_the_native_endpoint() {
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
+    let mut app = MenuHarness::new(&Root::new::<Regional>(|| ()), 600., 400.);
+    clock.advance_to(clock.now() + Duration::from_millis(40));
+    app.settle();
+    let (&id, _) = app
+        .components
+        .iter()
+        .find(|(_, name)| *name == "coverage-probe")
+        .unwrap();
+
+    for (window_width, slot_width, outer_width) in [(180., 140., 180.), (600., 200., 300.)] {
+        app.core
+            .set_viewport(nsh_core::Size::new(px(window_width), px(400.)));
+        app.settle();
+        clock.advance_to(clock.now() + Duration::from_millis(40));
+        app.settle();
+        assert_eq!(app.components[&id], "coverage-probe");
+        let size = app.frames[&id].size;
+        assert_eq!([size.width.0, size.height.0], [0., 0.]);
+        let layout = &app.component_props[&id]["gpuiLayout"];
+        assert_eq!(
+            layout["bounds"],
+            serde_json::json!([20., 20., slot_width, 100.])
+        );
+        assert_eq!(
+            layout["clips"][0],
+            serde_json::json!([-20., -20., outer_width, 180., 12.])
+        );
+    }
 }
 
 #[component]

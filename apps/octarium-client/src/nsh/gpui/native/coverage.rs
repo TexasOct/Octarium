@@ -26,7 +26,7 @@ thread_local! {
     static VISUAL_SIZES: RefCell<HashMap<usize, [f32; 2]>> = RefCell::default();
 }
 
-// GPUI 0.1.15 uses one rectangular surface bound as an input barrier, even
+// GPUI Fast uses one rectangular surface bound as an input barrier, even
 // where AppKit hitTest: declines. Submit a zero-area input anchor to GPUI while
 // this app-owned attachment expands its visual frame. Native ancestry remains
 // registered, preserving AppKit's real responder and press/drag/up capture.

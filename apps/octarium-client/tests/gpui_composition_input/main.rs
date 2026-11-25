@@ -8,8 +8,10 @@ mod terminal_fixture;
 #[path = "../../src/nsh/gpui"]
 mod nsh {
     mod native;
-    #[path = "../../../tests/gpui_composition_input/nsh_native_view.rs"]
-    mod nsh_native_view;
+    #[path = "../../../tests/gpui_composition_input/native_view_composer.rs"]
+    mod native_view_composer;
+    #[path = "../../../tests/gpui_composition_input/native_view_probe.rs"]
+    mod native_view_probe;
     #[path = "../../../tests/gpui_composition_input/nsh_probe.rs"]
     mod nsh_probe;
     mod presentation;
@@ -22,8 +24,10 @@ mod nsh {
             "basic" => probe::run(),
             "nsh" => nsh_probe::run(),
             "terminal" => terminal_probe::run(),
-            "nsh-native-view" => nsh_native_view::run(),
-            _ => unreachable!(),
+            "native-view-bare" => native_view_probe::run(false),
+            "native-view-nsh" => native_view_probe::run(true),
+            "native-view-composer" => native_view_composer::run(),
+            _ => panic!("unknown GPUI composition probe: {mode}"),
         }
     }
 }

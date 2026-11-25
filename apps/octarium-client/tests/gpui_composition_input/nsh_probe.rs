@@ -79,7 +79,16 @@ fn assert_native_hit(local: [f32; 2], covered: bool) {
     INPUTS.with_borrow(|inputs| {
         let input = inputs.first().expect("native input mounted");
         let win = input.window().unwrap();
-        assert_eq!(super::terminal_probe::hits_grid(&win, input, f64::from(slot[0] + local[0]), f64::from(slot[1] + local[1])), !covered, "native hit at {local:?}");
+        assert_eq!(
+            super::terminal_probe::hits_grid(
+                &win,
+                input,
+                f64::from(slot[0] + local[0]),
+                f64::from(slot[1] + local[1])
+            ),
+            !covered,
+            "native hit at {local:?}"
+        );
     });
 }
 fn assert_covered_point(name: &str) {
@@ -346,10 +355,12 @@ fn editor_has_keyboard() -> bool {
 /// A real AppKit mouse press and release through `NSApplication.sendEvent`,
 /// so AppKit's first-responder handling runs exactly as for a user click.
 pub(super) fn appkit_click(win: &NSWindow, p: [f32; 2]) {
-    let mtm = MainThreadMarker::new().unwrap();
     let height = win.contentView().unwrap().frame().size.height;
-    let location = NSPoint::new(f64::from(p[0]), height - f64::from(p[1]));
-    let app = NSApplication::sharedApplication(mtm);
+    appkit_click_at_window_point(win, NSPoint::new(f64::from(p[0]), height - f64::from(p[1])));
+}
+
+pub(super) fn appkit_click_at_window_point(win: &NSWindow, location: NSPoint) {
+    let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
     for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
         let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
             kind,
@@ -366,7 +377,7 @@ pub(super) fn appkit_click(win: &NSWindow, p: [f32; 2]) {
         app.sendEvent(&event);
     }
 }
-fn appkit_key(win: &NSWindow, text: &str, code: u16) {
+pub(super) fn appkit_key(win: &NSWindow, text: &str, code: u16) {
     let mtm = MainThreadMarker::new().unwrap();
     let app = NSApplication::sharedApplication(mtm);
     let s = NSString::from_str(text);
@@ -390,7 +401,7 @@ fn appkit_key(win: &NSWindow, text: &str, code: u16) {
 /// What an input method does: it sends composed text to the window's first
 /// responder, never to the surface, so a surface that cannot take composed text
 /// drops it no matter which field holds focus.
-fn appkit_ime(win: &NSWindow, marked: &str, committed: &str) {
+pub(super) fn appkit_ime(win: &NSWindow, marked: &str, committed: &str) {
     let Some(responder) = win.firstResponder() else {
         return;
     };
@@ -481,7 +492,7 @@ pub fn run() {
                     EDITOR.with_borrow_mut(|mounted| *mounted = Some(editor.clone()));
                     INPUTS.with_borrow_mut(|inputs| inputs.push(slot.clone()));
                 }
-                Box::new(super::native::direct::Direct::new(Box::new(Input(slot, editor)), context, gate.clone()))
+                Box::new(super::native::Host::new(Box::new(Input(slot, editor))).with_context(context).with_focus_gate(gate.clone()))
             }));
         }
         let h = cx.open_window(g::WindowOptions { show: true, focus: true, window_bounds: Some(g::WindowBounds::Windowed(g::Bounds::new(g::point(g::px(0.), g::px(0.)), g::size(g::px(500.), g::px(300.))))), ..Default::default() }, |w, cx| cx.new(|cx| {
@@ -503,7 +514,6 @@ pub fn run() {
             settle(&any, cx, 200).await;
             assert!(win.isKeyWindow(), "the probe window must have keyboard focus");
             // The composer editor holds the keyboard, as after typing in it.
-            let mounted = Retained::into_super(Retained::into_super(editor()));
             let slot = positions().lock().unwrap()["slot"];
             appkit_click(&win, [slot[0] + 200., slot[1] + 100.]);
             settle(&any, cx, 100).await;

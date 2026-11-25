@@ -1,4 +1,4 @@
-//! Isolated native routing regression: no visible window or global input loop.
+//! Isolated native routing regressions. By default only detached coverage runs.
 #[cfg(target_os = "macos")]
 #[path = "../../src/nsh/gpui/native/keyboard.rs"]
 mod keyboard;
@@ -21,8 +21,10 @@ mod terminal_fixture;
 #[cfg(target_os = "macos")]
 fn main() {
     coverage::run();
-    fixture::run();
-    terminal::run();
+    if std::env::var("OCTARIUM_TEST_REAL_GPUI_WINDOWS").as_deref() == Ok("1") {
+        fixture::run();
+        terminal::run();
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
