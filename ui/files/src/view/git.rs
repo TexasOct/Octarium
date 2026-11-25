@@ -163,6 +163,42 @@ pub fn git_panel_localized<M: FilesModel>(
     // A form the reader asked for, not a step the repository derived. It is
     // cleared as soon as the fact it writes becomes true.
     let requested = signal(None::<SetupStep>);
+    // The grip's own state: the height it settled at and the height a drag
+    // started from. Both are view state, reset when the drawer closes.
+    let split = signal(240.0_f32);
+    let history_rows = {
+        let model = model;
+        computed(move || {
+            model.with(|m| {
+                m.git()
+                    .scope
+                    .as_ref()
+                    .zip(m.git().snapshot.as_ref())
+                    .map(|(scope, snapshot)| {
+                        snapshot
+                            .value
+                            .log
+                            .iter()
+                            .take(100)
+                            .map(|commit| {
+                                (
+                                    scope.clone(),
+                                    m.git().generation,
+                                    GitCommitTarget {
+                                        service: snapshot.service.clone(),
+                                        workspace: snapshot.workspace.clone(),
+                                        repository: snapshot.repository.clone(),
+                                        commit: commit.clone(),
+                                    },
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            })
+        })
+    };
+    let drag = signal(None::<f32>);
     let submit: Rc<dyn Fn(GitIntent) -> Result<(), String>> = Rc::new(move |intent: GitIntent| {
         let scope = intent.scope.clone();
         let result = admit(intent);
@@ -361,14 +397,21 @@ pub fn git_panel_localized<M: FilesModel>(
                 ),
         )
         .child(
-            octarium_ui_theme::style::quiet_scroll()
+            view()
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.0))
+                // Two zones, one grip: changes above, history below. The reader
+                // decides which one gets the room.
                 .child(
-                    view()
-                        .px(px(dimension::FILE_TREE_INSET_X))
-                        .pb(px(space::SM))
-                        .gap(px(space::SM))
+                    octarium_ui_theme::style::quiet_scroll()
+                        .h(move || px(split.get()))
+                        .min_h(px(0.0))
+                        .child(
+                            view()
+                                .px(px(dimension::FILE_TREE_INSET_X))
+                                .pb(px(space::SM))
+                                .gap(px(space::SM))
                         .child(
                             text(move || {
                                 if model.with(|m| m.git().overview_pending) {
@@ -403,6 +446,41 @@ pub fn git_panel_localized<M: FilesModel>(
                             move || repository(&model),
                             move || presentation::status(model, copy),
                         ))
+                        ),
+                    ),
+                )
+                .child(
+                    nsh_base::resize_handle()
+                        .axis(nsh_core::geometry::Axis::Vertical)
+                        .edge(nsh_base::HandleEdge::Trailing)
+                        .accessibility_label(move || {
+                            Some(tr(copy, MessageId::GitLog).into())
+                        })
+                        .on_drag_start(move || drag.set(Some(split.get_untracked())))
+                        .on_drag_move(move |offset: &Points| {
+                            if let Some(origin) = drag.get_untracked() {
+                                // The band reports movement along its axis; the
+                                // band sits below the zone it resizes.
+                                split.set((origin - offset.0).clamp(80.0, 900.0));
+                            }
+                        })
+                        .on_drag_end(move |_: &Points| drag.set(None))
+                        .child(
+                            view()
+                                .w_full()
+                                .h(px(dimension::BORDER))
+                                .bg(style::color(style::ColorRole::SoftBorder)),
+                        ),
+                )
+                .child(
+                    octarium_ui_theme::style::quiet_scroll()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(
+                            view()
+                                .px(px(dimension::FILE_TREE_INSET_X))
+                                .pb(px(space::SM))
+                                .gap(px(space::SM))
                         .child(when(
                             move || repository(&model),
                             move || {
@@ -432,37 +510,18 @@ pub fn git_panel_localized<M: FilesModel>(
                             })
                             .modern_secondary(),
                         )
-                        .child(each(
-                            move || {
-                                model.with(|m| {
-                                    m.git()
-                                        .scope
-                                        .as_ref()
-                                        .zip(m.git().snapshot.as_ref())
-                                        .map(|(scope, snapshot)| {
-                                            snapshot
-                                                .value
-                                                .log
-                                                .iter()
-                                                .take(100)
-                                                .map(|commit| {
-                                                    (
-                                                        scope.clone(),
-                                                        m.git().generation,
-                                                        GitCommitTarget {
-                                                            service: snapshot.service.clone(),
-                                                            workspace: snapshot.workspace.clone(),
-                                                            repository: snapshot.repository.clone(),
-                                                            commit: commit.clone(),
-                                                        },
-                                                    )
-                                                })
-                                                .collect::<Vec<_>>()
+                        .child(virtual_list(
+                            move || history_rows.with(Vec::len),
+                            move |position| {
+                                let index = position.index();
+                                let history = history.clone();
+                                each(
+                                    move || {
+                                        history_rows.with(|rows| {
+                                            rows.get(index).cloned().into_iter().collect::<Vec<_>>()
                                         })
-                                        .unwrap_or_default()
-                                })
-                            },
-                            |row| HistoryIdentity(row.0.clone(), row.2.clone()),
+                                    },
+                                    |row| HistoryIdentity(row.0.clone(), row.2.clone()),
                             move |commit, _| {
                                 let history = history.clone();
                                 let row = commit.get_untracked();
@@ -512,17 +571,35 @@ pub fn git_panel_localized<M: FilesModel>(
                                             action: GitAction::Changes(identity.1.clone()),
                                         });
                                     })
+                                    // Two lines: what the commit says, then who
+                                    // wrote it. One line could only ever show one.
                                     .child(
-                                        text(move || {
-                                            let c = commit.get().2.commit;
-                                            format!(
-                                                "{} · {}",
-                                                c.oid.chars().take(8).collect::<String>(),
-                                                c.subject
+                                        view()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .child(
+                                                text(move || {
+                                                    let c = commit.get().2.commit;
+                                                    format!(
+                                                        "{} · {}",
+                                                        c.oid.chars().take(8).collect::<String>(),
+                                                        c.subject
+                                                    )
+                                                })
+                                                .whitespace_nowrap(),
                                             )
-                                        })
-                                        .whitespace_nowrap(),
+                                            .child(
+                                                text(move || commit.get().2.commit.author.clone())
+                                                    .modern_type(style::typography::SECONDARY)
+                                                    .text_color(style::color(
+                                                        style::ColorRole::Quiet,
+                                                    ))
+                                                    .whitespace_nowrap(),
+                                            ),
                                     )
+                            },
+                                )
                             },
                         ))
                         .child(

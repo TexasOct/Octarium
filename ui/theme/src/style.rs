@@ -500,14 +500,22 @@ pub fn files_tree_row() -> View {
 /// Exactly one semantic indentation slot per ancestor. A slot's trailing
 /// hairline joins across adjacent rows, including an expanded empty row.
 /// This is decoration only: it owns neither focus nor business identity.
+pub fn git_tree_guides(depth: usize) -> View {
+    tree_guides(depth, dimension::GIT_TREE_DEPTH)
+}
+
 pub fn files_tree_guides(depth: usize) -> View {
+    tree_guides(depth, dimension::FILE_TREE_DEPTH)
+}
+
+fn tree_guides(depth: usize, step: f32) -> View {
     view()
         .flex_row()
         .h_full()
         .flex_none()
-        .children((0..depth).map(|_| {
+        .children((0..depth).map(move |_| {
             view()
-                .w(px(dimension::FILE_TREE_DEPTH))
+                .w(px(step))
                 .h_full()
                 .flex_none()
                 .border_r(px(dimension::FILE_TREE_GUIDE_WIDTH))

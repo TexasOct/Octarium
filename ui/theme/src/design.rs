@@ -633,6 +633,9 @@ pub mod dimension {
     pub const FILE_TREE_ROW_RADIUS: f32 = 5.25;
     pub const FILE_TREE_ICON: f32 = 14.0;
     pub const FILE_TREE_DEPTH: f32 = 14.0;
+    /// Git trees are read, not navigated: a level costs less than in the Files
+    /// tree, where the deep path is the destination.
+    pub const GIT_TREE_DEPTH: f32 = 10.0;
     pub const FILE_TREE_GUIDE_WIDTH: f32 = 0.5;
     pub const FILE_ROW_INSET: f32 = 9.0;
     pub const FILE_ROW_GAP: f32 = 7.5;

@@ -94,7 +94,7 @@ fn status_row(
         .items_center()
         .min_w(px(0.0))
         .h(px(dimension::FILE_TREE_ROW_HEIGHT))
-        .child(dynamic(move || style::files_tree_guides(depth)))
+        .child(dynamic(move || style::git_tree_guides(depth)))
         .child(when(move || row.get().directory, {
             let folded = folded;
             move || {
