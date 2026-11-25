@@ -81,7 +81,7 @@ impl Artwork {
     }
 }
 
-pub(super) fn source(
+pub(crate) fn source(
     kind: &TreeProjectionKind,
     name: &str,
     expanded: bool,

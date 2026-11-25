@@ -39,6 +39,8 @@ use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
 use super::FilesModel;
 use crate::git::reader::{GitAction, GitIntent, GitPresence, GitScope, GitView};
 use crate::git::setup::SetupStep;
+use crate::navigator::projection::TreeProjectionKind;
+use crate::view::files::icons;
 
 /// Opens a linked worktree the pane just created as an application workspace.
 /// Registration and navigation belong to the host; the pane knows only the
@@ -595,13 +597,29 @@ pub fn git_panel_localized<M: FilesModel>(
                                 let available = Rc::new(available);
                                 let enabled = available.clone();
                                 let label = key.clone();
-                                let folder_icon = if expanded { "chevron-down" } else { "chevron-right" };
 
                                 read_button()
-                                    .pl(px(space::SM + entry.depth as f32 * 12.0))
+                                    .h(px(dimension::FILE_TREE_ROW_HEIGHT))
+                                    .gap(px(space::XS))
+                                    .rounded(px(dimension::FILE_TREE_ROW_RADIUS))
                                     .accessibility_label(move || Some(label.clone().into()))
                                     .disabled(move || disabled.get() || (!directory && !enabled()))
-                                    .child(when(move || directory, move || style::icon(folder_icon)))
+                                    .child(when(move || directory, {
+                                        let icon_name = entry.name.clone();
+                                        move || {
+                                            let icon_name = icon_name.clone();
+                                            nsh_core::element::svg(move || {
+                                                icons::source(
+                                                    &TreeProjectionKind::Directory,
+                                                    &icon_name,
+                                                    expanded,
+                                                    false,
+                                                )
+                                            })
+                                            .size(px(dimension::FILE_TREE_ICON))
+                                            .flex_none()
+                                        }
+                                    }))
                                     .child(when(
                                         move || !directory,
                                         move || {

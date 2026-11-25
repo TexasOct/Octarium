@@ -6,7 +6,7 @@
 //! the workspace editor, never a session composer.
 
 mod drawer;
-mod icons;
+pub(crate) mod icons;
 pub use drawer::{FILES_DRAWER, FilesDrawerPage};
 mod resources;
 pub use octarium_api::files::operations::FileCreateKind;
