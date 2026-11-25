@@ -28,7 +28,6 @@ pub struct HistoryStatus {
     pub stale: bool,
     pub pages: usize,
     pub has_older: bool,
-    pub has_newer: bool,
     /// Retained encoded page payload only, not decoded heap, caller-held pages or RSS.
     pub cached_bytes: usize,
     /// Content revision; changes when the paging owner installs a page or jumps.

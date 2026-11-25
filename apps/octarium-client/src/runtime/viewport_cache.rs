@@ -1,4 +1,9 @@
 //! Private display-only excerpts. The cache never supplies a session reading.
+//!
+//! One entry is the reading window, not one element: the visible rows plus a
+//! screen of context above and below (bounded by `CapturedViewport`). The
+//! window is what a switch paints and what the anchor positions inside; an
+//! element alone would restore a pinned row with blank space around it.
 use std::{
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -34,7 +39,7 @@ pub(crate) struct Handoff {
     pub(crate) anchor: octarium_ui_message::navigation::ViewportAnchor,
 }
 
-const BUDGET: usize = 4 * 1024 * 1024;
+const BUDGET: usize = 16 * 1024 * 1024;
 const MAX_ENTRIES: usize = 64;
 const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -93,11 +98,12 @@ pub(super) struct Cache {
 }
 
 impl Cache {
-    pub(super) fn open(root: PathBuf) -> Self {
-        Self::open_document(root, false)
-    }
     pub(super) fn open_bookmarks(root: PathBuf) -> Self {
         Self::open_document(root, true)
+    }
+    /// Preview content that never reaches disk.
+    pub(super) fn memory() -> Self {
+        Self::default()
     }
     fn open_document(root: PathBuf, markers: bool) -> Self {
         let store = PrivateBlobStore::new(
@@ -154,21 +160,25 @@ impl Cache {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let mut excerpt = Excerpt {
+        let mut entry = Excerpt {
             key: key.clone(),
             source: source.clone(),
             capture: Arc::new(capture.clone()),
             saved: u64::try_from(saved).unwrap_or(u64::MAX),
             checksum: String::new(),
         };
-        excerpt.checksum = excerpt.checksum();
-        let entry = Arc::new(excerpt);
+        if self.store.is_some() {
+            entry.checksum = entry.checksum();
+        }
+        let entry = Arc::new(entry);
         self.entries.insert(key.clone(), entry.clone());
-        self.pending.insert(key.clone(), entry);
         trim_memory(&mut self.entries);
-        trim_memory(&mut self.pending);
-        self.flush_at
-            .get_or_insert_with(|| Instant::now() + FLUSH_INTERVAL);
+        if self.store.is_some() {
+            self.pending.insert(key.clone(), entry);
+            trim_memory(&mut self.pending);
+            self.flush_at
+                .get_or_insert_with(|| Instant::now() + FLUSH_INTERVAL);
+        }
     }
 
     pub(super) fn flush(&mut self, now: Instant) {
@@ -333,20 +343,48 @@ pub(crate) fn fixture_preview(key: SessionKey, service: ServiceId, since: Instan
     }
 }
 
+/// Drop the retired content cache from earlier builds. Preview text is
+/// process-local now, so `transcript-cache-v1` holds only stale excerpts; the
+/// durable half lives in `session-bookmarks-v1` and contains no text.
+pub(super) fn remove_legacy_excerpt_cache(root: &std::path::Path) {
+    // Best effort: a missing directory, a foreign owner or a transient IO error
+    // never blocks startup. Nothing but our own discarded cache is removed.
+    let _ = std::fs::remove_dir_all(root.join("transcript-cache-v1"));
+}
+
 impl Worker {
     pub(super) fn remember_viewports(&mut self, keys: impl IntoIterator<Item = SessionKey>) {
         for key in keys {
-            if !self.inbox.bookmark_failed(&key)
-                && let Some((marker, source)) = self.inbox.reading_marker(&key)
-            {
+            if let Some((marker, source)) = self.inbox.reading_marker(&key) {
                 self.bookmarks.capture(&key, &marker, source);
             }
             // A passive sample of the fallback tail must not erase the old bookmark.
-            if !self.inbox.bookmark_failed(&key)
-                && let Some((capture, source)) = self.inbox.stamped_viewport(&key)
-            {
+            if let Some((capture, source)) = self.inbox.stamped_viewport(&key) {
                 self.viewport_cache.capture(&key, capture, source);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_retired_excerpt_cache_is_removed_and_bookmarks_survive() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("transcript-cache-v1");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("previews.json"), b"[]").unwrap();
+        let bookmarks = root.path().join("session-bookmarks-v1");
+        std::fs::create_dir_all(&bookmarks).unwrap();
+        std::fs::write(bookmarks.join("previews.json"), b"[]").unwrap();
+
+        remove_legacy_excerpt_cache(root.path());
+
+        assert!(!legacy.exists());
+        assert!(bookmarks.join("previews.json").exists());
+        // Calling it again on a clean directory is a no-op.
+        remove_legacy_excerpt_cache(root.path());
     }
 }

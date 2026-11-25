@@ -524,7 +524,7 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
                     },
                 )
                 .unwrap();
-            if let Some(entry) = viewport_cache::Cache::open(client_dir.clone()).get(&key)
+            if let Some(entry) = viewport_cache::Cache::open_bookmarks(client_dir.clone()).get(&key)
                 && (following || entry.capture.bookmark.is_some())
                 && verify(&entry.source)
             {
@@ -603,30 +603,29 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
             m.request == request && m.sessions.iter().any(|row| row.key == key)
         });
         visible(&restarted, &ready);
-        let first = wait_model(&restarted, |m| m.history.contains_key(&key));
+        let first = wait_model(&restarted, |m| {
+            m.history.contains_key(&key)
+                && m.sessions
+                    .iter()
+                    .any(|row| row.key == key && !row.transcript.is_empty())
+        });
         assert!(first.viewport_previews.is_empty());
         let reading = &first.history[&key];
+        // The saved position is 360 entries behind the live window. A restore
+        // never reads history to reach it: the pane opens on the live reading
+        // instead of parking on a position it cannot prove against it.
         assert!(
-            !reading.navigation.following && reading.restore_failure.is_none(),
-            "deep position missed: {:?}, failure={:?}, rows={} ",
-            reading.navigation,
-            reading.restore_failure,
-            first
-                .sessions
-                .iter()
-                .find(|r| r.key == key)
-                .unwrap()
-                .transcript
-                .len()
+            reading.navigation.following && reading.navigation.anchor.is_none(),
+            "a windowed restart must open at the live reading: {:?}",
+            reading.navigation
         );
-        let anchor = reading.navigation.anchor.expect("resolved a fresh row");
-        assert_eq!(anchor.intra, 2.0);
+        assert_eq!(reading.status.pages, 0);
         let row = first.sessions.iter().find(|r| r.key == key).unwrap();
-        assert!(row.transcript.iter().any(|r| r.id == anchor.row));
+        assert!(!row.transcript.is_empty(), "the live window is painted");
         return;
     }
     if !following {
-        let target = viewport_cache::Cache::open(client_dir.clone())
+        let target = viewport_cache::Cache::open_bookmarks(client_dir.clone())
             .get(&key)
             .unwrap()
             .capture

@@ -90,7 +90,10 @@ impl Connection {
                 terminal: worker_terminal,
                 terminals: worker_terminals,
                 editors: worker_editors,
-                viewport_cache: viewport_cache::Cache::open(client_directory.clone()),
+                viewport_cache: {
+                    viewport_cache::remove_legacy_excerpt_cache(&client_directory);
+                    viewport_cache::Cache::memory()
+                },
                 bookmarks: viewport_cache::Cache::open_bookmarks(client_directory.clone()),
                 viewport_handoffs: Default::default(),
                 backend: BackendOwner::new(profile, client_directory),

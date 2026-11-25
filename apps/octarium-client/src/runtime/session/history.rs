@@ -12,8 +12,6 @@ pub(crate) struct HistoryView {
     pub(crate) status: crate::HistoryStatus,
     pub(crate) join: HistoryJoin,
     pub(crate) has_earlier: bool,
-    pub(crate) has_newer: bool,
-    pub(crate) restore_failure: Option<octarium_ui_message::navigation::BookmarkFailure>,
     pub(crate) navigation: NavigationView,
 }
 
@@ -47,7 +45,6 @@ impl Worker {
             .filter(|demand| demand.matches(self.model.request, Some(&observation.service)))
             .map(|demand| demand.visible_keys(self.model.request, Some(&observation.service)))
             .unwrap_or_else(|| observation.pending_hints.iter().cloned().collect());
-        let mut locating = HashSet::new();
         for key in visible {
             let handoff_mounted = self.viewport_handoffs.get(&key).is_some_and(|preview| {
                 preview.mounted.load(Ordering::Acquire)
@@ -69,22 +66,14 @@ impl Worker {
                     .get(&key)
                     .or_else(|| self.viewport_cache.get(&key))
             {
-                if !self.inbox.resume_current_bookmark(&key, &entry.capture) {
-                    if self
-                        .inbox
-                        .resume_around(&key, &entry.capture, &observation.backend)
-                    {
-                        self.viewport_handoffs.remove(&key);
-                        locating.insert(key);
-                    } else if let Some((rows, namespace)) =
+                if !self.inbox.resume_current_bookmark(&key, &entry.capture)
+                    && let Some((rows, namespace)) =
                         self.inbox.current_reading(&key, &observation.service)
-                        && let Some(row) = self.model.sessions.iter_mut().find(|row| row.key == key)
-                        && (row.reading_namespace != namespace
-                            || !Arc::ptr_eq(&row.transcript, &rows))
-                    {
-                        row.transcript = rows;
-                        row.reading_namespace = namespace;
-                    }
+                    && let Some(row) = self.model.sessions.iter_mut().find(|row| row.key == key)
+                    && (row.reading_namespace != namespace || !Arc::ptr_eq(&row.transcript, &rows))
+                {
+                    row.transcript = rows;
+                    row.reading_namespace = namespace;
                 }
             }
         }
@@ -103,7 +92,7 @@ impl Worker {
         let mut changed = previous != self.model.history.len();
         let dirtied = removed;
         for row in &mut self.model.sessions {
-            if !available(&row.key) || locating.contains(&row.key) {
+            if !available(&row.key) {
                 continue;
             }
             if let Some((rows, namespace)) =
@@ -122,8 +111,6 @@ impl Worker {
                     .history_join(&row.key)
                     .unwrap_or(HistoryJoin::NoBoundary),
                 has_earlier: paging.is_some_and(|paging| paging.has_older),
-                has_newer: paging.is_some_and(|paging| paging.has_newer),
-                restore_failure: self.inbox.bookmark_failure(&row.key),
                 navigation: self.inbox.history_navigation(&row.key).unwrap_or_default(),
             };
             changed |= self.model.history.get(&row.key) != Some(&view);
@@ -159,8 +146,8 @@ fn history_status(
     paging: Option<octarium_ui_sessions::controller::mailbox::PagingView>,
     reader_revision: u64,
 ) -> crate::HistoryStatus {
-    let (load, pages, has_older, has_newer, cache_revision, stale) = match paging {
-        None => (crate::HistoryLoad::NotLoaded, 0, false, false, 0, false),
+    let (load, pages, has_older, cache_revision, stale) = match paging {
+        None => (crate::HistoryLoad::NotLoaded, 0, false, 0, false),
         Some(paging) => {
             let load = match (
                 paging.error,
@@ -180,7 +167,6 @@ fn history_status(
                 load,
                 paging.pages,
                 paging.has_older,
-                paging.has_newer,
                 paging.revision,
                 paging.stale,
             )
@@ -191,7 +177,6 @@ fn history_status(
         stale,
         pages,
         has_older,
-        has_newer,
         cached_bytes: 0,
         cache_revision,
         reader_revision,
