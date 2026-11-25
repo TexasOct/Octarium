@@ -3,9 +3,9 @@
 //! The retained native composer is mounted once below the reading column;
 //! model and layout updates change its proposal, not its native identity.
 
+mod flight;
 #[cfg(test)]
 mod tests;
-mod flight;
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
@@ -176,9 +176,14 @@ pub(crate) fn conversation_reading(
             })
         })
     });
-    let history_gap_row = computed(move || {
-        history_key.get().and_then(|source| {
-            model.with(|model| model.history.get(&source.0).and_then(|view| view.gap_row))
+    let history_detached = computed(move || {
+        history_key.get().is_some_and(|source| {
+            model.with(|model| {
+                model
+                    .history
+                    .get(&source.0)
+                    .is_some_and(|view| view.join.is_detached())
+            })
         })
     });
     let navigation_view = computed(move || {
@@ -222,7 +227,7 @@ pub(crate) fn conversation_reading(
         }),
         has_earlier: history_has_earlier,
         has_newer: history_has_newer,
-        gap_row: history_gap_row,
+        detached: history_detached,
         request_generation,
         // A history request carries its dispatch generation: the worker must
         // not enqueue a demand admitted under an older publication.
@@ -622,13 +627,7 @@ pub(crate) fn conversation_reading(
                             rows,
                             reading,
                             message_navigation.clone(),
-                            computed(move || {
-                                session_key.get().and_then(|key| {
-                                    model.with(|m| {
-                                        m.history.get(&key).and_then(|v| v.restore_failure)
-                                    })
-                                })
-                            }),
+                            history_detached,
                             copy,
                         )),
                     available_height,

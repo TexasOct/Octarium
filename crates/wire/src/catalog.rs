@@ -188,6 +188,8 @@ pub enum WireQuery {
         before: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         anchor: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        strict_anchor: bool,
     },
     PreviewSessionHistory {
         session: WireSessionKey,
@@ -267,10 +269,12 @@ impl TryFrom<WireQuery> for Query {
                 session,
                 before,
                 anchor,
+                strict_anchor,
             } => Query::SessionHistoryPage {
                 session: session.to_api()?,
                 before,
                 anchor,
+                strict_anchor,
             },
             WireQuery::PreviewSessionHistory { session, source } => Query::PreviewSessionHistory {
                 session: session.to_api()?,
@@ -351,10 +355,12 @@ impl TryFrom<&Query> for WireQuery {
                 session,
                 before,
                 anchor,
+                strict_anchor,
             } => Self::SessionHistoryPage {
                 session: session.into(),
                 before: before.clone(),
                 anchor: anchor.clone(),
+                strict_anchor: *strict_anchor,
             },
             Query::PreviewSessionHistory { session, source } => {
                 Self::PreviewSessionHistory {
@@ -2783,6 +2789,7 @@ mod tests {
                 session: session.clone(),
                 before: Some("opaque-token".into()),
                 anchor: None,
+                strict_anchor: false,
             },
             Query::TerminalAgents {
                 workspace: workspace.clone(),
@@ -3260,6 +3267,30 @@ mod tests {
     }
 
     #[test]
+    fn strict_history_anchor_is_opt_in_on_the_wire() {
+        let encode = |strict_anchor| {
+            let request = Query::SessionHistoryPage {
+                session: sample_session(),
+                before: None,
+                anchor: Some("anchor".into()),
+                strict_anchor,
+            };
+            serde_json::to_value(WireQuery::try_from(&request).unwrap()).unwrap()
+        };
+        for strict_anchor in [false, true] {
+            let json = encode(strict_anchor);
+            assert_eq!(
+                json.get("strict_anchor").and_then(|value| value.as_bool()),
+                strict_anchor.then_some(true)
+            );
+            let wire: WireQuery = serde_json::from_value(json).unwrap();
+            assert!(
+                matches!(Query::try_from(wire).unwrap(), Query::SessionHistoryPage { strict_anchor: decoded, .. } if decoded == strict_anchor)
+            );
+        }
+    }
+
+    #[test]
     fn every_query_has_a_nonempty_fixture_and_roundtrips() {
         let session = sample_session();
         let workspace = sample_workspace();
@@ -3270,6 +3301,7 @@ mod tests {
                 session: session.clone(),
                 before: Some("opaque-token".into()),
                 anchor: None,
+                strict_anchor: false,
             },
             Query::TerminalAgents {
                 workspace: workspace.clone(),

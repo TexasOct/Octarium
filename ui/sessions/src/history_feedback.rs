@@ -11,6 +11,9 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
         has_earlier,
         local_failure,
         at_start,
+        at_newer_edge,
+        has_newer,
+        load_newer,
         retry,
         copy,
     } = feedback;
@@ -22,7 +25,7 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
     });
     // This overlay is a sibling of the scroll, not part of its extent. Fast
     // reads have no visual loading flash. Ending a request disposes its delay.
-    view()
+    let earlier = view()
         .absolute()
         .pointer_events(PointerEvents::BoxNone)
         .top(px(space::SM))
@@ -121,5 +124,47 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                         .text_color(style::color(ColorRole::Body)),
                     )
             },
-        ))
+        ));
+    let newer = view()
+        .absolute()
+        .bottom(px(space::SM))
+        .left(px(0.0))
+        .right(px(0.0))
+        .flex_row()
+        .justify_center()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(when(
+            move || at_newer_edge.get() && has_newer.is_some_and(|has| has.get()),
+            move || {
+                let load_newer = load_newer.clone();
+                nsh_base::button()
+                    .h(px(26.0))
+                    .px(px(space::MD))
+                    .rounded_full()
+                    .bg(style::color(ColorRole::Overlay))
+                    .disabled(move || {
+                        status
+                            .and_then(|s| s.get())
+                            .is_some_and(|s| s.load.is_loading())
+                    })
+                    .on_press(move || load_newer())
+                    .child(
+                        text(move || {
+                            let id = match status.and_then(|s| s.get()).map(|s| s.load) {
+                                Some(HistoryLoad::LoadingNewer) => MessageId::SessionHistoryLoading,
+                                Some(HistoryLoad::Failed(_)) => MessageId::SessionHistoryFailed,
+                                _ => MessageId::SessionHistoryLoadNewer,
+                            };
+                            copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
+                        })
+                        .modern_type(typography::TOOL_META),
+                    )
+            },
+        ));
+    view()
+        .absolute()
+        .inset(px(0.0))
+        .pointer_events(PointerEvents::BoxNone)
+        .child(earlier)
+        .child(newer)
 }

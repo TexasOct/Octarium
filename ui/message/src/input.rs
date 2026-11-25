@@ -25,6 +25,7 @@ pub enum TranscriptRevision<'a> {
         start: u64,
         pages: u64,
     },
+    Detached(u64),
     Child {
         identity: &'a str,
         evidence: &'a str,
@@ -55,6 +56,7 @@ pub enum StoredRevision {
         start: u64,
         pages: u64,
     },
+    Detached(u64),
     Child {
         identity: Arc<str>,
         evidence: Arc<str>,
@@ -73,6 +75,7 @@ impl TranscriptRevision<'_> {
                     evidence: old_evidence,
                 },
             ) => identity == old_identity.as_ref() && evidence == old_evidence.as_ref(),
+            (Self::Detached(value), StoredRevision::Detached(old)) => value == *old,
             (Self::Canonical(value), StoredRevision::Canonical(old)) => value == *old,
             (
                 Self::Windowed { revision, start },
@@ -107,6 +110,7 @@ impl TranscriptRevision<'_> {
                 identity: identity.into(),
                 evidence: evidence.into(),
             },
+            Self::Detached(value) => StoredRevision::Detached(value),
             Self::Canonical(value) => StoredRevision::Canonical(value),
             Self::Windowed { revision, start } => StoredRevision::Windowed { revision, start },
             Self::Paged {

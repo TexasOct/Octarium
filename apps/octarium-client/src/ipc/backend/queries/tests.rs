@@ -50,7 +50,7 @@ fn count_bounded_history_page_roundtrips_in_fragments() {
         let decoded: WireQueryRequest = serde_json::from_value(call.arguments.clone()).unwrap();
         let query = Query::try_from(decoded.query).unwrap();
         assert!(
-            matches!(query, Query::SessionHistoryPage { session, before: Some(token), anchor: None } if session == expected_key && token == "opaque-before")
+            matches!(query, Query::SessionHistoryPage { session, before: Some(token), anchor: None, .. } if session == expected_key && token == "opaque-before")
         );
         let result = QueryResult::SessionHistoryPage(Arc::new(server_page));
         let encoded = serde_json::to_vec(&WireQueryResult::try_from(&result).unwrap()).unwrap();
@@ -79,6 +79,7 @@ fn count_bounded_history_page_roundtrips_in_fragments() {
             session: key.clone(),
             before: Some("opaque-before".into()),
             anchor: None,
+            strict_anchor: false,
         },
     )
     .unwrap();

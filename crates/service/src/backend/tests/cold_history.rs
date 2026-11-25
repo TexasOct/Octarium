@@ -285,14 +285,36 @@ fn starting_pi_promotes_the_same_saved_revision_to_a_full_reducer_state() {
 fn retry_after_an_append_reads_the_new_revision_instead_of_serving_the_old_window() {
     let mut h = harness();
     let key = h.session_key("pi-cold-retry");
-    let path = cold_fixture(&h, &key, 300);
+    let path = cold_fixture(&h, &key, 600);
     open_cold(&mut h, &key, &path);
+    let owner = octarium_api::backend::HistoryPageOwner::default();
+    let browse = |h: &mut Harness, before, anchor| {
+        let request = h
+            .backend
+            .history_page_query(
+                Query::SessionHistoryPage {
+                    session: key.clone(),
+                    before,
+                    anchor,
+                    strict_anchor: false,
+                },
+                owner.clone(),
+            )
+            .unwrap();
+        h.worker.inner.pump();
+        settle(h, &request)
+    };
+    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(old))) = browse(&mut h, None, None)
+    else {
+        panic!("page before append");
+    };
+    let old_cursor = old.next_older.clone().expect("older page");
     let mut bytes = fs::read(&path).unwrap();
     bytes.extend_from_slice(
         format!(
             "{}\n",
             serde_json::json!({
-                "type": "message", "id": "entry-300", "parentId": "entry-299",
+                "type": "message", "id": "entry-600", "parentId": "entry-599",
                 "message": {"role": "user", "content": "appended outside"}
             })
         )
@@ -326,12 +348,31 @@ fn retry_after_an_append_reads_the_new_revision_instead_of_serving_the_old_windo
     let RequestPoll::Ready(Ok(QueryResult::History(batch))) = settle(&mut h, &query) else {
         panic!("retried exact history");
     };
-    assert_eq!(batch.entries.len(), 301);
+    assert_eq!(batch.entries.len(), 601);
     assert_eq!(
         batch.entries.last().and_then(|entry| entry.meta.id.clone()),
-        Some("entry-300".into())
+        Some("entry-600".into())
     );
-    assert_eq!(batch.leaf_id.as_deref(), Some("entry-300"));
+    assert_eq!(batch.leaf_id.as_deref(), Some("entry-600"));
+    assert!(h.worker.inner.cold_history(&key.session).is_some());
+    assert!(matches!(browse(&mut h, Some(old_cursor), None),
+        RequestPoll::Ready(Err(error)) if error.code == ErrorCode::HistoryResetRequired));
+    let boundary = old
+        .entries
+        .first()
+        .and_then(|entry| entry.meta.id.clone())
+        .unwrap();
+    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(recovered))) =
+        browse(&mut h, None, Some(boundary))
+    else {
+        panic!("fresh exclusive anchored page on new proof");
+    };
+    assert_ne!(old.view, recovered.view);
+    assert_eq!(recovered.entries.len(), 88);
+    assert_eq!(
+        recovered.entries.last().unwrap().meta.id.as_deref(),
+        Some("entry-87")
+    );
 }
 
 #[test]
@@ -592,4 +633,88 @@ fn busy_registry_does_not_mask_an_actual_disk_append_during_cold_refresh() {
     let error = opening.history_error.as_ref().expect("retryable failure");
     assert_eq!(error.code, ErrorCode::ReadFailed);
     assert!(error.detail.contains("Retry"));
+}
+
+#[test]
+fn connection_history_pages_isolate_cold_views_under_churn_and_revoke_pending_reads() {
+    use octarium_api::backend::HistoryPageOwner;
+
+    let mut h = harness();
+    let key = h.session_key("pi-cold-owned-pages");
+    let path = cold_fixture(&h, &key, 1600);
+    open_cold(&mut h, &key, &path);
+    assert!(h.worker.inner.cold_history(&key.session).is_some());
+
+    let a = HistoryPageOwner::default();
+    let b = HistoryPageOwner::default();
+    let query = |before| Query::SessionHistoryPage {
+        session: key.clone(),
+        before,
+        anchor: None,
+        strict_anchor: false,
+    };
+    let observe = |h: &mut Harness, owner: &HistoryPageOwner, before| {
+        let request = h
+            .backend
+            .history_page_query(query(before), owner.clone())
+            .unwrap();
+        h.worker.inner.pump();
+        settle(h, &request)
+    };
+    let page = |result| match result {
+        RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(page))) => page,
+        other => panic!("expected history page, got {other:?}"),
+    };
+    let first = page(observe(&mut h, &a, None));
+    let second = page(observe(&mut h, &b, None));
+    assert_eq!(first.entries, second.entries);
+    assert_ne!(first.view, second.view);
+    let a_token = first.next_older.clone().unwrap();
+    let b_token = second.next_older.clone().unwrap();
+    for (owner, other_token) in [(&a, &b_token), (&b, &a_token)] {
+        assert!(matches!(observe(&mut h, owner, Some(other_token.clone())),
+            RequestPoll::Ready(Err(error)) if error.code == ErrorCode::HistoryResetRequired));
+    }
+    let another = page(observe(&mut h, &a, None));
+    assert_ne!(first.view, another.view);
+    // Exceed both the old shared cursor capacity and the registry view cap.
+    for _ in 0..66 {
+        page(observe(&mut h, &b, None));
+    }
+    let older = page(observe(&mut h, &a, Some(a_token)));
+    assert_eq!(first.view, older.view);
+    assert_ne!(first.entries, older.entries);
+    assert_eq!(
+        page(observe(&mut h, &a, another.next_older.clone())).view,
+        another.view
+    );
+
+    let pending = h
+        .backend
+        .history_page_query(query(None), b.clone())
+        .unwrap();
+    h.worker.inner.pump();
+    assert!(matches!(pending.try_poll().unwrap(), RequestPoll::Pending));
+    b.revoke();
+    assert!(matches!(settle(&mut h, &pending),
+        RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Closed));
+    // Also revoke after native IO but before the service adopts the result.
+    let c = HistoryPageOwner::default();
+    let produced = h
+        .backend
+        .history_page_query(query(None), c.clone())
+        .unwrap();
+    h.worker.inner.pump();
+    for job in std::mem::take(&mut *h.jobs.lock().unwrap()) {
+        job();
+    }
+    assert!(matches!(produced.try_poll().unwrap(), RequestPoll::Pending));
+    c.revoke();
+    assert!(matches!(settle(&mut h, &produced),
+        RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Closed));
+    assert!(h.worker.inner.cold_history(&key.session).is_some());
+    assert_eq!(
+        page(observe(&mut h, &a, older.next_older.clone())).view,
+        first.view
+    );
 }

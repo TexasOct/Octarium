@@ -44,6 +44,7 @@ fn setup() -> (ServiceId, Fence) {
             },
             incarnation: 1,
             authority: None,
+            connection: None,
             native: NativeSessionIdentity::new(
                 SessionId("native".into()),
                 NativeSessionRef::file("unused"),
@@ -59,7 +60,13 @@ fn opaque_continuation_is_scoped_and_expires_without_caching_payloads() {
     let readers = PageReaders::default();
     let (service, fence) = setup();
     let page = readers
-        .admit(service.clone(), fence.clone(), None, None, Instant::now())
+        .admit(
+            service.clone(),
+            fence.clone(),
+            None,
+            PageAnchor::Hint(None),
+            Instant::now(),
+        )
         .unwrap()
         .read(open)
         .unwrap();
@@ -69,7 +76,7 @@ fn opaque_continuation_is_scoped_and_expires_without_caching_payloads() {
             service.clone(),
             fence.clone(),
             Some(&token),
-            None,
+            PageAnchor::Hint(None),
             Instant::now(),
         )
         .unwrap()
@@ -80,20 +87,38 @@ fn opaque_continuation_is_scoped_and_expires_without_caching_payloads() {
     foreign.incarnation += 1;
     assert!(
         readers
-            .admit(service.clone(), foreign, Some(&token), None, Instant::now())
+            .admit(
+                service.clone(),
+                foreign,
+                Some(&token),
+                PageAnchor::Hint(None),
+                Instant::now()
+            )
             .is_err()
     );
     let mut foreign = service.clone();
     foreign.epoch += 1;
     assert!(
         readers
-            .admit(foreign, fence.clone(), Some(&token), None, Instant::now())
+            .admit(
+                foreign,
+                fence.clone(),
+                Some(&token),
+                PageAnchor::Hint(None),
+                Instant::now()
+            )
             .is_err()
     );
     drop(readers.take_cleanup(Instant::now() + TTL, false));
     assert!(
         readers
-            .admit(service, fence, Some(&token), None, Instant::now())
+            .admit(
+                service,
+                fence,
+                Some(&token),
+                PageAnchor::Hint(None),
+                Instant::now()
+            )
             .is_err()
     );
 }
@@ -104,13 +129,25 @@ fn job_reservations_are_bounded_and_returned_on_drop() {
     let jobs: Vec<_> = (0..JOBS)
         .map(|_| {
             readers
-                .admit(service.clone(), fence.clone(), None, None, Instant::now())
+                .admit(
+                    service.clone(),
+                    fence.clone(),
+                    None,
+                    PageAnchor::Hint(None),
+                    Instant::now(),
+                )
                 .unwrap()
         })
         .collect();
     assert_eq!(
         readers
-            .admit(service.clone(), fence.clone(), None, None, Instant::now())
+            .admit(
+                service.clone(),
+                fence.clone(),
+                None,
+                PageAnchor::Hint(None),
+                Instant::now()
+            )
             .err()
             .unwrap()
             .error
@@ -120,7 +157,7 @@ fn job_reservations_are_bounded_and_returned_on_drop() {
     drop(jobs);
     assert!(
         readers
-            .admit(service, fence, None, None, Instant::now())
+            .admit(service, fence, None, PageAnchor::Hint(None), Instant::now())
             .is_ok()
     );
 }
@@ -130,7 +167,13 @@ fn view_and_cursor_retention_are_count_bounded() {
     let (service, fence) = setup();
     for _ in 0..VIEWS + 2 {
         readers
-            .admit(service.clone(), fence.clone(), None, None, Instant::now())
+            .admit(
+                service.clone(),
+                fence.clone(),
+                None,
+                PageAnchor::Hint(None),
+                Instant::now(),
+            )
             .unwrap()
             .read(open)
             .unwrap();
@@ -152,7 +195,13 @@ fn view_and_cursor_retention_are_count_bounded() {
         }
     }
     let first = readers
-        .admit(service.clone(), fence.clone(), None, None, Instant::now())
+        .admit(
+            service.clone(),
+            fence.clone(),
+            None,
+            PageAnchor::Hint(None),
+            Instant::now(),
+        )
         .unwrap()
         .read(|_| Ok(Box::new(Repeating(HistoryCursorScope::new()))))
         .unwrap();
@@ -164,7 +213,7 @@ fn view_and_cursor_retention_are_count_bounded() {
                 service.clone(),
                 fence.clone(),
                 Some(&token),
-                None,
+                PageAnchor::Hint(None),
                 Instant::now(),
             )
             .unwrap()
@@ -175,7 +224,13 @@ fn view_and_cursor_retention_are_count_bounded() {
     }
     assert!(
         readers
-            .admit(service, fence, Some(&first_token), None, Instant::now())
+            .admit(
+                service,
+                fence,
+                Some(&first_token),
+                PageAnchor::Hint(None),
+                Instant::now()
+            )
             .unwrap()
             .read(|_| panic!("existing reader"))
             .is_err()
@@ -195,7 +250,13 @@ fn in_use_reader_survives_expiration_and_refreshes_after_io() {
     let readers = PageReaders::default();
     let (service, fence) = setup();
     let page = readers
-        .admit(service.clone(), fence.clone(), None, None, Instant::now())
+        .admit(
+            service.clone(),
+            fence.clone(),
+            None,
+            PageAnchor::Hint(None),
+            Instant::now(),
+        )
         .unwrap()
         .read(open)
         .unwrap();
@@ -232,7 +293,7 @@ fn in_use_reader_survives_expiration_and_refreshes_after_io() {
         .unwrap()
         .touched = before;
     readers
-        .admit(service, fence, Some(&token), None, before)
+        .admit(service, fence, Some(&token), PageAnchor::Hint(None), before)
         .unwrap()
         .read(|_| panic!("existing reader"))
         .unwrap();
@@ -256,7 +317,7 @@ fn retirement_waits_for_registry_drain_and_cleanup_admission() {
     let (service, fence) = setup();
     assert!(readers.retirement_ready().unwrap());
     readers
-        .admit(service, fence, None, None, Instant::now())
+        .admit(service, fence, None, PageAnchor::Hint(None), Instant::now())
         .unwrap()
         .read(open)
         .unwrap();
@@ -301,7 +362,7 @@ fn cleanup_detaches_without_running_adapter_drop_under_registry_or_worker() {
     let (service, fence) = setup();
     let (tx, rx) = std::sync::mpsc::channel();
     readers
-        .admit(service, fence, None, None, Instant::now())
+        .admit(service, fence, None, PageAnchor::Hint(None), Instant::now())
         .unwrap()
         .read(|_| Ok(Box::new(CheckDrop(readers.clone(), tx))))
         .unwrap();
@@ -353,7 +414,13 @@ fn anchored_tail(mode: Anchor, anchor: Option<&str>) -> Vec<String> {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let readers = PageReaders::default();
     let job = readers
-        .admit(service, fence, None, anchor, Instant::now())
+        .admit(
+            service,
+            fence,
+            None,
+            PageAnchor::Hint(anchor),
+            Instant::now(),
+        )
         .unwrap();
     let source_calls = calls.clone();
     assert!(
@@ -378,6 +445,62 @@ fn unplaceable_anchor_degrades_to_the_eof_tail() {
     }
 }
 #[test]
+fn unplaceable_strict_anchor_never_reads_from_eof() {
+    for (mode, code) in [
+        (Anchor::Missing, ErrorCode::NotFound),
+        (Anchor::Unsupported, ErrorCode::Unsupported),
+    ] {
+        let (service, fence) = setup();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let source_calls = calls.clone();
+        let job = PageReaders::default()
+            .admit(
+                service,
+                fence,
+                None,
+                PageAnchor::Required(Some("e6")),
+                Instant::now(),
+            )
+            .unwrap();
+        let error = job
+            .read(move |_| {
+                Ok(Box::new(Anchored {
+                    calls: source_calls,
+                    anchor: mode,
+                }))
+            })
+            .unwrap_err();
+        assert_eq!(error.code, code);
+        assert_eq!(*calls.lock().unwrap(), ["anchor:e6"]);
+    }
+}
+
+#[test]
+fn malformed_strict_anchor_is_rejected_before_admission() {
+    let readers = PageReaders::default();
+    let oversized = "a".repeat(ANCHOR_LIMIT + 1);
+    for (before, anchor) in [
+        (None, None),
+        (None, Some("")),
+        (None, Some(oversized.as_str())),
+        (Some("cursor"), Some("e6")),
+    ] {
+        let (service, fence) = setup();
+        let error = readers
+            .admit(
+                service,
+                fence,
+                before,
+                PageAnchor::Required(anchor),
+                Instant::now(),
+            )
+            .err()
+            .expect("malformed strict read");
+        assert_eq!(error.error.code, ErrorCode::InvalidInput);
+    }
+}
+
+#[test]
 fn history_logs_fallback_and_result_without_native_identifiers() {
     let (service, fence) = setup();
     let directory = tempfile::tempdir().unwrap();
@@ -394,7 +517,13 @@ fn history_logs_fallback_and_result_without_native_identifiers() {
     let private_anchor = "private-native-anchor-canary";
     let readers = PageReaders::default();
     let page = readers
-        .admit(service, fence, None, Some(private_anchor), Instant::now())
+        .admit(
+            service,
+            fence,
+            None,
+            PageAnchor::Hint(Some(private_anchor)),
+            Instant::now(),
+        )
         .unwrap()
         .read_logged(
             |_| {
@@ -484,7 +613,13 @@ impl HistoryPageSource for IndexedFixture {
 
 fn indexed_bookmark_job(readers: &PageReaders, service: &ServiceId, fence: &Fence) -> ReadJob {
     let mut job = readers
-        .admit(service.clone(), fence.clone(), None, None, Instant::now())
+        .admit(
+            service.clone(),
+            fence.clone(),
+            None,
+            PageAnchor::Hint(None),
+            Instant::now(),
+        )
         .unwrap();
     job.required_entry = Some("target".into());
     job
@@ -522,7 +657,7 @@ fn fresh_bookmarks_reuse_an_index_but_old_continuations_never_rebuild_it() {
             service.clone(),
             fence.clone(),
             Some(&cursor),
-            None,
+            PageAnchor::Hint(None),
             Instant::now(),
         )
         .unwrap();
@@ -552,7 +687,13 @@ fn fresh_bookmarks_reuse_an_index_but_old_continuations_never_rebuild_it() {
     assert_ne!(fresh.view, first.view);
     assert!(
         readers
-            .admit(service, fence, Some(&cursor), None, Instant::now())
+            .admit(
+                service,
+                fence,
+                Some(&cursor),
+                PageAnchor::Hint(None),
+                Instant::now()
+            )
             .is_err()
     );
     assert!(!readers.retirement_ready().unwrap());
@@ -602,7 +743,7 @@ fn index_retention_evicts_only_an_idle_view_and_never_reuses_its_cursor() {
                 service.clone(),
                 old_fence,
                 Some(&old_cursor),
-                None,
+                PageAnchor::Hint(None),
                 Instant::now()
             )
             .is_ok()
@@ -613,7 +754,7 @@ fn index_retention_evicts_only_an_idle_view_and_never_reuses_its_cursor() {
                 service,
                 second_fence,
                 second.next_older.as_deref(),
-                None,
+                PageAnchor::Hint(None),
                 Instant::now()
             )
             .err()
@@ -661,7 +802,7 @@ fn index_build_is_single_flight_and_refusal_keeps_strict_lookup() {
     assert_eq!(page.entries[0].meta.id.as_deref(), Some("target"));
     let state = readers.0.lock().unwrap();
     assert!(state.index_builds.is_empty());
-    assert!(state.views.values().all(|slot| slot.indexed.is_none()));
+    assert!(state.indexes.is_empty());
 }
 
 #[test]
@@ -712,7 +853,13 @@ fn cold_pins_do_not_exhaust_bookmark_index_views_or_block_sibling_sessions() {
     for i in 0..4 {
         fence.key.session = SessionId::new(format!("cold-{i}"));
         let job = readers
-            .admit(service.clone(), fence.clone(), None, None, Instant::now())
+            .admit(
+                service.clone(),
+                fence.clone(),
+                None,
+                PageAnchor::Hint(None),
+                Instant::now(),
+            )
             .unwrap();
         let (pin, _) = job.open_cold(make_cold).unwrap().expect("cold window");
         pins.push(pin);
@@ -730,12 +877,24 @@ fn cold_pins_do_not_exhaust_bookmark_index_views_or_block_sibling_sessions() {
     // Two different sessions can build cold indexes concurrently without hitting single-flight.
     fence.key.session = SessionId::new("concurrent-a");
     let first = readers
-        .admit(service.clone(), fence.clone(), None, None, Instant::now())
+        .admit(
+            service.clone(),
+            fence.clone(),
+            None,
+            PageAnchor::Hint(None),
+            Instant::now(),
+        )
         .unwrap();
     let mut second_fence = fence.clone();
     second_fence.key.session = SessionId::new("concurrent-b");
     let second = readers
-        .admit(service, second_fence, None, None, Instant::now())
+        .admit(
+            service,
+            second_fence,
+            None,
+            PageAnchor::Hint(None),
+            Instant::now(),
+        )
         .unwrap();
     let (pin_a, _) = first
         .open_cold(|limits| {
@@ -752,8 +911,8 @@ fn cold_pins_do_not_exhaust_bookmark_index_views_or_block_sibling_sessions() {
             .0
             .lock()
             .unwrap()
-            .views
-            .values()
+            .indexes
+            .iter()
             .filter(|slot| slot.cold)
             .count(),
         6
@@ -762,4 +921,90 @@ fn cold_pins_do_not_exhaust_bookmark_index_views_or_block_sibling_sessions() {
     let cleanup = readers.take_cleanup(Instant::now() + TTL, false).unwrap();
     drop(cleanup);
     assert!(readers.retirement_ready().unwrap());
+}
+
+#[test]
+fn indexed_bookmark_owners_share_proof_but_not_views_or_idle_expiry() {
+    let (service, mut fence) = setup();
+    let readers = PageReaders::default();
+    let first_owner = HistoryPageOwner::default();
+    let second_owner = HistoryPageOwner::default();
+    fence.connection = Some(first_owner.clone());
+    let first = indexed_bookmark_job(&readers, &service, &fence)
+        .read_logged(
+            |_| panic!("not a regular read"),
+            Some(
+                |_| -> Result<Box<dyn HistoryPageSource>, HistoryPageError> {
+                    Ok(Box::new(IndexedFixture {
+                        stale: Arc::default(),
+                        cursors: HistoryCursorScope::new(),
+                    }))
+                },
+            ),
+            None,
+            0,
+        )
+        .unwrap();
+    fence.connection = Some(second_owner.clone());
+    let second = indexed_bookmark_job(&readers, &service, &fence)
+        .read_logged(
+            |_| panic!("not a regular read"),
+            Some(|_| panic!("another owner's bookmark should reuse the proof")),
+            None,
+            0,
+        )
+        .unwrap();
+    assert_ne!(first.view, second.view);
+    let expired = Instant::now() - TTL;
+    {
+        let mut state = readers.0.lock().unwrap();
+        assert_eq!(state.indexes.len(), 1);
+        let slot = state
+            .views
+            .values_mut()
+            .find(|slot| {
+                slot.connection
+                    .as_ref()
+                    .is_some_and(|owner| owner.same_owner(&first_owner))
+            })
+            .unwrap();
+        slot.touched = expired;
+    }
+    drop(
+        readers
+            .take_cleanup(Instant::now(), false)
+            .expect("one expired view"),
+    );
+    fence.connection = Some(first_owner);
+    assert_eq!(
+        readers
+            .admit(
+                service.clone(),
+                fence.clone(),
+                first.next_older.as_deref(),
+                PageAnchor::Hint(None),
+                Instant::now()
+            )
+            .err()
+            .unwrap()
+            .error
+            .code,
+        ErrorCode::HistoryResetRequired
+    );
+    fence.connection = Some(second_owner);
+    let older = readers
+        .admit(
+            service,
+            fence,
+            second.next_older.as_deref(),
+            PageAnchor::Hint(None),
+            Instant::now(),
+        )
+        .unwrap()
+        .read(|_| panic!("the other bookmark keeps its source"))
+        .unwrap();
+    assert_eq!(older.view, second.view);
+    let state = readers.0.lock().unwrap();
+    assert_eq!(state.views.len(), 1);
+    assert_eq!(state.indexes.len(), 1);
 }

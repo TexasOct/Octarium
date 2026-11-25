@@ -99,6 +99,7 @@ pub struct DaemonState {
     recovery_grants: Mutex<HashMap<u64, RecoveryGrant>>,
     next_recovery_grant: AtomicU64,
     inflight: Mutex<HashMap<(u64, u64), InflightRequest>>,
+    history_page_owners: Mutex<HashMap<u64, octarium_api::backend::HistoryPageOwner>>,
     close_owners: Mutex<HashMap<u64, octarium_api::SessionCloseOwner>>,
     // An IPC job may still be in a blocking phase at the shutdown deadline.
     // Keep the store locked for as long as that job owns daemon state.
@@ -202,6 +203,7 @@ impl DaemonState {
             recovery_grants: Mutex::new(HashMap::new()),
             next_recovery_grant: AtomicU64::new(0),
             inflight: Mutex::new(HashMap::new()),
+            history_page_owners: Mutex::new(HashMap::new()),
             close_owners: Mutex::new(HashMap::new()),
             store_lock: None,
         }
@@ -1223,9 +1225,26 @@ impl DaemonState {
 
     pub(crate) fn register_close_owner(&self, origin: u64) {
         self.outputs.register(origin);
+        self.history_page_owners
+            .lock_or_recover()
+            .entry(origin)
+            .or_default();
         self.close_owners
             .lock_or_recover()
             .insert(origin, octarium_api::SessionCloseOwner::default());
+    }
+
+    pub(crate) fn history_page_owner(
+        &self,
+        origin: u64,
+    ) -> Result<octarium_api::backend::HistoryPageOwner, WireBackendError> {
+        self.history_page_owners
+            .lock_or_recover()
+            .get(&origin)
+            .cloned()
+            .ok_or_else(|| {
+                WireBackendError::new(WireErrorCode::Closed, "history connection closed")
+            })
     }
 
     pub(crate) fn close_owner(
@@ -1247,6 +1266,9 @@ impl DaemonState {
     /// Drop every grant, cancellation record, workspace lease, and retained
     /// outcome owned by a closed connection.
     pub fn release_origin(&self, origin: u64) {
+        if let Some(owner) = self.history_page_owners.lock_or_recover().remove(&origin) {
+            owner.revoke();
+        }
         if let Some(owner) = self.close_owners.lock_or_recover().remove(&origin) {
             owner.revoke();
         }

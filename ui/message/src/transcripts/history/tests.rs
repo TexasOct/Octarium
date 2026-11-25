@@ -91,12 +91,11 @@ fn missing_boundary_duplicates_and_cycles_never_infer_another_branch() {
 
 #[test]
 fn excerpt_resolves_page_rows_and_the_recent_suffix_against_the_joined_timeline() {
-    use octarium_domain::session::history::CanonicalEntryKind;
-
     use crate::navigation::{ViewportAnchor, ViewportSample};
 
     let (service, mut snapshot) = window();
-    snapshot.conversation.history_entries[0].canonical_kind = CanonicalEntryKind::Message;
+    snapshot.conversation.history_entries[0].canonical_kind =
+        octarium_domain::session::history::CanonicalEntryKind::Message;
     let entries = vec![
         entry("older-1", None, "one"),
         entry("older-2", Some("older-1"), "two"),
@@ -129,9 +128,7 @@ fn excerpt_resolves_page_rows_and_the_recent_suffix_against_the_joined_timeline(
 }
 
 #[test]
-fn a_retained_prefix_drops_only_the_metadata_for_rows_replaced_by_the_suffix() {
-    use octarium_domain::session::history::CanonicalEntryKind;
-
+fn detached_prefix_does_not_replace_records_based_on_a_shared_id() {
     use crate::navigation::{ViewportAnchor, ViewportSample};
 
     let (service, mut snapshot) = window();
@@ -155,8 +152,7 @@ fn a_retained_prefix_drops_only_the_metadata_for_rows_replaced_by_the_suffix() {
         unreachable!()
     };
     snapshot.conversation.timeline[1] = TimelineItem::HistoryMessage(message);
-    let mut meta = replacement.meta;
-    meta.canonical_kind = CanonicalEntryKind::Message;
+    let meta = replacement.meta;
     snapshot.conversation.history_entries.push(meta.clone());
     let (rows, join) = owner.project_paged_window(&service, &snapshot, &entries, 1, 7);
     assert_eq!(join, HistoryJoin::Retained);
@@ -181,13 +177,14 @@ fn a_retained_prefix_drops_only_the_metadata_for_rows_replaced_by_the_suffix() {
         captured.rows[0].blocks[0].text.as_ref(),
         "verified older text"
     );
-    assert_eq!(captured.rows[1].blocks[0].text.as_ref(), "current text");
+    assert_eq!(captured.rows[1].blocks[0].text.as_ref(), "previous text");
 
-    // Actual duplicates in the live suffix remain ambiguous after the splice.
+    // Duplicates in the unadmitted suffix cannot poison the detached display.
     snapshot.transcript.sources += 1;
     snapshot.conversation.history_entries.push(meta);
+    let retained_rows = rows;
     let (rows, _) = owner.project_paged_window(&service, &snapshot, &entries, 1, 7);
-    assert_eq!(rows.last().unwrap().id, last);
+    assert!(std::sync::Arc::ptr_eq(&rows, &retained_rows));
     assert!(
         owner
             .capture_viewport(
@@ -195,7 +192,7 @@ fn a_retained_prefix_drops_only_the_metadata_for_rows_replaced_by_the_suffix() {
                 &crate::navigation::PublishedProjection::new(&rows),
                 &sample
             )
-            .is_none()
+            .is_some()
     );
 }
 
@@ -297,44 +294,12 @@ fn missing_reconnect_boundary_keeps_the_last_verified_message_window() {
         is_error: false,
     });
     snapshot.transcript.stream += 1;
-    let (live, _) = owner.project_message_window(&service, &snapshot, &entries, (1, 7), 42);
-    assert!(
-        live.iter().any(|row| row
-            .sections
-            .iter()
-            .any(|section| section.text.as_ref() == "token-1")),
-        "retaining history froze the live stream"
-    );
-    let live_id = live
-        .iter()
-        .find(|row| {
-            row.sections
-                .iter()
-                .any(|section| section.text.as_ref() == "token-1")
-        })
-        .unwrap()
-        .id;
-    snapshot
-        .conversation
-        .streaming
-        .as_mut()
-        .unwrap()
-        .blocks
-        .insert(0, ContentBlock::Text("token-12".into()));
-    snapshot.transcript.stream += 1;
-    let (updated, _) = owner.project_message_window(&service, &snapshot, &entries, (1, 7), 42);
-    assert!(updated.iter().any(|row| {
-        row.id == live_id
-            && row
-                .sections
-                .iter()
-                .any(|section| section.text.as_ref() == "token-12")
-    }));
-    assert!(
-        older
-            .iter()
-            .all(|id| updated.iter().any(|row| row.id == *id))
-    );
+    let (detached, _) = owner.project_message_window(&service, &snapshot, &entries, (1, 7), 42);
+    assert!(std::sync::Arc::ptr_eq(&after, &detached));
+    // A missing replacement (e.g. after losing the payload cache) keeps the
+    // exact last rendered rows and never appends an unrelated live preview.
+    let (parked, _) = owner.project_message_window(&service, &snapshot, &[], (2, 7), 42);
+    assert!(std::sync::Arc::ptr_eq(&detached, &parked));
     // Restoring the same boundary resumes projection without changing row IDs.
     let (_, restored) = window();
     let (resumed, _) = owner.project_message_window(&service, &restored, &entries, (1, 7), 42);
@@ -430,7 +395,7 @@ fn cache_rollover_keeps_only_verified_window_and_cannot_cross_readers() {
 }
 
 #[test]
-fn rolling_projection_inserts_an_explicit_gap_before_the_canonical_suffix() {
+fn rolling_projection_excludes_the_canonical_suffix_until_connected() {
     let (service, snapshot) = window();
     let mut owner = Transcripts::default();
     owner.project_paged_window(
@@ -443,10 +408,11 @@ fn rolling_projection_inserts_an_explicit_gap_before_the_canonical_suffix() {
     let (rows, join) =
         owner.project_paged_window(&service, &snapshot, &[entry("older-1", None, "one")], 2, 9);
     assert_eq!(join, HistoryJoin::Windowed { missing: false });
-    assert!(!rows.is_empty());
+    assert_eq!(owner.entry_ids(&snapshot.key, &[rows[0].id]), ["older-1"]);
+    assert_eq!(rows.len(), 1);
     let projector = owner.projectors.get(&snapshot.key).unwrap();
     assert_eq!(projector.trail.links.len(), 1);
-    // Gap is a real non-authoritative presentation boundary, not a false adjacency.
+    // Repeated snapshots share the same detached projection.
     let (same, _) =
         owner.project_paged_window(&service, &snapshot, &[entry("older-1", None, "one")], 2, 9);
     assert!(std::sync::Arc::ptr_eq(&rows, &same));
@@ -464,7 +430,6 @@ fn sliding_downward_advances_verified_leaf_and_clears_gap_at_boundary() {
     let (_, join) =
         owner.project_paged_window(&service, &snapshot, &[e1.clone(), e2.clone()], 1, 9);
     assert_eq!(join, HistoryJoin::Joined { missing: true });
-    assert!(owner.gap_row(&snapshot.key).is_none());
 
     // Record the verified checkpoint in the newer chunk before evicting e2.
     let checkpoint = owner
@@ -472,18 +437,16 @@ fn sliding_downward_advances_verified_leaf_and_clears_gap_at_boundary() {
         .expect("e2 was verified before eviction");
     assert_eq!(checkpoint, ("older-2".into(), Some("older-1".into())));
 
-    // Slide upward: prepend e0, evict e2 -> Windowed with an explicit gap row.
+    // Slide upward: prepend e0, evict e2 -> detached Windowed.
     let (_, join) =
         owner.project_paged_window(&service, &snapshot, &[e0.clone(), e1.clone()], 2, 9);
     assert_eq!(join, HistoryJoin::Windowed { missing: false });
-    assert!(owner.gap_row(&snapshot.key).is_some());
 
     // Slide downward: reload e2, evict e0, advance verified leaf -> Joined, gap gone.
     owner.advance_verified_leaf(&snapshot.key, checkpoint, 9);
     let (_, join) =
         owner.project_paged_window(&service, &snapshot, &[e1.clone(), e2.clone()], 3, 9);
     assert_eq!(join, HistoryJoin::Joined { missing: true });
-    assert!(owner.gap_row(&snapshot.key).is_none());
 }
 
 #[test]
@@ -517,14 +480,15 @@ fn retained_window_continues_walking_older_ancestors_after_live_suffix_advances(
     let (rows, join) =
         owner.project_paged_window(&service, &snapshot, &[e0.clone(), e1.clone()], 2, 9);
     assert_eq!(join, HistoryJoin::Retained);
-    assert!(owner.gap_row(&snapshot.key).is_some());
     assert!(
         owner.proves_paged_entry(&snapshot.key, "older-0"),
         "newly prepended strict ancestor must be projected even in Retained mode"
     );
     assert!(
-        rows.len() >= 4,
-        "expected older-0, older-1, gap, and live rows; got {}",
-        rows.len()
+        owner.entry_ids(
+            &snapshot.key,
+            &rows.iter().map(|row| row.id).collect::<Vec<_>>()
+        ) == ["older-0", "older-1"],
+        "only the newly proven historical range is displayed"
     );
 }

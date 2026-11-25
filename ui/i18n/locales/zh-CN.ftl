@@ -1152,6 +1152,7 @@ session-reading-loading = 正在加载消息…
 session-history-loading = 正在加载更早消息…
 session-history-failed = 更早消息加载失败，点击重试
 session-history-gap = 向下滚动以加载更多消息
+session-history-load-newer = 加载较新的消息
 session-history-reset-required = 更早消息加载失败，点击重试
 session-history-window-full = 更早消息加载失败，点击重试
 session-history-unavailable = 无法将更早消息衔接到当前会话。

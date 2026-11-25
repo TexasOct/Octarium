@@ -293,6 +293,7 @@ fn history_registry_distinguishes_contention_from_changed_ownership() {
                 session: key.clone(),
                 before,
                 anchor: None,
+                strict_anchor: false,
             })
             .unwrap()
     };
@@ -462,6 +463,7 @@ fn saved_page_completes_for_another_session_while_preview_fifo_is_blocked() {
             session: saved.clone(),
             before: None,
             anchor: None,
+            strict_anchor: false,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -491,6 +493,7 @@ fn native_page_is_async_and_does_not_attach_runtime() {
             session: key.clone(),
             before: None,
             anchor: None,
+            strict_anchor: false,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -537,6 +540,7 @@ fn completed_but_unclaimed_pages_still_hold_admission_capacity() {
                 session: h.session_key("saved"),
                 before: None,
                 anchor: None,
+                strict_anchor: false,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -552,6 +556,7 @@ fn completed_but_unclaimed_pages_still_hold_admission_capacity() {
             session: h.session_key("saved"),
             before: None,
             anchor: None,
+            strict_anchor: false,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -565,6 +570,7 @@ fn completed_but_unclaimed_pages_still_hold_admission_capacity() {
             session: h.session_key("saved"),
             before: None,
             anchor: None,
+            strict_anchor: false,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -620,6 +626,7 @@ fn pi_saved_pages_preserve_all_records_without_attaching_or_modifying_source() {
                 session: key.clone(),
                 before,
                 anchor: None,
+                strict_anchor: false,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -851,6 +858,7 @@ fn fresh_pi_native_page_does_not_release_matching_live_preview() {
             session: key.clone(),
             before: None,
             anchor: None,
+            strict_anchor: false,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -943,6 +951,7 @@ fn late_page_cannot_cross_incarnation_and_retirement() {
                 session: key.clone(),
                 before: None,
                 anchor: None,
+                strict_anchor: false,
             })
             .unwrap();
         h.worker.inner.run_once();

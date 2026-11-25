@@ -7,7 +7,7 @@ use super::{OpeningResult, Outcome, PreviewPending};
 use crate::{
     backend::{
         LocalBackendWorker, QueryCompletion, RetainedOutcome,
-        history::pages::{Fence, history_authority_cause, history_authority_error},
+        history::pages::{Fence, PageAnchor, history_authority_cause, history_authority_error},
     },
     sessions::service::RuntimeAdapter,
 };
@@ -46,6 +46,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             incarnation,
             native,
             authority: Some(authority),
+            connection: None,
         })
     }
     pub(super) fn validate_page_fence(&self, fence: Option<&Fence>) -> Result<(), BackendError> {
@@ -67,8 +68,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         key: SessionKey,
         before: Option<&str>,
-        anchor: Option<&str>,
+        anchor: PageAnchor<'_>,
         required: Option<&octarium_api::MessageKey>,
+        owner: Option<octarium_api::backend::HistoryPageOwner>,
         completion: QueryCompletion,
     ) -> Result<(), BackendError> {
         let logger = self.state.services.runtime.logger().cloned();
@@ -125,9 +127,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ),
             ));
         }
-        let fence = self
+        let mut fence = self
             .page_fence(&key)
             .map_err(|error| log_refusal(history_authority_cause(&error), error))?;
+        fence.connection = owner;
         fence
             .validate()
             .map_err(|error| log_refusal(history_authority_cause(&error), error))?;

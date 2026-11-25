@@ -61,6 +61,7 @@ fn pi_history_pages_bound_source_bytes_and_never_skip_an_oversized_record() {
                     session: key.clone(),
                     before: before.clone(),
                     anchor: None,
+                    strict_anchor: false,
                 }) {
                     Ok(request) => pending = Some(request),
                     Err(err) if err.code != ErrorCode::Busy => return Err(err),
@@ -102,7 +103,7 @@ fn pi_history_pages_bound_source_bytes_and_never_skip_an_oversized_record() {
 }
 
 #[test]
-fn pi_deep_bookmark_reuses_an_index_over_unix_until_the_source_changes() {
+fn pi_deep_bookmark_opens_independent_views_over_unix_until_the_source_changes() {
     let (connection, daemon, workspace, directory) = observed_workspace_fixture();
     wait_model(&connection, |model| model.service.is_some());
     let root = directory.path().join("project").canonicalize().unwrap();
@@ -193,7 +194,9 @@ fn pi_deep_bookmark_reuses_an_index_over_unix_until_the_source_changes() {
         page
     };
     let first = around();
-    assert_eq!(around().view, first.view);
+    let repeated = around();
+    assert_ne!(repeated.view, first.view);
+    assert_eq!(repeated.entries, first.entries);
     // A second bookmark whose page starts after the root produces a continuation.
     target.entry_id = "entry-600".into();
     let around = || {
@@ -209,7 +212,7 @@ fn pi_deep_bookmark_reuses_an_index_over_unix_until_the_source_changes() {
         page
     };
     let middle = around();
-    assert_eq!(middle.view, first.view);
+    assert_ne!(middle.view, first.view);
     let before = middle.next_older.clone().expect("older records remain");
     let older = || {
         query(
@@ -218,18 +221,177 @@ fn pi_deep_bookmark_reuses_an_index_over_unix_until_the_source_changes() {
                 session: key.clone(),
                 before: Some(before.clone()),
                 anchor: None,
+                strict_anchor: false,
             },
         )
     };
     let QueryResult::SessionHistoryPage(page) = older().unwrap() else {
         panic!("expected a continuation page")
     };
-    assert_eq!(page.view, first.view);
+    assert_eq!(page.view, middle.view);
     append(&path, "appended", "entry-799", 0);
     assert_eq!(older().unwrap_err().code, ErrorCode::HistoryResetRequired);
     let fresh = around();
     assert_ne!(fresh.view, middle.view);
     assert_eq!(fresh.entries, middle.entries);
+}
+
+#[test]
+fn two_unix_clients_own_independent_history_cursors_and_negotiate_strict_anchors() {
+    let (connection, daemon, workspace, directory) = observed_workspace_fixture();
+    wait_model(&connection, |model| model.service.is_some());
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let key = SessionKey {
+        workspace: workspace.clone(),
+        session: octarium_domain::SessionId::new("two-history-readers"),
+    };
+    let path = root.join("two-history-readers.jsonl");
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+    writeln!(
+        writer,
+        "{}",
+        serde_json::json!({"type":"session","version":3,"id":key.session.0,"cwd":root})
+    )
+    .unwrap();
+    let mut parent = None;
+    for i in 0..1_600 {
+        let id = format!("entry-{i}");
+        writeln!(writer, "{}", serde_json::json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("Saved question {i}")}})).unwrap();
+        parent = Some(id);
+    }
+    writer.flush().unwrap();
+    drop(writer);
+
+    let first = daemon
+        .0
+        .as_ref()
+        .unwrap()
+        .control()
+        .open_workspace_key(workspace.clone())
+        .unwrap();
+    let second =
+        ClientControl::connect_socket(directory.path().join("d.sock"), "history-second", "test")
+            .unwrap()
+            .open_workspace_key(workspace)
+            .unwrap();
+    let a = first.backend();
+    let b = second.backend();
+    assert_eq!(
+        a.identity(),
+        b.identity(),
+        "readers must use the same service"
+    );
+    assert!(a.supports_strict_history_anchor() && b.supports_strict_history_anchor());
+    let open = a
+        .command(Command::OpenSessionAt {
+            session: key.clone(),
+            source: SessionOpenSource::SavedFile(path.clone()),
+            workspace_root: root,
+        })
+        .unwrap();
+    assert!(matches!(
+        open.wait_timeout(Duration::from_secs(10)).unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+
+    // The open receipt admits the saved session; history binding settles later.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let QueryResult::Session(snapshot) = query(
+            &a,
+            Query::Session {
+                session: key.clone(),
+            },
+        )
+        .unwrap() else {
+            panic!("expected a saved session snapshot");
+        };
+        if snapshot
+            .read_state
+            .latest
+            .is_some_and(|latest| latest.entry_id == "entry-1599")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "saved history binding did not settle"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    let read = |backend: &BackendHandle, before, anchor, strict_anchor| {
+        query(
+            backend,
+            Query::SessionHistoryPage {
+                session: key.clone(),
+                before,
+                anchor,
+                strict_anchor,
+            },
+        )
+        .map(|result| match result {
+            QueryResult::SessionHistoryPage(page) => page,
+            _ => panic!("expected a history page"),
+        })
+    };
+    let id =
+        |entry: &octarium_domain::session::history::SessionEntry| entry.meta.id.clone().unwrap();
+    let left = read(&a, None, None, false).unwrap();
+    let right = read(&b, None, None, false).unwrap();
+    assert_ne!(left.view, right.view);
+    assert_eq!(left.entries, right.entries);
+    let left_cursor = left.next_older.clone().expect("first older cursor");
+    let right_cursor = right.next_older.clone().expect("second older cursor");
+    assert_eq!(
+        read(&b, Some(left_cursor.clone()), None, false)
+            .unwrap_err()
+            .code,
+        ErrorCode::HistoryResetRequired
+    );
+    assert_eq!(
+        read(&a, Some(right_cursor.clone()), None, false)
+            .unwrap_err()
+            .code,
+        ErrorCode::HistoryResetRequired
+    );
+
+    let right_older = read(&b, Some(right_cursor), None, false).unwrap();
+    assert_eq!(right_older.view, right.view);
+    assert_eq!(
+        right_older.entries.last().map(&id),
+        right.entries[0].meta.parent_id
+    );
+    assert_eq!(
+        read(&b, None, Some("absent-anchor".into()), true)
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    let legacy = read(&b, None, Some("absent-anchor".into()), false).unwrap();
+    assert_eq!(
+        legacy.entries, right.entries,
+        "legacy request still opens the tail"
+    );
+
+    second.shutdown().unwrap();
+    drop(b);
+    let left_older = read(&a, Some(left_cursor), None, false).unwrap();
+    assert_eq!(left_older.view, left.view);
+    assert_eq!(left_older.entries, right_older.entries);
+    let boundary = id(&left.entries[0]);
+    let anchored = read(&a, None, Some(boundary), true).unwrap();
+    assert_eq!(
+        anchored.entries, left_older.entries,
+        "strict read ends immediately before the anchor"
+    );
+
+    let older_cursor = left_older.next_older.clone().expect("another older page");
+    append(&path, "appended", "entry-1599", 0);
+    assert_eq!(
+        read(&a, Some(older_cursor), None, false).unwrap_err().code,
+        ErrorCode::HistoryResetRequired
+    );
 }
 
 fn query(backend: &BackendHandle, query: Query) -> Result<QueryResult, BackendError> {

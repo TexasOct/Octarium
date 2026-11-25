@@ -80,11 +80,19 @@ confirms a newer settings operation. The fence is metadata-only; it does not
 claim producer identity/custody or closure of late-canonical polling.
 
 Native history pages use [history/pages](src/backend/history/pages.rs) for
-reader-local continuations, count limits and 120-second idle expiration, and
+view-local continuations, count limits and 120-second idle expiration, and
 [opening/pages](src/backend/lifecycle/opening/pages.rs) for asynchronous admission,
 original completion and captured identity fences. Catalog IO and reader destruction
 run on accounted opening workers. Retirement waits for an empty registry and all
 cleanup producers; page expiration never closes a session or drops input custody.
+Daemon requests use host-local connection custody: each open gets its own view,
+while cold reads and indexed bookmarks can share the validated native source.
+An idle or revoked view is reclaimable, but capacity pressure cannot evict
+another connection’s unexpired view. Native IO on a shared source can return
+`Busy`, without consuming the other view’s cursors. An explicit strict anchor
+requires an anchored open (no continuation); an unplaceable anchor returns an
+error instead of reading the file tail. Legacy anchor hints may still fall back
+to the tail.
 Successful page, bookmark and preview bodies belong to the original handle;
 `RequestOutcome` retains only `TransientCompleted`. Typed errors remain
 recoverable. Completed query entries in the cancellation registry retain only

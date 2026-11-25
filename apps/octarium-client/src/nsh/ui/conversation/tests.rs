@@ -243,7 +243,6 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
                                 join: octarium_ui_message::transcripts::HistoryJoin::NoBoundary,
                                 has_earlier: false,
                                 has_newer: false,
-                                gap_row: None,
                                 restore_failure: None,
                                 navigation: Default::default(),
                             },
@@ -484,7 +483,7 @@ fn paging_fixture(short: bool, following: bool) -> impl IntoElement {
                     }),
                     has_earlier: computed(|| true),
                     has_newer: computed(|| false),
-                    gap_row: computed(|| None),
+                    detached: computed(|| false),
                     request_generation: computed(|| 1),
                     request: Rc::new(|generation| {
                         assert_eq!(generation, 1);
@@ -1022,18 +1021,15 @@ fn SlidingNewerReading() -> impl IntoElement {
             .cycle()
             .take(36),
     );
-    // Initial windowed view: older[0..20] + gap[20] + live[28..36] (omitting 21..28).
-    let gap_id = complete[20].id;
-    let mut initial = complete[0..20].to_vec();
-    initial.push(complete[20].clone());
-    initial.extend_from_slice(&complete[28..36]);
-    // Slid downward view: evict older[0..7], load newer[21..28], gap disappears.
+    // The detached projection contains only the older contiguous range.
+    let initial = complete[0..20].to_vec();
+    // Sliding newer evicts 0..7 and supplies the bridge to the live tail.
     let slid = complete[7..36].to_vec();
 
     let published = signal(initial);
     let cache_revision = signal(1_u64);
     let has_newer = signal(true);
-    let gap_row = signal(Some(gap_id));
+    let detached = signal(true);
     let reading = ReadingState::new(element_ref());
     reading.set_follow(captured.clone(), false);
     let copy = signal_with(
@@ -1065,7 +1061,7 @@ fn SlidingNewerReading() -> impl IntoElement {
                     }),
                     has_earlier: computed(|| true),
                     has_newer: computed(move || has_newer.get()),
-                    gap_row: computed(move || gap_row.get()),
+                    detached: computed(move || detached.get()),
                     request_generation: computed(|| 1),
                     request: Rc::new(|_| {
                         PAGING_REQUESTS.with(|requests| requests.set(requests.get() + 1));
@@ -1091,7 +1087,7 @@ fn SlidingNewerReading() -> impl IntoElement {
                     // The revision lands last: the pager treats "no newer
                     // history" at the old revision as a cancelled demand.
                     published.set(slid.clone());
-                    gap_row.set(None);
+                    detached.set(false);
                     cache_revision.set(2);
                     has_newer.set(false);
                 }),
@@ -1176,7 +1172,7 @@ fn tab_switch_at_top_keeps_pre_fetch_row_across_large_prepend() {
                                 }),
                                 has_earlier: computed(|| true),
                                 has_newer: computed(|| false),
-                                gap_row: computed(|| None),
+                                detached: computed(|| false),
                                 request_generation: computed(|| 1),
                                 request: Rc::new(|_| {
                                     PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
@@ -1338,7 +1334,7 @@ fn tab_switch_without_saved_anchor_at_top_keeps_pre_fetch_row_and_does_not_jump_
                         }),
                         has_earlier: computed(|| true),
                         has_newer: computed(|| false),
-                        gap_row: computed(|| None),
+                        detached: computed(|| false),
                         request_generation: computed(|| 1),
                         request: Rc::new(|_| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
@@ -1402,7 +1398,7 @@ fn tab_switch_without_saved_anchor_at_top_keeps_pre_fetch_row_and_does_not_jump_
 }
 
 #[test]
-fn downward_scroll_near_gap_requests_newer_page_and_keeps_position() {
+fn downward_scroll_near_detached_edge_requests_newer_page_and_keeps_position() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
     use crate::nsh::ui::shell::menu::tests::MenuHarness;
@@ -1440,7 +1436,7 @@ fn downward_scroll_near_gap_requests_newer_page_and_keeps_position() {
         app.settle();
     };
     go(&mut app, 0.);
-    // Scroll downward incrementally until approaching the gap triggers newer-page prefetch.
+    // Scroll downward incrementally until approaching the detached edge triggers newer-page prefetch.
     let mut y = 0.;
     while NEWER_REQUESTS.with(Cell::get) == 0 && y < 2000. {
         y += 80.;
@@ -1449,7 +1445,7 @@ fn downward_scroll_near_gap_requests_newer_page_and_keeps_position() {
     assert_eq!(
         NEWER_REQUESTS.with(Cell::get),
         1,
-        "approaching gap downward must request newer history"
+        "approaching the detached edge downward must request newer history"
     );
     assert_eq!(
         PAGING_REQUESTS.with(Cell::get),
@@ -1457,7 +1453,7 @@ fn downward_scroll_near_gap_requests_newer_page_and_keeps_position() {
         "downward sliding must not trigger older requests"
     );
 
-    // Find a currently visible kept row above the gap and verify evicting older
+    // Find a currently visible kept row near the detached edge and verify evicting older
     // rows from the top keeps that visible row steady on screen.
     let viewport_rect = app.core.measure(scroll).expect("viewport");
     let visible_kept = app
@@ -1490,7 +1486,7 @@ fn downward_scroll_near_gap_requests_newer_page_and_keeps_position() {
                 .cloned()
                 .collect();
             panic!(
-                "a kept row above the gap must be visible (y={y}, vp={:?}, all_texts={}, non_empty={sample:?}, texts={visible_kept:?})",
+                "a kept row near the detached edge must be visible (y={y}, vp={:?}, all_texts={}, non_empty={sample:?}, texts={visible_kept:?})",
                 viewport_rect.page.y.0..viewport_rect.page.y.0 + viewport_rect.frame.size.height.0,
                 app.texts.len()
             )
@@ -1695,7 +1691,7 @@ fn continuous_upward_scroll_across_pages_rearms_prefetch_and_keeps_top_position(
                         }),
                         has_earlier: computed(move || cache_revision.get() < 3),
                         has_newer: computed(|| false),
-                        gap_row: computed(|| None),
+                        detached: computed(|| false),
                         request_generation: computed(|| 1),
                         request: Rc::new(|_| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
@@ -1845,7 +1841,7 @@ fn earlier_pages_stop_old_glide_without_interrupting_an_active_drag() {
                         }),
                         has_earlier: computed(move || cache_revision.get() < 3),
                         has_newer: computed(|| false),
-                        gap_row: computed(|| None),
+                        detached: computed(|| false),
                         request_generation: computed(|| 1),
                         request: Rc::new(|_| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));

@@ -379,11 +379,9 @@ fn negative_overscroll_rebound_is_not_a_downward_reversal() {
 }
 
 #[test]
-fn downward_prefetch_targets_gap_boundary_or_tail_edge() {
-    assert!(!near_newer_edge(Some((0, 10)), Some(30), 2000.0, 500.0));
-    assert!(near_newer_edge(Some((15, 22)), Some(30), 2000.0, 500.0));
-    assert!(near_newer_edge(None, None, 200.0, 500.0));
-    assert!(!near_newer_edge(None, None, 800.0, 500.0));
+fn downward_prefetch_targets_the_end_of_the_contiguous_window() {
+    assert!(near_newer_edge(200.0, 500.0));
+    assert!(!near_newer_edge(800.0, 500.0));
 
     assert!(should_prefetch_newer(
         true,

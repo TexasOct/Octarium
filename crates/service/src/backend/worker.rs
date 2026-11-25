@@ -8,7 +8,7 @@ pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
     pub(super) sequence: octarium_api::requests::RequestSequence,
     pub(super) state: BackendState<A>,
     pub(super) command_rx: RequestReceiver<Command, CommandResult>,
-    pub(super) query_rx: RequestReceiver<Query, QueryResult>,
+    pub(super) query_rx: RequestReceiver<OwnedQuery, QueryResult>,
     pub(super) retain_until_close: bool,
     #[cfg(test)]
     pub(super) settled_clock: Option<std::time::Instant>,

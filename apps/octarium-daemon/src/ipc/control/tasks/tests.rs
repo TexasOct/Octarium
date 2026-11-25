@@ -48,6 +48,14 @@ impl Backend for PendingQueries {
     fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError> {
         self.queue.submit(query)
     }
+    fn history_page_query(
+        &self,
+        query: Query,
+        owner: octarium_api::backend::HistoryPageOwner,
+    ) -> Result<RequestHandle<QueryResult>, BackendError> {
+        assert!(owner.is_open());
+        self.queue.submit(query)
+    }
     fn command(&self, _: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
         panic!("unexpected command")
     }
@@ -92,6 +100,7 @@ fn fixture() -> (
     RequestReceiver<Query, QueryResult>,
 ) {
     let (dir, state, workspace) = acquired_workspace();
+    state.register_close_owner(ORIGIN);
     let handle = state.handle(ORIGIN, &workspace).unwrap();
     let (queue, received) =
         RequestQueue::bounded(handle.identity(), NonZeroUsize::new(16).unwrap());
@@ -213,6 +222,7 @@ fn history_page_has_only_one_body_and_retains_a_refusal_to_replay() {
                 session: WireSessionKey::from(&session),
                 before: None,
                 anchor: None,
+                strict_anchor: false,
             },
         })
         .unwrap(),

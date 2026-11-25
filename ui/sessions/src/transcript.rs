@@ -13,10 +13,10 @@ use octarium_api::{ErrorCode, SessionKey};
 use octarium_i18n::message::MessageId;
 use octarium_ui_message::{
     navigation::{
-        BookmarkFailure, MAX_VIEWPORT_ROWS, Navigation, NavigationView, PublishedProjection,
-        ViewportAnchor, ViewportSample,
+        MAX_VIEWPORT_ROWS, Navigation, NavigationView, PublishedProjection, ViewportAnchor,
+        ViewportSample,
     },
-    rows::{RowId, TranscriptRow},
+    rows::TranscriptRow,
     view::{Disclosures, Reading, RowStyle, TranscriptScrollAnchor, ViewCopy},
 };
 use octarium_ui_theme::style::{self, ColorRole, dimension, space};
@@ -59,9 +59,8 @@ pub struct HistoryPaging {
     pub status: Memo<Option<HistoryReadStatus>>,
     pub has_earlier: Memo<bool>,
     pub has_newer: Memo<bool>,
-    /// RowId of the `SessionHistoryGap` row when newer history has been
-    /// evicted from the sliding window.
-    pub gap_row: Memo<Option<RowId>>,
+    /// The visible window does not reach the observed live tail.
+    pub detached: Memo<bool>,
     /// Dispatch generation admitted by the client. A stale demand is refused
     /// before enqueueing under a newer generation.
     pub request_generation: Memo<u64>,
@@ -74,6 +73,9 @@ pub struct PagingFeedback {
     pub has_earlier: Option<Memo<bool>>,
     pub local_failure: Memo<bool>,
     pub at_start: ReadSignal<bool>,
+    pub at_newer_edge: ReadSignal<bool>,
+    pub has_newer: Option<Memo<bool>>,
+    pub load_newer: Rc<dyn Fn()>,
     pub retry: Rc<dyn Fn()>,
     pub copy: ViewCopy,
 }
@@ -1077,9 +1079,7 @@ fn transcript_inner<Feedback: IntoElement>(
                             cache_revision: status
                                 .as_ref()
                                 .map_or(0, |status| status.cache_revision),
-                            reader_revision: status
-                                .as_ref()
-                                .map(|status| status.reader_revision),
+                            reader_revision: status.as_ref().map(|status| status.reader_revision),
                             direction_revision: demand_direction.get(),
                         },
                         source.get_untracked().as_ref() == Some(&demand_source),
@@ -1133,7 +1133,7 @@ fn transcript_inner<Feedback: IntoElement>(
     let newer_burst = downward_burst.clone();
     let newer_direction = downward_direction.clone();
     let newer_prepend_id = prepend_id;
-    let request_newer: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
+    let request_newer: Rc<dyn Fn(bool)> = Rc::new(move |explicit| {
         if !active.get_untracked() || prepend.get_untracked().is_some() {
             return;
         }
@@ -1147,12 +1147,12 @@ fn transcript_inner<Feedback: IntoElement>(
             || !paging::can_request(
                 paging.has_newer.get_untracked(),
                 paging.status.get_untracked().map(|status| status.load),
-                false,
+                explicit,
             )
         {
             return;
         }
-        if !newer_burst.borrow().available() {
+        if !explicit && !newer_burst.borrow().available() {
             return;
         }
         let revision = paging
@@ -1190,7 +1190,7 @@ fn transcript_inner<Feedback: IntoElement>(
                     fence: admission,
                     anchor,
                     first_row: None,
-                    retrying_failure: false,
+                    retrying_failure: explicit,
                 }));
                 set_follow(intents, newer_source.clone(), false);
                 newer_burst.borrow_mut().consume_current();
@@ -1229,7 +1229,7 @@ fn transcript_inner<Feedback: IntoElement>(
                         direction_revision: newer_direction.get(),
                     },
                     source.get_untracked().as_ref() == Some(&newer_source),
-                    false,
+                    explicit,
                     at_newer_edge.get_untracked(),
                     paging.has_newer.get_untracked(),
                     status.map(|status| status.load),
@@ -1245,7 +1245,7 @@ fn transcript_inner<Feedback: IntoElement>(
     let prefetch = request.clone();
     let prefetch_newer = request_newer.clone();
     let wheel_prefetch = request.clone();
-    let wheel_prefetch_newer = request_newer;
+    let wheel_prefetch_newer = request_newer.clone();
     let load_more_prefetch = request.clone();
     let load_more_source = captured.clone();
     let load_more_burst = burst.clone();
@@ -1269,7 +1269,6 @@ fn transcript_inner<Feedback: IntoElement>(
     let scroll_auto_tail = auto_tail_pending.clone();
     let layout_auto_tail = auto_tail_pending;
     let wheel_restored = saved_restored;
-    let viewable_paging = scroll_paging.clone();
     let initial_following = follow.get_untracked() && handoff.is_none();
     let active_tail = layout_auto_tail.clone();
     let active_source = captured.clone();
@@ -1289,7 +1288,10 @@ fn transcript_inner<Feedback: IntoElement>(
             })
         }),
         on_disclosure_opened: std::rc::Rc::new(move || {
-            let generation = disclosure_scroll_hold.get_untracked().wrapping_add(1).max(1);
+            let generation = disclosure_scroll_hold
+                .get_untracked()
+                .wrapping_add(1)
+                .max(1);
             disclosure_scroll_hold.set(generation);
             spawn(async move {
                 nsh_core::element::timer(std::time::Duration::from_millis(300)).await;
@@ -1442,7 +1444,7 @@ fn transcript_inner<Feedback: IntoElement>(
                 }
             }
             if at_newer_edge.get_untracked() {
-                wheel_prefetch_newer();
+                wheel_prefetch_newer(false);
             }
         } else if delta < 0.0 {
             if handoff.is_some() || !wheel_restored.get() {
@@ -1564,18 +1566,10 @@ fn transcript_inner<Feedback: IntoElement>(
             {
                 prefetch(false);
             }
-            let gap_index = scroll_paging
+            let near_newer = paging::near_newer_edge(remaining, event.size.height.0);
+            let detached = scroll_paging
                 .as_ref()
-                .and_then(|paging| paging.gap_row.get_untracked())
-                .and_then(|gap| {
-                    rows.with_untracked(|rows| rows.iter().position(|row| row.id == gap))
-                });
-            let near_newer = paging::near_newer_edge(
-                viewable.get_untracked(),
-                gap_index,
-                remaining,
-                event.size.height.0,
-            );
+                .is_some_and(|paging| paging.detached.get_untracked());
             let was_near_newer = at_newer_edge.get_untracked();
             at_newer_edge.set(near_newer);
             if user_moved && was_near_newer && !near_newer {
@@ -1593,7 +1587,7 @@ fn transcript_inner<Feedback: IntoElement>(
                     paging.status.get_untracked().map(|status| status.load),
                 )
             {
-                prefetch_newer();
+                prefetch_newer(false);
             }
             if scroll_programmatic.get() == 0 {
                 // Actual geometry, updated on size-only events too: a fold or a
@@ -1626,7 +1620,7 @@ fn transcript_inner<Feedback: IntoElement>(
                     let following = if event.offset.y.0 < old_offset.y.0 {
                         was_following && remaining <= space::XS
                     } else {
-                        was_following || remaining <= space::XS
+                        was_following || (!detached && remaining <= space::XS)
                     };
                     if following != was_following {
                         set_follow(intents, scroll_source.clone(), following);
@@ -1641,27 +1635,6 @@ fn transcript_inner<Feedback: IntoElement>(
     })
     .on_viewable_items_change(move |event: &nsh_core::element::ViewableItems| {
         viewable.set(event.viewable);
-        if let Some(paging) = &viewable_paging {
-            let gap_index = paging.gap_row.get_untracked().and_then(|gap| {
-                rows.with_untracked(|rows| rows.iter().position(|row| row.id == gap))
-            });
-            if let Some(geometry) = last_geometry.get_untracked() {
-                let remaining = geometry.content.height.0
-                    - geometry.viewport.height.0
-                    - last_offset.get_untracked().y.0;
-                let near_newer = paging::near_newer_edge(
-                    event.viewable,
-                    gap_index,
-                    remaining,
-                    geometry.viewport.height.0,
-                );
-                let was_near_newer = at_newer_edge.get_untracked();
-                at_newer_edge.set(near_newer);
-                if was_near_newer && !near_newer {
-                    // Leave-edge re-arming is handled on scroll as well.
-                }
-            }
-        }
         report_viewport();
     })
     .on_scroll_drag_start({
@@ -1723,6 +1696,9 @@ fn transcript_inner<Feedback: IntoElement>(
             has_earlier: feedback_paging.as_ref().map(|paging| paging.has_earlier),
             local_failure: local_failed,
             at_start: at_start.read_only(),
+            at_newer_edge: at_newer_edge.read_only(),
+            has_newer: feedback_paging.as_ref().map(|paging| paging.has_newer),
+            load_newer: Rc::new(move || request_newer(true)),
             retry: Rc::new(move || request(true)),
             copy,
         }))
@@ -1734,7 +1710,7 @@ pub fn jump_latest(
     rows: Memo<Vec<TranscriptRow>>,
     reading: ReadingState,
     navigation: MessageNavigation,
-    _restore_failure: Memo<Option<BookmarkFailure>>,
+    detached: Memo<bool>,
     copy: ViewCopy,
 ) -> impl IntoElement {
     let label = || MessageId::SessionJumpLatest;
@@ -1746,7 +1722,7 @@ pub fn jump_latest(
         .justify_center()
         .flex_none()
         .style_when(
-            move || reading.at_latest.get() || rows.get().is_empty(),
+            move || !detached.get() && (reading.at_latest.get() || rows.get().is_empty()),
             |s| s.hidden(),
         )
         .w(px(dimension::COMPOSER_ACTION))
@@ -1769,14 +1745,14 @@ pub fn jump_latest(
             // scrolling: the restore and demand fences see the user's
             // jump immediately, without waiting for the command round-trip.
             (navigation.local_jump).update(|epoch| *epoch = epoch.wrapping_add(1));
-            // Follow is a scroll policy, not a history rewrite: keep every
-            // loaded row and its disclosure so jumping cannot fold anything.
             set_follow(reading.intents, source, true);
-            // The scroll gesture that settles at the end would publish this
-            // too, but an already-following intent would suppress it. Tell
-            // the pager explicitly; following is not a history rewrite.
-            (navigation.send)(Navigation::Follow(true));
-            reading.list_ref.scroll_to_end(false);
+            if detached.get_untracked() {
+                (navigation.send)(Navigation::JumpLatest);
+            } else {
+                // An already connected transcript can follow without dropping pages.
+                (navigation.send)(Navigation::Follow(true));
+                reading.list_ref.scroll_to_end(false);
+            }
         })
         .child(
             style::icon("arrow-down")

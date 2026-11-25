@@ -8,6 +8,9 @@ use crate::{
     ids::{BorrowedServiceId, BorrowedSessionKey, WireServiceId, WireSessionKey},
 };
 
+/// Advertises support for opt-in history reads that never fall back to EOF.
+pub const FEATURE_HISTORY_PAGE_STRICT_ANCHOR: &str = "session.history_page.strict_anchor.v1";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireSessionHistoryPage {
     pub session: WireSessionKey,

@@ -316,7 +316,20 @@ fn full_window_slides_older_by_evicting_newer_and_slides_back_down() {
         ],
         None,
     );
-    assert_eq!(lane.install_newer_page(newer).unwrap(), false);
+    let revision = lane.revision;
+    assert_eq!(
+        lane.install_newer_page(newer.clone(), &["0".into()])
+            .unwrap_err()
+            .code,
+        ErrorCode::Backpressure
+    );
+    assert_eq!(lane.revision, revision);
+    assert_eq!(ids(&lane)[0], "0");
+    assert!(
+        lane.has_newer(),
+        "a denied slide must keep the newer boundary"
+    );
+    assert!(!lane.install_newer_page(newer, &[]).unwrap());
     assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
     assert_eq!(ids(&lane)[0], "1");
     assert_eq!(
@@ -342,7 +355,8 @@ fn full_window_slides_older_by_evicting_newer_and_slides_back_down() {
         None,
     );
     reopened.view = "reopened-view".into();
-    lane.install_older_page(reopened, false, |_| None).unwrap();
+    lane.install_older_page(reopened, false, &[], |_| None)
+        .unwrap();
     assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
     assert_eq!(ids(&lane)[0], "0");
     assert!(!lane.older_evicted);
@@ -446,7 +460,7 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
 }
 
 #[test]
-fn gap_from_slid_tail_or_bookmark_seeds_newer_anchors_and_closes_when_bridged() {
+fn detached_slid_tail_seeds_newer_anchors_and_joins_when_bridged() {
     let (service, key) = identity();
     let mut pager = HistoryPager::default();
     let mut lane = lane(&key, &service);
@@ -475,7 +489,6 @@ fn gap_from_slid_tail_or_bookmark_seeds_newer_anchors_and_closes_when_bridged() 
     connected_snap.conversation.history_entries = vec![three.meta];
     connected_snap.conversation.leaf_id = Some("three".into());
     pager.project(&key, &service, &connected_snap).unwrap();
-    assert_eq!(pager.view(&key).unwrap().gap_row, None);
 
     // Live window slid forward to "four" (leaving "three" missing in between).
     let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
@@ -491,25 +504,32 @@ fn gap_from_slid_tail_or_bookmark_seeds_newer_anchors_and_closes_when_bridged() 
     snapshot.conversation.history_entries = vec![four.meta];
     snapshot.conversation.leaf_id = Some("four".into());
 
-    pager.project(&key, &service, &snapshot).unwrap();
+    let (rows, _) = pager.project(&key, &service, &snapshot).unwrap();
+    assert_eq!(rows.len(), 2, "only the detached one–two range is proven");
     let view = pager.view(&key).unwrap();
-    assert!(view.gap_row.is_some());
     assert!(
         view.has_newer,
-        "a visible history gap must expose has_newer so downward scroll can bridge it"
+        "a detached range must expose a real downward read before the live boundary"
     );
 
     // Bridging with the missing entry closes the gap and clears has_newer.
     let lane = pager.sessions.get_mut(&key).unwrap();
-    assert!(!lane.install_newer_page(page(
-        &key,
-        &service,
-        1,
-        vec![entry("two", Some("one")), entry("three", Some("two"))],
-        None,
-    )).unwrap());
-    pager.project(&key, &service, &snapshot).unwrap();
+    assert!(
+        !lane
+            .install_newer_page(
+                page(
+                    &key,
+                    &service,
+                    1,
+                    vec![entry("two", Some("one")), entry("three", Some("two"))],
+                    None,
+                ),
+                &[]
+            )
+            .unwrap()
+    );
+    let (rows, _) = pager.project(&key, &service, &snapshot).unwrap();
+    assert_eq!(rows.len(), 4, "verified bridge rejoins the live boundary");
     let bridged = pager.view(&key).unwrap();
-    assert_eq!(bridged.gap_row, None);
     assert!(!bridged.has_newer);
 }

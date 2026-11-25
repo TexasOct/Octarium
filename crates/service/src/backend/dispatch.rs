@@ -179,9 +179,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
-    pub(super) fn execute_query(&mut self, admitted: AdmittedRequest<Query, QueryResult>) {
+    pub(super) fn execute_query(&mut self, admitted: AdmittedRequest<OwnedQuery, QueryResult>) {
         let AdmittedRequest {
-            payload,
+            payload: (payload, owner),
             completion,
         } = admitted;
         let id = completion.id().clone();
@@ -204,7 +204,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 return;
             }
         }
-        if self.defer_opening_query(&payload, completion.clone()) {
+        if self.defer_opening_query(&payload, owner, completion.clone()) {
             return;
         }
         if let Query::SessionCommands { session } = payload {

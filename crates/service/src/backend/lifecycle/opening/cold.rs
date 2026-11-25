@@ -14,7 +14,7 @@ use super::{
 use crate::{
     backend::{
         LocalBackendWorker, QueryCompletion, RetainedOutcome,
-        history::pages::{Fence, ReadJob},
+        history::pages::{Fence, PageAnchor, ReadJob},
     },
     domain::SessionId,
     sessions::service::RuntimeAdapter,
@@ -97,7 +97,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.inner.identity.service.clone(),
             fence.clone(),
             None,
-            None,
+            PageAnchor::Hint(None),
             Instant::now(),
         ) {
             Ok(job) => job,

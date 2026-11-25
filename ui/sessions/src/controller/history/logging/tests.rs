@@ -145,6 +145,7 @@ struct TestBackend {
     receiver: Mutex<RequestReceiver<Query, QueryResult>>,
     refuse: AtomicBool,
     refusal: Mutex<Option<ErrorCode>>,
+    strict_anchors: AtomicBool,
 }
 
 impl TestBackend {
@@ -157,6 +158,7 @@ impl TestBackend {
             receiver: Mutex::new(receiver),
             refuse: AtomicBool::new(false),
             refusal: Mutex::new(None),
+            strict_anchors: AtomicBool::new(false),
         })
     }
 
@@ -196,6 +198,10 @@ impl Backend for TestBackend {
             subscription_capacity: NonZeroUsize::new(1).unwrap(),
             lifetime: LocalLifetimePolicy::desktop(),
         }
+    }
+
+    fn supports_strict_history_anchor(&self) -> bool {
+        self.strict_anchors.load(Ordering::SeqCst)
     }
 
     fn command(&self, _: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
@@ -558,6 +564,29 @@ fn paging_diagnostics_are_bounded_scoped_and_never_serialize_source_data() {
 }
 
 #[test]
+fn a_completed_page_from_a_retired_dispatch_generation_is_not_installed() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default();
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "retired-view",
+        vec![entry("one", None)],
+        None,
+    )))));
+    assert!(pager.poll_current(&key, 2), "loading state was retired");
+    let view = pager.view(&key).unwrap();
+    assert!(!view.loading);
+    assert_eq!(view.pages, 0);
+    assert_eq!(view.revision, 0);
+    assert_eq!(view.error, None);
+}
+
+#[test]
 fn observation_busy_keeps_the_original_receipt_until_the_next_poll() {
     let (_root, guard, logger) = test_logger();
     let (service, key) = identity();
@@ -701,7 +730,7 @@ fn observation_busy_keeps_the_original_receipt_until_the_next_poll() {
     let admitted = backend.receiver.lock().unwrap().try_recv().unwrap();
     assert!(matches!(
         &admitted.payload,
-        Query::SessionHistoryPage { session, before, anchor }
+        Query::SessionHistoryPage { session, before, anchor, .. }
             if session == &key && before.as_deref() == Some("SECRET-cursor") && anchor.is_none()
     ));
     assert!(admitted.completion.begin_execution().unwrap());
@@ -1014,7 +1043,7 @@ fn silent_reanchor_retries_when_the_fresh_reader_is_invalidated_during_the_read(
     );
     let reopened = backend.receiver.lock().unwrap().try_recv().unwrap();
     assert!(
-        matches!(&reopened.payload, Query::SessionHistoryPage { before: None, anchor: Some(anchor), .. } if anchor == "three")
+        matches!(&reopened.payload, Query::SessionHistoryPage { before: None, anchor: Some(anchor), strict_anchor: false, .. } if anchor == "three")
     );
     assert!(reopened.completion.begin_execution().unwrap());
     reopened
@@ -1108,6 +1137,76 @@ fn silent_reanchor_does_not_retry_when_overlap_proves_the_source_was_rewritten()
 }
 
 #[test]
+fn missing_strict_anchor_keeps_the_current_window_and_reports_failure() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    backend.strict_anchors.store(true, Ordering::SeqCst);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default();
+    let snapshots = snapshots(&key);
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "original",
+        vec![entry("one", Some("zero")), entry("two", Some("one"))],
+        Some("old-cursor"),
+    )))));
+    assert!(pager.poll(&key));
+    let previous = pager.view(&key).unwrap();
+
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    let older = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(
+        matches!(&older.payload, Query::SessionHistoryPage { before: Some(cursor), strict_anchor: false, .. } if cursor == "old-cursor")
+    );
+    assert!(older.completion.begin_execution().unwrap());
+    older
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::HistoryResetRequired,
+            "history changed",
+        )))
+        .unwrap();
+    assert!(pager.poll(&key));
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
+    let reopen = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(
+        matches!(&reopen.payload, Query::SessionHistoryPage { before: None, anchor: Some(anchor), strict_anchor: true, .. } if anchor == "two")
+    );
+    assert!(reopen.completion.begin_execution().unwrap());
+    reopen
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::NotFound,
+            "anchor missing",
+        )))
+        .unwrap();
+    assert!(pager.poll(&key));
+
+    let view = pager.view(&key).unwrap();
+    assert_eq!(view.revision, previous.revision);
+    assert_eq!(view.error, Some(ErrorCode::NotFound));
+    assert!(!view.loading);
+    assert!(
+        pager.sessions[&key]
+            .entries
+            .iter()
+            .map(|entry| entry.meta.id.as_deref())
+            .eq([Some("one"), Some("two")])
+    );
+    assert!(
+        pager
+            .advance_retries(1, 1, Some(&handle), &snapshots)
+            .is_empty()
+    );
+}
+
+#[test]
 fn busy_retry_preserves_the_cursor_and_never_duplicates_an_admission() {
     let (_root, guard, logger) = test_logger();
     let (service, key) = identity();
@@ -1121,7 +1220,7 @@ fn busy_retry_preserves_the_cursor_and_never_duplicates_an_admission() {
     let tail = backend.receiver.lock().unwrap().try_recv().unwrap();
     assert!(matches!(
         &tail.payload,
-        Query::SessionHistoryPage { session, before, anchor }
+        Query::SessionHistoryPage { session, before, anchor, .. }
             if session == &key && before.is_none() && anchor.is_none()
     ));
     assert!(tail.completion.begin_execution().unwrap());
@@ -1141,7 +1240,7 @@ fn busy_retry_preserves_the_cursor_and_never_duplicates_an_admission() {
     let older = backend.receiver.lock().unwrap().try_recv().unwrap();
     assert!(matches!(
         &older.payload,
-        Query::SessionHistoryPage { session, before, anchor }
+        Query::SessionHistoryPage { session, before, anchor, .. }
             if session == &key && before.as_deref() == Some("SECRET-cursor") && anchor.is_none()
     ));
     assert!(older.completion.begin_execution().unwrap());
@@ -1166,7 +1265,7 @@ fn busy_retry_preserves_the_cursor_and_never_duplicates_an_admission() {
     let retried = backend.receiver.lock().unwrap().try_recv().unwrap();
     assert!(matches!(
         &retried.payload,
-        Query::SessionHistoryPage { session, before, anchor }
+        Query::SessionHistoryPage { session, before, anchor, .. }
             if session == &key && before.as_deref() == Some("SECRET-cursor") && anchor.is_none()
     ));
     assert!(retried.completion.begin_execution().unwrap());
@@ -1441,8 +1540,7 @@ fn projection_diagnostics_suppress_identical_structure_and_repeat_degradation() 
         vec![
             entry("zero", None),
             entry("one", Some("zero")),
-            // The later leaf exists but its parent is absent, so the join is
-            // reported missing without falling back to the retained prefix.
+            // The later leaf has no proven overlap with the previous reading.
             entry("missing", Some("absent")),
         ],
         None,
@@ -1525,14 +1623,14 @@ fn projection_diagnostics_suppress_identical_structure_and_repeat_degradation() 
     assert_eq!(projected[0]["fields"]["entries"], 3);
     assert_eq!(projected[0]["fields"]["join"], "joined");
     assert_eq!(projected[0]["fields"]["missing"], false);
-    assert_eq!(projected[1]["fields"]["join"], "joined");
-    assert_eq!(projected[1]["fields"]["missing"], true);
+    assert_eq!(projected[1]["fields"]["join"], "retained");
+    assert_eq!(projected[1]["fields"]["missing"], false);
 
     let degraded = records(&json, "ui.message_window.join_degraded");
     assert_eq!(degraded.len(), 1);
     assert_eq!(degraded[0]["level"], "WARN");
-    assert_eq!(degraded[0]["fields"]["join"], "joined");
-    assert_eq!(degraded[0]["fields"]["missing"], true);
+    assert_eq!(degraded[0]["fields"]["join"], "retained");
+    assert_eq!(degraded[0]["fields"]["missing"], false);
 
     let jump = records(&json, "ui.message_window.jump_latest");
     assert_eq!(jump.len(), 1);
@@ -1799,7 +1897,13 @@ fn initial_tail_and_newer_silently_retry_history_reset_required_and_multi_chunk_
     assert!(pager.view(&key).unwrap().has_newer);
 
     pager
-        .request_direction(&handle, &service, &snap, 1, super::super::HistoryRequest::Newer)
+        .request_direction(
+            &handle,
+            &service,
+            &snap,
+            1,
+            super::super::HistoryRequest::Newer,
+        )
         .unwrap();
     // Chunk 1: [four, five] (no overlap with [one]) -> split at "four"
     backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
@@ -1813,7 +1917,12 @@ fn initial_tail_and_newer_silently_retry_history_reset_required_and_multi_chunk_
     assert!(pager.poll(&key));
     assert!(pager.view(&key).unwrap().loading_newer);
     assert_eq!(
-        pager.advance_retries(1, 1, Some(&handle), &HashMap::from([(key.clone(), Arc::new(snap.clone()))])),
+        pager.advance_retries(
+            1,
+            1,
+            Some(&handle),
+            &HashMap::from([(key.clone(), Arc::new(snap.clone()))])
+        ),
         vec![key.clone()]
     );
     // Chunk 2: [two, three] (still no overlap in this synthetic split test?
@@ -1830,7 +1939,12 @@ fn initial_tail_and_newer_silently_retry_history_reset_required_and_multi_chunk_
     assert!(pager.view(&key).unwrap().loading_newer);
     assert_eq!(pager.view(&key).unwrap().error, None);
     assert_eq!(
-        pager.advance_retries(1, 1, Some(&handle), &HashMap::from([(key.clone(), Arc::new(snap.clone()))])),
+        pager.advance_retries(
+            1,
+            1,
+            Some(&handle),
+            &HashMap::from([(key.clone(), Arc::new(snap.clone()))])
+        ),
         vec![key.clone()]
     );
     // Final overlap chunk bridges [one] -> [two] -> [three] -> [four, five] -> [six]

@@ -21,9 +21,14 @@ pub enum HistoryJoin {
         missing: bool,
     },
     Invalid,
-    /// The historical prefix is retained with an explicit gap. Latest tokens
-    /// still update; retained history does not become new branch authority.
+    /// A proven reading is retained without splicing in the unproven live suffix.
     Retained,
+}
+
+impl HistoryJoin {
+    pub fn is_detached(self) -> bool {
+        matches!(self, Self::Windowed { .. } | Self::Retained)
+    }
 }
 
 /// Proof metadata only for the currently rendered bounded window, never payloads
@@ -115,6 +120,16 @@ impl Trail {
         !self.links.is_empty()
     }
 
+    /// Page installs have already verified exact payload overlap. Within that
+    /// reader, also require continuity of the selected active branch.
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
+        let links: HashMap<_, _> = self.links.iter().map(|(id, parent)| (id, parent)).collect();
+        other
+            .links
+            .iter()
+            .any(|(id, parent)| links.get(id) == Some(&parent))
+    }
+
     /// Find the newest previously verified `(id, parent_id)` inside `entries`
     /// so a sliding window can record a single verified checkpoint when evicting
     /// newer entries without keeping evicted payloads or unbounded ID trails.
@@ -161,89 +176,39 @@ impl Trail {
     /// `parent_id` links backward from the newest surviving proven record so
     /// sliding older still reveals newly prepended ancestors even after the
     /// live suffix moves beyond the recent metadata bridge.
-    pub(super) fn retained_prefix(
-        &mut self,
-        entries: &[SessionEntry],
-        walk_ancestors: bool,
-    ) -> ConversationState {
-        let mut by_id = HashMap::new();
-        for entry in entries {
-            if let Some(id) = entry.meta.id.as_deref() {
-                by_id
-                    .entry(id)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(entry));
-            }
-        }
-        let retained = if walk_ancestors {
-            let seed = self.links.iter().rev().find_map(|(id, parent)| {
-                if by_id
-                    .get(id.as_str())
-                    .copied()
-                    .flatten()
-                    .is_some_and(|entry| entry.meta.parent_id == *parent)
-                {
-                    Some(id.as_str())
-                } else {
-                    parent
-                        .as_deref()
-                        .filter(|p| by_id.get(p).copied().flatten().is_some())
-                }
-            });
-            let mut walked = Vec::new();
-            let mut visited = HashSet::new();
-            let mut current = seed;
-            let mut cyclic = false;
-            while let Some(id) = current {
-                if !visited.insert(id) {
-                    cyclic = true;
-                    break;
-                }
-                let Some(entry) = by_id.get(id).copied().flatten() else {
-                    break;
-                };
-                walked.push(entry.clone());
-                current = entry.meta.parent_id.as_deref();
-            }
-            if !cyclic && !walked.is_empty() {
-                walked.reverse();
-                self.links = walked
-                    .iter()
-                    .filter_map(|entry| {
-                        entry
-                            .meta
-                            .id
-                            .clone()
-                            .map(|id| (id, entry.meta.parent_id.clone()))
-                    })
-                    .collect();
-                walked
-            } else {
-                self.links
-                    .iter()
-                    .filter_map(|(id, parent)| {
-                        by_id
-                            .get(id.as_str())
-                            .copied()
-                            .flatten()
-                            .filter(|entry| entry.meta.parent_id == *parent)
-                            .cloned()
-                    })
-                    .collect()
-            }
-        } else {
+    pub(super) fn retained_prefix(&mut self, entries: &[SessionEntry]) -> ConversationState {
+        let by_id: HashMap<_, _> = entries
+            .iter()
+            .filter_map(|entry| Some((entry.meta.id.as_deref()?, entry)))
+            .collect();
+        // prefix_window has already rejected duplicate IDs. Do not treat a
+        // conflicting producer as an eviction of the known record.
+        let mut current =
             self.links
                 .iter()
-                .filter_map(|(id, parent)| {
-                    by_id
-                        .get(id.as_str())
-                        .copied()
-                        .flatten()
-                        .filter(|entry| entry.meta.parent_id == *parent)
-                        .cloned()
-                })
-                .collect()
-        };
+                .rev()
+                .find_map(|(id, parent)| match by_id.get(id.as_str()) {
+                    Some(entry) if entry.meta.parent_id == *parent => Some(id.as_str()),
+                    None => parent.as_deref().filter(|id| by_id.contains_key(id)),
+                    _ => None,
+                });
+        let mut retained = Vec::new();
+        let mut visited = HashSet::new();
+        while let Some(id) = current {
+            if !visited.insert(id) {
+                return ConversationState::default();
+            }
+            let Some(entry) = by_id.get(id) else { break };
+            retained.push((*entry).clone());
+            current = entry.meta.parent_id.as_deref();
+        }
+        retained.reverse();
+        if !retained.is_empty() {
+            self.links = retained
+                .iter()
+                .filter_map(|entry| Some((entry.meta.id.clone()?, entry.meta.parent_id.clone())))
+                .collect();
+        }
         let leaf_id = retained.last().and_then(|entry| entry.meta.id.clone());
         let mut conversation = ConversationState::default();
         let _ = conversation.apply_history_batch(
@@ -299,12 +264,21 @@ pub(super) fn prefix_window(
     let (boundary, first) = if let Some(id) = boundary_id {
         // Compaction producers may not occur in the recent metadata window.
         // Only the exact fetched producer can supply its parent, never adjacency.
-        let meta = snapshot
+        let mut observed = snapshot
             .conversation
             .history_entries
             .iter()
-            .find(|entry| entry.id.as_deref() == Some(id))
-            .or_else(|| by_id.get(id).map(|entry| &entry.meta));
+            .filter(|entry| entry.id.as_deref() == Some(id));
+        let meta = observed.next();
+        let fetched = by_id.get(id).map(|entry| &entry.meta);
+        if observed.next().is_some()
+            || meta
+                .zip(fetched)
+                .is_some_and(|(live, saved)| live.parent_id != saved.parent_id)
+        {
+            return empty(HistoryJoin::Invalid);
+        }
+        let meta = meta.or(fetched);
         let parent = if let Some(meta) = meta {
             &meta.parent_id
         } else if reader != 0
@@ -347,7 +321,12 @@ pub(super) fn prefix_window(
                     return false;
                 }
                 if id == old.0 {
-                    return true;
+                    return snapshot
+                        .conversation
+                        .history_entries
+                        .iter()
+                        .find(|meta| meta.id.as_deref() == Some(id))
+                        .is_none_or(|meta| meta.parent_id == old.1);
                 }
                 let parent = snapshot
                     .conversation

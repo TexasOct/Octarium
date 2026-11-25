@@ -92,8 +92,19 @@ pub(crate) fn admit_query(
         false
     };
     *stage = "admit";
-    let pending = admit_before_handle(|| handle.query(query.clone()))
-        .map_err(|error| failed(WireBackendError::from(&error)))?;
+    let owner = matches!(
+        query,
+        octarium_api::Query::SessionHistoryPage { .. }
+            | octarium_api::Query::SessionHistoryAround { .. }
+    )
+    .then(|| state.history_page_owner(origin))
+    .transpose()
+    .map_err(failed)?;
+    let pending = admit_before_handle(|| match &owner {
+        Some(owner) => handle.history_page_query(query.clone(), owner.clone()),
+        None => handle.query(query.clone()),
+    })
+    .map_err(|error| failed(WireBackendError::from(&error)))?;
     drop(admission);
     let early = state.begin_inflight(
         origin,

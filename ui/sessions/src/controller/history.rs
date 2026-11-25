@@ -19,7 +19,7 @@ use octarium_domain::session::history::SessionEntry;
 use octarium_logging::Logger;
 use octarium_ui_message::{
     navigation::{Navigation, NavigationIntent, NavigationView, ViewportSample},
-    rows::{RowId, TranscriptRow},
+    rows::TranscriptRow,
     transcripts::{CapturedViewport, HistoryJoin, Transcripts},
 };
 
@@ -73,6 +73,7 @@ enum ReadState {
     InFlight {
         request: RequestHandle<QueryResult>,
         generation: u64,
+        revision: u64,
         retry_spent: bool,
         direction: HistoryRequest,
     },
@@ -142,8 +143,6 @@ struct PagedSession {
     /// Verified leaf checkpoint restored by a newer-page install, applied to
     /// `Transcripts` on the next projection.
     pending_newer_leaf: Option<(String, Option<String>)>,
-    /// RowId of the projected `SessionHistoryGap` notice, if present.
-    gap_row: Option<RowId>,
     tail_available: bool,
     tail_anchor: Option<String>,
     stale: bool,
@@ -236,7 +235,6 @@ impl PagedSession {
             newer_anchors: Vec::new(),
             observed_page_entries: 0,
             pending_newer_leaf: None,
-            gap_row: None,
             tail_available: false,
             tail_anchor: None,
             stale: false,
@@ -297,13 +295,14 @@ impl PagedSession {
     }
 
     fn install_page(&mut self, page: SessionHistoryPage, tail: bool) -> Result<(), BackendError> {
-        self.install_older_page(page, tail, |_| None)
+        self.install_older_page(page, tail, &[], |_| None)
     }
 
     fn install_older_page(
         &mut self,
         page: SessionHistoryPage,
         tail: bool,
+        protected: &[String],
         verified_leaf: impl Fn(&[SessionEntry]) -> Option<(String, Option<String>)>,
     ) -> Result<(), BackendError> {
         if page.session != self.key
@@ -365,6 +364,7 @@ impl PagedSession {
         let keep_old = self.entries.len().saturating_sub(evict_newer);
         let next_entries = checked_entries(prepend_slice.iter().chain(&self.entries[..keep_old]))
             .map_err(admission_error)?;
+        protect_anchor(&self.entries, &next_entries, protected)?;
         if !incoming.is_empty() {
             self.observed_page_entries = self.observed_page_entries.max(incoming.len());
         }
@@ -408,7 +408,11 @@ impl PagedSession {
         Ok(())
     }
 
-    fn install_newer_page(&mut self, page: SessionHistoryPage) -> Result<bool, BackendError> {
+    fn install_newer_page(
+        &mut self,
+        page: SessionHistoryPage,
+        protected: &[String],
+    ) -> Result<bool, BackendError> {
         if page.session != self.key
             || page.service != self.service
             || page.incarnation != self.incarnation
@@ -474,10 +478,15 @@ impl PagedSession {
             return Err(reset_required());
         }
         let append_slice = &incoming[last_overlap + 1..];
+        if append_slice.is_empty() {
+            // A newer reply that only repeats our boundary cannot advance it.
+            return Err(reset_required());
+        }
         let total = self.entries.len().saturating_add(append_slice.len());
         let evict_older = total.saturating_sub(MAX_WINDOW_ENTRIES);
         let next_entries = checked_entries(self.entries[evict_older..].iter().chain(append_slice))
             .map_err(admission_error)?;
+        protect_anchor(&self.entries, &next_entries, protected)?;
         let restored_leaf = step.verified_leaf.filter(|(leaf_id, leaf_parent)| {
             next_entries.iter().any(|entry| {
                 entry.meta.id.as_deref() == Some(leaf_id.as_str())
@@ -546,7 +555,6 @@ pub struct PagingView {
     pub error: Option<ErrorCode>,
     /// Content revision; changes on every installed page and JumpLatest.
     pub revision: u64,
-    pub gap_row: Option<RowId>,
 }
 
 /// Controller-owned paging state, one lane per observed session.
@@ -776,7 +784,21 @@ impl HistoryPager {
 
     /// Observe one lane's in-flight request. Returns true when a page was
     /// installed or a terminal error was observed, so the caller republishes.
-    pub(super) fn poll(&mut self, key: &SessionKey) -> bool {
+    pub(super) fn poll_current(&mut self, key: &SessionKey, generation: u64) -> bool {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return false;
+        };
+        if matches!(session.read, ReadState::InFlight {generation: dispatched, revision, ..}
+            if dispatched != generation || revision != session.revision)
+        {
+            session.read = ReadState::Idle;
+            return true;
+        }
+        self.poll_with(key, |request| request.try_poll())
+    }
+
+    #[cfg(test)]
+    fn poll(&mut self, key: &SessionKey) -> bool {
         self.poll_with(key, |request| request.try_poll())
     }
 
@@ -804,6 +826,7 @@ impl HistoryPager {
             generation,
             retry_spent,
             direction,
+            ..
         } = &session.read
         else {
             return false;
@@ -825,12 +848,19 @@ impl HistoryPager {
                 let received = page.entries.len() as u64;
                 let source_bytes = page.source_bytes;
                 let scanned_bytes = page.scanned_bytes;
+                let protected = session
+                    .navigation
+                    .anchor
+                    .map_or_else(Vec::new, |anchor| transcripts.entry_ids(key, &[anchor.row]));
                 let install = match direction {
-                    HistoryRequest::Newer => session.install_newer_page((*page).clone()),
+                    HistoryRequest::Newer => {
+                        session.install_newer_page((*page).clone(), &protected)
+                    }
                     HistoryRequest::Tail | HistoryRequest::Older => session
                         .install_older_page(
                             (*page).clone(),
                             direction == HistoryRequest::Tail,
+                            &protected,
                             |chunk| transcripts.newest_verified_in(key, chunk),
                         )
                         .map(|()| false),
@@ -944,7 +974,10 @@ impl HistoryPager {
                 if !retry_spent
                     && (retryable(error.code)
                         || (error.code == ErrorCode::HistoryResetRequired
-                            && matches!(direction, HistoryRequest::Tail | HistoryRequest::Newer))) =>
+                            && matches!(
+                                direction,
+                                HistoryRequest::Tail | HistoryRequest::Newer
+                            ))) =>
             {
                 // The failed attempt is not the operation's outcome yet. Stay
                 // loading and publish neither an error nor a page failure.
@@ -1303,7 +1336,6 @@ impl HistoryPager {
                 session.newer_anchors.clear();
                 session.observed_page_entries = 0;
                 session.pending_newer_leaf = None;
-                session.gap_row = None;
                 session.revision = session.revision.saturating_add(1);
                 session.join = HistoryJoin::NoBoundary;
                 session.jump_pending = true;
@@ -1403,7 +1435,6 @@ impl HistoryPager {
             stale: session.stale,
             error: session.error.as_ref().map(|error| error.code),
             revision: session.revision,
-            gap_row: session.gap_row,
         })
     }
 
@@ -1541,9 +1572,8 @@ impl HistoryPager {
         if !session.stale && session.pages > 0 && matches!(join, HistoryJoin::Joined { .. }) {
             session.excerpt_requires_fresh_pages = false;
         }
-        session.gap_row = self.transcripts.gap_row(key);
         if session.pages > 0
-            && session.gap_row.is_some()
+            && join.is_detached()
             && session.newer_anchors.is_empty()
             && let Some(live_anchor) = session.tail_anchor.as_deref()
             && !session
@@ -1557,6 +1587,16 @@ impl HistoryPager {
                 expected_last: None,
                 verified_leaf: None,
             });
+        }
+        if !Arc::ptr_eq(&session.rows, &rows) {
+            session.clear_measurement();
+            if session
+                .navigation
+                .anchor
+                .is_some_and(|anchor| !rows.iter().any(|row| row.id == anchor.row))
+            {
+                session.navigation.anchor = None;
+            }
         }
         session.rows = rows.clone();
         let namespace = self
@@ -1752,10 +1792,13 @@ fn admit_page(
     let pages = session.pages;
     let entries = session.entries.len() as u64;
     let revision = session.revision;
+    let strict_anchor =
+        before.is_none() && anchor.is_some() && backend.supports_strict_history_anchor();
     match backend.query(Query::SessionHistoryPage {
         session: session.key.clone(),
         anchor,
         before,
+        strict_anchor,
     }) {
         Ok(request) => {
             if let Some(wake) = wake {
@@ -1764,6 +1807,7 @@ fn admit_page(
             session.read = ReadState::InFlight {
                 request,
                 generation,
+                revision,
                 retry_spent: retry,
                 direction,
             };
@@ -1836,6 +1880,26 @@ fn reset_required() -> BackendError {
         ErrorCode::HistoryResetRequired,
         "history cannot be joined to the retained window; reload the tail or jump to latest",
     )
+}
+
+/// Never advance the cursor past the current committed viewport anchor.
+fn protect_anchor(
+    current: &[SessionEntry],
+    next: &[SessionEntry],
+    protected: &[String],
+) -> Result<(), BackendError> {
+    if protected.iter().any(|id| {
+        current
+            .iter()
+            .any(|entry| entry.meta.id.as_ref() == Some(id))
+            && !next.iter().any(|entry| entry.meta.id.as_ref() == Some(id))
+    }) {
+        return Err(BackendError::new(
+            ErrorCode::Backpressure,
+            "history slide would evict the reading anchor",
+        ));
+    }
+    Ok(())
 }
 
 fn admission_error(error: AdmissionError) -> BackendError {

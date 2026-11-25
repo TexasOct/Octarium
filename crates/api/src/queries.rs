@@ -36,11 +36,14 @@ pub enum Query {
     /// Bounded read-only native source view; None opens a frozen tail.
     /// `anchor` (a native entry id, tail only) starts the tail strictly before
     /// that entry, so entries the caller already holds are not re-read. It is
-    /// ignored when `before` is set, and falls back to EOF when unresolvable.
+    /// ignored when `before` is set. Legacy reads fall back to EOF when the
+    /// anchor cannot be resolved. `strict_anchor` requires a usable `anchor`
+    /// and no `before`, and fails without reading EOF if it cannot be placed.
     SessionHistoryPage {
         session: SessionKey,
         before: Option<String>,
         anchor: Option<String>,
+        strict_anchor: bool,
     },
     /// Reads scoped saved history while leaving retained-session membership
     /// unchanged. The Backend validates the source and owns the read lifecycle.

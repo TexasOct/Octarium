@@ -3,11 +3,34 @@ use std::sync::Arc;
 use crate::{events::Wake, identity::ResourceKey, *};
 
 pub type BackendHandle = Arc<dyn Backend>;
+/// Host-local history browsing custody. Never encoded in a wire request.
+#[derive(Clone, Default)]
+pub struct HistoryPageOwner(Arc<std::sync::atomic::AtomicBool>);
+
+impl HistoryPageOwner {
+    pub fn same_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub fn is_open(&self) -> bool {
+        !self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn revoke(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Commands and queries perform admission only; execution and waiting belong to workers.
 /// Typed request factories construct validated values without admitting execution.
 pub trait Backend: Send + Sync {
     fn identity(&self) -> ServiceId;
     fn capabilities(&self) -> Capabilities;
+
+    /// This backend can reject an unplaceable history anchor without an EOF fallback.
+    fn supports_strict_history_anchor(&self) -> bool {
+        false
+    }
     /// Explicit response ownership, independent of event subscription or focus.
     /// Keep this guard on the retained client which can present and answer
     /// permission requests. Unsupported backends expose no responding interest.
@@ -138,6 +161,18 @@ pub trait Backend: Send + Sync {
     /// Admit one query before observing it. The pre-admission `Busy` contract
     /// is the same as [`Backend::command`].
     fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError>;
+
+    /// Admit cursor-bearing history using trusted, process-local connection custody.
+    fn history_page_query(
+        &self,
+        _query: Query,
+        _owner: HistoryPageOwner,
+    ) -> Result<RequestHandle<QueryResult>, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "owned history pages unavailable",
+        ))
+    }
     /// Local execution-owner feed for the daemon's authorized member inventory.
     /// This is not workspace acquisition, membership or command authority.
     fn resident_summaries(

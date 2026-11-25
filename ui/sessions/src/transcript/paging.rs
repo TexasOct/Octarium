@@ -12,7 +12,6 @@ pub(super) const TOP_EDGE_OFFSET: f32 = space::LG + 1.0;
 
 /// Prefetch the next newer sliding-window chunk once the reader approaches
 /// within this many rows of the `SessionHistoryGap` boundary.
-pub(super) const NEWER_PREFETCH_ROWS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ScrollGeometry {
@@ -305,17 +304,8 @@ pub(super) fn should_prefetch(
         && !load.is_some_and(|load| load.is_loading() || matches!(load, HistoryLoad::Failed(_)))
 }
 
-pub(super) fn near_newer_edge(
-    viewable: Option<(usize, usize)>,
-    gap_index: Option<usize>,
-    remaining: f32,
-    viewport_height: f32,
-) -> bool {
-    if let (Some((_, end)), Some(gap_index)) = (viewable, gap_index) {
-        end.saturating_add(NEWER_PREFETCH_ROWS) >= gap_index
-    } else {
-        remaining <= (viewport_height * 0.75).max(space::LG * 4.0)
-    }
+pub(super) fn near_newer_edge(remaining: f32, viewport_height: f32) -> bool {
+    remaining <= (viewport_height * 0.75).max(space::LG * 4.0)
 }
 
 pub(super) fn should_prefetch_newer(

@@ -78,6 +78,9 @@ impl Host {
         capabilities
             .features
             .push(octarium_wire::files::FEATURE_FILES_TREE_DELTA.to_owned());
+        capabilities
+            .features
+            .push(octarium_wire::conversation::FEATURE_HISTORY_PAGE_STRICT_ANCHOR.to_owned());
         let served = capabilities.api_capabilities();
         let info = BackendInfo {
             backend_id: owner.backend_id().as_str().to_owned(),

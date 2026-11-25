@@ -635,7 +635,9 @@ impl Worker {
                     self.inbox.mark_all_dirty();
                 }
                 changed |= self.apply_locale();
-                changed |= self.inbox.poll_history();
+                changed |= self
+                    .inbox
+                    .poll_history(self.request.load(Ordering::Acquire));
                 changed |= self.refresh_server_hostname();
                 changed |= self.backend.poll_member_activity(&mut self.model);
                 changed |= self.poll_link_health_and_daemons();

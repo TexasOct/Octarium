@@ -19,7 +19,7 @@ pub(crate) struct Inner {
     pub(super) command_started: Arc<Mutex<HashMap<RequestId, std::time::Instant>>>,
     pub(super) identity: ServiceIdentity,
     pub(super) requests: RequestQueue<Command, CommandResult>,
-    pub(super) query_queue: RequestQueue<Query, QueryResult>,
+    pub(super) query_queue: RequestQueue<OwnedQuery, QueryResult>,
     pub(super) hub: EventHub<Published, BackendEvent>,
     pub(super) summaries: summaries::ResidentHub,
     pub(super) command_completions: Mutex<HashMap<RequestId, CommandCompletion>>,
@@ -269,6 +269,10 @@ impl Backend for LocalBackend {
         self.inner.identity.capabilities.clone()
     }
 
+    fn supports_strict_history_anchor(&self) -> bool {
+        true
+    }
+
     fn command(&self, command: Command) -> Result<CommandRequest, BackendError> {
         if matches!(
             &command,
@@ -328,27 +332,25 @@ impl Backend for LocalBackend {
     }
 
     fn query(&self, query: Query) -> Result<QueryRequest, BackendError> {
-        let mut admission = self
-            .inner
-            .admission
-            .try_lock()
-            .map_err(lifecycle::lock_error)?;
-        if admission.retired {
-            return admission.query(query, &self.inner.identity.service);
-        }
-        if admission.retiring && !matches!(query, Query::RequestOutcome { .. }) {
-            return Err(lifecycle::closed());
-        }
-        let mut completions = self
-            .inner
-            .query_completions
-            .try_lock()
-            .map_err(lifecycle::lock_error)?;
-        let (handle, completion) = self.inner.query_queue.admit(query)?;
-        completions.active.insert(handle.id().clone(), completion);
-        Ok(handle)
+        self.admit_query(query, None)
     }
 
+    fn history_page_query(
+        &self,
+        query: Query,
+        owner: octarium_api::backend::HistoryPageOwner,
+    ) -> Result<QueryRequest, BackendError> {
+        if !matches!(
+            query,
+            Query::SessionHistoryPage { .. } | Query::SessionHistoryAround { .. }
+        ) {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "not a history page query",
+            ));
+        }
+        self.admit_query(query, Some(owner))
+    }
     fn session_detail(
         &self,
         session: &SessionKey,
@@ -490,4 +492,32 @@ pub fn allocate_service_id(backend_id: BackendId) -> ServiceId {
 /// startup, which must surface a structured error instead of panicking.
 pub fn try_allocate_service_id(backend_id: BackendId) -> Result<ServiceId, BackendError> {
     octarium_api::identity::allocate_service_id(backend_id)
+}
+
+impl LocalBackend {
+    fn admit_query(
+        &self,
+        query: Query,
+        owner: Option<octarium_api::backend::HistoryPageOwner>,
+    ) -> Result<QueryRequest, BackendError> {
+        let mut admission = self
+            .inner
+            .admission
+            .try_lock()
+            .map_err(lifecycle::lock_error)?;
+        if admission.retired {
+            return admission.query(query, &self.inner.identity.service);
+        }
+        if admission.retiring && !matches!(query, Query::RequestOutcome { .. }) {
+            return Err(lifecycle::closed());
+        }
+        let mut completions = self
+            .inner
+            .query_completions
+            .try_lock()
+            .map_err(lifecycle::lock_error)?;
+        let (handle, completion) = self.inner.query_queue.admit((query, owner))?;
+        completions.active.insert(handle.id().clone(), completion);
+        Ok(handle)
+    }
 }

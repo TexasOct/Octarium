@@ -11,7 +11,10 @@ use octarium_api::{
 
 use super::{OpeningResult, Outcome, Pending, PreviewPending, RetainedOpening, session_error};
 use crate::{
-    backend::{CommandCompletion, LocalBackendWorker, QueryCompletion, RetainedOutcome},
+    backend::{
+        CommandCompletion, LocalBackendWorker, QueryCompletion, RetainedOutcome,
+        history::pages::PageAnchor,
+    },
     sessions::{SettingsFailureKind, SettingsStage, service::RuntimeAdapter},
 };
 
@@ -218,6 +221,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn defer_opening_query(
         &mut self,
         query: &Query,
+        owner: Option<octarium_api::backend::HistoryPageOwner>,
         completion: QueryCompletion,
     ) -> bool {
         match query {
@@ -295,8 +299,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     self.admit_history_page(
                         target.session.clone(),
                         None,
-                        boundary.as_deref(),
+                        PageAnchor::Hint(boundary.as_deref()),
                         Some(target),
+                        owner,
                         completion.clone(),
                     )
                 });
@@ -321,12 +326,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 session,
                 before,
                 anchor,
+                strict_anchor,
             } => {
+                let anchor = if *strict_anchor {
+                    PageAnchor::Required(anchor.as_deref())
+                } else {
+                    PageAnchor::Hint(anchor.as_deref())
+                };
                 if let Err(error) = self.admit_history_page(
                     session.clone(),
                     before.as_deref(),
-                    anchor.as_deref(),
+                    anchor,
                     None,
+                    owner,
                     completion.clone(),
                 ) {
                     self.state

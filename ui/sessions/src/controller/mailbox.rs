@@ -1119,11 +1119,11 @@ impl SessionInbox {
 
     /// Poll completed history queries so an asynchronous page can wake the frame
     /// loop even when no snapshot changed.
-    pub fn poll_history(&mut self) -> bool {
+    pub fn poll_history(&mut self, generation: u64) -> bool {
         let keys = self.history.pending();
         let mut changed = false;
         for key in keys {
-            if self.history.poll(&key) {
+            if self.history.poll_current(&key, generation) {
                 self.dirty.insert(key);
                 changed = true;
             }
@@ -1302,7 +1302,7 @@ impl SessionInbox {
         } = projection;
         let all = all || self.all_dirty;
         for key in self.history.pending() {
-            if self.history.poll(&key) {
+            if self.history.poll_current(&key, request) {
                 self.dirty.insert(key);
             }
         }

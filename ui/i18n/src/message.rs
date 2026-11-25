@@ -402,6 +402,7 @@ messages! {
     SessionHistoryLoading,
     SessionHistoryFailed,
     SessionHistoryGap,
+    SessionHistoryLoadNewer,
     SessionHistoryResetRequired,
     SessionHistoryWindowFull,
     SessionHistoryUnavailable,

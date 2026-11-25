@@ -3,7 +3,7 @@
 //! Page ownership lives in `octarium_ui_sessions::controller::history`; this
 //! module only translates that state into the worker publication.
 use octarium_sync::PoisonExt;
-use octarium_ui_message::{navigation::NavigationView, rows::RowId, transcripts::HistoryJoin};
+use octarium_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
 
 use crate::runtime::*;
 
@@ -13,7 +13,6 @@ pub(crate) struct HistoryView {
     pub(crate) join: HistoryJoin,
     pub(crate) has_earlier: bool,
     pub(crate) has_newer: bool,
-    pub(crate) gap_row: Option<RowId>,
     pub(crate) restore_failure: Option<octarium_ui_message::navigation::BookmarkFailure>,
     pub(crate) navigation: NavigationView,
 }
@@ -54,7 +53,11 @@ impl Worker {
                 preview.mounted.load(Ordering::Acquire)
                     && self
                         .inbox
-                        .resolve_viewport_anchor(&key, &preview.entry.capture, &preview.entry.source)
+                        .resolve_viewport_anchor(
+                            &key,
+                            &preview.entry.capture,
+                            &preview.entry.source,
+                        )
                         .is_some()
             });
             if !self.model.history.contains_key(&key)
@@ -120,7 +123,6 @@ impl Worker {
                     .unwrap_or(HistoryJoin::NoBoundary),
                 has_earlier: paging.is_some_and(|paging| paging.has_older),
                 has_newer: paging.is_some_and(|paging| paging.has_newer),
-                gap_row: paging.and_then(|paging| paging.gap_row),
                 restore_failure: self.inbox.bookmark_failure(&row.key),
                 navigation: self.inbox.history_navigation(&row.key).unwrap_or_default(),
             };

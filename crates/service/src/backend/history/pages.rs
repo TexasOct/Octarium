@@ -13,6 +13,7 @@ use octarium_agent_protocol::{
 };
 use octarium_api::{
     BackendError, ErrorCode, SessionHistoryPage,
+    backend::HistoryPageOwner,
     identity::{ServiceId, SessionKey},
 };
 
@@ -30,27 +31,29 @@ const INDEX_RECORDS: usize = 128 * 1024;
 
 type Reader = Arc<Mutex<View>>;
 
-/// The cold session and its page cursors share one reader. Registry cleanup
-/// cannot detach it while the session or an accounted worker owns this pin.
-#[derive(Clone)]
-pub(in crate::backend) struct PinnedIndex {
-    id: u64,
-    reader: Reader,
+/// Shared native proof/source, never the owner of a cursor or view TTL.
+struct Source {
+    fence: Fence,
+    native: Mutex<Box<dyn HistoryPageSource>>,
 }
+
+/// The cold session pins only the exact indexed source revision.
+#[derive(Clone)]
+pub(in crate::backend) struct PinnedIndex(Arc<Source>);
 
 impl PinnedIndex {
     /// Cheap freshness probe for a retained cold source. Lock contention
     /// defers to the read path, which validates under the reader lock.
     pub fn is_current(&self) -> bool {
-        let Ok(view) = self.reader.try_lock() else {
+        let Ok(source) = self.0.native.try_lock() else {
             return true;
         };
-        let fence_current = match view.fence.validate() {
+        let fence_current = match self.0.fence.validate() {
             Ok(()) => true,
             Err(error) if error.code == ErrorCode::Busy => true,
             Err(_) => false,
         };
-        let source_current = match view.source.validate_view() {
+        let source_current = match source.validate_view() {
             Ok(()) => true,
             Err(HistoryPageError::Catalog(AgentCatalogError::RegistryBusy)) => true,
             Err(_) => false,
@@ -59,19 +62,18 @@ impl PinnedIndex {
     }
 
     pub fn validate(&self) -> Result<(), BackendError> {
-        let view = self.reader.try_lock().map_err(|_| index_busy())?;
-        view.fence.validate()?;
-        view.source.validate_view().map_err(map_error)
+        let source = self.0.native.try_lock().map_err(|_| index_busy())?;
+        self.0.fence.validate()?;
+        source.validate_view().map_err(map_error)
     }
 
     pub fn read_exact(
         &self,
         since: Option<&str>,
     ) -> Result<octarium_domain::session::history::HistoryBatch, BackendError> {
-        let mut view = self.reader.try_lock().map_err(|_| index_busy())?;
-        view.fence.validate()?;
-        let batch = view
-            .source
+        let mut source = self.0.native.try_lock().map_err(|_| index_busy())?;
+        self.0.fence.validate()?;
+        let batch = source
             .read_exact_history(since)
             .map_err(|error| match error {
                 HistoryPageError::AnchorNotFound => refusal(
@@ -80,7 +82,7 @@ impl PinnedIndex {
                 ),
                 other => map_error(other),
             })?;
-        view.fence.validate()?;
+        self.0.fence.validate()?;
         Ok(batch)
     }
 }
@@ -92,6 +94,7 @@ pub(in crate::backend) struct Fence {
     pub incarnation: u64,
     pub native: NativeSessionIdentity,
     pub authority: Option<Arc<dyn octarium_agent_protocol::AgentCatalog>>,
+    pub connection: Option<HistoryPageOwner>,
 }
 impl PartialEq for Fence {
     fn eq(&self, other: &Self) -> bool {
@@ -102,6 +105,7 @@ impl PartialEq for Fence {
 }
 impl Fence {
     pub fn validate(&self) -> Result<(), BackendError> {
+        validate_connection(self.connection.as_ref())?;
         if let Some(catalog) = &self.authority {
             catalog
                 .validate_history_identity(&self.native)
@@ -111,15 +115,18 @@ impl Fence {
     }
 }
 struct View {
-    fence: Fence,
-    source: Box<dyn HistoryPageSource>,
     cursors: HashMap<u64, HistoryContinuation>,
     next_cursor: u64,
 }
 struct Slot {
     touched: Instant,
     reader: Reader,
-    indexed: Option<Fence>,
+    source: Arc<Source>,
+    connection: Option<HistoryPageOwner>,
+}
+struct IndexSlot {
+    touched: Instant,
+    source: Arc<Source>,
     cold: bool,
 }
 #[derive(Default)]
@@ -127,8 +134,9 @@ struct State {
     next: u64,
     active: usize,
     cleanup: bool,
-    index_builds: Vec<Fence>,
+    index_builds: Vec<(Fence, bool)>,
     views: HashMap<u64, Slot>,
+    indexes: Vec<IndexSlot>,
 }
 #[derive(Clone, Default)]
 pub(in crate::backend) struct PageReaders(Arc<Mutex<State>>);
@@ -144,23 +152,57 @@ impl AdmissionError {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::backend) enum PageAnchor<'a> {
+    Hint(Option<&'a str>),
+    Required(Option<&'a str>),
+}
+impl PageAnchor<'_> {
+    pub fn is_some(self) -> bool {
+        matches!(self, Self::Hint(Some(_)) | Self::Required(Some(_)))
+    }
+}
+
 /// Admission reserves a job before spawning, so a blocked adapter cannot cause
 /// unbounded queued jobs. Drop returns the reservation even during unwinding.
 pub(in crate::backend) struct ReadJob {
     owner: PageReaders,
     fence: Fence,
-    before: Option<(u64, u64)>,
-    /// Tail-only hint: native id of the oldest entry the caller already holds.
+    before: Option<(u64, u64, Reader, Arc<Source>)>,
+    /// Tail-only native id; a strict read is not allowed to fall back to EOF.
     anchor: Option<String>,
+    strict_anchor: bool,
     pub(in crate::backend) required_entry: Option<String>,
     pinned: Option<PinnedIndex>,
     service: ServiceId,
 }
-/// Longest anchor accepted; longer hints are ignored and the tail starts at EOF.
+/// Longest anchor accepted; oversized legacy hints are ignored.
 const ANCHOR_LIMIT: usize = 128;
 fn refusal(code: ErrorCode, message: &'static str) -> BackendError {
     BackendError::new(code, message)
 }
+fn validate_connection(connection: Option<&HistoryPageOwner>) -> Result<(), BackendError> {
+    if connection.is_some_and(|owner| !owner.is_open()) {
+        return Err(refusal(ErrorCode::Closed, "history connection closed"));
+    }
+    Ok(())
+}
+
+fn same_connection(a: Option<&HistoryPageOwner>, b: Option<&HistoryPageOwner>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.same_owner(b),
+        _ => false,
+    }
+}
+
+impl Slot {
+    fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.touched) >= TTL
+            || validate_connection(self.connection.as_ref()).is_err()
+    }
+}
+
 fn index_busy() -> BackendError {
     refusal(ErrorCode::Busy, "history index is in use or being built")
 }
@@ -189,6 +231,7 @@ pub(in crate::backend) fn history_authority_error(error: AgentCatalogError) -> B
 pub(in crate::backend) fn history_authority_cause(error: &BackendError) -> &'static str {
     match error.code {
         ErrorCode::Busy => "registry_busy",
+        ErrorCode::Closed => "closed",
         ErrorCode::WorkerFailed => "worker",
         ErrorCode::Unsupported => "unsupported",
         _ => "scope_changed",
@@ -223,6 +266,7 @@ impl PageReaders {
             .try_lock()
             .map_err(|_| refusal(ErrorCode::Busy, "history reader registry is busy"))?;
         Ok(state.views.is_empty()
+            && state.indexes.is_empty()
             && state.active == 0
             && !state.cleanup
             && state.index_builds.is_empty())
@@ -230,10 +274,14 @@ impl PageReaders {
     pub fn needs_cleanup(&self, now: Instant, all: bool) -> bool {
         self.0.try_lock().is_ok_and(|state| {
             !state.cleanup
-                && state.views.values().any(|slot| {
-                    Arc::strong_count(&slot.reader) == 1
-                        && (all || now.saturating_duration_since(slot.touched) >= TTL)
-                })
+                && (state
+                    .views
+                    .values()
+                    .any(|slot| Arc::strong_count(&slot.reader) == 1 && (all || slot.expired(now)))
+                    || state.indexes.iter().any(|slot| {
+                        Arc::strong_count(&slot.source) == 1
+                            && (all || now.saturating_duration_since(slot.touched) >= TTL)
+                    }))
         })
     }
     pub fn take_cleanup(&self, now: Instant, all: bool) -> Option<CleanupJob> {
@@ -244,23 +292,38 @@ impl PageReaders {
         let ids: Vec<_> = state
             .views
             .iter()
-            .filter(|(_, slot)| {
-                Arc::strong_count(&slot.reader) == 1
-                    && (all || now.saturating_duration_since(slot.touched) >= TTL)
-            })
+            .filter(|(_, slot)| Arc::strong_count(&slot.reader) == 1 && (all || slot.expired(now)))
             .map(|(id, _)| *id)
             .collect();
-        if ids.is_empty() {
-            return None;
-        }
-        let slots = ids
+        let slots: Vec<_> = ids
             .into_iter()
             .filter_map(|id| state.views.remove(&id))
             .collect();
+        // Detached views still hold source references until this cleanup runs.
+        // Count those references so the same job can retire both layers.
+        let mut indexes = Vec::new();
+        state.indexes.retain(|index| {
+            let detached = slots
+                .iter()
+                .filter(|slot| Arc::ptr_eq(&slot.source, &index.source))
+                .count();
+            if Arc::strong_count(&index.source) == 1 + detached
+                && (all || now.saturating_duration_since(index.touched) >= TTL)
+            {
+                indexes.push(index.source.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if slots.is_empty() && indexes.is_empty() {
+            return None;
+        }
         state.cleanup = true;
         Some(CleanupJob {
             owner: self.clone(),
             slots,
+            indexes,
         })
     }
     pub fn admit(
@@ -268,9 +331,30 @@ impl PageReaders {
         service: ServiceId,
         mut fence: Fence,
         before: Option<&str>,
-        anchor: Option<&str>,
+        anchor: PageAnchor<'_>,
         now: Instant,
     ) -> Result<ReadJob, AdmissionError> {
+        let valid_anchor = |anchor: &str| !anchor.is_empty() && anchor.len() <= ANCHOR_LIMIT;
+        let (anchor, strict_anchor) = match anchor {
+            PageAnchor::Hint(anchor) => (
+                anchor.filter(|anchor| before.is_none() && valid_anchor(anchor)),
+                false,
+            ),
+            PageAnchor::Required(Some(anchor)) if before.is_none() && valid_anchor(anchor) => {
+                (Some(anchor), true)
+            }
+            PageAnchor::Required(_) => {
+                return Err(AdmissionError::new(
+                    "invalid_anchor",
+                    refusal(
+                        ErrorCode::InvalidInput,
+                        "strict history requires an anchor and no continuation",
+                    ),
+                ));
+            }
+        };
+        validate_connection(fence.connection.as_ref())
+            .map_err(|error| AdmissionError::new("closed", error))?;
         let invalid_cursor = || AdmissionError::new("invalid_cursor", reset());
         service
             .validate_workspace(&fence.key.workspace)
@@ -301,38 +385,32 @@ impl PageReaders {
                 refusal(ErrorCode::QueueFull, "history read capacity exhausted"),
             ));
         }
-        if let Some((view, _)) = before {
+        let before = if let Some((view, cursor)) = before {
             let slot = state
                 .views
                 .get(&view)
+                .filter(|slot| same_connection(slot.connection.as_ref(), fence.connection.as_ref()))
                 .ok_or_else(|| AdmissionError::new("view_missing", reset()))?;
-            if now.saturating_duration_since(slot.touched) >= TTL {
+            if slot.expired(now) {
                 return Err(AdmissionError::new("view_expired", reset()));
             }
-            let reader = slot.reader.try_lock().map_err(|_| {
-                AdmissionError::new(
-                    "busy",
-                    refusal(ErrorCode::Busy, "history view has a read in progress"),
-                )
-            })?;
-            if reader.fence != fence {
+            if slot.source.fence != fence {
                 return Err(AdmissionError::new("view_changed", reset()));
             }
-            // Keep the authority captured when this view was opened, including
-            // for completion adoption after an older-page read has finished.
-            fence.authority = reader.fence.authority.clone();
-        }
-        // An anchor only shapes a tail; an older page is positioned by its cursor.
-        let anchor = anchor
-            .filter(|anchor| before.is_none() && !anchor.is_empty() && anchor.len() <= ANCHOR_LIMIT)
-            .map(str::to_owned);
+            // Retain the admitted view through queue delay, and carry its original authority.
+            fence.authority = slot.source.fence.authority.clone();
+            Some((view, cursor, slot.reader.clone(), slot.source.clone()))
+        } else {
+            None
+        };
         state.active += 1;
         Ok(ReadJob {
             owner: self.clone(),
             service,
             fence,
             before,
-            anchor,
+            anchor: anchor.map(str::to_owned),
+            strict_anchor,
             required_entry: None,
             pinned: None,
         })
@@ -341,11 +419,13 @@ impl PageReaders {
 pub(in crate::backend) struct CleanupJob {
     owner: PageReaders,
     slots: Vec<Slot>,
+    indexes: Vec<Arc<Source>>,
 }
 impl Drop for CleanupJob {
     fn drop(&mut self) {
         // Invoked only by the accounted opening worker, outside the registry lock.
         self.slots.clear();
+        self.indexes.clear();
         if let Ok(mut state) = self.owner.0.lock() {
             state.cleanup = false;
         }
@@ -366,7 +446,10 @@ struct IndexBuild {
 impl Drop for IndexBuild {
     fn drop(&mut self) {
         if let Ok(mut state) = self.owner.0.lock()
-            && let Some(pos) = state.index_builds.iter().position(|f| f == &self.fence)
+            && let Some(pos) = state
+                .index_builds
+                .iter()
+                .position(|(f, _)| f == &self.fence)
         {
             state.index_builds.remove(pos);
         }
@@ -378,9 +461,15 @@ impl ReadJob {
     }
 
     pub fn use_pin(&mut self, pin: &PinnedIndex) -> Result<(), BackendError> {
-        if self.before.is_some_and(|(id, _)| id != pin.id) {
+        if self.fence != pin.0.fence
+            || self
+                .before
+                .as_ref()
+                .is_some_and(|(_, _, _, source)| !Arc::ptr_eq(source, &pin.0))
+        {
             return Err(reset());
         }
+        self.fence.authority = pin.0.fence.authority.clone();
         self.pinned = Some(pin.clone());
         Ok(())
     }
@@ -437,33 +526,74 @@ impl ReadJob {
             Err(error) => return Err(map_error(error)),
         };
         self.validate_cold_fence()?;
-        let (id, reader) = self.open_view(source, true, true)?;
-        Ok(Some((PinnedIndex { id, reader }, window)))
+        let pin = self.register_index(source, true)?;
+        Ok(Some((pin, window)))
+    }
+
+    fn new_source(&self, source: Box<dyn HistoryPageSource>) -> Arc<Source> {
+        let mut fence = self.fence.clone();
+        // Source authority is reusable across owners; connection custody is not.
+        fence.connection = None;
+        Arc::new(Source {
+            fence,
+            native: Mutex::new(source),
+        })
+    }
+
+    fn register_index(
+        &self,
+        source: Box<dyn HistoryPageSource>,
+        cold: bool,
+    ) -> Result<PinnedIndex, BackendError> {
+        let source = self.new_source(source);
+        let mut state = self.owner.0.lock().map_err(|_| reset())?;
+        state.indexes.push(IndexSlot {
+            touched: Instant::now(),
+            source: source.clone(),
+            cold,
+        });
+        Ok(PinnedIndex(source))
     }
 
     fn open_view(
         &self,
-        source: Box<dyn HistoryPageSource>,
-        indexed: bool,
-        cold: bool,
+        source: Arc<Source>,
+        reuse_legacy: bool,
     ) -> Result<(u64, Reader), BackendError> {
+        self.fence.validate()?;
         let mut state = self.owner.0.lock().map_err(|_| reset())?;
+        let now = Instant::now();
+        if reuse_legacy
+            && self.fence.connection.is_none()
+            && let Some((&id, slot)) = state.views.iter().find(|(_, slot)| {
+                Arc::ptr_eq(&slot.source, &source)
+                    && slot.connection.is_none()
+                    && !slot.expired(now)
+            })
+        {
+            return Ok((id, slot.reader.clone()));
+        }
         let id = state.next.checked_add(1).ok_or_else(reset)?;
         let removed = if state.views.len() >= VIEWS {
             let oldest = state
                 .views
                 .iter()
-                .filter(|(_, slot)| Arc::strong_count(&slot.reader) == 1)
-                .min_by_key(|(_, slot)| slot.touched)
+                .filter(|(_, slot)| {
+                    Arc::strong_count(&slot.reader) == 1
+                        && (slot.expired(now)
+                            || same_connection(
+                                slot.connection.as_ref(),
+                                self.fence.connection.as_ref(),
+                            ))
+                })
+                .min_by_key(|(_, slot)| (!slot.expired(now), slot.touched))
                 .map(|(id, _)| *id)
-                .ok_or_else(|| refusal(ErrorCode::Busy, "history readers are in use"))?;
+                .ok_or_else(|| refusal(ErrorCode::Busy, "history reader capacity is in use"))?;
             state.views.remove(&oldest)
         } else {
             None
         };
         let reader = Arc::new(Mutex::new(View {
-            fence: self.fence.clone(),
-            source,
             cursors: HashMap::new(),
             next_cursor: 0,
         }));
@@ -471,10 +601,10 @@ impl ReadJob {
         state.views.insert(
             id,
             Slot {
-                touched: Instant::now(),
+                touched: now,
                 reader: reader.clone(),
-                indexed: indexed.then(|| self.fence.clone()),
-                cold,
+                source,
+                connection: self.fence.connection.clone(),
             },
         );
         drop(state);
@@ -482,103 +612,153 @@ impl ReadJob {
         Ok((id, reader))
     }
 
-    /// A fresh bookmark can reuse a still-current index, unlike a continuation
-    /// which must never rebuild or switch source revisions.
-    fn cached_index(&self) -> Result<Option<(u64, Reader)>, BackendError> {
+    /// A fresh bookmark can reuse a still-current proof. Its view is separate.
+    fn cached_index(&self) -> Result<Option<PinnedIndex>, BackendError> {
         let cached = self
             .owner
             .0
             .lock()
             .map_err(|_| reset())?
-            .views
+            .indexes
             .iter()
-            .find(|(_, slot)| {
-                slot.indexed.as_ref() == Some(&self.fence) && slot.touched.elapsed() < TTL
-            })
-            .map(|(&id, slot)| (id, slot.reader.clone()));
-        let Some((id, reader)) = cached else {
-            return Ok(None);
-        };
-        let view = reader.try_lock().map_err(|_| index_busy())?;
-        let valid = view
-            .fence
-            .validate()
-            .and_then(|()| view.source.validate_view().map_err(map_error));
-        drop(view);
-        match valid {
-            Ok(()) => Ok(Some((id, reader))),
+            .find(|slot| slot.source.fence == self.fence && slot.touched.elapsed() < TTL)
+            .map(|slot| PinnedIndex(slot.source.clone()));
+        let Some(pin) = cached else { return Ok(None) };
+        match pin.validate() {
+            Ok(()) => Ok(Some(pin)),
             Err(error) if error.code == ErrorCode::HistoryResetRequired => {
-                let mut state = self.owner.0.lock().map_err(|_| reset())?;
-                if Arc::strong_count(&reader) != 2 {
-                    return Err(index_busy());
-                }
-                let removed = state.views.remove(&id);
-                drop(state);
-                drop(removed);
+                self.remove_index(&pin.0, true)?;
                 Ok(None)
             }
             Err(error) => Err(error),
         }
     }
 
-    fn begin_index_build(&self, cold: bool) -> Result<IndexBuild, BackendError> {
+    fn remove_index(&self, source: &Arc<Source>, stale: bool) -> Result<(), BackendError> {
         let mut state = self.owner.0.lock().map_err(|_| reset())?;
-        if state.cleanup || state.index_builds.iter().any(|f| f == &self.fence) {
+        if let Some(i) = state
+            .indexes
+            .iter()
+            .position(|slot| Arc::ptr_eq(&slot.source, source))
+        {
+            let removed = Self::detach_index(&mut state, i, stale, 1)?;
+            drop(state);
+            drop(removed);
+        }
+        Ok(())
+    }
+
+    /// Never discard another owner's live view for index capacity. A proven
+    /// stale revision may be removed, but only when no pending read or cold pin owns it.
+    fn detach_index(
+        state: &mut State,
+        i: usize,
+        stale: bool,
+        borrowed: usize,
+    ) -> Result<(IndexSlot, Vec<Slot>), BackendError> {
+        let source = &state.indexes[i].source;
+        let now = Instant::now();
+        let mut ids = Vec::new();
+        for (&id, slot) in &state.views {
+            if Arc::ptr_eq(&slot.source, source) {
+                if Arc::strong_count(&slot.reader) != 1
+                    || !(stale || slot.connection.is_none() || slot.expired(now))
+                {
+                    return Err(index_busy());
+                }
+                ids.push(id);
+            }
+        }
+        if Arc::strong_count(source) != 1 + ids.len() + borrowed {
             return Err(index_busy());
         }
-        // Another worker may have inserted a view since the cache lookup.
-        // For a cold retry after a source change, an unpinned stale view with
-        // the same opening fence can be retired so the retry re-indexes cleanly.
-        let mut retired = None;
-        if let Some(existing_id) = state.views.iter().find_map(|(&id, slot)| {
-            (slot.indexed.as_ref() == Some(&self.fence) && (cold || slot.touched.elapsed() < TTL))
-                .then_some(id)
-        }) {
-            if cold && Arc::strong_count(&state.views[&existing_id].reader) == 1 {
-                retired = state.views.remove(&existing_id);
-            } else {
+        let slots = ids
+            .into_iter()
+            .filter_map(|id| state.views.remove(&id))
+            .collect();
+        Ok((state.indexes.remove(i), slots))
+    }
+
+    fn begin_index_build(&self, cold: bool) -> Result<IndexBuild, BackendError> {
+        if cold {
+            // Retry can encounter an obsolete proof still referenced by browse
+            // views. Discard those views only after validating that exact proof,
+            // not because a different connection asked to open the session.
+            let previous = self
+                .owner
+                .0
+                .lock()
+                .map_err(|_| reset())?
+                .indexes
+                .iter()
+                .find(|slot| slot.cold && slot.source.fence == self.fence)
+                .map(|slot| PinnedIndex(slot.source.clone()));
+            if let Some(previous) = previous {
+                match previous.validate() {
+                    Err(error) if error.code == ErrorCode::HistoryResetRequired => {
+                        self.remove_index(&previous.0, true)?;
+                    }
+                    Ok(()) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        let mut state = self.owner.0.lock().map_err(|_| reset())?;
+        if state.cleanup || state.index_builds.iter().any(|(f, _)| f == &self.fence) {
+            return Err(index_busy());
+        }
+        let limit = if cold { VIEWS } else { INDEX_VIEWS };
+        let builds = state
+            .index_builds
+            .iter()
+            .filter(|(_, build_cold)| *build_cold == cold)
+            .count();
+        let mut removed = None;
+        if let Some(i) = state
+            .indexes
+            .iter()
+            .position(|slot| slot.cold == cold && slot.source.fence == self.fence)
+        {
+            // Another worker may have published since our cache lookup.
+            if !cold && state.indexes[i].touched.elapsed() < TTL {
+                return Err(index_busy());
+            }
+            // A cold retry replaces its old proof only after the session dropped its pin.
+            removed = Some(Self::detach_index(&mut state, i, false, 0)?);
+        } else if state
+            .indexes
+            .iter()
+            .filter(|slot| slot.cold == cold)
+            .count()
+            + builds
+            >= limit
+        {
+            let mut candidates: Vec<_> = state
+                .indexes
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| slot.cold == cold)
+                .map(|(i, slot)| (slot.touched, i))
+                .collect();
+            candidates.sort_unstable();
+            for (_, i) in candidates {
+                if let Ok(detached) = Self::detach_index(&mut state, i, false, 0) {
+                    removed = Some(detached);
+                    break;
+                }
+            }
+            if removed.is_none() {
                 return Err(index_busy());
             }
         }
-        // Bookmark cache views share a small workspace cap (`INDEX_VIEWS`),
-        // while dormant cold openings pin one reader per open session up to
-        // `VIEWS` and must not force sibling tabs to hydrate full history.
-        let removed = if cold {
-            if state.views.len() >= VIEWS
-                && !state
-                    .views
-                    .values()
-                    .any(|slot| Arc::strong_count(&slot.reader) == 1)
-            {
-                drop(state);
-                drop(retired);
-                return Err(refusal(ErrorCode::Busy, "history readers are in use"));
-            }
-            None
-        } else {
-            let mut indexed = state
-                .views
-                .iter()
-                .filter(|(_, slot)| !slot.cold && slot.indexed.is_some());
-            if indexed.clone().count() >= INDEX_VIEWS {
-                let oldest = indexed
-                    .by_ref()
-                    .filter(|(_, slot)| Arc::strong_count(&slot.reader) == 1)
-                    .min_by_key(|(_, slot)| slot.touched)
-                    .map(|(id, _)| *id)
-                    .ok_or_else(index_busy)?;
-                state.views.remove(&oldest)
-            } else {
-                None
-            }
-        };
-        state.index_builds.push(self.fence.clone());
+        let mut fence = self.fence.clone();
+        fence.connection = None;
+        state.index_builds.push((fence.clone(), cold));
         drop(state);
-        drop(retired);
         drop(removed);
         Ok(IndexBuild {
             owner: self.owner.clone(),
-            fence: self.fence.clone(),
+            fence,
         })
     }
     #[cfg(test)]
@@ -645,102 +825,100 @@ impl ReadJob {
             log(stage, native_cause(&error), None);
             map_error(error)
         };
-        let now = Instant::now();
-        let (id, cursor, reader) = if let Some((id, cursor)) = self.before {
-            let mut state = self
-                .owner
-                .0
-                .lock()
-                .map_err(|_| read_error("view_changed", reset()))?;
-            let slot = state
-                .views
-                .get_mut(&id)
-                .ok_or_else(|| read_error("view_missing", reset()))?;
-            if now.saturating_duration_since(slot.touched) >= TTL {
-                return Err(read_error("view_expired", reset()));
-            }
-            slot.touched = now;
-            (id, Some(cursor), slot.reader.clone())
-        } else if let Some(pin) = &self.pinned {
-            (pin.id, None, pin.reader.clone())
-        } else {
-            let regular = || {
-                let source = open(HistoryOpenLimits::default())
-                    .map_err(|error| native_error("open", error))?;
-                self.open_view(source, false, false)
-            };
-            let (id, reader) =
-                if let Some(open_index) = open_index.filter(|_| self.required_entry.is_some()) {
-                    if let Some(cached) = self.cached_index()? {
-                        cached
-                    } else {
-                        let build = self.begin_index_build(false)?;
-                        let limits = HistoryIndexLimits::new(INDEX_BYTES, INDEX_RECORDS)
-                            .expect("valid service index limits");
-                        match open_index(limits) {
-                            Ok(source) => {
-                                self.fence.validate()?;
-                                self.open_view(source, true, false)?
-                            }
-                            Err(
-                                error @ (HistoryPageError::Catalog(AgentCatalogError::Unsupported)
-                                | HistoryPageError::ScanLimit
-                                | HistoryPageError::InvalidRecord),
-                            ) => {
-                                log("open", native_cause(&error), None);
-                                drop(build);
-                                regular()?
-                            }
-                            Err(error) => return Err(native_error("open", error)),
-                        }
-                    }
+        let (id, cursor, existing, source, reuse_legacy) =
+            if let Some((id, cursor, reader, source)) = self.before.as_ref() {
+                (
+                    *id,
+                    Some(*cursor),
+                    Some(reader.clone()),
+                    source.clone(),
+                    false,
+                )
+            } else {
+                let (source, indexed) = if let Some(pin) = &self.pinned {
+                    (pin.0.clone(), true)
                 } else {
-                    regular()?
+                    let regular = || {
+                        let source = open(HistoryOpenLimits::default())
+                            .map_err(|error| native_error("open", error))?;
+                        Ok((self.new_source(source), false))
+                    };
+                    if let Some(open_index) = open_index.filter(|_| self.required_entry.is_some()) {
+                        if let Some(cached) = self.cached_index()? {
+                            (cached.0, true)
+                        } else {
+                            let build = self.begin_index_build(false)?;
+                            let limits = HistoryIndexLimits::new(INDEX_BYTES, INDEX_RECORDS)
+                                .expect("valid service index limits");
+                            match open_index(limits) {
+                                Ok(source) => {
+                                    self.fence.validate()?;
+                                    (self.register_index(source, false)?.0, true)
+                                }
+                                Err(
+                                    error @ (HistoryPageError::Catalog(
+                                        AgentCatalogError::Unsupported,
+                                    )
+                                    | HistoryPageError::ScanLimit
+                                    | HistoryPageError::InvalidRecord),
+                                ) => {
+                                    log("open", native_cause(&error), None);
+                                    drop(build);
+                                    regular()?
+                                }
+                                Err(error) => return Err(native_error("open", error)),
+                            }
+                        }
+                    } else {
+                        regular()?
+                    }
                 };
-            (id, None, reader)
-        };
-        let mut view = reader.try_lock().map_err(|_| {
-            read_error(
-                "busy",
-                refusal(ErrorCode::Busy, "history view has a read in progress"),
-            )
-        })?;
-        if view.fence != self.fence {
-            return Err(read_error("view_changed", reset()));
-        }
-        view.fence
-            .validate()
-            .map_err(|error| read_error(history_authority_cause(&error), error))?;
-        let before = cursor
-            .map(|cursor| {
-                view.cursors
+                (0, None, None, source, indexed)
+            };
+        let before = match (cursor, existing.as_ref()) {
+            (Some(cursor), Some(reader)) => Some(
+                reader
+                    .try_lock()
+                    .map_err(|_| index_busy())?
+                    .cursors
                     .get(&cursor)
                     .cloned()
-                    .ok_or_else(|| read_error("cursor_missing", reset()))
-            })
-            .transpose()?;
+                    .ok_or_else(|| read_error("cursor_missing", reset()))?,
+            ),
+            _ => None,
+        };
+        if source.fence != self.fence {
+            return Err(read_error("view_changed", reset()));
+        }
+        source
+            .fence
+            .validate()
+            .map_err(|error| read_error(history_authority_cause(&error), error))?;
+        let mut native = source
+            .native
+            .try_lock()
+            .map_err(|_| read_error("busy", index_busy()))?;
         let limits = HistoryPageLimits::default();
         let page = match (
             before.as_ref(),
             self.anchor.as_deref(),
             self.required_entry.as_deref(),
         ) {
-            (None, anchor, Some(target)) => view.source.read_bookmark(target, anchor, limits),
+            (None, anchor, Some(target)) => native.read_bookmark(target, anchor, limits),
             (None, Some(anchor), None) => {
-                match view.source.read_tail_before(anchor, limits) {
-                    // An anchor is a hint: when the source cannot place it, the tail
-                    // degrades to the unanchored EOF read instead of failing the open.
+                match native.read_tail_before(anchor, limits) {
+                    // Only legacy hints can degrade to an unanchored EOF read.
                     Err(
                         error @ (HistoryPageError::AnchorNotFound
                         | HistoryPageError::Catalog(AgentCatalogError::Unsupported)),
-                    ) => {
+                    ) if !self.strict_anchor => {
                         log("anchor_fallback", native_cause(&error), None);
-                        view.source.read(None, limits)
+                        native.read(None, limits)
                     }
                     other => other,
                 }
             }
-            _ => view.source.read(before.as_ref(), limits),
+            _ => native.read(before.as_ref(), limits),
         }
         .map_err(|error| native_error("read", error))?;
         if let Some(id) = &self.required_entry
@@ -769,9 +947,18 @@ impl ReadJob {
                 ),
             ));
         }
-        view.fence
+        source
+            .fence
             .validate()
+            .and_then(|()| validate_connection(self.fence.connection.as_ref()))
             .map_err(|error| read_error(history_authority_cause(&error), error))?;
+        // Keep the native read serialized through token publication (legacy
+        // indexed calls can share a view). No registry lock was held during IO.
+        let (id, reader) = match existing {
+            Some(reader) => (id, reader),
+            None => self.open_view(source.clone(), reuse_legacy)?,
+        };
+        let mut view = reader.lock().map_err(|_| reset())?;
         let mut page = page;
         let next = page.next_older.take();
         let next_older = if let Some(next) = next {
@@ -791,17 +978,25 @@ impl ReadJob {
             None
         };
         drop(view);
-        // In-use readers cannot be pruned/evicted. Start idle TTL after IO.
-        if let Some(slot) = self
+        drop(native);
+        // In-use views cannot be pruned or evicted. Start idle TTL after IO.
+        let mut state = self
             .owner
             .0
             .lock()
-            .map_err(|_| read_error("view_changed", reset()))?
-            .views
-            .get_mut(&id)
-        {
-            slot.touched = Instant::now();
+            .map_err(|_| read_error("view_changed", reset()))?;
+        let now = Instant::now();
+        if let Some(slot) = state.views.get_mut(&id) {
+            slot.touched = now;
         }
+        if let Some(index) = state
+            .indexes
+            .iter_mut()
+            .find(|index| Arc::ptr_eq(&index.source, &source))
+        {
+            index.touched = now;
+        }
+        drop(state);
         log("complete", "none", Some((&page, next_older.is_some())));
         Ok(SessionHistoryPage {
             session: self.fence.key.clone(),

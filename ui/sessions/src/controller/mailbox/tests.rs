@@ -1808,7 +1808,7 @@ fn history_retry_runs_after_dispatch_navigation_and_marks_its_lane_dirty() {
             ErrorCode::QueueFull,
             "SECRET-queue-full",
         )));
-        assert!(inbox.history.poll(&key));
+        assert!(inbox.history.poll_current(&key, 1));
         assert_eq!(inbox.history_paging(&key).unwrap().error, None);
     };
 

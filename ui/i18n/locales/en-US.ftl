@@ -1188,6 +1188,7 @@ session-reading-loading = Loading messages…
 session-history-loading = Loading earlier messages…
 session-history-failed = Could not load earlier messages. Retry
 session-history-gap = Scroll down to load more messages
+session-history-load-newer = Load newer messages
 session-history-reset-required = Couldn’t load earlier messages. Retry
 session-history-window-full = Couldn’t load earlier messages. Retry
 session-history-unavailable = Earlier messages could not be connected to this conversation.

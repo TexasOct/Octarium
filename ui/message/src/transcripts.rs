@@ -31,7 +31,6 @@ struct Projector {
     /// The retained rows were projected in a locale that has since changed.
     dirty: bool,
     trail: history::Trail,
-    gap_row: Option<rows::RowId>,
     entry_ids: HashMap<rows::RowId, Vec<String>>,
     prose: viewport::ProseIndex,
     committed_entries: viewport::CommittedEntries,
@@ -49,7 +48,6 @@ impl Projector {
             rows: Arc::new(Vec::new()),
             dirty: false,
             trail: history::Trail::default(),
-            gap_row: None,
             entry_ids: HashMap::new(),
             prose: viewport::ProseIndex::default(),
             committed_entries: viewport::CommittedEntries::default(),
@@ -129,7 +127,6 @@ impl Transcripts {
             snapshot,
             TranscriptRead::from_snapshot(snapshot),
             identity,
-            None,
         )
     }
 
@@ -207,67 +204,54 @@ impl Transcripts {
         identity: Option<u64>,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
         let projector = self.projector(service, snapshot, identity);
-        let mut previous = projector.trail.clone();
-        let (mut prefix, mut joined, mut gap) =
+        let previous = projector.trail.clone();
+        let (mut prefix, mut joined, detached) =
             history::prefix_window(snapshot, entries, reader, &mut projector.trail);
-        // Keep verified historical custody independent of the live suffix.
-        // A missing proof is displayed as a gap, never as invented ancestry;
-        // it must not suppress tokens, permissions or producer handoffs.
-        let unproven = matches!(joined, HistoryJoin::NoBoundary | HistoryJoin::Invalid)
-            || (prefix.timeline.is_empty()
-                && matches!(joined, HistoryJoin::Joined { missing: true })
-                && previous.has_verified());
-        if unproven && previous.has_verified() {
-            let walk_ancestors = !matches!(joined, HistoryJoin::Invalid);
-            prefix = previous.retained_prefix(entries, walk_ancestors);
-            projector.trail = previous;
-            // The recent suffix may now contain records that were historical.
-            // Remove only exact producer identities, never equal text.
-            let recent_ids = snapshot
-                .conversation
-                .timeline
-                .iter()
-                .filter_map(|item| match item {
-                    octarium_domain::TimelineItem::Message(message)
-                    | octarium_domain::TimelineItem::HistoryMessage(message) => {
-                        message.source_entry_id.as_deref()
-                    }
-                    _ => None,
-                })
-                .collect::<std::collections::HashSet<_>>();
-            let mut replaced = std::collections::HashSet::new();
-            prefix.timeline.retain(|item| match item {
-                octarium_domain::TimelineItem::Message(message)
-                | octarium_domain::TimelineItem::HistoryMessage(message) => {
-                    message.source_entry_id.as_deref().is_none_or(|id| {
-                        if recent_ids.contains(id) {
-                            replaced.insert(id.to_owned());
-                            false
-                        } else {
-                            true
-                        }
-                    })
+        if previous.has_verified()
+            && (matches!(joined, HistoryJoin::NoBoundary | HistoryJoin::Invalid)
+                || (matches!(joined, HistoryJoin::Joined { .. })
+                    && (prefix.history_entries.is_empty() || !previous.overlaps(&projector.trail))))
+        {
+            if !matches!(joined, HistoryJoin::Invalid) {
+                // Install only an older range with its own verified seed, not
+                // a newly connected but unrelated branch beside this reading.
+                let mut retained = previous.clone();
+                prefix = retained.retained_prefix(entries);
+                if !prefix.timeline.is_empty() {
+                    projector.trail = retained;
+                } else {
+                    projector.trail = previous.clone();
                 }
-                _ => true,
-            });
-            prefix
-                .history_entries
-                .retain(|meta| meta.id.as_ref().is_none_or(|id| !replaced.contains(id)));
+            } else {
+                prefix = Default::default();
+                projector.trail = previous.clone();
+            }
             joined = HistoryJoin::Retained;
-            gap = true;
         }
-        let gap_timeline_index = gap.then(|| {
-            let index = prefix.timeline.len();
-            prefix
-                .timeline
-                .push(octarium_domain::TimelineItem::Diagnostic {
-                    message: self
-                        .locale
-                        .text(crate::i18n::message::MessageId::SessionHistoryGap),
-                    origin: octarium_domain::session::conversation::DiagnosticOrigin::Unspecified,
-                });
-            index
-        });
+        if detached || matches!(joined, HistoryJoin::Retained) {
+            if prefix.history_entries.is_empty() || prefix.timeline.is_empty() {
+                // No displayable replacement. Keep the exact published rows and
+                // their provenance; a later observation or explicit jump can
+                // replace them, but live activity must not rewrite them here.
+                projector.trail = previous;
+                return (projector.rows.clone(), joined);
+            }
+            let read = TranscriptRead::new(
+                &prefix.timeline,
+                None,
+                false,
+                &prefix.phase,
+                &prefix.activities,
+                TranscriptRevision::Detached(pages),
+                TranscriptRevision::NoStream,
+                None,
+                None,
+                &[],
+                None,
+            )
+            .with_history_entries(&prefix.history_entries);
+            return (self.project_read(service, snapshot, read, identity), joined);
+        }
         let count = prefix.timeline.len();
         prefix
             .timeline
@@ -307,10 +291,7 @@ impl Transcripts {
                 .map_or(0, |window| window.timeline_start),
             pages,
         };
-        (
-            self.project_read(service, snapshot, read, identity, gap_timeline_index),
-            joined,
-        )
+        (self.project_read(service, snapshot, read, identity), joined)
     }
 
     /// Remember exact observed producer ancestry before a bounded recent suffix
@@ -363,17 +344,12 @@ impl Transcripts {
         }
     }
 
-    pub fn gap_row(&self, key: &SessionKey) -> Option<rows::RowId> {
-        self.projectors.get(key)?.gap_row
-    }
-
     /// Explicit navigation/eviction permission: release historical proof and
     /// derived payloads. Reproject the currently observed stream in a fresh
     /// display namespace so stale viewport/action keys cannot alias new rows.
     pub fn release_history(&mut self, key: &SessionKey) {
         if let Some(projector) = self.projectors.get_mut(key) {
             projector.trail = history::Trail::default();
-            projector.gap_row = None;
             // Rebuilding atoms after a far jump can reuse local numeric IDs.
             // A fresh display namespace prevents old viewport/action keys from
             // referring to unrelated messages in the replacement window.
@@ -484,13 +460,9 @@ impl Transcripts {
         snapshot: &SessionSnapshot,
         read: TranscriptRead<'_>,
         identity: Option<u64>,
-        gap_timeline_index: Option<usize>,
     ) -> Arc<Vec<TranscriptRow>> {
         let capture_viewports = self.capture_viewports;
         let projector = self.projector(service, snapshot, identity);
-        if gap_timeline_index.is_none() {
-            projector.gap_row = None;
-        }
         let observed = projector.presentation.update_read(read, |_, _| true);
         let rebuild = observed || projector.dirty;
         let old_rows = (capture_viewports && rebuild).then(|| projector.rows.clone());
@@ -527,18 +499,7 @@ impl Transcripts {
                 snapshot.conversation.work_started_at,
                 &projector.rows,
             ));
-            projector.gap_row = gap_timeline_index.and_then(|target| {
-                projector
-                    .groups
-                    .rows
-                    .iter()
-                    .position(|row| {
-                        row.sources
-                            .iter()
-                            .any(|source| source.timeline_index == Some(target))
-                    })
-                    .and_then(|index| projector.rows.get(index).map(|row| row.id))
-            });
+
             fn collect(
                 rows: &[TranscriptRow],
                 sources: &HashMap<(u64, u64), String>,

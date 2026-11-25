@@ -58,6 +58,7 @@ type CommandRequest = RequestHandle<CommandResult>;
 pub(crate) use queue::completion::CommandCompletion;
 pub use terminal::agents::{TerminalAgentAdmission, TerminalAgentReporter};
 
+type OwnedQuery = (Query, Option<octarium_api::backend::HistoryPageOwner>);
 type QueryRequest = RequestHandle<QueryResult>;
 type QueryCompletion = Completion<QueryResult>;
 
