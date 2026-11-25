@@ -175,7 +175,7 @@ impl Binding {
         let mut shared = Vec::new();
         if include_primary {
             let filter_backend = host_filter.and_then(|selection| selection.backend.as_ref());
-            for project in &model.projects {
+            for project in ordered_projects(&model.projects, mode, store, backend.as_ref()) {
                 let mut children = model
                     .workspaces
                     .iter()
@@ -211,25 +211,13 @@ impl Binding {
                 } else {
                     None
                 };
-                if mode == Mode::Projects
-                    && diagnostic.is_none()
-                    && let (Some(store), Some(backend)) = (store, &backend)
-                {
-                    use octarium_store::persistence::client_store::{ProjectKey, Selector};
-                    let order = store
-                        .read(&Selector::order(ProjectKey {
-                            backend: backend.clone(),
-                            project: project.id.clone(),
-                        }))
-                        .value;
-                    let rank: HashMap<_, _> = order
-                        .workspaces
-                        .iter()
-                        .enumerate()
-                        .map(|(i, id)| (id, i))
-                        .collect();
-                    children
-                        .sort_by_key(|r| rank.get(&r.key.workspace).copied().unwrap_or(usize::MAX));
+                if mode == Mode::Projects && diagnostic.is_none() {
+                    sort_workspaces_for_project(
+                        &mut children,
+                        store,
+                        backend.as_ref(),
+                        &project.id,
+                    );
                 }
                 let virtual_id = backend
                     .as_ref()
@@ -269,7 +257,8 @@ impl Binding {
             };
         for daemon in extra_daemons {
             let daemon_backend = daemon.service.as_ref().map(|s| s.backend.clone());
-            for project in &daemon.projects {
+            for project in ordered_projects(&daemon.projects, mode, store, daemon_backend.as_ref())
+            {
                 let mut children = daemon
                     .workspaces
                     .iter()
@@ -280,25 +269,13 @@ impl Binding {
                 } else {
                     None
                 };
-                if mode == Mode::Projects
-                    && diagnostic.is_none()
-                    && let (Some(store), Some(b)) = (store, &daemon_backend)
-                {
-                    use octarium_store::persistence::client_store::{ProjectKey, Selector};
-                    let order = store
-                        .read(&Selector::order(ProjectKey {
-                            backend: b.clone(),
-                            project: project.id.clone(),
-                        }))
-                        .value;
-                    let rank: HashMap<_, _> = order
-                        .workspaces
-                        .iter()
-                        .enumerate()
-                        .map(|(i, id)| (id, i))
-                        .collect();
-                    children
-                        .sort_by_key(|r| rank.get(&r.key.workspace).copied().unwrap_or(usize::MAX));
+                if mode == Mode::Projects && diagnostic.is_none() {
+                    sort_workspaces_for_project(
+                        &mut children,
+                        store,
+                        daemon_backend.as_ref(),
+                        &project.id,
+                    );
                 }
                 let virtual_id = daemon_backend
                     .as_ref()
@@ -458,6 +435,53 @@ impl Binding {
         if let Some(key) = self.projects.get(project) {
             self.navigation.toggle_project(key);
         }
+    }
+}
+
+fn ordered_projects<'a>(
+    projects: &'a [crate::nsh::window::model::ProjectRow],
+    mode: Mode,
+    store: Option<&octarium_store::persistence::client_store::ClientStore>,
+    backend: Option<&BackendId>,
+) -> Vec<&'a crate::nsh::window::model::ProjectRow> {
+    let mut ordered: Vec<&crate::nsh::window::model::ProjectRow> = projects.iter().collect();
+    if mode == Mode::Projects
+        && let (Some(store), Some(backend)) = (store, backend)
+    {
+        use octarium_store::persistence::client_store::Selector;
+        let order = store.read(&Selector::project_order(backend.clone())).value;
+        let rank: HashMap<_, _> = order
+            .projects
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id, i))
+            .collect();
+        ordered.sort_by_key(|project| rank.get(&project.id).copied().unwrap_or(usize::MAX));
+    }
+    ordered
+}
+
+fn sort_workspaces_for_project(
+    children: &mut Vec<&crate::nsh::window::model::WorkspaceRow>,
+    store: Option<&octarium_store::persistence::client_store::ClientStore>,
+    backend: Option<&BackendId>,
+    project_id: &ProjectId,
+) {
+    if let (Some(store), Some(backend)) = (store, backend) {
+        use octarium_store::persistence::client_store::{ProjectKey, Selector};
+        let order = store
+            .read(&Selector::order(ProjectKey {
+                backend: backend.clone(),
+                project: project_id.clone(),
+            }))
+            .value;
+        let rank: HashMap<_, _> = order
+            .workspaces
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id, i))
+            .collect();
+        children.sort_by_key(|r| rank.get(&r.key.workspace).copied().unwrap_or(usize::MAX));
     }
 }
 

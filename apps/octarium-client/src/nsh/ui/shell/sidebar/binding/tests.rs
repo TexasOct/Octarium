@@ -89,3 +89,76 @@ fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
     );
     assert!(rows.iter().all(|row| row.section_start));
 }
+
+#[test]
+fn ordered_rows_respects_local_project_order_only_in_project_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = octarium_store::persistence::client_store::ClientStore::open(dir.path()).unwrap();
+    let (mut snapshot, _) = crate::runtime::rename::tests::model();
+    let ws_a = snapshot.workspaces.pop().unwrap();
+    let p_a = ws_a.project_id.clone();
+    let p_b = ProjectId::from_persisted_path(std::path::Path::new("/project-b")).unwrap();
+    let p_c = ProjectId::from_persisted_path(std::path::Path::new("/project-c")).unwrap();
+    snapshot.projects = vec![
+        RegistryProject {
+            id: p_a.clone(),
+            title: "Project A".into(),
+            version: None,
+        },
+        RegistryProject {
+            id: p_b.clone(),
+            title: "Project B".into(),
+            version: None,
+        },
+        RegistryProject {
+            id: p_c.clone(),
+            title: "Project C".into(),
+            version: None,
+        },
+    ];
+    let mut ws_b = ws_a.clone();
+    ws_b.project_id = p_b.clone();
+    ws_b.key.workspace = octarium_domain::workspace::WorkspaceId::parse("ws-b").unwrap();
+    snapshot.workspaces = vec![ws_a, ws_b];
+    let model = Model::from(snapshot);
+    let backend = model.registry_service.as_ref().unwrap().backend.clone();
+
+    use octarium_store::persistence::client_store::{
+        Patch, ProjectKey, ProjectListOrderIntent, Revision,
+    };
+    let key = |project: &ProjectId| ProjectKey {
+        backend: backend.clone(),
+        project: project.clone(),
+    };
+    store
+        .submit(Patch::ProjectOrder {
+            backend: backend.clone(),
+            expected: Revision(0),
+            intent: ProjectListOrderIntent::Move {
+                moved: key(&p_b),
+                before: Some(key(&p_a)),
+                visible: vec![key(&p_a), key(&p_b)],
+            },
+        })
+        .unwrap();
+
+    let mut binding = Binding::default();
+    let project_rows = binding.ordered_rows(&model, Mode::Projects, Some(&store));
+    let project_order: Vec<_> = project_rows
+        .iter()
+        .filter_map(|r| match &r.target {
+            Target::Project(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    // Ranked projects [B, A] come first; unranked new project C appends stably.
+    assert_eq!(project_order, vec![p_b, p_a, p_c]);
+
+    // Activity mode ignores project list ordering and groups by workspace status.
+    let activity_rows = binding.ordered_rows(&model, Mode::Activity, Some(&store));
+    assert!(
+        activity_rows
+            .iter()
+            .all(|r| matches!(r.target, Target::Workspace(..)))
+    );
+}

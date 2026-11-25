@@ -62,6 +62,13 @@ pub struct ProjectOrder {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectListOrder {
+    /// Project identities relative to the owning backend.
+    pub projects: Vec<ProjectId>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
@@ -102,6 +109,20 @@ pub enum ProjectOrderIntent {
 }
 
 #[derive(Clone, Debug)]
+pub enum ProjectListOrderIntent {
+    /// Complete active ordering input from the controller, never a filtered or offline list.
+    /// Surviving IDs keep their relative order; new IDs append in input order.
+    Reconcile { members: Vec<ProjectKey> },
+    /// The controller supplies the current visible projects of this exact backend in By Project
+    /// mode. Store checks both anchors against that list and the expected saved order.
+    Move {
+        moved: ProjectKey,
+        before: Option<ProjectKey>,
+        visible: Vec<ProjectKey>,
+    },
+}
+
+#[derive(Clone, Debug)]
 pub enum Patch {
     Settings(SettingsPatch),
     Navigate {
@@ -113,6 +134,11 @@ pub enum Patch {
         project: ProjectKey,
         expected: Revision,
         intent: ProjectOrderIntent,
+    },
+    ProjectOrder {
+        backend: BackendId,
+        expected: Revision,
+        intent: ProjectListOrderIntent,
     },
     /// All fields affected by one settled layout change. No drag preview or resource operation.
     Layout {
@@ -160,6 +186,7 @@ pub(super) enum Key {
     Settings,
     Layout(WorkspaceKey),
     Order(ProjectKey),
+    ProjectOrder(BackendId),
     Navigation(WindowId),
 }
 
@@ -199,6 +226,13 @@ macro_rules! selector {
 
 selector!(LayoutRecord, layout, WorkspaceKey, Layout, layout);
 selector!(ProjectOrder, order, ProjectKey, Order, workspace_order);
+selector!(
+    ProjectListOrder,
+    project_order,
+    BackendId,
+    ProjectOrder,
+    project_order
+);
 selector!(Navigation, navigation, WindowId, Navigation, navigation);
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -213,6 +247,8 @@ pub(super) struct Document {
     navigation: HashMap<WindowId, Versioned<Navigation>>,
     #[serde(with = "entries")]
     workspace_order: HashMap<ProjectKey, Versioned<ProjectOrder>>,
+    #[serde(default, with = "entries")]
+    project_order: HashMap<BackendId, Versioned<ProjectListOrder>>,
 }
 
 impl Default for Document {
@@ -224,6 +260,7 @@ impl Default for Document {
             layout: HashMap::new(),
             navigation: HashMap::new(),
             workspace_order: HashMap::new(),
+            project_order: HashMap::new(),
         }
     }
 }
@@ -262,6 +299,12 @@ impl Document {
             let unique = row.value.workspaces.iter().collect::<HashSet<_>>();
             if !valid_revision(row.revision) || unique.len() != row.value.workspaces.len() {
                 return Err(invalid("invalid persisted project order"));
+            }
+        }
+        for row in self.project_order.values() {
+            let unique = row.value.projects.iter().collect::<HashSet<_>>();
+            if !valid_revision(row.revision) || unique.len() != row.value.projects.len() {
+                return Err(invalid("invalid persisted project list order"));
             }
         }
         for row in self.navigation.values() {
@@ -406,6 +449,74 @@ impl Document {
                     .insert(project.clone(), Versioned { revision, value });
                 vec![Key::Order(project)]
             }
+            Patch::ProjectOrder {
+                backend,
+                expected,
+                intent,
+            } => {
+                let old = self.project_order.get(&backend);
+                check_rev(old, expected)?;
+                let mut value = old.map(|row| row.value.clone()).unwrap_or_default();
+                let original = value.clone();
+                match intent {
+                    ProjectListOrderIntent::Reconcile { members } => {
+                        let allowed = self.project_list_members(&backend, &members)?;
+                        value.projects.retain(|id| allowed.contains(id));
+                        let present: HashSet<_> = value.projects.iter().cloned().collect();
+                        value.projects.extend(
+                            members
+                                .into_iter()
+                                .map(|key| key.project)
+                                .filter(|id| !present.contains(id)),
+                        );
+                    }
+                    ProjectListOrderIntent::Move {
+                        moved,
+                        before,
+                        visible,
+                    } => {
+                        let allowed = self.project_list_members(&backend, &visible)?;
+                        let present: HashSet<_> = value.projects.iter().cloned().collect();
+                        value.projects.extend(
+                            visible
+                                .iter()
+                                .map(|k| k.project.clone())
+                                .filter(|id| !present.contains(id)),
+                        );
+                        let locate = |key: &ProjectKey, list: &[ProjectId]| {
+                            if key.backend != backend || !allowed.contains(&key.project) {
+                                return Err(invalid(
+                                    "move target is not a visible project of this backend",
+                                ));
+                            }
+                            list.iter()
+                                .position(|id| id == &key.project)
+                                .ok_or_else(|| {
+                                    BackendError::new(
+                                        ErrorCode::Conflict,
+                                        "move target is absent from saved project list order",
+                                    )
+                                })
+                        };
+                        let index = locate(&moved, &value.projects)?;
+                        if before.as_ref() == Some(&moved) {
+                            return Ok(Vec::new());
+                        }
+                        value.projects.remove(index);
+                        let destination = match before {
+                            Some(ref key) => locate(key, &value.projects)?,
+                            None => value.projects.len(),
+                        };
+                        value.projects.insert(destination, moved.project);
+                    }
+                }
+                if original == value {
+                    return Ok(Vec::new());
+                }
+                self.project_order
+                    .insert(backend.clone(), Versioned { revision, value });
+                vec![Key::ProjectOrder(backend)]
+            }
             Patch::Layout {
                 workspace,
                 expected,
@@ -545,6 +656,20 @@ impl Document {
         }
         Ok(ids)
     }
+
+    fn project_list_members(
+        &self,
+        backend: &BackendId,
+        members: &[ProjectKey],
+    ) -> Result<HashSet<ProjectId>, BackendError> {
+        let mut ids = HashSet::new();
+        for key in members {
+            if &key.backend != backend || !ids.insert(key.project.clone()) {
+                return Err(invalid("invalid members for project list order"));
+            }
+        }
+        Ok(ids)
+    }
 }
 
 fn validate_settings(value: &Settings) -> Result<(), BackendError> {
@@ -612,6 +737,11 @@ mod entries {
         }
     }
     impl EntryKey for ProjectKey {
+        fn cmp_key(&self, other: &Self) -> Ordering {
+            self.cmp(other)
+        }
+    }
+    impl EntryKey for BackendId {
         fn cmp_key(&self, other: &Self) -> Ordering {
             self.cmp(other)
         }

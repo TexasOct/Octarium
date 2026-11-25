@@ -72,6 +72,8 @@ pub(crate) fn navigation(
     let host_filter = signal::<Option<binding::HostSelection>>(None);
     let projection = binding.clone();
     let targets = reorder::Targets::default();
+    let cleanup_targets = targets.clone();
+    cleanup(move || cleanup_targets.cancel());
     let store = state.presentation.clone();
     let rows = computed(move || {
         disclosure_revision.get();
@@ -84,6 +86,14 @@ pub(crate) fn navigation(
                 selection.as_ref(),
             )
         })
+    });
+    let reconcile_targets = targets.clone();
+    let reconcile_state = state.clone();
+    effect(move || {
+        let current_mode = mode.get();
+        let current_rows = rows.get();
+        let blocked = reconcile_state.navigation_blocked();
+        reconcile_targets.reconcile_active_drag(&reconcile_state, current_mode, &current_rows, blocked);
     });
     let empty = computed(move || rows.get().is_empty());
     let has_projects = computed(move || model.with(|model| !model.projects.is_empty()));
@@ -330,6 +340,18 @@ pub(crate) fn navigation(
                         let workspace_layout = layout.clone();
                         let binding = binding.clone();
                         let trigger = element_ref();
+                        let row_el = element_ref();
+                        targets.register_row(row, row_el);
+                        let offset_targets = targets.clone();
+                        let offset_y = computed(move || offset_targets.project_row_offset_y(row));
+                        let anim_targets = targets.clone();
+                        let animate_transform =
+                            computed(move || anim_targets.animate_project_transform(row));
+                        let dragged_targets = targets.clone();
+                        let is_dragged = computed(move || dragged_targets.is_project_dragged(row));
+                        let header_targets = targets.clone();
+                        let is_drag_header =
+                            computed(move || header_targets.is_project_drag_header(row));
                         let hovered = signal(false);
                         let row_button = button()
                             .element_ref(&trigger)
@@ -457,14 +479,25 @@ pub(crate) fn navigation(
                                     text(move || row.get().diagnostic.unwrap_or_default())
                                         .modern_secondary()
                                 },
-                            ));
+                            ))
+                            .style_when(
+                                move || is_drag_header.get(),
+                                |s| {
+                                    s.bg(style::raised_surface())
+                                        .border_color(style::selection_border())
+                                        .text_color(style::color(ColorRole::Text))
+                                        .shadow_md()
+                                },
+                            );
                         let row_button = targets.trigger(
-                            state.clone(),
-                            row,
-                            mode,
-                            rows,
-                            disclosure_revision,
-                            trigger.clone(),
+                            reorder::TriggerContext {
+                                state: state.clone(),
+                                row,
+                                mode,
+                                rows,
+                                changed: disclosure_revision,
+                            },
+                            trigger,
                             row_button,
                         );
                         let row_button = rename_menu(state.clone(), row, trigger, row_button, copy);
@@ -493,8 +526,19 @@ pub(crate) fn navigation(
                             copy,
                         );
                         view()
+                            .element_ref(&row_el)
                             .flex_col()
                             .w_full()
+                            .translate_y(move || px(offset_y.get()))
+                            .z_index(move || if is_dragged.get() { 10 } else { 0 })
+                            .style_when(
+                                move || animate_transform.get(),
+                                |s| {
+                                    s.transition_transform()
+                                        .ease_spring(nsh_core::element::Spring::new(220.0))
+                                },
+                            )
+                            .style_when(move || is_dragged.get(), |s| s.cursor(Cursor::Grabbing))
                             .style_when(move || project, |s| s.pt(px(style::space::XS)))
                             .accessibility_state(move || AccessibilityState {
                                 expanded: project.then(|| row.get().expanded),
@@ -517,11 +561,17 @@ pub(crate) fn navigation(
                                             .top(px(3.0))
                                             .right(px(2.0))
                                             .style_when(
-                                                move || compact.get() || hovered.get(),
+                                                move || {
+                                                    !is_dragged.get()
+                                                        && (compact.get() || hovered.get())
+                                                },
                                                 |s| s.opacity(1.0),
                                             )
                                             .style_when(
-                                                move || !compact.get() && !hovered.get(),
+                                                move || {
+                                                    is_dragged.get()
+                                                        || (!compact.get() && !hovered.get())
+                                                },
                                                 |s| s.opacity(0.0),
                                             )
                                             .focus_within(|s| s.opacity(1.0))

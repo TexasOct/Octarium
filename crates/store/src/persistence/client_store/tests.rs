@@ -402,6 +402,92 @@ fn project_order_validates_anchors_and_appends_new_members_without_reordering_su
     assert_eq!(read(&doc, &Selector::order(q)).revision, Revision(2));
 }
 
+#[test]
+fn project_list_order_validates_anchors_preserves_survivors_and_persists() {
+    let mut doc = Document::default();
+    let local = BackendId::parse("local").unwrap();
+    let remote = BackendId::parse("remote").unwrap();
+    let p_a = project("/a");
+    let p_b = project("/b");
+    let p_c = project("/c");
+    let foreign = ProjectKey {
+        backend: remote.clone(),
+        project: p_b.project.clone(),
+    };
+    let patch = |backend: &BackendId, expected, intent| Patch::ProjectOrder {
+        backend: backend.clone(),
+        expected,
+        intent,
+    };
+    doc.reduce(patch(
+        &local,
+        Revision(0),
+        ProjectListOrderIntent::Reconcile {
+            members: vec![p_a.clone(), p_b.clone()],
+        },
+    ))
+    .unwrap();
+    doc.reduce(patch(
+        &remote,
+        Revision(0),
+        ProjectListOrderIntent::Reconcile {
+            members: vec![foreign.clone()],
+        },
+    ))
+    .unwrap();
+    let selector = Selector::project_order(local.clone());
+    let original = read(&doc, &selector);
+    for invalid in [
+        ProjectListOrderIntent::Move {
+            moved: p_b.clone(),
+            before: Some(foreign.clone()),
+            visible: vec![p_b.clone(), foreign],
+        },
+        ProjectListOrderIntent::Move {
+            moved: p_b.clone(),
+            before: Some(p_a.clone()),
+            visible: vec![p_b.clone()],
+        },
+    ] {
+        assert!(
+            doc.reduce(patch(&local, original.revision, invalid))
+                .is_err()
+        );
+        assert_eq!(read(&doc, &selector), original);
+    }
+    let move_patch = patch(
+        &local,
+        original.revision,
+        ProjectListOrderIntent::Move {
+            moved: p_b.clone(),
+            before: Some(p_a.clone()),
+            visible: vec![p_a.clone(), p_b.clone()],
+        },
+    );
+    doc.reduce(move_patch.clone()).unwrap();
+    assert_eq!(doc.reduce(move_patch).unwrap_err().code, ErrorCode::Conflict);
+    doc.reduce(patch(
+        &local,
+        read(&doc, &selector).revision,
+        ProjectListOrderIntent::Reconcile {
+            members: vec![p_c.clone(), p_a.clone(), p_b.clone()],
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        read(&doc, &selector).value.projects,
+        vec![p_b.project.clone(), p_a.project.clone(), p_c.project.clone()]
+    );
+    assert_eq!(read(&doc, &Selector::project_order(remote)).revision, Revision(2));
+
+    // Existing schema-2 documents written without `projectOrder` still deserialize cleanly.
+    let mut legacy_v2 = serde_json::to_value(&doc).unwrap();
+    legacy_v2.as_object_mut().unwrap().remove("projectOrder");
+    let decoded: Document = serde_json::from_value(legacy_v2).unwrap();
+    decoded.validate().unwrap();
+    assert!(read(&decoded, &selector).value.projects.is_empty());
+}
+
 #[cfg(unix)]
 mod disk {
     use std::{fs, os::unix::fs::PermissionsExt, sync::mpsc, thread, time::Instant};
@@ -435,6 +521,7 @@ mod disk {
         let layouts = Selector::layout(key.clone());
         let nav = Selector::navigation(WindowId(id(8)));
         let projects = Selector::order(project("/p"));
+        let project_list = Selector::project_order(BackendId::parse("local").unwrap());
         let (settings, mut watch) = store.watch(Selector::settings());
         assert_eq!(settings, Versioned::default());
         store
@@ -451,6 +538,17 @@ mod disk {
                 expected: Revision(0),
                 intent: ProjectOrderIntent::Reconcile {
                     members: vec![key.clone()],
+                },
+            })
+            .unwrap();
+        store
+            .submit(Patch::ProjectOrder {
+                backend: BackendId::parse("local").unwrap(),
+                expected: Revision(0),
+                intent: ProjectListOrderIntent::Move {
+                    moved: project("/b"),
+                    before: Some(project("/a")),
+                    visible: vec![project("/a"), project("/b")],
                 },
             })
             .unwrap();
@@ -480,6 +578,7 @@ mod disk {
             store.read(&layouts),
             store.read(&nav),
             store.read(&projects),
+            store.read(&project_list),
         );
         drop(store);
         assert_eq!(
@@ -491,7 +590,8 @@ mod disk {
             (
                 restored.read(&layouts),
                 restored.read(&nav),
-                restored.read(&projects)
+                restored.read(&projects),
+                restored.read(&project_list),
             ),
             wanted
         );

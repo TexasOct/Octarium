@@ -4,8 +4,8 @@ mod layout;
 mod writer;
 
 pub use document::{
-    Navigation, Patch, ProjectKey, ProjectOrder, ProjectOrderIntent, Revision, Selector, Settings,
-    SettingsPatch, Versioned, WindowId,
+    Navigation, Patch, ProjectKey, ProjectListOrder, ProjectListOrderIntent, ProjectOrder,
+    ProjectOrderIntent, Revision, Selector, Settings, SettingsPatch, Versioned, WindowId,
 };
 pub use layout::{
     DockEdge, InspectorPage, LayoutEpoch, LayoutRecord, PaneId, PaneTree, Region, RegionId,
