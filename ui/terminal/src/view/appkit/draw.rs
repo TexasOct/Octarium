@@ -18,6 +18,19 @@ impl Grid {
             NSSize::new(content.width, content.height),
         );
         let theme = self.ivars().theme.get();
+        let frame = self.ivars().frame.borrow();
+        let background = frame.as_ref().map_or(theme.background, |frame| {
+            theme.color(
+                alacritty_terminal::vte::ansi::NamedColor::Background as usize,
+                &frame.overrides,
+            )
+        });
+        let explicit_background = frame.as_ref().is_some_and(|frame| {
+            frame.overrides[alacritty_terminal::vte::ansi::NamedColor::Background as usize]
+                .is_some()
+        });
+        let clear =
+            (self.ivars().reveal_workspace.get() && !explicit_background).then(NSColor::clearColor);
         let (font, width, height) = self.metrics();
         // Rotation can map a native dirty rectangle across logical rows. Keep
         // the original complete scan there rather than infer transformed damage.
@@ -29,18 +42,16 @@ impl Grid {
         // Fixed-budget reuse lasts only for this draw: no text/glyph retention,
         // and font, backing-scale, theme and OSC changes need no invalidation key.
         let mut resources = PaintResources::default();
-        if let Some(frame) = self.ivars().frame.borrow().as_ref() {
-            // OSC overrides win; only emulator defaults follow the app theme.
-            let background = theme.color(
-                alacritty_terminal::vte::ansi::NamedColor::Background as usize,
-                &frame.overrides,
-            );
+        // GPUI draws the workspace underneath this surface; the grid owns
+        // only explicit terminal colors or the solid fallback.
+        fill_background(self.bounds(), clear.as_deref(), || {
+            resources.color(background).setFill()
+        });
+        if let Some(frame) = frame.as_ref() {
             let cursor_color = theme.color(
                 alacritty_terminal::vte::ansi::NamedColor::Cursor as usize,
                 &frame.overrides,
             );
-            resources.color(background).setFill();
-            NSBezierPath::fillRect(self.bounds());
             let grid = NSRect::new(
                 NSPoint::new(content.x, content.y),
                 NSSize::new(
@@ -65,14 +76,17 @@ impl Grid {
                 );
             for run in paint::backgrounds(frame, theme, coalesce, rows) {
                 let row = i64::from(run.line) + frame.offset as i64;
-                resources.color(run.rgb).setFill();
-                NSBezierPath::fillRect(NSRect::new(
+                let rect = NSRect::new(
                     NSPoint::new(
                         content.x + f64::from(run.column) * width,
                         content.y + row as f64 * height,
                     ),
                     NSSize::new(f64::from(run.end - u32::from(run.column)) * width, height),
-                ));
+                );
+                // Keep default runs in order: a default spacer can restore the
+                // workspace beneath part of a preceding wide cell or selection.
+                let clear = clear.as_deref().filter(|_| run.default_background);
+                fill_background(rect, clear, || resources.color(run.rgb).setFill());
             }
             let block_cell = frame
                 .cells
@@ -217,9 +231,6 @@ impl Grid {
                     NSBezierPath::bezierPathWithRect(rect).stroke();
                 }
             }
-        } else {
-            resources.color(theme.background).setFill();
-            NSBezierPath::fillRect(self.bounds());
         }
         NSBezierPath::clipRect(content_rect);
         // Composition is local and never enters the emulator frame.
@@ -230,6 +241,22 @@ impl Grid {
             }
         }
         NSGraphicsContext::restoreGraphicsState_class();
+    }
+}
+
+pub(super) fn fill_background(
+    rect: NSRect,
+    clear: Option<&NSColor>,
+    set_solid_fill: impl FnOnce(),
+) {
+    if let Some(clear) = clear {
+        // Replace pixels in the grid’s own backing, including any old opaque
+        // fill. Source-over with clear color would leave those pixels intact.
+        clear.setFill();
+        objc2_app_kit::NSRectFillUsingOperation(rect, objc2_app_kit::NSCompositingOperation::Copy);
+    } else {
+        set_solid_fill();
+        NSBezierPath::fillRect(rect);
     }
 }
 

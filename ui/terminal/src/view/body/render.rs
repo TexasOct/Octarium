@@ -89,6 +89,7 @@ pub fn terminal_body(
             })
     });
     let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
+    let background = use_context::<super::super::TerminalBackgroundOpacity>();
     let shell_composing = leaf.composing;
     let composition_observation = observed.clone();
     let owner = observed.owner;
@@ -114,6 +115,9 @@ pub fn terminal_body(
                     serde_json::json!(occlusion.is_some_and(|o| o.blocked()))
                 })
                 .element_ref(&native_ref)
+                .prop("backgroundOpacity", move || {
+                    serde_json::json!(background.map_or(1.0, |opacity| opacity.0.get()))
+                })
                 .prop("theme", move || {
                     let theme = super::super::presentation::Theme::new(nsh_core::element::dark());
                     controller.set_default_colors(theme.foreground, theme.background);

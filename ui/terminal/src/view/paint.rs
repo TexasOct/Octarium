@@ -1,6 +1,6 @@
 //! Bounded, content-independent paint decisions. Coordinates stay in cell units
 //! until the native grid applies its current font metrics and backing scale.
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::{term::cell::Flags, vte::ansi::NamedColor};
 
 use super::{
     presentation::Theme,
@@ -42,6 +42,7 @@ pub(super) struct BackgroundRun {
     pub(super) column: u16,
     pub(super) end: u32,
     pub(super) rgb: [u8; 3],
+    pub(super) default_background: bool,
 }
 
 /// Merge only consecutive, same-color, exactly adjacent rectangles on one
@@ -79,12 +80,15 @@ pub(super) fn backgrounds(
                     theme,
                     frame,
                 ),
+                default_background: !flags.contains(Flags::INVERSE)
+                    && cell.background == Ink::Named(NamedColor::Background as u16),
             };
             [
                 Some(run),
                 selected(frame.selection.as_ref(), cell.line, cell.column).then_some(
                     BackgroundRun {
                         rgb: theme.selection,
+                        default_background: false,
                         ..run
                     },
                 ),
@@ -100,6 +104,7 @@ pub(super) fn backgrounds(
                 || next.line != current.line
                 || u32::from(next.column) != current.end
                 || next.rgb != current.rgb
+                || next.default_background != current.default_background
             {
                 pending = Some(next);
                 break;

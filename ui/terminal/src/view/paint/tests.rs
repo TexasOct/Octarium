@@ -44,6 +44,35 @@ fn frame(rows: u16, columns: u16) -> Frame {
     }
 }
 
+#[test]
+fn only_semantic_default_backgrounds_take_the_window_tint_opacity() {
+    let mut frame = frame(1, 4);
+    let theme = Theme::new(false);
+    let osc_background = [10, 20, 30];
+    frame.overrides[NamedColor::Background as usize] = Some(osc_background);
+    frame.cells[1].background = Ink::Rgb(osc_background);
+    frame.cells[2].foreground = Ink::Named(NamedColor::Background as u16);
+    frame.cells[2].flags = Flags::INVERSE.bits();
+    frame.selection = Some(Selection {
+        start: (0, 3),
+        end: (0, 3),
+        block: false,
+    });
+
+    let runs: Vec<_> = backgrounds(&frame, theme, true)
+        .map(|run| (run.column, run.end, run.rgb, run.default_background))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            (0, 1, osc_background, true),
+            (1, 3, osc_background, false),
+            (3, 4, osc_background, true),
+            (3, 4, theme.selection, false),
+        ],
+    );
+}
+
 /// Independent copy of the old two-fill-per-selected-cell semantics. Do not use
 /// the new selection/ink helpers here: this is the regression oracle.
 fn original(frame: &Frame, theme: Theme) -> Vec<BackgroundRun> {
@@ -69,6 +98,8 @@ fn original(frame: &Frame, theme: Theme) -> Vec<BackgroundRun> {
                     1
                 },
             rgb: background,
+            default_background: !flags.contains(Flags::INVERSE)
+                && matches!(cell.background, Ink::Named(n) if n == NamedColor::Background as u16),
         };
         runs.push(run);
         let position = (cell.line, usize::from(cell.column));
@@ -86,6 +117,7 @@ fn original(frame: &Frame, theme: Theme) -> Vec<BackgroundRun> {
         if selected {
             runs.push(BackgroundRun {
                 rgb: theme.selection,
+                default_background: false,
                 ..run
             });
         }
@@ -174,19 +206,22 @@ fn selected_wide_cell_spacer_and_right_edge_keep_overpaint_order() {
                 line: 0,
                 column: 0,
                 end: 2,
-                rgb: theme.background
+                rgb: theme.background,
+                default_background: true,
             },
             BackgroundRun {
                 line: 0,
                 column: 0,
                 end: 2,
-                rgb: theme.selection
+                rgb: theme.selection,
+                default_background: false,
             },
             BackgroundRun {
                 line: 0,
                 column: 1,
                 end: 5,
-                rgb: theme.background
+                rgb: theme.background,
+                default_background: true,
             },
         ]
     );

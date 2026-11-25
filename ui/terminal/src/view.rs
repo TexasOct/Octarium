@@ -39,6 +39,10 @@ pub use tab::{
 #[derive(Clone)]
 pub struct TerminalFeedback(pub Rc<dyn Fn(String, octarium_ui_theme::design::FeedbackLevel)>);
 
+/// Host-resolved opacity of the workspace material, including solid fallbacks.
+#[derive(Clone, Copy)]
+pub struct TerminalBackgroundOpacity(pub nsh_core::prelude::Memo<f32>);
+
 const FILE_OPEN_EVENT: &str = "terminal-file-open";
 const COMPOSITION_EVENT: &str = "terminal-composition";
 pub const COMPONENT: &str = "octarium/terminal-grid";
@@ -55,7 +59,15 @@ pub fn register(components: &nsh_platform_macos::Components) {
 pub fn native_host(
     emit: impl Fn(&str, serde_json::Value) + 'static,
 ) -> Box<dyn nsh_platform_macos::NativeComponent> {
-    appkit::native_host(emit)
+    appkit::native_host(emit, false)
+}
+
+/// Mount above the already-painted workspace. The grid can reveal that tint
+/// rather than applying a second translucent fill.
+pub fn native_host_over_workspace(
+    emit: impl Fn(&str, serde_json::Value) + 'static,
+) -> Box<dyn nsh_platform_macos::NativeComponent> {
+    appkit::native_host(emit, true)
 }
 /// The already resolved font; this leaf never edits preferences.
 #[derive(Clone, Debug, Default, PartialEq)]

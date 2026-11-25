@@ -63,6 +63,44 @@ fn long_composition_is_allowed_but_remains_bounded() {
     assert!(composition_selection(&(text + "a"), NSRange::new(0, 0)).is_none());
 }
 
+/// Clearing the grid reveals the workspace while preserving explicit fills.
+/// No AppKit window is created.
+#[test]
+fn terminal_background_reveals_workspace_without_fading_explicit_fills() {
+    use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace};
+
+    objc2::rc::autoreleasepool(|_| {
+        let bitmap = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(), std::ptr::null_mut(), 16, 8, 8, 4, true, false,
+                NSDeviceRGBColorSpace, 0, 0,
+            )
+        }.expect("offscreen bitmap");
+        let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap).unwrap();
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&context));
+        let bounds = NSRect::new(NSPoint::ZERO, NSSize::new(16.0, 8.0));
+        let cell = NSRect::new(NSPoint::new(8.0, 0.0), NSSize::new(8.0, 8.0));
+        let solid = adaptive([128, 128, 128]);
+        let clear = NSColor::clearColor();
+        let alpha = |x| bitmap.colorAtX_y(x, 4).unwrap().alphaComponent();
+
+        draw::fill_background(bounds, None, || solid.setFill());
+        assert_eq!(alpha(4), 1.0);
+        for _ in 0..2 {
+            draw::fill_background(bounds, Some(&clear), || unreachable!());
+            draw::fill_background(cell, None, || solid.setFill());
+            assert_eq!(alpha(4), 0.0);
+            assert_eq!(alpha(12), 1.0);
+            draw::fill_background(cell, Some(&clear), || unreachable!());
+            assert_eq!(alpha(12), 0.0);
+        }
+        draw::fill_background(bounds, None, || solid.setFill());
+        assert_eq!(alpha(4), 1.0);
+        NSGraphicsContext::restoreGraphicsState_class();
+    });
+}
+
 /// Offscreen AppKit raster check: no NSApplication, window, user UI or PTY.
 #[test]
 fn coalesced_backgrounds_match_original_bitmap_at_scales_and_dirty_clips() {

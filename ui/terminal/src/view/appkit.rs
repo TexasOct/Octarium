@@ -130,6 +130,8 @@ struct State {
     /// Resolved terminal font injected by the leaf; `None` keeps measured default.
     font: RefCell<Option<protocol::Font>>,
     theme: Value<super::presentation::Theme>,
+    over_workspace: bool,
+    reveal_workspace: Value<bool>,
     /// Focus already reported to NSH. `becomeFirstResponder` reports it where it
     /// happens; the `observeFocus` command only confirms it.
     reported_focus: std::cell::Cell<bool>,
@@ -799,7 +801,7 @@ pub(super) struct Terminal {
 }
 
 impl Terminal {
-    fn new(context: Events, mtm: MainThreadMarker) -> Self {
+    fn new(context: Events, mtm: MainThreadMarker, over_workspace: bool) -> Self {
         let allocated = Grid::alloc(mtm).set_ivars(Rc::new(State {
             context,
             frame: RefCell::new(None),
@@ -827,10 +829,17 @@ impl Terminal {
             tracking: RefCell::new(None),
             font: RefCell::new(None),
             theme: Value::new(super::presentation::Theme::new(false)),
+            over_workspace,
+            reveal_workspace: Value::new(false),
             reported_focus: std::cell::Cell::new(false),
             clipboard_serial: Value::new(0),
         }));
-        let grid = unsafe { msg_send![super(allocated), initWithFrame: NSRect::ZERO] };
+        let grid: Retained<Grid> =
+            unsafe { msg_send![super(allocated), initWithFrame: NSRect::ZERO] };
+        if over_workspace {
+            // Copy-clear only the grid's own backing, never the workspace.
+            grid.setWantsLayer(true);
+        }
         Self { grid }
     }
 }
@@ -927,6 +936,19 @@ impl NativeComponent for Terminal {
                     FRAME_PROP,
                     Some(&serde_json::to_value(notice).expect("notice")),
                 );
+            }
+            return;
+        }
+        if name == "backgroundOpacity" {
+            // The workspace already applies the exact intensity. At the
+            // solid fallback use the original fully opaque grid.
+            let state = self.grid.ivars();
+            let reveal = state.over_workspace
+                && value
+                    .and_then(serde_json::Value::as_f64)
+                    .is_some_and(|alpha| (0.0..1.0).contains(&alpha));
+            if state.reveal_workspace.replace(reveal) != reveal {
+                self.grid.setNeedsDisplay(true);
             }
             return;
         }
@@ -1093,16 +1115,18 @@ impl Drop for Terminal {
 
 pub(super) fn native_host(
     emit: impl Fn(&str, serde_json::Value) + 'static,
+    over_workspace: bool,
 ) -> Box<dyn NativeComponent> {
     Box::new(Terminal::new(
         Events(Box::new(emit)),
         MainThreadMarker::new().expect("native component on the main thread"),
+        over_workspace,
     ))
 }
 
 pub(super) fn register(components: &nsh_platform_macos::Components) {
     components.register(
         super::COMPONENT,
-        Rc::new(|context| native_host(move |name, value| context.emit(name, value))),
+        Rc::new(|context| native_host(move |name, value| context.emit(name, value), false)),
     );
 }
