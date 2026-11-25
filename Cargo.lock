@@ -4490,6 +4490,8 @@ dependencies = [
 [[package]]
 name = "nsh-platform-gpui"
 version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e038e6c82e3134debb72d3bb86b031d0cc14f86a5cc296320ba00bb51203ccd"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5370,6 +5372,7 @@ name = "octarium-store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arc-swap",
  "errno",
  "libc",
  "notify",
