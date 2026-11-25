@@ -520,7 +520,8 @@ fn tree_row<M: FilesModel>(
                     })
                     .flex_1()
                     .min_w(px(0.0))
-                    .truncate(),
+                    // The pane scrolls sideways; a name is never cut to fit it.
+                    .whitespace_nowrap(),
                 ),
         )
 }
