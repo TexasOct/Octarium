@@ -1,33 +1,28 @@
 # octarium-paths
 
-Dependency-free process configuration for Octarium-owned paths. `UserPaths`
-captures the environment; it performs no filesystem I/O or migration and does
-not relocate agent credentials, native configuration or external workspaces.
+One default home for Octarium-owned data, independent of UI and adapters. Pure path
+derivation: no IO, no directory creation.
 
-Defaults use `$HOME/.octarium` (`USERPROFILE` when HOME is absent):
+**Layer**: L0.
 
-| Path | Owner |
-| --- | --- |
-| `ui-metadata.json`, `activation-v1.json`, `generations/` | Store activation and split durable state |
-| `client/` | Client preferences, drafts and resources |
-| `sessions/` | Agent session storage supplied by the host |
-| `run/daemon.sock`, `run/daemon.token` | Local endpoint profile (`octarium-bootstrap`) |
-| `logs/` | Application logging |
+```text
+~/.octarium/                    root
+  <data>/ui-metadata.json       legacy v3 document
+  <data>/sessions/              native agent session storage
+  <data>/client/                client-owned data
+  <data>/run/                   runtime directory (socket, token)
+  ~/.octarium/logs/             paired log segments
+```
 
-`OCTARIUM_UI_DATA_DIR` overrides data and the default session/client/runtime
-subtrees. `OCTARIUM_SESSION_DIR` overrides session storage separately, and
-`OCTARIUM_CLIENT_DATA_DIR` overrides the client directory separately. Explicit
-transport socket arguments are handled by `octarium-bootstrap`, and
-`OCTARIUM_LOG_DIR` by its existing owner. Old platform directories are left intact;
-this package never moves live store generations or shuts down another daemon. Without
-a home environment the fallback is relative `.octarium`; logging refuses a relative
-default.
+## Boundary
 
-Entry: [src/lib.rs](src/lib.rs). Tests inject an environment function rather
-than changing process-global environment variables.
+- Overrides keep their original meaning: `OCTARIUM_UI_DATA_DIR`,
+  `OCTARIUM_SESSION_DIR`, `OCTARIUM_CLIENT_DATA_DIR`.
+- Native agent configuration and credentials are **not** relocated here.
+- `octarium-bootstrap` performs the filesystem work for the runtime profile.
+
+## Verify
 
 ```sh
-cargo ck -p octarium-paths
-cargo ckt -p octarium-paths
 cargo nextest run -p octarium-paths --lib
 ```

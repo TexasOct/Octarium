@@ -14,7 +14,8 @@
 //!   never assumes a limit it did not receive.
 //!
 //! The reviewed decisions behind these values live in
-//! `docs/plans/10-04-define-remote-protocol/decisions.md`.
+//! `docs/architecture/README.md` and `docs/architecture/runtime.md`.
+//! Historical protocol plans remain in Git history.
 mod backend;
 mod chunk;
 mod codec;

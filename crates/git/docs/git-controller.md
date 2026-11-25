@@ -1,7 +1,6 @@
 # Headless Git controller
 
-[Crate README](../README.md) · [API values](../../api/src/git.rs) ·
-[original Git preview design](../../../.archive/10-12-git-readonly-tracking/design.md)
+[Crate README](../README.md) · [API values](../../api/src/git.rs)
 
 ## Scope
 
