@@ -43,8 +43,12 @@ fn capture_uses_the_measured_rows_with_context_on_either_end() {
     let (service, snapshot) = committed(14);
     let mut owner = Transcripts::with_viewport_capture();
     let rows = owner.project(&service, &snapshot);
-    for (visible, first, last) in [(0..2, 0, 5), (6..8, 2, 11), (12..14, 8, 13)] {
+    for visible in [0_usize..2, 6..8, 12..14] {
         let start = visible.start;
+        // One screen of context on each side, floored and capped per capture.
+        let margin = (visible.len()).clamp(8, MAX_VIEWPORT_ROWS);
+        let first = start.saturating_sub(margin);
+        let last = (visible.end + margin).min(rows.len()) - 1;
         let capture = owner
             .capture_viewport(
                 &snapshot.key,
@@ -317,7 +321,8 @@ fn excerpt_has_a_strict_viewport_count_and_utf8_budget() {
             .is_some()
     );
 
-    let size = 120 * 1024;
+    // Three rows must exceed the capture budget; two must still fit.
+    let size = 192 * 1024;
     for item in &mut snapshot.conversation.timeline[..3] {
         let TimelineItem::HistoryMessage(message) = item else {
             unreachable!()
@@ -345,4 +350,26 @@ fn excerpt_has_a_strict_viewport_count_and_utf8_budget() {
     assert_eq!(capture.anchor.entry_id.as_ref(), "entry-1");
     assert_eq!(capture.rows[0].blocks[0].text.len(), size);
     assert!(!entry_ids(&capture).contains(&"entry-0"));
+}
+
+#[test]
+fn capture_keeps_a_screen_of_context_on_each_side_of_the_window() {
+    let (service, snapshot) = committed(60);
+    let mut owner = Transcripts::with_viewport_capture();
+    let rows = owner.project(&service, &snapshot);
+    let visible = 24_usize..44;
+    let capture = owner
+        .capture_viewport(
+            &snapshot.key,
+            &crate::navigation::PublishedProjection::new(&rows),
+            &sample(&rows[visible.clone()]),
+        )
+        .unwrap();
+    assert_eq!(capture.anchor.entry_id.as_ref(), "entry-24");
+    assert_eq!(capture.intra, 12.5);
+    assert_eq!(
+        entry_ids(&capture),
+        (4..=59).map(|i| format!("entry-{i}")).collect::<Vec<_>>(),
+        "the window is cached with its own size as margin on both sides"
+    );
 }

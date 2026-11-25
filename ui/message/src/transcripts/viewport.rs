@@ -19,8 +19,12 @@ use crate::{
     rows::{RowId, TranscriptRow},
 };
 
-const CONTEXT_ROWS: usize = 4;
-const MAX_BYTES: usize = 256 * 1024;
+/// The cached window keeps one screen of context above and below the visible
+/// rows, so a restored panel reads as a section of the conversation instead of
+/// a single pinned element. The floor and the viewport cap keep a degenerate
+/// sample from asking for an unbounded copy.
+const MIN_CONTEXT_ROWS: usize = 8;
+const MAX_BYTES: usize = 512 * 1024;
 const MAX_ENTRY_ID_BYTES: usize = 1024;
 const MAX_BLOCKS_PER_ROW: usize = 64;
 
@@ -92,7 +96,7 @@ impl CapturedViewport {
         if !self.intra.is_finite()
             || self.intra < 0.0
             || self.rows.is_empty()
-            || self.rows.len() > MAX_VIEWPORT_ROWS + 2 * CONTEXT_ROWS
+            || self.rows.len() > MAX_VIEWPORT_ROWS + 2 * context_rows(MAX_VIEWPORT_ROWS)
         {
             return false;
         }
@@ -409,8 +413,9 @@ pub(super) fn capture(
     // Admit visible prose first so context cannot evict a visible anchor.
     // Walking out from both edges naturally fills backwards at the tail and
     // forwards at the head, without reading another page.
-    let before = context(rows[..start].iter().rev(), prose, &mut remaining);
-    let after = context(rows[end..].iter(), prose, &mut remaining);
+    let margin = context_rows(end - start);
+    let before = context(rows[..start].iter().rev(), prose, margin, &mut remaining);
+    let after = context(rows[end..].iter(), prose, margin, &mut remaining);
     Some(CapturedViewport {
         following: Some(sample.following),
         bookmark: None,
@@ -425,13 +430,18 @@ pub(super) fn capture(
     })
 }
 
+fn context_rows(visible: usize) -> usize {
+    visible.clamp(MIN_CONTEXT_ROWS, MAX_VIEWPORT_ROWS)
+}
+
 fn context<'a>(
     neighbors: impl Iterator<Item = &'a TranscriptRow>,
     prose: &ProseIndex,
+    margin: usize,
     remaining: &mut usize,
 ) -> Vec<CapturedRow> {
     let mut context = Vec::new();
-    for row in neighbors.take(CONTEXT_ROWS) {
+    for row in neighbors.take(margin) {
         if let Some(source) = prose.verified.get(&row.id) {
             let Some(row) = copy_row(row, source, remaining) else {
                 break;

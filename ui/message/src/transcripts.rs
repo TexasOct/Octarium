@@ -159,12 +159,15 @@ impl Transcripts {
         pages: u64,
         reader: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
-        self.project_window(
+        self.project_committed(
             service,
             snapshot,
             entries,
             (pages, reader),
-            snapshot.opening.as_ref().map(|opening| opening.incarnation),
+            snapshot
+                .opening
+                .as_ref()
+                .map_or(0, |opening| opening.incarnation),
         )
     }
 
@@ -192,74 +195,76 @@ impl Transcripts {
         revisions: (u64, u64),
         identity: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
-        self.project_window(service, snapshot, entries, revisions, Some(identity))
+        self.project_committed(service, snapshot, entries, revisions, identity)
     }
 
-    fn project_window(
+    /// Project the client-owned committed window plus the live `stream` tail.
+    /// No ancestry proof: the window is the list the client already owns, and
+    /// the snapshot contributes only what is not committed yet.
+    pub fn project_committed(
         &mut self,
         service: &ServiceId,
         snapshot: &SessionSnapshot,
-        entries: &[octarium_domain::session::history::SessionEntry],
-        (pages, reader): (u64, u64),
-        identity: Option<u64>,
+        committed: &[octarium_domain::session::history::SessionEntry],
+        revisions: (u64, u64),
+        identity: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
-        let projector = self.projector(service, snapshot, identity);
-        let previous = projector.trail.clone();
-        let (mut prefix, mut joined, detached) =
-            history::prefix_window(snapshot, entries, reader, &mut projector.trail);
-        if previous.has_verified()
-            && (matches!(joined, HistoryJoin::NoBoundary | HistoryJoin::Invalid)
-                || (matches!(joined, HistoryJoin::Joined { .. })
-                    && (prefix.history_entries.is_empty() || !previous.overlaps(&projector.trail))))
-        {
-            if !matches!(joined, HistoryJoin::Invalid) {
-                // Install only an older range with its own verified seed, not
-                // a newly connected but unrelated branch beside this reading.
-                let mut retained = previous.clone();
-                prefix = retained.retained_prefix(entries);
-                if !prefix.timeline.is_empty() {
-                    projector.trail = retained;
-                } else {
-                    projector.trail = previous.clone();
-                }
-            } else {
-                prefix = Default::default();
-                projector.trail = previous.clone();
-            }
-            joined = HistoryJoin::Retained;
-        }
-        if detached || matches!(joined, HistoryJoin::Retained) {
-            if prefix.history_entries.is_empty() || prefix.timeline.is_empty() {
-                // No displayable replacement. Keep the exact published rows and
-                // their provenance; a later observation or explicit jump can
-                // replace them, but live activity must not rewrite them here.
-                projector.trail = previous;
-                return (projector.rows.clone(), joined);
-            }
-            let read = TranscriptRead::new(
-                &prefix.timeline,
-                None,
-                false,
-                &prefix.phase,
-                &prefix.activities,
-                TranscriptRevision::Detached(pages),
-                TranscriptRevision::NoStream,
-                None,
-                None,
-                &[],
-                None,
-            )
-            .with_history_entries(&prefix.history_entries);
-            return (self.project_read(service, snapshot, read, identity), joined);
-        }
-        let count = prefix.timeline.len();
-        prefix
-            .timeline
-            .extend(snapshot.conversation.timeline.iter().cloned());
-        prefix
-            .history_entries
-            .extend(snapshot.conversation.history_entries.iter().cloned());
-        prefix.activities.extend(
+        let (pages, _reader) = revisions;
+        let projector = self.projector(service, snapshot, Some(identity));
+        let join = if committed.is_empty() {
+            HistoryJoin::NoBoundary
+        } else {
+            HistoryJoin::Joined { missing: false }
+        };
+        let mut conversation = octarium_domain::ConversationState::default();
+        let _ = conversation.apply_history_batch(
+            octarium_domain::session::history::HistoryBatch {
+                entries: committed.to_vec(),
+                leaf_id: committed.last().and_then(|entry| entry.meta.id.clone()),
+                usage: None,
+                hooks: Vec::new(),
+                hook_retention: None,
+            },
+            octarium_domain::session::conversation::HistoryApplyMode::Full,
+        );
+        // The published window is a moving suffix: append only what the client
+        // has not committed yet, by native id. Messages already owned keep their
+        // position, so a sliding window can never repeat, reorder or unload rows.
+        let committed_ids: std::collections::HashSet<&str> = committed
+            .iter()
+            .filter_map(|entry| entry.meta.id.as_deref())
+            .collect();
+        let count = conversation.timeline.len();
+        let mut timeline = conversation.timeline.clone();
+        timeline.extend(
+            snapshot
+                .conversation
+                .timeline
+                .iter()
+                .filter(|item| match item {
+                    octarium_domain::TimelineItem::HistoryMessage(message) => message
+                        .source_entry_id
+                        .as_deref()
+                        .is_none_or(|id| !committed_ids.contains(id)),
+                    _ => true,
+                })
+                .cloned(),
+        );
+        let mut history_entries = conversation.history_entries.clone();
+        history_entries.extend(
+            snapshot
+                .conversation
+                .history_entries
+                .iter()
+                .filter(|meta| {
+                    meta.id
+                        .as_deref()
+                        .is_none_or(|id| !committed_ids.contains(id))
+                })
+                .cloned(),
+        );
+        let mut activities = conversation.activities.clone();
+        activities.extend(
             snapshot
                 .conversation
                 .activities
@@ -279,33 +284,18 @@ impl Transcripts {
             })
             .collect::<Vec<_>>();
         let mut read = TranscriptRead::from_snapshot(snapshot);
-        read.timeline = &prefix.timeline;
-        read.history_entries = &prefix.history_entries;
+        read.timeline = &timeline;
+        read.history_entries = &history_entries;
         read.timeline_sequences = &sequences;
-        read.activities = &prefix.activities;
+        read.activities = &activities;
         read.completed = &completed;
         read.sources = TranscriptRevision::Paged {
             revision: snapshot.transcript.sources,
-            start: snapshot
-                .reading_window
-                .map_or(0, |window| window.timeline_start),
+            start: snapshot.reading_window.map_or(0, |window| window.timeline_start),
             pages,
         };
-        (self.project_read(service, snapshot, read, identity), joined)
-    }
-
-    /// Remember exact observed producer ancestry before a bounded recent suffix
-    /// slides. Payload custody remains exclusively with the message manager.
-    pub fn retain_observed(
-        &mut self,
-        key: &SessionKey,
-        snapshot: &SessionSnapshot,
-        retained: &[String],
-        reader: u64,
-    ) {
-        if let Some(projector) = self.projectors.get_mut(key) {
-            projector.trail.retain_observed(snapshot, retained, reader);
-        }
+        let _ = projector;
+        (self.project_read(service, snapshot, read, Some(identity)), join)
     }
 
     /// The dedicated around query proved this exact native ID on the current
