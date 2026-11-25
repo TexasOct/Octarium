@@ -23,6 +23,7 @@ fn DraftNavigationFixture() -> impl IntoElement {
     let settings_open = signal(false);
     let page = state.page;
     let composing = state.file_composing;
+    let inspector = signal(0.0);
     view()
         .w_full()
         .h_full()
@@ -67,6 +68,23 @@ fn DraftNavigationFixture() -> impl IntoElement {
                 .accessibility_label("Unpin native input")
                 .on_press(move || composing.set(false)),
         )
+        .child({
+            let state = state.clone();
+            nsh_base::button()
+                .accessibility_label("Start first send fixture")
+                .on_press(move || state.fixture_start_first_send_dock(!reduce_motion()))
+        })
+        .child({
+            let state = state.clone();
+            nsh_base::button()
+                .accessibility_label("Poll first send fixture")
+                .on_press(move || state.fixture_poll_first_send_dock())
+        })
+        .child(
+            nsh_base::button()
+                .accessibility_label("Resize docked inspector fixture")
+                .on_press(move || inspector.set(300.0)),
+        )
         .child(
             view()
                 .optional_label(Some("Navigation is open".into()))
@@ -86,17 +104,23 @@ fn DraftNavigationFixture() -> impl IntoElement {
                     copy.read_only(),
                 ))
                 .child(
-                    workspace_area(&state, &layout, settings_open)
-                        .optional_label(Some("Retained workspace".into())),
+                    workspace_area(
+                        &layout,
+                        crate::nsh::ui::pages::workspace::workspace_visible(&state, settings_open),
+                    )
+                    .optional_label(Some("Retained workspace".into())),
                 )
                 .child(
                     draft_area(&state, settings_open)
                         .optional_label(Some("Retained draft".into()))
+                        .flex_row()
                         .child(crate::nsh::ui::pages::workspace_draft::page(
                             state,
                             copy.read_only(),
                             computed(|| None),
-                        )),
+                            layout.inset,
+                        ))
+                        .child(view().flex_none().w(move || px(inspector.get()))),
                 ),
         )
 }
@@ -167,6 +191,228 @@ fn compact_new_workspace_opens_the_composer_without_a_connection() {
     );
     assert!(width(&ui, "Retained draft") > 480.0);
     assert_eq!(width(&ui, "Retained workspace"), 0.0);
+}
+
+fn draft_editor_id(ui: &MenuHarness) -> nsh_core::NodeId {
+    let ids: Vec<_> = ui
+        .components
+        .iter()
+        .filter_map(|(&id, name)| {
+            (name == octarium_ui_sessions::composer::macos::NAME).then_some(id)
+        })
+        .collect();
+    let [id] = ids[..] else {
+        panic!("expected one retained draft editor")
+    };
+    id
+}
+
+#[test]
+fn first_send_moves_the_retained_draft_editor_and_tracks_docked_width() {
+    use crate::nsh::window::first_send::FIRST_SEND_DOCK_TIME;
+
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
+    let mut ui = MenuHarness::new(&Root::new::<DraftNavigationFixture>(|| ()), 1160.0, 810.0);
+    open_draft(&mut ui);
+    let id = draft_editor_id(&ui);
+    let frame = |ui: &MenuHarness| ui.core.measure(id).unwrap().page;
+    let width = |ui: &MenuHarness| ui.core.measure(id).unwrap().frame.size.width.0;
+    let start = frame(&ui);
+    let start_width = width(&ui);
+    ui.press("Start first send fixture");
+    assert!((frame(&ui).y.0 - start.y.0).abs() < 1.0);
+
+    clock.advance_to(clock.now() + FIRST_SEND_DOCK_TIME / 2);
+    ui.press("Poll first send fixture");
+    let middle = frame(&ui);
+    assert!(middle.y.0 > start.y.0 + 20.0, "{start:?} → {middle:?}");
+    ui.press("Resize docked inspector fixture");
+    assert!(width(&ui) < start_width - 20.0);
+
+    clock.advance_to(clock.now() + FIRST_SEND_DOCK_TIME / 2);
+    ui.press("Poll first send fixture");
+    let docked = frame(&ui);
+    assert!(docked.y.0 > middle.y.0, "{middle:?} → {docked:?}");
+    assert_eq!(draft_editor_id(&ui), id);
+    assert!(!ui.updates.contains(&(id, "delete")));
+    clock.advance_to(clock.now() + std::time::Duration::from_secs(2));
+    ui.press("Poll first send fixture");
+    assert_eq!(frame(&ui), docked, "wait for delivery in place");
+
+    open_draft(&mut ui);
+    assert!((frame(&ui).y.0 - start.y.0).abs() < 1.0);
+    assert_eq!(draft_editor_id(&ui), id);
+}
+
+#[test]
+fn first_send_uses_the_docked_layout_immediately_with_reduce_motion() {
+    let mut ui =
+        MenuHarness::without_motion(&Root::new::<DraftNavigationFixture>(|| ()), 500.0, 900.0);
+    open_draft(&mut ui);
+    let id = draft_editor_id(&ui);
+    let y = |ui: &MenuHarness| ui.core.measure(id).unwrap().page.y.0;
+    let centered = y(&ui);
+    ui.press("Start first send fixture");
+    let docked = y(&ui);
+    assert!(docked > centered + 100.0, "{centered} → {docked}");
+    ui.press("Poll first send fixture");
+    assert_eq!(y(&ui), docked);
+    assert_eq!(draft_editor_id(&ui), id);
+}
+
+#[component]
+fn FirstSendShellFixture() -> impl IntoElement {
+    use crate::nsh::window::{
+        Page,
+        model::Status,
+        session::hosts::tests::{add_fixture_row, fixture_key},
+    };
+    use octarium_ui_settings::view::panel::SettingsPanel;
+
+    nsh_core::element::set_tokens(style::tokens());
+    let state = ViewState::fixture_unavailable();
+    state.page.set(Page::LocalDraft);
+    let layout = Layout::new(&state, &Pane::new(&state));
+    let copy = signal_with(
+        Rc::new(RefCell::new(octarium_i18n::I18n::new(
+            SupportedLocale::EnUs,
+        ))),
+        SignalEquals::Never,
+    )
+    .read_only();
+    state.attach_copy(copy);
+    super::super::feedback::install(&state);
+    let key = fixture_key("first-send-shell");
+    let observe = state.clone();
+    let create = state.clone();
+    let start = state.clone();
+    let finish = state.clone();
+    view()
+        .w_full()
+        .h_full()
+        .flex_col()
+        .child(
+            view()
+                .optional_label(Some("Send draft fixture".into()))
+                .on_press(move || start.fixture_start_first_send_dock(!reduce_motion())),
+        )
+        .child(
+            view()
+                .optional_label(Some("Observe destination fixture".into()))
+                .on_press({
+                    let key = key.clone();
+                    move || {
+                        batch(|| {
+                            observe.model.update(|m| {
+                                m.status = Status::Observing;
+                                m.selected = Some(key.workspace.clone());
+                                m.service = Some(octarium_api::ServiceId {
+                                    backend: key.workspace.backend.clone(),
+                                    epoch: 1,
+                                });
+                            });
+                            observe.fixture_first_send_observed();
+                        })
+                    }
+                }),
+        )
+        .child(
+            view()
+                .optional_label(Some("Create destination tab fixture".into()))
+                .on_press(move || {
+                    batch(|| {
+                        add_fixture_row(&create, &key);
+                        create.fixture_first_send_created(key.clone());
+                    })
+                }),
+        )
+        .child(
+            view()
+                .optional_label(Some("Complete handoff fixture".into()))
+                .on_press(move || finish.fixture_complete_first_send()),
+        )
+        .child(super::super::surfaces::mount(
+            state,
+            layout,
+            SettingsPanel::new(Err("isolated first-send fixture".into())),
+            copy,
+            None,
+        ))
+}
+
+fn mounted_width(ui: &MenuHarness, id: nsh_core::NodeId) -> f32 {
+    ui.core.measure(id).unwrap().frame.size.width.0
+}
+
+#[test]
+fn first_send_shell_reveals_real_inspector_and_tab_before_the_reading() {
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _entered = clock.enter();
+    let mut ui = MenuHarness::new(&Root::new::<FirstSendShellFixture>(|| ()), 1470.0, 890.0);
+    let editor = draft_editor_id(&ui);
+    let center = ui.test_ids["workspace-center-lane"];
+    let initial = mounted_width(&ui, center);
+    let inspector = ui.test_ids["workspace-inspector-slot"];
+    let header = ui.test_ids["workspace-pane-header"];
+    assert_eq!(mounted_width(&ui, inspector), 0.0);
+    assert_eq!(mounted_width(&ui, header), 0.0);
+    ui.press("Send draft fixture");
+    ui.press("Observe destination fixture");
+    assert_eq!(mounted_width(&ui, inspector), 0.0);
+    clock.advance_to(clock.now() + std::time::Duration::from_millis(80));
+    ui.settle();
+    let partial = mounted_width(&ui, inspector);
+    assert!(
+        partial > 0.0,
+        "the actual Inspector is expanding: {partial}"
+    );
+    assert!((initial - mounted_width(&ui, center) - partial).abs() < 1.0);
+    assert_eq!(mounted_width(&ui, header), 0.0);
+
+    ui.press("Create destination tab fixture");
+    assert!(mounted_width(&ui, header) > 0.0);
+    let add = ui.labels["New tab"];
+    assert!(ui.accessibility[&add].state.disabled);
+    assert!(mounted_width(&ui, editor) > 0.0);
+    assert!(!ui.updates.contains(&(editor, "delete")));
+
+    clock.advance_to(clock.now() + std::time::Duration::from_millis(300));
+    ui.settle();
+    let expanded = mounted_width(&ui, inspector);
+    assert!(expanded > partial);
+    // Reverse the live width, not the stored preference or the draft editor.
+    ui.press("Hide tools panel");
+    clock.advance_to(clock.now() + std::time::Duration::from_millis(80));
+    ui.settle();
+    let closing = mounted_width(&ui, inspector);
+    assert!(closing > 0.0 && closing < expanded);
+    clock.advance_to(clock.now() + std::time::Duration::from_millis(300));
+    ui.settle();
+    assert_eq!(mounted_width(&ui, inspector), 0.0);
+    ui.press("Complete handoff fixture");
+    assert_eq!(ui.test_ids["workspace-pane-header"], header);
+    assert_eq!(ui.test_ids["workspace-inspector-slot"], inspector);
+    assert_eq!(mounted_width(&ui, inspector), 0.0);
+    assert!(!ui.accessibility[&add].state.disabled);
+    assert_eq!(mounted_width(&ui, editor), 0.0);
+}
+
+#[test]
+fn first_send_shell_snaps_the_docked_inspector_but_never_opens_a_compact_drawer() {
+    let root = Root::new::<FirstSendShellFixture>(|| ());
+    let mut desktop = MenuHarness::without_motion(&root, 1470.0, 890.0);
+    desktop.press("Send draft fixture");
+    desktop.press("Observe destination fixture");
+    assert!(mounted_width(&desktop, desktop.test_ids["workspace-inspector-slot"]) > 200.0);
+
+    let mut compact = MenuHarness::without_motion(&root, 500.0, 830.0);
+    compact.press("Send draft fixture");
+    compact.press("Observe destination fixture");
+    compact.press("Create destination tab fixture");
+    let inspector = compact.test_ids["workspace-inspector-drawer"];
+    assert_eq!(compact.styles[&inspector].opacity, 0.0);
+    assert!(mounted_width(&compact, compact.test_ids["workspace-pane-header"]) > 0.0);
 }
 
 #[test]

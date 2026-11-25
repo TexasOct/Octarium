@@ -7,12 +7,9 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typogra
 use super::Locale;
 use crate::nsh::{
     ui::{
-        pages::{
-            workspace::{
-                opening_inspector_space, workspace_area, workspace_inspector, workspace_landing,
-                workspace_tiles, workspace_visible,
-            },
-            workspace_draft::draft_area,
+        pages::workspace::{
+            workspace_area, workspace_inspector_for_handoff, workspace_landing, workspace_tiles,
+            workspace_visible,
         },
         shell::{layout::Layout, material, sidebar, titlebar},
     },
@@ -34,38 +31,27 @@ pub(super) fn mount(
 ) -> View {
     let layout_for_measure = layout.clone();
     let settings_open = settings.is_open();
+    let first_send_navigation = state.clone();
+    effect(move || {
+        if settings_open.get() {
+            first_send_navigation.abandon_first_send();
+        }
+    });
     let archive_open = signal(false);
     provide_context(sidebar::archive::ArchiveModal(archive_open));
     let image_overlay = octarium_ui_text::image::ImageOverlayHost::install();
     let (shell_background, workspace_opacity) =
         material::mount(settings.material_preferences(), settings.is_dark());
+    provide_context(octarium_ui_terminal::view::TerminalBackgroundOpacity(
+        workspace_opacity,
+    ));
     let workspace_fill = move || style::tint(ColorRole::Pane, workspace_opacity.get());
     let ui_family = settings.font_family(FontTarget::Ui);
     let native_ui_family = settings.resolved_ui_font_family();
     use octarium_i18n::message::MessageId;
     use octarium_ui_surface::{Page, PageDescriptor, PageId, Registry, Surface};
-    const DRAFT: PageId = PageId("octarium.workspace/draft");
     const WORKSPACE: PageId = PageId("octarium.workspace/main");
     let mut pages = Registry::default();
-    let draft_state = state.clone();
-    pages
-        .register_factory(
-            Surface::Window,
-            PageDescriptor {
-                id: DRAFT,
-                title: MessageId::WorkspaceDraftTitle,
-                icon: "plus",
-            },
-            move || {
-                crate::nsh::ui::pages::workspace_draft::page(
-                    draft_state.clone(),
-                    copy,
-                    native_ui_family,
-                )
-                .into_element()
-            },
-        )
-        .expect("unique draft page");
     let settings_page = settings.clone();
     pages
         .register_window(move || SettingsPage(settings_page.clone()))
@@ -74,6 +60,16 @@ pub(super) fn mount(
     let terminal_family = settings.font_family(FontTarget::Terminal);
     let compact = layout.compact;
     let workspace_visible = workspace_visible(&state, settings_open);
+    let draft_visible =
+        crate::nsh::ui::pages::workspace_draft::draft_visible(&state, settings_open);
+    let area_visible = computed(move || workspace_visible.get() || draft_visible.get());
+    let handoff = state.clone();
+    let early_header = computed(move || {
+        draft_visible
+            .get()
+            .then(|| handoff.first_send_header_leaf())
+            .flatten()
+    });
     let workspace_state = state.clone();
     let workspace_layout = layout.clone();
     pages
@@ -92,26 +88,66 @@ pub(super) fn mount(
                 let selected = computed(move || model.with(|m| m.selected.is_some()));
                 let landing =
                     workspace_landing(workspace_state.clone(), workspace_layout.clone(), copy)
-                        .style_when(move || selected.get(), |s| s.hidden());
+                        .style_when(
+                            move || selected.get() || !workspace_visible.get(),
+                            |s| s.hidden(),
+                        );
                 let frame = octarium_ui_surface::dock::frame_scoped(compact, move || {
-                    // Construct the retained hosts while the frame's native clip is in scope.
-                    octarium_ui_surface::window::retained_page(move || !selected.get())
+                    let dock_visible = computed(move || workspace_visible.get() && selected.get());
+                    // One clip, one center lane, one Inspector. Neither editor is
+                    // reparented when the draft hands off to the session.
+                    view()
                         .flex_row()
-                        .child(workspace_tiles(
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .style_when(
+                            move || !selected.get() && !draft_visible.get(),
+                            |s| s.hidden(),
+                        )
+                        .child(
+                            view()
+                                .test_id("workspace-center-lane")
+                                .relative()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .min_h(px(0.0))
+                                .child(view().absolute().inset_0().child(workspace_tiles(
+                                    workspace_state.clone(),
+                                    workspace_layout.clone(),
+                                    native_ui_family,
+                                    (dock_visible, Some(early_header)),
+                                    (file_family, terminal_family),
+                                    copy,
+                                    syntax.clone(),
+                                )))
+                                .child(
+                                    octarium_ui_surface::window::retained_page(move || {
+                                        !draft_visible.get()
+                                    })
+                                    .pt(move || {
+                                        px(if early_header.get().is_some() {
+                                            dimension::PANE_HEADER + dimension::BORDER
+                                        } else {
+                                            0.0
+                                        })
+                                    })
+                                    .child(
+                                        crate::nsh::ui::pages::workspace_draft::page(
+                                            workspace_state.clone(),
+                                            copy,
+                                            native_ui_family,
+                                            workspace_layout.inset,
+                                        ),
+                                    ),
+                                ),
+                        )
+                        .child(workspace_inspector_for_handoff(
                             workspace_state.clone(),
                             workspace_layout.clone(),
-                            native_ui_family,
-                            workspace_visible,
-                            (file_family, terminal_family),
-                            copy,
-                            syntax.clone(),
-                        ))
-                        .child(workspace_inspector(
-                            workspace_state.clone(),
-                            workspace_layout.clone(),
+                            dock_visible,
                             copy,
                         ))
-                        .child(opening_inspector_space(&workspace_state, &workspace_layout))
                         .into_element()
                 });
                 style_workspace_frame(frame, compact)
@@ -121,9 +157,6 @@ pub(super) fn mount(
             },
         )
         .expect("unique workspace page");
-    let draft_page = pages
-        .mount(Surface::Window, DRAFT)
-        .expect("registered draft page");
     let gap = layout.gap;
     let modal_state = state.clone();
     view()
@@ -204,7 +237,13 @@ pub(super) fn mount(
                             .pt(move || px(gap.get()))
                             .pb(move || px(gap.get()))
                             .pr(move || px(gap.get()))
-                            .pl(move || px(if navigation_visible.get() { 0.0 } else { gap.get() }))
+                            .pl(move || {
+                                px(if navigation_visible.get() {
+                                    0.0
+                                } else {
+                                    gap.get()
+                                })
+                            })
                             .child(
                                 octarium_ui_surface::dock::frame(compact)
                                     .bg(workspace_fill)
@@ -230,25 +269,11 @@ pub(super) fn mount(
                         )
                         // Sessions list intentionally unmounted: no column or
                         // list-data projection is part of the message window.
-                        .child(
-                            draft_area(&panel_state, settings_open)
-                                .pt(move || px(gap.get()))
-                                .pb(move || px(gap.get()))
-                                .pr(move || px(gap.get()))
-                                .pl(move || px(if navigation_visible.get() { 0.0 } else { gap.get() }))
-                                .child(
-                                    octarium_ui_surface::dock::frame(compact)
-                                        .bg(workspace_fill)
-                                        .child(draft_page),
-                                ),
-                        )
-                        .child(
-                            workspace_area(&panel_state, &panel_layout, settings_open).child({
-                                pages
-                                    .mount(Surface::Window, WORKSPACE)
-                                    .expect("registered workspace page")
-                            }),
-                        )
+                        .child(workspace_area(&panel_layout, area_visible).child({
+                            pages
+                                .mount(Surface::Window, WORKSPACE)
+                                .expect("registered workspace page")
+                        }))
                 }),
         )
         .child(sidebar::archive::modal(modal_state, archive_open, copy))

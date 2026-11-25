@@ -65,6 +65,7 @@ fn window_scope(state: &ViewState, key: &DocumentKey, editor: &Editor) -> Option
 pub(crate) fn retained(
     state: ViewState,
     projection: Memo<Projection>,
+    workspace_visible: Memo<bool>,
     family: Memo<String>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     syntax: Option<SyntaxService>,
@@ -116,7 +117,9 @@ pub(crate) fn retained(
             let presenting = mounting.clone();
             let composing = host.composing;
             let visible = computed(move || {
-                rect.get().is_some() && (composing.get() || selected(&presenting, &key).is_some())
+                rect.get().is_some()
+                    && (composing.get()
+                        || (workspace_visible.get() && selected(&presenting, &key).is_some()))
             });
             let key = host.key;
             let focus = element_ref();

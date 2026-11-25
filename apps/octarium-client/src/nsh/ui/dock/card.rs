@@ -17,21 +17,28 @@ pub(in crate::nsh::ui) fn pane_card(
     state: ViewState,
     layout: Layout,
     pane: Pane,
+    presentation: (Memo<bool>, Memo<bool>),
     ui_family: Memo<Option<String>>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
+    let (chrome, interactive) = presentation;
     let focus = element_ref();
     let activate = state.clone();
     state.leaf_focus.update(|refs| {
         refs.insert(state.leaf_id(), focus);
     });
-    focus.on_focus_in(move || activate.activate());
+    focus.on_focus_in(move || {
+        if interactive.get_untracked() {
+            activate.activate();
+        }
+    });
     let layout = layout.for_pane(&state, &pane);
     let back_layout = layout.clone();
     let back_state = state.clone();
     let back_copy = copy;
     view()
-        .focusable(true)
+        .focusable(move || interactive.get())
+        .style_when(move || !chrome.get(), |s| s.hidden())
         .element_ref(&focus)
         .flex_col()
         .flex_1()
@@ -44,8 +51,16 @@ pub(in crate::nsh::ui) fn pane_card(
             view()
                 .flex_row()
                 .items_center()
+                .test_id("workspace-pane-header")
                 .w_full()
                 .flex_none()
+                .pointer_events(move || {
+                    if interactive.get() {
+                        PointerEvents::Auto
+                    } else {
+                        PointerEvents::None
+                    }
+                })
                 .border_b(px(dimension::BORDER))
                 .border_color(style::color(ColorRole::SoftBorder))
                 .child(when(
@@ -72,7 +87,9 @@ pub(in crate::nsh::ui) fn pane_card(
                                             .into(),
                                     )
                                 })
-                                .disabled(move || disabled.navigation_blocked())
+                                .disabled(move || {
+                                    !interactive.get() || disabled.navigation_blocked()
+                                })
                                 .on_press(move || layout.back(&state)),
                         )
                     },
@@ -81,6 +98,7 @@ pub(in crate::nsh::ui) fn pane_card(
                     state.clone(),
                     layout.clone(),
                     pane,
+                    interactive,
                     copy,
                 ))),
         )
@@ -89,7 +107,10 @@ pub(in crate::nsh::ui) fn pane_card(
             view()
                 .flex_1()
                 .min_h(px(0.0))
-                .style_when(move || selected.selected_host().is_some(), |s| s.hidden())
+                .style_when(
+                    move || !interactive.get() || selected.selected_host().is_some(),
+                    |s| s.hidden(),
+                )
                 .child(conversation(
                     state,
                     layout,

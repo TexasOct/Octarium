@@ -203,6 +203,7 @@ impl ViewState {
         computed(move || {
             state.connection.is_none()
                 || state.workspace_creation.get().is_some()
+                || state.first_send.with(Option::is_some)
                 || state.navigation_blocked()
                 || state.model.with(|model| {
                     !model.connected
@@ -214,7 +215,12 @@ impl ViewState {
     }
 
     /// Submit the captured composer configuration, never just a sidebar press.
-    pub(in crate::nsh) fn create_workspace(&self, project: ProjectId, first: FirstSession) -> bool {
+    pub(in crate::nsh) fn create_workspace(
+        &self,
+        project: ProjectId,
+        first: FirstSession,
+        animate_dock: bool,
+    ) -> bool {
         if self.page.get_untracked() != Page::LocalDraft
             || self.workspace_creation_blocked().get_untracked()
         {
@@ -239,6 +245,7 @@ impl ViewState {
         };
         match connection.create_workspace(request, service.clone(), project.clone(), title) {
             Ok(receipt) => {
+                self.start_first_send(first.receipt.clone(), animate_dock);
                 self.workspace_creation.set(Some(Creation::Registering {
                     request,
                     service,
@@ -279,7 +286,10 @@ impl ViewState {
                 };
                 self.workspace_creation.set(None);
                 let result = result.and_then(|key| {
-                    if self.page.get_untracked() != Page::LocalDraft || self.navigation_blocked() {
+                    if self.page.get_untracked() != Page::LocalDraft
+                        || !self.first_send_owns_navigation(&first.receipt)
+                        || self.navigation_blocked()
+                    {
                         return Err(
                             "The workspace was created, but the composer is no longer active"
                                 .into(),
@@ -293,7 +303,10 @@ impl ViewState {
                     let request =
                         connection.select_provisioned(key.clone(), request, service, project)?;
                     selection.record_admitted(request, key.clone());
-                    self.present_workspace_selection(selection);
+                    batch(|| {
+                        self.first_send_opening(request, key.clone());
+                        self.present_workspace_selection(selection);
+                    });
                     self.workspace_creation.set(Some(Creation::Opening {
                         request,
                         key,
@@ -318,7 +331,10 @@ impl ViewState {
                         model.status == Status::OpeningWorkspace,
                     )
                 });
-                if !current || (!opening && !observing) {
+                if !current
+                    || !self.first_send_owns_navigation(&first.receipt)
+                    || (!opening && !observing)
+                {
                     self.workspace_creation.set(None);
                     *first.receipt.lock_or_recover() = Some(false);
                 } else if observing {
@@ -346,8 +362,11 @@ impl ViewState {
         if self.navigation_blocked() {
             return false;
         }
-        self.page.set(Page::LocalDraft);
-        self.draft_project.set(project);
+        batch(|| {
+            self.abandon_first_send();
+            self.page.set(Page::LocalDraft);
+            self.draft_project.set(project);
+        });
         true
     }
 
@@ -366,7 +385,11 @@ impl ViewState {
     }
 
     pub(crate) fn select_workspace(&self, key: octarium_api::WorkspaceKey) {
-        if self.is_current_workspace(&key) || self.navigation_blocked() {
+        if self.navigation_blocked() {
+            return;
+        }
+        if self.is_current_workspace(&key) {
+            self.abandon_first_send();
             return;
         }
         if let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref() {
@@ -389,7 +412,10 @@ impl ViewState {
             });
             let mut selection = self.workspace_selection.get_untracked();
             match selection.select_workspace_with_hints(connection.as_ref(), key, hints) {
-                Ok(()) => self.present_workspace_selection(selection),
+                Ok(()) => batch(|| {
+                    self.abandon_first_send();
+                    self.present_workspace_selection(selection);
+                }),
                 Err(error) => self.model.update(|model| model.error = Some(error)),
             }
         }

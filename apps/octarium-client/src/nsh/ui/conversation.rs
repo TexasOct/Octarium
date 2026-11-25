@@ -166,23 +166,15 @@ pub(crate) fn conversation_reading(
             })
         })
     });
-    let history_has_newer = computed(move || {
-        history_key.get().is_some_and(|source| {
-            model.with(|model| {
-                model
-                    .history
-                    .get(&source.0)
-                    .is_some_and(|view| view.has_newer)
-            })
-        })
-    });
     let history_detached = computed(move || {
         history_key.get().is_some_and(|source| {
             model.with(|model| {
-                model
-                    .history
-                    .get(&source.0)
-                    .is_some_and(|view| view.join.is_detached())
+                model.history.get(&source.0).is_some_and(|view| {
+                    matches!(
+                        view.join,
+                        octarium_ui_message::transcripts::HistoryJoin::Invalid
+                    )
+                })
             })
         })
     });
@@ -207,7 +199,6 @@ pub(crate) fn conversation_reading(
         }
     });
     let history_request = state.clone();
-    let history_newer_request = state.clone();
     let request_generation = computed(move || model.with(|model| model.request));
     let paging = HistoryPaging {
         status: computed(move || {
@@ -223,10 +214,10 @@ pub(crate) fn conversation_reading(
                 stale: status.stale,
                 cache_revision: status.cache_revision,
                 reader_revision: status.reader_revision,
+                pages: status.pages as u64,
             })
         }),
         has_earlier: history_has_earlier,
-        has_newer: history_has_newer,
         detached: history_detached,
         request_generation,
         // A history request carries its dispatch generation: the worker must
@@ -244,15 +235,6 @@ pub(crate) fn conversation_reading(
                 _ => crate::HistoryDemand::Tail,
             };
             history_request.request_history(&source, demand, generation)
-        }),
-        request_newer: std::rc::Rc::new(move |generation: u64| {
-            let Some(source) = history_key
-                .get_untracked()
-                .filter(|_| reading_active.get_untracked())
-            else {
-                return Err(octarium_api::ErrorCode::StaleGeneration);
-            };
-            history_newer_request.request_history(&source, crate::HistoryDemand::Newer, generation)
         }),
     };
     let registering = state.clone();
@@ -334,7 +316,6 @@ pub(crate) fn conversation_reading(
     let transcript_navigation = message_navigation.clone();
     let stage_ref = element_ref();
     let flight = flight::SendFlight::new(
-        state.clone(),
         stage_ref.clone(),
         transcript_ref,
         hosts,

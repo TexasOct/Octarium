@@ -12,9 +12,21 @@ use crate::nsh::{
     window::ViewState,
 };
 
+#[cfg(test)]
 pub(crate) fn inspector(
     state: ViewState,
     layout: Layout,
+    copy: ReadSignal<Rc<RefCell<I18n>>>,
+) -> View {
+    let open = layout.inspector_open();
+    inspector_frame(state, layout, open, computed(|| false), copy)
+}
+
+pub(crate) fn inspector_frame(
+    state: ViewState,
+    layout: Layout,
+    open: Memo<bool>,
+    blocked: Memo<bool>,
     copy: ReadSignal<Rc<RefCell<I18n>>>,
 ) -> View {
     let option = |page, icon, title, shown| {
@@ -24,23 +36,28 @@ pub(crate) fn inspector(
             icon,
             title,
             shown,
-            select: Rc::new(move || layout.show_auxiliary(&state, page)),
+            select: Rc::new(move || {
+                if !blocked.get_untracked() {
+                    layout.show_auxiliary(&state, page);
+                }
+            }),
         }
     };
     let close_layout = layout.clone();
     let close_state = state.clone();
-    let handle = layout.drawer_handle(
+    let handle = layout.drawer_handle_guarded(
         octarium_ui_surface::drawer::resize::DrawerSide::Right,
         state.clone(),
+        blocked,
         copy,
     );
     Drawer {
-        open: layout.inspector_open(),
+        open,
         overlay: layout.inspector_overlay,
         width: layout.inspector_width,
         // Opening the menu doesn’t replace the editor. The page selection
         // callback above still goes through the live navigation guard.
-        blocked: computed(|| false),
+        blocked,
         segments: vec![
             option(
                 AuxiliaryPage::Files,

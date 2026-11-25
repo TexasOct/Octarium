@@ -95,10 +95,11 @@ pub(super) fn context(
     pane: Pane,
     row: ReadSignal<TabRow>,
     compact: Memo<bool>,
-    trigger: ElementRef,
+    presentation: (ElementRef, Memo<bool>),
     button: impl IntoElement,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
+    let (trigger, interactive) = presentation;
     let open = signal(false);
     let popup = octarium_ui_theme::occlusion::Popup::new();
     let opening_popup = popup.clone();
@@ -111,7 +112,7 @@ pub(super) fn context(
     let opening = state.clone();
     // Starting composition revokes an already open popup, not just its trigger.
     effect(move || {
-        if revoke.navigation_blocked() && open.get() {
+        if (!interactive.get() || revoke.navigation_blocked()) && open.get() {
             open.set(false);
         }
     });
@@ -124,7 +125,7 @@ pub(super) fn context(
     .open(move || Some(open.get()))
     .on_open_change(move |event: &nsh_base::ContextMenuEvents| {
         if let nsh_base::ContextMenuEvents::OpenChange(next, _) = event {
-            let next = *next && !opening.navigation_blocked();
+            let next = *next && interactive.get_untracked() && !opening.navigation_blocked();
             opening_popup.open_change(next);
             open.set(next);
         }

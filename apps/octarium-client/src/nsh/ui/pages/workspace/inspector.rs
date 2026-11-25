@@ -1,5 +1,5 @@
 //! Files, Subagents and Git panels mounted inside the workspace inspector.
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
 
@@ -10,6 +10,7 @@ use crate::nsh::{
 
 /// Keep the measured dock width while a docked inspector is hidden during
 /// the switch. An overlay never participates in the split geometry.
+#[cfg(test)]
 pub(in crate::nsh) fn opening_inspector_space(state: &ViewState, layout: &Layout) -> View {
     let model = state.model;
     let open = layout.inspector_open();
@@ -25,6 +26,7 @@ pub(in crate::nsh) fn opening_inspector_space(state: &ViewState, layout: &Layout
     )
 }
 
+#[cfg(test)]
 pub(in crate::nsh) fn workspace_inspector(
     state: ViewState,
     layout: Layout,
@@ -32,6 +34,154 @@ pub(in crate::nsh) fn workspace_inspector(
 ) -> View {
     let model = state.model;
     let opening = computed(move || model.with(|model| model.status == Status::OpeningWorkspace));
+    let open = layout.inspector_open();
+    inspector_contents(state, layout, open, computed(|| false), copy)
+        .style_when(move || opening.get(), |s| s.hidden())
+}
+
+/// The clip consumes the actual center-lane width; the retained drawer lays
+/// out at its full width inside it, pinned to the right edge.
+pub(in crate::nsh) fn workspace_inspector_for_handoff(
+    state: ViewState,
+    layout: Layout,
+    workspace_visible: Memo<bool>,
+    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+) -> View {
+    let model = state.model;
+    let opening = computed(move || model.with(|m| m.status == Status::OpeningWorkspace));
+    let handoff = computed({
+        let state = state.clone();
+        move || state.first_send_held()
+    });
+    let ready = computed({
+        let state = state.clone();
+        move || handoff.get() && state.first_send_inspector_ready()
+    });
+    let overlay = layout.inspector_overlay;
+    let preference = layout.inspector_open();
+    let full_width = layout.inspector_width;
+    let requested = computed(move || {
+        !overlay.get() && preference.get() && (workspace_visible.get() || ready.get())
+    });
+    let fraction = reveal_fraction(requested, handoff, overlay);
+    let reserved = computed(move || {
+        if opening.get() && workspace_visible.get() && !overlay.get() && preference.get() {
+            // Keep normal workspace switches at their eventual content width.
+            1.0
+        } else {
+            fraction.get()
+        }
+    });
+    let open = computed(move || {
+        if overlay.get() {
+            (workspace_visible.get() || ready.get()) && preference.get()
+        } else {
+            (requested.get() || fraction.get() > 0.0) && !opening.get()
+        }
+    });
+    let blocked = computed(move || !workspace_visible.get() || !preference.get() || opening.get());
+    view()
+        .test_id("workspace-inspector-slot")
+        .relative()
+        .flex_none()
+        .h_full()
+        .min_h(px(0.0))
+        .w(move || px(full_width.get() * reserved.get()))
+        .pointer_events(PointerEvents::BoxNone)
+        .style_when(move || !overlay.get(), |s| s.overflow_hidden())
+        .style_when(
+            move || overlay.get(),
+            |s| {
+                s.absolute()
+                    .right(px(0.0))
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .w(move || px(full_width.get()))
+                    .z_index(2)
+            },
+        )
+        .child(
+            view()
+                .absolute()
+                .right(px(0.0))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .pointer_events(PointerEvents::BoxNone)
+                .w(move || px(full_width.get()))
+                .style_when(move || !open.get() && !overlay.get(), |s| s.hidden())
+                .child(inspector_contents(state, layout, open, blocked, copy)),
+        )
+}
+
+fn reveal_fraction(requested: Memo<bool>, handoff: Memo<bool>, overlay: Memo<bool>) -> Memo<f32> {
+    use crate::nsh::window::first_send::FIRST_SEND_DOCK_TIME;
+    let value = signal(f32::from(requested.get_untracked()));
+    let destination = std::cell::Cell::new(None::<f32>);
+    let task = Rc::new(RefCell::new(None::<nsh_core::element::Spawned<()>>));
+    let release = task.clone();
+    cleanup(move || {
+        if let Some(task) = release.borrow_mut().take() {
+            task.cancel();
+        }
+    });
+    // Explicit resize follows full_width live; only visibility interpolates.
+    // Keep an in-flight reveal across the transcript handoff, not across a
+    // switch to overlay or back to the standalone draft.
+    let plan = computed(move || {
+        (
+            requested.get(),
+            handoff.get(),
+            overlay.get(),
+            reduce_motion(),
+        )
+    });
+    effect(move || {
+        let (shown, held, overlay, reduced) = plan.get();
+        let target = f32::from(shown);
+        let current = value.get_untracked();
+        let same_target = destination.get() == Some(target);
+        if !overlay && !reduced && same_target && (held || shown) {
+            return;
+        }
+        if let Some(task) = task.borrow_mut().take() {
+            task.cancel();
+        }
+        destination.set(None);
+        if overlay || reduced || !held || (current - target).abs() < f32::EPSILON {
+            value.set(target);
+            return;
+        }
+        let started = nsh_core::time::now();
+        destination.set(Some(target));
+        let ticking = Rc::downgrade(&task);
+        *task.borrow_mut() = Some(set_interval(Duration::from_millis(16), move || {
+            let elapsed = nsh_core::time::now().saturating_duration_since(started);
+            let t = (elapsed.as_secs_f32() / FIRST_SEND_DOCK_TIME.as_secs_f32()).min(1.0);
+            value.set(current + (target - current) * (1.0 - (1.0 - t).powi(3)));
+            if t >= 1.0
+                && let Some(ticking) = ticking.upgrade()
+                && let Some(task) = ticking.borrow_mut().take()
+            {
+                task.cancel();
+            }
+        }));
+    });
+    computed(move || {
+        if reduce_motion() {
+            f32::from(requested.get())
+        } else {
+            value.get()
+        }
+    })
+}
+
+fn inspector_contents(
+    state: ViewState,
+    layout: Layout,
+    open: Memo<bool>,
+    blocked: Memo<bool>,
+    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
+) -> View {
     use octarium_ui_files::view::{files::FILES_DRAWER, git::GIT_DRAWER};
     use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
     use octarium_ui_surface::{Registry, Surface};
@@ -41,14 +191,48 @@ pub(in crate::nsh) fn workspace_inspector(
     register_subagents(&mut pages, state.clone(), layout.clone(), copy);
     register_git(&mut pages, state.clone(), layout.clone(), copy);
 
-    inspector::inspector(state, layout, copy)
-        .style_when(move || opening.get(), |s| s.hidden())
-        .children(
-            [FILES_DRAWER.id, SUBAGENTS_DRAWER.id, GIT_DRAWER.id].map(|id| {
-                pages
-                    .mount(Surface::Drawer, id)
-                    .expect("registered drawer page")
-            }),
+    use octarium_ui_theme::style::ModernStyled;
+    inspector::inspector_frame(state, layout, open, blocked, copy)
+        .test_id("workspace-inspector-drawer")
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .items_center()
+                .justify_center()
+                .pointer_events(PointerEvents::None)
+                .style_when(move || !open.get() || !blocked.get(), |s| s.hidden())
+                .child(
+                    text(move || {
+                        copy.with(|i18n| {
+                            i18n.borrow_mut()
+                                .tr(octarium_i18n::message::MessageId::FileLoading, &[])
+                        })
+                    })
+                    .modern_secondary(),
+                ),
+        )
+        .child(
+            view()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .min_w(px(0.0))
+                .pointer_events(move || {
+                    if blocked.get() {
+                        PointerEvents::None
+                    } else {
+                        PointerEvents::Auto
+                    }
+                })
+                .style_when(move || blocked.get(), |s| s.hidden())
+                .children(
+                    [FILES_DRAWER.id, SUBAGENTS_DRAWER.id, GIT_DRAWER.id].map(|id| {
+                        pages
+                            .mount(Surface::Drawer, id)
+                            .expect("registered drawer page")
+                    }),
+                ),
         )
 }
 

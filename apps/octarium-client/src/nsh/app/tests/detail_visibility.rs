@@ -53,12 +53,12 @@ fn DetailTiles() -> impl IntoElement {
                 }),
         )
         .child(
-            workspace_area(&state, &layout, settings)
+            workspace_area(&layout, visible)
                 .child(workspace_tiles(
                     state,
                     layout,
                     computed(|| None),
-                    visible,
+                    (visible, None),
                     (
                         computed(|| "monospace".into()),
                         computed(|| "monospace".into()),

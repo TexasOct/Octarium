@@ -250,6 +250,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
                         images: Vec::new(),
                         receipt,
                     },
+                    true,
                 )
             }));
             requested = true;
@@ -281,15 +282,21 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
             if workspace.is_some() {
                 assert!(
                     receipt.lock().unwrap().is_none(),
-                    "tab must not wait for delivery"
+                    "internal tab admission must not wait for delivery"
+                );
+                assert!(
+                    run(&mut core, driver, |s| s.first_send_held()),
+                    "admission must not reveal the empty session"
                 );
             }
         }
         if *receipt.lock().unwrap() == Some(true)
             && workspace.is_some()
             && run(&mut core, driver, |s| {
-                s.current()
-                    .is_some_and(|row| format!("{:?}", row.transcript).contains("fixture response"))
+                !s.first_send_held()
+                    && s.current().is_some_and(|row| {
+                        format!("{:?}", row.transcript).contains("fixture response")
+                    })
             })
         {
             break;
@@ -392,12 +399,14 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
         let queue = s.closes.get();
         assert!(
             !queue.requests.is_empty(),
-            "ordinary close did not admit a confirmation: unavailable={}",
+            "ordinary close did not admit a request: unavailable={}",
             queue.unavailable
         );
-        let id = queue.requests.last().unwrap().id;
-        assert!(pane.confirm_close(id).is_some());
-        assert!(!s.closes.get().requests.is_empty());
+        assert_eq!(
+            queue.requests.last().unwrap().phase,
+            crate::nsh::window::closing::queue::ClosePhase::Pending,
+            "the idle session should close without confirmation"
+        );
     });
     wait_close!(|s| s.closes.get().requests.is_empty());
     wait_close!(move |s| !s
@@ -432,8 +441,11 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
         let item = PaneItem::File(file);
         pane.open_file(item.clone());
         pane.close(&item);
-        let id = s.closes.get().requests.last().unwrap().id;
-        assert!(pane.confirm_close(id).is_some());
+        assert_eq!(
+            s.closes.get().requests.last().unwrap().phase,
+            crate::nsh::window::closing::queue::ClosePhase::Pending,
+            "the clean editor should close without confirmation"
+        );
     });
     wait_close!(|s| s.closes.get().requests.is_empty());
     assert!(editor.view().documents.is_empty());

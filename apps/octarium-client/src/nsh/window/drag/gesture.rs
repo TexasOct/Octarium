@@ -227,20 +227,27 @@ fn target_at(
 /// The close button is a sibling; it never inherits this move claim.
 pub(crate) fn tab(
     state: ViewState,
+    interactive: Memo<bool>,
     item: impl Fn() -> PaneItem + 'static,
     button: nsh_base::ButtonElement,
 ) -> impl IntoElement {
-    claimed(state, move || Some(item()), button)
-        .min_w(px(0.0))
-        .flex_shrink(1.0)
+    claimed(
+        state,
+        move || interactive.get_untracked(),
+        move || Some(item()),
+        button,
+    )
+    .min_w(px(0.0))
+    .flex_shrink(1.0)
 }
 
 pub(crate) fn pane_grip(state: ViewState, button: nsh_base::ButtonElement) -> impl IntoElement {
-    claimed(state, || None, button)
+    claimed(state, || true, || None, button)
 }
 
 fn claimed(
     state: ViewState,
+    interactive: impl Fn() -> bool + 'static,
     item: impl Fn() -> Option<PaneItem> + 'static,
     button: nsh_base::ButtonElement,
 ) -> nsh_core::element::View {
@@ -249,7 +256,9 @@ fn claimed(
     gesture.trigger(
         button,
         move || {
-            !claim.navigation_blocked() && claim.closes.with_untracked(|q| q.requests.is_empty())
+            interactive()
+                && !claim.navigation_blocked()
+                && claim.closes.with_untracked(|q| q.requests.is_empty())
         },
         move || state.dock_drag.begin(&state, item()),
     )

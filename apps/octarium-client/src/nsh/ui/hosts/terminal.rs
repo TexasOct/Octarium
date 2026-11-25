@@ -14,6 +14,7 @@ use crate::nsh::window::{ViewState, pane::projection::Pane};
 pub(crate) fn retained(
     state: ViewState,
     geometry: Memo<octarium_ui_surface::dock::tiling::Projection>,
+    workspace_visible: Memo<bool>,
     family: Memo<String>,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -90,6 +91,9 @@ pub(crate) fn retained(
             let visible = computed(move || {
                 if pin.get() {
                     return true;
+                }
+                if !workspace_visible.get() {
+                    return false;
                 }
                 let Some(id) = owner.get() else {
                     return false;

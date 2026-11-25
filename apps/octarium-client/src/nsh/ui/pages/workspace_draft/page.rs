@@ -9,6 +9,7 @@ pub(crate) fn page(
     state: ViewState,
     copy: Copy,
     native_ui_family: Memo<Option<String>>,
+    session_inset: Memo<f32>,
 ) -> impl IntoElement {
     let model = state.model;
     let page_state = state.clone();
@@ -310,7 +311,12 @@ pub(crate) fn page(
                     }
                 })
                 .filter(|name| !name.is_empty())
-                .or_else(|| model.server_hostname.clone().filter(|name| !name.is_empty()))
+                .or_else(|| {
+                    model
+                        .server_hostname
+                        .clone()
+                        .filter(|name| !name.is_empty())
+                })
         })
     };
     let host_connected = move || model.with(|model| model.connected);
@@ -320,27 +326,65 @@ pub(crate) fn page(
             .and_then(|target| draft_agent_icon_kind(&target.agent))
     });
 
+    let motion = state.clone();
+    let docking = computed(move || {
+        motion
+            .first_send_dock_progress()
+            .map(|progress| if reduce_motion() { 1.0 } else { progress })
+    });
+    let progress = move || docking.get().unwrap_or(0.0);
+    let horizontal_inset = move || space::LG + (session_inset.get() - space::LG) * progress();
     view()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
         .flex_col()
         .items_center()
-        .justify_center()
-        .px(px(space::LG))
-        .py(px(space::XL))
+        .pl(move || px(horizontal_inset()))
+        .pr(move || px(horizontal_inset()))
+        .pt(px(space::XL))
+        .pb(move || px(space::XL * (1.0 - progress())))
         .style_when(
-            move || page_state.page.get() != crate::nsh::window::Page::LocalDraft,
+            move || page_state.page.get() != crate::nsh::window::Page::LocalDraft
+                && !page_state.first_send_held(),
             |style| style.hidden(),
+        )
+        // Live flex layout moves the already-mounted card, including its native
+        // hitbox. Never snapshot, reparent or transform the editor itself.
+        .child(
+            view()
+                .relative()
+                .w_full()
+                .flex_grow(move || 1.0 + progress())
+                .min_h(px(0.0))
+                .child(
+                    view()
+                        .absolute()
+                        .inset_0()
+                        .justify_center()
+                        .items_center()
+                        .pointer_events(PointerEvents::None)
+                        .style_when(move || progress() < 1.0, |s| s.hidden())
+                        .child(
+                            text(move || tr(copy, MessageId::WorkspaceDraftSendPending))
+                                .modern_type(typography::SECONDARY)
+                                .text_color(style::color(style::ColorRole::Quiet)),
+                        ),
+                ),
         )
         .child(
             composer_column()
-                .gap(px(space::SM))
+                .gap(move || {
+                    px(space::SM
+                        + (style::dimension::COMPOSER_HINT_INSET_TOP - space::SM) * progress())
+                })
                 .child(
                     view()
                         .flex_col()
                         .gap(px(space::XS))
                         .pb(px(space::XS))
+                        .opacity(move || 1.0 - progress())
+                        .style_when(move || progress() == 1.0, |s| s.hidden())
                         .child(
                             text(move || {
                                 let project = project_label();
@@ -388,6 +432,13 @@ pub(crate) fn page(
                         .flex_wrap()
                         .items_center()
                         .gap(px(space::XS))
+                        .opacity(move || 1.0 - progress())
+                        .style_when(move || progress() == 1.0, |s| s.hidden())
+                        .pointer_events(move || if docking.get().is_some() {
+                            PointerEvents::None
+                        } else {
+                            PointerEvents::Auto
+                        })
                         .child(when(
                             move || host_label().is_some(),
                             move || {
@@ -551,6 +602,7 @@ pub(crate) fn page(
                         ),
                 ),
         )
+        .child(view().flex_grow(move || 1.0 - progress()).min_h(px(0.0)))
 }
 
 fn draft_pill() -> View {

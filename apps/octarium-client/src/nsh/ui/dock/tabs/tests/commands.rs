@@ -63,7 +63,13 @@ fn Fixture() -> impl IntoElement {
         .child(text(move || {
             format!("native-occluded:{}", occlusion.blocked())
         }))
-        .child(tabs(state.clone(), layout, pane, copy.read_only()))
+        .child(tabs(
+            state.clone(),
+            layout,
+            pane,
+            computed(|| true),
+            copy.read_only(),
+        ))
         .child(
             nsh_base::button()
                 .accessibility_label("Drive tab commands")

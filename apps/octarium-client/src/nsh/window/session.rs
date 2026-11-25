@@ -64,9 +64,8 @@ impl ViewState {
             crate::HistoryDemand::Older => {
                 octarium_ui_sessions::controller::mailbox::HistoryRequest::Older
             }
-            crate::HistoryDemand::Newer => {
-                octarium_ui_sessions::controller::mailbox::HistoryRequest::Newer
-            }
+            // The client owns the tail now: there is no newer page to request.
+            crate::HistoryDemand::Newer => return Ok(()),
         };
         connection.sessions().request_history_direction(
             request,
@@ -316,10 +315,14 @@ impl ViewState {
         let Some(submission) = self.session_sequence.get_untracked().checked_add(1) else {
             return false;
         };
+        let first_receipt = first.as_ref().map(|first| first.receipt.clone());
         match connection.create_session(workspace, submission, first) {
             Ok(()) => {
                 self.session_sequence.set(submission);
                 self.session_awaiting.set(Some(submission));
+                if let Some(receipt) = first_receipt {
+                    self.first_send_creating(&receipt, submission);
+                }
                 true
             }
             Err(error) => {
@@ -364,12 +367,18 @@ impl ViewState {
             .filter(|(created, _)| *created == submission)
             .map(|(_, key)| key.clone());
         match created {
-            Some(key) if next.sessions.iter().any(|row| row.key == key) => {
+            Some(key) if let Some(row) = next.sessions.iter().find(|row| row.key == key) => {
                 if self.navigation_blocked() {
                     return;
                 }
+                if !self.first_send_can_follow(submission, next) {
+                    self.abandon_first_send();
+                    return;
+                }
                 self.session_awaiting.set(None);
-                self.select_session(key);
+                if self.admit_session(key.clone()) {
+                    self.first_send_followed(submission, key, row.incarnation);
+                }
             }
             // Created, but the observation has not listed it yet.
             Some(_) => {}

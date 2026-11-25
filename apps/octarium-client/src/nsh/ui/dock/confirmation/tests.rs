@@ -486,6 +486,120 @@ fn terminal_fixture_content() -> impl IntoElement {
         )
 }
 
+#[derive(Clone, PartialEq, Props)]
+struct TerminalBackgroundProps {
+    initial: Option<f32>,
+}
+
+#[component]
+fn TerminalBackgroundFixture(props: TerminalBackgroundProps) -> impl IntoElement {
+    let initial = props.initial;
+    use octarium_ui_terminal::view::{TerminalBackgroundOpacity, TerminalLeaf, terminal_body};
+    let seed = TERMINAL_SEED.with(|seed| seed.borrow().clone().unwrap());
+    let opacity = signal(initial.unwrap_or(1.0));
+    if initial.is_some() {
+        provide_context(TerminalBackgroundOpacity(computed(move || opacity.get())));
+    }
+    view()
+        .child(terminal_body(
+            TerminalLeaf::new(seed.controller, seed.scope, seed.opener),
+            None,
+            Rc::new(|_| String::new()),
+        ))
+        .child(
+            nsh_base::button()
+                .accessibility_label("Toggle terminal tint")
+                .on_press(move || {
+                    opacity.update(|value| {
+                        *value = if *value == 1.0 { 0.75 } else { 1.0 };
+                    })
+                }),
+        )
+}
+
+#[test]
+fn retained_terminal_background_opacity_falls_back_and_updates() {
+    use octarium_ui_terminal::{
+        controller::{TerminalController, TerminalScope},
+        view::COMPONENT,
+    };
+    TERMINAL_SEED.with(|seed| {
+        *seed.borrow_mut() = Some(TerminalSeed {
+            controller: TerminalController::start().unwrap(),
+            scope: TerminalScope::new(
+                octarium_api::WorkspaceKey {
+                    backend: octarium_api::BackendId::parse("local").unwrap(),
+                    workspace: octarium_domain::workspace::WorkspaceId::new(),
+                },
+                std::env::temp_dir(),
+                octarium_domain::workspace::WorkspaceTerminalId::new(),
+            ),
+            opener: std::sync::Arc::new(TerminalOpen(Default::default())),
+        });
+    });
+    let opacity = |items: &[MountItem], grid| {
+        items.iter().find_map(|item| match item {
+            MountItem::ComponentProps { id, props } if *id == grid => {
+                props.iter().find_map(|(name, value)| {
+                    (name.as_ref() == "backgroundOpacity")
+                        .then(|| value.as_ref().and_then(serde_json::Value::as_f64))
+                        .flatten()
+                })
+            }
+            _ => None,
+        })
+    };
+    for initial in [None, Some(0.75)] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(800.0), Points(600.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<TerminalBackgroundFixture>(move || {
+            TerminalBackgroundProps { initial }
+        }));
+        let batch = core.commit().unwrap();
+        let grid = batch
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::Component { id, name } if name.as_ref() == COMPONENT => Some(*id),
+                _ => None,
+            })
+            .expect("terminal grid mounted");
+        assert_eq!(
+            opacity(&batch.items, grid),
+            Some(f64::from(initial.unwrap_or(1.0)))
+        );
+        if initial.is_none() {
+            continue;
+        }
+        let button = batch
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::ViewProps { id, props }
+                    if props.accessibility.label.as_deref() == Some("Toggle terminal tint") =>
+                {
+                    Some(*id)
+                }
+                _ => None,
+            })
+            .expect("settings change action");
+        for expected in [1.0, 0.75] {
+            assert!(core.component_event(button, EventKind::Press, &EventPayload::None));
+            let batch = core.commit().unwrap();
+            assert_eq!(opacity(&batch.items, grid), Some(expected));
+            assert!(!batch.items.iter().any(|item| match item {
+                MountItem::Component { name, .. } => name.as_ref() == COMPONENT,
+                MountItem::Delete { id } => *id == grid,
+                _ => false,
+            }));
+        }
+    }
+    TERMINAL_SEED.with(|seed| seed.borrow_mut().take());
+}
+
 #[test]
 fn mounted_terminal_retains_one_global_modal_through_pending_unknown_and_exact_success() {
     terminal_modal_scenario(&Root::new::<TerminalFixture>(|| ()));

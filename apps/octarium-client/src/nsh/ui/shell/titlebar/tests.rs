@@ -56,6 +56,80 @@ fn Fixture() -> impl IntoElement {
         ))
 }
 
+#[component]
+fn AlignmentFixture() -> impl IntoElement {
+    let state = ViewState::fixture(CONNECTION.with(|s| s.borrow_mut().take().unwrap()));
+    let (mut facts, capture) = model();
+    state.select_workspace(capture.workspace.clone());
+    let request = state.model.with_untracked(|m| m.request);
+    facts.request = request;
+    facts.registry_request = Some(request);
+    facts.selected = Some(capture.workspace);
+    state.model.set(facts.into());
+    let layout = Layout::new(
+        &state,
+        &crate::nsh::window::pane::projection::Pane::new(&state),
+    );
+    let settings =
+        octarium_ui_settings::view::panel::SettingsPanel::new(Err("isolated header".into()));
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(titlebar(state, layout, settings, copy.read_only()))
+}
+
+#[test]
+fn wordmark_breadcrumb_and_actions_share_the_header_axis() {
+    for (width, height, compact) in [
+        (1180.0, dimension::WINDOW_HEADER, false),
+        (420.0, dimension::WINDOW_HEADER_COMPACT, true),
+    ] {
+        let peer = peer(|_| None);
+        let mut harness = Harness::new(peer.control.clone());
+        CONNECTION.with(|s| *s.borrow_mut() = Some(harness.detach()));
+        let ui = MenuHarness::without_motion(&Root::new::<AlignmentFixture>(|| ()), width, 700.0);
+        let bar = ui.test_ids["shell-titlebar"];
+        let center = |mut id| {
+            let mut y = ui.frames[&id].size.height.0 / 2.0;
+            while id != bar {
+                y += ui.frames[&id].origin.y.0;
+                id = ui.parents[&id];
+            }
+            y
+        };
+        assert_eq!(ui.frames[&bar].size.height.0, height);
+        let align = |id| assert!((center(id) - height / 2.0).abs() <= 0.6);
+        align(ui.labels["Theme"]);
+        align(
+            ui.labels[if compact {
+                "Show tools panel"
+            } else {
+                "Hide tools panel"
+            }],
+        );
+        align(
+            ui.labels[if compact {
+                "Show sidebar"
+            } else {
+                "Hide sidebar"
+            }],
+        );
+        for label in if compact {
+            &["Old name"][..]
+        } else {
+            &["octarium", "Project", "/", "Old name"][..]
+        } {
+            let (&id, _) = ui.texts.iter().find(|(_, text)| text == label).unwrap();
+            align(id);
+        }
+    }
+}
+
 fn ui(h: &mut Harness) -> MenuHarness {
     CONNECTION.with(|s| *s.borrow_mut() = Some(h.detach()));
     MenuHarness::new(&Root::new::<Fixture>(|| ()), 700.0, 600.0)

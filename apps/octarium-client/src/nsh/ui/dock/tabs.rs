@@ -115,6 +115,7 @@ pub(crate) fn tabs(
     state: ViewState,
     layout: Layout,
     pane: Pane,
+    interactive: Memo<bool>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
     let model = state.model;
@@ -200,7 +201,7 @@ pub(crate) fn tabs(
                                             })
                                     })
                                 });
-                                let disabled = computed(move || unavailable.get() || guard.navigation_blocked());
+                                let disabled = computed(move || !interactive.get() || unavailable.get() || guard.navigation_blocked());
                                 let select = pane.clone();
                                 let close = pane.clone();
                                 let close_disabled = computed(move || {
@@ -250,9 +251,10 @@ pub(crate) fn tabs(
                                         pane.clone(),
                                         row,
                                         layout.compact,
-                                        tab_ref,
+                                        (tab_ref, interactive),
                                         crate::nsh::window::drag::tab(
                                             state.clone(),
+                                            interactive,
                                             move || row.get_untracked().item,
                                             style::tab()
                                                 .disabled_style(|s| s.opacity(move || style::availability_opacity(unavailable.get(), 1.0)))
@@ -397,7 +399,7 @@ pub(crate) fn tabs(
             move || tr(copy, MessageId::ShellAddTab),
             {
                 let state = create.clone();
-                move || state.navigation_blocked()
+                move || !interactive.get() || state.navigation_blocked()
             },
             move || model.with(|m| m.selected.is_none()),
             || false,
@@ -408,7 +410,7 @@ pub(crate) fn tabs(
             move || tr(copy, MessageId::WorkspacePanelOptions),
             {
                 let state = options_state.clone();
-                move || state.navigation_blocked()
+                move || !interactive.get() || state.navigation_blocked()
             },
             || false,
             || false,

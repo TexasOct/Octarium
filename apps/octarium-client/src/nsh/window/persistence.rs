@@ -918,6 +918,9 @@ impl ViewState {
         // Use borrowed identity keys on the steady path. If this pass changes
         // placement, use the staged map for subsequent exact lookups instead.
         let mut current_receipts = None;
+        // During the first send, the correlated creation receipt, not the
+        // first observed row, chooses which session owns the handoff.
+        let select_default = !self.first_send_waiting_for_session(model);
         for row in &model.sessions {
             let is_tab =
                 |item: &PaneItem| matches!(item, PaneItem::Session(key) if key == &row.key);
@@ -991,7 +994,7 @@ impl ViewState {
                         row.revision,
                         leaf,
                     ));
-            if located.is_none_or(|(_, needs_selection)| needs_selection) {
+            if located.is_none() || (select_default && located.is_some_and(|(_, empty)| empty)) {
                 let tabs = next
                     .to_mut()
                     .destinations
@@ -1001,7 +1004,7 @@ impl ViewState {
                     tabs.items.push(PaneItem::Session(row.key.clone()));
                     changed = true;
                 }
-                if tabs.selected.is_none() {
+                if select_default && tabs.selected.is_none() {
                     tabs.selected = Some(PaneItem::Session(row.key.clone()));
                     changed = true;
                 }

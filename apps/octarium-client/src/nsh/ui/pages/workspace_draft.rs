@@ -59,11 +59,16 @@ fn tr(copy: Copy, id: MessageId) -> String {
 #[cfg(test)]
 mod tests;
 
-/// Hide the retained draft wrapper itself, not only its child. Otherwise its
-/// flex allocation competes with the workspace even when the editor is hidden.
-pub(in crate::nsh) fn draft_area(state: &ViewState, settings_open: Signal<bool>) -> View {
-    let page = state.page;
-    octarium_ui_surface::window::retained_page(move || {
-        settings_open.get() || page.with(|page| *page != crate::nsh::window::Page::LocalDraft)
+pub(in crate::nsh) fn draft_visible(state: &ViewState, settings_open: Signal<bool>) -> Memo<bool> {
+    let state = state.clone();
+    computed(move || {
+        !settings_open.get()
+            && (state.page.get() == crate::nsh::window::Page::LocalDraft || state.first_send_held())
     })
+}
+
+#[cfg(test)]
+pub(in crate::nsh) fn draft_area(state: &ViewState, settings_open: Signal<bool>) -> View {
+    let visible = draft_visible(state, settings_open);
+    octarium_ui_surface::window::retained_page(move || !visible.get())
 }

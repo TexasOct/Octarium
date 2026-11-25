@@ -99,6 +99,7 @@ fn TerminalDragFixture() -> impl IntoElement {
                         }
                         gesture::tab(
                             row_state.clone(),
+                            computed(|| true),
                             move || item.get_untracked(),
                             nsh_base::button()
                                 .w(px(200.0))

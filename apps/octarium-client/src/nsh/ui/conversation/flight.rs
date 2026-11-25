@@ -8,11 +8,10 @@ use std::{
 
 use nsh_core::prelude::*;
 use octarium_api::SessionKey;
-use octarium_sync::PoisonExt;
 use octarium_ui_message::view::SendFlightHost;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
 
-use crate::nsh::window::{ViewState, session::hosts::SessionHost};
+use crate::nsh::window::session::hosts::SessionHost;
 
 const FLIGHT_TO_TARGET_MS: f32 = 340.0;
 const FLIGHT_OUT_MS: f32 = 320.0;
@@ -47,7 +46,6 @@ pub(super) struct SendFlight {
 
 impl SendFlight {
     pub(super) fn new(
-        state: ViewState,
         stage_ref: ElementRef,
         list_ref: ElementRef,
         hosts: Memo<Vec<SessionHost>>,
@@ -85,9 +83,7 @@ impl SendFlight {
             if *prev_key.borrow() != current {
                 *prev_key.borrow_mut() = current;
                 flight.cancel_active();
-                if state.first_prompt_flight.get_untracked().is_none() {
-                    host.expecting_fresh_user.set(false);
-                }
+                host.expecting_fresh_user.set(false);
             }
         });
 
@@ -106,11 +102,8 @@ impl SendFlight {
             let Some(active_key) = observed_key.get() else {
                 return;
             };
-            let current_host = observed_hosts.with(|list| {
-                list.iter()
-                    .find(|item| item.id.key == active_key)
-                    .cloned()
-            });
+            let current_host = observed_hosts
+                .with(|list| list.iter().find(|item| item.id.key == active_key).cloned());
             let Some(current_host) = current_host else {
                 return;
             };
@@ -124,7 +117,9 @@ impl SendFlight {
                 .get(&active_key)
                 .copied()
                 .unwrap_or(confirmed);
-            last_confirmed.borrow_mut().insert(active_key.clone(), confirmed);
+            last_confirmed
+                .borrow_mut()
+                .insert(active_key.clone(), confirmed);
 
             let prev_pending = was_pending
                 .borrow()
@@ -157,8 +152,7 @@ impl SendFlight {
                     && (!snapshot.text.trim().is_empty() || snapshot.image_count > 0)
                     && reading_visible.get_untracked()
                 {
-                    let card = card_refs
-                        .with_untracked(|map| map.get(&active_key).cloned());
+                    let card = card_refs.with_untracked(|map| map.get(&active_key).cloned());
                     observed_flight.launch(
                         observed_stage.clone(),
                         observed_list.clone(),
@@ -169,74 +163,11 @@ impl SendFlight {
                 } else {
                     host.expecting_fresh_user.set(false);
                 }
-            } else if prev_pending
-                && !pending
-                && state.first_prompt_flight.get_untracked().is_none()
-            {
+            } else if prev_pending && !pending {
                 // Send was cancelled or refused without confirmation.
                 snapshots.borrow_mut().remove(&active_key);
                 host.expecting_fresh_user.set(false);
             }
-        });
-
-        // Observe LocalDraft -> Workspace first-prompt delivery receipt.
-        let first_task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> = Rc::default();
-        let cleanup_first = Rc::clone(&first_task);
-        cleanup(move || {
-            if let Some(handle) = cleanup_first.borrow_mut().take() {
-                handle.cancel();
-            }
-        });
-        let first_flight = flight;
-        let first_stage = stage_ref;
-        let first_list = list_ref;
-        effect(move || {
-            let Some(pending) = state.first_prompt_flight.get() else {
-                return;
-            };
-            host.expecting_fresh_user.set(true);
-            if !reading_visible.get() {
-                return;
-            }
-            if first_task.borrow().is_some() {
-                return;
-            }
-            let receipt = pending.receipt.clone();
-            let text = pending.text.clone();
-            let image_count = pending.image_count;
-            let slot = Rc::clone(&first_task);
-            let handle = spawn(async move {
-                loop {
-                    let outcome = *receipt.lock_or_recover();
-                    match outcome {
-                        Some(true) => {
-                            *slot.borrow_mut() = None;
-                            state.first_prompt_flight.set(None);
-                            let card = session_key.get_untracked().and_then(|key| {
-                                card_refs.with_untracked(|map| map.get(&key).cloned())
-                            });
-                            first_flight.launch(
-                                first_stage.clone(),
-                                first_list.clone(),
-                                card,
-                                text,
-                                image_count,
-                            );
-                            break;
-                        }
-                        Some(false) => {
-                            *slot.borrow_mut() = None;
-                            state.first_prompt_flight.set(None);
-                            host.expecting_fresh_user.set(false);
-                            break;
-                        }
-                        None => {
-                            nsh_core::element::timer(Duration::from_millis(16)).await;
-                        }
-                    }
-                }
-            });
-            *first_task.borrow_mut() = Some(handle);
         });
 
         flight
@@ -378,10 +309,11 @@ impl SendFlight {
             };
 
             let list_top = list.as_ref().map_or(stage.page.y.0, |m| m.page.y.0);
-            let list_bottom = list.as_ref().map_or(
-                stage.page.y.0 + stage.frame.size.height.0,
-                |m| m.page.y.0 + m.frame.size.height.0,
-            );
+            let list_bottom = list
+                .as_ref()
+                .map_or(stage.page.y.0 + stage.frame.size.height.0, |m| {
+                    m.page.y.0 + m.frame.size.height.0
+                });
             let target_visible = target.filter(|(_, m)| {
                 m.frame.size.height.0 > 0.0
                     && m.page.y.0 + m.frame.size.height.0 >= list_top - 12.0

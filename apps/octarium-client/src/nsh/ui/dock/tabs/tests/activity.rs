@@ -98,7 +98,13 @@ fn ActivityFixture() -> impl IntoElement {
     view()
         .flex_col()
         .w(px(620.0))
-        .child(tabs(left, layout, pane, copy.read_only()))
+        .child(tabs(
+            left,
+            layout,
+            pane,
+            computed(|| true),
+            copy.read_only(),
+        ))
         .child(view().label("finish").on_press(move || {
             finish.model.update(|model| {
                 for row in &mut model.sessions {

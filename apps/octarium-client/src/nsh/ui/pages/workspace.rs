@@ -2,6 +2,8 @@
 mod inspector;
 use std::{cell::RefCell, rc::Rc};
 
+pub(in crate::nsh) use inspector::workspace_inspector_for_handoff;
+#[cfg(test)]
 pub(in crate::nsh) use inspector::{opening_inspector_space, workspace_inspector};
 use nsh_core::prelude::*;
 use octarium_ui_theme::style::{self, ModernStyled, dimension, space, typography};
@@ -74,19 +76,16 @@ pub(in crate::nsh) fn workspace_visible(
     state: &ViewState,
     settings_open: Signal<bool>,
 ) -> Memo<bool> {
-    let page = state.page;
+    let state = state.clone();
     computed(move || {
-        !settings_open.get() && page.with(|page| *page == crate::nsh::window::Page::Workspace)
+        !settings_open.get()
+            && state.page.get() == crate::nsh::window::Page::Workspace
+            && !state.first_send_held()
     })
 }
 
 /// Keep one inset frame for both the workspace landing and the selected workspace.
-pub(in crate::nsh) fn workspace_area(
-    state: &ViewState,
-    layout: &Layout,
-    settings_open: Signal<bool>,
-) -> View {
-    let visible = workspace_visible(state, settings_open);
+pub(in crate::nsh) fn workspace_area(layout: &Layout, visible: Memo<bool>) -> View {
     let gap = layout.gap;
     let navigation_visible = layout.navigation_visible;
     octarium_ui_surface::window::retained_page(move || !visible.get())
@@ -95,7 +94,13 @@ pub(in crate::nsh) fn workspace_area(
         .pt(move || px(gap.get()))
         .pb(move || px(gap.get()))
         .pr(move || px(gap.get()))
-        .pl(move || px(if navigation_visible.get() { 0.0 } else { gap.get() }))
+        .pl(move || {
+            px(if navigation_visible.get() {
+                0.0
+            } else {
+                gap.get()
+            })
+        })
 }
 
 fn workspace_opening(
@@ -123,15 +128,20 @@ pub(in crate::nsh) fn workspace_tiles(
     state: ViewState,
     layout: Layout,
     ui_family: Memo<Option<String>>,
-    workspace_visible: Memo<bool>,
+    presentation: (
+        Memo<bool>,
+        Option<Memo<Option<octarium_ui_surface::dock::tiling::LeafId>>>,
+    ),
     content_fonts: (Memo<String>, Memo<String>),
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     syntax: Option<octarium_ui_syntax::service::SyntaxService>,
 ) -> impl IntoElement {
     use crate::nsh::ui::dock::projection as tiles;
     let (file_family, terminal_family) = content_fonts;
+    let (workspace_visible, early_header) = presentation;
     let model = state.model;
     let opening = computed(move || model.with(|model| model.status == Status::OpeningWorkspace));
+    let show_opening = computed(move || workspace_visible.get() && opening.get());
     let workspace_visible = computed(move || workspace_visible.get() && !opening.get());
     let size = signal((0.0, 0.0));
     // Internal seams reserve only the divider stroke, not the shell's outer inset.
@@ -157,7 +167,7 @@ pub(in crate::nsh) fn workspace_tiles(
         });
         let wanted = computed(move || {
             let (request, service, workspace) = scope.get();
-            let visible: std::collections::HashSet<_> =
+            let mut visible: std::collections::HashSet<_> =
                 if workspace_visible.get() && service.is_some() && workspace.is_some() {
                     state.topology.with(|topology| {
                         projection.with(|p| {
@@ -181,6 +191,9 @@ pub(in crate::nsh) fn workspace_tiles(
                 } else {
                     Default::default()
                 };
+            if let Some(first_session) = state.model.with(|model| state.first_send_reading(model)) {
+                visible.insert(first_session);
+            }
             let inspector =
                 (workspace_visible.get() && inspector_open.get() && inspector_page.get())
                     .then(|| inspector_session.get())
@@ -195,16 +208,33 @@ pub(in crate::nsh) fn workspace_tiles(
     }
     let card_layout = layout.clone();
     let drag_root = element_ref();
-    let mut dock = octarium_ui_surface::window::retained_page(move || opening.get())
-        .element_ref(&drag_root)
-        .relative()
-        .child(tiles::retained(state.clone(), projection, move |leaf| {
-            let pane = Pane::new(&leaf);
-            pane_card(leaf, card_layout.clone(), pane, ui_family, copy).into_element()
-        }));
+    let mut dock = octarium_ui_surface::window::retained_page(move || {
+        opening.get()
+            || (!workspace_visible.get()
+                && early_header.is_none_or(|header| header.get().is_none()))
+    })
+    .element_ref(&drag_root)
+    .relative()
+    .child(tiles::retained(state.clone(), projection, move |leaf| {
+        let pane = Pane::new(&leaf);
+        let id = leaf.leaf_id();
+        let chrome = computed(move || {
+            workspace_visible.get() || early_header.is_some_and(|header| header.get() == Some(id))
+        });
+        pane_card(
+            leaf,
+            card_layout.clone(),
+            pane,
+            (chrome, workspace_visible),
+            ui_family,
+            copy,
+        )
+        .into_element()
+    }));
     dock = dock.child(crate::nsh::ui::hosts::file::retained(
         state.clone(),
         projection,
+        workspace_visible,
         file_family,
         copy,
         syntax,
@@ -212,6 +242,7 @@ pub(in crate::nsh) fn workspace_tiles(
     dock = dock.child(terminal_hosts::retained(
         state.clone(),
         projection,
+        workspace_visible,
         terminal_family,
         copy,
     ));
@@ -301,15 +332,21 @@ pub(in crate::nsh) fn workspace_tiles(
             .into_element()
         },
     ));
-    dock = dock
-        .child(tiles::handles(state.clone(), projection, gap, copy))
-        .child(crate::nsh::window::drag::overlay(
-            state,
-            drag_root,
-            projection,
-            gap,
-            size.read_only(),
-        ));
+    dock = dock.child(
+        view()
+            .absolute()
+            .inset_0()
+            .pointer_events(PointerEvents::BoxNone)
+            .style_when(move || !workspace_visible.get(), |s| s.hidden())
+            .child(tiles::handles(state.clone(), projection, gap, copy))
+            .child(crate::nsh::window::drag::overlay(
+                state,
+                drag_root,
+                projection,
+                gap,
+                size.read_only(),
+            )),
+    );
     // Measure the available space even with the pane layer hidden. Its first
     // visible frame can then use the final split rectangles and reading hosts.
     view()
@@ -320,5 +357,5 @@ pub(in crate::nsh) fn workspace_tiles(
             size.set((bounds.size.width.0, bounds.size.height.0))
         })
         .child(dock)
-        .child(workspace_opening(opening, copy))
+        .child(workspace_opening(show_opening, copy))
 }

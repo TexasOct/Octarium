@@ -202,6 +202,16 @@ impl Layout {
         state: ViewState,
         copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
     ) -> impl IntoElement + use<> {
+        self.drawer_handle_guarded(side, state, computed(|| false), copy)
+    }
+
+    pub(super) fn drawer_handle_guarded(
+        &self,
+        side: DrawerSide,
+        state: ViewState,
+        blocked: Memo<bool>,
+        copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    ) -> impl IntoElement + use<> {
         let (resize, width, limits, label) = match side {
             DrawerSide::Left => (
                 self.navigation_resize,
@@ -221,7 +231,7 @@ impl Layout {
             resize,
             width,
             limits,
-            computed(move || state.navigation_blocked()),
+            computed(move || blocked.get() || state.navigation_blocked()),
             move || copy.with(|i18n| i18n.borrow_mut().tr(label, &[])),
         )
     }
@@ -312,7 +322,7 @@ impl Layout {
         ) {
             return;
         }
-        if !self.inspector_overlay.get_untracked() {
+        if !self.inspector_overlay.get_untracked() && !state.first_send_held() {
             octarium_ui_theme::style::animate_disclosure();
         }
         self.last_auxiliary.set(choice);
@@ -330,7 +340,7 @@ impl Layout {
     }
     pub(crate) fn close_auxiliary(&self, state: &ViewState) {
         if !state.navigation_blocked() {
-            if !self.inspector_overlay.get_untracked() {
+            if !self.inspector_overlay.get_untracked() && !state.first_send_held() {
                 octarium_ui_theme::style::animate_disclosure();
             }
             if self.inspector_overlay.get_untracked() {
@@ -397,8 +407,13 @@ impl Layout {
         let queued_escape = state.close_decisions.with(|ids| {
             state.closes.with(|q| {
                 q.foreground(ids)
-                    .map(|r| matches!(r.phase, crate::nsh::window::closing::queue::ClosePhase::Confirming
-                        | crate::nsh::window::closing::queue::ClosePhase::Failed(_)))
+                    .map(|r| {
+                        matches!(
+                            r.phase,
+                            crate::nsh::window::closing::queue::ClosePhase::Confirming
+                                | crate::nsh::window::closing::queue::ClosePhase::Failed(_)
+                        )
+                    })
                     .or_else(|| q.unavailable.then_some(true))
             })
         });
@@ -429,7 +444,9 @@ impl Layout {
             return;
         }
         if let Some((leaf, id)) = state.close_decisions.with_untracked(|ids| {
-            state.closes.with_untracked(|q| q.foreground(ids).map(|r| (r.capture.leaf, r.id)))
+            state
+                .closes
+                .with_untracked(|q| q.foreground(ids).map(|r| (r.capture.leaf, r.id)))
         }) {
             Pane::new(&state.for_leaf(leaf.0)).cancel_close(id);
             return;

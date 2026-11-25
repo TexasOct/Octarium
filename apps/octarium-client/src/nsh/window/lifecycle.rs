@@ -145,7 +145,7 @@ impl ViewState {
             restore_observed_layout: Default::default(),
             layout_preferences_error: signal(None),
             workspace_creation: signal_with(None, SignalEquals::Never),
-            first_prompt_flight: signal_with(None, SignalEquals::Never),
+            first_send: signal_with(None, SignalEquals::Never),
             project_registration: Rc::default(),
             leaf_owner,
             leaf_index: 0,
@@ -255,6 +255,7 @@ impl ViewState {
         self.dispatch_created_sessions(created);
         self.poll_project_registration();
         self.poll_workspace_creation();
+        self.poll_first_send();
         self.drain_session_acknowledgements();
         // Recheck deferred capacity/composition/close transitions even when
         // this frame carries no new worker publication.

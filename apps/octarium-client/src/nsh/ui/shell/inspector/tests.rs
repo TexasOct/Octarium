@@ -1,6 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_core::{Checked, element::Root};
+use nsh_core::element::Root;
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
 

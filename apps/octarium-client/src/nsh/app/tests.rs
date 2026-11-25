@@ -38,7 +38,7 @@ fn WorkspaceFixture() -> impl IntoElement {
         state.clone(),
         layout.clone(),
         computed(|| Some("monospace".to_owned())),
-        computed(|| true),
+        (computed(|| true), None),
         (
             computed(|| "monospace".to_owned()),
             computed(|| "monospace".to_owned()),
@@ -325,6 +325,11 @@ fn desktop_window_declares_explicit_main_window_and_last_window_quit_mode() {
     assert_eq!(opened.options.id, "main");
     assert_eq!(opened.options.attributes.title.as_deref(), Some("Octarium"));
     assert_eq!(opened.options.default_size, Some(size));
+    assert_eq!(
+        opened.options.attributes.title_bar,
+        titlebar_attributes(dimension::WINDOW_HEADER).title_bar,
+        "native chrome must be aligned on the first frame, not only after layout",
+    );
 
     assert!(core.component_event(
         window_id,

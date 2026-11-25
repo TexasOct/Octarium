@@ -110,6 +110,42 @@ pub(in crate::nsh) fn initial_title(text: &str) -> String {
     }
 }
 
+#[cfg(test)]
+mod tests;
+
+type PendingDraft = Option<(FirstPromptReceipt, u64)>;
+
+#[derive(Debug, PartialEq, Eq)]
+enum DraftSettlement {
+    Keep,
+    Reset,
+}
+
+fn settle_draft(
+    pending: &mut PendingDraft,
+    state: &ViewState,
+    draft_revision: u64,
+) -> Option<DraftSettlement> {
+    let (receipt, submitted_revision) = pending.as_ref()?;
+    let delivered = (*receipt.lock_or_recover())?;
+    // The submitted contents remain on screen until the window hands off.
+    if delivered && state.first_send_owns_navigation(receipt) {
+        return None;
+    }
+    let reset = delivered && draft_revision == *submitted_revision;
+    // A composition can commit a new edit. Don't retire this local wait or
+    // clear anything until the editor has published that edit and unpinned.
+    if reset && state.draft_composing.get_untracked() {
+        return None;
+    }
+    pending.take();
+    Some(if reset {
+        DraftSettlement::Reset
+    } else {
+        DraftSettlement::Keep
+    })
+}
+
 pub(super) fn actions(
     state: ViewState,
     copy: Copy,
@@ -120,30 +156,26 @@ pub(super) fn actions(
     let composing = state.draft_composing;
     let occlusion = use_context::<Occlusion>();
     let notifications = use_context::<Notifications>();
-    let pending: Rc<RefCell<Option<(FirstPromptReceipt, u64)>>> = Rc::default();
+    let pending: Rc<RefCell<PendingDraft>> = Rc::default();
     let watching = pending.clone();
+    let presentation = state.clone();
     set_interval(Duration::from_millis(16), move || {
-        let settled = watching.borrow().as_ref().and_then(|(receipt, revision)| {
-            receipt
-                .lock_or_recover()
-                .take()
-                .map(|delivered| (delivered, *revision))
-        });
-        if let Some((delivered, revision)) = settled {
-            watching.borrow_mut().take();
-            input.sending.set(false);
-            if delivered
-                && input.save.revision.get_untracked() == revision
-                && !composing.get_untracked()
-                && input.editor.restore_text(
-                    String::new(),
-                    &tr(copy, MessageId::WorkspaceDraftEditorLabel),
-                )
-            {
-                input.body.set(String::new());
-                input.entries.set(Vec::new());
-            }
+        let settled = settle_draft(
+            &mut watching.borrow_mut(),
+            &presentation,
+            input.save.revision.get_untracked(),
+        );
+        let Some(settled) = settled else { return };
+        if settled == DraftSettlement::Reset
+            && input.editor.restore_text(
+                String::new(),
+                &tr(copy, MessageId::WorkspaceDraftEditorLabel),
+            )
+        {
+            input.body.set(String::new());
+            input.entries.set(Vec::new());
         }
+        input.sending.set(false);
     });
 
     let ready = move || {
@@ -169,6 +201,12 @@ pub(super) fn actions(
         })
     };
     let blocked = state.workspace_creation_blocked();
+    let progress_state = state.clone();
+    let docked = computed(move || {
+        progress_state
+            .first_send_dock_progress()
+            .is_some_and(|progress| progress >= 1.0 || reduce_motion())
+    });
     let can_send = computed(move || {
         page.get() == Page::LocalDraft
             && !occlusion.is_some_and(Occlusion::blocked)
@@ -215,8 +253,7 @@ pub(super) fn actions(
             }
         };
         initial.name = Some(initial_title(&payload.text));
-        let flight_text = payload.text.clone();
-        let flight_images = images.len();
+
         let receipt = FirstPromptReceipt::default();
         if state.create_workspace(
             target.project,
@@ -226,15 +263,9 @@ pub(super) fn actions(
                 images,
                 receipt: receipt.clone(),
             },
+            !reduce_motion(),
         ) {
             *pending.borrow_mut() = Some((receipt.clone(), input.save.revision.get_untracked()));
-            state.first_prompt_flight.set(Some(
-                crate::nsh::window::FirstPromptFlight {
-                    text: flight_text,
-                    image_count: flight_images,
-                    receipt,
-                },
-            ));
             input.sending.set(true);
         }
     });
@@ -261,7 +292,11 @@ pub(super) fn actions(
         .child(
             text(move || {
                 if input.sending.get() {
-                    tr(copy, MessageId::WorkspaceDraftSendPending)
+                    if docked.get() {
+                        String::new()
+                    } else {
+                        tr(copy, MessageId::WorkspaceDraftSendPending)
+                    }
                 } else if unsupported_attachment() {
                     tr(copy, MessageId::WorkspaceDraftSendImagesOnly)
                 } else if !input.entries.with(Vec::is_empty) && ready().is_none() {

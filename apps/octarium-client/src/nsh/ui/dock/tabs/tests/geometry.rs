@@ -47,7 +47,13 @@ fn LongTitleFixture() -> impl IntoElement {
     view()
         .w(px(620.0))
         .h(px(dimension::PANE_HEADER))
-        .child(tabs(state, layout, pane, copy.read_only()))
+        .child(tabs(
+            state,
+            layout,
+            pane,
+            computed(|| true),
+            copy.read_only(),
+        ))
 }
 
 #[test]

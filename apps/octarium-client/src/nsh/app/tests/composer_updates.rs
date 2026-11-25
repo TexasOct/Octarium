@@ -94,13 +94,13 @@ fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
             )
         }))
         .child(
-            workspace_area(&state, &layout, signal(false)).child(
+            workspace_area(&layout, computed(|| true)).child(
                 octarium_ui_surface::dock::frame(layout.compact)
                     .child(workspace_tiles(
                         state.clone(),
                         layout.clone(),
                         computed(|| Some("monospace".into())),
-                        computed(|| true),
+                        (computed(|| true), None),
                         (
                             computed(|| "monospace".into()),
                             computed(|| "monospace".into()),

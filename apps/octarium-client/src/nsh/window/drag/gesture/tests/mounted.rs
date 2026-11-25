@@ -46,6 +46,7 @@ fn GestureFixture() -> impl IntoElement {
                 .element_ref(&root)
                 .child(tab(
                     state.clone(),
+                    computed(|| true),
                     move || {
                         PaneItem::Session(
                             tab_state

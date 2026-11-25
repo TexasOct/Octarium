@@ -442,7 +442,7 @@ pub(crate) fn assess_window_close(state: &ViewState, kind: WindowCloseKind) -> C
             .iter()
             .any(|r| matches!(r.phase, ClosePhase::Pending | ClosePhase::Unknown(_)))
     });
-    let creating_workspace = state.first_prompt_flight.with_untracked(|f| f.is_some())
+    let creating_workspace = state.first_send_pending()
         || state.workspace_creation.with_untracked(|c| c.is_some());
 
     let mut items = build_summary_items(running_sessions, running_terminals, dirty_files);

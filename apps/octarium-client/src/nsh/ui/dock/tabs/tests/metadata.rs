@@ -99,12 +99,14 @@ fn MetadataFixture() -> impl IntoElement {
             left.clone(),
             Layout::new(&left, &left_pane),
             left_pane,
+            computed(|| true),
             copy.read_only(),
         ))
         .child(tabs(
             right.clone(),
             Layout::new(&right, &right_pane),
             right_pane,
+            computed(|| true),
             copy.read_only(),
         ))
         .child(view().label("configure agent profile").on_press({
