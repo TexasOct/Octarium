@@ -23,11 +23,14 @@
 
 ## 工作流
 
-### A. 左栏工作区条目正式接入
+### A. 左栏工作区条目正式接入（事实链路已通 `1fb3a3a7`）
 
 - 条目增加仓库事实：当前分支（detached 显示 `HEAD@<short>`）、linked worktree 数量
   或分支名、unborn 标记（「无提交」）、remote 是否已配置。
-- 点击分支文本 → 打开 Git 抽屉；点击工作树标记 → 该工作树根。
+- 点击分支文本 → 打开 Git 抽屉；点击工作树标记 → 该工作树根（待做）。
+- 事实链路已有：`probe_paths` 对本机全部工作区跑一次 `git`，写入
+  `model.workspace_git`；写操作（Init / Mutate / FirstCommit）之后
+  `invalidate_workspace_git()` 让下一次探测重新读取，而不是等列表变化。
 - 数据来源：`register_project` 时已有 root，按 root 订阅 root 级 Git 摘要
   （分支、detached、unborn、linked worktrees、remotes 是否为空），随观察推送更新。
 - 未注册或读取失败 → 条目不显示 Git 行，保持现有布局高度（避免列表跳动）。
@@ -45,13 +48,15 @@
 - 图标动作必须有 `label`（无障碍）与禁用态原因。
 - 溢出保留：诊断、复制路径、重新探测、刷新。
 
-### C. 上方分支 / 工作树 chip
+### C. 上方分支 / 工作树 chip（已落地 `277e79da`）
 
 - 位置：pane header 右侧，与 tab 的 `TAB_GAP` / `TAB_STATUS_GAP` 节奏一致。
 - 三态：`<branch>`；linked worktree 时追加 `⧉ <worktree-branch>`；detached 用
   `HEAD@<short>`；unborn 显示分支名 + 次要「无提交」。
 - 加载中与失败都不渲染；不显示 spinner。
-- 只读：点击 = 打开 Git 抽屉，不做下拉切换（切换分支仍属面板动作）。
+- 只读：不做下拉切换（切换分支仍属面板动作）；点击打开抽屉仍待做。
+- 实现：`dock/tabs.rs` 的 `PANE_HEADER`，优先读活跃 overview，回落到
+  `model.workspace_git`；未观测到的分支不渲染占位。
 
 ### D. 创建工作树后的回执
 
