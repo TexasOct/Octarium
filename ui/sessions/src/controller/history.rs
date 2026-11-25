@@ -80,6 +80,7 @@ enum ReadState {
         due: Instant,
         generation: u64,
         direction: HistoryRequest,
+        retry_spent: bool,
     },
 }
 
@@ -163,6 +164,10 @@ struct PagedSession {
     /// the command watermark, even when it arrives ahead of the next command.
     navigation_sequence: u64,
     viewport_sequence: u64,
+    /// Sequence watermarks captured at `park()`, so returning to a parked
+    /// session still permits bookmark restore until new interaction occurs.
+    parked_navigation_sequence: u64,
+    parked_viewport_sequence: u64,
     /// A JumpLatest cleared the prefix but the projector has not republished
     /// the replacement namespace yet. Viewport intents in this window carry
     /// row ids from the discarded source and must not pin the new tail.
@@ -249,6 +254,8 @@ impl PagedSession {
             excerpt_requires_fresh_pages: false,
             navigation_sequence: 0,
             viewport_sequence: 0,
+            parked_navigation_sequence: 0,
+            parked_viewport_sequence: 0,
             jump_pending: false,
             summary: None,
         }
@@ -712,6 +719,7 @@ impl HistoryPager {
                 due,
                 generation: waiting_generation,
                 direction,
+                retry_spent,
             } = session.read
             else {
                 continue;
@@ -739,10 +747,17 @@ impl HistoryPager {
             admitted += 1;
             let backend = backend.expect("a current retry has a backend");
             session.update_tail(&snapshots[key]);
-            // The retry is the last attempt of this episode: a refusal or a
-            // failed receipt now publishes the lane's error.
+            // Admit with the waiting episode's `retry_spent` budget so
+            // multi-chunk narrowing and silent re-anchoring keep their retry.
             let _ = admit_page(
-                logger, wake, backend, session, generation, direction, true, now,
+                logger,
+                wake,
+                backend,
+                session,
+                generation,
+                direction,
+                retry_spent,
+                now,
             );
             affected.push(key.clone());
         }
@@ -821,27 +836,17 @@ impl HistoryPager {
                         .map(|()| false),
                 };
                 match install {
-                    Ok(true) if !retry_spent => {
+                    Ok(true) => {
                         session.read = ReadState::Waiting {
                             due: clock.now(),
                             generation,
                             direction,
+                            retry_spent: false,
                         };
                         session.error = None;
-                        true
-                    }
-                    Ok(true) => {
-                        let error = reset_required();
-                        logging::page_failed(
-                            logger.as_ref(),
-                            &session.service,
-                            &session.key,
-                            session.incarnation,
-                            "adopt",
-                            Some(error.code),
-                        );
-                        session.stale = true;
-                        session.error = Some(error);
+                        if let Some(wake) = wake.as_ref() {
+                            wake();
+                        }
                         true
                     }
                     Ok(false) => {
@@ -875,6 +880,7 @@ impl HistoryPager {
                             due: clock.now(),
                             generation,
                             direction: HistoryRequest::Tail,
+                            retry_spent: true,
                         };
                         session.error = None;
                         if let Some(wake) = wake.as_ref() {
@@ -926,6 +932,7 @@ impl HistoryPager {
                     due: clock.now(),
                     generation,
                     direction: HistoryRequest::Tail,
+                    retry_spent: false,
                 };
                 session.error = None;
                 if let Some(wake) = wake.as_ref() {
@@ -933,13 +940,19 @@ impl HistoryPager {
                 }
                 true
             }
-            Err(error) if retryable(error.code) && !retry_spent => {
+            Err(error)
+                if !retry_spent
+                    && (retryable(error.code)
+                        || (error.code == ErrorCode::HistoryResetRequired
+                            && matches!(direction, HistoryRequest::Tail | HistoryRequest::Newer))) =>
+            {
                 // The failed attempt is not the operation's outcome yet. Stay
                 // loading and publish neither an error nor a page failure.
                 session.read = ReadState::Waiting {
                     due: clock.now() + RETRY_DELAY,
                     generation,
                     direction,
+                    retry_spent: true,
                 };
                 session.error = None;
                 true
@@ -1052,8 +1065,8 @@ impl HistoryPager {
         let Some(session) = self.sessions.get(key) else {
             return false;
         };
-        if session.navigation_sequence != 0
-            || session.viewport_sequence != 0
+        if session.navigation_sequence != session.parked_navigation_sequence
+            || session.viewport_sequence != session.parked_viewport_sequence
             || capture.following != Some(false)
             || capture.bookmark.is_none()
             || capture.bookmark != capture.current_bookmark(detail)
@@ -1086,8 +1099,8 @@ impl HistoryPager {
         let Some(s) = self.sessions.get_mut(key) else {
             return false;
         };
-        if s.navigation_sequence != 0
-            || s.viewport_sequence != 0
+        if s.navigation_sequence != s.parked_navigation_sequence
+            || s.viewport_sequence != s.parked_viewport_sequence
             || s.service != stamp.service
             || s.incarnation != opening_incarnation(detail)
         {
@@ -1430,6 +1443,8 @@ impl HistoryPager {
             session.read = ReadState::Idle;
             session.around = None;
             session.restore = BookmarkRestore::default();
+            session.parked_navigation_sequence = session.navigation_sequence;
+            session.parked_viewport_sequence = session.viewport_sequence;
         }
     }
 
@@ -1523,7 +1538,26 @@ impl HistoryPager {
             session.identity,
         );
         session.join = join;
+        if !session.stale && session.pages > 0 && matches!(join, HistoryJoin::Joined { .. }) {
+            session.excerpt_requires_fresh_pages = false;
+        }
         session.gap_row = self.transcripts.gap_row(key);
+        if session.pages > 0
+            && session.gap_row.is_some()
+            && session.newer_anchors.is_empty()
+            && let Some(live_anchor) = session.tail_anchor.as_deref()
+            && !session
+                .entries
+                .iter()
+                .any(|entry| entry.meta.id.as_deref() == Some(live_anchor))
+        {
+            session.newer_anchors.push(NewerChunk {
+                anchor: Some(live_anchor.to_owned()),
+                expected_first: None,
+                expected_last: None,
+                verified_leaf: None,
+            });
+        }
         session.rows = rows.clone();
         let namespace = self
             .transcripts
@@ -1571,17 +1605,51 @@ impl HistoryPager {
 
 fn tail_available(snapshot: &SessionSnapshot) -> bool {
     snapshot.reading_window.is_some_and(|window| {
-        // Omitted metadata includes hidden/off-branch entries. A verified root
-        // in an unclipped timeline proves there are no earlier visible rows.
-        if window.timeline_start == 0
-            && oldest_native_boundary(snapshot).is_some_and(|meta| meta.parent_id.is_none())
-        {
-            return false;
+        if window.timeline_start == 0 {
+            if let Some(boundary) = oldest_native_boundary(snapshot) {
+                if reaches_root_in_snapshot(snapshot, boundary) {
+                    return false;
+                }
+            } else if !snapshot.conversation.timeline.iter().any(|item| {
+                matches!(
+                    item,
+                    octarium_domain::TimelineItem::HistoryMessage(_)
+                        | octarium_domain::TimelineItem::Compaction(_)
+                )
+            }) {
+                // A brand-new live session (or empty timeline) with no clipped
+                // items has no saved history before the visible window.
+                return false;
+            }
         }
         // The timeline can be clipped even without native metadata (e.g. an
         // unsupported adapter); that is not proof that it is complete.
         window.timeline_start > 0 || window.omitted_entries > 0
     })
+}
+
+fn reaches_root_in_snapshot(
+    snapshot: &SessionSnapshot,
+    boundary: &octarium_domain::session::history::EntryMeta,
+) -> bool {
+    let mut visited = HashSet::new();
+    let mut current = Some(boundary);
+    while let Some(meta) = current {
+        let Some(parent) = meta.parent_id.as_deref() else {
+            return true;
+        };
+        if let Some(id) = meta.id.as_deref()
+            && !visited.insert(id)
+        {
+            return false;
+        }
+        current = snapshot
+            .conversation
+            .history_entries
+            .iter()
+            .find(|entry| entry.id.as_deref() == Some(parent));
+    }
+    false
 }
 
 fn oldest_native_boundary(
@@ -1723,6 +1791,7 @@ fn admit_page(
                 due: now,
                 generation,
                 direction: HistoryRequest::Tail,
+                retry_spent: false,
             };
             session.error = None;
             if let Some(wake) = wake {
@@ -1730,11 +1799,17 @@ fn admit_page(
             }
             Ok(())
         }
-        Err(error) if !retry && retryable(error.code) => {
+        Err(error)
+            if !retry
+                && (retryable(error.code)
+                    || (error.code == ErrorCode::HistoryResetRequired
+                        && matches!(direction, HistoryRequest::Tail | HistoryRequest::Newer))) =>
+        {
             session.read = ReadState::Waiting {
                 due: now + RETRY_DELAY,
                 generation,
                 direction,
+                retry_spent: true,
             };
             session.error = None;
             Ok(())

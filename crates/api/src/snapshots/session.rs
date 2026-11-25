@@ -216,6 +216,11 @@ impl SessionSnapshot {
                     message.source_entry_id.as_deref()
                 }
                 octarium_domain::TimelineItem::Compaction(item) => item.producer_id(),
+                octarium_domain::TimelineItem::Marker(marker) => marker
+                    .id
+                    .strip_suffix(":model")
+                    .or_else(|| marker.id.strip_suffix(":thinking")),
+                octarium_domain::TimelineItem::Unknown(item) => item.source_entry_id.as_deref(),
                 _ => None,
             })
             .collect();

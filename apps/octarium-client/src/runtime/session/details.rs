@@ -17,10 +17,10 @@ use crate::{
 const VERIFY_BUDGET: Duration = Duration::from_millis(80);
 const PREVIEW_MOUNT_BUDGET: Duration = Duration::from_millis(160);
 const PREVIEW_LIFETIME: Duration = Duration::from_secs(1);
-const MAX_WARM_READINGS: usize = 24;
+const MAX_WARM_READINGS: usize = 32;
 const WORKSPACE_DETAIL_JOIN_BUDGET: Duration = Duration::from_millis(250);
 const WORKSPACE_RESTORE_JOIN_BUDGET: Duration = Duration::from_millis(750);
-pub(crate) const INITIAL_DETAIL_TIMELINE_LIMIT: u64 = 60;
+pub(crate) const INITIAL_DETAIL_TIMELINE_LIMIT: u64 = 120;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Demand {

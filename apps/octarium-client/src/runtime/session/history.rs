@@ -50,10 +50,13 @@ impl Worker {
             .unwrap_or_else(|| observation.pending_hints.iter().cloned().collect());
         let mut locating = HashSet::new();
         for key in visible {
-            let handoff_mounted = self
-                .viewport_handoffs
-                .get(&key)
-                .is_some_and(|preview| preview.mounted.load(Ordering::Acquire));
+            let handoff_mounted = self.viewport_handoffs.get(&key).is_some_and(|preview| {
+                preview.mounted.load(Ordering::Acquire)
+                    && self
+                        .inbox
+                        .resolve_viewport_anchor(&key, &preview.entry.capture, &preview.entry.source)
+                        .is_some()
+            });
             if !self.model.history.contains_key(&key)
                 && !handoff_mounted
                 && self.snapshots.contains_key(&key)

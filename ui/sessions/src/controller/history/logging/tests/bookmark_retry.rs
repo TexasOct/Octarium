@@ -226,3 +226,30 @@ fn around_query_completion_notifies_pager_wake() {
     assert_eq!(woken.load(Ordering::SeqCst), 1);
     assert!(!f.poll(1));
 }
+
+#[test]
+fn parking_preserves_resume_around_eligibility_after_prior_navigation() {
+    let mut f = Fixture::new();
+    let namespace = f.pager.sessions[&f.detail.key].namespace;
+    assert!(
+        f.pager
+            .navigate(
+                &f.detail.key,
+                NavigationIntent {
+                    namespace,
+                    sequence: 3,
+                    action: Navigation::Follow(false),
+                },
+            )
+            .unwrap()
+    );
+    f.pager.park(&f.detail.key);
+    f.pager.refresh_detail_source(&f.detail.key);
+
+    assert!(f.poll(0));
+    f.success();
+    assert!(!f.poll(1));
+    let nav = f.pager.navigation(&f.detail.key).unwrap();
+    assert!(!nav.following);
+    assert_eq!(nav.anchor.unwrap().intra, 5.0);
+}

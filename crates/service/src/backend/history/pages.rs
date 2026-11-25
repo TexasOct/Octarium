@@ -45,7 +45,17 @@ impl PinnedIndex {
         let Ok(view) = self.reader.try_lock() else {
             return true;
         };
-        view.fence.validate().is_ok() && view.source.validate_view().is_ok()
+        let fence_current = match view.fence.validate() {
+            Ok(()) => true,
+            Err(error) if error.code == ErrorCode::Busy => true,
+            Err(_) => false,
+        };
+        let source_current = match view.source.validate_view() {
+            Ok(()) => true,
+            Err(HistoryPageError::Catalog(AgentCatalogError::RegistryBusy)) => true,
+            Err(_) => false,
+        };
+        fence_current && source_current
     }
 
     pub fn validate(&self) -> Result<(), BackendError> {

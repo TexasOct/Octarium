@@ -500,3 +500,96 @@ fn busy_registry_during_cold_open_refuses_instead_of_falling_back_to_full_hydrat
         128
     );
 }
+
+#[test]
+fn busy_registry_during_cold_refresh_keeps_cold_window_and_allows_promotion() {
+    let mut h = harness();
+    let key = h.session_key("pi-cold-refresh-busy");
+    let path = cold_fixture(&h, &key, 300);
+    open_cold(&mut h, &key, &path);
+    assert!(h.worker.inner.cold_history(&key.session).is_some());
+
+    let registry = h.worker.state.services.registry.clone();
+    std::thread::scope(|scope| {
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            registry.hold_state_for_test(ready_tx, release_rx, Duration::from_secs(2));
+        });
+        ready_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        h.worker
+            .inner
+            .refresh_cold_sources(Instant::now() + Duration::from_secs(1));
+        drop(release_tx);
+    });
+
+    assert!(
+        h.worker.inner.cold_history(&key.session).is_some(),
+        "registry contention must not drop the retained cold window"
+    );
+    assert!(
+        h.worker.state.sessions.opening.sessions[&key.session]
+            .history_error
+            .is_none(),
+        "registry contention must not latch Saved session changed on disk"
+    );
+    assert!(public_snapshot(&mut h, &key).reading_window.is_some());
+
+    assert!(!h.worker.inner.prepare_cold_runtime(&key).unwrap());
+    h.worker.run_once();
+    assert!(h.worker.inner.cold_history(&key.session).is_none());
+    assert!(
+        h.worker.state.sessions.opening.sessions[&key.session]
+            .history_error
+            .is_none()
+    );
+    assert_eq!(
+        h.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .history_entries
+            .len(),
+        300
+    );
+    assert!(h.worker.inner.prepare_cold_runtime(&key).unwrap());
+}
+
+#[test]
+fn busy_registry_does_not_mask_an_actual_disk_append_during_cold_refresh() {
+    let mut h = harness();
+    let key = h.session_key("pi-cold-refresh-busy-append");
+    let path = cold_fixture(&h, &key, 300);
+    open_cold(&mut h, &key, &path);
+
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.extend_from_slice(
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "message", "id": "entry-300", "parentId": "entry-299",
+                "message": {"role": "user", "content": "appended outside"}
+            })
+        )
+        .as_bytes(),
+    );
+    fs::write(&path, bytes).unwrap();
+
+    let registry = h.worker.state.services.registry.clone();
+    std::thread::scope(|scope| {
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            registry.hold_state_for_test(ready_tx, release_rx, Duration::from_secs(2));
+        });
+        ready_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        h.worker
+            .inner
+            .refresh_cold_sources(Instant::now() + Duration::from_secs(1));
+        drop(release_tx);
+    });
+
+    let opening = &h.worker.state.sessions.opening.sessions[&key.session];
+    assert!(opening.cold.is_none());
+    let error = opening.history_error.as_ref().expect("retryable failure");
+    assert_eq!(error.code, ErrorCode::ReadFailed);
+    assert!(error.detail.contains("Retry"));
+}

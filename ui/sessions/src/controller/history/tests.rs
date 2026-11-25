@@ -361,6 +361,7 @@ fn parking_and_opening_epoch_changes_keep_the_reading_but_drop_pending_io() {
         due: pager.clock.now(),
         generation: 1,
         direction: HistoryRequest::Tail,
+        retry_spent: false,
     };
     pager.park(&key);
     assert!(matches!(pager.sessions[&key].read, ReadState::Idle));
@@ -396,4 +397,119 @@ fn locale_reaches_the_saved_history_projector() {
 
     assert!(pager.set_locale(locale));
     assert!(!pager.set_locale(locale));
+}
+
+#[test]
+fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_history() {
+    let (service, key) = identity();
+    let mut pager = HistoryPager::default();
+
+    // Case 1: Brand-new session on first live message before canonical commit.
+    let mut live_only = crate::controller::drafts::composer::test_snapshot(&key);
+    live_only.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 0,
+        omitted_entries: 2,
+    });
+    live_only.conversation.timeline = vec![octarium_domain::TimelineItem::Message(
+        NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("hello".into())],
+            json!({}),
+        ),
+    )];
+    pager.project(&key, &service, &live_only).unwrap();
+    assert!(!pager.view(&key).unwrap().has_older);
+
+    // Case 2: First committed message chained back to model_change (root) via metadata.
+    let mut rooted = crate::controller::drafts::composer::test_snapshot(&key);
+    rooted.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 0,
+        omitted_entries: 1,
+    });
+    let first_msg = entry("user-1", Some("thinking-1"));
+    let SessionEntryKind::Message(message) = first_msg.kind else {
+        unreachable!();
+    };
+    rooted.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+    rooted.conversation.history_entries = vec![
+        EntryMeta::new(Some("model-1".into()), None, None, json!({})),
+        EntryMeta::new(
+            Some("thinking-1".into()),
+            Some("model-1".into()),
+            None,
+            json!({}),
+        ),
+        first_msg.meta,
+    ];
+    pager.project(&key, &service, &rooted).unwrap();
+    assert!(!pager.view(&key).unwrap().has_older);
+}
+
+#[test]
+fn gap_from_slid_tail_or_bookmark_seeds_newer_anchors_and_closes_when_bridged() {
+    let (service, key) = identity();
+    let mut pager = HistoryPager::default();
+    let mut lane = lane(&key, &service);
+    lane.apply_page(page(
+        &key,
+        &service,
+        1,
+        vec![entry("one", None), entry("two", Some("one"))],
+        None,
+    ))
+    .unwrap();
+    pager.sessions.insert(key.clone(), lane);
+
+    // First project while connected at "three" (parent = "two"), establishing verified trail.
+    let mut connected_snap = crate::controller::drafts::composer::test_snapshot(&key);
+    connected_snap.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 2,
+        omitted_entries: 2,
+    });
+    let three = entry("three", Some("two"));
+    let SessionEntryKind::Message(three_msg) = three.kind else {
+        unreachable!();
+    };
+    connected_snap.conversation.timeline =
+        vec![octarium_domain::TimelineItem::HistoryMessage(three_msg)];
+    connected_snap.conversation.history_entries = vec![three.meta];
+    connected_snap.conversation.leaf_id = Some("three".into());
+    pager.project(&key, &service, &connected_snap).unwrap();
+    assert_eq!(pager.view(&key).unwrap().gap_row, None);
+
+    // Live window slid forward to "four" (leaving "three" missing in between).
+    let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+    snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+        timeline_start: 3,
+        omitted_entries: 3,
+    });
+    let four = entry("four", Some("three"));
+    let SessionEntryKind::Message(four_msg) = four.kind else {
+        unreachable!();
+    };
+    snapshot.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(four_msg)];
+    snapshot.conversation.history_entries = vec![four.meta];
+    snapshot.conversation.leaf_id = Some("four".into());
+
+    pager.project(&key, &service, &snapshot).unwrap();
+    let view = pager.view(&key).unwrap();
+    assert!(view.gap_row.is_some());
+    assert!(
+        view.has_newer,
+        "a visible history gap must expose has_newer so downward scroll can bridge it"
+    );
+
+    // Bridging with the missing entry closes the gap and clears has_newer.
+    let lane = pager.sessions.get_mut(&key).unwrap();
+    assert!(!lane.install_newer_page(page(
+        &key,
+        &service,
+        1,
+        vec![entry("two", Some("one")), entry("three", Some("two"))],
+        None,
+    )).unwrap());
+    pager.project(&key, &service, &snapshot).unwrap();
+    let bridged = pager.view(&key).unwrap();
+    assert_eq!(bridged.gap_row, None);
+    assert!(!bridged.has_newer);
 }

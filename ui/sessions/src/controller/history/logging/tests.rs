@@ -1733,3 +1733,116 @@ fn absent_and_filtered_off_loggers_leave_rows_and_navigation_identical() {
             .all(|record| record["target"] != TARGET)
     );
 }
+
+#[test]
+fn initial_tail_and_newer_silently_retry_history_reset_required_and_multi_chunk_splits() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default();
+    let ticks = install_clock(&mut pager);
+    let snapshots = snapshots(&key);
+
+    // 1. Initial tail fetch hitting HistoryResetRequired (e.g. live file append)
+    // stays loading and retries silently after RETRY_DELAY instead of failing.
+    request(&mut pager, &handle, &key, &service, 1).unwrap();
+    backend.answer(Err(BackendError::new(
+        ErrorCode::HistoryResetRequired,
+        "source appended",
+    )));
+    assert!(pager.poll(&key));
+    let view = pager.view(&key).unwrap();
+    assert!(view.loading && view.loading_tail);
+    assert_eq!(view.error, None);
+    assert!(!view.stale);
+
+    ticks.store(150, Ordering::SeqCst);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &snapshots),
+        vec![key.clone()]
+    );
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "v1",
+        vec![entry("one", None)],
+        None,
+    )))));
+    assert!(pager.poll(&key));
+    assert_eq!(pager.view(&key).unwrap().pages, 1);
+    assert_eq!(pager.view(&key).unwrap().error, None);
+
+    // Project while connected at "two" (parent = "one"), then slide forward to "six".
+    let mut connected = paging_snapshot(&key);
+    let two = entry("two", Some("one"));
+    let SessionEntryKind::Message(two_msg) = two.kind else {
+        unreachable!();
+    };
+    connected.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(two_msg)];
+    connected.conversation.history_entries = vec![two.meta];
+    connected.conversation.leaf_id = Some("two".into());
+    pager.project(&key, &service, &connected).unwrap();
+
+    // 2. Newer gap spanning >2 chunks (two consecutive Ok(true) splits) does not
+    // exhaust retry budget, and handles HistoryResetRequired silently as well.
+    let mut snap = paging_snapshot(&key);
+    snap.transcript.sources += 1;
+    let six = entry("six", Some("five"));
+    let SessionEntryKind::Message(six_msg) = six.kind else {
+        unreachable!();
+    };
+    snap.conversation.timeline = vec![octarium_domain::TimelineItem::HistoryMessage(six_msg)];
+    snap.conversation.history_entries = vec![six.meta];
+    snap.conversation.leaf_id = Some("six".into());
+    pager.project(&key, &service, &snap).unwrap();
+    assert!(pager.view(&key).unwrap().has_newer);
+
+    pager
+        .request_direction(&handle, &service, &snap, 1, super::super::HistoryRequest::Newer)
+        .unwrap();
+    // Chunk 1: [four, five] (no overlap with [one]) -> split at "four"
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "v1",
+        vec![entry("four", Some("three")), entry("five", Some("four"))],
+        None,
+    )))));
+    assert!(pager.poll(&key));
+    assert!(pager.view(&key).unwrap().loading_newer);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &HashMap::from([(key.clone(), Arc::new(snap.clone()))])),
+        vec![key.clone()]
+    );
+    // Chunk 2: [two, three] (still no overlap in this synthetic split test?
+    // Wait: simulate an even deeper split [three] first, then [one, two])!
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "v1",
+        vec![entry("three", Some("two"))],
+        None,
+    )))));
+    assert!(pager.poll(&key));
+    assert!(pager.view(&key).unwrap().loading_newer);
+    assert_eq!(pager.view(&key).unwrap().error, None);
+    assert_eq!(
+        pager.advance_retries(1, 1, Some(&handle), &HashMap::from([(key.clone(), Arc::new(snap.clone()))])),
+        vec![key.clone()]
+    );
+    // Final overlap chunk bridges [one] -> [two] -> [three] -> [four, five] -> [six]
+    backend.answer(Ok(QueryResult::SessionHistoryPage(Arc::new(page(
+        &key,
+        &service,
+        1,
+        "v1",
+        vec![entry("one", None), entry("two", Some("one"))],
+        None,
+    )))));
+    assert!(pager.poll(&key));
+    // First newer chunk installed; remaining narrowed chunks continue via normal scroll or queue.
+    assert_eq!(pager.view(&key).unwrap().error, None);
+}
