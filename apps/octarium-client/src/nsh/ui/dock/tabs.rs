@@ -4,7 +4,6 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_files::git::reader::GitPresence;
 use octarium_ui_surface::{dock::tiling::Edge, menu};
 use octarium_ui_theme::style::{
     self, ColorRole, ModernStyled, StatusLight, dimension, shape, space, typography,
@@ -162,48 +161,6 @@ pub(crate) fn tabs(
             })
         })
     });
-    // The header states the repository's branch once it is known, and adds the
-    // worktree name only when this checkout is a linked one. Unknown facts stay
-    // silent: a placeholder here would compete with the tab's own title.
-    let facts = move || {
-        model.with(|model| {
-            let selected = model.selected.clone()?;
-            let live = (matches!(model.git.presence, GitPresence::Repository)
-                && model
-                    .git
-                    .scope
-                    .as_ref()
-                    .is_some_and(|scope| scope.workspace == selected))
-            .then(|| {
-                model.git.overview.as_ref().and_then(|overview| {
-                    let repository = overview.repository()?;
-                    let status = overview.status()?;
-                    Some(crate::runtime::snapshot::WorkspaceGitSummary {
-                        branch: status.head.branch.clone(),
-                        worktree: repository.worktree_root.clone(),
-                        linked_worktree: repository.git_directory != repository.common_directory,
-                    })
-                })
-            })
-            .flatten();
-            live.or_else(|| model.workspace_git.get(&selected).cloned())
-        })
-    };
-    let branch = move || facts().and_then(|facts| facts.branch);
-    let worktree = move || {
-        facts().and_then(|facts| {
-            facts
-                .linked_worktree
-                .then(|| {
-                    facts
-                        .worktree
-                        .file_name()
-                        .unwrap_or(facts.worktree.as_os_str())
-                        .to_string_lossy()
-                        .into_owned()
-                })
-        })
-    };
     let create = state.clone();
     let create_pane = pane.clone();
     let options_state = state.clone();
@@ -435,45 +392,6 @@ pub(crate) fn tabs(
                         )),
                 ),
         )
-        .child(when(move || branch().is_some(), {
-            move || {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .flex_none()
-                    .gap(px(space::XXS))
-                    .child(
-                        style::icon("git-branch")
-                            .text_color(style::color(ColorRole::Quiet)),
-                    )
-                    .child(
-                        text(move || branch().unwrap_or_default())
-                            .modern_type(typography::TAB)
-                            .max_w(px(dimension::TAB_MAX / 2.0))
-                            .truncate()
-                            .text_color(style::color(ColorRole::Quiet)),
-                    )
-            }
-        }))
-        .child(when(move || worktree().is_some(), {
-            move || {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .flex_none()
-                    .gap(px(space::XXS))
-                    .child(
-                        style::icon("worktree").text_color(style::color(ColorRole::Accent)),
-                    )
-                    .child(
-                        text(move || worktree().unwrap_or_default())
-                            .modern_type(typography::TAB)
-                            .max_w(px(dimension::TAB_MAX / 2.0))
-                            .truncate()
-                            .text_color(style::color(ColorRole::Quiet)),
-                    )
-            }
-        }))
         .child(menu::panel_menu(
             "plus",
             move || tr(copy, MessageId::ShellAddTab),

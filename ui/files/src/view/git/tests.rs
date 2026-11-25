@@ -251,14 +251,13 @@ fn groups_keep_index_and_disk_independent_and_conflicts_exclusive() {
 #[test]
 fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
     let mut ui = Mounted::new();
+    // The branch is the title bar's job now; the pane draws the tree it owns.
     for text in [
         "Local only",
-        "main",
-        "abcdef12",
         "Conflicts (1)",
         "Unstaged (2)",
         "Staged (1)",
-        "src/",
+        "src",
         "a.rs",
         "saved files",
     ] {

@@ -30,17 +30,46 @@ pub fn path(file: &GitCommitFile) -> String {
 #[derive(Default)]
 struct Node {
     directories: BTreeMap<String, Node>,
-    files: Vec<(String, String, GitChange, usize)>,
+    files: Vec<(String, String, GitChange, Option<usize>)>,
+}
+
+/// Fold plain `(path, change)` entries into rows. The working-tree status has no
+/// file index to keep, so its rows carry none.
+pub fn rows_of(
+    entries: impl IntoIterator<Item = (String, GitChange)>,
+    folded: &BTreeSet<String>,
+) -> Vec<ChangeRow> {
+    rows_inner(
+        entries
+            .into_iter()
+            .map(|(path, change)| (path, change, None))
+            .collect(),
+        folded,
+    )
 }
 
 /// Fold `files` into rows. Directories start expanded, so nothing is hidden
 /// until the reader folds it, and a folded directory keeps its own row.
 pub fn rows(files: &[GitCommitFile], folded: &BTreeSet<String>) -> Vec<ChangeRow> {
+    rows_inner(
+        files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| (path(file), file.change, Some(index)))
+            .collect(),
+        folded,
+    )
+}
+
+fn rows_inner(
+    entries: Vec<(String, GitChange, Option<usize>)>,
+    folded: &BTreeSet<String>,
+) -> Vec<ChangeRow> {
     let mut root = Node::default();
-    for (index, file) in files.iter().enumerate() {
+    for (path, change, index) in entries {
         let mut node = &mut root;
         let mut prefix = String::new();
-        let segments = path(file).split('/').map(str::to_owned).collect::<Vec<_>>();
+        let segments = path.split('/').map(str::to_owned).collect::<Vec<_>>();
         let last = segments.len().saturating_sub(1);
         for (position, segment) in segments.into_iter().enumerate() {
             if !prefix.is_empty() {
@@ -48,7 +77,7 @@ pub fn rows(files: &[GitCommitFile], folded: &BTreeSet<String>) -> Vec<ChangeRow
             }
             prefix.push_str(&segment);
             if position == last {
-                node.files.push((segment, prefix.clone(), file.change, index));
+                node.files.push((segment, prefix.clone(), change, index));
             } else {
                 node = node.directories.entry(segment).or_default();
             }
@@ -94,7 +123,7 @@ fn append(
             directory: false,
             expanded: false,
             change: Some(*change),
-            file: Some(*index),
+            file: *index,
         });
     }
 }

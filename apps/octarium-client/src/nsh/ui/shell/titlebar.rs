@@ -13,14 +13,12 @@ use crate::nsh::{ui::shell::layout::Layout, window::ViewState};
 #[cfg(test)]
 mod tests;
 
-// Centering the line box leaves the title text looking slightly high next to
-// the icons and native window controls. Keep the optical correction local.
-const LABEL_OPTICAL_OFFSET_Y: f32 = 0.5;
+// The brand glyphs sit slightly above their line box's center. Correct the
+// wordmark only; the smaller breadcrumb already centers on the toolbar axis.
+const BRAND_OPTICAL_OFFSET_Y: f32 = 0.5;
 
 fn title_label(label: impl Fn() -> String + 'static) -> Text {
-    text(label)
-        .truncate()
-        .translate_y(px(LABEL_OPTICAL_OFFSET_Y))
+    text(label).truncate()
 }
 
 /// Reopen a hidden rename without selecting a different workspace.
@@ -57,12 +55,22 @@ fn naming_status(
     )
 }
 
-fn titlebar_attributes(height: f32) -> WindowAttributes {
-    // Both public structs are non-exhaustive: leave every unrelated window
-    // attribute untouched, including the platform's traffic-light offset.
+pub(crate) fn titlebar_attributes(height: f32) -> WindowAttributes {
     let mut title_bar = TitleBarOptions::default();
     title_bar.style = TitleBarStyle::Hidden;
     title_bar.height = Some(px(height));
+    // The GPUI explicit window path does not center traffic lights from the
+    // bar height alone. Keep their original leading inset and put their center
+    // on the same axis as the brand line box and both groups of toolbar items.
+    #[cfg(target_os = "macos")]
+    {
+        const TRAFFIC_LIGHT_LEFT: f32 = 9.0;
+        const TRAFFIC_LIGHT_HEIGHT: f32 = 14.0;
+        title_bar.controls_offset = Some(nsh_core::geometry::point(
+            px(TRAFFIC_LIGHT_LEFT),
+            px((height - TRAFFIC_LIGHT_HEIGHT) / 2.0),
+        ));
+    }
     let mut attributes = WindowAttributes::default();
     attributes.title_bar = Some(title_bar);
     attributes
@@ -70,14 +78,24 @@ fn titlebar_attributes(height: f32) -> WindowAttributes {
 
 #[cfg(test)]
 #[test]
-fn custom_titlebar_changes_only_style_and_reactive_height() {
-    for height in [42.0, 52.0] {
+fn custom_titlebar_centers_native_controls_at_both_shell_heights() {
+    for (height, mac_y) in [
+        (dimension::WINDOW_HEADER, 13.5),
+        (dimension::WINDOW_HEADER_COMPACT, 17.0),
+    ] {
         let attributes = titlebar_attributes(height);
         assert_eq!(attributes.names(), ["titleBar"]);
         let title_bar = attributes.title_bar.unwrap();
         assert_eq!(title_bar.style, TitleBarStyle::Hidden);
         assert_eq!(title_bar.height, Some(px(height)));
-        assert_eq!(title_bar.controls_offset, None);
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                title_bar.controls_offset,
+                Some(nsh_core::geometry::point(px(9.0), px(mac_y))),
+            );
+        } else {
+            assert_eq!(title_bar.controls_offset, None);
+        }
     }
 }
 
@@ -128,7 +146,54 @@ pub(crate) fn titlebar(
     let navigate = state.clone();
     let navigation_trigger = layout.navigation_trigger;
     let inspector_trigger = layout.inspector_trigger;
+    // The repository fact lives with the workspace it belongs to, not in each
+    // session's header: one title bar, one branch.
+    let facts = {
+        let model = state.model;
+        let selected = workspace;
+        move || {
+            model.with(|model| {
+                let workspace = selected.get()?.key.clone();
+                let live = (matches!(
+                    model.git.presence,
+                    octarium_ui_files::git::reader::GitPresence::Repository
+                ) && model
+                    .git
+                    .scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.workspace == workspace))
+                .then(|| {
+                    model.git.overview.as_ref().and_then(|overview| {
+                        let repository = overview.repository()?;
+                        let status = overview.status()?;
+                        Some(crate::runtime::snapshot::WorkspaceGitSummary {
+                            branch: status.head.branch.clone(),
+                            worktree: repository.worktree_root.clone(),
+                            linked_worktree: repository.git_directory
+                                != repository.common_directory,
+                        })
+                    })
+                })
+                .flatten();
+                live.or_else(|| model.workspace_git.get(&workspace).cloned())
+            })
+        }
+    };
+    let branch = move || facts().and_then(|facts| facts.branch);
+    let worktree = move || {
+        facts().and_then(|facts| {
+            facts.linked_worktree.then(|| {
+                facts
+                    .worktree
+                    .file_name()
+                    .unwrap_or(facts.worktree.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        })
+    };
     view()
+        .test_id("shell-titlebar")
         .flex_row()
         .flex_none()
         .items_center()
@@ -139,6 +204,7 @@ pub(crate) fn titlebar(
         .pr(move || window::title_bar().right)
         .child(
             title_label(move || tr(MessageId::ShellBrand))
+                .translate_y(px(BRAND_OPTICAL_OFFSET_Y))
                 .modern_type(typography::BRAND)
                 .font_weight(weight::BRAND)
                 .text_color(style::color(ColorRole::Text))
@@ -255,6 +321,46 @@ pub(crate) fn titlebar(
                         ),
                 ),
         )
+        .child(when(move || branch().is_some(), {
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .flex_none()
+                    .gap(px(style::space::XXS))
+                    .child(
+                        style::icon("git-branch")
+                            .size(px(dimension::FILE_TREE_ICON))
+                            .text_color(style::color(ColorRole::Quiet)),
+                    )
+                    .child(
+                        title_label(move || branch().unwrap_or_default())
+                            .modern_type(typography::SECONDARY)
+                            .text_color(style::color(ColorRole::Quiet))
+                            .flex_none(),
+                    )
+            }
+        }))
+        .child(when(move || worktree().is_some(), {
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .flex_none()
+                    .gap(px(style::space::XXS))
+                    .child(
+                        style::icon("worktree")
+                            .size(px(dimension::FILE_TREE_ICON))
+                            .text_color(style::color(ColorRole::Accent)),
+                    )
+                    .child(
+                        title_label(move || worktree().unwrap_or_default())
+                            .modern_type(typography::SECONDARY)
+                            .text_color(style::color(ColorRole::Quiet))
+                            .flex_none(),
+                    )
+            }
+        }))
         .child(
             view()
                 .flex_row()

@@ -1,5 +1,5 @@
 //! Read-only presentation: no repository commands or mutable path targets.
-use status::{Group, Row};
+use status::Group;
 
 use super::*;
 
@@ -10,53 +10,14 @@ fn overview_status(view: &GitView) -> Option<&octarium_api::git::GitStatus> {
 }
 
 pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {
+    // One fold set for the whole pane: a directory the reader collapsed stays
+    // collapsed in every group it appears in.
+    let folded = signal(std::collections::BTreeSet::<String>::new());
     view()
         .flex_col()
         .gap(px(space::SM))
         .min_w(px(0.0))
-        .child(
-            view()
-                .flex_row()
-                .gap(px(space::XS))
-                .items_center()
-                .child(style::icon("git-branch"))
-                .child(
-                    text(move || {
-                        model.with(|m| {
-                            overview_status(m.git()).map_or_else(String::new, |status| {
-                                status.head.branch.clone().unwrap_or_else(|| {
-                                    tr(
-                                        copy,
-                                        if status.head.oid.is_some() {
-                                            MessageId::GitDetached
-                                        } else {
-                                            MessageId::GitUnborn
-                                        },
-                                    )
-                                })
-                            })
-                        })
-                    })
-                    .modern_type(style::typography::HEADING)
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate(),
-                )
-                .child(
-                    text(move || {
-                        model.with(|m| {
-                            overview_status(m.git())
-                                .and_then(|status| status.head.oid.as_ref())
-                                .map(|oid| oid.chars().take(8).collect::<String>())
-                                .unwrap_or_default()
-                        })
-                    })
-                    .modern_secondary()
-                    .font_family("monospace"),
-                ),
-        )
         .child(text(move || tr(copy, MessageId::GitDiskOnly)).modern_secondary())
-        .child(text(move || tr(copy, MessageId::GitStatusScope)).modern_secondary())
         .children(Group::ALL.map(|group| {
             let paths = computed(move || {
                 model.with(|m| {
@@ -81,9 +42,23 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                     .modern_secondary(),
                 )
                 .child(each(
-                    move || paths.with(|rows| rows.iter().take(200).cloned().collect::<Vec<_>>()),
-                    |row| row.path.as_bytes().to_vec(),
-                    move |row, _| path_row(row, copy),
+                    move || {
+                        let rows = paths.with(|rows| rows.clone());
+                        changes::rows_of(
+                            rows.into_iter().map(|row| {
+                                (
+                                    String::from_utf8_lossy(row.path.as_bytes()).into_owned(),
+                                    row.change,
+                                )
+                            }),
+                            &folded.get(),
+                        )
+                        .into_iter()
+                        .take(200)
+                        .collect::<Vec<_>>()
+                    },
+                    move |row| (group, row.key.clone()),
+                    move |row, _| status_row(row, folded, copy),
                 ))
                 .child(
                     text(move || {
@@ -98,57 +73,99 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
         }))
 }
 
-fn path_row(row: ReadSignal<Row>, copy: GitCopy) -> impl IntoElement {
+/// A changed path is drawn like a file-tree row: guides for depth, a folder that
+/// folds, and the status symbol on the file itself.
+fn status_row(
+    row: ReadSignal<changes::ChangeRow>,
+    folded: Signal<std::collections::BTreeSet<String>>,
+    copy: GitCopy,
+) -> impl IntoElement {
+    let depth = row.get_untracked().depth;
     view()
         .flex_row()
         .items_center()
         .min_w(px(0.0))
-        .p(px(dimension::FILE_ROW_INSET))
-        .gap(px(dimension::FILE_ROW_GAP))
-        .modern_type(style::typography::FILE_ROW)
-        .role(AccessibilityRole::Text)
-        .label(move || {
-            let row = row.get();
-            format!(
-                "{} · {}",
-                tr(copy, status::change_label(row.change)),
-                String::from_utf8_lossy(row.path.as_bytes())
-            )
-        })
-        .child(
-            text(move || status::symbol(row.get().change))
-                .modern_type(style::typography::FILE_ROW)
-                .text_color(move || {
-                    style::color(match row.get().change {
-                        octarium_api::git::GitChange::Added
-                        | octarium_api::git::GitChange::Untracked => style::ColorRole::Success,
-                        octarium_api::git::GitChange::Unmerged
-                        | octarium_api::git::GitChange::Deleted => style::ColorRole::Danger,
-                        _ => style::ColorRole::Warning,
+        .h(px(dimension::FILE_TREE_ROW_HEIGHT))
+        .child(dynamic(move || style::files_tree_guides(depth)))
+        .child(when(move || row.get().directory, {
+            let folded = folded;
+            move || {
+                let name = row.get().name.clone();
+                let expanded = row.get().expanded;
+                style::files_tree_row()
+                    .flex_1()
+                    .role(AccessibilityRole::Button)
+                    .accessibility_state(move || nsh_core::AccessibilityState {
+                        expanded: Some(row.get().expanded),
+                        ..nsh_core::AccessibilityState::default()
                     })
-                })
-                .font_family("monospace")
-                .w(px(dimension::ICON))
-                .flex_none(),
-        )
-        .child(
-            view()
-                .flex_row()
-                .flex_1()
-                .min_w(px(0.0))
-                .child(
-                    text(move || status::path_parts(&row.get().path).0)
-                        .modern_secondary()
-                        .min_w(px(0.0))
-                        .truncate(),
-                )
-                .child(
-                    text(move || status::path_parts(&row.get().path).1)
+                    .child(
+                        nsh_core::element::svg(move || {
+                            icons::source(&TreeProjectionKind::Directory, &name, expanded, false)
+                        })
+                        .size(px(dimension::FILE_TREE_ICON))
+                        .flex_none(),
+                    )
+                    .child(
+                        text(move || row.get().name.clone())
+                            .flex_none()
+                            .whitespace_nowrap(),
+                    )
+                    .on_press(move || {
+                        let key = row.get_untracked().key;
+                        let mut next = folded.get_untracked();
+                        if !next.remove(&key) {
+                            next.insert(key);
+                        }
+                        folded.set(next);
+                    })
+            }
+        }))
+        .child(when(move || !row.get().directory, {
+            move || {
+                let change = row.get().change;
+                style::files_tree_row()
+                    .flex_1()
+                    .role(AccessibilityRole::Text)
+                    .label(move || {
+                        let row = row.get();
+                        format!(
+                            "{} · {}",
+                            tr(copy, status::change_label(row.change.unwrap_or_default())),
+                            row.key
+                        )
+                    })
+                    .child(
+                        text(move || {
+                            row.get().change.map_or_else(String::new, |change| {
+                                status::symbol(change).to_owned()
+                            })
+                        })
                         .modern_type(style::typography::FILE_ROW)
-                        .min_w(px(0.0))
-                        .truncate(),
-                ),
-        )
+                        .text_color(move || {
+                            style::color(match change {
+                                Some(octarium_api::git::GitChange::Added)
+                                | Some(octarium_api::git::GitChange::Untracked) => {
+                                    style::ColorRole::Success
+                                }
+                                Some(octarium_api::git::GitChange::Unmerged)
+                                | Some(octarium_api::git::GitChange::Deleted) => {
+                                    style::ColorRole::Danger
+                                }
+                                _ => style::ColorRole::Warning,
+                            })
+                        })
+                        .font_family("monospace")
+                        .w(px(dimension::ICON))
+                        .flex_none(),
+                    )
+                    .child(
+                        text(move || row.get().name.clone())
+                            .flex_none()
+                            .whitespace_nowrap(),
+                    )
+            }
+        }))
 }
 
 pub(super) fn diff_text(content: &GitDiffContent, copy: GitCopy) -> String {
