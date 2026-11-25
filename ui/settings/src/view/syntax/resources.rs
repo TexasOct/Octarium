@@ -14,9 +14,7 @@ use octarium_ui_syntax::{
     preview::{self, Preview, PreviewPaint},
     service::{CatalogRead, CatalogSnapshot, ResourceOutcome, SyntaxAppearance, SyntaxService},
 };
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography,
-};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
 
 use super::{
     SettingsPanel, SyntaxActions, SyntaxCatalogView, SyntaxOperation, SyntaxOperationKind,
@@ -84,58 +82,106 @@ pub(in crate::view) fn attach(
             })
             .flex_col()
             .min_w(px(0.0))
-            .rounded(px(shape::CONTROL))
+            .rounded(px(10.0))
             .border(px(dimension::BORDER))
-            .border_color(style::color(ColorRole::Border))
-            .p(px(space::MD))
+            .border_color(style::surface_border())
+            .overflow_hidden()
             .bg(move || {
                 selected.get().background.map_or_else(
                     || AdaptiveColor::from(style::color(ColorRole::Inset)),
                     |color| color_value(color).into(),
                 )
             })
-            .child(dynamic(move || {
-                let paint = selected.get();
-                text(if paint.runs.is_empty() {
-                    preview::SOURCE
-                } else {
-                    ""
-                })
-                .font_family(move || family.get())
-                .modern_type(typography::CODE)
-                .children(paint.runs.into_iter().map(|run| {
-                    let fragment = text(run.text)
-                        .text_color(color_value(run.style.color))
-                        .font_weight(if run.style.bold {
-                            FontWeight::BOLD
-                        } else {
-                            FontWeight::NORMAL
-                        });
-                    let fragment = if run.style.italic {
-                        fragment.italic()
-                    } else {
-                        fragment
-                    };
-                    if run.style.underline {
-                        fragment.underline()
-                    } else {
-                        fragment
-                    }
-                }))
-            }))
             .child(
-                text(move || {
-                    let paint = selected.get();
-                    paint.diagnostic.unwrap_or_else(|| {
-                        if paint.runs.is_empty() {
-                            copy.text(MessageId::SyntaxLoading)
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .h(px(28.0))
+                    .px(px(12.0))
+                    .bg(style::color(ColorRole::Chrome))
+                    .border_b(px(dimension::BORDER))
+                    .border_color(style::color(ColorRole::SoftBorder))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                style::icon("code")
+                                    .w(px(12.0))
+                                    .h(px(12.0))
+                                    .text_color(style::color(ColorRole::Quiet)),
+                            )
+                            .child(
+                                text(move || copy.text(MessageId::SettingsSyntaxPreview))
+                                    .modern_type(typography::SETTINGS_NOTE)
+                                    .text_color(style::color(ColorRole::Quiet)),
+                            ),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .children((0..3).map(|_| {
+                                view()
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded_full()
+                                    .bg(style::surface_border())
+                            })),
+                    ),
+            )
+            .child(
+                view()
+                    .flex_col()
+                    .min_w(px(0.0))
+                    .px(px(14.0))
+                    .py(px(12.0))
+                    .child(dynamic(move || {
+                        let paint = selected.get();
+                        text(if paint.runs.is_empty() {
+                            preview::SOURCE
                         } else {
-                            String::new()
-                        }
-                    })
-                })
-                .modern_secondary()
-                .text_color(style::color(ColorRole::Muted)),
+                            ""
+                        })
+                        .font_family(move || family.get())
+                        .modern_type(typography::CODE)
+                        .children(paint.runs.into_iter().map(|run| {
+                            let fragment = text(run.text)
+                                .text_color(color_value(run.style.color))
+                                .font_weight(if run.style.bold {
+                                    FontWeight::BOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                });
+                            let fragment = if run.style.italic {
+                                fragment.italic()
+                            } else {
+                                fragment
+                            };
+                            if run.style.underline {
+                                fragment.underline()
+                            } else {
+                                fragment
+                            }
+                        }))
+                    }))
+                    .child(
+                        text(move || {
+                            let paint = selected.get();
+                            paint.diagnostic.unwrap_or_else(|| {
+                                if paint.runs.is_empty() {
+                                    copy.text(MessageId::SyntaxLoading)
+                                } else {
+                                    String::new()
+                                }
+                            })
+                        })
+                        .modern_secondary()
+                        .text_color(style::color(ColorRole::Muted)),
+                    ),
             )
             .into_element()
     }));

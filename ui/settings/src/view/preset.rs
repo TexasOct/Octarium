@@ -21,8 +21,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         .items_start()
         .gap(px(dimension::SETTINGS_ROW_GAP))
         .py(px(dimension::SETTINGS_ROW_INSET_Y))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
         .style_when(
             || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
             |s| s.flex_col().items_stretch(),

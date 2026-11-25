@@ -653,14 +653,20 @@ impl SettingsPanel {
         let composing = self.interaction_blocked();
         style::selectable_card()
             .min_w(px(0.0))
-            .bg(style::color(ColorRole::Chrome))
+            .bg(style::color(ColorRole::Pane))
+            .border_color(style::color(ColorRole::SoftBorder))
             .px(px(6.0))
             .py(px(6.0))
+            .rounded(px(shape::CONTROL))
             .modern_type(style::typography::SETTINGS_ROW)
+            .hover(|s| {
+                s.bg(style::hover_surface())
+                    .border_color(style::color(ColorRole::Muted))
+            })
             .disabled(move || composing.get())
             .selected(move || feedback.get().preferences.appearance == value)
             .selected_style(|s| {
-                s.bg(style::color(ColorRole::Chrome))
+                s.bg(style::selection_surface())
                     .text_color(style::color(ColorRole::Text))
                     .border_color(style::color(ColorRole::Accent))
             })
@@ -714,7 +720,7 @@ fn miniature(value: AppearancePreference) -> impl IntoElement {
         .h(px(dimension::SETTINGS_MODE_PREVIEW))
         .mb(px(space::SM))
         .border(px(dimension::BORDER))
-        .border_color(fixed(ColorRole::Border, dark))
+        .border_color(fixed(ColorRole::SoftBorder, dark))
         .rounded(px(shape::CONTROL))
         .bg(fixed(ColorRole::Pane, dark))
         .child(

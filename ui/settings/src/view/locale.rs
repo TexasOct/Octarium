@@ -36,13 +36,13 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                         .flex_1()
                         .min_w(px(0.0))
                         .child(
-                            text(move || copy.text(T::LocaleAccessibility))
+                            text(move || copy.text(T::SettingsLanguageHint))
                                 .modern_type(style::typography::SETTINGS_TITLE)
                                 .font_weight(style::weight::EMPHASIS),
                         )
                         .child(
-                            text(move || copy.text(T::SettingsLanguageHint))
-                                .modern_type(style::typography::SETTINGS_INTRO)
+                            text(move || copy.text(T::SettingsLanguageNote))
+                                .modern_type(style::typography::SETTINGS_NOTE)
                                 .text_color(style::color(ColorRole::Muted))
                                 .mt(px(space::XS)),
                         ),
@@ -93,6 +93,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                                 .gap(px(space::SM))
                                 .w_full()
                                 .modern_value_field()
+                                .bg(style::color(ColorRole::Pane))
+                                .border_color(style::color(ColorRole::SoftBorder))
                                 .hover(|s| s.border_color(style::color(ColorRole::Muted)))
                                 .style_when(
                                     move || expanded.get(),
@@ -117,11 +119,6 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                                 .child(style::icon("chevron-down")),
                         ),
                 ),
-        )
-        .child(
-            text(move || copy.text(T::SettingsLanguageNote))
-                .modern_type(style::typography::SETTINGS_NOTE)
-                .text_color(style::color(ColorRole::Muted)),
         )
 }
 

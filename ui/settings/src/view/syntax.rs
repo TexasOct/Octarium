@@ -574,10 +574,6 @@ pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
         .flex_col()
         .modern_type(style::typography::SETTINGS_ROW)
         .py(px(dimension::SETTINGS_ROW_INSET_Y))
-        .when(dark, |s| {
-            s.border_t(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
-        })
         .child(
             view()
                 .flex_row()
@@ -611,19 +607,7 @@ pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
         .child(dynamic(move || {
             preview.get().map_or_else(
                 || view().into_element(),
-                |render| {
-                    view()
-                        .flex_col()
-                        .gap(px(space::SM))
-                        .mt(px(space::MD))
-                        .child(
-                            text(move || copy.text(T::SettingsSyntaxPreview))
-                                .modern_type(style::typography::SETTINGS_NOTE)
-                                .text_color(style::color(ColorRole::Muted)),
-                        )
-                        .child(render(dark))
-                        .into_element()
-                },
+                |render| view().mt(px(space::MD)).child(render(dark)).into_element(),
             )
         }))
 }
@@ -698,6 +682,8 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
                 .gap(px(space::SM))
                 .w_full()
                 .modern_value_field()
+                .bg(style::color(ColorRole::Pane))
+                .border_color(style::color(ColorRole::SoftBorder))
                 .hover(|s| s.border_color(style::color(ColorRole::Muted)))
                 .style_when(
                     move || expanded.get(),
@@ -741,25 +727,38 @@ fn resources(
 ) -> impl IntoElement {
     let copy = panel.copy;
     view()
-        .flex_col()
-        .mt(px(dimension::SETTINGS_GROUP_GAP))
-        .pt(px(dimension::SETTINGS_ROW_INSET_Y))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(space::MD))
+        .py(px(dimension::SETTINGS_ROW_INSET_Y))
         .child(
-            text(move || match catalog.get() {
-                None => copy.text(T::SettingsSyntaxResourcesNone),
-                Some(view) => copy.format(
-                    T::SettingsSyntaxResourcesCount,
-                    &[
-                        ("count", view.themes.len().to_string()),
-                        ("used", view.syntax_revision.to_string()),
-                        ("window", view.theme_revision.to_string()),
-                    ],
+            view()
+                .flex_col()
+                .flex_1()
+                .min_w(px(dimension::SETTINGS_LABEL_MIN))
+                .gap(px(space::XXS))
+                .child(
+                    text(move || copy.text(T::SettingsSyntaxResources))
+                        .modern_type(style::typography::SETTINGS_TITLE)
+                        .font_weight(style::weight::EMPHASIS),
+                )
+                .child(
+                    text(move || match catalog.get() {
+                        None => copy.text(T::SettingsSyntaxResourcesNone),
+                        Some(view) => copy.format(
+                            T::SettingsSyntaxResourcesCount,
+                            &[
+                                ("count", view.themes.len().to_string()),
+                                ("used", view.syntax_revision.to_string()),
+                                ("window", view.theme_revision.to_string()),
+                            ],
+                        ),
+                    })
+                    .modern_type(style::typography::SETTINGS_NOTE)
+                    .text_color(style::color(ColorRole::Muted)),
                 ),
-            })
-            .modern_type(style::typography::SETTINGS_NOTE)
-            .text_color(style::color(ColorRole::Muted)),
         )
         .child(when(
             move || actions.get().is_some(),
@@ -794,12 +793,23 @@ fn action_buttons(
     view()
         .flex_row()
         .flex_wrap()
+        .items_center()
         .gap(px(space::SM))
-        .mt(px(space::SM))
         .child(
             style::label_action("refresh-cw")
-                .modern_value_field()
-                .hover(|s| s.border_color(style::color(ColorRole::Muted)))
+                .h(px(30.0))
+                .min_h(px(30.0))
+                .px(px(12.0))
+                .gap(px(6.0))
+                .rounded(px(style::shape::CONTROL))
+                .bg(style::color(ColorRole::Pane))
+                .border(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder))
+                .hover(|s| {
+                    s.bg(style::hover_surface())
+                        .border_color(style::color(ColorRole::Muted))
+                        .text_color(style::color(ColorRole::Text))
+                })
                 .accessibility_label(move || Some(copy.text(T::SettingsSyntaxReload).into()))
                 .disabled(move || composing.get() || reload_busy.get().is_busy())
                 .on_press(move || {
@@ -826,9 +836,14 @@ fn action_buttons(
             move || {
                 let import_panel = import_panel.clone();
                 style::label_action("import")
-                    .modern_value_field()
-                    .bg(style::color(ColorRole::Selection))
-                    .border_color(style::color(ColorRole::SelectionBorder))
+                    .h(px(30.0))
+                    .min_h(px(30.0))
+                    .px(px(12.0))
+                    .gap(px(6.0))
+                    .rounded(px(style::shape::CONTROL))
+                    .bg(style::selection_surface())
+                    .border(px(dimension::BORDER))
+                    .border_color(style::selection_border())
                     .hover(|s| s.border_color(style::color(ColorRole::Accent)))
                     .accessibility_label(move || Some(copy.text(T::SettingsSyntaxImport).into()))
                     .disabled(move || composing.get() || import_busy.get().is_busy())

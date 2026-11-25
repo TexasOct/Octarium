@@ -104,7 +104,9 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                 .mt(px(dimension::SETTINGS_SEARCH_MARGIN_TOP))
                 .mb(px(dimension::SETTINGS_SEARCH_MARGIN_BOTTOM))
                 .modern_search_field()
-                .focus_within(|s| s.border_color(style::color(ColorRole::Accent)))
+                .bg(style::surface_tint())
+                .border_color(style::color(ColorRole::SoftBorder))
+                .focus_within(|s| s.border_color(style::selection_border()))
                 .child(
                     style::icon("search")
                         .w(px(dimension::ICON))
@@ -166,14 +168,28 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
         .child(
             view()
                 .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-                .mx(px(dimension::SIDEBAR_FOOTER_INSET_X))
+                .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
+                .border_t(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder))
                 .child(
                     style::label_action("chevron-left")
                         .w_full()
-                        .justify_start()
+                        .justify_center()
+                        .h(px(30.0))
+                        .min_h(px(30.0))
+                        .rounded(px(style::shape::INPUT))
+                        .bg(style::surface_tint())
+                        .border(px(dimension::BORDER))
+                        .border_color(style::surface_border())
+                        .text_color(style::color(ColorRole::Body))
+                        .hover(|s| {
+                            s.bg(style::hover_surface())
+                                .text_color(style::color(ColorRole::Text))
+                        })
+                        .active(|s| s.bg(style::raised_surface()))
                         .modern_type(typography::SIDEBAR_FOOTER)
-                        .px(px(dimension::SIDEBAR_FOOTER_BUTTON_INSET_X))
-                        .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+                        .px(px(space::SM))
+                        .gap(px(6.0))
                         .accessibility_label(move || Some(copy.text(T::SettingsReturn).into()))
                         .disabled(move || blocked.get())
                         .on_press(move || {
@@ -199,12 +215,13 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
         )
         .child(
             text(move || copy.text(caption))
-                .modern_type(typography::SETTINGS_NAV_LABEL)
-                .font_weight(weight::MEDIUM)
+                .modern_type(typography::SIDEBAR_HEADING)
+                .font_weight(weight::STRONG)
+                .letter_spacing(px(typography::SIDEBAR_HEADING_TRACKING))
                 .text_color(style::color(ColorRole::Quiet))
                 .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
-                .pt(px(space::LG))
-                .pb(px(space::SM)),
+                .pt(px(space::MD))
+                .pb(px(space::XS)),
         );
     for &item in items {
         let mut category = view()
@@ -215,9 +232,10 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     .w_full()
                     .justify_start()
                     .modern_type(typography::SETTINGS_NAV)
-                    .font_weight(weight::MEDIUM)
+                    .font_weight(weight::EMPHASIS)
+                    .text_color(style::color(ColorRole::Body))
                     .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
-                    .py(px(dimension::SETTINGS_NAV_ROW_INSET_Y))
+                    .py(px(6.5))
                     .disabled(move || blocked.get())
                     .accessibility_label(move || Some(copy.text(item.caption()).into()))
                     .on_press(move || {
@@ -226,13 +244,18 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                             detail.set(true);
                         }
                     })
-                    .child(style::icon(match item {
-                        Page::Appearance => "palette",
-                        Page::Fonts => "case-sensitive",
-                        Page::Syntax => "code",
-                        Page::Language => "globe",
-                        Page::Shortcuts => "keyboard",
-                    }))
+                    .child(
+                        style::icon(match item {
+                            Page::Appearance => "palette",
+                            Page::Fonts => "case-sensitive",
+                            Page::Syntax => "code",
+                            Page::Language => "globe",
+                            Page::Shortcuts => "keyboard",
+                        })
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .text_color(style::color(ColorRole::Quiet)),
+                    )
                     .child(text(move || copy.text(item.caption())).min_w(px(0.0))),
             );
         for section in Section::ALL
@@ -242,12 +265,32 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
             category = category.child(
                 style::settings_nav()
                     .justify_start()
-                    .ml(px(space::MD))
-                    .pl(px(space::MD))
+                    .ml(px(17.0))
+                    .pl(px(10.0))
                     .pr(px(space::SM))
-                    .py(px(space::SM))
+                    .py(px(5.0))
+                    .rounded_l(px(0.0))
+                    .rounded_r(px(style::shape::CONTROL))
+                    .border_l(px(dimension::BORDER))
+                    .border_color(style::color(ColorRole::SoftBorder))
                     .modern_type(typography::SETTINGS_NOTE)
+                    .text_color(style::color(ColorRole::Muted))
                     .selected(move || document.active.get() == section)
+                    .selected_style(|s| {
+                        s.bg(style::selection_surface())
+                            .border_l_color(style::color(ColorRole::Accent))
+                            .text_color(style::color(ColorRole::Text))
+                            .font_weight(weight::EMPHASIS)
+                    })
+                    .hover(|s| {
+                        s.bg(style::hover_surface())
+                            .text_color(style::color(ColorRole::Text))
+                            .selected(|s| {
+                                s.bg(style::selection_surface())
+                                    .border_l_color(style::color(ColorRole::Accent))
+                                    .text_color(style::color(ColorRole::Text))
+                            })
+                    })
                     .disabled(move || blocked.get())
                     .style_when(
                         move || !section_matches(copy, section, &search.get()),
@@ -284,6 +327,34 @@ pub(super) fn anchor(
     content: impl IntoElement,
 ) -> impl IntoElement {
     let document = panel.document;
+    let page = section.page();
+    let is_first = section == Section::first(page);
+    let is_last = section == Section::last(page);
+    let mut card = view()
+        .flex_col()
+        .min_w(px(0.0))
+        .px(px(18.0))
+        .bg(style::surface_tint())
+        .border_l(px(dimension::BORDER))
+        .border_r(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
+        .child(content);
+    if is_first {
+        card = card
+            .rounded_t(px(style::shape::CARD))
+            .border_t(px(dimension::BORDER))
+            .border_t_color(style::color(ColorRole::SoftBorder));
+    } else {
+        card = card
+            .border_t(px(dimension::BORDER))
+            .border_t_color(style::color(ColorRole::SoftBorder));
+    }
+    if is_last {
+        card = card
+            .rounded_b(px(style::shape::CARD))
+            .border_b(px(dimension::BORDER))
+            .border_b_color(style::color(ColorRole::SoftBorder));
+    }
     view()
         .flex_col()
         .min_w(px(0.0))
@@ -291,10 +362,10 @@ pub(super) fn anchor(
         .on_layout(move |bounds: &Bounds<Points>| document.anchor(section, bounds))
         .child({
             let mut body = view().flex_col().min_w(px(0.0));
-            if section == Section::first(section.page()) {
-                body = body.child(category_heading(panel, section.page()));
+            if is_first {
+                body = body.child(category_heading(panel, page));
             }
-            body.child(content)
+            body.child(card)
         })
 }
 
@@ -307,17 +378,36 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
         .items_center()
         .flex_wrap()
         .gap(px(space::SM))
-        .pt(px(dimension::SETTINGS_GROUP_GAP))
+        .pt(px(if page == Page::Appearance {
+            space::XS
+        } else {
+            dimension::SETTINGS_GROUP_GAP
+        }))
         .pb(px(space::SM))
+        .px(px(4.0))
         .child(
             text(move || copy.text(page.caption()))
                 .modern_type(typography::SETTINGS_TITLE)
                 .font_weight(weight::STRONG)
+                .text_color(style::color(ColorRole::Text))
                 .flex_1()
                 .min_w(px(0.0)),
         )
         .child(
             style::label_action("undo-2")
+                .h(px(26.0))
+                .min_h(px(26.0))
+                .px(px(8.0))
+                .gap(px(5.0))
+                .rounded(px(style::shape::CONTROL))
+                .bg(AdaptiveColor::TRANSPARENT)
+                .border(px(dimension::BORDER))
+                .border_color(AdaptiveColor::TRANSPARENT)
+                .text_color(style::color(ColorRole::Quiet))
+                .hover(|s| {
+                    s.bg(style::hover_surface())
+                        .text_color(style::color(ColorRole::Text))
+                })
                 .disabled(move || blocked.get())
                 .accessibility_label(move || {
                     Some(
@@ -419,7 +509,12 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         octarium_domain::settings::fonts::FontTarget::Terminal,
                     ),
                 ))
-                .child(text(move || copy.text(T::SettingsFontEntryHint)).modern_secondary())
+                .child(
+                    text(move || copy.text(T::SettingsFontEntryHint))
+                        .modern_secondary()
+                        .mt(px(space::SM))
+                        .px(px(4.0)),
+                )
                 .child(anchor(
                     &panel,
                     Section::SyntaxLight,
@@ -452,18 +547,33 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                         .items_center()
                         .gap(px(space::SM))
                         .mt(px(dimension::SETTINGS_GROUP_GAP))
-                        .pt(px(dimension::SETTINGS_RESET_INSET_TOP))
-                        .border_t(px(dimension::BORDER))
-                        .border_color(style::color(ColorRole::SoftBorder))
+                        .pt(px(space::MD))
+                        .px(px(4.0))
                         .child(
                             text(move || copy.text(T::SettingsImmediate))
                                 .modern_type(typography::SETTINGS_NOTE)
-                                .text_color(style::color(ColorRole::Muted))
+                                .text_color(style::color(ColorRole::Quiet))
                                 .flex_1()
                                 .min_w(px(dimension::CONTROL_HEIGHT * 3.0)),
                         )
                         .child(
                             style::label_action("check")
+                                .h(px(30.0))
+                                .min_h(px(30.0))
+                                .px(px(12.0))
+                                .gap(px(6.0))
+                                .rounded(px(style::shape::CONTROL))
+                                .bg(style::selection_surface())
+                                .border(px(dimension::BORDER))
+                                .border_color(style::selection_border())
+                                .text_color(style::color(ColorRole::Accent))
+                                .hover(|s| s.border_color(style::color(ColorRole::Accent)))
+                                .disabled_style(|s| {
+                                    s.bg(AdaptiveColor::TRANSPARENT)
+                                        .border_color(style::color(ColorRole::SoftBorder))
+                                        .text_color(style::color(ColorRole::Quiet))
+                                        .opacity(0.55)
+                                })
                                 .accessibility_label(move || {
                                     Some(copy.text(T::SettingsSave).into())
                                 })

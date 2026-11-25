@@ -62,10 +62,6 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
         .flex_col()
         .modern_type(style::typography::SETTINGS_ROW)
         .py(px(dimension::SETTINGS_FONT_ROW_INSET_Y))
-        .when(target != FontTarget::Unified, |s| {
-            s.border_t(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
-        })
         .child(
             view()
                 .flex_row()
@@ -198,6 +194,8 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .gap(px(space::SM))
                                         .w_full()
                                         .modern_value_field()
+                                        .bg(style::color(ColorRole::Pane))
+                                        .border_color(style::color(ColorRole::SoftBorder))
                                         .hover(|s| s.border_color(style::color(ColorRole::Muted)))
                                         .active(|s| s.bg(style::color(ColorRole::Inset)))
                                         .style_when(
@@ -296,28 +294,28 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
         )
         .child(
             view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(space::MD))
+                .flex_col()
+                .w_full()
+                .min_w(px(0.0))
+                .gap(px(3.0))
                 .mt(px(space::SM))
-                .style_when(
-                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-                    |s| s.flex_col().items_start().gap(px(space::XS)),
+                .pl(px(12.0))
+                .border_l(px(2.0))
+                .border_l_color(style::color(ColorRole::SoftBorder))
+                .child(
+                    text(move || copy.text(T::SettingsFontSample))
+                        .max_w(percentage(1.0))
+                        .min_w(px(0.0))
+                        .font_family(move || family.get())
+                        .modern_type(style::typography::SETTINGS_ROW)
+                        .text_color(style::color(ColorRole::Body)),
                 )
                 .child(
                     text(move || resolution(copy, &feedback.get().preferences.fonts, target))
                         .max_w(percentage(1.0))
                         .min_w(px(0.0))
                         .modern_type(style::typography::SETTINGS_NOTE)
-                        .text_color(style::color(ColorRole::Muted)),
-                )
-                .child(
-                    text(move || copy.text(T::SettingsFontSample))
-                        .max_w(percentage(1.0))
-                        .font_family(move || family.get())
-                        .modern_type(style::typography::SETTINGS_ROW)
-                        .text_color(style::color(ColorRole::Body)),
+                        .text_color(style::color(ColorRole::Quiet)),
                 ),
         )
         .when(target == FontTarget::Terminal, |s| {

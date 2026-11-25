@@ -81,6 +81,12 @@ impl Section {
             .find(|section| section.page() == page)
             .unwrap()
     }
+    pub(in crate::view) fn last(page: Page) -> Self {
+        Self::ALL
+            .into_iter()
+            .rfind(|section| section.page() == page)
+            .unwrap()
+    }
     fn index(self) -> usize {
         self as usize
     }

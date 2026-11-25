@@ -15,8 +15,6 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
     view()
         .flex_col()
         .py(px(dimension::SETTINGS_ROW_INSET_Y))
-        .border_t(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
         .modern_type(style::typography::SETTINGS_ROW)
         .gap(px(space::SM))
         .child(
@@ -125,15 +123,28 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                         }),
                 )
                 .child(
-                    text(move || {
-                        format!(
-                            "{}%",
-                            feedback.get().preferences.materials.intensity.percent()
-                        )
-                    })
-                    .modern_type(style::typography::SETTINGS_NOTE)
-                    .text_right()
-                    .w(px(40.0)),
+                    view()
+                        .flex_none()
+                        .w(px(48.0))
+                        .py(px(3.0))
+                        .px(px(6.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .bg(style::color(ColorRole::Pane))
+                        .border(px(dimension::BORDER))
+                        .border_color(style::color(ColorRole::SoftBorder))
+                        .child(
+                            text(move || {
+                                format!(
+                                    "{}%",
+                                    feedback.get().preferences.materials.intensity.percent()
+                                )
+                            })
+                            .modern_type(style::typography::SETTINGS_NOTE)
+                            .font_family(style::typography::KEYBOARD_FAMILY)
+                            .text_color(style::color(ColorRole::Body)),
+                        ),
                 ),
         )
 }
