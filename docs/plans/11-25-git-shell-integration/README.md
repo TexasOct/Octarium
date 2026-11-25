@@ -32,9 +32,13 @@
   （分支、detached、unborn、linked worktrees、remotes 是否为空），随观察推送更新。
 - 未注册或读取失败 → 条目不显示 Git 行，保持现有布局高度（避免列表跳动）。
 
-### B. 右抽屉 header 动作分层
+### B. 右抽屉 header 动作分层（已落地 `f9bece60`）
 
-- header 常驻最多 3 个动作 + 1 个溢出，按 `GitPresence` 决定：
+- 工具条按 `GitPresence::Repository` 显示：`git-branch`（工作树，unborn 时禁用）
+  与 `globe`（远端）；按下打开对应表单，事实成立后表单自行关闭。
+- 表单来源仍是 `start.rs` 的卡片：`SetupStep` 表示「事实推导的下一步」，
+  面板级 `requested` 表示「读者要求打开的表单」，`active_step` 取二者之和。
+- 其余分层按 `GitPresence` 决定：
   - `Repository`：`新建工作树`、`添加远端`（无 remote 时）、`提交`（仅 index 有内容）
   - `Absent`：`创建仓库`
   - 其余：只有溢出里的「重新探测」「诊断」
@@ -71,6 +75,12 @@
   - UI：条目在 Repository / Absent / 失败三态下的渲染；header 动作数量与禁用态；chip 三态。
   - 端到端：创建仓库 → 条目出现分支 → 新建工作树 → 条目出现工作树标记 → 打开为工作区。
 - 走查：双语、Tab 顺序、Escape、深色主题下的 chip 对比度。
+
+## 已完成
+
+- 内容区横向滚动（`quiet_scroll_x`）与两处行内 `whitespace_nowrap`。
+- Git 变更区按路径折叠成树（`view/git/changes.rs`，折叠键为路径，会话内有效）。
+- 工作树 / 远端表单从工具条打开（B 的首版）。
 
 ## 待确认（编码前）
 
