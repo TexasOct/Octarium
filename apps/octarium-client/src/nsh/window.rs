@@ -14,6 +14,7 @@
 pub(crate) mod closing;
 pub(crate) mod drag;
 pub(crate) mod files;
+pub(in crate::nsh) mod first_send;
 pub(crate) mod focus;
 mod lifecycle;
 pub(in crate::nsh) mod model;
@@ -169,7 +170,7 @@ pub(crate) struct ViewState {
     restore_observed_layout: RestoreObservedLayout,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,
     workspace_creation: Signal<Option<workspace::Creation>>,
-    pub(in crate::nsh) first_prompt_flight: Signal<Option<FirstPromptFlight>>,
+    first_send: Signal<Option<first_send::Handoff>>,
     project_registration: Rc<std::cell::RefCell<Option<workspace::ProjectRegistration>>>,
     leaf_owner: Owner,
     leaf_index: usize,
@@ -179,13 +180,6 @@ pub(crate) struct ViewState {
 
 /// Only leaf-local handles live in this registry: no connection, poller or
 /// recursive ViewState ownership is duplicated by opening a split.
-#[derive(Clone)]
-pub(in crate::nsh) struct FirstPromptFlight {
-    pub text: String,
-    pub image_count: usize,
-    pub receipt: crate::runtime::session::FirstPromptReceipt,
-}
-
 #[derive(Clone)]
 struct LeafState {
     selected: Signal<Option<SessionKey>>,

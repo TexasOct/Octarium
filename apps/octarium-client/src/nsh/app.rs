@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 use octarium_ui_theme::style;
 
 use crate::nsh::{
-    ui::shell::layout::Layout,
+    ui::shell::{layout::Layout, titlebar::titlebar_attributes},
     window::{ViewState, pane::projection::Pane},
 };
 
@@ -56,6 +56,7 @@ pub(super) fn desktop_window<E: IntoElements>(
     nsh_core::element::desktop::window()
         .id("main")
         .title("Octarium")
+        .attributes(titlebar_attributes(style::dimension::WINDOW_HEADER))
         .default_size(size(px(1180.0), px(780.0)))
         .open(open)
         .on_open_change(move |event| open.set(event.open))
