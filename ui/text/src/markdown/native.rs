@@ -575,7 +575,7 @@ pub(crate) fn activate_target(target: &str, host: Option<&FileOpenHost>) {
             {
                 return;
             }
-            set_clipboard(target.to_owned());
+            let _ = set_clipboard(target.to_owned());
         }
     }
 }

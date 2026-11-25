@@ -88,7 +88,8 @@ impl TextDocument {
     /// Explicit Source Copy: exact immutable bytes, including Markdown and controls.
     /// Invoke from an NSH event/owner, where platform services are installed.
     pub fn copy_source(&self) {
-        set_clipboard(self.0.source.to_string());
+        // 0.7 answers with the clipboard write; copying is still fire-and-forget.
+        let _ = set_clipboard(self.0.source.to_string());
     }
     /// Whether the safe terminal projection is needed. Shares the same lazy
     /// preparation as rendering; callers need not rescan the source to route it.

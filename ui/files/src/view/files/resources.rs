@@ -353,7 +353,9 @@ fn inventory<M: FilesModel>(
                             submit.with(|submit| {
                                 open.with(|open| {
                                     invoke(target.as_ref(), action, model, submit, open, &|text| {
-                                        set_clipboard(text)
+                                        // 0.7 answers with a clipboard write; the
+                                        // picker only needs it requested, as before.
+                                        let _ = set_clipboard(text);
                                     })
                                 })
                             })

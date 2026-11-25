@@ -42,7 +42,7 @@ composition is distinct from native input, accessibility and visual acceptance.
 
 ## Run
 
-macOS is the first compiled target. NSH uses crates.io `0.6.1` through the root
+macOS is the first compiled target. NSH uses crates.io `0.7.0` through the root
 `[workspace.dependencies]`; client and `ui-text` inherit the same dependency
 source and versions. The normal workspace lockfile records exact resolutions.
 The earlier git revision is historical validation evidence, not the current source. Default builds do not enable GPUI;
@@ -74,8 +74,8 @@ of commands.
 ## GPUI Fast host on macOS
 
 On macOS, `octarium-ui` (and `octarium-ui-gpui`) runs this NSH App on
-`nsh-platform-gpui` 0.6.1 (locked `gpui-fast` 0.1.17 and `gpui-fast-platform`
-0.1.16) without requiring any feature flag. This is not the retired GPUI
+`nsh-platform-gpui` 0.7.0 (locked `gpui-fast` 0.1.19 and `gpui-fast-platform`
+0.1.19) without requiring any feature flag. This is not the retired GPUI
 rollback application. See the [build/run and validation limits](../../README.md#gpui-fast-host-macos).
 
 [`gpui.rs`](gpui.rs) owns launch/profile and custom-component registration;

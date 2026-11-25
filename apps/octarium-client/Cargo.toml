@@ -77,13 +77,13 @@ path    = "tests/gpui_composition_input/main.rs"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # Real, hidden GPUI composition regression; use the already locked runtime.
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.16", default-features = false, features = [
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", default-features = false, features = [
     "runtime_shaders",
 ] }
 
 [dev-dependencies]
 octarium-ui-message = { workspace = true, features = ["test-support"] }
 # Provider-free interaction probe: real engine queue/commit, no native runner.
-nsh-engine         = { version = "=0.6.1", default-features = false }
+nsh-engine         = { version = "=0.7.0", default-features = false }
 octarium-store     = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

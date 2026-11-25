@@ -330,32 +330,37 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
                 let value = signal("Old 🐈".to_owned());
                 let enabled = computed(|| true);
                 let disabled = computed(|| false);
-                naming_dialog(NamingForm {
-                    value,
-                    composing: signal(false),
-                    title: Rc::new(|| "Rename".to_owned()),
-                    confirm_label: Rc::new(|| "Save".to_owned()),
-                    dismiss_label: Rc::new(|| "Cancel".to_owned()),
-                    check_label: Rc::new(String::new),
-                    status: Rc::new(|| (String::new(), octarium_ui_theme::style::ColorRole::Text)),
-                    editable: enabled,
-                    confirmable: enabled,
-                    cancellable: enabled,
-                    check_visible: disabled,
-                    check_enabled: disabled,
-                    current: Rc::new(move || naming.get_untracked()),
-                    changed: Rc::new(move |name| {
-                        *NAME_TEXT.lock().unwrap() = name.clone();
-                        value.set(name);
-                    }),
-                    confirm: Rc::new(move || {
-                        NAME_SAVES.fetch_add(1, Ordering::SeqCst);
-                        naming.set(false);
-                        trigger.focus();
-                    }),
-                    dismiss: Rc::new(move || naming.set(false)),
-                    check: Rc::new(|| {}),
-                })
+                naming_dialog(
+                    NamingForm {
+                        value,
+                        composing: signal(false),
+                        title: Rc::new(|| "Rename".to_owned()),
+                        confirm_label: Rc::new(|| "Save".to_owned()),
+                        dismiss_label: Rc::new(|| "Cancel".to_owned()),
+                        check_label: Rc::new(String::new),
+                        status: Rc::new(|| {
+                            (String::new(), octarium_ui_theme::style::ColorRole::Text)
+                        }),
+                        editable: enabled,
+                        confirmable: enabled,
+                        cancellable: enabled,
+                        check_visible: disabled,
+                        check_enabled: disabled,
+                        current: Rc::new(move || naming.get_untracked()),
+                        changed: Rc::new(move |name| {
+                            *NAME_TEXT.lock().unwrap() = name.clone();
+                            value.set(name);
+                        }),
+                        confirm: Rc::new(move || {
+                            NAME_SAVES.fetch_add(1, Ordering::SeqCst);
+                            naming.set(false);
+                            trigger.focus();
+                        }),
+                        dismiss: Rc::new(move || naming.set(false)),
+                        check: Rc::new(|| {}),
+                    },
+                    || "New name".to_owned(),
+                )
             },
         ))
 }
