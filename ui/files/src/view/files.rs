@@ -187,8 +187,13 @@ fn contents<M: FilesModel>(
                 .flex_1()
                 .min_h(px(0.0))
                 .min_w(px(0.0))
-                .children(root_input)
-                .child(each(
+                // The scroll content is one column: a horizontal scroller lays
+                // its children out in a row, which would stack the tree sideways.
+                .child(
+                    view()
+                        .flex_col()
+                        .children(root_input)
+                        .child(each(
                     move || {
                         tree.with(|tree| {
                             tree.as_ref()
@@ -228,7 +233,8 @@ fn contents<M: FilesModel>(
                             ))
                             .children(input)
                     },
-                )),
+                        )),
+                ),
         )
 }
 
@@ -518,9 +524,9 @@ fn tree_row<M: FilesModel>(
                     text(move || {
                         copy.with(|i18n| i18n.borrow_mut().render(&row_copy(&row.get().1).0))
                     })
-                    .flex_1()
-                    .min_w(px(0.0))
-                    // The pane scrolls sideways; a name is never cut to fit it.
+                    // The pane scrolls sideways; a name is never cut to fit it,
+                    // and its natural width is what makes the canvas wider.
+                    .flex_none()
                     .whitespace_nowrap(),
                 ),
         )

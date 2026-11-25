@@ -608,8 +608,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                     ))
                                     .child(
                                         text(move || name.clone())
-                                            .flex_1()
-                                            .min_w(px(0.0))
+                                            .flex_none()
                                             .whitespace_nowrap(),
                                     )
                                     .on_press({
