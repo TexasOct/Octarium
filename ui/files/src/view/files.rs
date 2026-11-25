@@ -183,7 +183,7 @@ fn contents<M: FilesModel>(
             .modern_secondary(),
         )
         .child(
-            octarium_ui_theme::style::quiet_scroll()
+            octarium_ui_theme::style::quiet_scroll_x()
                 .flex_1()
                 .min_h(px(0.0))
                 .min_w(px(0.0))

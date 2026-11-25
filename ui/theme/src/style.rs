@@ -24,6 +24,13 @@ pub fn quiet_scroll() -> nsh_core::element::Scroll {
     scroll().scrollbar(false)
 }
 
+/// The same chrome-free scroll, but along the horizontal axis. Content that is
+/// wider than its column (long paths, wide tables) stays readable instead of
+/// being truncated to the viewport.
+pub fn quiet_scroll_x() -> nsh_core::element::Scroll {
+    scroll().horizontal().scrollbar(false)
+}
+
 /// Schedule a short ease-out layout transition for expand/collapse interactions
 /// when Reduce Motion is off.
 pub fn animate_disclosure() {

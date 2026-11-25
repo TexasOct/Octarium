@@ -268,7 +268,7 @@ pub fn git_panel_localized<M: FilesModel>(
                 ),
         )
         .child(
-            octarium_ui_theme::style::quiet_scroll()
+            octarium_ui_theme::style::quiet_scroll_x()
                 .flex_1()
                 .min_h(px(0.0))
                 .child(
