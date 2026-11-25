@@ -148,7 +148,12 @@ impl<A: crate::sessions::service::RuntimeAdapter + 'static> LocalBackendWorker<A
             return;
         }
         self.state.services.reading.last_refresh = Some(now);
-        let Ok(index) = self.state.services.registry.session_read_registry() else {
+        let Some(index) = self
+            .state
+            .services
+            .registry
+            .try_refresh_session_read_registry()
+        else {
             return;
         };
         let previous = &self.state.services.reading.registry;

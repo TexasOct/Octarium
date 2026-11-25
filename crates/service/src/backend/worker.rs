@@ -222,10 +222,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // Reuse the existing worker tick, not a separate catalog poller. All
         // resident scopes share this in-memory durable registry authority.
         if self.state.services.runtime.agent_directory().is_some()
-            && let Ok(crate::workspaces::RegistryAccess::Ready((revision, _))) =
+            && let Ok(crate::workspaces::RegistryAccess::Ready((revision, snapshot))) =
                 self.state.services.registry.try_snapshot_with_revision()
             && self.state.services.published_registry_revision != Some(revision)
-            && self.publish_registry().is_ok()
+            && self.publish_registry_snapshot(snapshot).is_ok()
         {
             let mut published = true;
             for id in self.state.sessions.ids().cloned().collect::<Vec<_>>() {
@@ -899,7 +899,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     /// Publishes the current durable registry projection to every observer.
     pub(super) fn publish_registry(&mut self) -> Result<(), BackendError> {
-        let snapshot = self.state.services.registry.snapshot();
+        self.publish_registry_snapshot(self.state.services.registry.snapshot())
+    }
+
+    fn publish_registry_snapshot(
+        &mut self,
+        snapshot: octarium_api::snapshots::RegistrySnapshot,
+    ) -> Result<(), BackendError> {
         self.inner.hub.publish(|state| {
             state.registry = snapshot.clone();
             BackendEvent::RegistryChanged(snapshot.clone())

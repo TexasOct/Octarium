@@ -180,12 +180,15 @@ fn with_held_history_registry(h: &mut Harness, run: impl FnOnce(&mut Harness)) {
     std::thread::scope(|scope| {
         let (ready_tx, ready_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
-        scope.spawn(move || {
-            registry.hold_state_for_test(ready_tx, release_rx, Duration::from_secs(2));
+        let holder = scope.spawn(move || {
+            registry.hold_state_for_test(ready_tx, release_rx, Duration::from_secs(2))
         });
         ready_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         run(h);
-        drop(release_tx);
+        assert!(!holder.is_finished(), "page waited for the registry writer");
+        release_tx
+            .send(())
+            .expect("registry writer must still hold the lock");
     });
 }
 
@@ -240,7 +243,7 @@ fn removing_resource_revokes_viewport_stamp_without_republishing() {
 }
 
 #[test]
-fn history_registry_distinguishes_contention_from_changed_ownership() {
+fn history_pages_ignore_registry_contention_but_reject_changed_ownership() {
     let mut h = harness();
     let id = "pi-history-registry-busy-canary";
     let key = h.session_key(id);
@@ -297,57 +300,44 @@ fn history_registry_distinguishes_contention_from_changed_ownership() {
             })
             .unwrap()
     };
-    let tail = query(&h, None);
-    h.worker.inner.run_once();
-    run_jobs(&mut h);
-    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(tail))) = tail.try_poll().unwrap()
-    else {
-        panic!("tail did not complete");
-    };
-    let cursor = tail.next_older.clone().expect("tail leaves older history");
-
-    let mut failed = Vec::new();
-    for stage in ["admit", "read", "publish"] {
-        let request = query(&h, Some(cursor.clone()));
-        failed.push((request.id().sequence, stage, "registry_busy"));
-        if stage == "admit" {
-            with_held_history_registry(&mut h, |h| {
-                h.worker.inner.run_once();
-            });
-        } else {
+    let held_query = |h: &mut Harness, before| {
+        let request = query(h, before);
+        let mut page = None;
+        with_held_history_registry(h, |h| {
             h.worker.inner.run_once();
             assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
-            let jobs = std::mem::take(&mut *h.jobs.lock().unwrap());
-            assert_eq!(jobs.len(), 1);
-            let job = jobs.into_iter().next().unwrap();
-            if stage == "read" {
-                with_held_history_registry(&mut h, |_| job());
-                h.worker.inner.receive_opening(&mut vec![]);
-            } else {
-                job();
-                with_held_history_registry(&mut h, |h| h.worker.inner.receive_opening(&mut vec![]));
-            }
-        }
-        let result = request.try_poll().unwrap();
-        assert!(
-            matches!(&result, RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy),
-            "{stage}: {result:?}"
-        );
-    }
-
-    let retry = query(&h, Some(cursor.clone()));
-    h.worker.inner.run_once();
-    run_jobs(&mut h);
-    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(older))) = retry.try_poll().unwrap()
-    else {
-        panic!("same cursor must work after the lock is released");
+            run_jobs(h);
+            let result = request.try_poll().unwrap();
+            let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(result))) = result else {
+                panic!("page did not complete while the registry was held: {result:?}");
+            };
+            page = Some(result);
+        });
+        page.unwrap()
     };
+    let tail = held_query(&mut h, None);
+    let cursor = tail.next_older.clone().expect("tail leaves older history");
+    let older = held_query(&mut h, Some(cursor.clone()));
     assert_eq!(older.view, tail.view);
     assert_eq!(
         older.entries.first().unwrap().meta.id.as_deref(),
         Some("entry-0")
     );
     assert!(older.next_older.is_none());
+
+    // Leave a successful background read queued for publication. It was
+    // authorized when read, but may no longer be authorized when delivered.
+    let unpublished = query(&h, Some(cursor.clone()));
+    h.worker.inner.run_once();
+    // The previous pump can also have queued reader cleanup. Execute the
+    // opening lane without pumping the coordinator that publishes its results.
+    for job in std::mem::take(&mut *h.jobs.lock().unwrap()) {
+        job();
+    }
+    assert!(matches!(
+        unpublished.try_poll().unwrap(),
+        RequestPoll::Pending
+    ));
 
     // Rebind the exact same native identity under a new membership epoch. The
     // old cursor and viewport publication no longer name authorized facts.
@@ -386,6 +376,11 @@ fn history_registry_distinguishes_contention_from_changed_ownership() {
             })
             .unwrap()
     );
+    h.worker.inner.receive_opening(&mut vec![]);
+    assert!(matches!(
+        unpublished.try_poll().unwrap(),
+        RequestPoll::Ready(Err(error)) if error.code == ErrorCode::HistoryResetRequired
+    ));
     let stale = query(&h, Some(cursor.clone()));
     h.worker.inner.run_once();
     run_jobs(&mut h);
@@ -393,8 +388,6 @@ fn history_registry_distinguishes_contention_from_changed_ownership() {
         stale.try_poll().unwrap(),
         RequestPoll::Ready(Err(error)) if error.code == ErrorCode::HistoryResetRequired
     ));
-    failed.push((stale.id().sequence, "read", "scope_changed"));
-
     assert_eq!(logger.health().invalid_fields(), 0);
     assert!(guard.shutdown(Duration::from_secs(2)).is_completed());
     let records = fs::read_dir(logger.directory().unwrap())
@@ -416,12 +409,15 @@ fn history_registry_distinguishes_contention_from_changed_ownership() {
                 )
         })
         .collect::<Vec<_>>();
-    assert_eq!(records.len(), failed.len());
-    for (record, (sequence, stage, cause)) in records.iter().zip(failed) {
-        let fields = &record["fields"];
-        assert_eq!(fields["backend_sequence"], sequence);
+    assert_eq!(records.len(), 2);
+    for (request, stage) in [(&unpublished, "publish"), (&stale, "read")] {
+        let fields = records
+            .iter()
+            .map(|record| &record["fields"])
+            .find(|fields| fields["backend_sequence"] == request.id().sequence)
+            .expect("scope rejection must correlate with the original query");
         assert_eq!(fields["stage"], stage);
-        assert_eq!(fields["cause"], cause);
+        assert_eq!(fields["cause"], "scope_changed");
     }
 }
 

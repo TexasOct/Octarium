@@ -475,7 +475,7 @@ fn live_history_query_retains_transient_completed_without_cloning_batch() {
 }
 
 #[test]
-fn busy_registry_during_cold_open_refuses_instead_of_falling_back_to_full_hydration() {
+fn cold_open_reads_bounded_window_while_registry_is_held() {
     let mut h = harness();
     let key = h.session_key("pi-cold-busy");
     let path = cold_fixture(&h, &key, 300);
@@ -508,30 +508,18 @@ fn busy_registry_during_cold_open_refuses_instead_of_falling_back_to_full_hydrat
         for job in jobs {
             job();
         }
-        drop(release_tx);
+        h.worker.inner.pump();
+        assert!(h.worker.inner.cold_history(&key.session).is_some());
+        release_tx
+            .send(())
+            .expect("registry writer must still hold the lock");
     });
-    h.worker.inner.pump();
 
-    let opening = &h.worker.state.sessions.opening.sessions[&key.session];
     assert!(
-        opening
+        h.worker.state.sessions.opening.sessions[&key.session]
             .history_error
-            .as_ref()
-            .is_some_and(|err| err.code == ErrorCode::Busy),
-        "{:?}",
-        opening.history_error
+            .is_none()
     );
-    assert!(
-        h.worker.state.sessions.sessions[&key.session]
-            .conversation()
-            .history_entries
-            .is_empty(),
-        "busy contention must not fall back to full 300-entry hydration"
-    );
-
-    // A subsequent retry succeeds cleanly into the bounded cold window.
-    h.worker.inner.retry_opening_history(&key);
-    h.worker.run_once();
     assert!(h.worker.inner.cold_history(&key.session).is_some());
     assert_eq!(
         h.worker.state.sessions.sessions[&key.session]

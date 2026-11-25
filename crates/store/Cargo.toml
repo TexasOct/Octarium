@@ -8,6 +8,7 @@ test-support = []
 
 [dependencies]
 anyhow.workspace                  = true
+arc-swap                          = "=1.9.5"
 errno.workspace                   = true
 libc.workspace                    = true
 notify                            = "=7.0.0"

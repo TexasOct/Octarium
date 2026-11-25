@@ -153,18 +153,14 @@ impl WorkspaceRegistryAdapter {
     }
 
     pub fn project_agent(&self, project: &ProjectId, legacy: &str) -> Result<String, BackendError> {
-        let state = self
-            .state
-            .lock()
-            .map_err(|_| BackendError::new(ErrorCode::WorkerFailed, "registry poisoned"))?;
-        if !state.state.projects.contains_key(project) {
+        let state = self.committed_state()?;
+        if !state.projects.contains_key(project) {
             return Err(BackendError::new(
                 ErrorCode::NotFound,
                 "project is not registered",
             ));
         }
         Ok(state
-            .state
             .project_agents
             .get(project)
             .cloned()
@@ -206,15 +202,12 @@ impl WorkspaceRegistryAdapter {
         id: &SessionId,
         legacy: &str,
     ) -> Result<Option<String>, BackendError> {
-        let state = self
-            .state
-            .lock()
-            .map_err(|_| BackendError::new(ErrorCode::WorkerFailed, "registry poisoned"))?;
-        let definition =
-            state.state.workspaces.get(workspace).ok_or_else(|| {
-                BackendError::new(ErrorCode::NotFound, "workspace is not registered")
-            })?;
-        if let Some(owner) = state.state.session_owner(id) {
+        let state = self.committed_state()?;
+        let definition = state
+            .workspaces
+            .get(workspace)
+            .ok_or_else(|| BackendError::new(ErrorCode::NotFound, "workspace is not registered"))?;
+        if let Some(owner) = state.session_owner(id) {
             if owner != workspace {
                 return Err(BackendError::new(
                     ErrorCode::Rejected,
@@ -223,7 +216,6 @@ impl WorkspaceRegistryAdapter {
             }
             return Ok(Some(
                 state
-                    .state
                     .session_agents
                     .get(id)
                     .cloned()
@@ -451,42 +443,33 @@ impl WorkspaceRegistryAdapter {
             .find(|binding| binding.agent == *agent && binding.native.session_id == *native)
             .cloned()
     }
-    /// Capture one confirmed history source and its membership epoch under the
-    /// same in-memory registry guard. Contention is not evidence of removal.
+    /// Capture the project, binding and membership epoch from one committed
+    /// registry revision, independently of the writer lock.
     pub fn try_history_binding(
         &self,
         workspace: &WorkspaceId,
         id: &SessionId,
-    ) -> Result<Option<(u64, crate::persistence::SessionBinding)>, BackendError> {
-        let guard = self.state.try_lock().map_err(|error| match error {
-            std::sync::TryLockError::WouldBlock => {
-                BackendError::new(ErrorCode::Busy, "registry ownership is contended")
-            }
-            std::sync::TryLockError::Poisoned(_) => {
-                BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
-            }
-        })?;
-        let state = &guard.state;
+    ) -> Result<Option<(u64, crate::persistence::SessionBinding, ProjectId)>, BackendError> {
+        let state = self.committed_state()?;
         // Admitted bindings already enforce membership, owner and workspace
         // consistency. Also require a nonzero epoch to fence remove/re-add.
         Ok(state.session_bindings.get(id).and_then(|binding| {
-            if &binding.workspace_id != workspace || !state.workspaces.contains_key(workspace) {
+            if &binding.workspace_id != workspace || state.archived_workspaces.contains(workspace) {
                 return None;
             }
+            let project = &state.workspaces.get(workspace)?.project_id;
             let epoch = state
                 .session_epochs
                 .get(id)
                 .copied()
                 .filter(|epoch| *epoch != 0)?;
-            Some((epoch, binding.clone()))
+            Some((epoch, binding.clone(), project.clone()))
         }))
     }
 
     pub fn session_binding(&self, id: &SessionId) -> Option<crate::persistence::SessionBinding> {
-        self.state
-            .lock()
+        self.committed_state()
             .ok()?
-            .state
             .session_bindings
             .get(id)
             .cloned()
@@ -533,7 +516,21 @@ impl WorkspaceRegistryAdapter {
     /// latest durable registry read. Sessions without a confirmed binding or a
     /// nonzero launch epoch are not read sources.
     pub fn session_read_registry(&self) -> Result<SessionReadRegistry, BackendError> {
-        self.with_current_state(|state| SessionReadRegistry {
+        self.with_current_state(|state| self.project_session_read_registry(state))
+    }
+
+    /// A periodic refresh may yield to a writer; it must not stall the service
+    /// loop that admits and publishes history pages. Command reads stay exact.
+    pub fn try_refresh_session_read_registry(&self) -> Option<SessionReadRegistry> {
+        let mut guard = self.state.try_lock().ok()?;
+        let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK.try_lock().ok()?;
+        let current = self.read_current(&guard.generation).ok()?;
+        self.adopt_committed(&mut guard.state, current);
+        Some(self.project_session_read_registry(&guard.state))
+    }
+
+    fn project_session_read_registry(&self, state: &BackendStateV2) -> SessionReadRegistry {
+        SessionReadRegistry {
             revision: state.revision,
             sessions: state
                 .session_bindings
@@ -560,7 +557,7 @@ impl WorkspaceRegistryAdapter {
                     ))
                 })
                 .collect(),
-        })
+        }
     }
 
     /// Compare-and-set one read cursor inside the registry write protocol.
@@ -596,7 +593,7 @@ impl WorkspaceRegistryAdapter {
             BackendError::new(ErrorCode::ReadFailed, "registry state lock is poisoned")
         })?;
         let current = self.read_current(&guard.generation)?;
-        guard.state = current;
+        self.adopt_committed(&mut guard.state, current);
         Ok(read(&guard.state))
     }
 

@@ -6,7 +6,7 @@ use octarium_sync::PoisonExt;
 
 use super::{
     CapturedRegistryRemoval, RegistryRemovalFailure, RegistryRemovalReceipt,
-    WorkspaceRegistryAdapter, backend_state_error, migration_error, write_document,
+    WorkspaceRegistryAdapter, backend_state_error, migration_error,
 };
 use crate::persistence::BackendStateV2;
 
@@ -46,7 +46,7 @@ impl WorkspaceRegistryAdapter {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;
         let current = self.read_current(&guard.generation)?;
-        guard.state = current;
+        self.adopt_committed(&mut guard.state, current);
         Ok(result)
     }
 
@@ -282,15 +282,14 @@ impl WorkspaceRegistryAdapter {
         if std::time::Instant::now() >= removal.deadline {
             return Err(reject(expired()));
         }
-        write_document(&self.paths.backend_state_path(&guard.generation), &current).map_err(
-            |error| RegistryRemovalFailure {
+        self.write_committed(&self.paths.backend_state_path(&guard.generation), &current)
+            .map_err(|error| RegistryRemovalFailure {
                 error: BackendError::new(
                     ErrorCode::WriteFailed,
                     format!("failed to persist captured removal: {error}"),
                 ),
                 effect_uncertain: true,
-            },
-        )?;
+            })?;
         let receipt = RegistryRemovalReceipt {
             backend_id: current.backend_id.clone(),
             generation: current.generation.clone(),
@@ -299,7 +298,7 @@ impl WorkspaceRegistryAdapter {
             removed,
             project,
         };
-        guard.state = current;
+        self.adopt_committed(&mut guard.state, current);
         Ok(receipt)
     }
 

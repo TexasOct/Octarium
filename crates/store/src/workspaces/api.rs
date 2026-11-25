@@ -7,6 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use arc_swap::ArcSwapOption;
 use octarium_api::{
     error::{BackendError, ErrorCode},
     identity::ResourceKey,
@@ -41,11 +42,12 @@ pub struct WorkspaceRegistryAdapter {
     paths: SplitStorePaths,
     backend_key: WorkspaceRegistryKey,
     state: Arc<Mutex<AdapterState>>,
+    committed: Arc<ArcSwapOption<BackendStateV2>>,
 }
 
 struct AdapterState {
     generation: String,
-    state: BackendStateV2,
+    state: Arc<BackendStateV2>,
 }
 
 enum RegistryMutation<T> {
@@ -119,17 +121,7 @@ impl WorkspaceRegistryAdapter {
                 published
             }
         };
-        Ok(Self {
-            paths,
-            backend_key: WorkspaceRegistryKey {
-                generation,
-                backend_id,
-            },
-            state: Arc::new(Mutex::new(AdapterState {
-                generation: published.generation.clone(),
-                state: published.backend_state,
-            })),
-        })
+        Ok(Self::from_committed(paths, published.backend_state))
     }
 
     /// Adopt an already-published generation validated at the given paths.
@@ -150,16 +142,64 @@ impl WorkspaceRegistryAdapter {
         }
         let published =
             crate::persistence::read_generation(&paths, &activation).map_err(migration_error)?;
-        Ok(Self {
+        Ok(Self::from_committed(paths, published.backend_state))
+    }
+
+    fn from_committed(paths: SplitStorePaths, state: BackendStateV2) -> Self {
+        let generation = state.generation.clone();
+        let backend_id = state.backend_id.clone();
+        let state = Arc::new(state);
+        Self {
             paths,
             backend_key: WorkspaceRegistryKey {
-                generation,
+                generation: generation.clone(),
                 backend_id,
             },
-            state: Arc::new(Mutex::new(AdapterState {
-                generation: published.generation,
-                state: published.backend_state,
-            })),
+            committed: Arc::new(ArcSwapOption::from(Some(Arc::clone(&state)))),
+            state: Arc::new(Mutex::new(AdapterState { generation, state })),
+        }
+    }
+
+    /// Publish in the same order as the serialized adapter writes. Readers
+    /// see a whole committed revision; a writer doing I/O does not gate them.
+    fn adopt_committed(&self, resident: &mut Arc<BackendStateV2>, next: BackendStateV2) {
+        if **resident != next {
+            *resident = Arc::new(next);
+        }
+        if self
+            .committed
+            .load()
+            .as_ref()
+            .is_none_or(|current| !Arc::ptr_eq(current, resident))
+        {
+            self.committed.store(Some(Arc::clone(resident)));
+        }
+    }
+
+    fn committed_state(&self) -> Result<Arc<BackendStateV2>, BackendError> {
+        if self.state.is_poisoned() {
+            return Err(BackendError::new(
+                ErrorCode::WorkerFailed,
+                "registry ownership is poisoned",
+            ));
+        }
+        self.committed.load_full().ok_or_else(|| {
+            BackendError::new(
+                ErrorCode::ReadFailed,
+                "committed registry authority is unavailable",
+            )
+        })
+    }
+
+    fn write_committed(
+        &self,
+        path: &std::path::Path,
+        next: &BackendStateV2,
+    ) -> Result<(), MigrationError> {
+        write_document(path, next).inspect_err(|_| {
+            // A failed receipt can follow rename. Do not keep granting from
+            // the old revision until the durable owner has been re-observed.
+            self.committed.store(None);
         })
     }
 
@@ -178,13 +218,13 @@ impl WorkspaceRegistryAdapter {
             })?;
         let current = self.read_current(generation)?;
         let path = self.paths.backend_state_path(generation);
-        write_document(&path, &current).map_err(|error| {
+        self.write_committed(&path, &current).map_err(|error| {
             BackendError::new(
                 ErrorCode::WriteFailed,
                 format!("failed to flush registry: {error}"),
             )
         })?;
-        *state = current;
+        self.adopt_committed(state, current);
         Ok(state.revision)
     }
 
@@ -303,40 +343,39 @@ impl WorkspaceRegistryAdapter {
         ))
     }
 
-    /// Resolve a registered workspace definition and its owning project.
     pub fn try_registered(
         &self,
         id: &WorkspaceId,
     ) -> Result<Option<(WorkspaceDefinition, ProjectMetadata)>, BackendError> {
-        let state = self.state.try_lock().map_err(|error| match error {
-            std::sync::TryLockError::WouldBlock => {
-                BackendError::new(ErrorCode::Busy, "registry ownership is contended")
-            }
-            std::sync::TryLockError::Poisoned(_) => {
-                BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
-            }
-        })?;
-        if state.state.archived_workspaces.contains(id) {
-            return Ok(None);
+        match self.try_registered_access(id)? {
+            RegistryAccess::Ready(registered) => Ok(registered),
+            RegistryAccess::WouldBlock => Err(BackendError::new(
+                ErrorCode::Busy,
+                "registry ownership is contended",
+            )),
         }
-        Ok(state.state.workspaces.get(id).and_then(|definition| {
-            state
-                .state
-                .projects
-                .get(&definition.project_id)
-                .map(|project| (definition.clone(), project.clone()))
-        }))
     }
 
-    /// Resolve a registered workspace definition and its owning project.
+    /// Resolve the root for a history read without taking the writer lock.
+    pub fn committed_project(&self, id: &WorkspaceId) -> Result<Option<ProjectId>, BackendError> {
+        let state = self.committed_state()?;
+        if state.archived_workspaces.contains(id) {
+            return Ok(None);
+        }
+        Ok(state
+            .workspaces
+            .get(id)
+            .map(|workspace| workspace.project_id.clone()))
+    }
+
     pub fn registered(&self, id: &WorkspaceId) -> Option<(WorkspaceDefinition, ProjectMetadata)> {
-        let state = self.state.lock_or_recover();
-        if state.state.archived_workspaces.contains(id) {
+        let state = self.committed_state().ok()?;
+        if state.archived_workspaces.contains(id) {
             return None;
         }
-        let definition = state.state.workspaces.get(id)?.clone();
-        let project = state.state.projects.get(&definition.project_id)?.clone();
-        Some((definition, project))
+        let definition = state.workspaces.get(id)?;
+        let project = state.projects.get(&definition.project_id)?;
+        Some((definition.clone(), project.clone()))
     }
 
     pub fn archived_workspaces(&self) -> (String, u64, Vec<WorkspaceDefinition>) {
@@ -403,24 +442,24 @@ impl WorkspaceRegistryAdapter {
         let outcome = change(&mut candidate).map_err(backend_state_error)?;
         let result = match outcome {
             RegistryMutation::Unchanged(result) => {
-                *state = candidate;
+                self.adopt_committed(state, candidate);
                 return Ok(result);
             }
             RegistryMutation::Written(result) => result,
         };
         if candidate == original {
-            *state = candidate;
+            self.adopt_committed(state, candidate);
             return Ok(result);
         }
         // Persist before publishing the in-memory change.
         let path = self.paths.backend_state_path(generation);
-        write_document(&path, &candidate).map_err(|error| {
+        self.write_committed(&path, &candidate).map_err(|error| {
             BackendError::new(
                 ErrorCode::WriteFailed,
                 format!("failed to persist registry: {error}"),
             )
         })?;
-        *state = candidate;
+        self.adopt_committed(state, candidate);
         Ok(result)
     }
 
@@ -431,6 +470,7 @@ impl WorkspaceRegistryAdapter {
         if activation.generation != generation
             || activation.backend_id != self.backend_key.backend_id
         {
+            self.committed.store(None);
             return Err(BackendError::new(
                 ErrorCode::StaleService,
                 "registry generation changed",
