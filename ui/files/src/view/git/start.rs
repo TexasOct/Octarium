@@ -107,6 +107,7 @@ impl Drafts {
 
 pub(super) fn body<M: FilesModel>(
     model: Signal<M>,
+    requested: Signal<Option<SetupStep>>,
     copy: GitCopy,
     drafts: Drafts,
     submit: Submit,
@@ -119,12 +120,12 @@ pub(super) fn body<M: FilesModel>(
         .px(px(dimension::FILE_TREE_INSET_X))
         .pb(px(space::SM))
         .child(
-            text(move || heading(&model, copy))
+            text(move || heading(&model, &requested, copy))
                 .modern_type(style::typography::HEADING)
                 .w_full(),
         )
-        .child(text(move || explanation(&model, copy)).modern_secondary())
-        .child(card(model, copy, drafts, submit.clone(), open))
+        .child(text(move || explanation(&model, &requested, copy)).modern_secondary())
+        .child(card(model, requested, copy, drafts, submit.clone(), open))
         // A refused setup action stays beside the card that caused it, with the
         // original detail; it is never a window-level interruption.
         .child(when(
@@ -145,7 +146,20 @@ pub(super) fn body<M: FilesModel>(
         .child(details(model, copy, submit))
 }
 
-fn heading<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
+/// The step on screen: the one the repository's own facts derive, or the one the
+/// toolbar asked for. A request never invents facts; it only opens a form.
+fn active_step<M: FilesModel>(
+    model: &Signal<M>,
+    requested: &Signal<Option<SetupStep>>,
+) -> Option<SetupStep> {
+    requested.get().or_else(|| model.with(|m| m.git().setup_step()))
+}
+
+fn heading<M: FilesModel>(
+    model: &Signal<M>,
+    requested: &Signal<Option<SetupStep>>,
+    copy: GitCopy,
+) -> String {
     model.with(|m| {
         let view = m.git();
         match &view.presence {
@@ -154,7 +168,7 @@ fn heading<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
             GitPresence::ToolMissing => tr(copy, MessageId::GitSetupToolMissingTitle),
             GitPresence::ToolTooOld { .. } => tr(copy, MessageId::GitSetupToolOldTitle),
             GitPresence::Failed => tr(copy, MessageId::GitSetupUnreadableTitle),
-            GitPresence::Repository | GitPresence::Unknown => match view.setup_step() {
+            GitPresence::Repository | GitPresence::Unknown => match active_step(model, requested) {
                 Some(SetupStep::Identity) => tr(copy, MessageId::GitSetupIdentityTitle),
                 Some(SetupStep::FirstCommit) => tr(copy, MessageId::GitSetupFirstCommitTitle),
                 Some(SetupStep::Worktree) => tr(copy, MessageId::GitSetupWorktreeTitle),
@@ -165,10 +179,14 @@ fn heading<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
     })
 }
 
-fn explanation<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
+fn explanation<M: FilesModel>(
+    model: &Signal<M>,
+    requested: &Signal<Option<SetupStep>>,
+    copy: GitCopy,
+) -> String {
     model.with(|m| {
         let view = m.git();
-        match (&view.presence, view.setup_step()) {
+        match (&view.presence, active_step(model, requested)) {
             // Setup steps state only what they need: a heading, the fields and
             // one action. Explanations belong to states the user cannot fix by
             // filling a form.
@@ -201,6 +219,7 @@ fn explanation<M: FilesModel>(model: &Signal<M>, copy: GitCopy) -> String {
 
 fn card<M: FilesModel>(
     model: Signal<M>,
+    requested: Signal<Option<SetupStep>>,
     copy: GitCopy,
     drafts: Drafts,
     submit: Submit,
@@ -279,7 +298,7 @@ fn card<M: FilesModel>(
         ))
         // Identity: a repository created here still needs an author.
         .child(when(
-            move || model.with(|m| m.git().setup_step() == Some(SetupStep::Identity)),
+            move || active_step(&model, &requested) == Some(SetupStep::Identity),
             move || {
                 let drafts = identity_drafts.clone();
                 let submit = identity_submit.clone();
@@ -318,7 +337,7 @@ fn card<M: FilesModel>(
         ))
         // First commit: stage exactly the changed paths the panel just showed.
         .child(when(
-            move || model.with(|m| m.git().setup_step() == Some(SetupStep::FirstCommit)),
+            move || active_step(&model, &requested) == Some(SetupStep::FirstCommit),
             move || {
                 let drafts = commit_drafts.clone();
                 let submit = commit_submit.clone();
@@ -375,7 +394,7 @@ fn card<M: FilesModel>(
         ))
         // Linked worktree: the last optional step of the onboarding flow.
         .child(when(
-            move || model.with(|m| m.git().setup_step() == Some(SetupStep::Worktree)),
+            move || active_step(&model, &requested) == Some(SetupStep::Worktree),
             move || {
                 let drafts = worktree_drafts.clone();
                 let submit = worktree_submit.clone();
@@ -476,7 +495,7 @@ fn card<M: FilesModel>(
         ))
         // Remote: named destination only. No fetch, no reachability claim.
         .child(when(
-            move || model.with(|m| m.git().setup_step() == Some(SetupStep::Remote)),
+            move || active_step(&model, &requested) == Some(SetupStep::Remote),
             move || {
                 let drafts = remote_drafts.clone();
                 let submit = remote_submit.clone();

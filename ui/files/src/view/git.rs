@@ -38,6 +38,7 @@ use octarium_ui_theme::style::{self, ModernStyled, dimension, space};
 
 use super::FilesModel;
 use crate::git::reader::{GitAction, GitIntent, GitPresence, GitScope, GitView};
+use crate::git::setup::SetupStep;
 
 /// Opens a linked worktree the pane just created as an application workspace.
 /// Registration and navigation belong to the host; the pane knows only the
@@ -157,6 +158,9 @@ pub fn git_panel_localized<M: FilesModel>(
     // Fold state is a view concern, keyed by path so a refresh cannot move it to
     // a neighbour. New directories arrive expanded.
     let folded = signal(std::collections::BTreeSet::<String>::new());
+    // A form the reader asked for, not a step the repository derived. It is
+    // cleared as soon as the fact it writes becomes true.
+    let requested = signal(None::<SetupStep>);
     let submit: Rc<dyn Fn(GitIntent) -> Result<(), String>> = Rc::new(move |intent: GitIntent| {
         let scope = intent.scope.clone();
         let result = admit(intent);
@@ -173,6 +177,22 @@ pub fn git_panel_localized<M: FilesModel>(
             }
             view.error.clone()
         })
+    });
+    // Facts settle a request: once the worktree exists or a remote is set, the
+    // form that asked for it has nothing left to say.
+    effect(move || {
+        let (linked, remote_set) = model.with(|m| {
+            let snapshot = m.git().snapshot.as_ref();
+            (
+                snapshot.is_some_and(|s| s.value.worktrees.iter().any(|tree| !tree.main)),
+                snapshot.is_some_and(|s| !s.value.remotes.is_empty()),
+            )
+        });
+        match requested.get() {
+            Some(SetupStep::Worktree) if linked => requested.set(None),
+            Some(SetupStep::Remote) if remote_set => requested.set(None),
+            _ => {}
+        }
     });
     let open = use_context::<GitWorkspaceOpen>();
     let drafts = start::Drafts::new();
@@ -252,6 +272,56 @@ pub fn git_panel_localized<M: FilesModel>(
                         .modern_secondary()
                         .flex_1(),
                 )
+                .child(when(
+                    move || repository(&model),
+                    {
+                        let form = requested;
+                        move || {
+                            let worktree = form;
+                            let remote = form;
+                            let branch_label = move || Some(tr(copy, MessageId::GitSetupWorktreeTitle).into());
+                            let remote_label = move || Some(tr(copy, MessageId::GitSetupRemoteTitle).into());
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(space::XXS))
+                                .child(
+                                    style::icon_action("git-branch")
+                                        .accessibility_label(branch_label)
+                                        // A linked worktree needs a commit to branch from.
+                                        .disabled(move || model.with(|m| m.git().unborn()))
+                                        .selected(move || {
+                                            worktree.get() == Some(SetupStep::Worktree)
+                                        })
+                                        .on_press(move || {
+                                            worktree.set(if worktree.get_untracked()
+                                                == Some(SetupStep::Worktree)
+                                            {
+                                                None
+                                            } else {
+                                                Some(SetupStep::Worktree)
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    style::icon_action("globe")
+                                        .accessibility_label(remote_label)
+                                        .selected(move || {
+                                            remote.get() == Some(SetupStep::Remote)
+                                        })
+                                        .on_press(move || {
+                                            remote.set(if remote.get_untracked()
+                                                == Some(SetupStep::Remote)
+                                            {
+                                                None
+                                            } else {
+                                                Some(SetupStep::Remote)
+                                            });
+                                        }),
+                                )
+                        }
+                    },
+                ))
                 .child(
                     style::icon_action("list")
                         .accessibility_label(move || {
@@ -307,10 +377,12 @@ pub fn git_panel_localized<M: FilesModel>(
                                 // own commits yet.
                                 !repository(&model)
                                     || model.with(|m| m.git().setup_step().is_some())
+                                    || requested.get().is_some()
                             },
                             move || {
                                 start::body(
                                     model,
+                                    requested,
                                     copy,
                                     drafts.clone(),
                                     setup_submit.clone(),
