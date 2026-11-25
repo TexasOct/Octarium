@@ -166,8 +166,7 @@ struct Mounted {
     core: Core<ApproxTextEngine>,
     labels: HashMap<NodeId, String>,
     texts: HashMap<NodeId, String>,
-    frames: HashMap<NodeId, nsh_core::geometry::Bounds<nsh_core::geometry::Points>>,
-    parents: HashMap<NodeId, NodeId>,
+    vertical_scrolls: Vec<NodeId>,
 }
 impl Mounted {
     fn new() -> Self {
@@ -183,13 +182,37 @@ impl Mounted {
             core,
             labels: HashMap::new(),
             texts: HashMap::new(),
-            frames: HashMap::new(),
-            parents: HashMap::new(),
+            vertical_scrolls: Vec::new(),
         };
         ui.commit();
         ui
     }
     fn commit(&mut self) {
+        // The split group positions its grip after measuring the two panels.
+        for _ in 0..24 {
+            let mut events = Vec::new();
+            self.core.take_events(&mut events);
+            for event in events {
+                match event {
+                    nsh_core::element::JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        self.core.component_layout(host, id, &listener, frame);
+                    }
+                    nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                        self.core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+            self.core.run_component_tasks();
+            self.commit_frame();
+        }
+    }
+    fn commit_frame(&mut self) {
         if let Some(batch) = self.core.commit() {
             for item in batch.items {
                 match item {
@@ -208,13 +231,19 @@ impl Mounted {
                     MountItem::Text { id, text, .. } => {
                         self.texts.insert(id, text.text.clone());
                     }
-                    MountItem::Frame { id, frame } => {
-                        self.frames.insert(id, frame);
+                    MountItem::ScrollConfig {
+                        id,
+                        horizontal: false,
+                        ..
+                    } => {
+                        if !self.vertical_scrolls.contains(&id) {
+                            self.vertical_scrolls.push(id);
+                        }
                     }
                     MountItem::Delete { id } => {
                         self.labels.remove(&id);
                         self.texts.remove(&id);
-                        self.frames.remove(&id);
+                        self.vertical_scrolls.retain(|scroll| *scroll != id);
                     }
                     _ => {}
                 }
@@ -263,6 +292,58 @@ fn groups_keep_index_and_disk_independent_and_conflicts_exclusive() {
         ("src/".into(), "a.rs".into())
     );
 }
+#[test]
+fn mounted_split_gives_changes_and_history_separate_resizable_viewports() {
+    let mut ui = Mounted::new();
+    let grip = ui.target("Resize tile");
+    let viewports = |ui: &Mounted| {
+        let mut bounds = ui
+            .vertical_scrolls
+            .iter()
+            .map(|id| {
+                let measured = ui.core.measure(*id).expect("scroll viewport");
+                (measured.page.y.0, measured.frame.size.height.0)
+            })
+            .collect::<Vec<_>>();
+        bounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(bounds.len(), 2, "one vertical viewport per panel");
+        (bounds[0], bounds[1])
+    };
+    let ((top, changes), (bottom, history)) = viewports(&ui);
+    let divider = ui.core.measure(grip).expect("divider geometry");
+    assert!(changes > 0.0 && history > 0.0);
+    assert!(
+        (top + changes + dimension::RESIZE_HANDLE - bottom).abs() <= 1.0,
+        "only the divider separates the panels: {top} + {changes} vs {bottom}"
+    );
+    assert!(divider.frame.size.height.0 > 0.0);
+    assert!((divider.page.y.0 - (top + changes)).abs() <= 1.0);
+    assert!((divider.page.y.0 + divider.frame.size.height.0 - bottom).abs() <= 1.0);
+    assert!(ui.core.component_event(
+        grip,
+        EventKind::AccessibilityAction,
+        &EventPayload::Map(vec![(
+            "actionName",
+            nsh_core::PayloadValue::Str("increment".into())
+        )]),
+    ));
+    ui.commit();
+    let ((_, resized_changes), (_, resized_history)) = viewports(&ui);
+    assert!(resized_changes > changes, "upper viewport must grow");
+    assert!(
+        resized_history < history,
+        "lower viewport must give up the same space"
+    );
+    assert!((resized_changes + resized_history - changes - history).abs() <= 1.0);
+
+    ui.core.set_viewport(Size::new(Points(300.0), Points(250.0)));
+    ui.commit();
+    let ((top, changes), (bottom, history)) = viewports(&ui);
+    assert!(changes >= 90.0 && history >= 90.0);
+    assert!((top + changes + dimension::RESIZE_HANDLE - bottom).abs() <= 1.0);
+    assert!(bottom + history <= 250.0);
+}
+
 #[test]
 fn mounted_history_shows_a_commit_and_its_author() {
     let ui = Mounted::new();
@@ -402,7 +483,9 @@ fn onboarding_offers_a_linked_worktree_only_until_one_exists() {
     ui.press(create);
     INTENTS.with(|slot| {
         let intents = slot.borrow();
-        let intent = intents.last().expect("worktree creation dispatches one intent");
+        let intent = intents
+            .last()
+            .expect("worktree creation dispatches one intent");
         match &intent.action {
             GitAction::Mutate(GitMutation::AddWorktree { path, checkout }) => {
                 // The pane derives a sibling destination from the resolved root.
