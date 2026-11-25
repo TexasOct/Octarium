@@ -247,6 +247,11 @@ impl Coverage {
     }
 
     fn apply_mask(&self, layout: Option<([f32; 2], &Regions)>) {
+        octarium_ui_terminal::perf::count(if layout.is_some() {
+            octarium_ui_terminal::perf::Counter::MaskRebuild
+        } else {
+            octarium_ui_terminal::perf::Counter::MaskClear
+        });
         let layer: Option<Retained<AnyObject>> = unsafe { msg_send![&*self.parent, layer] };
         if let Some(layer) = layer {
             unsafe {

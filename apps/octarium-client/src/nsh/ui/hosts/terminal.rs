@@ -7,8 +7,8 @@ use octarium_ui_terminal::view::{
     terminal_actions, terminal_body, terminal_input_recovery, terminal_tab_state,
 };
 
-use crate::nsh::window::ViewState;
 pub(crate) use crate::nsh::window::pane::terminal::Projection;
+use crate::nsh::window::{ViewState, pane::projection::Pane};
 
 /// One permanently parented native host per exact binding, never per active tab.
 pub(crate) fn retained(
@@ -24,7 +24,18 @@ pub(crate) fn retained(
     let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
     let notifications = use_context::<crate::nsh::ui::notifications::Notifications>()
         .expect("retained terminals require the window toast host");
-    if octarium_ui_terminal::memory::enabled() {
+    if octarium_ui_terminal::perf::enabled() {
+        // One report owner per window; per-terminal reporters would multiply
+        // process-wide deltas. Also carries the opt-in memory line.
+        set_interval(Duration::from_secs(5), || {
+            octarium_ui_terminal::perf::report();
+            if let Some(stats) = octarium_ui_terminal::memory::snapshot() {
+                // Explicit developer diagnostic: fixed numeric counters only,
+                // never terminal/chat text, paths, titles or input.
+                eprintln!("terminal-memory {stats:?}");
+            }
+        });
+    } else if octarium_ui_terminal::memory::enabled() {
         set_interval(Duration::from_secs(5), || {
             if let Some(stats) = octarium_ui_terminal::memory::snapshot() {
                 // Explicit developer diagnostic: fixed numeric counters only,
@@ -33,10 +44,13 @@ pub(crate) fn retained(
             }
         });
     }
+    use octarium_ui_terminal::perf::{Counter, count};
+    count(Counter::SceneRender);
     let bindings = signal_with(Vec::new(), SignalEquals::Never);
     let connection = state.connection.clone();
     let composing = state.terminal_composing;
     set_interval(Duration::from_millis(16), move || {
+        count(Counter::BindingsTick);
         if !composing.get_untracked()
             && let Some(next) = connection.as_ref().and_then(|c| c.terminal_bindings())
             && bindings.with_untracked(|old| old != &next)
@@ -189,10 +203,27 @@ pub(crate) fn retained(
             });
             let focus_state = state.clone();
             set_interval(Duration::from_millis(16), move || {
+                count(Counter::FocusTick);
                 focus_state.try_terminal_focus(
                     request,
                     visible.get_untracked() && !occlusion.is_some_and(|o| o.blocked()),
                 );
+            });
+            // Ctrl-D at a shell prompt ends the process with code zero. The tab
+            // then has nothing to keep alive: retire it exactly like its × would,
+            // without a decision dialog for a process that is already gone.
+            let clean_exit = octarium_ui_terminal::view::terminal_clean_exit(leaf.clone(), None);
+            let exit_state = state.clone();
+            let retired = signal(false);
+            effect(move || {
+                if retired.get() || !clean_exit.get() {
+                    return;
+                }
+                let Some(id) = owner.get_untracked() else {
+                    return;
+                };
+                retired.set(true);
+                Pane::new(&exit_state.for_leaf(id.0)).close_settled(&PaneItem::Terminal(request));
             });
             let focus = element_ref();
             let active = state.clone();

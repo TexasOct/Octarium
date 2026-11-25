@@ -482,25 +482,37 @@ impl Pane {
     /// Shared ×, menu and keyboard entry. Native closes retain exact custody.
     pub(crate) fn close(&self, item: &PaneItem) {
         if !self.close_unopened_file(item) {
-            self.request_close(Some(item));
+            let _ = self.request_close(Some(item));
         }
     }
     pub(crate) fn close_leaf(&self) {
-        self.request_close(None);
+        let _ = self.request_close(None);
     }
-    fn request_close(&self, item: Option<&PaneItem>) {
-        if self.state.navigation_blocked() {
+    /// Close a tab whose process already ended with success.
+    ///
+    /// The same capture the × queues is confirmed at once: nothing can be lost
+    /// by a process that is gone, so a decision dialog would only ask again.
+    pub(crate) fn close_settled(&self, item: &PaneItem) {
+        if self.close_unopened_file(item) {
             return;
+        }
+        if let Some(id) = self.request_close(Some(item)) {
+            let _ = self.confirm_close(id);
+        }
+    }
+    fn request_close(&self, item: Option<&PaneItem>) -> Option<u64> {
+        if self.state.navigation_blocked() {
+            return None;
         }
         let id = self.state.leaf_id();
         if !self.state.topology.with_untracked(|t| t.contains(id)) {
-            return;
+            return None;
         }
         let items = match item {
             Some(item) if self.items.with_untracked(|items| items.contains(item)) => {
                 vec![item.clone()]
             }
-            Some(_) => return,
+            Some(_) => return None,
             None => self.items.get_untracked(),
         };
         let capture = self.state.model.with_untracked(|m| {
@@ -554,13 +566,18 @@ impl Pane {
             // A close decision supersedes pending navigation permanently, even
             // if it is cancelled before the next frame observes the receipt.
             self.state.cancel_file_preparation();
-            self.state.closes.update(|q| {
-                q.request(capture);
-            });
+            let mut queue = self.state.closes.get_untracked();
+            let id = queue.request(capture);
+            if id.is_none() {
+                queue.unavailable = true;
+            }
+            self.state.closes.set(queue);
+            id
         } else {
             self.state.closes.update(|q| q.unavailable = true);
+            // Missing identity is not empty/success: leave the original tab intact.
+            None
         }
-        // Missing identity is not empty/success: leave the original tab intact.
     }
     pub(crate) fn cancel_close(&self, id: u64) {
         if self.state.navigation_blocked() {

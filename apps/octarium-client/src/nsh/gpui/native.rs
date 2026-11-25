@@ -158,6 +158,7 @@ impl Host {
     }
 
     fn place(&mut self, bounds: Option<Bounds<Pixels>>) {
+        octarium_ui_terminal::perf::count(octarium_ui_terminal::perf::Counter::Place);
         self.placed =
             bounds.is_some_and(|b| f32::from(b.size.width) > 0.0 && f32::from(b.size.height) > 0.0);
         let Some(surface) = &self.surface else {

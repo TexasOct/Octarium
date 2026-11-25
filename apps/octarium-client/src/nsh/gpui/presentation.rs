@@ -36,9 +36,17 @@ pub(in crate::nsh) fn capture_clips() -> Option<CapturedClips> {
 }
 
 fn measured(element: ElementRef) -> Signal<Option<[f32; 4]>> {
+    // Measure at display rate only while the slot is settling. An unchanged slot
+    // re-polls at half rate instead of waking the engine 60 times a second.
+    const FAST: Duration = Duration::from_millis(16);
+    const SETTLED: Duration = Duration::from_millis(33);
+    const FAST_TICKS: u32 = 12;
+    let legacy = octarium_ui_terminal::perf::legacy();
     let bounds = signal(None::<[f32; 4]>);
     spawn(async move {
+        let mut quiet = 0u32;
         loop {
+            octarium_ui_terminal::perf::count(octarium_ui_terminal::perf::Counter::MeasureTick);
             let next = element.measure().await.map(|m| {
                 [
                     m.page.x.0,
@@ -47,10 +55,23 @@ fn measured(element: ElementRef) -> Signal<Option<[f32; 4]>> {
                     m.frame.size.height.0,
                 ]
             });
+            if next.is_some() {
+                octarium_ui_terminal::perf::count(
+                    octarium_ui_terminal::perf::Counter::MeasureResolved,
+                );
+            }
             if bounds.get() != next {
                 bounds.set(next);
+                quiet = 0;
+            } else {
+                quiet = quiet.saturating_add(1);
             }
-            timer(Duration::from_millis(16)).await;
+            timer(if legacy || quiet < FAST_TICKS {
+                FAST
+            } else {
+                SETTLED
+            })
+            .await;
         }
     });
     bounds
@@ -133,6 +154,9 @@ pub(in crate::nsh) fn install(focus_gate: super::native::FocusGate) {
                     .w(px(0.))
                     .h(px(0.))
                     .prop("gpuiLayout", move || {
+                        octarium_ui_terminal::perf::count(
+                            octarium_ui_terminal::perf::Counter::LayoutProp,
+                        );
                         let bounds = bounds.get();
                         let holes = bounds
                             .map(|b| {

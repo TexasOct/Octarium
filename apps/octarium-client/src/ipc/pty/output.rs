@@ -470,7 +470,11 @@ impl OutputStream {
             OutputMessage::Metadata(bytes) => {
                 inbox.metadata = serde_json::from_slice(&bytes).map_err(|_| {
                     BackendError::new(ErrorCode::InvalidInput, "invalid PTY metadata")
-                })?
+                })?;
+                if octarium_ui_terminal::perf::trace() {
+                    // Presence only: which half of the pipeline has the agent.
+                    eprintln!("pty-metadata agent={}", inbox.metadata.agent.is_some());
+                }
             }
             OutputMessage::End { .. } => inbox.ended = true,
             _ => {
@@ -497,7 +501,16 @@ impl OutputStream {
                 .unwrap_or_else(|| "PTY output revoked".into()));
         }
         if next > inbox.cursor || next < inbox.parsed_next {
-            return Err("PTY parsed cursor outside current generation".into());
+            // Numbers, never content: the only way to tell a stale generation
+            // from credit that moved before the parser did.
+            return Err(format!(
+                "PTY parsed cursor outside current generation \
+                 (parsed={next} expected={}..={} generation={} received={})",
+                inbox.parsed_next,
+                inbox.cursor,
+                inbox.consumer_generation,
+                inbox.received_generation
+            ));
         }
         let generation = inbox.consumer_generation;
         let released = (next - inbox.parsed_next) as usize;
