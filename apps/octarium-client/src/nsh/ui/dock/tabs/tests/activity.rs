@@ -220,15 +220,17 @@ fn production_tab_keeps_equal_status_brand_and_title_gaps() {
         group_id = parents[&group_id];
         let group = core.measure(group_id).unwrap();
         if group.frame.size.width.0 > dimension::ICON + 0.5 {
-            let status_to_brand = brand.page.x.0 - group.page.x.0 - dimension::TAB_STATUS_SLOT;
+            // The light belongs to the brand mark; the title keeps the tab's
+            // content rhythm, so the two gaps are deliberately different.
+            let light_to_brand = brand.page.x.0 - group.page.x.0 - dimension::STATUS_DOT;
             let brand_to_title = title.page.x.0 - brand.page.x.0 - brand.frame.size.width.0;
             assert!(
-                (status_to_brand - dimension::TAB_GAP).abs() <= 0.5,
-                "status to brand: {status_to_brand}"
+                (light_to_brand - dimension::TAB_STATUS_GAP).abs() <= 0.5,
+                "light to brand: {light_to_brand}"
             );
             assert!(
-                (brand_to_title - status_to_brand).abs() <= 0.5,
-                "status/logo/title must use equal gaps: {status_to_brand} != {brand_to_title}"
+                (brand_to_title - dimension::TAB_GAP).abs() <= 0.5,
+                "brand to title: {brand_to_title}"
             );
             break;
         }
@@ -403,9 +405,9 @@ fn reduce_motion_disables_the_running_pulse_on_both_surfaces() {
 }
 
 #[test]
-fn only_a_live_or_failed_status_reserves_a_light() {
+fn a_session_reserves_a_light_while_a_terminal_glyph_is_its_own() {
     let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 320.0);
-    let lit = dimension::TAB_STATUS_SLOT + dimension::TAB_MARK_GAP;
+    let light = dimension::STATUS_DOT + dimension::TAB_STATUS_GAP;
     for label in ["native normal", "native finished unread"] {
         assert!(
             (decoration_width(&app, label) - dimension::ICON).abs() <= 0.5,
@@ -414,23 +416,15 @@ fn only_a_live_or_failed_status_reserves_a_light() {
     }
     for label in ["native running", "native error"] {
         assert!(
-            (decoration_width(&app, label) - lit - dimension::ICON).abs() <= 1.0,
-            "{label}: one status slot before the brand"
+            (decoration_width(&app, label) - light - dimension::ICON).abs() <= 1.0,
+            "{label}: one light on the brand mark"
         );
     }
-    for label in ["terminal normal"] {
+    for label in ["terminal normal", "terminal running", "terminal error"] {
         assert!(
             (decoration_width(&app, label) - dimension::ICON * 2.0 - dimension::TAB_MARK_GAP).abs()
                 <= 1.0,
-            "{label}: type glyph and brand only"
-        );
-    }
-    for label in ["terminal running", "terminal error"] {
-        assert!(
-            (decoration_width(&app, label) - lit - dimension::ICON * 2.0 - dimension::TAB_MARK_GAP)
-                .abs()
-                <= 1.0,
-            "{label}: the light leads the type glyph and brand"
+            "{label}: the glyph is type and status, so no light is added beside it"
         );
     }
 }
@@ -470,7 +464,7 @@ fn both_surfaces_preserve_authored_brand_fills_in_every_status() {
 }
 
 #[test]
-fn terminal_tabs_keep_their_type_glyph_and_brand_under_one_leading_light() {
+fn terminal_tabs_light_the_type_glyph_itself_and_keep_the_brand_static() {
     let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 480.0);
     for label in ["terminal normal", "terminal running", "terminal error"] {
         let root = app.labels[label];
@@ -492,18 +486,31 @@ fn terminal_tabs_keep_their_type_glyph_and_brand_under_one_leading_light() {
             .collect();
         icons.sort_by(|a, b| a.1.page.x.0.total_cmp(&b.1.page.x.0));
         assert_eq!(icons.len(), 2, "{label}: type glyph followed by brand");
-        assert!(
+        let glyph = icons[0].0;
+        let brand = icons[1].0;
+        assert_eq!(
             app.styles
-                .get(&icons[0].0)
-                .is_none_or(|s| s.animation.is_none()),
-            "{label}: the type glyph is not a status"
+                .get(&glyph)
+                .is_some_and(|s| s.animation.is_some()),
+            label == "terminal running",
+            "{label}: the glyph itself is the light"
         );
         assert!(
-            app.styles
-                .get(&icons[1].0)
-                .is_none_or(|s| s.animation.is_none()),
+            app.styles.get(&brand).is_none_or(|s| s.animation.is_none()),
             "{label}: the brand stays static"
         );
+        let dots = app
+            .styles
+            .iter()
+            .filter(|(id, _)| within(**id))
+            .filter(|(id, _)| {
+                app.core.measure(**id).is_some_and(|bounds| {
+                    bounds.frame.size.width.0 == dimension::STATUS_DOT
+                        && bounds.frame.size.height.0 == dimension::STATUS_DOT
+                })
+            })
+            .count();
+        assert_eq!(dots, 0, "{label}: no second light beside the glyph");
         let lit = app
             .styles
             .iter()
@@ -512,13 +519,20 @@ fn terminal_tabs_keep_their_type_glyph_and_brand_under_one_leading_light() {
         assert_eq!(
             lit,
             usize::from(label == "terminal running"),
-            "{label}: only a running tab pulses, and it pulses the light"
+            "{label}: only a running terminal animates"
+        );
+        // The glyph keeps the leading edge in every state, so a terminal tab
+        // never shifts when its status changes.
+        assert!(
+            (icons[0].1.page.x.0 - app.core.measure(app.labels[label]).unwrap().page.x.0).abs()
+                <= 0.5,
+            "{label}: the glyph owns the leading edge"
         );
     }
 }
 
 #[test]
-fn light_sits_in_its_own_slot_left_of_the_brand() {
+fn the_light_sits_on_its_mark_not_before_the_tab() {
     let app = MenuHarness::new(&Root::new::<MarksFixture>(|| ()), 400.0, 320.0);
     for label in ["native running", "native error"] {
         let root = app.labels[label];
@@ -553,9 +567,10 @@ fn light_sits_in_its_own_slot_left_of_the_brand() {
             .unwrap();
         let bounds = app.core.measure(root).unwrap();
         assert!(
-            (bounds.page.x.0 + dimension::TAB_STATUS_SLOT - brand.page.x.0).abs()
-                <= dimension::TAB_MARK_GAP + 0.5,
-            "{label}: light, then the brand gap"
+            (brand.page.x.0 - bounds.page.x.0 - dimension::STATUS_DOT - dimension::TAB_STATUS_GAP)
+                .abs()
+                <= 0.5,
+            "{label}: the light sits on the mark it reports on"
         );
     }
 }

@@ -1,6 +1,6 @@
 //! Tab decorations never own the activity lifecycle or recolor authored brands.
-use octarium_ui_surface::dock::marks::activity_dot;
-use octarium_ui_theme::style::{self, ColorRole};
+use octarium_ui_surface::dock::marks::{status_glyph, status_mark};
+use octarium_ui_theme::style;
 use resource::Mark;
 
 use super::*;
@@ -23,21 +23,15 @@ pub(super) fn leading(row: ReadSignal<TabRow>) -> impl IntoElement {
                     .flex_none()
                     .into_element()
                 }
-                Mark::Session(_) => view()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(dimension::TAB_MARK_GAP))
-                    .child(activity_dot(status))
-                    .child(brand(row))
-                    .into_element(),
+                Mark::Session(_) => status_mark(status, brand(row)).into_element(),
+                // The terminal glyph is its own light, so no dot leads it and
+                // the tab keeps one width in every state. The agent brand stays
+                // an identity mark after the tab gap, never tinted or pulsed.
                 Mark::Terminal(_) => view()
                     .flex_row()
                     .items_center()
                     .gap(px(dimension::TAB_MARK_GAP))
-                    .child(activity_dot(status))
-                    // A type mark, not a status: the light alone carries the
-                    // three states, so this glyph never pulses or turns red.
-                    .child(style::icon("terminal").text_color(style::color(ColorRole::Text)))
+                    .child(status_glyph(status, "terminal"))
                     .child(when(move || row.with(agent).is_some(), move || brand(row)))
                     .into_element(),
             }
