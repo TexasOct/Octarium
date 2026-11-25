@@ -404,10 +404,16 @@ pub fn git_panel_localized<M: FilesModel>(
                 // Two zones, one grip: changes above, history below. The reader
                 // decides which one gets the room.
                 .child(
-                    octarium_ui_theme::style::quiet_scroll()
+                    view()
+                        .flex_col()
+                        .flex_none()
                         .h(move || px(split.get()))
                         .min_h(px(0.0))
                         .child(
+                            octarium_ui_theme::style::quiet_scroll()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .child(
                             view()
                                 .px(px(dimension::FILE_TREE_INSET_X))
                                 .pb(px(space::SM))
@@ -447,6 +453,7 @@ pub fn git_panel_localized<M: FilesModel>(
                             move || presentation::status(model, copy),
                         ))
                         ),
+                            ),
                     ),
                 )
                 .child(
@@ -473,6 +480,11 @@ pub fn git_panel_localized<M: FilesModel>(
                         ),
                 )
                 .child(
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(
                     octarium_ui_theme::style::quiet_scroll()
                         .flex_1()
                         .min_h(px(0.0))
@@ -510,18 +522,9 @@ pub fn git_panel_localized<M: FilesModel>(
                             })
                             .modern_secondary(),
                         )
-                        .child(virtual_list(
-                            move || history_rows.with(Vec::len),
-                            move |position| {
-                                let index = position.index();
-                                let history = history.clone();
-                                each(
-                                    move || {
-                                        history_rows.with(|rows| {
-                                            rows.get(index).cloned().into_iter().collect::<Vec<_>>()
-                                        })
-                                    },
-                                    |row| HistoryIdentity(row.0.clone(), row.2.clone()),
+                        .child(each(
+                            move || history_rows.get(),
+                            |row| HistoryIdentity(row.0.clone(), row.2.clone()),
                             move |commit, _| {
                                 let history = history.clone();
                                 let row = commit.get_untracked();
@@ -598,8 +601,6 @@ pub fn git_panel_localized<M: FilesModel>(
                                                     .whitespace_nowrap(),
                                             ),
                                     )
-                            },
-                                )
                             },
                         ))
                         .child(
@@ -787,6 +788,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                     .font_family("monospace"),
                                 ),
                         ),
+                    ),
                 ),
         )
 }
