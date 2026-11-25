@@ -108,6 +108,15 @@ impl Worker {
         }
         let agent = runtime.agent_snapshot();
         if self.agent != agent {
+            if crate::perf::trace()
+                && let Some(agent) = agent.as_deref()
+            {
+                // Fixed facts only: which product, which lifecycle stage.
+                eprintln!(
+                    "terminal-agent observed kind={:?} lifecycle={:?}",
+                    agent.kind, agent.lifecycle
+                );
+            }
             self.agent = agent;
             self.dirty = true;
         }
@@ -134,6 +143,7 @@ impl Worker {
             ];
             self.size = runtime.size();
             self.title = runtime.title();
+            self.clipboard = runtime.clipboard();
             self.dirty = true;
         }
     }
@@ -154,6 +164,7 @@ impl Worker {
             detail: self.detail.clone(),
             no_process: self.no_process,
             title: self.title.clone(),
+            clipboard: self.clipboard.clone(),
             agent: self.agent.clone(),
             resume_selection: self.resume_selection.clone(),
             size: self.size,

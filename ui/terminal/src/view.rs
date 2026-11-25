@@ -16,6 +16,7 @@ mod agent;
 mod appkit;
 mod body;
 mod brand;
+mod copy;
 mod links;
 mod mailbox;
 mod observation;
@@ -27,7 +28,7 @@ mod tab;
 pub use body::{
     TerminalActions, TerminalCloseDecision, TerminalClosePhase, TerminalInputFailure,
     TerminalInputRecovery, TerminalTabState, terminal_actions, terminal_agent, terminal_body,
-    terminal_input_recovery, terminal_tab_state,
+    terminal_clean_exit, terminal_input_recovery, terminal_tab_state,
 };
 pub use brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
@@ -42,6 +43,8 @@ const FILE_OPEN_EVENT: &str = "terminal-file-open";
 const COMPOSITION_EVENT: &str = "terminal-composition";
 pub const COMPONENT: &str = "octarium/terminal-grid";
 pub const FRAME_PROP: &str = "frame";
+/// OSC 52 clipboard write from a program, applied once per serial.
+pub const CLIPBOARD_PROP: &str = "clipboard";
 pub const EVENT: &str = "terminal";
 pub fn register(components: &nsh_platform_macos::Components) {
     appkit::register(components);

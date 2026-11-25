@@ -82,3 +82,38 @@ fn terminal_control_keys_are_not_application_actions() {
         b"\x1b[200~a\nb\nc\n\x1b[201~"
     );
 }
+
+#[test]
+fn kitty_disambiguate_reports_modified_enter_and_escape_only_when_requested() {
+    let disambiguate = TermMode::DISAMBIGUATE_ESC_CODES;
+    let shift = Modifiers::new(true, false, false, false);
+    // An agent CLI that wants Shift+Enter as a newline enables the mode first.
+    assert_eq!(
+        encode_key(disambiguate, Key::Enter, shift, None),
+        Some(b"\x1b[13;2u".to_vec())
+    );
+    assert_eq!(
+        encode_key(
+            disambiguate,
+            Key::Escape,
+            Modifiers::new(false, false, true, false),
+            None
+        ),
+        Some(b"\x1b[27;5u".to_vec())
+    );
+    // Without the mode nothing changes: Shift+Enter is still Return.
+    assert_eq!(
+        encode_key(TermMode::empty(), Key::Enter, shift, None),
+        Some(b"\r".to_vec())
+    );
+    // Unmodified keys keep their legacy bytes even in disambiguate mode.
+    assert_eq!(
+        encode_key(disambiguate, Key::Enter, Modifiers::default(), None),
+        Some(b"\r".to_vec())
+    );
+    // Other keys keep their xterm encoding in the same mode.
+    assert_eq!(
+        encode_key(disambiguate, Key::Tab, shift, None),
+        Some(b"\x1b[Z".to_vec())
+    );
+}

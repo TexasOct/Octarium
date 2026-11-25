@@ -21,7 +21,7 @@ pub(super) fn resolve(ink: Ink, theme: Theme, frame: &Frame) -> [u8; 3] {
 }
 
 /// Block and linear selections hit different cells for the same endpoints.
-fn selected(selection: Option<&Selection>, line: i32, column: u16) -> bool {
+pub(super) fn selected(selection: Option<&Selection>, line: i32, column: u16) -> bool {
     let Some(selection) = selection else {
         return false;
     };
@@ -137,8 +137,8 @@ pub(super) fn glyph(text: &str) -> bool {
     !text.is_empty()
 }
 
-/// Stateless draw-region culling, not frame damage. Full invalidation remains
-/// full invalidation; no adopted frame is mistaken for a painted baseline.
+/// Stateless draw-region culling, not frame damage. A draw culls to the dirty
+/// rectangle the view was given; [`damage`] decides what that rectangle is.
 #[derive(Clone, Copy)]
 pub(super) struct Rows {
     first: f64,
@@ -177,4 +177,54 @@ impl Rows {
         let row = f64::from(line) + offset as f64;
         row >= self.first && row <= self.last
     }
+}
+
+/// What one retained frame changed relative to the frame it replaced.
+///
+/// Exact and allocation-free: both frames must cover the same viewport in the
+/// same cell order, otherwise the caller invalidates everything. Rows are
+/// inclusive viewport rows (`cell.line + frame.offset`), which is the space
+/// [`Rows`] culls in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Damage {
+    All,
+    None,
+    Rows([i32; 2]),
+}
+
+pub(super) fn damage(old: &Frame, new: &Frame) -> Damage {
+    // A different viewport, palette projection or selection is not a row diff:
+    // selection is painted from this field, not from cell background ink.
+    if old.rows != new.rows
+        || old.columns != new.columns
+        || old.offset != new.offset
+        || old.selection != new.selection
+        || old.overrides != new.overrides
+        || old.cells.len() != new.cells.len()
+    {
+        return Damage::All;
+    }
+    let mut first = i32::MAX;
+    let mut last = i32::MIN;
+    let mut rows = |row: i32| {
+        first = first.min(row);
+        last = last.max(row);
+    };
+    for (before, after) in old.cells.iter().zip(new.cells.iter()) {
+        // Same-viewport cells that moved mean the frame is not comparable by row.
+        if before.line != after.line || before.column != after.column {
+            return Damage::All;
+        }
+        if before != after {
+            rows(after.line + new.offset as i32);
+        }
+    }
+    if old.cursor != new.cursor {
+        rows(old.cursor.line + old.offset as i32);
+        rows(new.cursor.line + new.offset as i32);
+    }
+    if first > last {
+        return Damage::None;
+    }
+    Damage::Rows([first, last])
 }

@@ -17,9 +17,13 @@ pub fn terminal_body(
     let focus = leaf.focus.clone();
     if let Some(focus) = &focus {
         (focus.register)(native_ref);
-        set_interval(std::time::Duration::from_millis(100), move || {
-            native_ref.command("observeFocus", serde_json::Value::Null)
-        });
+        if crate::perf::legacy() {
+            // Measurement switch only: the timer that forced a whole-scene
+            // repaint every 100 ms per mounted terminal.
+            set_interval(std::time::Duration::from_millis(100), move || {
+                native_ref.command("observeFocus", serde_json::Value::Null)
+            });
+        }
     }
     assert!(
         !observed.body_mounted.get(),
@@ -32,6 +36,7 @@ pub fn terminal_body(
         frame,
         geometry,
         stroke,
+        clipboard,
         failure,
         failure_id,
         confirmation,
@@ -114,6 +119,12 @@ pub fn terminal_body(
                     controller.set_default_colors(theme.foreground, theme.background);
                     serde_json::to_value(theme).expect("terminal theme")
                 })
+                .prop("clipboard", move || {
+                    clipboard
+                        .get()
+                        .map(|(serial, text)| serde_json::json!({ "serial": serial, "text": text }))
+                        .unwrap_or(serde_json::Value::Null)
+                })
                 .prop("stroke", move || {
                     stroke
                         .get()
@@ -130,6 +141,12 @@ pub fn terminal_body(
                     let visible = leaf.visible.clone();
                     let composing = observed.composing;
                     move || {
+                        // The host decides visibility, including whether an NSH card
+                        // covers this slot. `Occlusion::blocked()` is focus custody,
+                        // not pixels: focus-only guards (notifications, layout
+                        // overlays) set it while covering nothing, so hiding on it
+                        // made the grid invisible until an IME composition pinned it.
+                        // Marked text still pins display during composition.
                         serde_json::Value::Bool(
                             composing.get() || visible.as_ref().is_none_or(|visible| visible()),
                         )

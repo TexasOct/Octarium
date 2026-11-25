@@ -1210,6 +1210,7 @@ fn deliver_close_update(
 ) {
     observed.update(observation::Update {
         stroke: None,
+        clipboard: None,
         geometry: None,
         frame: None,
         status: next,

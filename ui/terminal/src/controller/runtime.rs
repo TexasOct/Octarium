@@ -8,7 +8,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -67,6 +67,9 @@ struct State {
     close_receipt: Mutex<Option<Result<(), String>>>,
     control_error: Mutex<Option<String>>,
     replies_drained: AtomicBool,
+    /// Latest program-requested clipboard write: monotonic serial and text.
+    clipboard: Mutex<Option<(u64, String)>>,
+    clipboard_serial: AtomicU64,
 }
 
 impl State {
@@ -104,6 +107,23 @@ impl ReplySink {
     }
 }
 
+/// Largest program-requested clipboard write this terminal accepts. It is text,
+/// not a file: anything larger is truncated at a character boundary, never
+/// buffered unbounded and never split mid-scalar.
+const MAX_CLIPBOARD: usize = 256 << 10;
+
+fn bounded_clipboard(mut text: String) -> String {
+    if text.len() <= MAX_CLIPBOARD {
+        return text;
+    }
+    let mut end = MAX_CLIPBOARD;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text
+}
+
 /// Alacritty's event boundary has no toolkit dependency.
 ///
 /// Match the GPUI baseline: format color replies immediately from renderer
@@ -130,7 +150,29 @@ impl EventListener for TerminalEvents {
                 index,
                 *self.state.colors.lock_or_recover(),
             ))),
-            Event::ClipboardLoad(_, format) => Some(format("")),
+            // OSC 52 write: a program asks the system clipboard to take text.
+            // Only the bounded payload crosses the thread boundary; the UI side
+            // writes the pasteboard and never blocks this parser.
+            Event::ClipboardStore(_, text) => {
+                let text = bounded_clipboard(text);
+                if !text.is_empty() {
+                    let serial = self
+                        .state
+                        .clipboard_serial
+                        .fetch_add(1, Ordering::AcqRel)
+                        .saturating_add(1);
+                    *self.state.clipboard.lock_or_recover() = Some((serial, text));
+                    crate::perf::count(crate::perf::Counter::ClipboardStore);
+                }
+                None
+            }
+            // OSC 52 read: refusing is the private default. The empty reply is
+            // what this terminal already advertised, so nothing changes for a
+            // program that asked.
+            Event::ClipboardLoad(_, format) => {
+                crate::perf::count(crate::perf::Counter::ClipboardLoadDenied);
+                Some(format(""))
+            }
             Event::TextAreaSizeRequest(format) => {
                 let size = *self.state.size.lock_or_recover();
                 Some(format(WindowSize {
@@ -215,6 +257,8 @@ impl Runtime {
             close_receipt: Mutex::new(None),
             control_error: Mutex::new(None),
             replies_drained: AtomicBool::new(false),
+            clipboard: Mutex::new(None),
+            clipboard_serial: AtomicU64::new(0),
         });
         let replies = Arc::new(Mutex::new(Vec::new()));
         let events = || TerminalEvents {
@@ -374,6 +418,14 @@ impl Runtime {
             .lock_or_recover()
             .scroll_display(alacritty_terminal::grid::Scroll::Delta(delta));
         self.state.dirty.store(true, Ordering::Release);
+    }
+}
+
+impl Runtime {
+    /// Latest program-requested clipboard write, if any. Inherent: it is read by
+    /// the concrete runtime, not by the generic settlement shape.
+    pub(super) fn clipboard(&self) -> Option<(u64, String)> {
+        self.state.clipboard.lock_or_recover().clone()
     }
 }
 

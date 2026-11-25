@@ -178,3 +178,57 @@ fn gap_discards_old_sync_bytes_without_acknowledging_them_as_parsed() {
         CloseSettlement::Settled(Ok(()))
     ));
 }
+
+#[test]
+fn an_osc_prefix_held_across_pulls_never_credits_more_than_the_parser_took() {
+    let shared = Arc::new(Shared::default());
+    let runtime = Runtime::observe(
+        Box::new(EventPty(shared.clone())),
+        octarium_domain::workspace::WorkspaceTerminalId::new(),
+    )
+    .unwrap();
+    // 1: an OSC that still matches only iTerm2's introducer. Everything after
+    //    the escape is held, so no byte may be credited yet.
+    let first = b"\x1b]1337;Fi";
+    let mut next = 100 + first.len() as u64;
+    shared.push(first, next, PtyStatus::Running, false);
+    until(|| !shared.parsed.lock().unwrap().is_empty());
+    assert!(
+        shared
+            .parsed
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|parsed| *parsed == 100),
+        "held bytes must not be credited"
+    );
+    // 2: a synchronized update starts. The held prefix still belongs to the
+    //    sequence, not to the parser.
+    let second = b"\x1b[?2026h";
+    next += second.len() as u64;
+    shared.push(second, next, PtyStatus::Running, false);
+    let after_sync = shared.parsed.lock().unwrap().len();
+    until(|| shared.parsed.lock().unwrap().len() > after_sync);
+    // 3: the sequence is not an image after all, so its bytes reach the parser
+    //    inside that synchronized update. Credit must never move backwards.
+    let third = b"x=1\x1b\\";
+    next += third.len() as u64;
+    shared.push(third, next, PtyStatus::Running, false);
+    let after_flush = shared.parsed.lock().unwrap().len();
+    until(|| shared.parsed.lock().unwrap().len() > after_flush);
+    {
+        let parsed = shared.parsed.lock().unwrap();
+        assert!(
+            parsed.windows(2).all(|window| window[0] <= window[1]),
+            "reported credit must be monotonic: {parsed:?}"
+        );
+        assert!(parsed.iter().all(|parsed| *parsed <= next));
+    }
+    shared.push(b"", next, PtyStatus::Exited { code: 0 }, false);
+    until(|| runtime.exited());
+    assert!(
+        runtime.state.error.lock().unwrap().is_none(),
+        "no observation error: {:?}",
+        runtime.state.error.lock().unwrap()
+    );
+}

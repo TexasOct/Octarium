@@ -15,7 +15,7 @@ pub use self::{
     actions::{
         TerminalActions, TerminalCloseDecision, TerminalClosePhase, TerminalInputFailure,
         TerminalInputRecovery, TerminalTabState, terminal_actions, terminal_agent,
-        terminal_input_recovery, terminal_tab_state,
+        terminal_clean_exit, terminal_input_recovery, terminal_tab_state,
     },
     render::terminal_body,
 };
@@ -37,6 +37,8 @@ pub(super) struct Observation {
     frame: Signal<Option<super::mailbox::Notice>>,
     geometry: Signal<Option<protocol::Geometry>>,
     stroke: Signal<Option<protocol::StrokeReset>>,
+    /// Latest OSC 52 write, applied once per serial on the native side.
+    clipboard: Signal<Option<(u64, String)>>,
     failure: Signal<Option<String>>,
     failure_id: Signal<Option<u64>>,
     can_resume: Signal<bool>,
@@ -120,16 +122,32 @@ fn initialize(
         let visibility = leaf.visible.clone();
         let display = worker.clone();
         let observed_composing = observation.composing;
+        let active = Rc::new(Cell::new(true));
+        let active_display = active.clone();
         effect(move || {
             // Marked text pins both input owner and display until composition ends.
-            display.set_display_active(
-                observed_composing.get() || visibility.as_ref().is_none_or(|visible| visible()),
-            )
+            let next =
+                observed_composing.get() || visibility.as_ref().is_none_or(|visible| visible());
+            active_display.set(next);
+            display.set_display_active(next)
         });
+        // A parked pane keeps custody but drains at a slower rate: nothing it
+        // renders can be seen, and a hidden terminal still learns status changes.
+        let parked = Cell::new(0u32);
         set_interval(Duration::from_millis(16), move || {
+            crate::perf::count(crate::perf::Counter::PollTick);
+            if active.get() || crate::perf::legacy() {
+                parked.set(0);
+            } else {
+                parked.set(parked.get().saturating_add(1));
+                if !parked.get().is_multiple_of(16) {
+                    return;
+                }
+            }
             if observed.alive.get()
                 && let Some(update) = polling.poll()
             {
+                crate::perf::count(crate::perf::Counter::PollApplied);
                 observed.update(update);
             }
         });
@@ -195,6 +213,7 @@ impl Observation {
             frame: signal(None),
             geometry: signal(None),
             stroke: signal(None),
+            clipboard: signal(None),
             failure: signal(failure),
             failure_id: signal(None),
             can_resume: signal(false),
@@ -231,6 +250,11 @@ impl Observation {
             self.settle_decision(update.status.as_ref(), update.close_receipt.as_ref());
             if let Some(next) = update.stroke {
                 self.stroke.set(Some(next));
+            }
+            // A clipboard write is one shot per serial: equal writes are ignored
+            // by the signal, so a repeated snapshot cannot rewrite the pasteboard.
+            if let Some(next) = update.clipboard {
+                self.clipboard.set(Some(next));
             }
             if let Some(next) = update.geometry {
                 self.geometry.set(Some(next));

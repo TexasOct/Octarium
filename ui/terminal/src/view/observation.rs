@@ -11,7 +11,7 @@
 //! high-water under one small metadata lock, so every command already admitted
 //! before it is cancelled; only an explicit Resume opens a new epoch.
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::{
         Arc, Mutex, Weak,
@@ -149,6 +149,8 @@ fn bounded(mut text: String) -> String {
 
 pub(super) struct Update {
     pub(super) stroke: Option<protocol::StrokeReset>,
+    /// Program-requested clipboard write (serial, bounded text).
+    pub(super) clipboard: Option<(u64, String)>,
     pub(super) geometry: Option<Geometry>,
     pub(super) frame: Option<Notice>,
     pub(super) status: Option<Status>,
@@ -190,6 +192,22 @@ pub(super) struct Worker {
     mount: u64,
     generation: Cell<u64>,
     sequence: Cell<u64>,
+    /// Last facts handed to the UI thread, so an idle drain clones nothing.
+    /// UI thread only; the worker never reads it.
+    polled: RefCell<Option<Polled>>,
+}
+
+/// Cheap identity of what [`Worker::poll`] last reported. Compared by reference
+/// before cloning a stroke or geometry payload.
+#[derive(Clone, Debug, PartialEq)]
+struct Polled {
+    generation: u64,
+    failure: Option<u64>,
+    clipboard: Option<u64>,
+    stroke: Option<protocol::StrokeReset>,
+    geometry: Option<protocol::Geometry>,
+    can_resume: bool,
+    admission_ready: bool,
 }
 
 pub(super) struct StopGuard(Arc<AtomicBool>, Arc<Mailbox>, TerminalController);
@@ -294,6 +312,7 @@ impl Worker {
             mount,
             generation: Cell::new(0),
             sequence: Cell::new(0),
+            polled: RefCell::new(None),
         }))
     }
 
@@ -478,29 +497,69 @@ impl Worker {
         if let Some(failure) = &output.failure {
             output.observed = failure.id;
         }
-        let (stroke, can_resume, admission_ready) =
-            self.meta
-                .try_lock()
-                .ok()
-                .map_or((None, false, false), |meta| {
-                    let can_resume = output.failure.as_ref().is_some_and(|failure| {
-                        output.observed == failure.id
-                            && meta.paused == Some(failure.token)
-                            && meta.stroke.as_ref().is_some_and(|reset| {
-                                reset.worker_ready
-                                    && reset.revision == meta.native_stroke_ack
-                                    && reset.remote == protocol::RemoteStroke::Released
-                            })
-                    });
-                    (
-                        meta.stroke.clone(),
-                        can_resume,
-                        meta.custody_ready
-                            && meta.paused.is_none()
-                            && meta.queued < COMMAND_QUEUE - 1
-                            && meta.queued_bytes < QUEUED_INPUT_BYTES,
-                    )
-                });
+        // Anything `take`n below is pending work regardless of equality.
+        let pending = output.frame.is_some()
+            || output.status.is_some()
+            || output.terminal_receipt.is_some()
+            || output.close_receipt.is_some();
+        let generation = output.generation;
+        let failure_id = output.failure.as_ref().map(|failure| failure.id);
+        // A program's OSC 52 write is published in the same view snapshot as the
+        // title; the serial makes it apply exactly once. Only the serial is read
+        // on an idle tick, so a retained clipboard text is never cloned per frame.
+        let clipboard_serial = self
+            .controller
+            .latest()
+            .and_then(|view| view.clipboard.as_ref().map(|(serial, _)| *serial));
+        let meta = self.meta.try_lock().ok();
+        let (can_resume, admission_ready) = meta.as_deref().map_or((false, false), |meta| {
+            let can_resume = output.failure.as_ref().is_some_and(|failure| {
+                output.observed == failure.id
+                    && meta.paused == Some(failure.token)
+                    && meta.stroke.as_ref().is_some_and(|reset| {
+                        reset.worker_ready
+                            && reset.revision == meta.native_stroke_ack
+                            && reset.remote == protocol::RemoteStroke::Released
+                    })
+            });
+            (
+                can_resume,
+                meta.custody_ready
+                    && meta.paused.is_none()
+                    && meta.queued < COMMAND_QUEUE - 1
+                    && meta.queued_bytes < QUEUED_INPUT_BYTES,
+            )
+        });
+        // An idle drain reports nothing: no payload is pending and no derived
+        // fact changed. Comparisons are by reference; only a change clones.
+        if !pending
+            && let Some(last) = self.polled.borrow().as_ref()
+            && last.generation == generation
+            && last.failure == failure_id
+            && last.clipboard == clipboard_serial
+            && last.can_resume == can_resume
+            && last.admission_ready == admission_ready
+            && last.stroke.as_ref() == meta.as_deref().and_then(|meta| meta.stroke.as_ref())
+            && last.geometry.as_ref() == meta.as_deref().and_then(|meta| meta.geometry.as_ref())
+        {
+            return None;
+        }
+        let stroke = meta.as_deref().and_then(|meta| meta.stroke.clone());
+        let geometry = meta.as_deref().and_then(|meta| meta.geometry.clone());
+        drop(meta);
+        let clipboard = self
+            .controller
+            .latest()
+            .and_then(|view| view.clipboard.clone());
+        *self.polled.borrow_mut() = Some(Polled {
+            generation,
+            failure: failure_id,
+            clipboard: clipboard_serial,
+            stroke: stroke.clone(),
+            geometry: geometry.clone(),
+            can_resume,
+            admission_ready,
+        });
         let mut failure = output
             .failure
             .as_ref()
@@ -513,6 +572,7 @@ impl Worker {
         }
         Some(Update {
             stroke,
+            clipboard,
             geometry: self
                 .meta
                 .try_lock()
@@ -757,6 +817,7 @@ mod tests {
             detail: None,
             no_process: false,
             title: "shell".into(),
+            clipboard: None,
             resume_selection: None,
             agent: Some(Arc::new(snapshot.clone())),
             size: TerminalSize::default(),

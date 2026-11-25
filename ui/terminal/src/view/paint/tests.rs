@@ -562,3 +562,59 @@ fn full_invalidation_is_stateless_across_skipped_frames_and_non_row_changes() {
         }
     }
 }
+
+#[test]
+fn damage_reports_only_changed_rows() {
+    let base = frame(4, 3);
+    let mut next = base.clone();
+    next.sequence = 2;
+    // One glyph on row 2, one background on row 3: the cursor stays put.
+    let index = next
+        .cells
+        .iter()
+        .position(|cell| cell.line == 2 && cell.column == 1)
+        .expect("row 2 cell");
+    next.cells[index].text = "y".into();
+    let index = next
+        .cells
+        .iter()
+        .position(|cell| cell.line == 3 && cell.column == 0)
+        .expect("row 3 cell");
+    next.cells[index].background = Ink::Rgb([1, 2, 3]);
+    assert_eq!(damage(&base, &next), Damage::Rows([2, 3]));
+    // An idle repeat is not damage: callers skip the invalidation entirely.
+    assert_eq!(damage(&base, &base), Damage::None);
+}
+
+#[test]
+fn damage_covers_the_old_and_new_cursor_rows() {
+    let base = frame(4, 3);
+    let mut next = base.clone();
+    next.cursor = Cursor {
+        line: 3,
+        column: 1,
+        shape: Shape::Block,
+    };
+    assert_eq!(damage(&base, &next), Damage::Rows([0, 3]));
+}
+
+#[test]
+fn damage_falls_back_to_everything_when_geometry_moves() {
+    let base = frame(4, 3);
+    let mut scrolled = base.clone();
+    scrolled.offset = 1;
+    assert_eq!(damage(&base, &scrolled), Damage::All);
+    let mut resized = base.clone();
+    resized.columns = 4;
+    assert_eq!(damage(&base, &resized), Damage::All);
+    let mut selected = base.clone();
+    selected.selection = Some(crate::view::protocol::Selection {
+        start: (0, 0),
+        end: (1, 1),
+        block: false,
+    });
+    assert_eq!(damage(&base, &selected), Damage::All);
+    let mut reordered = base.clone();
+    reordered.cells.reverse();
+    assert_eq!(damage(&base, &reordered), Damage::All);
+}

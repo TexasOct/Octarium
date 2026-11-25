@@ -11,25 +11,29 @@ use nsh_platform_macos::{NativeComponent, objc2, objc2_app_kit, objc2_foundation
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
-    runtime::{AnyObject, Sel},
+    runtime::{AnyObject, Bool, ProtocolObject, Sel},
+    sel,
 };
 use objc2_app_kit::{
-    NSBezierPath, NSColor, NSCursor, NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName,
-    NSForegroundColorAttributeName, NSGraphicsContext, NSPasteboard, NSPasteboardTypeString,
-    NSResponder, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCursor, NSEvent,
+    NSEventModifierFlags, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
+    NSGraphicsContext, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG,
+    NSPasteboardTypeString, NSPasteboardTypeTIFF, NSResponder, NSTextInputClient, NSTrackingArea,
+    NSTrackingAreaOptions, NSValidatedUserInterfaceItem, NSView,
 };
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNotFound, NSObject,
-    NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect, NSSize, NSString,
+    NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSDictionary, NSNotFound, NSObject,
+    NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect, NSSize, NSString, NSURL,
 };
 
 use self::text::{composition_selection, named_key, native_string};
 use super::{
-    EVENT, FRAME_PROP, paint,
+    EVENT, FRAME_PROP, copy, paint,
     protocol::{self, Button, Command, Event, Frame, MouseKind, Shape},
 };
 
 mod draw;
+mod image_paste;
 mod input;
 mod text;
 
@@ -37,6 +41,24 @@ mod text;
 mod tests;
 
 type Emit = dyn Fn(&str, serde_json::Value);
+
+/// A program's OSC 52 write, applied on the main thread once per serial.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClipboardWrite {
+    serial: u64,
+    text: String,
+}
+
+/// Whether the general pasteboard holds anything the grid can paste.
+fn pasteboard_payload() -> bool {
+    let board = NSPasteboard::generalPasteboard();
+    board
+        .stringForType(unsafe { NSPasteboardTypeString })
+        .is_some()
+        || input::image_data(&board).is_some()
+        || input::file_urls(&board).is_some_and(|paths| !paths.is_empty())
+}
 
 struct Events(Box<Emit>);
 
@@ -108,6 +130,11 @@ struct State {
     /// Resolved terminal font injected by the leaf; `None` keeps measured default.
     font: RefCell<Option<protocol::Font>>,
     theme: Value<super::presentation::Theme>,
+    /// Focus already reported to NSH. `becomeFirstResponder` reports it where it
+    /// happens; the `observeFocus` command only confirms it.
+    reported_focus: std::cell::Cell<bool>,
+    /// Last applied OSC 52 serial. A repeated prop never rewrites the pasteboard.
+    clipboard_serial: Value<u64>,
 }
 
 impl State {
@@ -248,6 +275,62 @@ define_class!(
                 && self.ivars().display_active.get()
 
         }
+        /// Focus is reported where it happens. Polling AppKit for it made every
+        /// mounted terminal force a whole-scene NSH repaint on a timer.
+        #[unsafe(method(becomeFirstResponder))]
+        fn becomes_focus(&self) -> bool {
+            let accepted: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if accepted && !self.ivars().reported_focus.replace(true) {
+                self.ivars()
+                    .context
+                    .emit("focused", serde_json::Value::Null);
+            }
+            accepted
+        }
+        #[unsafe(method(resignFirstResponder))]
+        fn resigns_focus(&self) -> bool {
+            let accepted: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+            if accepted {
+                self.ivars().reported_focus.set(false);
+            }
+            accepted
+        }
+        /// Standard Edit actions name the grid as their responder. Without these
+        /// selectors the menu items fall through to GPUI and copy nothing.
+        #[unsafe(method(copy:))]
+        fn copy_action(&self, _sender: Option<&AnyObject>) {
+            self.copy_selection();
+        }
+        #[unsafe(method(paste:))]
+        fn paste_action(&self, _sender: Option<&AnyObject>) {
+            self.paste();
+        }
+        #[unsafe(method(selectAll:))]
+        fn select_all_action(&self, _sender: Option<&AnyObject>) {
+            self.select_all();
+        }
+        #[unsafe(method(validateUserInterfaceItem:))]
+        fn validate_item(&self, item: &ProtocolObject<dyn NSValidatedUserInterfaceItem>) -> Bool {
+            use objc2::runtime::Bool;
+            match item.action() {
+                Some(action) if action == sel!(copy:) => Bool::new(
+                    self.ivars()
+                        .frame
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|frame| frame.selection.is_some()),
+                ),
+                Some(action) if action == sel!(selectAll:) => Bool::new(
+                    self.ivars()
+                        .frame
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|frame| frame.rows > 0 && frame.columns > 0),
+                ),
+                Some(action) if action == sel!(paste:) => Bool::new(pasteboard_payload()),
+                _ => unsafe { msg_send![super(self), validateUserInterfaceItem: item] },
+            }
+        }
         #[unsafe(method(updateTrackingAreas))]
         fn update_tracking(&self) {
             unsafe { let _: () = msg_send![super(self), updateTrackingAreas]; }
@@ -365,14 +448,26 @@ define_class!(
         fn key_down(&self, event: &NSEvent) {
             let flags = event.modifierFlags();
             if flags.contains(NSEventModifierFlags::Command) {
-                if event
+                match event
                     .charactersIgnoringModifiers()
-                    .is_some_and(|text| text.to_string() == "v")
+                    .map(|text| text.to_string())
+                    .as_deref()
                 {
-                    self.paste();
-                    return;
+                    Some("v") => {
+                        self.paste();
+                        return;
+                    }
+                    Some("c") => {
+                        self.copy_selection();
+                        return;
+                    }
+                    Some("a") => {
+                        self.select_all();
+                        return;
+                    }
+                    // Every other application shortcut keeps its native behavior.
+                    _ => {}
                 }
-                // Every other application shortcut keeps its native behavior.
                 unsafe {
                     let _: () = msg_send![super(self), keyDown: event];
                 }
@@ -427,12 +522,93 @@ define_class!(
         }
         #[unsafe(method(drawRect:))]
         fn draw(&self, dirty: NSRect) {
+            let started = std::time::Instant::now();
             self.paint(dirty);
+            crate::perf::timing(crate::perf::Counter::Draw, started.elapsed());
         }
     }
 );
 
 impl Grid {
+    /// Copy the selected viewport text to the general pasteboard.
+    fn copy_selection(&self) {
+        let text = self
+            .ivars()
+            .frame
+            .borrow()
+            .as_ref()
+            .and_then(|frame| copy::selected(frame));
+        let Some(text) = text else {
+            return;
+        };
+        let pasteboard = NSPasteboard::generalPasteboard();
+        pasteboard.clearContents();
+        pasteboard.setString_forType(&NSString::from_str(&text), unsafe {
+            NSPasteboardTypeString
+        });
+    }
+
+    /// Select the whole viewport. Scrollback stays outside the retained frame.
+    fn select_all(&self) {
+        let viewport = self
+            .ivars()
+            .frame
+            .borrow()
+            .as_ref()
+            .and_then(|frame| copy::viewport(frame));
+        let Some((start, end)) = viewport else {
+            return;
+        };
+        self.ivars().emit(Command::Select {
+            start,
+            end,
+            block: false,
+        });
+    }
+
+    /// Invalidate only what a replaced frame changed, in view coordinates.
+    fn invalidate(&self, damage: paint::Damage) {
+        let damage = if crate::perf::legacy() {
+            paint::Damage::All
+        } else {
+            damage
+        };
+        match damage {
+            paint::Damage::All => {
+                crate::perf::count(crate::perf::Counter::FullInvalidation);
+                self.setNeedsDisplay(true);
+            }
+            paint::Damage::None => crate::perf::count(crate::perf::Counter::FrameUnchanged),
+            paint::Damage::Rows([first, last]) => {
+                let Some(rect) = self.row_rect(first, last) else {
+                    crate::perf::count(crate::perf::Counter::FullInvalidation);
+                    self.setNeedsDisplay(true);
+                    return;
+                };
+                crate::perf::count(crate::perf::Counter::DirtyRows);
+                self.setNeedsDisplayInRect(rect);
+            }
+        }
+    }
+
+    /// Dirty rectangle of inclusive viewport rows, or `None` when metrics cannot
+    /// place them. Whole width and one guard row keep cell-edge decoration ink
+    /// (double underlines extend above their cell) inside the invalidated area.
+    fn row_rect(&self, first: i32, last: i32) -> Option<NSRect> {
+        let (_, _, height) = self.metrics();
+        let content = self.content();
+        if !height.is_finite() || height < 1.0 {
+            return None;
+        }
+        let top = content.y + f64::from(first.saturating_sub(1)) * height;
+        let bottom = content.y + f64::from(last.saturating_add(2)) * height;
+        let bounds = self.bounds();
+        Some(NSRect::new(
+            NSPoint::new(bounds.origin.x, top),
+            NSSize::new(bounds.size.width, (bottom - top).max(height)),
+        ))
+    }
+
     fn remove_tracking(&self) {
         if let Some(area) = self.ivars().tracking.borrow_mut().take() {
             self.removeTrackingArea(&area);
@@ -620,7 +796,6 @@ impl Grid {
 
 pub(super) struct Terminal {
     grid: Retained<Grid>,
-    reported_focus: bool,
 }
 
 impl Terminal {
@@ -652,12 +827,11 @@ impl Terminal {
             tracking: RefCell::new(None),
             font: RefCell::new(None),
             theme: Value::new(super::presentation::Theme::new(false)),
+            reported_focus: std::cell::Cell::new(false),
+            clipboard_serial: Value::new(0),
         }));
         let grid = unsafe { msg_send![super(allocated), initWithFrame: NSRect::ZERO] };
-        Self {
-            grid,
-            reported_focus: false,
-        }
+        Self { grid }
     }
 }
 
@@ -666,6 +840,7 @@ impl NativeComponent for Terminal {
         if !matches!(name, "restoreFocus" | "observeFocus") {
             return;
         }
+        crate::perf::count(crate::perf::Counter::ObserveFocus);
         if name == "restoreFocus" {
             if self.grid.ivars().focus_blocked.get() {
                 return;
@@ -677,19 +852,36 @@ impl NativeComponent for Terminal {
             .window()
             .and_then(|w| w.firstResponder())
             .is_some_and(|r| std::ptr::eq(&*r, &*self.grid as &objc2_app_kit::NSResponder));
-        if focused && (!self.reported_focus || name == "restoreFocus") {
+        let reported = self.grid.ivars().reported_focus.replace(focused);
+        if focused && (!reported || name == "restoreFocus") {
             self.grid
                 .ivars()
                 .context
                 .emit("focused", serde_json::Value::Null);
         }
-        self.reported_focus = focused;
     }
     fn view(&self) -> Retained<NSView> {
         Retained::from(&*self.grid as &NSView)
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&serde_json::Value>) {
+        if name == super::CLIPBOARD_PROP {
+            let Some(write) = value
+                .and_then(|value| serde_json::from_value::<ClipboardWrite>(value.clone()).ok())
+            else {
+                return;
+            };
+            if write.serial <= self.grid.ivars().clipboard_serial.get() {
+                return;
+            }
+            self.grid.ivars().clipboard_serial.set(write.serial);
+            let pasteboard = NSPasteboard::generalPasteboard();
+            pasteboard.clearContents();
+            pasteboard.setString_forType(&NSString::from_str(&write.text), unsafe {
+                NSPasteboardTypeString
+            });
+            return;
+        }
         if name == "focusBlocked" {
             self.grid
                 .ivars()
@@ -865,6 +1057,12 @@ impl NativeComponent for Terminal {
                 if let Some(memory) = &self.grid.ivars().memory {
                     frame.measure(&mut octarium_sync::PoisonExt::lock_or_recover(&**memory));
                 }
+                // Damage is computed against the frame this one replaces. Both
+                // frames cover the same viewport, so changed rows are exact.
+                let previous = self.grid.ivars().frame.borrow().clone();
+                let damage = previous.as_deref().map_or(paint::Damage::All, |previous| {
+                    paint::damage(previous, &frame)
+                });
                 *self.grid.ivars().facts.borrow_mut() = Some(FrameFacts::of(&frame));
                 *self.grid.ivars().frame.borrow_mut() = Some(frame);
                 self.grid.reconcile_stroke();
@@ -873,7 +1071,8 @@ impl NativeComponent for Terminal {
                     self.grid
                         .refresh_link_cursor(NSEvent::modifierFlags_class());
                 }
-                self.grid.setNeedsDisplay(true);
+                crate::perf::count(crate::perf::Counter::FrameApply);
+                self.grid.invalidate(damage);
             }
             Err(error) => self.grid.fail(&error),
         }

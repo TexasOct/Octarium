@@ -12,6 +12,7 @@
 //! to an authorized terminal host. On macOS, [`view`] is the terminal leaf with
 //! its retained AppKit grid. The daemon owns the process: dropping an
 //! observation detaches, and only an explicit close ends it.
+mod capture;
 mod executor;
 pub use executor::install_background_runtime;
 
@@ -21,6 +22,7 @@ pub mod frame;
 pub mod input_protocol;
 pub mod memory;
 pub mod palette;
+pub mod perf;
 pub mod pty;
 pub mod runtime;
 pub mod settlement;

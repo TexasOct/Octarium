@@ -30,6 +30,9 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
         writer,
     } = parts;
     let mut parser: Processor = Processor::new();
+    // Image protocols are consumed before the parser: sixel, kitty and iTerm2
+    // payloads are not text and must never reach the grid.
+    let mut capture = crate::capture::Capture::new();
     // Only live parser reservations belong in the version-specific estimate.
     struct ParserPresence<'a>(&'a State);
     impl Drop for ParserPresence<'_> {
@@ -175,6 +178,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
                 },
             );
             parser = Processor::new();
+            capture = crate::capture::Capture::new();
             fresh_parser = true;
             state.dirty.store(true, Ordering::Release);
         }
@@ -186,17 +190,30 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             fresh_parser = false;
             state.dirty.store(true, Ordering::Release);
         }
+        // Credit starts where this pull's bytes begin, minus whatever a sequence
+        // still holds from an earlier pull: those bytes were read but the parser
+        // has not taken them, so they stay uncredited until they are flushed.
+        let held = capture.held();
         cursor = output
             .next
             .checked_sub(output.bytes.len() as u64)
+            .and_then(|cursor| cursor.checked_sub(held))
             .ok_or("Terminal output cursor underflow")?;
         if !output.bytes.is_empty() {
             // Keep bounded parse turns and drain already-formatted replies
             // between escape-delimited segments.
             'parse: for segment in segments(&output.bytes) {
                 for chunk in segment.chunks(4096) {
-                    parser.advance(&mut *term.lock_or_recover(), chunk);
-                    cursor += chunk.len() as u64;
+                    // Credit follows settled bytes only. A sequence the scanner
+                    // still holds is credited when it is flushed, so the reported
+                    // parsed cursor can never move backwards when a held prefix
+                    // later reaches the parser inside a synchronized update.
+                    let settled = capture.feed(chunk, &mut |bytes| {
+                        if !bytes.is_empty() {
+                            parser.advance(&mut *term.lock_or_recover(), bytes);
+                        }
+                    });
+                    cursor += settled;
                     // Strict parsed credit must not stall before ESU arrives.
                     if parser.sync_bytes_count() >= 128 << 10
                         || sync_expired(&parser, Instant::now())

@@ -141,6 +141,8 @@ pub struct TerminalView {
     pub frame: Option<Arc<TerminalFrame>>,
     /// Requested `[foreground, background]` the frame palette resolves against.
     pub colors: [[u8; 3]; 2],
+    /// Latest OSC 52 write: serial (never reused) and bounded text.
+    pub clipboard: Option<(u64, String)>,
     /// Owner value: a new launch/attach observation is admissible right now.
     pub can_start: bool,
 }
@@ -287,6 +289,7 @@ impl TerminalController {
                 detail: None,
                 no_process: false,
                 title: String::new(),
+                clipboard: None,
                 agent: None,
                 resume_selection: None,
                 size: TerminalSize::default(),
@@ -597,6 +600,7 @@ struct Worker {
     detail: Option<String>,
     no_process: bool,
     title: String,
+    clipboard: Option<(u64, String)>,
     agent: Option<Arc<TerminalAgentSnapshot>>,
     resume_selection: Option<Option<String>>,
     size: TerminalSize,

@@ -268,23 +268,95 @@ impl Grid {
         });
     }
 
-    /// Clipboard text only; encoding with the terminal's paste mode stays on the
-    /// engine side, where the requested mode is authoritative.
+    /// An image first, then file URLs, then text. Encoding with the terminal's
+    /// paste mode stays on the engine side, where the requested mode is
+    /// authoritative.
+    ///
+    /// Order matters for images: a screenshot arrives as image data, but an image
+    /// app often offers only a file URL under a path with spaces (for example
+    /// `.../Application Support/<app>/clipboard/file.png`), and that same URL also
+    /// appears as pasteboard text. Pasting that text unchanged makes a program
+    /// split the path at the space, so an image is always pasted as one copy in
+    /// this terminal's own directory, whose name needs no quoting at all.
     pub(super) fn paste(&self) {
-        let Some(text) = NSPasteboard::generalPasteboard()
-            .stringForType(unsafe { NSPasteboardTypeString })
-            .map(|text| text.to_string())
-        else {
-            return;
-        };
-        if text.is_empty() {
+        let board = NSPasteboard::generalPasteboard();
+        if let Some(path) = image_path(&board) {
+            self.paste_text(super::image_paste::quote(&path));
             return;
         }
+        if let Some(text) = file_urls(&board).filter(|paths| !paths.is_empty()) {
+            self.paste_text(text.join("\n"));
+            return;
+        }
+        if let Some(text) = board
+            .stringForType(unsafe { NSPasteboardTypeString })
+            .map(|text| text.to_string())
+            .filter(|text| !text.is_empty())
+        {
+            self.paste_text(text);
+        }
+    }
+
+    fn paste_text(&self, text: String) {
         if text.len() > protocol::MAX_PASTE {
             // Reject atomically without cancelling already admitted input.
             objc2_app_kit::NSBeep();
             return;
         }
         self.ivars().emit(Command::Paste(text));
+    }
+}
+
+/// One quoted path per line for every file URL on the pasteboard.
+pub(super) fn file_urls(board: &NSPasteboard) -> Option<Vec<String>> {
+    Some(
+        file_paths(board)?
+            .iter()
+            .map(|path| super::image_paste::quote(path))
+            .collect(),
+    )
+}
+
+/// Every file URL path on the pasteboard, decoded.
+pub(super) fn file_paths(board: &NSPasteboard) -> Option<Vec<std::path::PathBuf>> {
+    let mut paths = Vec::new();
+    for item in board.pasteboardItems()?.iter() {
+        let Some(url) = item.stringForType(unsafe { NSPasteboardTypeFileURL }) else {
+            continue;
+        };
+        let Some(url) = NSURL::URLWithString(&url) else {
+            continue;
+        };
+        let Some(path) = url.path() else { continue };
+        paths.push(std::path::PathBuf::from(path.to_string()));
+    }
+    Some(paths)
+}
+
+/// An image on the pasteboard as one file in this terminal's own directory.
+///
+/// Image data is written as it arrived; an image *file* is copied, so the pasted
+/// path has no spaces or quotes and does not depend on another app's cache.
+fn image_path(board: &NSPasteboard) -> Option<std::path::PathBuf> {
+    if let Some(source) = file_paths(board)?
+        .into_iter()
+        .find(|path| super::image_paste::is_image(path))
+    {
+        return super::image_paste::copy_from(&source, std::time::SystemTime::now());
+    }
+    let data = image_data(board)?;
+    super::image_paste::write(&data.to_vec(), std::time::SystemTime::now())
+}
+
+/// PNG when the pasteboard already has it, otherwise the one conversion from
+/// TIFF. Decoding never happens here: the file keeps the encoded bytes.
+pub(super) fn image_data(board: &NSPasteboard) -> Option<Retained<NSData>> {
+    if let Some(data) = board.dataForType(unsafe { NSPasteboardTypePNG }) {
+        return Some(data);
+    }
+    let tiff = board.dataForType(unsafe { NSPasteboardTypeTIFF })?;
+    let rep = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &tiff)?;
+    unsafe {
+        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
     }
 }

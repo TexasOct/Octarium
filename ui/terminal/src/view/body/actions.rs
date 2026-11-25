@@ -115,6 +115,27 @@ pub enum TerminalTabState {
 /// All three functions must use clones of one leaf under one retained owner,
 /// with the same `attach` identity. Dropping that owner only detaches observation.
 /// A retired leaf is not reusable: a new mount needs a fresh `TerminalLeaf`.
+/// A clean process exit observed by this exact mount.
+///
+/// `true` after the observation saw the process running and then exit with code
+/// zero: what Ctrl-D at a shell prompt produces. Reattaching to a process that
+/// already ended is not an exit, so it never retires a tab. The shell decides
+/// what to do with it; the feature never closes a tab itself.
+pub fn terminal_clean_exit(leaf: TerminalLeaf, attach: Option<u64>) -> Memo<bool> {
+    let observation = observation(&leaf, attach);
+    let status = observation.status;
+    let ran = signal(false);
+    effect(move || {
+        if status
+            .get()
+            .is_some_and(|status| matches!(status.state, TerminalState::Running))
+        {
+            ran.set(true);
+        }
+    });
+    computed(move || ran.get() && status.get().is_some_and(|status| status.exit == Some(0)))
+}
+
 pub fn terminal_actions(
     leaf: TerminalLeaf,
     attach: Option<u64>,

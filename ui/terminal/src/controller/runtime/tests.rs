@@ -31,6 +31,8 @@ fn events() -> TerminalEvents {
             close_receipt: Mutex::new(None),
             control_error: Mutex::new(None),
             replies_drained: AtomicBool::new(false),
+            clipboard: Mutex::new(None),
+            clipboard_serial: AtomicU64::new(0),
         }),
         replies: ReplySink(Arc::new(Mutex::new(Vec::new()))),
     }
@@ -144,4 +146,72 @@ fn reply_overflow_preserves_fifo_and_reports_error_without_partial_append() {
         Some("Terminal reply buffer is full")
     );
     assert!(events.state.dirty.load(Ordering::Acquire));
+}
+
+#[test]
+fn osc52_store_publishes_bounded_text_with_a_new_serial() {
+    use alacritty_terminal::term::ClipboardType;
+    let events = events();
+    assert!(events.state.clipboard.lock_or_recover().is_none());
+    events.send_event(Event::ClipboardStore(
+        ClipboardType::Clipboard,
+        "first".into(),
+    ));
+    let (serial, text) = events
+        .state
+        .clipboard
+        .lock_or_recover()
+        .clone()
+        .expect("stored text");
+    assert_eq!((serial, text.as_str()), (1, "first"));
+    events.send_event(Event::ClipboardStore(
+        ClipboardType::Clipboard,
+        "second".into(),
+    ));
+    let (serial, text) = events
+        .state
+        .clipboard
+        .lock_or_recover()
+        .clone()
+        .expect("stored text");
+    assert_eq!((serial, text.as_str()), (2, "second"));
+    // An empty payload is not a clipboard write and must not bump the serial.
+    events.send_event(Event::ClipboardStore(
+        ClipboardType::Clipboard,
+        String::new(),
+    ));
+    assert_eq!(
+        events.state.clipboard.lock_or_recover().as_ref().unwrap().0,
+        2
+    );
+}
+
+#[test]
+fn osc52_load_stays_refused_with_an_empty_reply() {
+    use alacritty_terminal::term::ClipboardType;
+    let events = events();
+    // The handler is asked to format a reply for the text it should read. A
+    // refusal is exactly an empty text: clipboard content is never handed over.
+    let asked = Arc::new(Mutex::new(String::new()));
+    let recorded = asked.clone();
+    events.send_event(Event::ClipboardLoad(
+        ClipboardType::Clipboard,
+        Arc::new(move |text: &str| {
+            *recorded.lock_or_recover() = text.to_owned();
+            format!("\x1b]52;c;\x07")
+        }),
+    ));
+    assert!(asked.lock_or_recover().is_empty());
+    assert_eq!(
+        events.replies.0.lock_or_recover().clone(),
+        b"\x1b]52;c;\x07"
+    );
+}
+
+#[test]
+fn an_oversized_clipboard_text_is_truncated_at_a_character_boundary() {
+    let text = "字".repeat(MAX_CLIPBOARD);
+    let bounded = bounded_clipboard(text);
+    assert!(bounded.len() <= MAX_CLIPBOARD);
+    assert!(bounded.chars().all(|c| c == '字'));
 }

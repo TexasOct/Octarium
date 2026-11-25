@@ -13,8 +13,15 @@ pub fn observe_terminal_tab_agent(
 ) -> Memo<Option<Arc<TerminalAgentSnapshot>>> {
     let agent = signal(controller.latest().and_then(|view| view.agent.clone()));
     // Tabs observe failed and exited outcomes too. A busy latest()
-    // leaves the last observation intact.
-    set_interval(Duration::from_millis(16), move || {
+    // leaves the last observation intact. Agent kind is tab metadata, not an
+    // animation: a slow rate is enough and keeps the engine out of 60 Hz.
+    let period = if crate::perf::legacy() {
+        Duration::from_millis(16)
+    } else {
+        Duration::from_millis(200)
+    };
+    set_interval(period, move || {
+        crate::perf::count(crate::perf::Counter::AgentTick);
         if let Some(view) = controller.latest()
             && agent.get_untracked() != view.agent
         {

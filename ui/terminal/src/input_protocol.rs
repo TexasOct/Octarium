@@ -76,6 +76,19 @@ pub fn encode_key(
         + u8::from(modifiers.shift)
         + 2 * u8::from(modifiers.alt)
         + 4 * u8::from(modifiers.control);
+    // Kitty's disambiguate mode reports modified Enter and Escape as CSI u, which
+    // is how a program distinguishes Shift+Enter (a newline request) from Return.
+    // Unmodified keys keep their legacy bytes for compatibility.
+    if modifier > 1 && mode.contains(TermMode::DISAMBIGUATE_ESC_CODES) {
+        let code = match key {
+            Key::Enter => Some(13),
+            Key::Escape => Some(27),
+            _ => None,
+        };
+        if let Some(code) = code {
+            return Some(format!("\x1b[{code};{modifier}u").into_bytes());
+        }
+    }
     let arrow = match key {
         Key::Up => Some('A'),
         Key::Down => Some('B'),

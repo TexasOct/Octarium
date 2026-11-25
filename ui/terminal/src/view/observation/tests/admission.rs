@@ -18,6 +18,7 @@ fn queued_worker() -> (Worker, mpsc::Receiver<Admitted>) {
         mount: 41,
         generation: Cell::new(7),
         sequence: Cell::new(0),
+        polled: RefCell::new(None),
     };
     (worker, receiver)
 }
@@ -286,6 +287,7 @@ fn saturated_input_reserves_release_capacity_without_bypassing_source_or_failure
         mount: 41,
         generation: Cell::new(7),
         sequence: Cell::new(0),
+        polled: RefCell::new(None),
     };
     let event = |sequence, command| Event {
         mount: 41,
