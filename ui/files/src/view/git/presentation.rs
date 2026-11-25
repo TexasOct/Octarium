@@ -46,7 +46,9 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                     // than the drawer; every other line stays inside it.
                     style::quiet_scroll_x()
                         .min_w(px(0.0))
-                        .child(each(
+                        // A horizontal scroller lays its children out in a row:
+                        // the rows must live in one column inside it.
+                        .child(view().flex_col().min_w(px(0.0)).child(each(
                     move || {
                         let rows = paths.with(|rows| rows.clone());
                         changes::rows_of(
@@ -64,7 +66,7 @@ pub(super) fn status<M: FilesModel>(model: Signal<M>, copy: GitCopy) -> impl Int
                     },
                     move |row| (group, row.key.clone()),
                     move |row, _| status_row(row, folded, copy),
-                        )),
+                        ))),
                 )
                 .child(
                     text(move || {

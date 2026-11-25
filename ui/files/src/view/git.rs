@@ -528,7 +528,7 @@ pub fn git_panel_localized<M: FilesModel>(
                         .child(
                             octarium_ui_theme::style::quiet_scroll_x()
                                 .min_w(px(0.0))
-                                .child(each(
+                                .child(view().flex_col().min_w(px(0.0)).child(each(
                             move || {
                                 model.with(|m| {
                                     m.git()
@@ -683,7 +683,7 @@ pub fn git_panel_localized<M: FilesModel>(
                                         }
                                     })
                             },
-                                )),
+                                ))),
                         )
                         .child(
                             view()
