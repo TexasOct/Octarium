@@ -62,6 +62,17 @@ impl From<RoleColor> for AdaptiveColor {
     }
 }
 
+pub(super) fn resolve_hex_rgba(role: ColorRole, alpha: f32) -> String {
+    let preset = use_context::<AccentPreset>().map(|preset| preset.0.get());
+    let pair = pair(role, preset);
+    let rgb = if dark() { pair.dark } else { pair.light };
+    let r = (rgb >> 16) & 0xff;
+    let g = (rgb >> 8) & 0xff;
+    let b = rgb & 0xff;
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+}
+
 pub(super) fn pair(role: ColorRole, preset: Option<ThemePreset>) -> ColorPair {
     let fallback = crate::design::color(role);
     let Some(preset) = preset else {

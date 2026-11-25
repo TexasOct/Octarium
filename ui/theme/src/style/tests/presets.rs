@@ -35,6 +35,7 @@ fn all_presets_project_accents_without_recoloring_neutral_or_status_roles() {
             ColorRole::Pane,
             ColorRole::Text,
             ColorRole::Danger,
+            ColorRole::OnDanger,
             ColorRole::Success,
         ] {
             let pair = crate::design::color(role);

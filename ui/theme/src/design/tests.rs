@@ -60,10 +60,12 @@ fn tab_spacing_keeps_marks_and_title_uniform_with_independent_close_insets() {
     assert_eq!(dimension::TAB_MARK_GAP, dimension::TAB_GAP);
     assert_eq!(dimension::TAB_CLOSE_INSET, space::XS);
     assert_eq!(dimension::TAB_STATUS_DOT, space::XS);
-    assert_eq!(dimension::TAB_STATUS_SLOT, space::SM);
+    assert_eq!(dimension::TAB_STATUS_GAP, space::XXS);
     const {
-        assert!(dimension::TAB_STATUS_DOT < dimension::TAB_STATUS_SLOT);
-        assert!(dimension::TAB_STATUS_SLOT < dimension::ICON);
+        // A light outside its mark, or further from it than the tab rhythm,
+        // would read as a second leading decoration.
+        assert!(dimension::TAB_STATUS_GAP < dimension::TAB_GAP);
+        assert!(dimension::STATUS_DOT < dimension::ICON);
     }
     assert_eq!(dimension::TAB_CLOSE_TARGET, 20.0);
 }

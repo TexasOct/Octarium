@@ -143,6 +143,11 @@ pub fn color(role: ColorRole) -> RoleColor {
     RoleColor::new(role)
 }
 
+/// Resolve a Modern color role to `#rrggbbaa` for inline text styling.
+pub fn role_hex_rgba(role: ColorRole, alpha: f32) -> String {
+    preset::resolve_hex_rgba(role, alpha)
+}
+
 /// One Modern role with its alpha reduced (material tints only, never foreground).
 pub fn tint(role: ColorRole, opacity: f32) -> RoleColor {
     color(role).opacity(opacity)
@@ -188,6 +193,30 @@ pub fn surface_border() -> AdaptiveColor {
     translucent(
         crate::design::surface::BORDER_LIGHT_ALPHA,
         crate::design::surface::BORDER_DARK_ALPHA,
+    )
+}
+
+/// Dimmed full-window scrim behind modal dialogs and archive overlays.
+pub fn modal_scrim() -> AdaptiveColor {
+    AdaptiveColor::new(
+        nsh_core::color::rgb(crate::design::surface::SCRIM_LIGHT)
+            .to_hsla()
+            .alpha(crate::design::surface::MODAL_SCRIM_LIGHT_ALPHA),
+        nsh_core::color::rgb(crate::design::surface::SCRIM_DARK)
+            .to_hsla()
+            .alpha(crate::design::surface::MODAL_SCRIM_DARK_ALPHA),
+    )
+}
+
+/// Deeper full-window scrim behind the media/image lightbox overlay.
+pub fn viewer_scrim() -> AdaptiveColor {
+    AdaptiveColor::new(
+        nsh_core::color::rgb(crate::design::surface::SCRIM_LIGHT)
+            .to_hsla()
+            .alpha(crate::design::surface::VIEWER_SCRIM_LIGHT_ALPHA),
+        nsh_core::color::rgb(crate::design::surface::SCRIM_DARK)
+            .to_hsla()
+            .alpha(crate::design::surface::VIEWER_SCRIM_DARK_ALPHA),
     )
 }
 
@@ -239,7 +268,7 @@ fn tokens_for_preset(preset: Option<octarium_domain::settings::appearance::Theme
         ("accent", ColorRole::Selection),
         ("accent-foreground", ColorRole::Text),
         ("destructive", ColorRole::Danger),
-        ("destructive-foreground", ColorRole::OnAccent),
+        ("destructive-foreground", ColorRole::OnDanger),
         ("border", ColorRole::Border),
         ("input", ColorRole::InputBorder),
         ("ring", ColorRole::Focus),

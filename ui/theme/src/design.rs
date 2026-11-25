@@ -74,6 +74,7 @@ pub enum ColorRole {
     SuccessSurface,
     Warning,
     Danger,
+    OnDanger,
     DangerSurface,
     Overlay,
     WindowEdge,
@@ -110,6 +111,7 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::SuccessSurface => (0xe7f1e8, 0x253b2b),
         ColorRole::Warning => (0x8a5a00, 0xe0b25a),
         ColorRole::Danger => (0xb03a30, 0xff9993),
+        ColorRole::OnDanger => (0xffffff, 0x18191b),
         ColorRole::DangerSurface => (0xfbe9e6, 0x462c2c),
         ColorRole::Overlay => (0xffffff, 0x1d2022),
         ColorRole::WindowEdge => (0xd5d8de, 0x383e42),
@@ -150,6 +152,12 @@ pub mod surface {
 
     pub const INK_LIGHT: u32 = 0x18191b;
     pub const INK_DARK: u32 = 0xffffff;
+    pub const SCRIM_LIGHT: u32 = 0x0f1216;
+    pub const SCRIM_DARK: u32 = 0x000000;
+    pub const MODAL_SCRIM_LIGHT_ALPHA: f32 = 0.42;
+    pub const MODAL_SCRIM_DARK_ALPHA: f32 = 0.64;
+    pub const VIEWER_SCRIM_LIGHT_ALPHA: f32 = 0.72;
+    pub const VIEWER_SCRIM_DARK_ALPHA: f32 = 0.84;
 
     pub const REST_LIGHT_ALPHA: f32 = 0.045;
     pub const REST_DARK_ALPHA: f32 = 0.06;

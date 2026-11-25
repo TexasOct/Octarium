@@ -652,3 +652,13 @@ fn adapter_preserves_preview_colors_without_a_second_palette() {
         );
     }
 }
+
+#[test]
+fn scrim_tokens_dim_both_light_and_dark_surfaces() {
+    let modal = modal_scrim();
+    let viewer = viewer_scrim();
+    assert!(modal.light.a >= 0.35 && modal.light.a < viewer.light.a);
+    assert!(modal.dark.a >= 0.55 && modal.dark.a < viewer.dark.a);
+    assert!(modal.light.l < 0.2 && modal.dark.l < 0.05);
+    assert!(viewer.light.l < 0.2 && viewer.dark.l < 0.05);
+}
