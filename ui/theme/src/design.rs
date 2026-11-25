@@ -463,8 +463,9 @@ pub mod dimension {
     /// One content rhythm from activity/terminal through product mark to title.
     pub const TAB_GAP: f32 = 4.0;
     pub const TAB_MARK_GAP: f32 = TAB_GAP;
-    /// Reserve the entire activity halo; it must not invade the brand gap.
-    pub const TAB_STATUS_SLOT: f32 = 8.0;
+    /// The light belongs to the mark it reports on, so it sits closer than the
+    /// tab's content rhythm instead of leading a slot of its own.
+    pub const TAB_STATUS_GAP: f32 = crate::design::space::XXS;
     /// Air on either side of the sibling close target, inside the tab surface.
     pub const TAB_CLOSE_INSET: f32 = 4.0;
     pub const TAB_CLOSE_TARGET: f32 = 20.0;
