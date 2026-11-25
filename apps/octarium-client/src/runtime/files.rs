@@ -73,8 +73,20 @@ impl Worker {
         if self.request.load(Ordering::Acquire) == intent.scope.request
             && self.git_is_wanted(intent.scope.request)
         {
+            // A write can change what the navigator and the pane header promise
+            // about this workspace: a branch after the first commit, a new
+            // linked worktree, a new remote. The cached probe key would keep
+            // the old answer until the workspace list itself changed.
+            let writes = matches!(
+                intent.action,
+                GitAction::Init(_) | GitAction::Mutate(_) | GitAction::FirstCommit { .. }
+            );
             self.git.submit(intent);
             self.model.git = self.git.view.clone();
+            if writes {
+                self.invalidate_workspace_git();
+                self.maybe_probe_workspace_git();
+            }
         }
     }
 

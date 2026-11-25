@@ -203,6 +203,12 @@ impl Worker {
         self.git.view.overview_pending = false;
     }
 
+    /// Forget the probed workspace facts so the next probe re-reads them. A
+    /// repository write changes facts the workspace list does not.
+    pub(in crate::runtime) fn invalidate_workspace_git(&mut self) {
+        self.git_probe_key = None;
+    }
+
     pub(in crate::runtime) fn maybe_probe_workspace_git(&mut self) {
         if !self.model.connected {
             return;
