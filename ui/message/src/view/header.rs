@@ -161,14 +161,11 @@ pub(super) fn header(
                         disclosable.get()
                             && !open.get()
                             && !hovered.get()
+                            && !group.get()
                             && !grouped_child.get()
                             && !row.with(|row| row.work_footer)
                     },
                     |s| s.bg(style::color(ColorRole::Inset)),
-                )
-                .style_when(
-                    move || group.get() && !open.get() && !hovered.get(),
-                    |s| s.bg(style::surface_tint()),
                 )
                 .text_color(move || {
                     style::color(if running.get() {
@@ -256,6 +253,13 @@ pub(super) fn header(
                         .child(
                             text(move || row.with(|row| row.title.clone()))
                                 .style_when(move || notice.get(), |s| s.w_full().min_w(px(0.0)))
+                                .style_when(
+                                    move || {
+                                        alert.get().is_some()
+                                            && row.with(|row| !row.summary.is_empty())
+                                    },
+                                    |s| s.hidden(),
+                                )
                                 .style_when(
                                     move || group.get(),
                                     // NSH text does not shrink by default;

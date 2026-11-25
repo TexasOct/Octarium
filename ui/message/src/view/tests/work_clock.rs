@@ -1,5 +1,5 @@
 //! The real processing footer under a deterministic monotonic NSH clock.
-use nsh_core::{ApproxTextEngine, Core, Keyframes, MountItem, NodeId, Points, element::Root};
+use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, element::Root};
 
 use super::*;
 
@@ -100,9 +100,7 @@ impl Mounted {
                         }
                     }
                     MountItem::ViewStyle { id, mut style } => {
-                        if style.transition.is_some()
-                            && !style.background_color.is_transparent()
-                        {
+                        if style.transition.is_some() && !style.background_color.is_transparent() {
                             self.spinners.insert(id);
                         }
                         let old = self.styles.get(&id).cloned().unwrap_or_default();

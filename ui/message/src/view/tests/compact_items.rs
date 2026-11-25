@@ -1484,5 +1484,97 @@ fn canonical_system_custom_are_readable_without_fold_and_keep_exact_stale_safe_c
     }
 }
 
+#[test]
+fn folded_alert_rows_hide_severity_prefix_and_show_icon_plus_log_summary() {
+    #[derive(Clone, PartialEq, Props)]
+    struct AlertProps {
+        variant: u32,
+    }
+
+    #[component]
+    fn AlertFixture(props: AlertProps, _: Scope<NoEvent>) -> impl IntoElement {
+        nsh_core::element::set_tokens(style::tokens());
+        let mut groups = ActivityGroups::default();
+        let mut item = typed_display_item(info_kind(props.variant), None, 1);
+        let crate::presentation::DisplayBody::Information(info) = &mut item.body else {
+            unreachable!()
+        };
+        info.summary.preview = "2026-11-25 ERROR sample log line".into();
+        groups.rows.push(item);
+        let rows = signal(rows::project(
+            421,
+            &groups,
+            &SessionLocale::new(Default::default()),
+            None,
+        ));
+        let current = computed(move || rows.get());
+        let disclosures = signal(HashMap::new());
+        let copy = signal_with(
+            std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+            SignalEquals::Never,
+        );
+        view()
+            .flex_col()
+            .w_full()
+            .child(each(
+                move || rows.get(),
+                |r| r.id,
+                move |r, _| {
+                    message_row(r, disclosures, current, RowStyle::Child, copy.read_only())
+                },
+            ))
+    }
+
+    for variant in [1, 2, 3, 4] {
+        let mut groups = ActivityGroups::default();
+        let mut item = typed_display_item(info_kind(variant), None, 1);
+        let crate::presentation::DisplayBody::Information(info) = &mut item.body else {
+            unreachable!()
+        };
+        info.summary.preview = "2026-11-25 ERROR sample log line".into();
+        groups.rows.push(item);
+        let expected =
+            rows::project(421, &groups, &SessionLocale::new(Default::default()), None).remove(0);
+        assert!(expected.alert.is_some());
+        assert!(!expected.summary.is_empty());
+
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(480.0), Points(400.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.set_content_culling(false);
+        core.mount_root(&Root::new::<AlertFixture>(move || AlertProps { variant }));
+        let mut m = Mounted::default();
+        m.collect(&mut core);
+
+        let header_id = m.header(&expected.title);
+        let title_id = m
+            .texts
+            .iter()
+            .find(|(id, span)| span.text == expected.title && m.within(**id, header_id))
+            .map(|(id, _)| *id);
+        if let Some(id) = title_id {
+            assert_eq!(
+                m.frames[&id].size,
+                nsh_core::Size::new(Points(0.0), Points(0.0)),
+                "alert row variant {variant} must hide severity label '{}'",
+                expected.title
+            );
+        }
+        let summary_id = *m
+            .texts
+            .iter()
+            .find(|(id, text)| text.text.starts_with(&expected.summary) && m.within(**id, header_id))
+            .unwrap()
+            .0;
+        assert!(
+            m.frames[&summary_id].size.width.0 > 0.0 && m.frames[&summary_id].size.height.0 > 0.0,
+            "log summary must remain visible for alert row variant {variant}, frame={:?}",
+            m.frames[&summary_id]
+        );
+    }
+}
+
 mod diagnostic_report;
 mod literal_output;
