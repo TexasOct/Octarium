@@ -181,17 +181,24 @@ pub fn git_panel_localized<M: FilesModel>(
     // Facts settle a request: once the worktree exists or a remote is set, the
     // form that asked for it has nothing left to say.
     effect(move || {
-        let (linked, remote_set) = model.with(|m| {
-            let snapshot = m.git().snapshot.as_ref();
-            (
-                snapshot.is_some_and(|s| s.value.worktrees.iter().any(|tree| !tree.main)),
-                snapshot.is_some_and(|s| !s.value.remotes.is_empty()),
-            )
+        let remote_set = model.with(|m| {
+            m.git()
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| !s.value.remotes.is_empty())
         });
+        // The worktree form stays open after it succeeds: the same card becomes
+        // the receipt for what it created (the exact path and the action that
+        // opens it). Closing it there would drop the only way back to the tree.
         match requested.get() {
-            Some(SetupStep::Worktree) if linked => requested.set(None),
             Some(SetupStep::Remote) if remote_set => requested.set(None),
             _ => {}
+        }
+        // A dismissal still closes it, and so does leaving the step behind.
+        if requested.get() == Some(SetupStep::Worktree)
+            && model.with(|m| m.git().setup.dismissed_worktree)
+        {
+            requested.set(None);
         }
     });
     let open = use_context::<GitWorkspaceOpen>();
