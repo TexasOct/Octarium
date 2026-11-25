@@ -79,6 +79,7 @@ pub(super) fn symbol(change: GitChange) -> &'static str {
 }
 
 /// Display only: the original byte path remains the row identity.
+#[cfg(test)]
 pub(super) fn path_parts(path: &GitPath) -> (String, String) {
     let path = String::from_utf8_lossy(path.as_bytes());
     match path.rsplit_once('/') {
