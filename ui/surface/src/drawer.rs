@@ -51,7 +51,13 @@ impl Drawer {
             .relative()
             .flex_col()
             .flex_none()
-            .w(move || px(width.get()))
+            .w(move || {
+                px(if open.get() || overlay.get() {
+                    width.get()
+                } else {
+                    0.0
+                })
+            })
             .h(move || {
                 if overlay.get() {
                     nsh_core::geometry::Length::Auto
@@ -61,9 +67,17 @@ impl Drawer {
             })
             .min_h(px(0.0))
             .bg(style::color(ColorRole::Pane))
-            .border_l(px(dimension::BORDER))
+            .border_l(move || px(if open.get() { dimension::BORDER } else { 0.0 }))
             .border_color(style::color(ColorRole::SoftBorder))
             .overflow_hidden()
+            .opacity(move || if open.get() { 1.0_f32 } else { 0.0_f32 })
+            .pointer_events(move || {
+                if open.get() {
+                    PointerEvents::Auto
+                } else {
+                    PointerEvents::None
+                }
+            })
             .style_when(
                 move || overlay.get(),
                 |s| {
@@ -76,9 +90,13 @@ impl Drawer {
                         .border_color(style::color(ColorRole::InputBorder))
                         .rounded_l(px(shape::PANE))
                         .shadow_md()
+                        .translate_x(move || px(if open.get() { 0.0 } else { width.get() }))
                 },
             )
-            .style_when(move || !open.get(), |s| s.hidden())
+            .style_when(
+                move || overlay.get() && !reduce_motion(),
+                |s| s.transition().duration(180.0).ease_out(),
+            )
             .child(
                 view()
                     .flex_row()

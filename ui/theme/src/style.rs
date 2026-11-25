@@ -24,6 +24,103 @@ pub fn quiet_scroll() -> nsh_core::element::Scroll {
     scroll().scrollbar(false)
 }
 
+/// Schedule a short ease-out layout transition for expand/collapse interactions
+/// when Reduce Motion is off.
+pub fn animate_disclosure() {
+    if !reduce_motion() {
+        animate_layout(nsh_core::LayoutAnimation {
+            create: Some(nsh_core::LayoutTransition::new(
+                nsh_core::LayoutCurve::EaseOut,
+                170.0,
+            )),
+            update: Some(nsh_core::LayoutTransition::new(
+                nsh_core::LayoutCurve::EaseInEaseOut,
+                190.0,
+            )),
+            delete: Some(nsh_core::LayoutTransition::new(
+                nsh_core::LayoutCurve::EaseOut,
+                130.0,
+            )),
+        });
+    }
+}
+
+/// Three sky-blue accent dots pulsing in a rhythmic wave with a calm rest
+/// pause between sweeps, respecting Reduce Motion.
+pub fn wave_dots(
+    dot_size: f32,
+    track_height: f32,
+    active: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    let phase = signal(255u8);
+    let animate = computed(move || active() && !reduce_motion());
+    let task: std::rc::Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let cleanup_task = std::rc::Rc::clone(&task);
+    cleanup(move || {
+        if let Some(handle) = cleanup_task.borrow_mut().take() {
+            handle.cancel();
+        }
+    });
+    effect(move || {
+        if let Some(handle) = task.borrow_mut().take() {
+            handle.cancel();
+        }
+        if animate.get() {
+            phase.set(0);
+            *task.borrow_mut() = Some(set_interval(
+                std::time::Duration::from_millis(180),
+                move || {
+                    phase.update(|step| {
+                        *step = if *step >= 8 { 0 } else { *step + 1 };
+                    });
+                },
+            ));
+        } else {
+            phase.set(255);
+        }
+    });
+    let gap = (dot_size * 0.85).max(2.5);
+    let lift = -(dot_size * 0.85).max(2.6);
+    let mut container = view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .gap(px(gap));
+    for index in 0..3u8 {
+        let boosted = computed(move || animate.get() && phase.get() == index);
+        container = container.child(
+            view()
+                .w(px(dot_size))
+                .h(px(track_height))
+                .items_center()
+                .justify_center()
+                .child(
+                    view()
+                        .w(px(dot_size))
+                        .h(px(dot_size))
+                        .rounded_full()
+                        .bg(color(ColorRole::Accent))
+                        .translate_y(move || px(if boosted.get() { lift } else { 0.0 }))
+                        .scale(move || if boosted.get() { 1.16_f32 } else { 1.0_f32 })
+                        .opacity(move || {
+                            if !animate.get() || boosted.get() {
+                                1.0_f32
+                            } else {
+                                0.58_f32
+                            }
+                        })
+                        .style_when(
+                            move || animate.get(),
+                            |s| s.transition().duration(170.0).ease_in_out(),
+                        ),
+                ),
+        );
+    }
+    container
+}
+
 /// Resting opacity for a control whose command may be temporarily gated
 /// without being intrinsically unavailable (for example during native IME).
 pub fn availability_opacity(unavailable: bool, ready: f32) -> f32 {
@@ -478,7 +575,7 @@ pub fn compact_icon_action(name: &str) -> nsh_base::ButtonElement {
     icon_action_size(name, dimension::COMPOSER_PICKER_ICON)
 }
 
-fn icon_action_size(name: &str, icon_size: f32) -> nsh_base::ButtonElement {
+fn icon_action_base() -> nsh_base::ButtonElement {
     nsh_base::button()
         .flex_row()
         .items_center()
@@ -496,7 +593,79 @@ fn icon_action_size(name: &str, icon_size: f32) -> nsh_base::ButtonElement {
                 .text_color(color(ColorRole::Text))
         })
         .disabled_style(|style| style.opacity(disabled_opacity()))
-        .child(icon(name).w(px(icon_size)).h(px(icon_size)))
+}
+
+fn icon_action_size(name: &str, icon_size: f32) -> nsh_base::ButtonElement {
+    icon_action_base().child(icon(name).w(px(icon_size)).h(px(icon_size)))
+}
+
+/// Shared copy icon button that briefly morphs to a green checkmark after a
+/// confirmed copy, then transitions back to the copy icon.
+pub fn copy_action_button(
+    compact: bool,
+    on_copy: impl Fn() -> bool + 'static,
+) -> nsh_base::ButtonElement {
+    let icon_size = if compact {
+        dimension::COMPOSER_PICKER_ICON
+    } else {
+        dimension::ICON
+    };
+    let copied = signal(false);
+    let reset_task: std::rc::Rc<std::cell::RefCell<Option<nsh_core::element::Spawned<()>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let cleanup_task = std::rc::Rc::clone(&reset_task);
+    cleanup(move || {
+        if let Some(handle) = cleanup_task.borrow_mut().take() {
+            handle.cancel();
+        }
+    });
+    icon_action_base()
+        .style_when(move || copied.get(), |s| s.opacity(1.0_f32))
+        .on_press(move || {
+            if on_copy() {
+                copied.set(true);
+                if let Some(handle) = reset_task.borrow_mut().take() {
+                    handle.cancel();
+                }
+                *reset_task.borrow_mut() = Some(spawn(async move {
+                    nsh_core::element::timer(std::time::Duration::from_millis(1400)).await;
+                    copied.set(false);
+                }));
+            }
+        })
+        .child(
+            view()
+                .relative()
+                .w(px(icon_size))
+                .h(px(icon_size))
+                .items_center()
+                .justify_center()
+                .child(
+                    icon("copy")
+                        .w(px(icon_size))
+                        .h(px(icon_size))
+                        .opacity(move || if copied.get() { 0.0_f32 } else { 1.0_f32 })
+                        .scale(move || if copied.get() { 0.6_f32 } else { 1.0_f32 })
+                        .style_when(
+                            || !reduce_motion(),
+                            |s| s.transition().duration(160.0).ease_out(),
+                        ),
+                )
+                .child(
+                    icon("check")
+                        .absolute()
+                        .inset(px(0.0))
+                        .w(px(icon_size))
+                        .h(px(icon_size))
+                        .text_color(color(ColorRole::Success))
+                        .opacity(move || if copied.get() { 1.0_f32 } else { 0.0_f32 })
+                        .scale(move || if copied.get() { 1.0_f32 } else { 0.6_f32 })
+                        .style_when(
+                            || !reduce_motion(),
+                            |s| s.transition().duration(160.0).ease_out(),
+                        ),
+                ),
+        )
 }
 
 /// A disclosure uses the same icon geometry, but exposes `expanded` on its
@@ -772,30 +941,48 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
         )
 }
 
-/// Decoration only: pair the dot with real text, an icon or an accessible name.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum StatusDot {
+/// The one status a session or a workspace shows: nothing while quiet,
+/// the theme accent while a turn is open, the alert tone once it failed.
+/// Daemon liveness, connection state and finished turns are not statuses;
+/// a completed turn is normal again. Callers pair the light with real text or
+/// an accessible name, because the light alone never carries the meaning.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum StatusLight {
+    #[default]
+    Normal,
     Running,
-    Idle,
-    Danger,
+    Error,
 }
 
-fn status_role(kind: StatusDot) -> ColorRole {
+fn status_role(kind: StatusLight) -> ColorRole {
     match kind {
-        StatusDot::Running => ColorRole::Accent,
-        StatusDot::Idle => ColorRole::Quiet,
-        StatusDot::Danger => ColorRole::Danger,
+        StatusLight::Normal => ColorRole::Quiet,
+        StatusLight::Running => ColorRole::Accent,
+        StatusLight::Error => ColorRole::Danger,
     }
 }
 
-/// A six-point status mark (C13); not an invented progress or timer value.
-pub fn status_dot(kind: StatusDot) -> View {
-    view()
-        .flex_none()
-        .w(px(dimension::STATUS_DOT))
-        .h(px(dimension::STATUS_DOT))
-        .rounded_full()
-        .bg(color(status_role(kind)))
+/// A six-point mark (C13), not an invented progress or timer value. Normal
+/// draws no element at all, so a quiet row or tab keeps its compact footprint
+/// instead of reserving space for a light that is not there. Running pulses in
+/// the accent tone unless Reduce Motion is on; an error holds the alert tone
+/// still, so work in progress and failure never read as the same event.
+pub fn status_light(status: Memo<StatusLight>) -> impl IntoElement {
+    when(
+        move || status.get() != StatusLight::Normal,
+        move || {
+            view()
+                .flex_none()
+                .w(px(dimension::STATUS_DOT))
+                .h(px(dimension::STATUS_DOT))
+                .rounded_full()
+                .bg(move || color(status_role(status.get())))
+                .style_when(
+                    move || status.get() == StatusLight::Running && !reduce_motion(),
+                    |style| style.animate_pulse(),
+                )
+        },
+    )
 }
 
 /// The real send command's circular appearance (C22). Caller supplies its
@@ -834,31 +1021,75 @@ pub fn send_action() -> nsh_base::ButtonElement {
 /// The send recipe with stable rest ink during ordinary local edit ACKs only.
 /// No hover/pressed feedback or command authority is granted by this skin.
 pub fn send_action_with_availability(unavailable: Memo<bool>) -> nsh_base::ButtonElement {
-    let opacity = computed(move || availability_opacity(unavailable.get(), 1.0));
-    let background = move || {
-        color(if unavailable.get() {
-            ColorRole::Hover
+    let sending = computed(|| false);
+    send_action_with_status(unavailable, sending)
+}
+
+/// Send button that distinguishes temporary unavailability from an active
+/// asynchronous send (keeping Accent fill and showing a spinning loader).
+pub fn send_action_with_status(
+    unavailable: Memo<bool>,
+    sending: Memo<bool>,
+) -> nsh_base::ButtonElement {
+    let opacity = computed(move || {
+        if sending.get() {
+            1.0
         } else {
+            availability_opacity(unavailable.get(), 1.0)
+        }
+    });
+    let background = move || {
+        color(if sending.get() || !unavailable.get() {
             ColorRole::Accent
+        } else {
+            ColorRole::Hover
         })
     };
     let foreground = move || {
-        color(if unavailable.get() {
-            ColorRole::Muted
-        } else {
+        color(if sending.get() || !unavailable.get() {
             ColorRole::OnAccent
+        } else {
+            ColorRole::Muted
         })
     };
-    send_action()
+    quiet_button()
+        .w(px(dimension::COMPOSER_ACTION))
+        .h(px(dimension::COMPOSER_ACTION))
+        .rounded_full()
         .bg(background)
         .text_color(foreground)
         .opacity(move || opacity.get())
+        .hover(|style| {
+            style
+                .bg(color(ColorRole::AccentHover))
+                .text_color(color(ColorRole::OnAccent))
+        })
+        .active(|style| {
+            style
+                .bg(color(ColorRole::Accent))
+                .text_color(color(ColorRole::OnAccent))
+                .brightness(crate::design::state::SEND_PRESSED_BRIGHTNESS)
+        })
         .disabled_style(|style| {
             style
                 .bg(background)
                 .text_color(foreground)
                 .opacity(move || opacity.get())
         })
+        .child(dynamic(move || {
+            if sending.get() {
+                icon("loader-circle")
+                    .w(px(dimension::COMPOSER_ACTION_ICON))
+                    .h(px(dimension::COMPOSER_ACTION_ICON))
+                    .style_when(|| !reduce_motion(), |s| s.animate_spin())
+                    .into_element()
+            } else {
+                icon("arrow-up")
+                    .w(px(dimension::COMPOSER_ACTION_ICON))
+                    .h(px(dimension::COMPOSER_ACTION_ICON))
+                    .into_element()
+            }
+        }))
 }
 
 /// The running session's stop command (C22). Caller owns whether it is shown,

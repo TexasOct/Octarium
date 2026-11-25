@@ -491,10 +491,11 @@ fn picker_and_card_recipes_resolve_real_combined_states_on_one_host() {
 
 #[test]
 fn status_kinds_map_only_to_real_semantic_roles() {
-    assert_eq!(status_role(StatusDot::Running), ColorRole::Accent);
-    assert_eq!(status_role(StatusDot::Idle), ColorRole::Quiet);
-    assert_eq!(status_role(StatusDot::Danger), ColorRole::Danger);
-    assert_ne!(StatusDot::Running, StatusDot::Idle);
+    assert_eq!(status_role(StatusLight::Normal), ColorRole::Quiet);
+    assert_eq!(status_role(StatusLight::Running), ColorRole::Accent);
+    assert_eq!(status_role(StatusLight::Error), ColorRole::Danger);
+    assert_ne!(StatusLight::Running, StatusLight::Normal);
+    assert_eq!(StatusLight::default(), StatusLight::Normal);
 }
 
 #[test]
@@ -502,7 +503,13 @@ fn every_new_recipe_has_the_published_additive_signature() {
     let _: fn() -> nsh_base::ButtonElement = tab;
     let _: fn() -> nsh_base::ButtonElement = tab_close;
     let _: fn(&str) -> nsh_base::ButtonElement = segmented_option;
-    let _: fn(StatusDot) -> View = status_dot;
+    fn published_status_recipe<F, E>(_: F)
+    where
+        F: Fn(Memo<StatusLight>) -> E,
+        E: IntoElement,
+    {
+    }
+    published_status_recipe(status_light);
     let _: fn() -> nsh_base::ButtonElement = send_action;
     let _: fn() -> nsh_base::ButtonElement = stop_action;
     let _: fn(&str) -> Svg = icon;
@@ -526,7 +533,7 @@ fn every_new_recipe_has_the_published_additive_signature() {
         let _ = tab().into_element();
         let _ = tab_close().into_element();
         let _ = segmented_option("files").into_element();
-        let _ = status_dot(StatusDot::Running).into_element();
+        let _ = status_light(computed(|| StatusLight::Running)).into_element();
         let _ = send_action().into_element();
         let _ = stop_action().into_element();
         let _ = sidebar_heading_text(String::from("caller-owned copy")).into_element();

@@ -148,26 +148,51 @@ pub fn resize_grip(
                         .child(
                             view()
                                 .pointer_events(PointerEvents::None)
+                                .relative()
                                 .w_full()
                                 .h_full()
-                                .items_center()
                                 .justify_center()
+                                .map(move |view| match side {
+                                    DrawerSide::Left => view.items_end().pr(px(2.0)),
+                                    DrawerSide::Right => view.items_start().pl(px(2.0)),
+                                })
+                                .child(
+                                    view()
+                                        .absolute()
+                                        .top(px(0.0))
+                                        .bottom(px(0.0))
+                                        .w(px(1.5))
+                                        .map(move |view| match side {
+                                            DrawerSide::Left => view.right(px(0.0)),
+                                            DrawerSide::Right => view.left(px(0.0)),
+                                        })
+                                        .bg(nsh_core::element::AdaptiveColor::TRANSPARENT)
+                                        .style_when(highlighted, |s| {
+                                            s.bg(style::tint(ColorRole::Accent, 0.36))
+                                        })
+                                        .style_when(dragging, |s| {
+                                            s.w(px(2.0)).bg(style::color(ColorRole::Accent))
+                                        }),
+                                )
                                 .child(
                                     view()
                                         .w(px(2.0))
                                         .h(px(24.0))
                                         .rounded_full()
-                                        .bg(style::color(ColorRole::InputBorder))
+                                        .bg(style::tint(ColorRole::Text, 0.14))
                                         .style_when(highlighted, |s| {
-                                            s.w(px(3.0)).bg(style::color(ColorRole::Quiet))
+                                            s.w(px(3.0))
+                                                .h(px(32.0))
+                                                .bg(style::tint(ColorRole::Text, 0.45))
                                         })
                                         .style_when(dragging, |s| {
-                                            s.w(px(4.0))
-                                                .h(px(32.0))
+                                            s.w(px(3.5))
+                                                .h(px(40.0))
                                                 .bg(style::color(ColorRole::Accent))
                                         })
                                         .group_focus_visible_named("drawer-resize", |s| {
-                                            s.outline(px(dimension::BORDER))
+                                            s.bg(style::color(ColorRole::Focus))
+                                                .outline(px(dimension::BORDER))
                                                 .outline_offset(px(1.0))
                                                 .outline_color(style::color(ColorRole::Focus))
                                         }),
