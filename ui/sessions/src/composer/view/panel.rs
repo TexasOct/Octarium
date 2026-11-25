@@ -124,8 +124,12 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
             shelf_height.get() + attachment_height.get() + footer_height.get(),
         )
     });
+    let card_ref = use_context::<super::ComposerCardRef>();
     let editor_ref = element_ref();
     let editor = composer_surface()
+        .when_some(card_ref.as_ref(), |surface, card| {
+            surface.element_ref(&card.0)
+        })
         .child(
             view()
                 .flex_col()

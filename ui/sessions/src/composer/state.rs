@@ -1207,9 +1207,19 @@ impl<M: ComposerModel> Composer<M> {
                 .with(|model| model.connected() && model.workspace() == Some(&row.key.workspace))
     }
 
-    /// True while an asynchronous send is waiting for composer edits or worker receipt.
+    /// True while an asynchronous send is waiting for composer edits, worker receipt,
+    /// or backend prompt delivery confirmation.
     pub fn send_pending(&self) -> bool {
-        self.deferred_send.with(Option::is_some) || self.awaiting_submission.with(Option::is_some)
+        self.deferred_send.with(Option::is_some)
+            || self.awaiting_submission.with(Option::is_some)
+            || self
+                .current
+                .with(|current| current.as_ref().is_some_and(|row| row.composer.pending))
+    }
+
+    pub fn confirmed_sends(&self) -> u64 {
+        self.current
+            .with(|current| current.as_ref().map_or(0, |row| row.composer.confirmed_sends))
     }
 
     pub fn send_disabled(&self) -> bool {

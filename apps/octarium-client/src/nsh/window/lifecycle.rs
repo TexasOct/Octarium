@@ -145,6 +145,7 @@ impl ViewState {
             restore_observed_layout: Default::default(),
             layout_preferences_error: signal(None),
             workspace_creation: signal_with(None, SignalEquals::Never),
+            first_prompt_flight: signal_with(None, SignalEquals::Never),
             project_registration: Rc::default(),
             leaf_owner,
             leaf_index: 0,

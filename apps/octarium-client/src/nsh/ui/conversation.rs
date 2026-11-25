@@ -5,12 +5,13 @@
 
 #[cfg(test)]
 mod tests;
+mod flight;
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_message::navigation::PublishedProjection;
 use octarium_ui_sessions::{
-    composer::view::panel,
+    composer::view::{ComposerCardRef, panel},
     history_feedback::history_feedback,
     transcript::{
         HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation, ReadingState,
@@ -326,7 +327,19 @@ pub(crate) fn conversation_reading(
                 as crate::nsh::window::LinkFeedback
         });
     let transcript_navigation = message_navigation.clone();
+    let stage_ref = element_ref();
+    let flight = flight::SendFlight::new(
+        state.clone(),
+        stage_ref.clone(),
+        transcript_ref,
+        hosts,
+        session_key,
+        reading_active,
+    );
+    provide_context(flight.host);
     let root = view()
+        .element_ref(&stage_ref)
+        .relative()
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
@@ -583,6 +596,9 @@ pub(crate) fn conversation_reading(
                 }),
             };
             let visible_host = host.clone();
+            let card_ref = element_ref();
+            flight.register_card(host.id.key.clone(), card_ref.clone());
+            provide_context(ComposerCardRef(card_ref));
             view()
                 .flex_none()
                 .min_w(px(0.0))
@@ -625,4 +641,5 @@ pub(crate) fn conversation_reading(
                 ))
         },
     ))
+    .child(flight.overlay_view())
 }

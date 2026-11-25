@@ -17,7 +17,7 @@ use octarium_ui_message::{
         ViewportAnchor, ViewportSample,
     },
     rows::{RowId, TranscriptRow},
-    view::{Disclosures, Reading, RowStyle, ViewCopy},
+    view::{Disclosures, Reading, RowStyle, TranscriptScrollAnchor, ViewCopy},
 };
 use octarium_ui_theme::style::{self, ColorRole, dimension, space};
 
@@ -261,6 +261,10 @@ impl ReadingState {
     pub fn set_follow(self, source: ReadingSource, following: bool) {
         set_follow(self.intents, source, following);
     }
+
+    pub fn list_ref(self) -> ElementRef {
+        self.list_ref.clone()
+    }
 }
 
 pub struct TranscriptContext {
@@ -339,6 +343,7 @@ fn transcript_inner<Feedback: IntoElement>(
     let reading = Reading::new(rows);
     let last_offset = signal(Point::<Points>::default());
     let last_geometry = signal(None::<paging::ScrollGeometry>);
+    let disclosure_scroll_hold = signal(0_u64);
     let scroll_paging = paging.clone();
     let feedback_paging = paging.clone();
     let at_start = signal(true);
@@ -1268,11 +1273,38 @@ fn transcript_inner<Feedback: IntoElement>(
     let initial_following = follow.get_untracked() && handoff.is_none();
     let active_tail = layout_auto_tail.clone();
     let active_source = captured.clone();
+    let anchor_list_ref = list_ref.clone();
+    provide_context(TranscriptScrollAnchor {
+        list_ref: anchor_list_ref,
+        at_bottom_with_surplus: std::rc::Rc::new(move || {
+            let offset_y = last_offset.get_untracked().y.0;
+            if offset_y <= space::XS {
+                return false;
+            }
+            if at_latest.get_untracked() {
+                return true;
+            }
+            last_geometry.get_untracked().is_some_and(|geometry| {
+                geometry.content.height.0 - geometry.viewport.height.0 - offset_y <= space::MD
+            })
+        }),
+        on_disclosure_opened: std::rc::Rc::new(move || {
+            let generation = disclosure_scroll_hold.get_untracked().wrapping_add(1).max(1);
+            disclosure_scroll_hold.set(generation);
+            spawn(async move {
+                nsh_core::element::timer(std::time::Duration::from_millis(300)).await;
+                if disclosure_scroll_hold.get_untracked() == generation {
+                    disclosure_scroll_hold.set(0);
+                }
+            });
+        }),
+    });
     effect(move || {
         if active.get()
             && !protocol_controls_scroll
             && source.get_untracked().as_ref() == Some(&active_source)
             && follow.get_untracked()
+            && disclosure_scroll_hold.get_untracked() == 0
             && prepend.get_untracked().is_none()
             && !rows.with_untracked(Vec::is_empty)
         {
@@ -1382,6 +1414,7 @@ fn transcript_inner<Feedback: IntoElement>(
             if active.get_untracked()
                 && source.get_untracked().as_ref() == Some(&layout_source)
                 && follow.get_untracked()
+                && disclosure_scroll_hold.get_untracked() == 0
                 && prepend.get_untracked().is_none()
             {
                 layout_auto_tail.set(true);
@@ -1567,13 +1600,23 @@ fn transcript_inner<Feedback: IntoElement>(
                 // new row can push the tail away without any scroll offset move.
                 at_latest.set(remaining <= space::XS);
             }
-            // Keep follow intent across content growth and viewport resizes.
-            if !same_geometry
+            if disclosure_scroll_hold.get_untracked() != 0 {
+                if user_moved {
+                    disclosure_scroll_hold.set(0);
+                } else if remaining > space::XS && follow.get_untracked() {
+                    set_follow(intents, scroll_source.clone(), false);
+                    if let Some(navigation) = &scroll_navigation {
+                        (navigation.send)(Navigation::Follow(false));
+                    }
+                }
+            } else if !same_geometry
                 && remaining > space::XS
                 && follow.get_untracked()
+                && !user_moved
                 && prepend.get_untracked().is_none()
                 && scroll_programmatic.get() == 0
             {
+                // Keep follow intent across non-disclosure content growth and viewport resizes.
                 scroll_auto_tail.set(true);
                 list_ref.scroll_to_end(false);
             }

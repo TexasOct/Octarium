@@ -22,6 +22,7 @@ mod header;
 mod media;
 mod reading;
 mod reply;
+mod stream_fade;
 
 use crate::rows::{
     ActivityVisual, RowId, RowPresentation, Section, SectionPresentation, TranscriptRow,
@@ -45,6 +46,22 @@ pub enum RowStyle {
     Child,
 }
 
+/// Optional host-owned composer-to-bubble flight coordination.
+#[derive(Clone, Copy)]
+pub struct SendFlightHost {
+    pub hidden_row: Signal<Option<RowId>>,
+    pub latest_user_bubble: Signal<Option<(RowId, ElementRef)>>,
+    pub expecting_fresh_user: Signal<bool>,
+}
+
+/// Optional transcript scroll context for bottom-boundary disclosure handling.
+#[derive(Clone)]
+pub struct TranscriptScrollAnchor {
+    pub list_ref: ElementRef,
+    pub at_bottom_with_surplus: Rc<dyn Fn() -> bool>,
+    pub on_disclosure_opened: Rc<dyn Fn()>,
+}
+
 /// Reading-local derived state shared by every keyed row. Create once outside
 /// the row `each`: reply ownership is projected once, not searched per action.
 #[derive(Clone, Copy)]
@@ -59,29 +76,46 @@ struct TailTracker {
     last_len: usize,
     last_tail: Option<RowId>,
     fresh_user: Option<RowId>,
+    fresh_assistant: Option<RowId>,
 }
 
 impl Reading {
     pub fn new(current: Memo<Vec<TranscriptRow>>) -> Self {
+        let flight = use_context::<SendFlightHost>();
+        let expecting_fresh = flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
         let initial_rows = current.with_untracked(|rows| {
+            let last = rows.last();
+            let first_fresh_user = expecting_fresh
+                && rows.len() <= 2
+                && rows
+                    .first()
+                    .is_some_and(|row| row.presentation == RowPresentation::User);
+            let first_fresh_assistant = expecting_fresh
+                && rows.len() <= 2
+                && last.is_some_and(|row| row.presentation == RowPresentation::Assistant);
             (
                 !rows.is_empty(),
                 rows.len(),
-                rows.last().map(|row| row.id),
+                last.map(|row| row.id),
+                first_fresh_user.then(|| rows[0].id),
+                first_fresh_assistant.then(|| last.unwrap().id),
             )
         });
         let tracker = Rc::new(RefCell::new(TailTracker {
             initialized: initial_rows.0,
             last_len: initial_rows.1,
             last_tail: initial_rows.2,
-            fresh_user: None,
+            fresh_user: initial_rows.3,
+            fresh_assistant: initial_rows.4,
         }));
         let tail = signal_with(tracker, SignalEquals::Never).read_only();
         Self {
             current,
             replies: computed(move || {
+                let expecting =
+                    flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
                 current.with(|rows| {
-                    tail.with_untracked(|tracker| sync_tail(rows, tracker));
+                    tail.with_untracked(|tracker| sync_tail(rows, tracker, expecting));
                     reply::project(rows)
                 })
             }),
@@ -146,6 +180,7 @@ fn row_in_context(
             disclosures,
             current,
             replies,
+            tail,
             style_kind,
             copy,
             grouped,
@@ -159,11 +194,25 @@ fn standard_message(
     disclosures: Disclosures,
     current: Memo<Vec<TranscriptRow>>,
     replies: Memo<HashMap<RowId, reply::Reply>>,
+    tail: ReadSignal<Rc<RefCell<TailTracker>>>,
     style_kind: RowStyle,
     copy: ViewCopy,
     grouped: Memo<bool>,
 ) -> AnyElement {
     let id = row.get_untracked().id;
+    let scroll_anchor = use_context::<TranscriptScrollAnchor>();
+    let flight = use_context::<SendFlightHost>();
+    let allow_initial_fade = tail.with_untracked(|tracker| {
+        let expecting = flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
+        current.with_untracked(|rows| sync_tail(rows, tracker, expecting));
+        let mut state = tracker.borrow_mut();
+        if state.fresh_assistant == Some(id) {
+            state.fresh_assistant = None;
+            true
+        } else {
+            false
+        }
+    });
     let open =
         computed(move || disclosures.with(|states| states.get(&id).copied().unwrap_or(false)));
     let disclosable = computed(move || row.with(header::can_disclose));
@@ -227,7 +276,14 @@ fn standard_message(
                     },
                 )
                 .child(section_body(
-                    section, row, current, style_kind, copy, false, compact,
+                    section,
+                    row,
+                    current,
+                    style_kind,
+                    copy,
+                    false,
+                    compact,
+                    allow_initial_fade,
                 ))
         },
     );
@@ -252,6 +308,8 @@ fn standard_message(
     let reveal_region = element_ref();
     let shown = std::cell::Cell::new(open.get_untracked());
     let animating = signal(false);
+    let open_height = signal(0.0_f32);
+    let top_down_height: Signal<Option<f32>> = signal(None);
     let reveal_task: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
         Rc::new(RefCell::new(None));
     let cleanup_task = Rc::clone(&reveal_task);
@@ -260,11 +318,13 @@ fn standard_message(
             handle.cancel();
         }
     });
+    let effect_anchor = scroll_anchor.clone();
     effect(move || {
         let is_open = open.get();
         if !disclosable.get_untracked() {
             shown.set(is_open);
             animating.set(false);
+            top_down_height.set(None);
             return;
         }
         if shown.replace(is_open) == is_open {
@@ -275,17 +335,76 @@ fn standard_message(
         }
         if reduce_motion() {
             animating.set(false);
+            top_down_height.set(None);
             return;
         }
-        let motion = LayoutTransition::spring(Spring::new(180.0));
-        reveal_region.animate_layout(motion);
-        animating.set(true);
-        let duration_ms = (motion.run_ms() as u64).max(1);
-        let task_slot = Rc::clone(&reveal_task);
-        *task_slot.borrow_mut() = Some(spawn(async move {
-            nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
-            animating.set(false);
-        }));
+        if is_open {
+            top_down_height.set(None);
+            if let Some(anchor) = &effect_anchor {
+                (anchor.on_disclosure_opened)();
+            }
+            let motion = LayoutTransition::spring(Spring::new(180.0));
+            reveal_region.animate_layout(motion);
+            animating.set(true);
+            let duration_ms = (motion.run_ms() as u64).max(1);
+            let task_slot = Rc::clone(&reveal_task);
+            *task_slot.borrow_mut() = Some(spawn(async move {
+                nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
+                animating.set(false);
+            }));
+            return;
+        }
+        let bottom_surplus = effect_anchor
+            .as_ref()
+            .is_some_and(|anchor| (anchor.at_bottom_with_surplus)());
+        let h0 = open_height.get_untracked();
+        if bottom_surplus && h0 > 1.0 {
+            // At the bottom boundary with surplus content above, shrink height
+            // frame-by-frame while keeping the bottom anchored so the collapse
+            // flows naturally from top to bottom.
+            top_down_height.set(Some(h0));
+            animating.set(true);
+            let task_slot = Rc::clone(&reveal_task);
+            let list_ref = effect_anchor.as_ref().map(|anchor| anchor.list_ref.clone());
+            let started = std::time::Instant::now();
+            const COLLAPSE_MS: f32 = 220.0;
+            *task_slot.borrow_mut() = Some(spawn(async move {
+                loop {
+                    nsh_core::element::timer(std::time::Duration::from_millis(16)).await;
+                    let elapsed_ms = started.elapsed().as_secs_f32() * 1000.0;
+                    let t = (elapsed_ms / COLLAPSE_MS).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - t).powi(3);
+                    let height = (h0 * (1.0 - eased)).max(0.0);
+                    if t >= 1.0 {
+                        batch(|| {
+                            top_down_height.set(None);
+                            animating.set(false);
+                            if let Some(list_ref) = &list_ref {
+                                list_ref.scroll_to_end(false);
+                            }
+                        });
+                        break;
+                    }
+                    batch(|| {
+                        top_down_height.set(Some(height));
+                        if let Some(list_ref) = &list_ref {
+                            list_ref.scroll_to_end(false);
+                        }
+                    });
+                }
+            }));
+        } else {
+            top_down_height.set(None);
+            let motion = LayoutTransition::spring(Spring::new(180.0));
+            reveal_region.animate_layout(motion);
+            animating.set(true);
+            let duration_ms = (motion.run_ms() as u64).max(1);
+            let task_slot = Rc::clone(&reveal_task);
+            *task_slot.borrow_mut() = Some(spawn(async move {
+                nsh_core::element::timer(std::time::Duration::from_millis(duration_ms)).await;
+                animating.set(false);
+            }));
+        }
     });
     view()
         .flex_col()
@@ -440,6 +559,7 @@ fn standard_message(
                                         last_len: 0,
                                         last_tail: None,
                                         fresh_user: None,
+                                        fresh_assistant: None,
                                     })),
                                     SignalEquals::Never,
                                 )
@@ -540,11 +660,21 @@ fn standard_message(
                 .flex_col()
                 .w_full()
                 .min_w(px(0.0))
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    if open.get_untracked()
+                        && top_down_height.get_untracked().is_none()
+                        && bounds.size.height.0 > 0.0
+                    {
+                        open_height.set(bounds.size.height.0);
+                    }
+                })
                 .style_with(move |s| {
                     if empty() {
                         s.hidden()
                     } else if !disclosable.get() {
                         s
+                    } else if let Some(h) = top_down_height.get() {
+                        s.overflow_hidden().justify_end().h(px(h))
                     } else if open.get() {
                         if animating.get() {
                             s.overflow_hidden()
@@ -573,13 +703,27 @@ fn standard_message(
 
 /// User prose has no header/empty child wrapper and no in-bubble action inset.
 /// The full-width group owns hover across both the bubble and reserved metadata.
-fn sync_tail(rows: &[TranscriptRow], tail: &RefCell<TailTracker>) {
+fn sync_tail(rows: &[TranscriptRow], tail: &RefCell<TailTracker>, expecting_fresh_user: bool) {
     let mut state = tail.borrow_mut();
     if !state.initialized {
         if let Some(last) = rows.last() {
             state.initialized = true;
             state.last_len = rows.len();
             state.last_tail = Some(last.id);
+            if expecting_fresh_user
+                && rows.len() <= 2
+                && rows
+                    .first()
+                    .is_some_and(|row| row.presentation == RowPresentation::User)
+            {
+                state.fresh_user = Some(rows[0].id);
+            }
+            if expecting_fresh_user
+                && rows.len() <= 2
+                && last.presentation == RowPresentation::Assistant
+            {
+                state.fresh_assistant = Some(last.id);
+            }
         }
     } else if let Some(last) = rows.last()
         && rows.len() > state.last_len
@@ -587,8 +731,10 @@ fn sync_tail(rows: &[TranscriptRow], tail: &RefCell<TailTracker>) {
     {
         state.last_len = rows.len();
         state.last_tail = Some(last.id);
-        if last.presentation == RowPresentation::User {
-            state.fresh_user = Some(last.id);
+        match last.presentation {
+            RowPresentation::User => state.fresh_user = Some(last.id),
+            RowPresentation::Assistant => state.fresh_assistant = Some(last.id),
+            _ => {}
         }
     } else {
         state.last_len = rows.len();
@@ -604,8 +750,10 @@ fn user_message(
     copy: ViewCopy,
 ) -> AnyElement {
     let row_id = row.get_untracked().id;
+    let flight = use_context::<SendFlightHost>();
     tail.with_untracked(|tracker| {
-        current.with_untracked(|rows| sync_tail(rows, tracker));
+        let expecting = flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
+        current.with_untracked(|rows| sync_tail(rows, tracker, expecting));
     });
     let fresh = tail.with_untracked(|tracker| {
         let mut state = tracker.borrow_mut();
@@ -616,7 +764,20 @@ fn user_message(
             false
         }
     });
-    let animate = fresh && !reduce_motion();
+    let bubble_ref = element_ref();
+    let handled_by_flight =
+        fresh && !reduce_motion() && flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
+    if handled_by_flight && let Some(host) = flight {
+        host.hidden_row.set(Some(row_id));
+        host.latest_user_bubble.set(Some((row_id, bubble_ref.clone())));
+        spawn(async move {
+            nsh_core::element::timer(std::time::Duration::from_millis(900)).await;
+            if host.hidden_row.get_untracked() == Some(row_id) {
+                host.hidden_row.set(None);
+            }
+        });
+    }
+    let animate = fresh && !handled_by_flight && !reduce_motion();
     let emerged = signal(!animate);
     if animate {
         spawn(async move {
@@ -679,6 +840,10 @@ fn user_message(
         .gap(px(dimension::USER_MESSAGE_METADATA_GAP))
         .modern_type(typography::BODY)
         .style_when(
+            move || flight.is_some_and(|host| host.hidden_row.get() == Some(row_id)),
+            |s| s.opacity(0.0_f32),
+        )
+        .style_when(
             move || animate,
             |s| {
                 s.translate_y(move || px(if emerged.get() { 0.0 } else { 26.0 }))
@@ -691,6 +856,7 @@ fn user_message(
         )
         .child(
             view()
+                .element_ref(&bubble_ref)
                 .flex_col()
                 .min_w(px(0.0))
                 .w_full()
@@ -763,6 +929,7 @@ fn section_body(
     copy: ViewCopy,
     user: bool,
     compact: Memo<bool>,
+    allow_initial_fade: bool,
 ) -> AnyElement {
     let key = section.get_untracked().key;
     let document_key = format!("section-{key:?}");
@@ -771,6 +938,8 @@ fn section_body(
     let file_host = use_context::<FileOpenHost>();
     let prose =
         computed(move || section.with(|section| section.presentation == SectionPresentation::Body));
+    let stream_fade = (!user && row.with_untracked(|row| row.presentation == RowPresentation::Assistant))
+        .then(|| (stream_fade::StreamFade::new(), allow_initial_fade));
     let reading = reading_without_copy_actions(
         format!("reading-{key:?}"),
         document,
@@ -778,6 +947,7 @@ fn section_body(
         compact,
         file_host,
         prose,
+        stream_fade,
     );
     let images = media::image(section, false, copy);
     view()
@@ -959,6 +1129,7 @@ fn reading_without_copy_actions(
     compact: Memo<bool>,
     file_host: Option<FileOpenHost>,
     prose: Memo<bool>,
+    stream_fade: Option<(Rc<RefCell<stream_fade::StreamFade>>, bool)>,
 ) -> AnyElement {
     let has_file_host = file_host.is_some();
     let plain = computed(move || {
@@ -992,6 +1163,7 @@ fn reading_without_copy_actions(
         use nsh_base::text_view::{Block, CodeBlock, Document};
 
         let file_host = file_host.clone();
+        let stream_fade = stream_fade.clone();
         // Code participants never parse their source as Markdown, even for
         // the initial builder value. The live property below owns the document.
         octarium_ui_text::markdown::prepare("".into())
@@ -1007,7 +1179,19 @@ fn reading_without_copy_actions(
                         if has_file_host {
                             reading::link_files(&mut projected);
                         }
-                        reading::project(projected)
+                        let projected = reading::project(projected);
+                        if prose.get()
+                            && !compact.get()
+                            && let Some((fade, allow_initial)) = &stream_fade
+                        {
+                            fade.borrow_mut().project(
+                                projected,
+                                *allow_initial,
+                                ColorRole::Body,
+                            )
+                        } else {
+                            projected
+                        }
                     }
                 }))
             })

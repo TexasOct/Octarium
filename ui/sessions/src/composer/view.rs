@@ -37,6 +37,10 @@ pub struct ComposerFeedback(
     pub Rc<dyn Fn(octarium_i18n::message::UiText, octarium_ui_theme::design::FeedbackLevel)>,
 );
 
+/// Optional ref attached to the composer card surface for send-flight origin measurement.
+#[derive(Clone)]
+pub struct ComposerCardRef(pub nsh_core::prelude::ElementRef);
+
 /// Observe authored feedback without reserving any space in the composer.
 fn observe_feedback<K: PartialEq + 'static>(
     read: impl Fn() -> (

@@ -215,6 +215,8 @@ pub(super) fn actions(
             }
         };
         initial.name = Some(initial_title(&payload.text));
+        let flight_text = payload.text.clone();
+        let flight_images = images.len();
         let receipt = FirstPromptReceipt::default();
         if state.create_workspace(
             target.project,
@@ -225,7 +227,14 @@ pub(super) fn actions(
                 receipt: receipt.clone(),
             },
         ) {
-            *pending.borrow_mut() = Some((receipt, input.save.revision.get_untracked()));
+            *pending.borrow_mut() = Some((receipt.clone(), input.save.revision.get_untracked()));
+            state.first_prompt_flight.set(Some(
+                crate::nsh::window::FirstPromptFlight {
+                    text: flight_text,
+                    image_count: flight_images,
+                    receipt,
+                },
+            ));
             input.sending.set(true);
         }
     });

@@ -44,6 +44,7 @@ pub struct ComposerView {
     pub send_context_ready: bool,
     pub sendable: bool,
     pub pending: bool,
+    pub confirmed_sends: u64,
     pub status: UiText,
     pub notice: Option<UiText>,
 }
@@ -67,6 +68,7 @@ impl Default for ComposerView {
             send_context_ready: false,
             sendable: false,
             pending: false,
+            confirmed_sends: 0,
             status: UiText::message(MessageId::ComposerLoadingDraft),
             notice: None,
         }
@@ -221,6 +223,7 @@ struct DraftState {
     imports: Vec<ImportJob>,
     edit_version: u64,
     submission: u64,
+    confirmed_sends: u64,
     transaction: Option<SessionDraft>,
     staged: VecDeque<SessionDraft>,
     imported: Vec<octarium_api::QueueRecoveryKey>,
@@ -281,6 +284,7 @@ impl Composers {
                 imports: Vec::new(),
                 edit_version: 0,
                 submission: 0,
+                confirmed_sends: 0,
                 transaction: None,
                 staged: VecDeque::new(),
                 imported: Vec::new(),
@@ -691,7 +695,8 @@ impl Composers {
                 && (!state.drafts.draft(slot).trim().is_empty()
                     || !images.is_empty()
                     || !state.drafts.draft_files(slot).is_empty()),
-            pending: state.send.is_some(),
+            pending: state.send.as_ref().is_some_and(|send| !send.terminal),
+            confirmed_sends: state.confirmed_sends,
             notice: state.disk_error.clone().or_else(|| state.feedback.clone()),
             status,
         }
@@ -1207,6 +1212,7 @@ impl DraftState {
     }
 
     fn accept_sent(&mut self, intent: &SendIntent) {
+        self.confirmed_sends = self.confirmed_sends.wrapping_add(1);
         // Caption and occurrence custody settle independently: later text and
         // newly appended equal images are not the accepted submission.
         if self.drafts.draft(intent.slot) == intent.text {
@@ -1810,6 +1816,7 @@ mod tests {
             imports: Vec::new(),
             edit_version: 0,
             submission: 0,
+            confirmed_sends: 0,
             transaction: None,
             staged: VecDeque::new(),
             imported: Vec::new(),

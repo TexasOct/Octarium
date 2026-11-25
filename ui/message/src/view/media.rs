@@ -47,6 +47,7 @@ pub(super) fn sections(
                                 copy,
                                 true,
                                 computed(|| false),
+                                false,
                             )
                         }),
                     )
