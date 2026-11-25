@@ -4,10 +4,7 @@ use std::{cell::RefCell, hash::Hash, rc::Rc, time::Duration};
 use nsh_base::{
     Anchor, SwipeDirection, ToastStackState, ToastTransitionStatus, toast, toast_stack,
 };
-use nsh_core::{
-    overlay::{Align, Placement},
-    prelude::*,
-};
+use nsh_core::{PointerEvents, prelude::*};
 use octarium_i18n::{I18n, message::UiText};
 use octarium_ui_theme::{
     design::FeedbackLevel,
@@ -69,14 +66,18 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
             sync();
         }
     });
-    overlay()
+    // Anchor to the window content, not to a popup coordinate that can flip
+    // or be resolved against the invisible application root.
+    view()
         .test_id("global-toast-host")
-        .anchor_point(move || {
-            let size = window();
-            Point::new(Points(size.width.0 - 16.0), Points(size.height.0 - 16.0))
-        })
-        .placement(Placement::Top)
-        .align(Align::End)
+        .absolute()
+        .left(px(space::LG))
+        .right(px(space::LG))
+        .bottom(px(space::LG))
+        .z_index(60)
+        .flex_row()
+        .justify_end()
+        .pointer_events(PointerEvents::BoxNone)
         .child({
             let dismiss = dismiss.clone();
             let items = each(
@@ -175,7 +176,7 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                     .flex_col()
                     .gap(px(space::SM))
                     .w(px(340.0))
-                    .max_w(percentage(0.9))
+                    .max_w(percentage(1.0))
                     .on_mouse_enter(move |_: &MouseEvent| {
                         hovered.set(true);
                     })
@@ -190,7 +191,7 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                     .state(state)
                     .close_on_escape(false)
                     .w(px(340.0))
-                    .max_w(percentage(0.9))
+                    .max_w(percentage(1.0))
                     .child(items)
                     .into_element()
             }

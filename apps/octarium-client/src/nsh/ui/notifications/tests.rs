@@ -357,6 +357,9 @@ fn ToastOcclusion() -> impl IntoElement {
     let notifications = Notifications::new();
     let mounted = signal(true);
     view()
+        .relative()
+        .w_full()
+        .h_full()
         .optional_label(move || Some(format!("blocked:{}", occlusion.blocked()).into()))
         .child(
             nsh_base::button()
@@ -387,6 +390,20 @@ fn ToastOcclusion() -> impl IntoElement {
             move || mounted.get(),
             move || notifications.host(copy()),
         ))
+}
+
+#[test]
+fn toast_keeps_its_bottom_and_right_insets_at_desktop_and_narrow_sizes() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    let gap = octarium_ui_theme::style::space::LG;
+    for (width, height) in [(1180.0, 780.0), (320.0, 480.0)] {
+        let mut app = MenuHarness::new(&Root::new::<ToastOcclusion>(|| ()), width, height);
+        app.press("Publish");
+        let toast = app.core.measure(app.labels["info: Notification"]).unwrap();
+        assert!((width - (toast.page.x.0 + toast.frame.size.width.0) - gap).abs() < 0.5);
+        assert!((height - (toast.page.y.0 + toast.frame.size.height.0) - gap).abs() < 0.5);
+        assert!(toast.page.x.0 >= gap - 0.5);
+    }
 }
 
 #[test]

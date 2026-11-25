@@ -60,6 +60,7 @@ impl ScrollHost for PhysicsScroll {
 pub(crate) struct MenuHarness {
     pub(crate) core: Core<ApproxTextEngine>,
     pub(crate) labels: HashMap<String, NodeId>,
+    pub(crate) test_ids: HashMap<String, NodeId>,
     pub(crate) accessibility: HashMap<NodeId, Accessibility>,
     pub(crate) parents: HashMap<NodeId, NodeId>,
     pub(crate) styles: HashMap<NodeId, ViewStyle>,
@@ -108,6 +109,7 @@ impl MenuHarness {
         let mut app = Self {
             core,
             labels: Default::default(),
+            test_ids: Default::default(),
             accessibility: Default::default(),
             parents: Default::default(),
             styles: Default::default(),
@@ -290,8 +292,12 @@ impl MenuHarness {
                     }
                     MountItem::ViewProps { id, props } => {
                         self.labels.retain(|_, node| *node != id);
+                        self.test_ids.retain(|_, node| *node != id);
                         if let Some(label) = &props.accessibility.label {
                             self.labels.insert(label.to_string(), id);
+                        }
+                        if let Some(test_id) = &props.test_id {
+                            self.test_ids.insert(test_id.to_string(), id);
                         }
                         self.accessibility.insert(id, props.accessibility);
                     }
@@ -348,6 +354,7 @@ impl MenuHarness {
                     }
                     MountItem::Delete { id } => {
                         self.labels.retain(|_, node| *node != id);
+                        self.test_ids.retain(|_, node| *node != id);
                         self.accessibility.remove(&id);
                         self.parents.remove(&id);
                         self.styles.remove(&id);
@@ -494,6 +501,10 @@ impl MenuHarness {
             .component_event(id, EventKind::Focus, &EventPayload::None);
     }
 
+    pub(crate) fn has_test_id(&self, id: &str) -> bool {
+        self.test_ids.contains_key(id)
+    }
+
     pub(crate) fn press(&mut self, label: &str) {
         self.press_in_frames(label, |_| {});
     }
@@ -510,11 +521,17 @@ impl MenuHarness {
     }
 
     pub(crate) fn key(&mut self, key: &str) {
+        self.key_in(nsh_core::ROOT_ID, key);
+    }
+
+    pub(crate) fn key_in(&mut self, window: NodeId, key: &str) {
+        let editing = self.focused.is_some_and(|id| self.inputs.contains_key(&id));
         let binding = self
             .keys
-            .find(
+            .find_in(
+                window,
                 nsh_core::keymap::Keystroke::parse_with(key, true).unwrap(),
-                false,
+                editing,
                 false,
             )
             .fired();
