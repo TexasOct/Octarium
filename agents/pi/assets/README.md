@@ -55,15 +55,15 @@ unknown, including after compaction; parent settings never fill child facts.
 
 The SDK helper resolves from the selected workspace/runtime; extraction must not
 become a new SDK/settings resolution root. See the
-[public extension contract](../../../docs/spec/sessions/subagent-observation-contract.md#public-extension-observation).
+[Agent contract](../../../docs/business/agents.md#子代理观察).
 
 ## Tests and tooling
 
 ```sh
-node --test crates/pi/tests/node/*.test.mjs
+node --test agents/pi/tests/node/*.test.mjs
 OCTARIUM_REQUIRE_PUBLIC_OBSERVER=1 node --test --test-concurrency=1 \
-  crates/pi/tests/node/installed/subagents-startup.test.mjs
-node --test --test-concurrency=1 crates/pi/tests/node/process-safety.test.mjs
+  agents/pi/tests/node/installed/subagents-startup.test.mjs
+node --test --test-concurrency=1 agents/pi/tests/node/process-safety.test.mjs
 ```
 
 `observer-extension.test.mjs` covers public registration, receipts, bounded

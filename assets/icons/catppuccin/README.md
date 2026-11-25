@@ -8,9 +8,9 @@ pane embeds the full color Latte and Mocha sets at build time; the other variant
 are not embedded or selectable. No network or project-local theme data is used
 at runtime.
 
-[ui-files/build.rs](../../../ui/ui-files/build.rs) checks that both active themes
+[ui-files/build.rs](../../../ui/files/build.rs) checks that both active themes
 have the same file and folder associations and writes a sorted lookup table.
-The [file icon selector](../../../ui/ui-files/src/view/files/icons.rs) matches
+The [file icon selector](../../../ui/files/src/view/files/icons.rs) matches
 full filenames before compound extensions and then the leading stem. Named
 folders have separate collapsed and expanded icons. Files and folders without
 a match use the pack's default icons. The Files tree and file tabs share the

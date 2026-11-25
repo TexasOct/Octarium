@@ -65,7 +65,7 @@ generic ...`, preserving the Developer ID OID, Team ID and optional bundle check
 The regression suite checks the exact literal argument for app and DMG cases.
 A native macOS regression verifies `/usr/bin/true` against `=anchor apple generic`
 and calls `verify_publisher()` on that Apple binary with a mismatched publisher:
-it must fail identity matching, not requirement parsing. These checks pass without
-release credentials and do not establish a successful Developer ID release.
-See the [integration evidence](../docs/plans/desktop-distribution/implementation.md#formal-macos-integration-review-correction)
-for current commands, internal artifact hashes and unresolved native gates.
+These checks pass without
+release credentials and do not establish a successful Developer ID release. The
+historical distribution plan was removed with the old documentation set; see Git
+history for the previous integration review.

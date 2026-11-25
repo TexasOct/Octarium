@@ -2,7 +2,7 @@
 
 Official product marks identify terminal agents in creation menus and terminal
 controls. They are trademarks of their owners and do not imply endorsement.
-NSH renders these through [`brand.rs`](../../../ui/ui-terminal/src/view/brand.rs) (`view::agent_icon`); do not tint
+NSH renders these through [`brand.rs`](../../../ui/terminal/src/view/brand.rs) (`view::agent_icon`); do not tint
 the authored Claude or Pi fills into the generic icon color.
 
 - `claude-code.svg`: Claude starburst, from <https://claude.ai/favicon.svg>.
@@ -18,7 +18,7 @@ the authored Claude or Pi fills into the generic icon color.
 
 Agent marks were fetched 2026-11-02, except Pi on 2026-11-03.
 
-- `octarium.svg`: Octarium's Linux launcher mark, installed by
+- `octarium.svg`: Octarium's launcher mark, installed by
   [the packager](../../../packaging/distribute.py).
 
 These marks are separate from the [Tabler UI icon family](../tabler/README.md).
